@@ -22,7 +22,7 @@
 import * as Haptics from 'expo-haptics';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useNavigation } from '@react-navigation/native';
-import { Mic, MicOff, MoreVertical, PhoneOff, Send, Volume2 } from 'lucide-react-native';
+import { ChevronDown, Mic, MicOff, MoreVertical, PhoneOff, Send, Volume2 } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Alert, AppState, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from '../components/Pressable';
@@ -30,7 +30,9 @@ import Animated, { FadeIn, FadeInDown, LinearTransition } from 'react-native-rea
 import { Text } from '../components/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { ParticleOrb } from '../components/ParticleOrb';
+import { accent, border, danger, radius, surface, text as textTok } from '../constants/designTokens';
+
+import { SolonOrb } from '../components/SolonOrb';
 import { ProPaywallModal } from '../components/ProPaywallModal';
 import { SolonCallRecoveryPanel } from '../components/solon/SolonCallRecoveryPanel';
 import { SolonCharacterPickerSheet } from '@/components/SolonCharacterPicker';
@@ -42,7 +44,7 @@ import { buildAtlasContext } from '../lib/atlasContext';
 import type { AtlasFinancialContext } from '../lib/gemini_v2';
 import { supabase } from '../lib/supabase';
 import { currentSolonCharacter, useSolonCharacter } from '../hooks/useSolonCharacter';
-import { SOLON_CHARACTER_CHIP_A11Y, SOLON_CHARACTER_META, type SolonCharacter } from '../lib/solonCharacter';
+import { SOLON_CHARACTER_CHIP_A11Y, type SolonCharacter } from '../lib/solonCharacter';
 import {
     type CallState,
     type ChatTurn,
@@ -1079,6 +1081,10 @@ export default function SolonCall() {
             translateUiString('Call options'),
             translateUiString('Clearing only hides the transcript — Solon still remembers the conversation.'),
             [
+                // Exactly three: Android's Alert keeps only the first three
+                // buttons, so a fourth would silently delete Cancel and leave
+                // "Clear transcript" as the exposed tap. Changing character
+                // lives on the header title instead.
                 { text: translateUiString('Open text chat'), onPress: handleOpenTextChat },
                 { text: translateUiString('Clear transcript'), onPress: handleClearTranscript },
                 { text: translateUiString('Cancel'), style: 'cancel' },
@@ -1111,7 +1117,6 @@ export default function SolonCall() {
         if (state === 'speaking') {
             return {
                 label: translateUiString('Speaking…'),
-                color: '#3B82F6',
                 subtitle: callPrompt
                     ?? (muted
                         ? translateUiString('Mic muted — tap the mic to reply')
@@ -1121,7 +1126,6 @@ export default function SolonCall() {
         if (muted) {
             return {
                 label: translateUiString('Muted'),
-                color: '#6B7280',
                 subtitle: translateUiString('Tap the mic to talk'),
             };
         }
@@ -1129,19 +1133,16 @@ export default function SolonCall() {
             case 'listening':
                 return {
                     label: translateUiString('Listening…'),
-                    color: '#10B981',
                     subtitle: callPrompt ?? translateUiString('Speak — tap Send when done'),
                 };
             case 'processing':
                 return {
                     label: translateUiString('Thinking…'),
-                    color: '#F59E0B',
                     subtitle: translateUiString('Checking your finances'),
                 };
             case 'error':
                 return {
                     label: translateUiString('Connection issue'),
-                    color: '#EF4444',
                     subtitle: translateUiString(
                         normalizeVoiceErrorSubtitle(errorMessage),
                     ),
@@ -1149,13 +1150,11 @@ export default function SolonCall() {
             case 'connecting':
                 return {
                     label: translateUiString('Connecting…'),
-                    color: '#6B7280',
                     subtitle: translateUiString('Getting your finances ready…'),
                 };
             default:
                 return {
                     label: translateUiString('Connecting…'),
-                    color: '#6B7280',
                     subtitle: translateUiString('Getting your finances ready…'),
                 };
         }
@@ -1179,6 +1178,32 @@ export default function SolonCall() {
         return 0.05;
     }, [state, level, muted, speakingEnergy, reduceMotion]);
 
+    // ── Call timer. The header shows how long you've been on, the way any
+    //    other call does — it stops the call feeling open-ended.
+    const [elapsedSec, setElapsedSec] = useState(0);
+    const callStartedAtRef = useRef<number | null>(null);
+    const timerRunning = state !== 'connecting';
+    useEffect(() => {
+        if (!timerRunning) return;
+        // Derive from a wall-clock baseline: JS timers are suspended while the
+        // app is backgrounded, so counting ticks loses whatever time the user
+        // spent in another app, and setInterval drifts over a long call.
+        if (callStartedAtRef.current === null) callStartedAtRef.current = Date.now();
+        const tick = () => {
+            const startedAt = callStartedAtRef.current;
+            if (startedAt !== null) setElapsedSec(Math.floor((Date.now() - startedAt) / 1000));
+        };
+        tick();
+        const id = setInterval(tick, 1000);
+        return () => clearInterval(id);
+    }, [timerRunning]);
+    const elapsedLabel = useMemo(() => {
+        const mins = Math.floor(elapsedSec / 60);
+        const secs = elapsedSec % 60;
+        // Digits only — nothing here needs translating.
+        return mins + ':' + (secs < 10 ? '0' : '') + secs;
+    }, [elapsedSec]);
+
     const connecting = state === 'connecting';
     // A mid-turn swap would leave a chunk synthesized in the old voice, so the
     // chip is inert while Solon is speaking or a turn is being processed.
@@ -1187,32 +1212,40 @@ export default function SolonCall() {
     return (
         <View style={[styles.container, { paddingTop: insets.top + 24, paddingBottom: insets.bottom + 32 }]}>
             <View style={styles.headerRow}>
-                <View style={styles.headerSide} />
-                <View style={styles.header}>
-                    <Text style={styles.headerEyebrow}>VOICE CALL</Text>
-                    <Text style={styles.headerTitle}>Solon</Text>
+                <View style={styles.headerSideLeft}>
+                    {/* The visible twin of swipe-down-to-dismiss: both go through
+                        beforeRemove, which runs the same end-of-call teardown. */}
                     <Pressable
-                        onPress={() => setCharacterPickerVisible(true)}
-                        disabled={characterChipDisabled}
-                        hitSlop={8}
+                        onPress={() => router.back()}
+                        hitSlop={12}
                         accessibilityRole="button"
-                        accessibilityLabel={translateUiString(SOLON_CHARACTER_CHIP_A11Y)}
-                        accessibilityState={{ disabled: characterChipDisabled }}
-                        style={[styles.characterChip, characterChipDisabled && styles.characterChipDisabled]}
+                        accessibilityLabel={translateUiString('End call and go back')}
                     >
-                        <Text style={styles.characterChipText}>
-                            {SOLON_CHARACTER_META[character].emoji} {translateUiString(SOLON_CHARACTER_META[character].name)}
-                        </Text>
+                        <ChevronDown size={24} color={textTok.primary} />
                     </Pressable>
                 </View>
-                <View style={styles.headerSide}>
+                {/* The title doubles as the character picker. A mid-turn swap
+                    would leave half a reply in the old voice, so it dims and
+                    reports itself disabled while he speaks or thinks. */}
+                <Pressable
+                    onPress={() => setCharacterPickerVisible(true)}
+                    disabled={characterChipDisabled}
+                    accessibilityRole="button"
+                    accessibilityLabel={translateUiString(SOLON_CHARACTER_CHIP_A11Y)}
+                    accessibilityState={{ disabled: characterChipDisabled }}
+                    style={[styles.header, characterChipDisabled && styles.headerDisabled]}
+                >
+                    <Text style={styles.headerTitle}>Solon</Text>
+                    <Text style={styles.headerTimer}>{elapsedLabel}</Text>
+                </Pressable>
+                <View style={styles.headerSideRight}>
                     <Pressable
                         onPress={openHeaderMenu}
                         hitSlop={12}
                         accessibilityRole="button"
                         accessibilityLabel={translateUiString('Call options')}
                     >
-                        <MoreVertical size={22} color="#F9FAFB" />
+                        <MoreVertical size={22} color={textTok.primary} />
                     </Pressable>
                 </View>
             </View>
@@ -1230,14 +1263,14 @@ export default function SolonCall() {
                     accessibilityLabel={translateUiString('Interrupt Solon')}
                     accessibilityHint={translateUiString('Stops Solon talking so you can speak')}
                 >
-                    <ParticleOrb
+                    <SolonOrb
                         state={muted && state !== 'speaking' ? 'idle' : state}
                         energy={orbEnergy}
                         reduceMotion={reduceMotion}
                     />
                 </Pressable>
-                {/* No spinner overlay while thinking — the orb's processing state
-                    (fast spin, contraction, scan-line) IS the thinking indicator. */}
+                {/* No spinner overlay while thinking — the orb's thinking state
+                    (the sphere draws in, one point circles it) IS the indicator. */}
             </View>
 
             {/* Keyed on the label so each state change gently fades the new label
@@ -1251,7 +1284,12 @@ export default function SolonCall() {
                     style={styles.stateBlock}
                     accessibilityLiveRegion="polite"
                 >
-                    <Text style={[styles.stateLabel, { color: stateInfo.color }]}>{stateInfo.label}</Text>
+                    {/* One hue: the ORB carries the state now, so a coloured
+                        label would say the same thing twice. An error still
+                        goes red — that one is worth shouting. */}
+                    <Text style={[styles.stateLabel, state === 'error' ? { color: danger.base } : null]}>
+                        {stateInfo.label}
+                    </Text>
                     <Text style={styles.stateSubtitle}>{stateInfo.subtitle}</Text>
                 </Animated.View>
             ) : null}
@@ -1296,9 +1334,9 @@ export default function SolonCall() {
                                     <Text style={styles.transcriptIn}>{entry.you}</Text>
                                 </>
                             )}
-                            <Text style={[styles.transcriptCaption, entry.you ? { marginTop: 10 } : undefined]}>
-                                SOLON
-                            </Text>
+                            {/* Spacing comes from transcriptCard's `gap`; an
+                                extra margin here stacked on top of it. */}
+                            <Text style={styles.transcriptCaption}>SOLON</Text>
                             {/* Captions reveal sentence-by-sentence as each chunk
                                 plays; earlier rows always show the full reply. */}
                             <Text style={styles.transcriptOut}>
@@ -1320,15 +1358,6 @@ export default function SolonCall() {
                 )}
             </ScrollView>
 
-            {/* Listening level + dB readout — helps spot a dead mic */}
-            {state === 'listening' && !muted && (
-                <Animated.View entering={reduceMotion ? undefined : FadeIn.duration(220)}>
-                    <Text style={styles.levelText}>
-                        {level <= -150 ? 'no audio' : `${level.toFixed(0)} dB`}
-                    </Text>
-                </Animated.View>
-            )}
-
             <View style={styles.controlsRow}>
                 <View style={styles.controlSlot}>
                     <Pressable
@@ -1339,8 +1368,8 @@ export default function SolonCall() {
                         accessibilityLabel={muted ? translateUiString('Unmute mic') : translateUiString('Mute mic')}
                     >
                         {muted
-                            ? <MicOff size={22} color="#fff" />
-                            : <Mic size={22} color="#fff" />}
+                            ? <MicOff size={22} color={danger.base} />
+                            : <Mic size={22} color={textTok.primary} />}
                     </Pressable>
                     <Text style={styles.controlLabel}>{muted ? 'Unmute' : 'Mute'}</Text>
                 </View>
@@ -1355,7 +1384,7 @@ export default function SolonCall() {
                         accessibilityLabel={speakerOn ? translateUiString('Speaker on') : translateUiString('Speaker off')}
                         accessibilityHint={translateUiString('Plays Solon through the loudspeaker')}
                     >
-                        <Volume2 size={22} color="#fff" />
+                        <Volume2 size={22} color={speakerOn ? accent.light : textTok.primary} />
                     </Pressable>
                     <Text style={styles.controlLabel}>Speaker</Text>
                 </View>
@@ -1370,7 +1399,7 @@ export default function SolonCall() {
                         accessibilityRole="button"
                         accessibilityLabel={translateUiString('End call')}
                     >
-                        <PhoneOff size={28} color="#fff" />
+                        <PhoneOff size={26} color={danger.on} />
                     </Pressable>
                     <Text style={styles.controlLabel}>End call</Text>
                 </View>
@@ -1381,13 +1410,12 @@ export default function SolonCall() {
                         disabled={state !== 'listening' || muted}
                         style={[
                             styles.smallButton,
-                            styles.smallButtonSend,
                             (state !== 'listening' || muted) && styles.smallButtonDisabled,
                         ]}
                         accessibilityRole="button"
                         accessibilityLabel={translateUiString('Send now')}
                     >
-                        <Send size={20} color="#fff" />
+                        <Send size={20} color={state !== 'listening' || muted ? textTok.secondary : accent.light} />
                     </Pressable>
                     <Text style={styles.controlLabel}>Send</Text>
                 </View>
@@ -1424,7 +1452,7 @@ export default function SolonCall() {
 }
 
 const styles = StyleSheet.create({
-    container: { flex: 1, backgroundColor: '#070A12', alignItems: 'center', paddingHorizontal: 24 },
+    container: { flex: 1, backgroundColor: surface.screen, alignItems: 'center', paddingHorizontal: 24 },
     headerRow: {
         flexDirection: 'row',
         alignItems: 'center',
@@ -1432,25 +1460,42 @@ const styles = StyleSheet.create({
         width: '100%',
         marginBottom: 32,
     },
-    headerSide: { width: 32, alignItems: 'flex-end' },
-    header: { alignItems: 'center', flex: 1 },
-    headerEyebrow: { color: '#6B7280', fontSize: 11, letterSpacing: 2, fontWeight: '700' },
-    headerTitle: { color: '#F9FAFB', fontSize: 32, fontWeight: '800', marginTop: 4 },
-    characterChip: {
-        marginTop: 10,
-        paddingHorizontal: 12,
-        paddingVertical: 5,
-        borderRadius: 999,
-        borderWidth: 1,
-        borderColor: 'rgba(249, 250, 251, 0.18)',
+    // 44pt sides so the two header taps clear the minimum touch target.
+    headerSideLeft: { width: 44, alignItems: 'flex-start' },
+    headerSideRight: { width: 44, alignItems: 'flex-end' },
+    header: { alignItems: 'center', flex: 1, gap: 1 },
+    headerDisabled: { opacity: 0.45 },
+    headerTitle: {
+        color: textTok.primary,
+        fontSize: 17,
+        lineHeight: 22,
+        fontFamily: 'Inter_700Bold',
+        letterSpacing: -0.2,
     },
-    characterChipDisabled: { opacity: 0.45 },
-    characterChipText: { color: '#F9FAFB', fontSize: 12.5, fontWeight: '600' },
+    headerTimer: {
+        color: textTok.secondary,
+        fontSize: 12,
+        lineHeight: 16,
+        // Monospace so the digits don't shuffle the title as seconds tick over.
+        fontFamily: 'JetBrainsMono_500Medium',
+    },
     orbWrapper: { alignItems: 'center', justifyContent: 'center', height: 240, width: 240 },
     orbPressable: { alignItems: 'center', justifyContent: 'center', height: 240, width: 240 },
     stateBlock: { alignItems: 'center', marginTop: 28 },
-    stateLabel: { fontSize: 22, fontWeight: '700' },
-    stateSubtitle: { color: '#9CA3AF', fontSize: 13, marginTop: 6 },
+    stateLabel: {
+        color: textTok.primary,
+        fontSize: 22,
+        lineHeight: 28,
+        fontFamily: 'Inter_700Bold',
+    },
+    stateSubtitle: {
+        color: textTok.secondary,
+        fontSize: 14,
+        lineHeight: 20,
+        fontFamily: 'Inter_400Regular',
+        marginTop: 6,
+        textAlign: 'center',
+    },
     transcriptScroll: { flex: 1, width: '100%', marginTop: 8 },
     // Deliberately NO flexGrow/justifyContent here — the same pitfall the chat
     // list documents: growing + bottom-aligning the content container makes the
@@ -1458,29 +1503,56 @@ const styles = StyleSheet.create({
     // plus scrollToEnd on growth gives the same "newest at the bottom" feel.
     transcriptScrollContent: { paddingBottom: 8 },
     transcriptCard: {
-        marginTop: 16,
-        backgroundColor: '#111827',
-        borderRadius: 16,
-        padding: 16,
+        marginTop: 12,
+        backgroundColor: surface.card,
+        borderRadius: radius.control,
+        paddingVertical: 14,
+        paddingHorizontal: 16,
         borderWidth: 1,
-        borderColor: '#1F2937',
+        borderColor: border.hairline,
         width: '100%',
+        gap: 6,
     },
-    transcriptCaption: { color: '#6B7280', fontSize: 10, fontWeight: '700', letterSpacing: 1.2 },
-    transcriptIn: { color: '#D1D5DB', fontSize: 14, marginTop: 4, fontStyle: 'italic' },
-    transcriptOut: { color: '#F9FAFB', fontSize: 14, marginTop: 4 },
-    transcriptMeta: { color: '#6B7280', fontSize: 11, marginTop: 10, textAlign: 'right' },
+    transcriptCaption: {
+        color: textTok.weekday,
+        fontSize: 11,
+        lineHeight: 16,
+        fontFamily: 'Inter_600SemiBold',
+        letterSpacing: 0.4,
+        textTransform: 'uppercase',
+    },
+    transcriptIn: {
+        color: textTok.secondary,
+        fontSize: 15,
+        lineHeight: 22,
+        // Deliberately NO fontFamily: Inter is registered one face per family,
+        // so naming it here makes `fontStyle` a no-op and the quote renders
+        // upright. The system face is the only one with a real italic.
+        fontStyle: 'italic',
+    },
+    transcriptOut: {
+        color: textTok.primary,
+        fontSize: 15,
+        lineHeight: 22,
+        fontFamily: 'Inter_400Regular',
+    },
+    transcriptMeta: {
+        color: textTok.weekday,
+        fontSize: 11,
+        lineHeight: 16,
+        fontFamily: 'Inter_400Regular',
+        marginTop: 10,
+        textAlign: 'right',
+    },
     endCallButton: {
-        width: 76,
-        height: 76,
-        borderRadius: 38,
-        backgroundColor: '#DC2626',
+        width: 72,
+        height: 72,
+        borderRadius: 36,
+        backgroundColor: danger.base,
         alignItems: 'center',
         justifyContent: 'center',
-        shadowColor: '#DC2626',
-        shadowOpacity: 0.5,
-        shadowRadius: 18,
-        shadowOffset: { width: 0, height: 8 },
+        // No glow: an RN shadow on this button read as a smear on Fabric, and
+        // the design gets its emphasis from size and colour instead.
     },
     controlsRow: {
         flexDirection: 'row',
@@ -1494,16 +1566,22 @@ const styles = StyleSheet.create({
         width: 56,
         height: 56,
         borderRadius: 28,
-        backgroundColor: '#1F2937',
+        backgroundColor: surface.card,
         alignItems: 'center',
         justifyContent: 'center',
         borderWidth: 1,
-        borderColor: '#374151',
+        borderColor: border.hairline,
     },
-    smallButtonActive: { backgroundColor: '#F59E0B', borderColor: '#F59E0B' },
-    smallButtonSpeakerOn: { backgroundColor: '#1D4ED8', borderColor: '#3B82F6' },
-    smallButtonSend: { backgroundColor: '#065F46', borderColor: '#10B981' },
+    // Mic off is the one "something is not working the way you expect" state on
+    // this screen, so it is the one that goes red.
+    smallButtonActive: { backgroundColor: danger.wash, borderColor: danger.border },
+    smallButtonSpeakerOn: { backgroundColor: accent.washStrong, borderColor: border.accentStrong },
     smallButtonDisabled: { opacity: 0.35 },
-    controlLabel: { color: '#9CA3AF', fontSize: 11, marginTop: 8, fontWeight: '600' },
-    levelText: { color: '#6B7280', fontSize: 11, marginBottom: 10, fontFamily: 'Inter_600SemiBold' },
+    controlLabel: {
+        color: textTok.secondary,
+        fontSize: 11,
+        lineHeight: 16,
+        fontFamily: 'Inter_600SemiBold',
+        marginTop: 8,
+    },
 });

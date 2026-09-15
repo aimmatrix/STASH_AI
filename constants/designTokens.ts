@@ -55,6 +55,35 @@ export const accent = {
 } as const;
 
 /**
+ * Solon's voice orb — the sphere on the call screen.
+ *
+ * The orb is lit rather than filled, so it needs three stops the flat `accent`
+ * ramp does not carry: a near-white highlight where the light hits, the base
+ * green through the body, and a deep shadow at the far edge. `glow` is the
+ * halo painted behind the sphere; `ring` is the sonar ripple that leaves it
+ * while Solon listens.
+ *
+ * Emerald on purpose: the orb used to be cyan/mint/gold and matched nothing
+ * else in the app. One accent now covers every Solon surface.
+ */
+export const orb = {
+    /** Specular highlight, top-left of the sphere. */
+    highlight: '#6ee7b7',
+    /** Body of the sphere — the same green as `accent.base`. */
+    body: '#10b981',
+    /** Terminator at the far edge, so the sphere reads as round. */
+    shadow: '#047857',
+    /** Halo behind the sphere, at its brightest centre stop. */
+    glow: 'rgba(16,185,129,0.28)',
+    /** Halo's mid stop — carries the falloff out to transparent. */
+    glowMid: 'rgba(16,185,129,0.08)',
+    /** Ripple ring that leaves the sphere while listening. */
+    ring: 'rgba(52,211,153,0.5)',
+    /** Dimmer ring, for the slow orbit drawn while Solon thinks. */
+    ringFaint: 'rgba(52,211,153,0.35)',
+} as const;
+
+/**
  * Destructive / error state. Errors are drawn as a tinted container rather than
  * bare red text so they read as a block the eye can skip once resolved.
  */
@@ -65,6 +94,11 @@ export const danger = {
     wash: 'rgba(239,68,68,0.10)',
     /** Border around an error container. */
     border: 'rgba(239,68,68,0.35)',
+    /**
+     * Label/icon colour ON a filled danger button (End call). Pure white, not
+     * the off-white used elsewhere — on saturated red, an off-white reads dirty.
+     */
+    on: '#ffffff',
 } as const;
 
 export const text = {
@@ -174,6 +208,7 @@ export const designTokens = {
     surface,
     border,
     accent,
+    orb,
     danger,
     text,
     mark,

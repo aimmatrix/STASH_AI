@@ -9,6 +9,12 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    // Solon call screen redesign — 2026-09-15
+    "Change character": "تغيير الشخصية",
+    "End call and go back": "إنهاء المكالمة والعودة",
+    // Solon redesign — 2026-09-15
+    "Talk it through before you spend": "ناقش الأمر قبل أن تنفق",
+    "1 free": "1 مجانية",
     // Username punctuation — 2026-09-13
     "Only letters, numbers, underscores, and periods": "أحرف وأرقام وشرطات سفلية ونقاط فقط",
     "Type a username (3–20 letters, numbers, underscores, or periods) and tap Continue.": "اكتب اسم مستخدم (3–20 حرفًا: أحرف وأرقام وشرطات سفلية أو نقاط) ثم اضغط متابعة.",
@@ -3154,6 +3160,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · خلال {days} يومًا",
   },
   "de": {
+    // Solon call screen redesign — 2026-09-15
+    "Change character": "Charakter wechseln",
+    "End call and go back": "Anruf beenden und zurück",
+    // Solon redesign — 2026-09-15
+    "Talk it through before you spend": "Sprich darüber, bevor du ausgibst",
+    "1 free": "1 gratis",
     // Username punctuation — 2026-09-13
     "Only letters, numbers, underscores, and periods": "Nur Buchstaben, Zahlen, Unterstriche und Punkte",
     "Type a username (3–20 letters, numbers, underscores, or periods) and tap Continue.": "Gib einen Benutzernamen ein (3–20 Zeichen: Buchstaben, Zahlen, Unterstriche oder Punkte) und tippe auf Weiter.",
@@ -6304,6 +6316,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · in {days} Tagen",
   },
   "fr": {
+    // Solon call screen redesign — 2026-09-15
+    "Change character": "Changer de personnage",
+    "End call and go back": "Terminer l'appel et revenir",
+    // Solon redesign — 2026-09-15
+    "Talk it through before you spend": "Parlez-en avant de dépenser",
+    "1 free": "1 gratuit",
     // Username punctuation — 2026-09-13
     "Only letters, numbers, underscores, and periods": "Uniquement des lettres, des chiffres, des traits de soulignement et des points",
     "Type a username (3–20 letters, numbers, underscores, or periods) and tap Continue.": "Saisissez un nom d'utilisateur (3–20 caractères : lettres, chiffres, traits de soulignement ou points) puis appuyez sur Continuer.",
@@ -9455,6 +9473,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · dans {days} jours",
   },
   "es": {
+    // Solon call screen redesign — 2026-09-15
+    "Change character": "Cambiar de personaje",
+    "End call and go back": "Finalizar la llamada y volver",
+    // Solon redesign — 2026-09-15
+    "Talk it through before you spend": "Habla de ello antes de gastar",
+    "1 free": "1 gratis",
     // Username punctuation — 2026-09-13
     "Only letters, numbers, underscores, and periods": "Solo letras, números, guiones bajos y puntos",
     "Type a username (3–20 letters, numbers, underscores, or periods) and tap Continue.": "Escribe un nombre de usuario (3–20 caracteres: letras, números, guiones bajos o puntos) y pulsa Continuar.",
@@ -12606,6 +12630,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · en {days} días",
   },
   "it": {
+    // Solon call screen redesign — 2026-09-15
+    "Change character": "Cambia personaggio",
+    "End call and go back": "Termina la chiamata e torna indietro",
+    // Solon redesign — 2026-09-15
+    "Talk it through before you spend": "Parlane prima di spendere",
+    "1 free": "1 gratuita",
     // Username punctuation — 2026-09-13
     "Only letters, numbers, underscores, and periods": "Solo lettere, numeri, trattini bassi e punti",
     "Type a username (3–20 letters, numbers, underscores, or periods) and tap Continue.": "Digita un nome utente (3–20 caratteri: lettere, numeri, trattini bassi o punti) e tocca Continua.",
@@ -15756,6 +15786,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · tra {days} giorni",
   },
   "nl": {
+    // Solon call screen redesign — 2026-09-15
+    "Change character": "Personage wijzigen",
+    "End call and go back": "Gesprek beëindigen en terug",
+    // Solon redesign — 2026-09-15
+    "Talk it through before you spend": "Bespreek het voordat je uitgeeft",
+    "1 free": "1 gratis",
     // Username punctuation — 2026-09-13
     "Only letters, numbers, underscores, and periods": "Alleen letters, cijfers, onderstrepingstekens en punten",
     "Type a username (3–20 letters, numbers, underscores, or periods) and tap Continue.": "Typ een gebruikersnaam (3–20 tekens: letters, cijfers, underscores of punten) en tik op Doorgaan.",
@@ -18907,6 +18943,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · over {days} dagen",
   },
   "tr": {
+    // Solon call screen redesign — 2026-09-15
+    "Change character": "Karakteri değiştir",
+    "End call and go back": "Aramayı bitir ve geri dön",
+    // Solon redesign — 2026-09-15
+    "Talk it through before you spend": "Harcamadan önce konuş",
+    "1 free": "1 ücretsiz",
     // Username punctuation — 2026-09-13
     "Only letters, numbers, underscores, and periods": "Yalnızca harfler, rakamlar, alt çizgiler ve noktalar",
     "Type a username (3–20 letters, numbers, underscores, or periods) and tap Continue.": "Bir kullanıcı adı yaz (3–20 karakter: harf, rakam, alt çizgi veya nokta) ve Devam'a dokun.",

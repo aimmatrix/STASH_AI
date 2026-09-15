@@ -7,31 +7,32 @@
 //     inline inside the Roast Me heat sheet (compact) and inside the sheet
 //     below (full).
 //   • SolonCharacterPickerSheet — the bottom sheet the chat header chip and
-//     the Profile row open: title, subtitle, the strip, a spoken sample of the
-//     selected character, and Done.
+//     the Profile row open: title, subtitle, a VERTICAL LIST of character
+//     rows, a spoken sample of the selected character, and Done.
 //
 // Built on components/ScreenOverlay, NOT `<Modal transparent>`: a transparent
 // RN Modal torn down across backgrounding can be orphaned as an invisible
 // native window that eats every tap (the dashboard-freeze class documented in
 // ScreenOverlay.tsx). Render the sheet as a direct child of the screen root.
 //
-// The visual idiom is lifted from components/RoastHeatSheet.tsx — same dark
-// card (#0a0a0a on a 0.7 scrim, 20pt radius, 20pt padding) and the same
-// Inter weights — so the two sheets read as one surface. There is deliberately
+// Visuals follow the app's shared design tokens (constants/designTokens.ts):
+// a `surface.card` sheet on a 0.55 scrim, `radius.panel` top corners, and the
+// emerald `accent` ramp throughout — no bespoke colours. There is deliberately
 // no TextInput anywhere in this file, and no ancestor here toggles a shadow*
 // style (an ancestor shadow toggle over a TextInput drops the iOS keyboard).
 //
 // Every visible string comes from lib/solonCharacter.ts and is rendered
 // through components/Text, which source-keys it into the active language.
 
+import { Check } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
+import { accent, border, control, radius, surface, text } from '../constants/designTokens';
 import {
     SOLON_CHARACTER_META,
     SOLON_CHARACTER_ORDER,
     SOLON_CHARACTER_PICKER_A11Y_DISMISS,
     SOLON_CHARACTER_DEFAULT_BADGE,
-    SOLON_CHARACTER_DEFAULT_HINT,
     SOLON_CHARACTER_PICKER_DONE,
     SOLON_CHARACTER_PICKER_SUBTITLE,
     SOLON_CHARACTER_PICKER_TITLE,
@@ -41,10 +42,6 @@ import { Pressable } from './Pressable';
 import { ScreenOverlay, useScreenOverlaySafeInsets } from './ScreenOverlay';
 import { Text } from './Text';
 import { translateUiString } from '../lib/i18n/translationStore';
-
-const ACCENT = '#F97316';
-const CARD_RADIUS = 20;
-const CARD_PAD = 20;
 
 export interface SolonCharacterStripProps {
     value: SolonCharacter;
@@ -63,6 +60,7 @@ export interface SolonCharacterStripProps {
 const CARD_W = 118;
 const CARD_W_COMPACT = 96;
 const CARD_GAP = 10;
+const STRIP_PAD_H = 20;
 
 export function SolonCharacterStrip({
     value,
@@ -181,21 +179,76 @@ export function SolonCharacterPickerSheet({
                 pointerEvents="box-none"
             >
                 <View style={styles.sheet}>
-                    <Text style={styles.title}>{SOLON_CHARACTER_PICKER_TITLE}</Text>
-                    <Text style={styles.subtitle}>{SOLON_CHARACTER_PICKER_SUBTITLE}</Text>
+                    <View style={styles.handleWrap}>
+                        <View style={styles.handle} />
+                    </View>
 
-                    <View style={styles.stripWrap}>
-                        <SolonCharacterStrip value={value} onChange={handleChange} />
+                    {/* Everything above Done scrolls. Six rows already overflow
+                        a short phone; at an accessibility text size the title
+                        and subtitle alone fill the sheet, so anything left
+                        outside this ScrollView becomes unreachable. Done stays
+                        pinned so the way out is always on screen. */}
+                    <ScrollView
+                        style={styles.scrollArea}
+                        contentContainerStyle={styles.scrollContent}
+                        showsVerticalScrollIndicator={false}
+                        bounces={false}
+                    >
+                    <View style={styles.titleBlock}>
+                        <Text style={styles.title}>{SOLON_CHARACTER_PICKER_TITLE}</Text>
+                        <Text style={styles.subtitle}>{SOLON_CHARACTER_PICKER_SUBTITLE}</Text>
+                    </View>
+
+                    <View style={styles.rowsList}>
+                        {SOLON_CHARACTER_ORDER.map((id, index) => {
+                            const meta = SOLON_CHARACTER_META[id];
+                            const selected = id === value;
+                            const isLast = index === SOLON_CHARACTER_ORDER.length - 1;
+                            return (
+                                <Pressable
+                                    key={id}
+                                    onPress={() => handleChange(id)}
+                                    accessibilityRole="radio"
+                                    accessibilityState={{ selected }}
+                                    accessibilityLabel={translateUiString(meta.name)}
+                                    testID={`solon-character-card-${id}`}
+                                    style={[styles.row, isLast ? null : styles.rowDivider]}
+                                >
+                                    <View style={[styles.avatar, selected ? styles.avatarSelected : null]}>
+                                        <Text style={styles.avatarEmoji} translate={false}>
+                                            {meta.emoji}
+                                        </Text>
+                                    </View>
+                                    <View style={styles.rowBody}>
+                                        <Text style={styles.rowName} numberOfLines={1}>
+                                            {meta.name}
+                                        </Text>
+                                        <Text style={styles.rowTagline} numberOfLines={2}>
+                                            {meta.tagline}
+                                        </Text>
+                                    </View>
+                                    <View
+                                        style={[
+                                            styles.indicator,
+                                            selected ? styles.indicatorSelected : styles.indicatorMuted,
+                                        ]}
+                                    >
+                                        {selected ? (
+                                            <Check size={14} color={accent.onAccent} strokeWidth={3} />
+                                        ) : null}
+                                    </View>
+                                </Pressable>
+                            );
+                        })}
                     </View>
 
                     {/* The sample is the point of the sheet: you hear the voice
                         before you commit to it. Keyed by value so a pick
                         visibly swaps the quote. */}
-                    <Text style={styles.defaultHint}>{SOLON_CHARACTER_DEFAULT_HINT}</Text>
-
                     <View style={styles.quote}>
                         <Text style={styles.quoteText}>{sample}</Text>
                     </View>
+                    </ScrollView>
 
                     <Pressable
                         onPress={onDismiss}
@@ -212,102 +265,163 @@ export function SolonCharacterPickerSheet({
     );
 }
 
+/**
+ * The mockup's grab-handle / unselected-indicator wash: a 0.25-alpha slate that
+ * sits between `border.hairline` (0.10) and solid, with no designTokens match.
+ * Declared once so the handle and the row indicators cannot drift apart.
+ */
+const SLATE_25 = 'rgba(148,163,184,0.25)';
+
 const styles = StyleSheet.create({
     overlay: {
         justifyContent: 'flex-end',
     },
     backdrop: {
         ...StyleSheet.absoluteFillObject,
-        backgroundColor: 'rgba(0,0,0,0.7)',
+        backgroundColor: 'rgba(0,0,0,0.55)',
     },
     wrap: {
         flex: 1,
         justifyContent: 'flex-end',
-        paddingHorizontal: 20,
     },
     sheet: {
-        backgroundColor: '#0a0a0a',
-        borderRadius: CARD_RADIUS,
-        borderWidth: 1,
-        borderColor: 'rgba(249,115,22,0.28)',
-        paddingTop: CARD_PAD,
-        paddingBottom: 18,
+        backgroundColor: surface.card,
+        borderTopLeftRadius: radius.panel,
+        borderTopRightRadius: radius.panel,
+        paddingTop: 12,
+        paddingHorizontal: 20,
+        paddingBottom: 34,
+        gap: 18,
         overflow: 'hidden',
+        // Leaves a strip of backdrop so it still reads as a sheet you can tap
+        // out of, while being tall enough that all six rows fit without
+        // scrolling on a full-size phone. Shorter screens scroll.
+        maxHeight: '93%',
+    },
+    scrollArea: {
+        flexGrow: 0,
+        flexShrink: 1,
+    },
+    scrollContent: {
+        gap: 18,
+    },
+    handleWrap: {
+        alignItems: 'center',
+    },
+    handle: {
+        width: 36,
+        height: 4,
+        borderRadius: 2,
+        backgroundColor: SLATE_25,
+    },
+    titleBlock: {
+        gap: 4,
     },
     title: {
-        paddingHorizontal: CARD_PAD,
         fontSize: 20,
         lineHeight: 26,
-        color: '#F9FAFB',
+        letterSpacing: -0.3,
+        color: text.primary,
         fontFamily: 'Inter_800ExtraBold',
     },
     subtitle: {
-        paddingHorizontal: CARD_PAD,
-        marginTop: 6,
         fontSize: 13,
         lineHeight: 19,
-        color: '#9CA3AF',
+        color: text.secondary,
         fontFamily: 'Inter_400Regular',
     },
-    stripWrap: {
-        marginTop: 16,
+    rowsList: {
+        flexDirection: 'column',
     },
-    quote: {
-        marginTop: 16,
-        marginHorizontal: CARD_PAD,
-        paddingVertical: 12,
-        paddingHorizontal: 14,
-        borderRadius: 14,
-        borderLeftWidth: 3,
-        borderLeftColor: ACCENT,
-        backgroundColor: 'rgba(255,255,255,0.045)',
+    row: {
+        minHeight: 60,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 14,
+        paddingVertical: 8,
     },
-    defaultBadge: {
-        marginTop: 6,
-        paddingHorizontal: 8,
-        paddingVertical: 3,
-        borderRadius: 999,
-        backgroundColor: 'rgba(249,115,22,0.16)',
+    rowDivider: {
+        borderBottomWidth: 1,
+        borderBottomColor: border.divider,
     },
-    defaultBadgeText: {
-        fontSize: 10.5,
-        letterSpacing: 0.3,
-        color: '#F97316',
+    avatar: {
+        width: 44,
+        height: 44,
+        borderRadius: 22,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: surface.subtle,
+    },
+    avatarSelected: {
+        backgroundColor: accent.washStrong,
+    },
+    avatarEmoji: {
+        fontSize: 22,
+    },
+    rowBody: {
+        flex: 1,
+        gap: 1,
+    },
+    rowName: {
+        fontSize: 15,
+        lineHeight: 20,
+        color: text.primary,
         fontFamily: 'Inter_600SemiBold',
     },
-    defaultHint: {
-        marginTop: 12,
-        fontSize: 12.5,
-        lineHeight: 17,
-        color: '#8A8A8E',
+    rowTagline: {
+        fontSize: 13,
+        lineHeight: 18,
+        color: text.secondary,
+        fontFamily: 'Inter_400Regular',
+    },
+    indicator: {
+        width: 22,
+        height: 22,
+        borderRadius: 11,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    indicatorMuted: {
+        borderWidth: 1.5,
+        // Same non-token slate wash as `handle` above.
+        borderColor: SLATE_25,
+    },
+    indicatorSelected: {
+        backgroundColor: accent.base,
+    },
+    quote: {
+        borderRadius: radius.control,
+        backgroundColor: surface.subtle,
+        paddingVertical: 12,
+        paddingHorizontal: 14,
     },
     quoteText: {
         fontSize: 14,
         lineHeight: 21,
-        color: '#E5E7EB',
-        fontFamily: 'Inter_500Medium',
         fontStyle: 'italic',
+        // Brighter than text.secondary (per the mockup's quote copy), short of
+        // full text.primary — text.day is the app's existing "brighter grey".
+        color: text.day,
+        fontFamily: 'Inter_400Regular',
     },
     doneBtn: {
-        marginTop: 18,
-        marginHorizontal: CARD_PAD,
-        height: 52,
-        borderRadius: 14,
+        height: control.height,
+        borderRadius: radius.control,
         alignItems: 'center',
         justifyContent: 'center',
-        backgroundColor: ACCENT,
+        backgroundColor: accent.base,
     },
     doneText: {
-        color: '#0B1220',
         fontSize: 16,
-        letterSpacing: -0.1,
+        lineHeight: 22,
+        color: accent.onAccent,
         fontFamily: 'Inter_700Bold',
     },
 
     // ── Strip ──
     stripContent: {
         flexGrow: 1,
-        paddingHorizontal: CARD_PAD,
+        paddingHorizontal: STRIP_PAD_H,
         gap: 10,
     },
     card: {
@@ -324,12 +438,12 @@ const styles = StyleSheet.create({
         paddingHorizontal: 8,
     },
     cardSelected: {
-        borderColor: ACCENT,
-        backgroundColor: 'rgba(249,115,22,0.12)',
+        borderColor: accent.base,
+        backgroundColor: accent.washStrong,
     },
     cardMuted: {
-        borderColor: 'rgba(255,255,255,0.08)',
-        backgroundColor: 'rgba(255,255,255,0.035)',
+        borderColor: border.hairline,
+        backgroundColor: surface.subtle,
     },
     emoji: {
         fontSize: 34,
@@ -344,19 +458,32 @@ const styles = StyleSheet.create({
         fontSize: 13,
         lineHeight: 18,
         textAlign: 'center',
-        color: '#9CA3AF',
+        color: text.weekday,
         fontFamily: 'Inter_700Bold',
     },
     nameSelected: {
-        color: '#F9FAFB',
+        color: text.primary,
     },
     tagline: {
         marginTop: 4,
         fontSize: 11,
         lineHeight: 15,
         textAlign: 'center',
-        color: '#6B7280',
+        color: text.secondary,
         fontFamily: 'Inter_400Regular',
+    },
+    defaultBadge: {
+        marginTop: 6,
+        paddingHorizontal: 8,
+        paddingVertical: 3,
+        borderRadius: 999,
+        backgroundColor: accent.washStrong,
+    },
+    defaultBadgeText: {
+        fontSize: 10.5,
+        letterSpacing: 0.3,
+        color: accent.light,
+        fontFamily: 'Inter_600SemiBold',
     },
 });
 

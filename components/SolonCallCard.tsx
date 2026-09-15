@@ -1,30 +1,25 @@
 // components/SolonCallCard.tsx
 //
-// High-emphasis dashboard entry point for the Solon voice call — the
-// anti-impulse "call your money coach before you buy" ritual. Surfacing this on
-// the dashboard attacks the ~1% voice-discovery problem (only entry points today
-// are a buried Chat-tab button + a one-time feature-tour slide).
+// Dashboard entry point for the Solon voice call — the anti-impulse "call your
+// money coach before you buy" ritual. Surfacing this on the dashboard attacks
+// the ~1% voice-discovery problem (only entry points today are a buried
+// Chat-tab button + a one-time feature-tour slide).
+//
+// A quiet single row matching the app's other dashboard cards, built on
+// constants/designTokens.ts (surface.card + border.hairline, the emerald
+// accent ramp) rather than a bespoke dark-green treatment. The whole card is
+// the press target — there is no separate CTA button.
 //
 // Presentational only: it renders the card and reports taps via onCall. ALL
 // gating (Pro vs the one free 7-day call vs paywall) lives in the parent
 // (app/(tabs)/index.tsx startSolonCall), mirroring chat.tsx's startCall.
 
-import { Phone } from 'lucide-react-native';
+import { ChevronRight, Phone } from 'lucide-react-native';
 import { StyleSheet, View } from 'react-native';
+import { accent, border, surface, text } from '../constants/designTokens';
 import { Text } from './Text';
 import { Pressable } from './Pressable';
 import { translateUiString } from '../lib/i18n/translationStore';
-
-const COLORS = {
-  // Emerald-forward, mirroring the visual weight of the coach / top-goal cards.
-  bg: '#064E3B',
-  border: 'rgba(16,185,129,0.35)',
-  text: '#FFFFFF',
-  textMuted: '#A7F3D0',
-  emerald: '#10B981',
-  badgeBg: 'rgba(16,185,129,0.18)',
-  ctaText: '#04261C',
-};
 
 interface Props {
   /** Start the Solon voice call. Parent owns gating + routing. */
@@ -34,39 +29,44 @@ interface Props {
 }
 
 export function SolonCallCard({ onCall, freeCallAvailable = false }: Props) {
-  const title = translateUiString('Call Solon before you splurge');
-  const subtitle = translateUiString('Talk it through with your money coach before you buy');
-  const callLabel = translateUiString('Call');
+  const title = translateUiString('Call Solon');
+  const subtitle = translateUiString('Talk it through before you spend');
+
+  // The whole card is one button now, so its label has to carry everything a
+  // sighted user reads off it — otherwise VoiceOver announces "Call Solon" and
+  // drops both the pitch and the free-call badge.
+  const a11yLabel = freeCallAvailable
+    ? title + '. ' + subtitle + '. ' + translateUiString('1 free call')
+    : title + '. ' + subtitle;
 
   return (
-    <View style={styles.card}>
-      <View style={styles.row}>
-        <View style={styles.iconWrap}>
-          <Phone size={20} color={COLORS.emerald} strokeWidth={2.5} />
-        </View>
-        <View style={styles.copy}>
-          <View style={styles.titleRow}>
-            <Text style={styles.title} numberOfLines={2}>{title}</Text>
-            {freeCallAvailable ? (
-              <View style={styles.badge}>
-                <Text style={styles.badgeText}>{translateUiString('1 free call')}</Text>
-              </View>
-            ) : null}
-          </View>
-          <Text style={styles.subtitle} numberOfLines={2}>{subtitle}</Text>
-        </View>
+    <Pressable
+      onPress={onCall}
+      style={styles.card}
+      accessibilityRole="button"
+      accessibilityLabel={a11yLabel}
+    >
+      <View style={styles.iconWrap}>
+        <Phone size={20} color={accent.light} strokeWidth={2.5} />
       </View>
-
-      <Pressable
-        onPress={onCall}
-        style={styles.cta}
-        accessibilityRole="button"
-        accessibilityLabel={title}
-      >
-        <Phone size={16} color={COLORS.ctaText} strokeWidth={2.5} />
-        <Text style={styles.ctaText}>{callLabel}</Text>
-      </Pressable>
-    </View>
+      <View style={styles.copy}>
+        {/* The badge sits on the title line rather than the trailing edge:
+            beside the chevron it squeezed the subtitle into an ellipsis at
+            phone width (verified on a 390pt screen). */}
+        <View style={styles.titleRow}>
+          <Text style={styles.title} numberOfLines={1}>{title}</Text>
+          {freeCallAvailable ? (
+            <View style={styles.badge}>
+              <Text style={styles.badgeText}>{translateUiString('1 free')}</Text>
+            </View>
+          ) : null}
+        </View>
+        {/* Two lines: the German and Dutch translations, and any raised text
+            size, do not fit on one — and this line is the whole pitch. */}
+        <Text style={styles.subtitle} numberOfLines={2}>{subtitle}</Text>
+      </View>
+      <ChevronRight size={20} color={text.weekday} strokeWidth={2} />
+    </Pressable>
   );
 }
 
@@ -74,29 +74,28 @@ const styles = StyleSheet.create({
   card: {
     marginHorizontal: 20,
     marginBottom: 20,
-    padding: 16,
+    minHeight: 76,
+    paddingVertical: 14,
+    paddingHorizontal: 16,
     borderRadius: 16,
-    backgroundColor: COLORS.bg,
+    backgroundColor: surface.card,
     borderWidth: 1,
-    borderColor: COLORS.border,
+    borderColor: border.hairline,
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 14,
   },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 12,
-  },
   iconWrap: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: COLORS.badgeBg,
+    backgroundColor: accent.washStrong,
   },
   copy: {
     flex: 1,
-    gap: 4,
+    gap: 2,
   },
   titleRow: {
     flexDirection: 'row',
@@ -105,42 +104,30 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   title: {
+    // Yoga defaults flexShrink to 0, so without this a long translated title
+    // shoves the badge out past the card edge instead of wrapping.
     flexShrink: 1,
-    color: COLORS.text,
+    color: text.primary,
     fontSize: 16,
+    lineHeight: 21,
     fontFamily: 'Inter_700Bold',
   },
   subtitle: {
-    color: COLORS.textMuted,
+    color: text.secondary,
     fontSize: 13,
-    fontFamily: 'Inter_400Regular',
     lineHeight: 18,
+    fontFamily: 'Inter_400Regular',
   },
   badge: {
     paddingHorizontal: 8,
     paddingVertical: 3,
-    borderRadius: 10,
-    backgroundColor: COLORS.badgeBg,
-    borderWidth: 1,
-    borderColor: COLORS.border,
+    borderRadius: 999,
+    backgroundColor: accent.washStrong,
   },
   badgeText: {
-    color: COLORS.textMuted,
+    color: accent.light,
     fontSize: 11,
-    fontFamily: 'Inter_700Bold',
-  },
-  cta: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 13,
-    borderRadius: 12,
-    backgroundColor: COLORS.emerald,
-  },
-  ctaText: {
-    color: COLORS.ctaText,
-    fontSize: 15,
-    fontFamily: 'Inter_700Bold',
+    lineHeight: 14,
+    fontFamily: 'Inter_600SemiBold',
   },
 });
