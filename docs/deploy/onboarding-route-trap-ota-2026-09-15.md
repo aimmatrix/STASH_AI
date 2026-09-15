@@ -20,7 +20,11 @@ Evidence, not inference:
 
 The guard's only escape hatch covered anonymous statement-scan sessions (`isAnonymousUser && inAuthGroup && inLogin`), so every real account stayed stuck.
 
-Not finishing onboarding should keep you **out of the app**. It must never pin you to one screen. Every auth screen a person can deliberately walk to is still outside the app, so standing there is now allowed: `onboarding`, `login`, `signup`, `verify-email`. `confirm-email` is deliberately still redirected — it establishes the session and hands off to onboarding by design.
+**The fix.** "Log in" on the onboarding screen now drops whatever session is on the device before navigating. It used to do that only for the anonymous session the statement scanner leaves behind, so a real account that had never finished onboarding survived into `/login` and the guard threw it straight back. Signing out is also the honest reading of the request: the person is asking to sign in, so the stale session is over either way. They arrive at login as a stranger, and nothing bounces a stranger.
+
+Deliberately NOT done: simply letting a half-onboarded account stand on `/login`. That frees them from the bounce and creates a second dead end, because the login screen navigates nowhere itself — once their sign-in lands they sit on a form they have already completed. A real session on an auth screen now always routes by onboarding status.
+
+Alongside it, the routing decision moved out of the nested ifs in `useProtectedRoute` (where this hid for months) into `lib/authRoute.ts` as a pure function, with all 7 `app/(auth)/` routes enumerated in `__tests__/authRoute.test.ts`. A replace to the route you are already on is now a no-op — that is what made this invisible rather than merely wrong.
 
 Second fix in the same commit: the welcome screen lit the goal row you tapped and then swallowed every further tap, so any failure to advance was permanent and silent. It re-arms after 1.2s if the next screen has not taken over.
 
@@ -35,8 +39,8 @@ Second fix in the same commit: the welcome screen lit the goal row you tapped an
 | `app.json` version vs live App Store version | 2.2.5 == 2.2.5 (iTunes lookup, `&country=gb`) — the update will reach users |
 | `runtimeVersion` policy | `appVersion` — a version mismatch would silently reach nobody |
 | Update URL configured | yes |
-| Gate | tsc 0 errors, expo lint clean, 386 suites / 7785 tests |
-| Regression test | `__tests__/authRoute.test.ts` — verified failing against a replica of the old guard (it returned `/(auth)/onboarding` for login, signup and verify-email), passing after |
+| Gate | tsc 0 errors, expo lint clean, 386 suites / 7789 tests |
+| Regression tests | `__tests__/authRoute.test.ts` — 25 cases: a replica of the old guard was verified returning `/(auth)/onboarding` for login/signup/verify-email, plus a source guard so the `if (isAnonymous)` branch that caused this cannot come back silently. `__tests__/planWelcomeRearm.test.tsx` covers the latch. |
 | Working tree | only `supabase/functions/review-ask-email/index.ts` is modified; a server function, unreachable from the Metro entry point, so it does not enter the bundle |
 
 `eas update` bundles the **working tree, not the commit**. Confirm `git status` still shows nothing bundleable before publishing.
@@ -45,7 +49,7 @@ Second fix in the same commit: the welcome screen lit the goal row you tapped an
 
 Ten commits since the 14 September update (`8cedb08b`). A single `eas update` ships all of them:
 
-- `0ca91616` this fix
+- `0ca91616` + `11b4f35f` this fix
 - `86119e68` shopping lists — a whole new feature
 - `ba152ca1` `5a5cc406` `d73d15cd` `9b5d51f2` Solon characters, real ElevenLabs voices, loudspeaker routing
 - `00622ea1` the paywall annual-plan fix (previously staged, never fired)
