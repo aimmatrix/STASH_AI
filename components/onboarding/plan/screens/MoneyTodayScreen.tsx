@@ -56,8 +56,8 @@ export interface MoneyTodayScreenProps {
     onChangeBalance: (raw: string) => void;
     /** Parsed value, or null when the field cannot be read as a number. */
     balance: number | null;
-    /** Show the inline error — set once Continue has been refused. */
-    showError: boolean;
+    /** Continue has been pressed and refused — say what is missing. */
+    refused: boolean;
     onOpenAddUp: () => void;
     onBack: () => void;
     onContinue: () => void;
@@ -76,13 +76,19 @@ export function MoneyTodayScreen({
     balanceText,
     onChangeBalance,
     balance,
-    showError,
+    refused,
     onOpenAddUp,
     onBack,
     onContinue,
 }: MoneyTodayScreenProps) {
     const insets = useSafeAreaInsets();
     const [focused, setFocused] = React.useState(false);
+
+    // Both errors stay quiet until there is something to say — text that will
+    // not parse, or a Continue that has already been refused. An empty field
+    // nobody has acted on yet is not a mistake, so it is not marked as one.
+    const balanceBad = balance === null && (balanceText.trim() !== '' || refused);
+    const budgetBad = budget === null && budgetText !== undefined && (budgetText.trim() !== '' || refused);
 
     return (
         <View style={p.screen}>
@@ -127,8 +133,8 @@ export function MoneyTodayScreen({
                             style={[
                                 p.field,
                                 p.fieldMoney,
-                                focused && !showError && p.fieldFocus,
-                                showError && p.fieldError,
+                                focused && !balanceBad && p.fieldFocus,
+                                balanceBad && p.fieldError,
                             ]}
                         >
                             <Text style={styles.symbol} translate={false}>{currencySymbol}</Text>
@@ -145,7 +151,7 @@ export function MoneyTodayScreen({
                                 doneAccessory={false}
                             />
                         </View>
-                        {showError ? (
+                        {balanceBad ? (
                             <Text style={p.labelDanger}>
                                 Enter an amount to continue. 0 is fine if that&apos;s where you are.
                             </Text>
@@ -182,7 +188,7 @@ export function MoneyTodayScreen({
                                         onChangeText={onChangeBudget} keyboardType="decimal-pad" placeholder="0"
                                         accessibilityLabel="My budget, including bills" doneAccessory={false} />
                                 </View>
-                                {budget === null && budgetText.trim() !== '' ? (
+                                {budgetBad ? (
                                     <Text style={p.labelDanger}>Choose an amount from zero up to your available balance.</Text>
                                 ) : null}
                             </View>
@@ -201,7 +207,7 @@ export function MoneyTodayScreen({
                 </ScrollView>
 
                 <PlanFooter>
-                    <PlanButton title="Continue" onPress={onContinue} disabled={balance === null || budget === null} />
+                    <PlanButton title="Continue" onPress={onContinue} off={balance === null || budget === null} />
                 </PlanFooter>
             </KeyboardAvoidingView>
         </View>

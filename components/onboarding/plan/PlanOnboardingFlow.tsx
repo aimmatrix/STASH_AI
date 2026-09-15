@@ -188,7 +188,9 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     /* ------------------------------------------------------------ ui state */
 
     const [sheet, setSheet] = useState<SheetName>(null);
-    const [balanceTouched, setBalanceTouched] = useState(false);
+    // Set when Continue is pressed on an incomplete money step. The screen
+    // keeps its errors quiet until then, so an untouched field is never scolded.
+    const [continueRefused, setContinueRefused] = useState(false);
     const [editingPayment, setEditingPayment] = useState<PlanPayment | null>(null);
 
     // Statement
@@ -489,12 +491,12 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                     onChooseBuilder={() => patch({ buildBudget: true, budgetText: undefined, categoryBudget: undefined })}
                     onChangeBudget={(raw) => patch({ budgetText: raw, buildBudget: false, categoryBudget: undefined })}
                     balanceText={draft.balanceText}
-                    onChangeBalance={(raw) => { setBalanceTouched(true); patch({ balanceText: raw }); }}
+                    onChangeBalance={(raw) => patch({ balanceText: raw })}
                     balance={balance}
-                    showError={balanceTouched && balance === null && draft.balanceText.trim() !== ''}
+                    refused={continueRefused}
                     onOpenAddUp={() => setSheet('addup')}
                     onBack={() => goTo('welcome')}
-                    onContinue={() => { if (balance !== null && budget !== null) goTo('date'); else setBalanceTouched(true); }}
+                    onContinue={() => { if (balance !== null && budget !== null) goTo('date'); else setContinueRefused(true); }}
                 />
             ) : null}
 
@@ -652,7 +654,6 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                 onClose={() => setSheet(null)}
                 currencySymbol={draft.currencySymbol}
                 onUseTotal={(total) => {
-                    setBalanceTouched(true);
                     patch({ balanceText: String(total) });
                     setSheet(null);
                 }}

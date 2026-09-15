@@ -8,7 +8,7 @@ const props = (over: Partial<React.ComponentProps<typeof MoneyTodayScreen>> = {}
     currencySymbol: '£', currencyCode: 'GBP', onOpenLocale: jest.fn(),
     goal: 'last' as const, budgetText: undefined, budget: null,
     buildBudget: false, onChooseBuilder: jest.fn(), onChangeBudget: jest.fn(),
-    balanceText: '', onChangeBalance: jest.fn(), balance: null, showError: false,
+    balanceText: '', onChangeBalance: jest.fn(), balance: null, refused: false,
     onOpenAddUp: jest.fn(), onBack: jest.fn(), onContinue: jest.fn(), ...over,
 });
 
@@ -39,4 +39,51 @@ test('the currency beside the amount field opens the currency sheet', () => {
 
     fireEvent.press(ui.getByLabelText('Change currency'));
     expect(onOpenLocale).toHaveBeenCalledTimes(1);
+});
+
+/**
+ * Continue is the only way forward (a decimal pad has no return key), and it
+ * was `disabled` on exactly the condition its own onPress guarded — so the
+ * `else` that was written to explain the refusal could never run, and a tap on
+ * a dim button did nothing at all. It is now `off`: dim, but pressable, so the
+ * press can say what is missing.
+ */
+test('Continue is pressable while the form is incomplete, so the tap can explain', () => {
+    const onContinue = jest.fn();
+    const ui = render(<MoneyTodayScreen {...props({ onContinue })} />);
+    fireEvent.press(ui.getByLabelText('Continue'));
+    expect(onContinue).toHaveBeenCalledTimes(1);
+});
+
+test('a refused Continue names the missing amount even when nothing was typed', () => {
+    const ui = render(<MoneyTodayScreen {...props()} />);
+    // Nothing typed and nothing refused yet: no nagging.
+    expect(ui.queryByText(/Enter an amount to continue/)).toBeNull();
+
+    ui.rerender(<MoneyTodayScreen {...props({ refused: true })} />);
+    expect(ui.getByText(/Enter an amount to continue/)).toBeTruthy();
+});
+
+test('typing something unreadable explains itself without waiting for a refusal', () => {
+    const ui = render(<MoneyTodayScreen {...props({ balanceText: '1.2.3', balance: null })} />);
+    expect(ui.getByText(/Enter an amount to continue/)).toBeTruthy();
+});
+
+/**
+ * The second dead end: choosing "Set my own amount" and leaving it empty also
+ * parses to null, so Continue refused with the budget hint hidden behind its
+ * own non-empty guard.
+ */
+test('a refused Continue names an empty custom budget too', () => {
+    const empty = { balanceText: '640', balance: 640, budgetText: '', budget: null };
+    const ui = render(<MoneyTodayScreen {...props(empty)} />);
+    expect(ui.queryByText(/Choose an amount from zero/)).toBeNull();
+
+    ui.rerender(<MoneyTodayScreen {...props({ ...empty, refused: true })} />);
+    expect(ui.getByText(/Choose an amount from zero/)).toBeTruthy();
+});
+
+test('a budget over the balance still explains itself immediately', () => {
+    const ui = render(<MoneyTodayScreen {...props({ balanceText: '640', balance: 640, budgetText: '900', budget: null })} />);
+    expect(ui.getByText(/Choose an amount from zero/)).toBeTruthy();
 });

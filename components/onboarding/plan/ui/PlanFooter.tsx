@@ -46,8 +46,16 @@ export interface PlanButtonProps {
     title: string;
     onPress: () => void;
     variant?: PlanButtonVariant;
-    /** Dimmed and inert — the design's `.off`, used for un-met preconditions. */
+    /** Dimmed AND inert. For an action that genuinely cannot run yet. */
     disabled?: boolean;
+    /**
+     * Dimmed but still pressable — the design's `.off` for a precondition the
+     * press itself should explain. `disabled` on a form's submit is a dead tap:
+     * the handler never runs, so the "here is what's missing" branch behind it
+     * can never run either, and the user is left with a grey button and no
+     * reason. Prefer `off` wherever a refusal has something to say.
+     */
+    off?: boolean;
     /** Leading glyph (a plus, a provider mark). */
     icon?: React.ReactNode;
     /** Trailing glyph (a chevron on the "Help me add it up" row). */
@@ -66,6 +74,7 @@ export function PlanButton({
     onPress,
     variant = 'primary',
     disabled = false,
+    off = false,
     icon,
     trailing,
     spread = false,
@@ -79,7 +88,7 @@ export function PlanButton({
                 styles.button,
                 variantStyles[variant],
                 spread && styles.buttonSpread,
-                disabled && styles.buttonOff,
+                (disabled || off) && styles.buttonOff,
                 style,
             ]}
             onPress={onPress}
