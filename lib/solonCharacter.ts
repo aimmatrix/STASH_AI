@@ -12,7 +12,8 @@
  *   desi_aunty   — sweet on the surface, savage underneath; "beta".
  *   posh_banker  — dry City understatement; "Declined."
  *   gen_z_bestie — chaotic loyal best friend; "bestie, no."
- *   wise_shifu   — unhurried elder; answers an impulse buy with a proverb.
+ *   wise_shifu   — mischievous elder with practical wisdom.
+ *   hype_man     — Recap; high energy, warm, repeats the decisive numbers.
  * The character changes DELIVERY only — every number and the verdict are
  * unchanged. Written as affectionate parody: never accent spelling, never a
  * joke at the person. A character replaces the coaching-style dial on Solon
@@ -28,7 +29,7 @@
  * translations (pinned by __tests__/solonCharacterI18n.test.ts).
  */
 
-export type SolonCharacter = 'solon' | 'african_mum' | 'desi_aunty' | 'posh_banker' | 'gen_z_bestie' | 'wise_shifu';
+export type SolonCharacter = 'solon' | 'african_mum' | 'desi_aunty' | 'posh_banker' | 'gen_z_bestie' | 'wise_shifu' | 'hype_man';
 
 export const SOLON_CHARACTER_ORDER: readonly SolonCharacter[] = [
     'solon',
@@ -37,6 +38,7 @@ export const SOLON_CHARACTER_ORDER: readonly SolonCharacter[] = [
     'posh_banker',
     'gen_z_bestie',
     'wise_shifu',
+    'hype_man',
 ];
 
 export const DEFAULT_SOLON_CHARACTER: SolonCharacter = 'solon';
@@ -91,6 +93,12 @@ export const SOLON_CHARACTER_META: Record<SolonCharacter, SolonCharacterMeta> = 
         emoji: '💅',
         tagline: 'Chaotic. Loyal. Has seen your bank app.',
         sample: 'Bestie, no. It’s giving overdraft.',
+    },
+    hype_man: {
+        name: 'Hype Man',
+        emoji: '🎤',
+        tagline: 'Big hype. Real numbers. One more recap.',
+        sample: 'Whoa, wait — £40 leaves £15? That’s fifteen left after forty out. Let’s pause this one.',
     },
     wise_shifu: {
         name: 'Wise Shifu',

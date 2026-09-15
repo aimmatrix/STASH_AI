@@ -57,11 +57,16 @@ const BESTIE: Tuning = { stability: 0.30, similarity_boost: 0.78, style: 0.65, u
 // (clips in docs/verification/2026-09-15-shifu-lively).
 const SHIFU: Tuning = { stability: 0.35, similarity_boost: 0.80, style: 0.60, use_speaker_boost: true, speed: 1.12 };
 
+// Blackwood is an existing account-library voice (see audition list above).
+// This is an original delivery using that stock voice, not a performer clone.
+const HYPE_MAN: Tuning = { stability: 0.30, similarity_boost: 0.78, style: 0.65, use_speaker_boost: true, speed: 1.16 };
+
 export const CHARACTER_TTS: Record<string, CharacterTts> = {
   african_mum: { provider: 'eleven', voiceId: 'reGkImJki7uJOve2F4A0', settings: MUM },
   desi_aunty: { provider: 'eleven', voiceId: 'gM97WcXnv5iYPHhVZJN8', settings: AUNTY },
   posh_banker: { provider: 'eleven', voiceId: 'y0SYydk17lMbUIUvSf3N', settings: BANKER },
   gen_z_bestie: { provider: 'eleven', voiceId: '45Ax8wdajmGTaLOJAJwK', settings: BESTIE },
+  hype_man: { provider: 'eleven', voiceId: 'agL69Vji082CshT65Tcy', settings: HYPE_MAN },
   wise_shifu: { provider: 'eleven', voiceId: 'NIkIuJZ8oQMuKZqwKtnm', settings: SHIFU },
 };
 

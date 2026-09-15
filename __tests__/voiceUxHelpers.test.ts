@@ -180,7 +180,8 @@ describe('buildGreeting', () => {
     // The costume used to fall off in the first sentence of the call.
     expect(buildGreeting({ character: 'african_mum' })).toBe('Mommy is listening. What are you about to buy?');
     expect(buildGreeting({ character: 'wise_shifu' })).toContain('Shifu');
-    for (const c of ['african_mum', 'desi_aunty', 'posh_banker', 'gen_z_bestie', 'wise_shifu']) {
+    expect(buildGreeting({ character: 'hype_man' })).toContain('Recap');
+    for (const c of ['african_mum', 'desi_aunty', 'posh_banker', 'gen_z_bestie', 'wise_shifu', 'hype_man']) {
       expect(buildGreeting({ character: c })).not.toContain('Solon');
     }
   });

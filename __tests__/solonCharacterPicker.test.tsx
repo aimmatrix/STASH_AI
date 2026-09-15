@@ -66,8 +66,8 @@ describe('SolonCharacterPickerSheet', () => {
                 onDismiss={jest.fn()}
             />,
         );
-        fireEvent.press(getByTestId('solon-character-card-african_mum'));
-        expect(onSelect).toHaveBeenCalledWith('african_mum');
+        fireEvent.press(getByTestId('solon-character-card-hype_man'));
+        expect(onSelect).toHaveBeenCalledWith('hype_man');
     });
 
     it('marks only the current value selected, and Done dismisses', () => {
