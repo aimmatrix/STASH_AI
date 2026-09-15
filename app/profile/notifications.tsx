@@ -93,6 +93,12 @@ export default function NotificationsScreen() {
     const [subPriceIncreasePct, setSubPriceIncreasePct] = useState(10);
     const [notifyOverduePayment, setNotifyOverduePayment] = useState(true);
     const [notifyPersonalityDrift, setNotifyPersonalityDrift] = useState(true);
+    const [notifySplitReminder, setNotifySplitReminder] = useState(true);
+    const [notifyAppUpdate, setNotifyAppUpdate] = useState(true);
+    // False until the 20260915150000 columns actually load — hiding the
+    // toggles (and omitting them from upsert) so a missing migration cannot
+    // break every other pref on this screen.
+    const [nudgePrefsSupported, setNudgePrefsSupported] = useState(false);
     const [cardPrefsLoading, setCardPrefsLoading] = useState(false);
     const [cardPrefsError, setCardPrefsError] = useState<string | null>(null);
     const cardPrefsHydratedRef = useRef(false);
@@ -123,16 +129,13 @@ export default function NotificationsScreen() {
             setCardPrefsLoading(true);
             cardPrefsHydratedRef.current = false;
 
-            const { data, error } = await supabase
-                .from('user_notification_prefs')
-                .select(
-                    'notify_streak_reminder, notify_card_due, card_due_lead_days, notify_card_utilization, card_utilization_threshold, notify_sub_price_increase, sub_price_increase_pct, notify_overdue_payment, notify_personality_drift',
-                )
-                .eq('user_id', user.id)
-                .maybeSingle();
+            const BASE_PREF_COLS =
+                'notify_streak_reminder, notify_card_due, card_due_lead_days, notify_card_utilization, card_utilization_threshold, notify_sub_price_increase, sub_price_increase_pct, notify_overdue_payment, notify_personality_drift';
+            const NUDGE_PREF_COLS = 'notify_split_reminder, notify_app_update';
 
-            if (cancelled) return;
-
+            // Declared up front (rather than inferred from the first query) so
+            // both the wide select and the narrower 42703 fallback can assign
+            // into it without a structural type mismatch between the two.
             type NotificationPrefsRow = {
                 notify_streak_reminder: boolean | null;
                 notify_card_due: boolean | null;
@@ -143,7 +146,30 @@ export default function NotificationsScreen() {
                 sub_price_increase_pct: number | null;
                 notify_overdue_payment: boolean | null;
                 notify_personality_drift: boolean | null;
+                notify_split_reminder?: boolean | null;
+                notify_app_update?: boolean | null;
             };
+
+            const first = await supabase
+                .from('user_notification_prefs')
+                .select(`${BASE_PREF_COLS}, ${NUDGE_PREF_COLS}`)
+                .eq('user_id', user.id)
+                .maybeSingle();
+            let data = first.data as NotificationPrefsRow | null;
+            let error = first.error;
+            let nudgeSupported = !error;
+            if (error?.code === '42703') {
+                const fallback = await supabase
+                    .from('user_notification_prefs')
+                    .select(BASE_PREF_COLS)
+                    .eq('user_id', user.id)
+                    .maybeSingle();
+                data = fallback.data as NotificationPrefsRow | null;
+                error = fallback.error;
+                nudgeSupported = false;
+            }
+
+            if (cancelled) return;
 
             if (error) {
                 console.error('[profile/notifications] card notification prefs load:', error.message);
@@ -156,6 +182,9 @@ export default function NotificationsScreen() {
                 setSubPriceIncreasePct(10);
                 setNotifyOverduePayment(true);
                 setNotifyPersonalityDrift(true);
+                setNotifySplitReminder(true);
+                setNotifyAppUpdate(true);
+                setNudgePrefsSupported(false);
                 setCardPrefsError('Could not load reminder settings.');
             } else if (!data) {
                 setNotifyStreakReminder(true);
@@ -167,6 +196,9 @@ export default function NotificationsScreen() {
                 setSubPriceIncreasePct(10);
                 setNotifyOverduePayment(true);
                 setNotifyPersonalityDrift(true);
+                setNotifySplitReminder(true);
+                setNotifyAppUpdate(true);
+                setNudgePrefsSupported(nudgeSupported);
                 setCardPrefsError(null);
             } else {
                 const row = data as NotificationPrefsRow;
@@ -179,6 +211,9 @@ export default function NotificationsScreen() {
                 setSubPriceIncreasePct(normalizeSubPriceIncreasePct(row.sub_price_increase_pct));
                 setNotifyOverduePayment(row.notify_overdue_payment ?? true);
                 setNotifyPersonalityDrift(row.notify_personality_drift ?? true);
+                setNotifySplitReminder(row.notify_split_reminder ?? true);
+                setNotifyAppUpdate(row.notify_app_update ?? true);
+                setNudgePrefsSupported(nudgeSupported);
                 setCardPrefsError(null);
             }
 
@@ -253,7 +288,7 @@ export default function NotificationsScreen() {
         const handle = setTimeout(() => {
             void (async () => {
                 setCardPrefsError(null);
-                const payload = {
+                const payload: Record<string, unknown> = {
                     user_id: user.id,
                     notify_streak_reminder: notifyStreakReminder,
                     notify_card_due: notifyCardDue,
@@ -265,6 +300,10 @@ export default function NotificationsScreen() {
                     notify_overdue_payment: notifyOverduePayment,
                     notify_personality_drift: notifyPersonalityDrift,
                 };
+                if (nudgePrefsSupported) {
+                    payload.notify_split_reminder = notifySplitReminder;
+                    payload.notify_app_update = notifyAppUpdate;
+                }
                 const { error } = await supabase
                     .from('user_notification_prefs')
                     .upsert(payload, { onConflict: 'user_id' });
@@ -287,6 +326,9 @@ export default function NotificationsScreen() {
         subPriceIncreasePct,
         notifyOverduePayment,
         notifyPersonalityDrift,
+        notifySplitReminder,
+        notifyAppUpdate,
+        nudgePrefsSupported,
         user?.id,
     ]);
 
@@ -584,7 +626,7 @@ export default function NotificationsScreen() {
 
                     <View style={styles.divider} />
 
-                    <View style={[styles.row, styles.rowLast]}>
+                    <View style={[styles.row, !nudgePrefsSupported && styles.rowLast]}>
                         <View style={{ flex: 1 }}>
                             <Text style={styles.rowLabel}>Spending habit changes</Text>
                             <Text style={styles.rowHint}>A heads-up when your spending shifts from your usual</Text>
@@ -606,6 +648,51 @@ export default function NotificationsScreen() {
                             />
                         )}
                     </View>
+
+                    {nudgePrefsSupported ? (
+                        <>
+                            <View style={styles.divider} />
+                            <View style={styles.row}>
+                                <Text style={styles.rowLabel}>{translateUiString('Split bill reminders')}</Text>
+                                {cardPrefsLoading ? (
+                                    <ActivityIndicator color={COLORS.emerald} />
+                                ) : (
+                                    <Switch
+                                        value={notifySplitReminder}
+                                        onValueChange={(v) => {
+                                            setNotifySplitReminder(v);
+                                            Haptics.selectionAsync().catch(() => {});
+                                        }}
+                                        trackColor={{ false: '#333333', true: COLORS.emerald }}
+                                        thumbColor={notifySplitReminder ? '#FFFFFF' : '#666666'}
+                                        accessible={true}
+                                        accessibilityRole="switch"
+                                        accessibilityLabel={translateUiString('Split bill reminders')}
+                                    />
+                                )}
+                            </View>
+                            <View style={styles.divider} />
+                            <View style={[styles.row, styles.rowLast]}>
+                                <Text style={styles.rowLabel}>{translateUiString('App updates')}</Text>
+                                {cardPrefsLoading ? (
+                                    <ActivityIndicator color={COLORS.emerald} />
+                                ) : (
+                                    <Switch
+                                        value={notifyAppUpdate}
+                                        onValueChange={(v) => {
+                                            setNotifyAppUpdate(v);
+                                            Haptics.selectionAsync().catch(() => {});
+                                        }}
+                                        trackColor={{ false: '#333333', true: COLORS.emerald }}
+                                        thumbColor={notifyAppUpdate ? '#FFFFFF' : '#666666'}
+                                        accessible={true}
+                                        accessibilityRole="switch"
+                                        accessibilityLabel={translateUiString('App updates')}
+                                    />
+                                )}
+                            </View>
+                        </>
+                    ) : null}
                 </View>
 
                 {cardPrefsError ? <Text style={styles.errorText}>{cardPrefsError}</Text> : null}

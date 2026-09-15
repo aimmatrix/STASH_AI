@@ -6,7 +6,7 @@
 // Friends tab. Matches the app's dark-blue / 1F2937 surface language.
 
 import { useMemo, useState } from 'react';
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { TextInput } from './TextInput';
@@ -42,6 +42,10 @@ interface Props {
     /** Free-text filter against username + full_name. Case-insensitive. */
     searchQuery?: string;
     collapsible?: boolean;
+    /** Initial open state when `collapsible`. Defaults to open. */
+    defaultExpanded?: boolean;
+    /** Close the list after the user selects a friend (not on deselect). */
+    collapseOnSelect?: boolean;
 }
 
 export function FriendPicker({
@@ -53,13 +57,30 @@ export function FriendPicker({
     emptyHint,
     searchQuery,
     collapsible = false,
+    defaultExpanded = true,
+    collapseOnSelect = false,
 }: Props) {
     const { data, loading } = useFriends();
-    const [expanded, setExpanded] = useState(true);
+    const [expanded, setExpanded] = useState(defaultExpanded);
     const [query, setQuery] = useState('');
     const filter = searchQuery ?? query;
     const selectedSet = useMemo(() => new Set(selectedUserIds), [selectedUserIds]);
     const disabledSet = useMemo(() => new Set(disabledUserIds ?? []), [disabledUserIds]);
+
+    const selectedNames = useMemo(() => (
+        selectedUserIds.map((id) => {
+            const f = data.friends.find((x) => x.user_id === id);
+            if (!f) return null;
+            return resolveDisplayName(f, '').trim() || `@${f.username}`;
+        }).filter((n): n is string => !!n)
+    ), [selectedUserIds, data.friends]);
+
+    const headerTitle = (() => {
+        const base = label ?? 'Friends';
+        if (!expanded && selectedNames.length > 0) return `${base} · ${selectedNames.join(', ')}`;
+        if (expanded) return `${base} (${selectedUserIds.length} selected)`;
+        return base;
+    })();
 
     const visibleFriends = useMemo(() => {
         const q = filter.trim().toLowerCase();
@@ -70,13 +91,72 @@ export function FriendPicker({
         );
     }, [data.friends, filter]);
 
+    const friendRows = visibleFriends.map((f) => {
+        const selected = selectedSet.has(f.user_id);
+        const disabled = disabledSet.has(f.user_id);
+        // Prefer nickname → full_name → username (helper handles
+        // missing nickname gracefully if the friends RPC ever
+        // adds it). Falls back to the @handle when no display
+        // name exists.
+        const resolvedName = resolveDisplayName(f, '').trim();
+        const primary = resolvedName || `@${f.username}`;
+        const secondary = resolvedName ? `@${f.username}` : null;
+        const seed = resolvedName || f.username;
+        const initial = (resolvedName[0] ?? f.username[0] ?? '?').toUpperCase();
+        return (
+            <Pressable
+                key={f.user_id}
+                onPress={() => {
+                    if (disabled) return;
+                    onToggle(f.user_id);
+                    if (collapsible && collapseOnSelect && !selected) setExpanded(false);
+                }}
+                disabled={disabled}
+                style={({ pressed }) => [
+                    disabled && styles.rowDisabled,
+                    pressed && !disabled && styles.rowPressed,
+                ]}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: selected, disabled }}
+                accessibilityLabel={`${primary}${secondary ? ' ' + secondary : ''}${selected ? ' (selected)' : ''}`}
+            >
+                <View style={styles.row}>
+                    <View style={[styles.avatar, { backgroundColor: avatarColor(seed) }]}>
+                        <Text style={styles.avatarText}>{initial}</Text>
+                    </View>
+                    <View style={styles.rowText}>
+                        <View style={styles.primaryRow}>
+                            <Text style={[styles.primary, styles.primaryName]} numberOfLines={1}>{primary}</Text>
+                            <VerifiedBadge isVerified={f.is_verified} size="sm" style={{ marginLeft: 6 }} />
+                            <ProBadge isPro={f.is_pro} size="sm" interactive={false} style={{ marginLeft: 6 }} />
+                        </View>
+                        {secondary ? (
+                            <Text style={styles.secondary} numberOfLines={1}>{secondary}</Text>
+                        ) : null}
+                    </View>
+                    {disabled ? (
+                        <Text style={styles.tagMuted}>{disabledTag ?? 'Added'}</Text>
+                    ) : (
+                        <View style={[styles.checkbox, selected && styles.checkboxOn]}>
+                            {selected ? <Check size={16} color="#000000" strokeWidth={3} /> : null}
+                        </View>
+                    )}
+                </View>
+            </Pressable>
+        );
+    });
+
     return (
         <View style={styles.wrap}>
             {collapsible ? (
-                <Pressable onPress={() => setExpanded(v => !v)} accessibilityRole="button"
-                    accessibilityLabel={label ?? 'Friends'} accessibilityState={{ expanded }}
-                    style={{ flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: 8 }}>
-                    <Text style={styles.label}>{label ?? 'Friends'} ({selectedUserIds.length} selected)</Text>
+                <Pressable
+                    onPress={() => setExpanded((v) => !v)}
+                    accessibilityRole="button"
+                    accessibilityLabel={headerTitle}
+                    accessibilityState={{ expanded }}
+                    style={styles.collapseHeader}
+                >
+                    <Text style={styles.collapseLabel} numberOfLines={1}>{headerTitle}</Text>
                     {expanded ? <ChevronUp size={18} color={TEXT_MUTED} /> : <ChevronDown size={18} color={TEXT_MUTED} />}
                 </Pressable>
             ) : label ? <Text style={styles.label}>{label}</Text> : null}
@@ -104,59 +184,18 @@ export function FriendPicker({
                     <Users size={20} color={TEXT_MUTED} />
                     <Text style={styles.emptyText}>No friends match that search.</Text>
                 </View>
+            ) : collapsible ? (
+                <ScrollView
+                    style={styles.listScroll}
+                    contentContainerStyle={styles.list}
+                    nestedScrollEnabled
+                    keyboardShouldPersistTaps="handled"
+                    showsVerticalScrollIndicator
+                >
+                    {friendRows}
+                </ScrollView>
             ) : (
-                <View style={styles.list}>
-                    {visibleFriends.map((f) => {
-                        const selected = selectedSet.has(f.user_id);
-                        const disabled = disabledSet.has(f.user_id);
-                        // Prefer nickname → full_name → username (helper handles
-                        // missing nickname gracefully if the friends RPC ever
-                        // adds it). Falls back to the @handle when no display
-                        // name exists.
-                        const resolvedName = resolveDisplayName(f, '').trim();
-                        const primary = resolvedName || `@${f.username}`;
-                        const secondary = resolvedName ? `@${f.username}` : null;
-                        const seed = resolvedName || f.username;
-                        const initial = (resolvedName[0] ?? f.username[0] ?? '?').toUpperCase();
-                        return (
-                            <Pressable
-                                key={f.user_id}
-                                onPress={() => { if (!disabled) onToggle(f.user_id); }}
-                                disabled={disabled}
-                                style={({ pressed }) => [
-                                    disabled && styles.rowDisabled,
-                                    pressed && !disabled && styles.rowPressed,
-                                ]}
-                                accessibilityRole="checkbox"
-                                accessibilityState={{ checked: selected, disabled }}
-                                accessibilityLabel={`${primary}${secondary ? ' ' + secondary : ''}${selected ? ' (selected)' : ''}`}
-                            >
-                                <View style={styles.row}>
-                                    <View style={[styles.avatar, { backgroundColor: avatarColor(seed) }]}>
-                                        <Text style={styles.avatarText}>{initial}</Text>
-                                    </View>
-                                    <View style={styles.rowText}>
-                                        <View style={styles.primaryRow}>
-                                            <Text style={[styles.primary, styles.primaryName]} numberOfLines={1}>{primary}</Text>
-                                            <VerifiedBadge isVerified={f.is_verified} size="sm" style={{ marginLeft: 6 }} />
-                                            <ProBadge isPro={f.is_pro} size="sm" interactive={false} style={{ marginLeft: 6 }} />
-                                        </View>
-                                        {secondary ? (
-                                            <Text style={styles.secondary} numberOfLines={1}>{secondary}</Text>
-                                        ) : null}
-                                    </View>
-                                    {disabled ? (
-                                        <Text style={styles.tagMuted}>{disabledTag ?? 'Added'}</Text>
-                                    ) : (
-                                        <View style={[styles.checkbox, selected && styles.checkboxOn]}>
-                                            {selected ? <Check size={16} color="#000000" strokeWidth={3} /> : null}
-                                        </View>
-                                    )}
-                                </View>
-                            </Pressable>
-                        );
-                    })}
-                </View>
+                <View style={styles.list}>{friendRows}</View>
             )}
             </>}
         </View>
@@ -171,6 +210,25 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_600SemiBold',
         fontWeight: '600',
     },
+    collapseHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        minHeight: 44,
+        gap: 8,
+        backgroundColor: SURFACE,
+        borderRadius: 10,
+        paddingHorizontal: 12,
+        borderWidth: 1,
+        borderColor: BORDER,
+    },
+    collapseLabel: {
+        flex: 1,
+        fontSize: 14,
+        color: TEXT_MUTED,
+        fontFamily: 'Inter_600SemiBold',
+        fontWeight: '600',
+    },
+    listScroll: { maxHeight: 240 },
     list: { gap: 14 },
     row: {
         flexDirection: 'row',

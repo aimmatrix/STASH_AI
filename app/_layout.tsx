@@ -142,6 +142,13 @@ type NotificationData =
   | { type: 'split_bill_proof'; bill_id: string; participant_id: string }
   | { type: 'split_bill_settled'; bill_id: string }
   | { type: 'split_bill_proof_rejected'; bill_id: string }
+  // Daily settle-up nudges from notify-split-reminder. Debtor lands on the
+  // bill (settle sheet). Creator lands on the person screen, where Send
+  // reminder already lives.
+  | { type: 'split_bill_owed'; bill_id: string; participant_id?: string }
+  | { type: 'split_bill_chase'; bill_id: string; participant_id?: string }
+  // Once-per-store-version nudge from notify-app-update. Opens the App Store.
+  | { type: 'app_update'; store_version?: string }
   | { type: 'friend_request'; request_id: string }
   | { type: 'friend_accepted'; request_id: string }
   | { type: 'goal_chat_message'; goal_id: string }
@@ -328,16 +335,42 @@ function handleTypedNotificationTap(data: unknown): void {
     }
     return;
   }
-  if (data.type === 'split_bill_settled' || data.type === 'split_bill_proof_rejected') {
-    // Both land the debtor on the bill: it shows their running balance and,
-    // after a rejection, the settle sheet they need to try again.
+  if (data.type === 'split_bill_settled' || data.type === 'split_bill_proof_rejected' || data.type === 'split_bill_owed') {
+    // Debtor-facing: the bill shows the running balance and, with ?settle=1,
+    // opens the pay sheet. Proof-rejected / settled land on the same screen
+    // without auto-opening it.
     const billId = typeof (data as { bill_id?: unknown }).bill_id === 'string'
       ? (data as { bill_id: string }).bill_id.trim()
       : '';
     if (billId) {
       const safe = encodeURIComponent(billId);
+      const path = data.type === 'split_bill_owed'
+        ? `/split-bill/${safe}?settle=1`
+        : `/split-bill/${safe}`;
+      pushRoute(path as Href, `stashai://${path}`);
+    }
+    return;
+  }
+  if (data.type === 'split_bill_chase') {
+    // Creator-facing chase: the person screen is where "Send reminder" lives.
+    const d = data as { bill_id?: unknown; participant_id?: unknown };
+    const billId = typeof d.bill_id === 'string' ? d.bill_id.trim() : '';
+    const personId = typeof d.participant_id === 'string' ? d.participant_id.trim() : '';
+    if (personId && billId) {
+      const safePerson = encodeURIComponent(personId);
+      const query = `?bill=${encodeURIComponent(billId)}`;
+      pushRoute(
+        `/split-bill/person/${safePerson}${query}` as Href,
+        `stashai:///split-bill/person/${safePerson}${query}`,
+      );
+    } else if (billId) {
+      const safe = encodeURIComponent(billId);
       pushRoute(`/split-bill/${safe}` as Href, `stashai:///split-bill/${safe}`);
     }
+    return;
+  }
+  if (data.type === 'app_update') {
+    Linking.openURL('https://apps.apple.com/app/id6760971684').catch(() => {});
     return;
   }
   if (data.type === 'goal_chat_message' && typeof (data as { goal_id?: unknown }).goal_id === 'string') {

@@ -9,6 +9,19 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    // Split-bill settle-up reminder — 2026-09-15
+    "Hi {name} — a quick reminder about {title}: {amount} is still outstanding. You can settle up here: {link}": "مرحبًا {name} — تذكير سريع بخصوص {title}: لا يزال {amount} مستحقًا. يمكنك التسوية هنا: {link}",
+    "Still unsettled — worth a nudge": "لم تتم التسوية بعد — تستحق تذكيرًا",
+    "Send reminder": "إرسال تذكير",
+    "Send {name} a reminder": "إرسال تذكير إلى {name}",
+    // App update banner — 2026-09-15
+    "Update available": "يتوفر تحديث",
+    "A new version of Stash AI is ready in the App Store.": "يتوفر إصدار جديد من Stash AI في App Store.",
+    "Update now": "تحديث الآن",
+    "Dismiss update reminder": "تجاهل تذكير التحديث",
+    // Split / app-update push prefs — 2026-09-15
+    "Split bill reminders": "تذكيرات تقسيم الفاتورة",
+    "App updates": "تحديثات التطبيق",
     // Solon call screen redesign — 2026-09-15
     "Change character": "تغيير الشخصية",
     "End call and go back": "إنهاء المكالمة والعودة",
@@ -3160,6 +3173,19 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · خلال {days} يومًا",
   },
   "de": {
+    // Split-bill settle-up reminder — 2026-09-15
+    "Hi {name} — a quick reminder about {title}: {amount} is still outstanding. You can settle up here: {link}": "Hi {name} — kurze Erinnerung zu {title}: {amount} ist noch offen. Hier kannst du ausgleichen: {link}",
+    "Still unsettled — worth a nudge": "Noch offen — eine Erinnerung wert",
+    "Send reminder": "Erinnerung senden",
+    "Send {name} a reminder": "{name} eine Erinnerung senden",
+    // App update banner — 2026-09-15
+    "Update available": "Update verfügbar",
+    "A new version of Stash AI is ready in the App Store.": "Eine neue Version von Stash AI ist im App Store verfügbar.",
+    "Update now": "Jetzt aktualisieren",
+    "Dismiss update reminder": "Update-Erinnerung ausblenden",
+    // Split / app-update push prefs — 2026-09-15
+    "Split bill reminders": "Geteilte-Rechnung-Erinnerungen",
+    "App updates": "App-Updates",
     // Solon call screen redesign — 2026-09-15
     "Change character": "Charakter wechseln",
     "End call and go back": "Anruf beenden und zurück",
@@ -6316,6 +6342,19 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · in {days} Tagen",
   },
   "fr": {
+    // Split-bill settle-up reminder — 2026-09-15
+    "Hi {name} — a quick reminder about {title}: {amount} is still outstanding. You can settle up here: {link}": "Salut {name} — petit rappel pour {title} : {amount} reste à régler. Tu peux régler ça ici : {link}",
+    "Still unsettled — worth a nudge": "Pas encore réglé — ça mérite un rappel",
+    "Send reminder": "Envoyer un rappel",
+    "Send {name} a reminder": "Envoyer un rappel à {name}",
+    // App update banner — 2026-09-15
+    "Update available": "Mise à jour disponible",
+    "A new version of Stash AI is ready in the App Store.": "Une nouvelle version de Stash AI est disponible sur l'App Store.",
+    "Update now": "Mettre à jour",
+    "Dismiss update reminder": "Ignorer le rappel de mise à jour",
+    // Split / app-update push prefs — 2026-09-15
+    "Split bill reminders": "Rappels de note partagée",
+    "App updates": "Mises à jour",
     // Solon call screen redesign — 2026-09-15
     "Change character": "Changer de personnage",
     "End call and go back": "Terminer l'appel et revenir",
@@ -9473,6 +9512,19 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · dans {days} jours",
   },
   "es": {
+    // Split-bill settle-up reminder — 2026-09-15
+    "Hi {name} — a quick reminder about {title}: {amount} is still outstanding. You can settle up here: {link}": "Hola {name} — un recordatorio rápido sobre {title}: aún queda pendiente {amount}. Puedes saldarlo aquí: {link}",
+    "Still unsettled — worth a nudge": "Sin saldar — merece un recordatorio",
+    "Send reminder": "Enviar recordatorio",
+    "Send {name} a reminder": "Enviarle un recordatorio a {name}",
+    // App update banner — 2026-09-15
+    "Update available": "Actualización disponible",
+    "A new version of Stash AI is ready in the App Store.": "Hay una nueva versión de Stash AI disponible en App Store.",
+    "Update now": "Actualizar ahora",
+    "Dismiss update reminder": "Descartar recordatorio de actualización",
+    // Split / app-update push prefs — 2026-09-15
+    "Split bill reminders": "Recordatorios de cuentas divididas",
+    "App updates": "Actualizaciones",
     // Solon call screen redesign — 2026-09-15
     "Change character": "Cambiar de personaje",
     "End call and go back": "Finalizar la llamada y volver",
@@ -12630,6 +12682,19 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · en {days} días",
   },
   "it": {
+    // Split-bill settle-up reminder — 2026-09-15
+    "Hi {name} — a quick reminder about {title}: {amount} is still outstanding. You can settle up here: {link}": "Ciao {name} — un rapido promemoria per {title}: {amount} è ancora da saldare. Puoi saldare qui: {link}",
+    "Still unsettled — worth a nudge": "Non ancora saldato — merita un promemoria",
+    "Send reminder": "Invia promemoria",
+    "Send {name} a reminder": "Invia un promemoria a {name}",
+    // App update banner — 2026-09-15
+    "Update available": "Aggiornamento disponibile",
+    "A new version of Stash AI is ready in the App Store.": "Una nuova versione di Stash AI è disponibile su App Store.",
+    "Update now": "Aggiorna ora",
+    "Dismiss update reminder": "Ignora promemoria di aggiornamento",
+    // Split / app-update push prefs — 2026-09-15
+    "Split bill reminders": "Promemoria conti divisi",
+    "App updates": "Aggiornamenti",
     // Solon call screen redesign — 2026-09-15
     "Change character": "Cambia personaggio",
     "End call and go back": "Termina la chiamata e torna indietro",
@@ -15786,6 +15851,19 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · tra {days} giorni",
   },
   "nl": {
+    // Split-bill settle-up reminder — 2026-09-15
+    "Hi {name} — a quick reminder about {title}: {amount} is still outstanding. You can settle up here: {link}": "Hoi {name} — een snelle herinnering over {title}: {amount} staat nog open. Je kunt hier afrekenen: {link}",
+    "Still unsettled — worth a nudge": "Nog open — verdient een herinnering",
+    "Send reminder": "Herinnering versturen",
+    "Send {name} a reminder": "Stuur {name} een herinnering",
+    // App update banner — 2026-09-15
+    "Update available": "Update beschikbaar",
+    "A new version of Stash AI is ready in the App Store.": "Er is een nieuwe versie van Stash AI beschikbaar in de App Store.",
+    "Update now": "Nu updaten",
+    "Dismiss update reminder": "Update-herinnering negeren",
+    // Split / app-update push prefs — 2026-09-15
+    "Split bill reminders": "Herinneringen voor gedeelde rekeningen",
+    "App updates": "App-updates",
     // Solon call screen redesign — 2026-09-15
     "Change character": "Personage wijzigen",
     "End call and go back": "Gesprek beëindigen en terug",
@@ -18943,6 +19021,19 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · over {days} dagen",
   },
   "tr": {
+    // Split-bill settle-up reminder — 2026-09-15
+    "Hi {name} — a quick reminder about {title}: {amount} is still outstanding. You can settle up here: {link}": "Selam {name} — {title} hakkında hızlı bir hatırlatma: {amount} hâlâ ödenmedi. Buradan ödeyebilirsin: {link}",
+    "Still unsettled — worth a nudge": "Ödenmedi — hatırlatma zamanı",
+    "Send reminder": "Hatırlatma gönder",
+    "Send {name} a reminder": "{name} kişisine hatırlatma gönder",
+    // App update banner — 2026-09-15
+    "Update available": "Güncelleme mevcut",
+    "A new version of Stash AI is ready in the App Store.": "Stash AI'nin yeni bir sürümü App Store'da hazır.",
+    "Update now": "Şimdi güncelle",
+    "Dismiss update reminder": "Güncelleme hatırlatmasını kapat",
+    // Split / app-update push prefs — 2026-09-15
+    "Split bill reminders": "Hesap bölme hatırlatmaları",
+    "App updates": "Uygulama güncellemeleri",
     // Solon call screen redesign — 2026-09-15
     "Change character": "Karakteri değiştir",
     "End call and go back": "Aramayı bitir ve geri dön",

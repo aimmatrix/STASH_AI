@@ -106,6 +106,16 @@ enabled = true
 verify_jwt = false
 entrypoint = "./functions/notify-runway-daily/index.ts"
 
+[functions.notify-split-reminder]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/notify-split-reminder/index.ts"
+
+[functions.notify-app-update]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/notify-app-update/index.ts"
+
 [functions.notify-card-alerts]
 enabled = true
 verify_jwt = false

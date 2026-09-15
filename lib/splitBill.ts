@@ -97,6 +97,19 @@ export interface SplitBillParticipant {
     pending_amount?: number | null;
     /** Same declaration in `currency_code`. Display only. */
     pending_amount_local?: number | null;
+    /**
+     * When the creator last chased this person (ISO timestamp), and how many
+     * times. Written by `recordReminderSent`.
+     *
+     * OPTIONAL for two compounding reasons: the migration that adds these two
+     * columns is NOT on production yet, AND hooks/useSplitBills.ts selects
+     * participants with an explicit column list that does not name them. Both
+     * are therefore `undefined` on every row the app currently loads. Every
+     * read site must treat undefined/null as "never reminded, count 0" — see
+     * lib/splitReminders.ts.
+     */
+    last_reminded_at?: string | null;
+    reminder_count?: number | null;
 }
 
 /** One payment against a participant's share (split_payments ledger row). */
@@ -535,6 +548,39 @@ export async function payParticipantViaBank(participantId: string): Promise<{
     // Poll once to reconcile (webhook will also fire server-side)
     const status = await invoke<{ state: string }>('truelayer-pis-status', { paymentId });
     return { paymentId, state: status.state };
+}
+
+/**
+ * Record that the creator chased this participant: stamp `last_reminded_at`
+ * and bump `reminder_count`.
+ *
+ * FULLY DEFENSIVE BY DESIGN. The migration adding those two columns is not on
+ * production yet, so this call is expected to fail for the time being. A lost
+ * counter must never cost the user their share: the share sheet has already
+ * opened (or is about to), so every failure path here is swallowed and the
+ * function always resolves. It never throws.
+ *
+ * The read-then-write is not atomic. That is acceptable: the only writer is
+ * the single creator tapping a button on one device, and the worst case is a
+ * counter that lands one low.
+ */
+export async function recordReminderSent(participantId: string): Promise<void> {
+    if (!participantId) return;
+    try {
+        const { data } = await supabase
+            .from('split_bill_participants')
+            .select('reminder_count')
+            .eq('id', participantId)
+            .maybeSingle();
+        const current = Number((data as { reminder_count?: number | null } | null)?.reminder_count ?? 0);
+        const next = (Number.isFinite(current) && current > 0 ? current : 0) + 1;
+        await supabase
+            .from('split_bill_participants')
+            .update({ last_reminded_at: new Date().toISOString(), reminder_count: next })
+            .eq('id', participantId);
+    } catch {
+        // Columns missing, offline, RLS — none of it is worth surfacing.
+    }
 }
 
 export function formatSplitAmount(amount: number, currency: string): string {

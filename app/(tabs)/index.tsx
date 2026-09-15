@@ -25,6 +25,7 @@ import { useSafeToSpendColor } from '../../lib/safeToSpendColor';
 import { NudgeBanner } from '../../components/NudgeBanner';
 import { StudentDiscountBanner } from '../../components/StudentDiscountBanner';
 import { PromoBanner } from '../../components/PromoBanner';
+import { UpdateAvailableBanner } from '../../components/UpdateAvailableBanner';
 import { GiveawayEntryCard } from '../../components/giveaway/GiveawayEntryCard';
 import { GiveawayHomeCard } from '../../components/giveaway/GiveawayHomeCard';
 import { FamilyHubCard } from '../../components/FamilyHubCard';
@@ -2965,6 +2966,10 @@ export default function DashboardScreen() {
 
             <PromoBanner />
             <StudentDiscountBanner />
+            {/* Stranded-on-old-version nag: OTA can't reach a device that's already
+                behind (runtimeVersion policy = appVersion), so this in-app check
+                against the App Store is the only path back for those users. */}
+            <UpdateAvailableBanner />
 
             {/* "Make it yours" — sits directly above the sliders button it
                 points at, so the sign is next to the door. */}

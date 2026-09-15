@@ -6,6 +6,7 @@
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import {
     ArrowLeft,
+    Bell,
     Building2,
     CheckCircle2,
     ChevronRight,
@@ -30,6 +31,7 @@ import {
     getProofSignedUrl,
     markParticipantPaid,
     pickProofScreenshot,
+    recordReminderSent,
     rejectParticipantProof,
     remainingOwedLocal,
     settleParticipant,
@@ -44,6 +46,7 @@ import SplitParticipantItems from '../../components/SplitParticipantItems';
 import { Analytics, track } from '../../lib/analytics';
 import { translateUiString, fillTokens } from '../../lib/i18n/translationStore';
 import { buildShareMessage } from '../../lib/inviteLinks';
+import { buildReminderMessage, canSendReminder, isChaseDue } from '../../lib/splitReminders';
 import { supabase } from '../../lib/supabase';
 import { resolveDisplayName } from '../../lib/userDisplay';
 import { SettleUpSheet, type SettleUpSheetRef, type SettleMethod } from '../../components/SettleUpSheet';
@@ -268,6 +271,26 @@ export default function SplitBillDetailScreen() {
             return;
         }
         try { await Share.share({ message: sharingPayload }); } catch {}
+    };
+
+    // Chasing somebody who owes money is a share sheet, not a push: a
+    // participant usually isn't an app user (user_id is NULL until they claim
+    // the row), so there is no device to notify. WhatsApp/SMS from the
+    // creator's own phone is the only channel that reaches them.
+    //
+    // The counter write is best-effort — see recordReminderSent. A missing
+    // column must never cost the creator the message they just sent.
+    const handleSendReminder = async (p: SplitBillParticipant, displayName: string) => {
+        if (!bill) return;
+        const message = buildReminderMessage({ bill, participant: p, displayName });
+        try {
+            const result = await Share.share({ message });
+            if (result.action === Share.dismissedAction) return;
+        } catch {
+            return;
+        }
+        await recordReminderSent(p.id);
+        refresh();
     };
 
     const handleDelete = () => {
@@ -878,6 +901,10 @@ export default function SplitBillDetailScreen() {
                     const myLines = hasReceiptItems
                         ? buildParticipantLines(lineItems, itemClaims, p.id, bill.currency)
                         : [];
+                    // Two different questions: the badge is capped and timed,
+                    // the button is neither. See lib/splitReminders.ts.
+                    const showReminder = canSendReminder({ participant: p, bill, isCreator });
+                    const chaseDue = isChaseDue({ participant: p, bill, now: Date.now() });
 
                     return (
                         <View key={p.id} style={styles.partCard}>
@@ -954,6 +981,11 @@ export default function SplitBillDetailScreen() {
                                     {rejectedProof && isMine && (
                                         <Text style={styles.rejectedNote}>
                                             {translateUiString("Creditor didn't receive this — try again")}
+                                        </Text>
+                                    )}
+                                    {showReminder && chaseDue && (
+                                        <Text style={styles.chaseBadge}>
+                                            {translateUiString('Still unsettled — worth a nudge')}
                                         </Text>
                                     )}
                                     {hasReceiptItems && (
@@ -1052,6 +1084,22 @@ export default function SplitBillDetailScreen() {
                                             disabled={isLoading}
                                         >
                                             <Text style={styles.actionBtnText}>{translateUiString('Mark paid in cash')}</Text>
+                                        </Pressable>
+                                    )}
+                                    {showReminder && (
+                                        <Pressable
+                                            style={[styles.actionBtn, chaseDue && styles.actionBtnChase]}
+                                            onPress={() => handleSendReminder(p, displayName)}
+                                            accessibilityRole="button"
+                                            accessibilityLabel={fillTokens(
+                                                translateUiString('Send {name} a reminder'),
+                                                { '{name}': displayName },
+                                            )}
+                                        >
+                                            <Bell size={14} color={chaseDue ? C.amber : C.text} />
+                                            <Text style={chaseDue ? styles.actionBtnChaseText : styles.actionBtnText}>
+                                                {translateUiString('Send reminder')}
+                                            </Text>
                                         </Pressable>
                                     )}
                                 </View>
@@ -1264,4 +1312,7 @@ const styles = StyleSheet.create({
     pendingBannerText: { color: C.amber, fontSize: 13, fontWeight: '600' },
     pendingClaimBadge: { color: C.amber, fontSize: 12, marginTop: 4, fontWeight: '500' },
     rejectedNote: { color: C.rose, fontSize: 12, marginTop: 4, fontStyle: 'italic' },
+    chaseBadge: { color: C.amber, fontSize: 12, marginTop: 4, fontWeight: '600' },
+    actionBtnChase: { borderColor: C.amber },
+    actionBtnChaseText: { color: C.amber, fontSize: 13, fontWeight: '600' },
 });

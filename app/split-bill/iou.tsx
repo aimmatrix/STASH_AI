@@ -11,9 +11,9 @@
 
 import { Stack, useRouter } from 'expo-router';
 import { ArrowLeft, Check, HandCoins } from 'lucide-react-native';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Keyboard, StyleSheet, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { KeyboardSafeScroll } from '../../components/KeyboardSafeScroll';
 import { Pressable } from '../../components/Pressable';
 import { Text } from '../../components/Text';
@@ -38,9 +38,11 @@ const C = {
 
 export default function IouQuickAddScreen() {
     const router = useRouter();
+    const insets = useSafeAreaInsets();
     const { currencyCode } = useCurrency();
     const handleEdgeError = useEdgeFunctionError();
     const { data: friendData } = useFriends();
+    const amountRef = useRef<TextInput>(null);
 
     const [direction, setDirection] = useState<SplitBillDirection>('owed_to_me');
     const [name, setName] = useState('');
@@ -155,7 +157,10 @@ export default function IouQuickAddScreen() {
                 <View style={{ width: 24 }} />
             </View>
 
-            <KeyboardSafeScroll contentContainerStyle={styles.body}>
+            <KeyboardSafeScroll
+                contentContainerStyle={styles.body}
+                keyboardShouldPersistTaps="always"
+            >
                 <View style={styles.directionRow}>
                     <Pressable
                         style={[styles.directionBtn, direction === 'owed_to_me' && styles.directionBtnActive]}
@@ -189,9 +194,15 @@ export default function IouQuickAddScreen() {
                     autoCapitalize="words"
                     autoCorrect={false}
                     maxLength={60}
+                    returnKeyType="next"
+                    blurOnSubmit={false}
+                    onSubmitEditing={() => amountRef.current?.focus()}
                 />
 
                 <FriendPicker
+                    collapsible
+                    defaultExpanded={false}
+                    collapseOnSelect
                     selectedUserIds={friendUserId ? [friendUserId] : []}
                     onToggle={pickFriend}
                     label={translateUiString('Or pick a friend')}
@@ -202,6 +213,7 @@ export default function IouQuickAddScreen() {
                 <View style={styles.amountRow}>
                     <Text style={styles.currencyChip} translate={false}>{currencyCode}</Text>
                     <TextInput
+                        ref={amountRef}
                         style={[styles.input, styles.amountInput]}
                         value={amountText}
                         onChangeText={setAmountText}
@@ -209,6 +221,9 @@ export default function IouQuickAddScreen() {
                         placeholderTextColor={C.muted}
                         keyboardType="decimal-pad"
                         inputMode="decimal"
+                        returnKeyType="done"
+                        blurOnSubmit
+                        onSubmitEditing={() => Keyboard.dismiss()}
                         accessibilityLabel={translateUiString('How much?')}
                     />
                 </View>
@@ -221,6 +236,9 @@ export default function IouQuickAddScreen() {
                     placeholder={translateUiString('Lunch, taxi, concert ticket…')}
                     placeholderTextColor={C.muted}
                     maxLength={80}
+                    returnKeyType="done"
+                    blurOnSubmit
+                    onSubmitEditing={() => Keyboard.dismiss()}
                 />
 
                 {previewLine && (
@@ -230,10 +248,13 @@ export default function IouQuickAddScreen() {
                         <Text style={styles.previewText} translate={false}>{previewLine}</Text>
                     </View>
                 )}
+            </KeyboardSafeScroll>
 
+            <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 12) }]}>
                 <Pressable
                     onPress={handleSave}
                     disabled={!canSubmit}
+                    unstable_pressDelay={0}
                     style={[styles.cta, !canSubmit && styles.ctaDisabled]}
                     accessibilityRole="button"
                     accessibilityLabel={translateUiString('Save IOU')}
@@ -250,7 +271,7 @@ export default function IouQuickAddScreen() {
                 <Text style={styles.ctaSub}>
                     {translateUiString('Saved as a one-person split bill, so you can settle it in parts and see the payment history.')}
                 </Text>
-            </KeyboardSafeScroll>
+            </View>
         </SafeAreaView>
     );
 }
@@ -263,7 +284,7 @@ const styles = StyleSheet.create({
         borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.border,
     },
     headerTitle: { color: C.text, fontSize: 17, fontWeight: '600' },
-    body: { padding: 16, paddingBottom: 48, gap: 4 },
+    body: { padding: 16, paddingBottom: 24, gap: 4 },
     label: { color: C.muted, fontSize: 12, marginTop: 16, marginBottom: 6 },
     input: {
         backgroundColor: C.surface, color: C.text, borderRadius: 10,
@@ -291,11 +312,18 @@ const styles = StyleSheet.create({
         borderWidth: 1, borderColor: 'rgba(16,185,129,0.22)',
     },
     previewText: { color: C.text, fontSize: 14, fontWeight: '600', flex: 1 },
+    footer: {
+        paddingHorizontal: 16,
+        paddingTop: 12,
+        borderTopWidth: StyleSheet.hairlineWidth,
+        borderTopColor: C.border,
+        backgroundColor: C.bg,
+    },
     cta: {
         flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
-        backgroundColor: C.emerald, paddingVertical: 15, borderRadius: 14, marginTop: 20,
+        backgroundColor: C.emerald, paddingVertical: 15, borderRadius: 14,
     },
     ctaDisabled: { opacity: 0.5 },
     ctaText: { color: '#051310', fontSize: 15, fontWeight: '700' },
-    ctaSub: { color: C.muted, fontSize: 11, textAlign: 'center', marginTop: 10, lineHeight: 16 },
+    ctaSub: { color: C.muted, fontSize: 11, textAlign: 'center', marginTop: 8, lineHeight: 16 },
 });

@@ -105,23 +105,37 @@ export function useSplitBills() {
 
         if (billIds.length > 0) {
             const LEGACY_PARTICIPANT_COLS = 'id, split_bill_id, user_id, contact_name, amount_owed, amount_paid, status, payment_method, payment_reference, paid_at, is_self, created_at, currency_code, amount_owed_local, amount_paid_local, fx_rate_locked, settle_rail, proof_url, proof_status';
-            // pending_amount(_local) arrive with the split-partial-payments
-            // migration. If this client ever runs against a DB that predates
-            // it (42703 undefined column), fall back to the legacy column
-            // list rather than losing the whole participants fetch.
-            let { data: pData, error: pErr } = await supabase
-                .from('split_bill_participants')
-                .select(`${LEGACY_PARTICIPANT_COLS}, pending_amount, pending_amount_local`)
-                .in('split_bill_id', billIds);
-            if (pErr && (pErr.code === '42703' || /pending_amount/.test(pErr.message ?? ''))) {
-                const fallback = await supabase
+            // Column sets tried newest-first. Each tier adds the columns from a
+            // later migration; a client running against a DB that predates one
+            // gets 42703 (undefined column) and drops to the next tier rather
+            // than losing the whole participants fetch.
+            //
+            // Order matters and is not cosmetic: the reminder fields arrive with
+            // migration 20260915140000, which is NEWER than pending_amount(_local)
+            // from split-partial-payments. Collapsing straight to the legacy list
+            // when the reminder columns are missing would also drop pending_amount,
+            // which is already live in production — a real regression in
+            // part-payment display for the window before the new migration lands.
+            const PARTICIPANT_COL_TIERS = [
+                `${LEGACY_PARTICIPANT_COLS}, pending_amount, pending_amount_local, last_reminded_at, reminder_count`,
+                `${LEGACY_PARTICIPANT_COLS}, pending_amount, pending_amount_local`,
+                LEGACY_PARTICIPANT_COLS,
+            ];
+
+            let pData: SplitBillParticipant[] | null = null;
+            let pErr: { code?: string; message?: string } | null = null;
+            for (const cols of PARTICIPANT_COL_TIERS) {
+                const res = await supabase
                     .from('split_bill_participants')
-                    .select(LEGACY_PARTICIPANT_COLS)
+                    .select(cols)
                     .in('split_bill_id', billIds);
-                // Legacy rows simply lack the two pending fields; the type on
-                // SplitBillParticipant marks them optional for exactly this case.
-                pData = (fallback.data ?? null) as typeof pData;
-                pErr = fallback.error;
+                pData = (res.data ?? null) as SplitBillParticipant[] | null;
+                pErr = res.error;
+                if (!pErr) break;
+                // Anything that isn't a missing column is a real failure — a
+                // network drop or an RLS denial must not silently degrade the
+                // column set and hide the problem.
+                if (pErr.code !== '42703') break;
             }
             if (pErr) {
                 console.error('[useSplitBills] participants fetch failed:', pErr);

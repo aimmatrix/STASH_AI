@@ -21,9 +21,9 @@
 //                      upload / part-payments live in exactly one place.
 
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import { ArrowLeft, CheckCircle2, XCircle } from 'lucide-react-native';
+import { ArrowLeft, Bell, CheckCircle2, XCircle } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Linking, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Linking, RefreshControl, ScrollView, Share, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Pressable } from '../../../components/Pressable';
@@ -39,10 +39,12 @@ import {
     formatSplitAmountIsolated,
     getProofSignedUrl,
     markParticipantPaid,
+    recordReminderSent,
     rejectParticipantProof,
     remainingOwedLocal,
     type SplitBillParticipant,
 } from '../../../lib/splitBill';
+import { buildReminderMessage, canSendReminder, isChaseDue } from '../../../lib/splitReminders';
 import { buildParticipantLines } from '../../../lib/splitBreakdown';
 import { computeSplit } from '../../../lib/splitMath';
 import { supabase } from '../../../lib/supabase';
@@ -206,6 +208,23 @@ export default function SplitBillPersonScreen() {
         if (u) Linking.openURL(u);
     }, []);
 
+    // Chasing is a share sheet, not a push: the person who owes money usually
+    // isn't an app user at all (user_id is NULL until they claim), so WhatsApp
+    // or SMS from the creator's own phone is the only thing that reaches them.
+    // The counter write is best-effort and must never block or fail the share.
+    const handleSendReminder = useCallback(async () => {
+        if (!bill || !participant) return;
+        const message = buildReminderMessage({ bill, participant, displayName });
+        try {
+            const result = await Share.share({ message });
+            if (result.action === Share.dismissedAction) return;
+        } catch {
+            return;
+        }
+        await recordReminderSent(participant.id);
+        refresh();
+    }, [bill, participant, displayName, refresh]);
+
     const header = (title: string) => (
         <View style={styles.header}>
             <Pressable
@@ -290,6 +309,10 @@ export default function SplitBillPersonScreen() {
     const canPay = isMine && remaining > 0 && !hideActions
         && p.status !== 'paid' && p.status !== 'declined' && !pendingProof;
     const canAmendProof = isMine && pendingProof && !hideActions;
+    // The button is never capped — only the "overdue" badge is. See
+    // lib/splitReminders.ts for why those are two different questions.
+    const showReminder = canSendReminder({ participant: p, bill, isCreator });
+    const chaseDue = isChaseDue({ participant: p, bill, now: Date.now() });
 
     const amountOwed = showLiveFigure ? (shareByParticipant[p.id] ?? 0) : Number(p.amount_owed);
 
@@ -369,6 +392,12 @@ export default function SplitBillPersonScreen() {
                             <XCircle size={18} color={C.rose} />
                             <Text style={styles.statusIconTextRose}>{translateUiString('Declined this bill')}</Text>
                         </View>
+                    )}
+
+                    {showReminder && chaseDue && (
+                        <Text style={styles.chaseNote}>
+                            {translateUiString('Still unsettled — worth a nudge')}
+                        </Text>
                     )}
                 </View>
 
@@ -483,6 +512,20 @@ export default function SplitBillPersonScreen() {
                     </View>
                 )}
 
+                {showReminder && (
+                    <Pressable
+                        style={[styles.actionBtn, chaseDue && styles.actionBtnChase]}
+                        onPress={handleSendReminder}
+                        accessibilityRole="button"
+                        accessibilityLabel={translateUiString('Send reminder')}
+                    >
+                        <Bell size={14} color={chaseDue ? C.amber : C.text} />
+                        <Text style={chaseDue ? styles.actionBtnChaseText : styles.actionBtnText}>
+                            {translateUiString('Send reminder')}
+                        </Text>
+                    </Pressable>
+                )}
+
                 <Pressable
                     // The viewer came FROM the bill — return to it rather than
                     // stacking a second copy (bill → person → bill → person…).
@@ -527,6 +570,7 @@ const styles = StyleSheet.create({
     progress: { color: C.amber, fontSize: 12, marginTop: 8, fontWeight: '600' },
     pendingNote: { color: C.amber, fontSize: 12, marginTop: 6, fontWeight: '500' },
     rejectedNote: { color: C.rose, fontSize: 12, marginTop: 6, fontStyle: 'italic' },
+    chaseNote: { color: C.amber, fontSize: 12, marginTop: 10, fontWeight: '600' },
     statusIconRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 10 },
     statusIconText: { color: C.emerald, fontSize: 13, fontWeight: '600' },
     statusIconTextRose: { color: C.rose, fontSize: 13, fontWeight: '600' },
@@ -548,6 +592,8 @@ const styles = StyleSheet.create({
     actionBtnPrimaryText: { color: C.bg, fontSize: 14, fontWeight: '700' },
     actionBtnText: { color: C.text, fontSize: 14, fontWeight: '500' },
     actionBtnUndoText: { color: C.amber, fontSize: 13, fontWeight: '500' },
+    actionBtnChase: { borderColor: C.amber },
+    actionBtnChaseText: { color: C.amber, fontSize: 14, fontWeight: '600' },
     approveRow: { flexDirection: 'row', gap: 8 },
     linkBtn: { alignItems: 'center', paddingVertical: 12, marginTop: 4 },
     linkBtnText: { color: C.muted, fontSize: 13, fontWeight: '500' },
