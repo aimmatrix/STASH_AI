@@ -120,6 +120,10 @@ describe('dashboard auto-presented prompts never use a transparent native Modal'
         // Converted 2026-09-17 by splitting it: the nudge CARD stays in the
         // dashboard ScrollView, its how-to sheet is mounted at the screen root.
         'components/HomeWidgetNudge.tsx',
+        // Converted 2026-09-17. Its profile.tsx mount was hoisted out of that
+        // screen's ScrollView in the same commit — the conversion is only safe
+        // with the hoist, so never split those two apart.
+        'components/ExitSurveyModal.tsx',
     ];
 
     it.each(AUTO_PRESENTED)('%s renders through ScreenOverlay, not <Modal>', (rel) => {

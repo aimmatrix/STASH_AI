@@ -1,14 +1,22 @@
 /**
  * __tests__/exitSurveyModal.test.tsx
  *
- * The two-step ExitSurveyModal. The most important test here is the first
- * one: with no resolveSaveStep prop the modal must behave exactly like the
- * original single-step survey — both live call sites (customer-center and
- * profile's delete flow) depend on that being byte-identical.
+ * The two-step exit survey. The most important test here is the first one:
+ * with no resolveSaveStep prop the survey must behave exactly like the
+ * original single-step version — both live call sites (customer-center and
+ * profile's delete flow) depend on that being unchanged.
+ *
+ * The other thing worth locking down is the presentation. This auto-opens on
+ * arrival at /customer-center?intent=cancel and then sends the user out to
+ * Apple's subscription sheet and back, so it must stay on ScreenOverlay: a
+ * transparent native modal window across that backgrounding crossing is the
+ * invisible-window freeze class. The overlay's own entry fade is timing-driven
+ * and is deliberately left untouched below.
  */
 
 import React from 'react';
-import { Modal } from 'react-native';
+import fs from 'fs';
+import path from 'path';
 import { render, fireEvent } from '@testing-library/react-native';
 
 jest.mock('expo-haptics', () => ({
@@ -28,6 +36,21 @@ jest.mock('../components/TextInput', () => ({
 jest.mock('../lib/i18n/translationStore', () => ({
   translateUiString: (s: string) => s,
 }));
+// The overlay has its own suite; here it only has to pass children through and
+// hand back onRequestClose, which is the hardware-Back / a11y-escape path the
+// survey's dismiss handler hangs off.
+jest.mock('../components/ScreenOverlay', () => {
+  const ReactActual = jest.requireActual('react');
+  const { View } = jest.requireActual('react-native');
+  return {
+    __esModule: true,
+    ScreenOverlay: ({ visible, children, ...rest }: any) =>
+      visible ? ReactActual.createElement(View, { testID: 'exit-survey-overlay', ...rest }, children) : null,
+    OverlayKeyboardAvoidingView: ({ children, ...rest }: any) =>
+      ReactActual.createElement(View, rest, children),
+    useScreenOverlaySafeInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+  };
+});
 
 import { ExitSurveyModal } from '../components/ExitSurveyModal';
 import type { SaveStepSpec } from '../lib/retentionOffers';
@@ -78,16 +101,62 @@ describe('ExitSurveyModal (single-step regression)', () => {
     expect(onSubmit).toHaveBeenCalledWith({ reasonId: null, reasonLabel: null, detail: undefined });
   });
 
-  it('wires onNativeDismissed to the native Modal dismiss event', () => {
+  it('fires onNativeDismissed when it goes away, and not before', () => {
     // customer-center presents the RevenueCat Customer Center from this
-    // callback — presenting from runAfterInteractions raced the modal's
-    // native dismissal and UIKit refused the present (seen live on the sim).
+    // callback; if it never fires, the cancel flow dead-ends on a blank screen.
+    // In-tree there is no native dismissal to wait on, so the signal is the
+    // visible -> hidden transition. (Platform.OS is 'ios' under the RN jest
+    // preset, which is the platform this callback is scoped to.)
     const onNativeDismissed = jest.fn();
-    const { UNSAFE_getByType } = render(
+    const { rerender } = render(
       <ExitSurveyModal {...baseProps} onNativeDismissed={onNativeDismissed} />,
     );
-    fireEvent(UNSAFE_getByType(Modal), 'dismiss');
+    expect(onNativeDismissed).not.toHaveBeenCalled();
+
+    rerender(
+      <ExitSurveyModal {...baseProps} onNativeDismissed={onNativeDismissed} visible={false} />,
+    );
     expect(onNativeDismissed).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not fire onNativeDismissed for a survey that was never shown', () => {
+    const onNativeDismissed = jest.fn();
+    const { rerender } = render(
+      <ExitSurveyModal {...baseProps} onNativeDismissed={onNativeDismissed} visible={false} />,
+    );
+    rerender(
+      <ExitSurveyModal {...baseProps} onNativeDismissed={onNativeDismissed} visible={false} />,
+    );
+    expect(onNativeDismissed).not.toHaveBeenCalled();
+  });
+
+  it('renders nothing while hidden', () => {
+    const { queryByText, queryByTestId } = render(
+      <ExitSurveyModal {...baseProps} visible={false} />,
+    );
+    expect(queryByTestId('exit-survey-overlay')).toBeNull();
+    expect(queryByText('Before you go')).toBeNull();
+    expect(queryByText('Too expensive')).toBeNull();
+    expect(queryByText('Continue')).toBeNull();
+  });
+
+  it('shows the title, every reason and both actions while visible', () => {
+    const { getByText, getByTestId } = render(<ExitSurveyModal {...baseProps} />);
+    expect(getByTestId('exit-survey-overlay')).toBeTruthy();
+    expect(getByText('Before you go')).toBeTruthy();
+    expect(getByText('Too expensive')).toBeTruthy();
+    expect(getByText('Other')).toBeTruthy();
+    expect(getByText('Continue')).toBeTruthy();
+    expect(getByText('Cancel')).toBeTruthy();
+  });
+
+  it('backs out on hardware Back', () => {
+    // ScreenOverlay owns hardware Back while visible and routes it here, the
+    // same contract the native presentation had.
+    const onDismiss = jest.fn();
+    const { getByTestId } = render(<ExitSurveyModal {...baseProps} onDismiss={onDismiss} />);
+    fireEvent(getByTestId('exit-survey-overlay'), 'requestClose');
+    expect(onDismiss).toHaveBeenCalledTimes(1);
   });
 
   it('fires onReasonSubmitted before onSubmit', () => {
@@ -176,11 +245,11 @@ describe('ExitSurveyModal (save step)', () => {
 
   it('backing out of the card fires dismissed then onDismiss', () => {
     const onDismiss = jest.fn();
-    const { getByText, onSaveAction, UNSAFE_getByType } = renderWithSave({ onDismiss });
+    const { getByText, onSaveAction, getByTestId } = renderWithSave({ onDismiss });
     fireEvent.press(getByText('Continue'));
     // The card has no dismiss button; the back gesture / backdrop path is
-    // Modal.onRequestClose → handleDismiss.
-    fireEvent(UNSAFE_getByType(Modal), 'requestClose');
+    // the overlay's onRequestClose → handleDismiss.
+    fireEvent(getByTestId('exit-survey-overlay'), 'requestClose');
     expect(onSaveAction).toHaveBeenCalledWith('dismissed', SPEC, expect.anything());
     expect(onDismiss).toHaveBeenCalledTimes(1);
   });
@@ -208,5 +277,23 @@ describe('ExitSurveyModal (save step)', () => {
     );
     expect(queryByText('Wait — try this')).toBeNull();
     expect(getByText('Before you go')).toBeTruthy();
+  });
+});
+
+describe('ExitSurveyModal (presentation)', () => {
+  // Auto-presented on arrival at the cancel route, and alive across the trip
+  // out to Apple's subscription sheet — the exact window in which a transparent
+  // native modal is orphaned as a tap-eating invisible one.
+  it('presents through ScreenOverlay, never a transparent native modal window', () => {
+    const src = fs.readFileSync(
+      path.join(__dirname, '..', 'components', 'ExitSurveyModal.tsx'),
+      'utf8',
+    );
+    expect(src).not.toMatch(/<Modal\b/);
+    expect(src).toMatch(/from ['"]\.\/ScreenOverlay['"]/);
+    // Raw window insets inside an overlay double-pad; RN's own KAV misses the
+    // overlay's window offset.
+    expect(src).not.toMatch(/useSafeAreaInsets/);
+    expect(src).not.toMatch(/<KeyboardAvoidingView\b/);
   });
 });

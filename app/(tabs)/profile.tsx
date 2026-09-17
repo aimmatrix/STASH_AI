@@ -826,24 +826,6 @@ export default function Profile() {
                     </Pressable>
                 </View>
 
-                <ExitSurveyModal
-                    visible={deleteSurveyVisible}
-                    title="Before you go"
-                    subtitle="What's the main reason you're deleting your account? This is optional and helps us improve."
-                    reasons={ACCOUNT_DELETE_REASONS}
-                    primaryLabel="Delete account"
-                    primaryDestructive
-                    dismissLabel="Cancel"
-                    onReasonSubmitted={recordDeleteSurveyOnce}
-                    resolveSaveStep={resolveDeleteSave}
-                    onSaveAction={handleDeleteSaveAction}
-                    onSubmit={(result) => {
-                        setDeleteSurveyVisible(false);
-                        performAccountDeletion(result);
-                    }}
-                    onDismiss={() => setDeleteSurveyVisible(false)}
-                />
-
                 {/* Dev-only diagnostics. Hidden in production builds entirely. */}
                 {__DEV__ && (
                     <View style={{ marginTop: 24, padding: 12, borderRadius: 10, borderWidth: 1, borderColor: '#334155', backgroundColor: '#1E293B' }}>
@@ -877,6 +859,28 @@ export default function Profile() {
 
             {/* In-tree overlays, not native Modals — see components/ScreenOverlay.tsx (freeze class).
                 They sit on the screen root (not inside the ScrollView) as the component requires. */}
+            {/* Account-deletion survey. Hoisted out of the ScrollView above when it
+                became an in-tree overlay: ScreenOverlay is absoluteFillObject against
+                its PARENT, so left in the scroll content it would have been sized to
+                that content instead of the screen. */}
+            <ExitSurveyModal
+                visible={deleteSurveyVisible}
+                title="Before you go"
+                subtitle="What's the main reason you're deleting your account? This is optional and helps us improve."
+                reasons={ACCOUNT_DELETE_REASONS}
+                primaryLabel="Delete account"
+                primaryDestructive
+                dismissLabel="Cancel"
+                onReasonSubmitted={recordDeleteSurveyOnce}
+                resolveSaveStep={resolveDeleteSave}
+                onSaveAction={handleDeleteSaveAction}
+                onSubmit={(result) => {
+                    setDeleteSurveyVisible(false);
+                    performAccountDeletion(result);
+                }}
+                onDismiss={() => setDeleteSurveyVisible(false)}
+            />
+
             {/* Region — picks the country's currency too; saves on selection */}
             <ScreenOverlay visible={regionModalVisible} animationType="fade" onRequestClose={() => setRegionModalVisible(false)}>
                 <Pressable style={styles.modalOverlay} onPress={() => setRegionModalVisible(false)} accessible={true} accessibilityRole="button" accessibilityLabel="Close modal">
