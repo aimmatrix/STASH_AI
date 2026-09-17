@@ -286,8 +286,13 @@ export default function IncomeScreen() {
                 ? estimateHourlyPaycheck(rawAmount, averageHours, payFrequency)
                 : rawAmount;
 
-            const upsertPayload: Record<string, unknown> = {
-                id: user.id,
+            // A plain UPDATE, never an upsert. Since migration 20260906 (lockdown)
+            // `authenticated` holds column-level UPDATE on profiles that excludes
+            // `id`, and PostgREST expands upsert into ON CONFLICT DO UPDATE SET
+            // id = EXCLUDED.id, so every client upsert on profiles is rejected
+            // with 42501 "permission denied for table profiles". The row always
+            // exists for a signed-in user (created at sign-up).
+            const payload: Record<string, unknown> = {
                 income_amount: rawPaycheck,
                 pay_frequency: toDbPayFrequency(payFrequency),
                 monthly_income: normalizedValue,
@@ -299,34 +304,36 @@ export default function IncomeScreen() {
             };
 
             if (incomePayType !== 'hourly') {
-                upsertPayload.pending_payday_hours = null;
-                upsertPayload.pending_payday_date = null;
+                payload.pending_payday_hours = null;
+                payload.pending_payday_date = null;
             }
 
             if (isIrregular) {
-                upsertPayload.pay_day = null;
-                upsertPayload.next_payday = null;
-                upsertPayload.working_days_only = false;
+                payload.pay_day = null;
+                payload.next_payday = null;
+                payload.working_days_only = false;
             } else {
                 // Weekly/bi-weekly: pay_day (day-of-month) is derived from the
                 // anchor date — kept in sync for the server-side payday gates
                 // that still approximate on it.
-                upsertPayload.pay_day = isShortCycle ? nextPayday.getDate() : payDay;
+                payload.pay_day = isShortCycle ? nextPayday.getDate() : payDay;
                 // Local calendar date, NOT toISOString(): a local-midnight Date
                 // serialized through UTC lands on the previous day for UTC+
                 // timezones (UK BST), silently shifting payday (audit F10).
-                upsertPayload.next_payday = toDateString(nextPayday);
+                payload.next_payday = toDateString(nextPayday);
                 // A short-cycle anchor is an explicit weekday choice. Preserve
                 // Sunday/Thursday exactly; working-day shifting is only a
                 // meaningful option for monthly day-of-month payroll.
-                upsertPayload.working_days_only = isShortCycle ? false : workingDaysOnly;
+                payload.working_days_only = isShortCycle ? false : workingDaysOnly;
             }
 
             const { error } = await supabase
                 .from('profiles')
-                .upsert(upsertPayload, { onConflict: 'id' });
+                .update(payload)
+                .eq('id', user.id);
 
             if (error) {
+                console.error('Save income error:', error);
                 Alert.alert(translateUiString('Something went wrong'), translateUiString('We couldn\'t save that. Please try again.'));
                 setLoading(false);
                 return;
