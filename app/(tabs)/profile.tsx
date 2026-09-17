@@ -18,7 +18,6 @@ import { useFocusEffect } from '@react-navigation/native';
 import { Pressable } from '../../components/Pressable';
 import { Text } from '../../components/Text';
 import { ExportModal } from '../../components/ExportModal';
-import { ProPaywallModal } from '../../components/ProPaywallModal';
 import AvatarPicker from '../../components/AvatarPicker';
 import { ProBadge } from '../../components/ProBadge';
 import { VerifiedBadge } from '../../components/VerifiedBadge';
@@ -153,7 +152,7 @@ function Row({ label, value, valueSuffix, mono, onPress, right, last, disabled, 
 
 export default function Profile() {
     const { user, username, nickname, avatarUrl, isVerified } = useAuth();
-    const { viewerIsPro, proStatusLoading } = useProStatus();
+    const { viewerIsPro, proStatusLoading, openPaywall } = useProStatus();
     const { setCurrency: setCurrencyContext } = useCurrency();
     const { isUk, regionResolved } = useUserRegion();
     const { language, setLanguage, t } = useLanguage();
@@ -189,7 +188,6 @@ export default function Profile() {
     const lastTokenRegisterAtRef = useRef(0);
 
     const [exportModalVisible, setExportModalVisible] = useState(false);
-    const [proPaywallVisible, setProPaywallVisible] = useState(false);
     const [loggingOut, setLoggingOut] = useState(false);
     const [deletingAccount, setDeletingAccount] = useState(false);
     const [deleteSurveyVisible, setDeleteSurveyVisible] = useState(false);
@@ -373,7 +371,7 @@ export default function Profile() {
     const handleExport = async () => {
         const { isPro } = await getSubscriptionStatus();
         if (!isPro) {
-            setProPaywallVisible(true);
+            openPaywall();
         } else {
             setExportModalVisible(true);
         }
@@ -691,7 +689,7 @@ export default function Profile() {
                         <Row
                             label="Plan"
                             value={translateUiString('Free')}
-                            onPress={() => setProPaywallVisible(true)}
+                            onPress={() => openPaywall()}
                             accessibilityLabel="Subscribe to Stash Pro"
                             last
                         />
@@ -847,8 +845,6 @@ export default function Profile() {
                         </Pressable>
                     </View>
                 )}
-
-                <ProPaywallModal visible={proPaywallVisible} onClose={() => setProPaywallVisible(false)} />
 
                 <ExportModal
                     visible={exportModalVisible}

@@ -1,6 +1,7 @@
 // context/ProStatusContext.tsx
 //
-// App-level Pro state + the single shared paywall.
+// App-level Pro state. Only Pro state — the paywall itself is mounted once at
+// the app root by components/ProPaywallHost.tsx and driven by lib/paywallStore.ts.
 //
 //   const { viewerIsPro, openPaywall } = useProStatus();
 //
@@ -8,12 +9,14 @@
 //   here, not per row — see ProBadge.)
 // - openPaywall(featureKey?): show the rich Stash Pro paywall. Every gate in the
 //   app (ProGate, the Pro badge, locked "+ Add" doors, etc.) calls this, so the
-//   upsell is consistent everywhere. A single <ProPaywallModal> is mounted here.
+//   upsell is consistent everywhere. It is a thin forward to presentPaywall().
+//   A screen that needs purchase/close CALLBACKS uses hooks/usePaywall.ts
+//   instead, which binds them to the screen's lifetime.
 // - refreshProStatus(): re-read entitlement (e.g. after a purchase).
 
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useMemo } from 'react';
 import { useSubscription } from '../hooks/useSubscription';
-import { ProPaywallModal } from '../components/ProPaywallModal';
+import { presentPaywall } from '../lib/paywallStore';
 
 interface ProStatusValue {
   viewerIsPro: boolean;
@@ -38,38 +41,25 @@ const ProStatusContext = createContext<ProStatusValue>({
   refreshProStatus: () => {},
 });
 
-let globalOpenPaywall: ((featureKey?: string) => void) | null = null;
-
-export function openGlobalPaywall(featureKey?: string): boolean {
-  if (!globalOpenPaywall) return false;
-  globalOpenPaywall(featureKey);
-  return true;
+/**
+ * Open the shared paywall from outside React (push-tap handlers, module code).
+ *
+ * Returns void: it used to return false when no provider had registered itself
+ * yet, which forced every caller into a retry-then-/upgrade ladder. The store is
+ * module state, always there, so the request can no longer be dropped — the
+ * root-mounted host picks it up on its next render (useSyncExternalStore, so
+ * even one that lands before the host subscribes is not lost).
+ */
+export function openGlobalPaywall(featureKey?: string): void {
+  presentPaywall({ trigger: featureKey });
 }
 
 export function ProStatusProvider({ children }: { children: React.ReactNode }) {
   const { isPro, loading: proStatusLoading, refresh } = useSubscription();
-  const [paywallVisible, setPaywallVisible] = useState(false);
-  const [paywallTrigger, setPaywallTrigger] = useState<string | undefined>(undefined);
 
   const openPaywall = useCallback((featureKey?: string) => {
-    setPaywallTrigger(featureKey);
-    setPaywallVisible(true);
+    presentPaywall({ trigger: featureKey });
   }, []);
-
-  const closePaywall = useCallback(() => {
-    setPaywallVisible(false);
-    setPaywallTrigger(undefined);
-    // Re-check entitlement on close so a fresh purchase updates badges/gates
-    // immediately instead of waiting for the next app-foreground refresh.
-    void refresh();
-  }, [refresh]);
-
-  useEffect(() => {
-    globalOpenPaywall = openPaywall;
-    return () => {
-      if (globalOpenPaywall === openPaywall) globalOpenPaywall = null;
-    };
-  }, [openPaywall]);
 
   const refreshProStatus = useCallback(() => {
     void refresh();
@@ -80,12 +70,7 @@ export function ProStatusProvider({ children }: { children: React.ReactNode }) {
     [isPro, proStatusLoading, openPaywall, refreshProStatus],
   );
 
-  return (
-    <ProStatusContext.Provider value={value}>
-      {children}
-      <ProPaywallModal visible={paywallVisible} onClose={closePaywall} trigger={paywallTrigger} />
-    </ProStatusContext.Provider>
-  );
+  return <ProStatusContext.Provider value={value}>{children}</ProStatusContext.Provider>;
 }
 
 export function useProStatus(): ProStatusValue {

@@ -38,7 +38,7 @@ import { ReplyFeedback } from '../../components/chat/ReplyFeedback';
 import { SolonVerdictBadge } from '../../components/chat/SolonVerdictBadge';
 import { NEW_CONVERSATION_INACTIVITY_MS, shouldResumeConversation } from '../../lib/chatSession';
 import { AtlasResponse, getAtlasResponse, isAtlasErrorReply } from '../../lib/gemini_v2';
-import { canCreateGoal, canCreatePot, canUseAtlas, canUseSolonCall, getSubscriptionStatus, ensureStashProSync, canCreateNewConversation, formatTimeUntilReset } from '../../lib/subscription';
+import { canCreateGoal, canCreatePot, canUseAtlas, canUseSolonCall, getSubscriptionStatus, canCreateNewConversation, formatTimeUntilReset } from '../../lib/subscription';
 import { Analytics, markActivatedOnce, track } from '../../lib/analytics';
 import { markFirstReadDone } from '../../lib/firstWins';
 import { hasSeenNudge, markNudgeSeen, NUDGE_KEYS } from '../../lib/featureNudges';
@@ -76,7 +76,7 @@ import { isDuplicateTxnInsertError, txnExternalIdForLocalId } from '../../lib/tx
 import { requestBudgetModalOpen } from '../../lib/dashboardEvents';
 import { getPayCycle } from '../../utils/payCycle';
 import { hasIncomeEstimate, isIrregularFrequency } from '../../utils/paydayLogic';
-import { ProPaywallModal } from '../../components/ProPaywallModal';
+import { usePaywall } from '../../hooks/usePaywall';
 import { evaluateAffordability } from '../../lib/affordability';
 import type { AffordabilityResult } from '../../lib/affordability';
 import { getProductSuggestions } from '../../lib/productSuggestions';
@@ -663,11 +663,22 @@ export default function Chat() {
     // Modal state
     const bottomSheetRef = useRef<BottomSheet>(null);
     const [goalData, setGoalData] = useState<{ name: string; targetAmount: string; targetDate: Date | null }>({ name: '', targetAmount: '', targetDate: null });
-    const [paywallVisible, setPaywallVisible] = useState(false);
+    // The Pro paywall is mounted ONCE at the app root (components/ProPaywallHost);
+    // this screen only presents it. `paywallVisible` is true solely for a paywall
+    // THIS screen raised — the same scope as the useState flag it replaces, which
+    // the coach-mark guards below read.
+    const { presentPaywall, paywallVisible } = usePaywall();
+    // The planner gate had its OWN modal and its own visible flag, with none of
+    // the unlock callbacks below. A second hook instance keeps the two separate,
+    // so presenting it doesn't flip `paywallVisible` above.
+    const { presentPaywall: presentPlannerPaywall } = usePaywall();
     // What surfaced the shared paywall ('atlas_limit' | 'conversation_limit' |
     // 'solon_call' | 'value_moment'). Drives both the paywall_viewed trigger and
-    // the warm copy variant (value_moment → "Want this every day?").
-    const [paywallTrigger, setPaywallTrigger] = useState<string | undefined>(undefined);
+    // the warm copy variant (value_moment → "Want this every day?"). A ref rather
+    // than state because the gates that open the paywall WITHOUT naming a trigger
+    // (the usage banners, the intro's upgrade button, onProRequired) have always
+    // inherited the last-set one, and that carry-over is preserved here.
+    const paywallTriggerRef = useRef<string | undefined>(undefined);
     // Atlas free-tier UI state
     const [atlasIntroVisible, setAtlasIntroVisible] = useState(false);
     const [atlasRemaining, setAtlasRemaining] = useState(FREE_ATLAS_LIMIT);
@@ -797,6 +808,34 @@ export default function Chat() {
     // interview releases the composer rather than trapping the user in a retry
     // loop; reset whenever a new check-in is armed or advice succeeds.
     const checkinFailuresRef = useRef(0);
+
+    // onSubscribe has to replay a stashed check-in through runCheckinAdvice,
+    // which is declared ~2000 lines below the first gate that opens the paywall.
+    // A latest-ref (repointed after every render, next to that handler) keeps
+    // showPaywall stable and declarable here while still calling the CURRENT
+    // handler — which is what this screen's old inline paywall mount did, being
+    // rebuilt on every render.
+    const paywallSubscribedRef = useRef<(trigger?: string) => void>(() => { });
+
+    /**
+     * Open the shared paywall. Pass the trigger that surfaced it; omit it only
+     * where the old code did — those sites inherit the last-set trigger.
+     */
+    const showPaywall = useCallback((trigger?: string) => {
+        const activeTrigger = trigger ?? paywallTriggerRef.current;
+        paywallTriggerRef.current = activeTrigger;
+        presentPaywall({
+            trigger: activeTrigger,
+            onSubscribe: () => { paywallSubscribedRef.current(activeTrigger); },
+            onClose: () => {
+                // Dismissed without converting → drop the stashed check-in
+                // answer, so an unrelated subscribe later can't replay it.
+                // (onSubscribe runs BEFORE this and clears the ref itself,
+                // so a real conversion is unaffected.)
+                if (activeTrigger === 'atlas_checkin') pendingCheckinGateRef.current = null;
+            },
+        });
+    }, [presentPaywall]);
 
     /**
      * Arm / disarm the check-in interview, keeping the ref twin in lockstep.
@@ -948,7 +987,6 @@ export default function Chat() {
 
     // Planner state
     const potSheetRef = useRef<BottomSheet>(null);
-    const [plannerPaywallVisible, setPlannerPaywallVisible] = useState(false);
     const hasFetchedOpener = useRef(false);
     // When the user explicitly opens a specific conversation (drawer pick, or a
     // future conversation deep-link), set this so the "new chat if stale" logic
@@ -1727,8 +1765,7 @@ export default function Chat() {
         const access = await canUseSolonCall();
         if (!access.allowed) {
             // paywall_viewed (with trigger + arm) is fired centrally by the modal.
-            setPaywallTrigger('solon_call');
-            setPaywallVisible(true);
+            showPaywall('solon_call');
             return;
         }
         if (access.isFreeCall) {
@@ -1738,7 +1775,7 @@ export default function Chat() {
         // Flag the FREE call so the call screen can fire the warm value-moment
         // paywall when it ends (growth plan #8).
         router.push(access.isFreeCall ? '/solon-call?freeCall=1' : '/solon-call');
-    }, []);
+    }, [showPaywall]);
 
     // Growth #8 — after a few genuinely useful Atlas answers, warmly ask free
     // users if they want this every day. A lifetime answer counter triggers it,
@@ -1755,12 +1792,11 @@ export default function Chat() {
             if (!user?.id) return;
             if (await hasSeenNudge(user.id, NUDGE_KEYS.valueMomentPaywall)) return;
             await markNudgeSeen(user.id, NUDGE_KEYS.valueMomentPaywall, 'acted');
-            setPaywallTrigger('value_moment');
-            setPaywallVisible(true);
+            showPaywall('value_moment');
         } catch {
             // best-effort — never block the chat
         }
-    }, [isPro, user?.id]);
+    }, [isPro, user?.id, showPaywall]);
 
     // Load conversations list (scoped to this persona)
     const loadConversations = useCallback(async () => {
@@ -2057,16 +2093,14 @@ export default function Chat() {
             setAtlasRemaining(0);
             Analytics.atlasLimitReached();
             // paywall_viewed (with trigger + arm) is fired centrally by the modal.
-            setPaywallTrigger('atlas_limit');
-            setPaywallVisible(true);
+            showPaywall('atlas_limit');
             return false;
         }
 
         // Enforce per-month new conversation limit for free users
         const convCheck = await canCreateNewConversation();
         if (!convCheck.allowed) {
-            setPaywallTrigger('conversation_limit');
-            setPaywallVisible(true);
+            showPaywall('conversation_limit');
             return false;
         }
 
@@ -2083,7 +2117,7 @@ export default function Chat() {
             return true;
         }
         return false;
-    }, [createNewConversation, endCheckinInterview]);
+    }, [createNewConversation, endCheckinInterview, showPaywall]);
 
     const startNewChat = useCallback(async () => {
         shoppingListRef.current = undefined;
@@ -2666,8 +2700,7 @@ export default function Chat() {
             if (__DEV__) console.error('Atlas send error:', error);
             if (error?.message === 'ATLAS_QUOTA') {
                 await reconcileAtlasCounter();
-                setPaywallTrigger('atlas_limit');
-                setPaywallVisible(true);
+                showPaywall('atlas_limit');
                 return;
             }
             const isTimeout = error?.message === 'ATLAS_TIMEOUT';
@@ -2758,9 +2791,8 @@ export default function Chat() {
         void updateCheckinStatus(checkinId, 'opened');
         try { track('checkin_gate_shown', { checkin_id: checkinId }); } catch { /* best-effort */ }
         appendCheckinBubble(t('checkin_gate_message'));
-        setPaywallTrigger('atlas_checkin');
-        setPaywallVisible(true);
-    }, [appendCheckinBubble, t]);
+        showPaywall('atlas_checkin');
+    }, [appendCheckinBubble, showPaywall, t]);
 
     /**
      * "Not now" — the deliberate way out. Without it the only exits were
@@ -2915,6 +2947,44 @@ export default function Chat() {
             setSending(false);
         }
     }, [appendCheckinBubble, showCheckinGate, endCheckinInterview, language, t, context]);
+
+    /**
+     * The shared paywall converted (purchase OR restore — the same entitlement
+     * outcome). Runs BEFORE the paywall's onClose, which is what lets that
+     * onClose drop the stashed check-in answer without stepping on a real
+     * conversion. ProPaywallHost has already awaited ensureStashProSync(), so
+     * the entitlement is synced by the time we unlock locally here.
+     */
+    const handlePaywallSubscribed = useCallback((trigger?: string) => {
+        // User just subscribed — immediately unlock Atlas + Solon
+        setIsPro(true);
+        setAtlasRemaining(Infinity);
+        setSolonFreeCallAvailable(false);
+        fetchContext();
+        // They hit the check-in gate mid-interview and converted on it. Their
+        // answer is already saved as 'answered', which is excluded from BOTH
+        // fetchPendingCheckins and the seeding effect — so without replaying it
+        // here, the thing they just paid for silently never happens. Fires on
+        // restore too, which is the same entitlement outcome.
+        const resume = pendingCheckinGateRef.current;
+        pendingCheckinGateRef.current = null;
+        if (resume && trigger === 'atlas_checkin') {
+            try {
+                track('checkin_gate_converted', {
+                    checkin_id: resume.checkin.id,
+                    source: resume.source,
+                    item_count: resume.items.length,
+                });
+            } catch { /* best-effort */ }
+            void runCheckinAdvice(resume.checkin, resume.items, resume.source, { proConfirmed: true });
+        }
+    }, [fetchContext, runCheckinAdvice]);
+
+    // Keep the latest-ref that showPaywall presents through pointed at the
+    // current handler, so a conversion never replays through a stale closure.
+    useEffect(() => {
+        paywallSubscribedRef.current = handlePaywallSubscribed;
+    }, [handlePaywallSubscribed]);
 
     /**
      * "Scan receipt" — the other half of the opener's offer. Reuses the
@@ -3157,8 +3227,7 @@ export default function Chat() {
             // it like startNewChat does, so the funnel isn't blind to it.
             // paywall_viewed (with trigger + arm) is fired centrally by the modal.
             Analytics.atlasLimitReached();
-            setPaywallTrigger('atlas_limit');
-            setPaywallVisible(true);
+            showPaywall('atlas_limit');
             setAtlasRemaining(0);
             isSendingRef.current = false;
             // Abandoned send: a queued question becomes a draft, exactly as a
@@ -3357,8 +3426,7 @@ export default function Chat() {
         } catch (error: any) {
             if (__DEV__) console.error('Find money error:', error);
             if (error?.message === 'ATLAS_QUOTA') {
-                setPaywallTrigger('atlas_limit');
-                setPaywallVisible(true);
+                showPaywall('atlas_limit');
                 return;
             }
             Alert.alert(translateUiString('Atlas'), t('find_money_failed'));
@@ -3376,7 +3444,7 @@ export default function Chat() {
                 } catch { /* non-fatal */ }
             }
         }
-    }, [user?.id, currentConversationId, isPro, t]);
+    }, [user?.id, currentConversationId, isPro, showPaywall, t]);
 
     // Deep link: stashai://assistant/atlas?findMoney=1 (from the hub's CTA).
     // Fires exactly once, and only after the financial context has loaded — the
@@ -3504,15 +3572,13 @@ export default function Chat() {
             if (!atlasCheck.allowed) {
                 setAtlasRemaining(0);
                 try { Analytics.atlasLimitReached(); } catch { /* best-effort */ }
-                setPaywallTrigger('atlas_limit');
-                setPaywallVisible(true);
+                showPaywall('atlas_limit');
                 return;
             }
             if (source !== 'chat_chip') {
                 const convCheck = await canCreateNewConversation();
                 if (!convCheck.allowed) {
-                    setPaywallTrigger('conversation_limit');
-                    setPaywallVisible(true);
+                    showPaywall('conversation_limit');
                     return;
                 }
             }
@@ -3535,7 +3601,7 @@ export default function Chat() {
             roastPreparingRef.current = false;
             setRoastPreparing(false);
         }
-    }, [user?.id, roastPreparing, proceedRoast, currentConversationId]);
+    }, [user?.id, roastPreparing, proceedRoast, currentConversationId, showPaywall]);
 
     // Slider confirmed → this IS a roast fire, at this heat, in this voice.
     const handleHeatConfirm = useCallback(async (level: RoastLevel) => {
@@ -3725,8 +3791,7 @@ export default function Chat() {
         // the paywall at a user who may well be Pro.
         if (isPro === null) return;
         if (isPro === false) {
-            setPaywallTrigger('nearbyRecommendations');
-            setPaywallVisible(true);
+            showPaywall('nearbyRecommendations');
             return;
         }
         if (nearbyEnabled) {
@@ -3756,7 +3821,7 @@ export default function Chat() {
         } finally {
             setNearbyRequesting(false);
         }
-    }, [isPro, nearbyEnabled, nearbyRequesting, user?.id]);
+    }, [isPro, nearbyEnabled, nearbyRequesting, user?.id, showPaywall]);
 
     // Atlas check-in — cheaper swaps for what the user told us they buy. Same
     // contract as PlacesCard/FindMoneyCard: rendered from the validated server
@@ -4111,7 +4176,7 @@ export default function Chat() {
                                     ? solonCharacter
                                     : undefined
                             }
-                            onProRequired={() => setPaywallVisible(true)}
+                            onProRequired={() => showPaywall()}
                             onError={(msg) => Alert.alert('Voice Playback Failed', msg)}
                         />
                         {/* Share card — the point of the characters. Offered on
@@ -4270,11 +4335,11 @@ export default function Chat() {
                                 if (!user) return;
                                 if (item.plannerIntent === 'pot') {
                                     const allowed = await canCreatePot(user.id);
-                                    if (!allowed) { setPlannerPaywallVisible(true); return; }
+                                    if (!allowed) { presentPlannerPaywall({ trigger: 'planner_feature' }); return; }
                                     potSheetRef.current?.expand();
                                 } else {
                                     const allowed = await canCreateGoal(user.id);
-                                    if (!allowed) { setPlannerPaywallVisible(true); return; }
+                                    if (!allowed) { presentPlannerPaywall({ trigger: 'planner_feature' }); return; }
                                     // Try to prefill goal data from the Atlas message
                                     // and recent conversation messages for richer extraction
                                     let messageText = item.content;
@@ -4641,7 +4706,7 @@ export default function Chat() {
                 count have resolved — prevents a flash for new accounts during the
                 auth transition where canUseAtlas() may momentarily block. */}
             {isPro === false && atlasRemaining === 0 && (
-                <Pressable style={styles.usageBlockedBanner} onPress={() => setPaywallVisible(true)}>
+                <Pressable style={styles.usageBlockedBanner} onPress={() => showPaywall()}>
                     <Text style={styles.usageBlockedText}>
                         {fillTemplate("That's all 5 free chats for today — fresh batch in {time}.", { '{time}': getResetCountdown(atlasResetAt) })}{' '}
                         <Text style={{ color: '#10B981', fontFamily: 'Inter_600SemiBold' }}>{translateUiString('Upgrade to Pro →')}</Text>
@@ -4652,7 +4717,7 @@ export default function Chat() {
             {/* Positive free-chat counter — celebratory, not a warning. Appears
                 once the user has spent at least one of their 5 free daily chats. */}
             {isPro === false && atlasRemaining > 0 && atlasRemaining < FREE_ATLAS_LIMIT && (
-                <Pressable style={styles.usageWarningBanner} onPress={() => setPaywallVisible(true)}>
+                <Pressable style={styles.usageWarningBanner} onPress={() => showPaywall()}>
                     <Text style={styles.usageWarningText}>
                         {fillTemplate("{n} of 5 free chats left today", { '{n}': String(atlasRemaining) })}
                     </Text>
@@ -4793,7 +4858,7 @@ export default function Chat() {
                             if (!check.allowed) {
                                 setAtlasRemaining(0);
                                 Keyboard.dismiss();
-                                setPaywallVisible(true);
+                                showPaywall();
                             }
                         }
                     }}
@@ -4802,7 +4867,7 @@ export default function Chat() {
                     {!inputText.trim() && !sending ? (
                         <VoiceInputButton
                             onTranscriptReady={(text) => setInputText((prev) => prev ? `${prev} ${text}` : text)}
-                            onProRequired={() => setPaywallVisible(true)}
+                            onProRequired={() => showPaywall()}
                             onError={(msg) => Alert.alert('Voice Input Failed', msg)}
                             disabled={quotaLocked}
                         />
@@ -4932,56 +4997,6 @@ export default function Chat() {
                 currencySymbol={context?.currencySymbol}
             />
 
-            {/* Pro Paywall — shared by the limit gates + the warm value-moment
-                upsell. The trigger drives both analytics attribution and the
-                warm "Want this every day?" copy variant. */}
-            <ProPaywallModal
-                visible={paywallVisible}
-                trigger={paywallTrigger}
-                variant={paywallTrigger === 'value_moment' ? 'warm' : 'default'}
-                onClose={() => {
-                    setPaywallVisible(false);
-                    // Dismissed without converting → drop the stashed check-in
-                    // answer, so an unrelated subscribe later can't replay it.
-                    // (onSubscribe runs BEFORE this and clears the ref itself,
-                    // so a real conversion is unaffected.)
-                    if (paywallTrigger === 'atlas_checkin') pendingCheckinGateRef.current = null;
-                }}
-                onSubscribe={async () => {
-                    // User just subscribed — immediately unlock Atlas + Solon
-                    await ensureStashProSync();
-                    setIsPro(true);
-                    setAtlasRemaining(Infinity);
-                    setSolonFreeCallAvailable(false);
-                    fetchContext();
-                    // They hit the check-in gate mid-interview and converted on
-                    // it. Their answer is already saved as 'answered', which is
-                    // excluded from BOTH fetchPendingCheckins and the seeding
-                    // effect — so without replaying it here, the thing they just
-                    // paid for silently never happens. Fires on restore too,
-                    // which is the same entitlement outcome.
-                    const resume = pendingCheckinGateRef.current;
-                    pendingCheckinGateRef.current = null;
-                    if (resume && paywallTrigger === 'atlas_checkin') {
-                        try {
-                            track('checkin_gate_converted', {
-                                checkin_id: resume.checkin.id,
-                                source: resume.source,
-                                item_count: resume.items.length,
-                            });
-                        } catch { /* best-effort */ }
-                        void runCheckinAdvice(resume.checkin, resume.items, resume.source, { proConfirmed: true });
-                    }
-                }}
-            />
-
-            {/* Planner feature paywall */}
-            <ProPaywallModal
-                visible={plannerPaywallVisible}
-                trigger="planner_feature"
-                onClose={() => setPlannerPaywallVisible(false)}
-            />
-
             {/* Coach intro — shown once on first visit for free users */}
             {/* In-tree overlays, not native Modals — see components/ScreenOverlay.tsx (freeze class). */}
             <ScreenOverlay visible={atlasIntroVisible} animationType="fade" onRequestClose={() => { void dismissIntro(); }}>
@@ -5015,7 +5030,7 @@ export default function Chat() {
                         </Pressable>
                         <Pressable style={styles.modalSecondaryBtn} onPress={() => {
                             dismissIntro();
-                            setPaywallVisible(true);
+                            showPaywall();
                         }}>
                             <Text style={styles.modalSecondaryBtnText}>{translateUiString('Upgrade to Pro for unlimited')}</Text>
                         </Pressable>
@@ -5036,7 +5051,7 @@ export default function Chat() {
                             style={styles.modalPrimaryBtn}
                             onPress={() => {
                                 setLastMessageConfirmVisible(false);
-                                setPaywallVisible(true);
+                                showPaywall();
                             }}
                         >
                             <Text style={styles.modalPrimaryBtnText}>Upgrade to Pro</Text>

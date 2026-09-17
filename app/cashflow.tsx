@@ -8,12 +8,12 @@ import { Pressable } from '../components/Pressable';
 import { Text } from '../components/Text';
 import { PieChart } from 'react-native-chart-kit';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ProPaywallModal } from '../components/ProPaywallModal';
 import CashflowSkeleton from '../components/skeletons/CashflowSkeleton';
 import { CATEGORY_COLORS, CATEGORY_EMOJIS } from '../constants/Categories';
 import { useAuth } from '../context/AuthContext';
 import { useCurrency } from '../context/CurrencyContext';
 import { useEdgeFunctionError } from '../hooks/useEdgeFunctionError';
+import { usePaywall } from '../hooks/usePaywall';
 import { formatBalance } from '../lib/banking/trueLayer';
 import { invokeEdgeFunction } from '../lib/edgeFunctions';
 import { ensureStashProSync, getSubscriptionStatus } from '../lib/subscription';
@@ -110,11 +110,13 @@ export default function CashflowScreen() {
     const { currencyCode } = useCurrency();
     const currency = currencyCode ?? 'GBP';
     const handleEdgeError = useEdgeFunctionError();
+    // Screen-level on purpose: the hook dismisses on unmount, so it must not
+    // live inside the conditionally rendered pro gate below.
+    const { presentPaywall } = usePaywall();
 
     const [cycle, setCycle] = useState<CashflowCycle>('current');
     const [summary, setSummary] = useState<CashflowSummary | null>(null);
     const [hasProAccess, setHasProAccess] = useState<boolean | null>(null);
-    const [paywallVisible, setPaywallVisible] = useState(false);
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -166,7 +168,6 @@ export default function CashflowScreen() {
     );
 
     const handleSubscribed = useCallback(async () => {
-        await ensureStashProSync().catch(() => null);
         setHasProAccess(null);
         await fetchSummary(false);
     }, [fetchSummary]);
@@ -246,7 +247,7 @@ export default function CashflowScreen() {
                     <Text style={styles.proGateTitle}>Cashflow Prediction</Text>
                     <Pressable
                         style={styles.proGateCta}
-                        onPress={() => setPaywallVisible(true)}
+                        onPress={() => presentPaywall({ onSubscribe: handleSubscribed })}
                         accessibilityRole="button"
                     >
                         <Text style={styles.proGateCtaText}>{CASHFLOW_PRO_CTA}</Text>
@@ -449,11 +450,6 @@ export default function CashflowScreen() {
                     <Text style={styles.mutedCaption}>Sign in to view cashflow.</Text>
                 </View>
             )}
-            <ProPaywallModal
-                visible={paywallVisible}
-                onClose={() => setPaywallVisible(false)}
-                onSubscribe={handleSubscribed}
-            />
         </SafeAreaView>
     );
 }

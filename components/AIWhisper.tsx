@@ -17,8 +17,8 @@ import { getFinancialAdvice, isGeminiClientErrorText } from '../lib/gemini_v2';
 import { buildFirstImpressionPrompt, buildStandardPrompt } from '../lib/aiWhisperPrompt';
 import { scrubAtlasReply } from '../lib/api/geminiWrapper';
 import { ReplyFeedback } from './chat/ReplyFeedback';
-import { ensureStashProSync, getSubscriptionStatus } from '../lib/subscription';
-import { ProPaywallModal } from './ProPaywallModal';
+import { getSubscriptionStatus } from '../lib/subscription';
+import { usePaywall } from '../hooks/usePaywall';
 import { useLanguage } from '../context/LanguageContext';
 import { translateUiString } from '../lib/i18n/translationStore';
 
@@ -157,7 +157,7 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
     const [loading, setLoading] = useState(true);
     const [backgroundLoading, setBackgroundLoading] = useState(false);
     const [showUpgradePrompt, setShowUpgradePrompt] = useState(false);
-    const [paywallVisible, setPaywallVisible] = useState(false);
+    const { presentPaywall } = usePaywall();
     const [refreshCooldownSec, setRefreshCooldownSec] = useState(0);
     const [isProUser, setIsProUser] = useState(false);
     // Drives the drained-grey header treatment on a failed/timed-out fetch, so a
@@ -165,6 +165,19 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
     const [fetchFailed, setFetchFailed] = useState(false);
     const [pulseAnim] = useState(new Animated.Value(0.3));
     const { language } = useLanguage();
+    // Both entry points below (the force-refresh gate and the Upgrade button)
+    // raise the same paywall the card used to mount itself, now the single
+    // root-mounted one. Re-created every render on purpose, exactly as the old
+    // inline JSX closure was, so onSubscribe always sees this render's scope.
+    const showPaywall = () => {
+        presentPaywall({
+            onSubscribe: () => {
+                // ensureStashProSync() is the host's job now; all that is left
+                // is to fetch the insight the gate just refused.
+                fetchInsight(true);
+            },
+        });
+    };
     const lastForceRefreshRef = useRef(0);
     // In-flight dedup: focus effects, realtime-driven refetches and manual
     // refreshes can fire in bursts — only one fetchInsight runs at a time.
@@ -307,7 +320,7 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
                     // swipe to refresh the dashboard. The whisper will simply
                     // keep serving today's cached insight.
                     if (options?.silent) return;
-                    setPaywallVisible(true);
+                    showPaywall();
                     return;
                 }
             }
@@ -673,7 +686,7 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
                 {showUpgradePrompt ? (
                     <Pressable
                         style={styles.upgradeBtn}
-                        onPress={() => setPaywallVisible(true)}
+                        onPress={showPaywall}
                         accessible
                         accessibilityRole="button"
                         accessibilityLabel="Upgrade to Pro"
@@ -696,16 +709,6 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
                     </Pressable>
                 ) : null}
             </View>
-
-            <ProPaywallModal
-                visible={paywallVisible}
-                onClose={() => setPaywallVisible(false)}
-                onSubscribe={async () => {
-                    await ensureStashProSync();
-                    setPaywallVisible(false);
-                    fetchInsight(true);
-                }}
-            />
         </View>
     );
 }));

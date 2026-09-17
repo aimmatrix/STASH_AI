@@ -22,7 +22,6 @@ import { Text } from '../../components/Text';
 // NOTE (bug-244): no nested GestureHandlerRootView — see app/(tabs)/index.tsx.
 import { HiddenAmount } from '../../components/HiddenAmount';
 import { PotBottomSheet } from '../../components/PotBottomSheet';
-import { ProPaywallModal } from '../../components/ProPaywallModal';
 import { WithdrawConfirmSheet } from '../../components/WithdrawConfirmSheet';
 import SpendingSkeleton from '../../components/skeletons/SpendingSkeleton';
 import { formatMoney, type CurrencyCode } from '../../constants/Currencies';
@@ -36,6 +35,7 @@ import { supabase } from '../../lib/supabase';
 import { moveMoneyToPot, returnPotFundsToWallet, withdrawFromPot } from '../../lib/wallet';
 import { safeGoBack } from '../../lib/navigation';
 import { useTranslation } from '../../context/LanguageContext';
+import { usePaywall } from '../../hooks/usePaywall';
 
 const MONO_BOLD = 'JetBrainsMono_700Bold';
 const MONO_MEDIUM = 'JetBrainsMono_500Medium';
@@ -300,7 +300,9 @@ export default function SpendingScreen() {
         }
     }, [fetchPots]);
 
-    const [paywallVisible, setPaywallVisible] = useState(false);
+    // Presented at SCREEN level so the paywall lives exactly as long as this
+    // screen does (the single mount lives at the app root).
+    const { presentPaywall } = usePaywall();
 
     const handleOpenBottomSheet = async () => {
         if (!user?.id) return;
@@ -311,7 +313,7 @@ export default function SpendingScreen() {
                 `Free users can create up to ${FREE_LIMITS.pots} pots. Upgrade to Pro for unlimited pots.`,
                 [
                     { text: 'Not Now', style: 'cancel' },
-                    { text: 'Upgrade to Pro', onPress: () => setPaywallVisible(true) },
+                    { text: 'Upgrade to Pro', onPress: () => presentPaywall() },
                 ]
             );
             return;
@@ -996,7 +998,6 @@ export default function SpendingScreen() {
                     onCancel={dismissWithdrawConfirm}
                 />
             </View>
-            <ProPaywallModal visible={paywallVisible} onClose={() => setPaywallVisible(false)} />
         </BottomSheetModalProvider>
     );
 }

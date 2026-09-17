@@ -33,7 +33,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { accent, border, danger, radius, surface, text as textTok } from '../constants/designTokens';
 
 import { SolonOrb } from '../components/SolonOrb';
-import { ProPaywallModal } from '../components/ProPaywallModal';
 import { SolonCallRecoveryPanel } from '../components/solon/SolonCallRecoveryPanel';
 import { SolonCharacterPickerSheet } from '@/components/SolonCharacterPicker';
 import { Analytics, markActivatedOnce } from '../lib/analytics';
@@ -44,6 +43,7 @@ import { buildAtlasContext } from '../lib/atlasContext';
 import type { AtlasFinancialContext } from '../lib/gemini_v2';
 import { supabase } from '../lib/supabase';
 import { currentSolonCharacter, useSolonCharacter } from '../hooks/useSolonCharacter';
+import { usePaywall } from '../hooks/usePaywall';
 import { SOLON_CHARACTER_CHIP_A11Y, type SolonCharacter } from '../lib/solonCharacter';
 import {
     type CallState,
@@ -100,8 +100,11 @@ export default function SolonCall() {
     // on hang-up we warmly ask "Want this every day?" once (growth plan #8).
     const params = useLocalSearchParams<{ freeCall?: string }>();
     const isFreeCall = params.freeCall === '1';
-    const [valuePaywallVisible, setValuePaywallVisible] = useState(false);
-    const [gatePaywallVisible, setGatePaywallVisible] = useState(false);
+    // Both paywalls this screen raises (the in-call Pro/budget gate and the
+    // post-call warm upsell) render on the ONE root-mounted host. Presented
+    // here at screen level so a teardown mid-call takes the paywall with it and
+    // the callbacks below never fire against a dead screen.
+    const { presentPaywall } = usePaywall();
     const [state, setState] = useState<CallState>('connecting');
     const [lastTurn, setLastTurn] = useState<VoiceTurnResult | null>(null);
     // Full on-screen conversation. `lastTurn` still drives the live turn tally /
@@ -317,7 +320,6 @@ export default function SolonCall() {
 
     const exitCallAfterRecovery = useCallback(async () => {
         setRecoveryVisible(false);
-        setGatePaywallVisible(false);
         if (
             !recoveryUpgradeOfferedRef.current &&
             isFreeCall &&
@@ -355,8 +357,15 @@ export default function SolonCall() {
 
     const handleRecoveryUpgrade = useCallback(() => {
         recoveryUpgradeOfferedRef.current = true;
-        setGatePaywallVisible(true);
-    }, []);
+        // Pro / budget gate — single paywall from the in-call recovery surface.
+        // Subscribing resumes the exit the gate interrupted; `void` (not await)
+        // on purpose, so the host finishes closing this paywall before
+        // exitCallAfterRecovery can present the warm value-moment one.
+        presentPaywall({
+            trigger: 'solon_gate',
+            onSubscribe: () => { void exitCallAfterRecovery(); },
+        });
+    }, [exitCallAfterRecovery, presentPaywall]);
 
     // Map a thrown error to fatal-hangup vs transient-retry. Shared by the
     // recorder, STT and brain phases so all three honour the consecutive-error
@@ -956,12 +965,18 @@ export default function SolonCall() {
             if (!user) return false;
             if (await hasSeenNudge(user.id, NUDGE_KEYS.valueMomentPaywall)) return false;
             await markNudgeSeen(user.id, NUDGE_KEYS.valueMomentPaywall, 'acted');
-            setValuePaywallVisible(true);
+            // Growth #8 — warm "Want this every day?" upsell shown once after the
+            // free Solon call ends. Dismissing (or subscribing) returns to chat.
+            // `variant="warm"` is derived from the trigger by the host.
+            presentPaywall({
+                trigger: 'value_moment',
+                onClose: () => { navigateOut(); },
+            });
             return true;
         } catch {
             return false;
         }
-    }, [isFreeCall]);
+    }, [isFreeCall, navigateOut, presentPaywall]);
 
     const handleEndCall = useCallback(async () => {
         if (endingRef.current) return;
@@ -1424,26 +1439,6 @@ export default function SolonCall() {
                     <Text style={styles.controlLabel}>Send</Text>
                 </View>
             </View>
-
-            {/* Pro / budget gate — single paywall from the in-call recovery surface. */}
-            <ProPaywallModal
-                visible={gatePaywallVisible}
-                trigger="solon_gate"
-                onClose={() => setGatePaywallVisible(false)}
-                onSubscribe={() => {
-                    setGatePaywallVisible(false);
-                    void exitCallAfterRecovery();
-                }}
-            />
-
-            {/* Growth #8 — warm "Want this every day?" upsell shown once after the
-                free Solon call ends. Dismissing (or subscribing) returns to chat. */}
-            <ProPaywallModal
-                visible={valuePaywallVisible}
-                trigger="value_moment"
-                variant="warm"
-                onClose={() => { setValuePaywallVisible(false); navigateOut(); }}
-            />
 
             <SolonCharacterPickerSheet
                 visible={characterPickerVisible}

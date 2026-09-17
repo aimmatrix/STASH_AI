@@ -69,7 +69,6 @@ import { SubscriptionCarousel } from '../../components/SubscriptionCarousel';
 import { UkTaxCard } from '../../components/UkTaxCard';
 import { RegionTaxCard } from '../../components/RegionTaxCard';
 import { SubscriptionConfirmModal } from '../../components/SubscriptionConfirmModal';
-import { ProPaywallModal } from '../../components/ProPaywallModal';
 import { SubscriptionBilledModal } from '../../components/SubscriptionBilledModal';
 import { SubscriptionToast } from '../../components/SubscriptionToast';
 import SwipeQueue from '../../components/SwipeQueue';
@@ -126,6 +125,7 @@ import { useCurrency } from '../../context/CurrencyContext';
 import { useActivityFeed } from '../../hooks/useActivityFeed';
 import { useDashboardData, DASHBOARD_FRESHNESS_MS } from '../../hooks/useDashboardData';
 import { useGoals } from '../../hooks/useGoals';
+import { usePaywall } from '../../hooks/usePaywall';
 import { AddSavingsBottomSheet, AddSavingsBottomSheetRef } from '../../components/AddSavingsBottomSheet';
 import { compareGoalsByPriority, pickSpareMoneyGoal, type GoalPriority } from '../../lib/goalPriority';
 import { useUserRegion } from '../../hooks/useUserRegion';
@@ -143,7 +143,7 @@ import {
 } from '../../lib/notificationService';
 import { scheduleAllSubscriptionReminders } from '../../lib/subscriptionNotifications';
 import { scheduleAllObligationReminders } from '../../lib/obligationNotifications';
-import { getSubscriptionStatus, ensureStashProSync, canUseSolonCall } from '../../lib/subscription';
+import { getSubscriptionStatus, canUseSolonCall } from '../../lib/subscription';
 import { shouldShowPmfSurvey, recordPmfResponse, dismissPmfSurvey } from '../../lib/pmfSurvey';
 import { clearSampleSubscriptionsIfReal } from '../../lib/onboardingSeed';
 import { getShakeEnabled, setShakeEnabled, hasShownShakePrompt, markShakePromptShown } from '../../lib/shakePrefs';
@@ -652,7 +652,11 @@ export default function DashboardScreen() {
   // two ever shows on a given mount.
   const [whatsNewSlides, setWhatsNewSlides] = useState<TourSlide[] | null>(null);
   const whatsNewVisibleRef = useRef(false);
-  const [paywallVisible, setPaywallVisible] = useState(false);
+  // Pro paywall — presented on the ONE root-mounted paywall
+  // (components/ProPaywallHost.tsx). `paywallVisible` is owner-scoped: true only
+  // while THIS screen's paywall is up, which is what the blocking-modal gate
+  // below wants (a paywall some other screen raised must not gate our prompts).
+  const { presentPaywall, paywallVisible } = usePaywall();
   // Solon dashboard card — precomputed "1 free call" badge state (one-shot read).
   const [solonFreeAvailable, setSolonFreeAvailable] = useState(false);
   // Solon flag tap → "Call or text?" chooser. Non-null = sheet open for that
@@ -2244,7 +2248,16 @@ export default function DashboardScreen() {
     const access = await canUseSolonCall();
     if (!access.allowed) {
       Analytics.solonCallBlocked({ reason: 'dashboard_gate' });
-      setPaywallVisible(true);
+      presentPaywall({
+        trigger: 'solon_gate',
+        // ProPaywallHost awaits the RC→Supabase sync (BUG-26-6) BEFORE this
+        // runs, so the freshly-written 'Stash AI Pro' row exists by the time the
+        // carousel refetches. Bump its remount key so it shows up immediately.
+        onSubscribe: () => {
+          setSubRefetchToken(k => k + 1);
+          refetch();
+        },
+      });
       return;
     }
     if (access.isFreeCall) {
@@ -3886,28 +3899,6 @@ export default function DashboardScreen() {
               onDismiss={handleSolonMethodDismiss}
             />
           )}
-
-          {/* Pro Paywall */}
-          <ProPaywallModal
-            visible={paywallVisible}
-            trigger="solon_gate"
-            onClose={() => setPaywallVisible(false)}
-            onSubscribe={async () => {
-              // FIX (BUG-26-6): await the RC→Supabase sync BEFORE re-reading
-              // state. Previously this was fire-and-forget, so the carousel
-              // refetched before the new 'Stash AI Pro' row existed and the
-              // yearly subscription never showed up in the tracked-subs list.
-              try {
-                await ensureStashProSync();
-              } catch {
-                // swallowed — carousel still refreshes, row may appear on next focus
-              }
-              // Bump the carousel's remount key so the freshly-written
-              // subscriptions row is reflected immediately.
-              setSubRefetchToken(k => k + 1);
-              refetch();
-            }}
-          />
 
           {/* Sean-Ellis PMF survey — once, to the activated cohort */}
           <PmfSurveyModal

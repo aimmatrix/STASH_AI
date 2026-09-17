@@ -1,10 +1,49 @@
+// components/ProPaywallModal.tsx
+//
+// The Stash Pro paywall. An OPAQUE FULL-SCREEN TAKEOVER: `styles.root` is
+// flex:1 on `surface.screen`, and the close button and scroll padding are
+// positioned in WINDOW space off `useSafeAreaInsets()`.
+//
+// ── It must stay ROOT-MOUNTED. This is not a style preference. ─────────────
+//
+// There is exactly one mount, components/ProPaywallHost.tsx, rendered at the
+// app root in app/_layout.tsx and driven by lib/paywallStore.ts. Screens ask
+// for it via hooks/usePaywall.ts or useProStatus().openPaywall(); they never
+// render it.
+//
+// This file used to be a transparent native RN modal (with
+// statusBarTranslucent), which gave it its own native window above everything. It is a ScreenOverlay now — an
+// in-tree `StyleSheet.absoluteFillObject` view, which covers its PARENT's box,
+// not the window. Re-mount it inside a screen and two things break silently:
+//
+//   · that screen's navigator header and tab bar paint OVER the paywall and
+//     stay tappable, so someone can tab away from a blocking purchase gate;
+//   · `insets.top` gets counted twice, against a box already pushed below the
+//     header, and the close button lands in the middle of the hero.
+//
+// At the root there is no chrome above the host, so the content box IS the
+// window. Which is why the window-space inset maths below is CORRECT as
+// written: do NOT "fix" `insets.top + 12` / `insets.top + 60` into overlay
+// space with useScreenOverlaySafeInsets(). Called from here — above
+// <ScreenOverlay>, outside its frame context — that hook silently returns raw
+// window insets anyway (components/SolonCharacterPicker.tsx:163 has exactly
+// that bug); it only means anything from a CHILD inside the overlay.
+//
+// `transparent` and `statusBarTranslucent` are gone with the native window: the
+// root `<StatusBar style="light" />` in app/_layout.tsx already gives light
+// content over this dark root. There is no exit-animation regression either —
+// the entry animation is guarded on `visible === true` and the native modal was
+// `animationType="none"`, so it already vanished instantly, which is what
+// ScreenOverlay deliberately does.
+
 import { router } from 'expo-router';
 import { getStudentStatus } from '../lib/studentVerification';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Check, X } from 'lucide-react-native';
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Animated, Linking, Modal, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Animated, Linking, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
+import { ScreenOverlay } from './ScreenOverlay';
 import { Text } from './Text';
 import { PACKAGE_TYPE, PurchasesPackage } from 'react-native-purchases';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -73,9 +112,12 @@ function foundingDeadlineFrom(metadata: unknown): Date | null {
 // ─── Component ───────────────────────────────────────────────────────────────
 
 /**
- * Long enough for this modal's dismiss animation to finish before the Pro
- * welcome celebration presents. Two RN Modals transitioning at once loses the
- * incoming presentation on iOS.
+ * Delay between this paywall tearing down and the Pro welcome celebration
+ * presenting. It used to be a race fix — two native RN modal windows
+ * transitioning at once dropped the incoming presentation on iOS — but the
+ * paywall is an in-tree ScreenOverlay now and disappears in the same frame it
+ * is dismissed. What is left is pure pacing: a beat of the screen you paid
+ * from, so the celebration reads as a reward rather than a flicker.
  */
 const PAYWALL_DISMISS_MS = 420;
 
@@ -374,9 +416,8 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                 await onSubscribe?.();
                 onClose();
                 // The full-screen celebration replaces the old "Welcome to Stash
-                // Pro! 🎉" alert. Deferred past this modal's dismiss animation:
-                // presenting a second RN Modal while the paywall is still
-                // animating out drops the presentation on iOS.
+                // Pro! 🎉" alert. Deferred by PAYWALL_DISMISS_MS so it does not
+                // land in the same frame this paywall disappears.
                 setTimeout(() => {
                     void emitProWelcome({ trigger: 'purchase', arm: arm ?? null, plan });
                 }, PAYWALL_DISMISS_MS);
@@ -421,13 +462,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
             : 'Get Annual — Best Value';
 
     return (
-        <Modal
-            visible={visible}
-            transparent
-            animationType="none"
-            onRequestClose={onClose}
-            statusBarTranslucent
-        >
+        <ScreenOverlay visible={visible} animationType="none" onRequestClose={onClose}>
             <Animated.View style={[styles.root, { opacity: fadeAnim }]}>
                 <Animated.View style={[styles.content, { transform: [{ translateY: slideAnim }] }]}>
                     {/* ── Close button ───────────────────────────────── */}
@@ -700,7 +735,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                     </View>
                 </Animated.View>
             </Animated.View>
-        </Modal>
+        </ScreenOverlay>
     );
 }
 

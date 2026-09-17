@@ -377,11 +377,7 @@ export default function ConnectedAccountsScreen() {
                         'Bank linking is a Pro feature. Upgrade to connect your accounts.',
                         [
                             { text: 'Cancel', style: 'cancel' },
-                            { text: 'Upgrade', onPress: () => {
-                                if (!openGlobalPaywall('bank_linking')) {
-                                    router.push('/upgrade');
-                                }
-                            } },
+                            { text: 'Upgrade', onPress: () => { openGlobalPaywall('bank_linking'); } },
                         ],
                     );
                 } else {

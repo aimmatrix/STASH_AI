@@ -3,8 +3,8 @@ import { useRouter } from 'expo-router';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { Text } from '../../components/Text';
 import { Pressable } from '../../components/Pressable';
-import { ProPaywallModal } from '../../components/ProPaywallModal';
 import { ManualBankAccountForm } from '../../components/ManualBankAccountForm';
+import { usePaywall } from '../../hooks/usePaywall';
 import { ensureStashProSync, getSubscriptionStatus } from '../../lib/subscription';
 
 async function resolveProStatus(): Promise<boolean> {
@@ -21,15 +21,17 @@ export default function NewManualBankAccountScreen() {
     const router = useRouter();
     const [ready, setReady] = useState(false);
     const [isPro, setIsPro] = useState(false);
-    const [paywallVisible, setPaywallVisible] = useState(false);
+    const { presentPaywall } = usePaywall();
 
     const load = useCallback(async () => {
         setReady(false);
         const pro = await resolveProStatus();
         setIsPro(pro);
         setReady(true);
-        if (!pro) setPaywallVisible(true);
-    }, []);
+        // The root Stack has no header on this route, so a free user who closes
+        // the paywall would be stranded on the locked screen — send them back.
+        if (!pro) presentPaywall({ onClose: () => router.back() });
+    }, [presentPaywall, router]);
 
     useEffect(() => {
         void load();
@@ -57,10 +59,6 @@ export default function NewManualBankAccountScreen() {
                 <Pressable style={styles.backButton} onPress={() => router.back()} accessibilityRole="button">
                     <Text style={styles.backButtonText}>Go back</Text>
                 </Pressable>
-                <ProPaywallModal
-                    visible={paywallVisible}
-                    onClose={() => { setPaywallVisible(false); router.back(); }}
-                />
             </View>
         );
     }

@@ -17,7 +17,7 @@ import { useAuth } from '../../context/AuthContext';
 import { supabase } from '../../lib/supabase';
 import { canUseSolonCall } from '../../lib/subscription';
 import { isSolonFreeCallEligible } from '../../lib/solonFreeCall';
-import { ProPaywallModal } from '../../components/ProPaywallModal';
+import { usePaywall } from '../../hooks/usePaywall';
 import { Analytics } from '../../lib/analytics';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import TypingDots from '../../components/TypingDots';
@@ -286,7 +286,7 @@ export default function ChatList() {
     const { goals, loading: goalsLoading, refetch: refetchGoals } = useGoals();
     const params = useLocalSearchParams<{ solonImpulse?: string; solonFlag?: string }>();
     const { user } = useAuth();
-    const [paywallVisible, setPaywallVisible] = useState(false);
+    const { presentPaywall } = usePaywall();
     const [showFreeCallOffer, setShowFreeCallOffer] = useState(false);
     const freeCallBadgeShownRef = useRef(false);
 
@@ -365,7 +365,7 @@ export default function ChatList() {
         Analytics.coachCallTapped();
         const access = await canUseSolonCall();
         if (!access.allowed) {
-            setPaywallVisible(true);
+            presentPaywall({ trigger: 'solon_call' });
             return;
         }
         if (access.isFreeCall) {
@@ -374,7 +374,7 @@ export default function ChatList() {
         }
         await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
         router.push(access.isFreeCall ? '/solon-call?freeCall=1' : '/solon-call');
-    }, []);
+    }, [presentPaywall]);
 
     const openSimulator = useCallback(() => {
         Haptics.selectionAsync();
@@ -470,11 +470,6 @@ export default function ChatList() {
                 refreshControl={
                     <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor="#10B981" colors={['#10B981']} />
                 }
-            />
-            <ProPaywallModal
-                visible={paywallVisible}
-                onClose={() => setPaywallVisible(false)}
-                trigger="solon_call"
             />
         </View>
     );

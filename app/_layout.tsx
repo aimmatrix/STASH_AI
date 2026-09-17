@@ -35,6 +35,7 @@ import {
 } from '../lib/quickSubscriptionEvents';
 
 import { NewBadgeModal } from '../components/achievements/NewBadgeModal';
+import { ProPaywallHost } from '../components/ProPaywallHost';
 import { ProWelcomeHost } from '../components/pro/ProWelcomeHost';
 import { AnimatedSplashScreen, SPLASH_TOTAL_MS } from '../components/AnimatedSplashScreen';
 import { BiometricVault } from '../components/BiometricVault';
@@ -411,18 +412,15 @@ function handleTypedNotificationTap(data: unknown): void {
   if (data.type === 'promo_expiry') {
     // Free-Pro promo ending (supabase/functions/promo-expiry, T-3 / T-1).
     // Land on the dashboard, where the countdown banner lives, then open the
-    // paywall directly — the push promised "keep Pro in one tap".
-    // On a cold start the ProStatusProvider may not have registered yet, so
-    // retry once, then fall back to the standalone upgrade route — the same
-    // fallback app/plaid-connect.tsx uses. Never leave the tap doing nothing.
+    // paywall directly — the push promised "keep Pro in one tap". The 600ms is
+    // only so the paywall lands AFTER the dashboard route, not before it.
+    //
+    // The old retry-then-/upgrade ladder here existed because openGlobalPaywall
+    // could fail on a cold start before ProStatusProvider registered itself.
+    // The request now goes into lib/paywallStore.ts — module state, no
+    // registration — so it cannot be dropped.
     void routeLifecycleTarget('dashboard');
-    setTimeout(() => {
-      if (openGlobalPaywall('promo_expiry')) return;
-      setTimeout(() => {
-        if (openGlobalPaywall('promo_expiry')) return;
-        try { router.push('/upgrade' as Href); } catch { /* route unavailable — dashboard already shown */ }
-      }, 1500);
-    }, 600);
+    setTimeout(() => { openGlobalPaywall('promo_expiry'); }, 600);
     return;
   }
   if (data.type === 'personality_drift') {
@@ -1235,6 +1233,32 @@ export default function RootLayout() {
                   <ProStatusProvider>
                     <GoalsProvider>
                     <RootLayoutNav splashFinished={!showSplash} />
+                    {/* The ONE paywall mount (was 15, one per presenting
+                        screen). It lives HERE, not inside ProStatusProvider,
+                        and that is load-bearing: a provider renders no view, so
+                        `<Provider>{children}<Paywall/></Provider>` flattens into
+                        this sibling list — and it landed AFTER the splash below.
+                        Invisible while the paywall owned a native window;
+                        sibling order is paint order the moment it is an
+                        absoluteFill overlay.
+
+                        Its layout parent is the GestureHandlerRootView at
+                        flex:1 — window-sized, no navigator header, no tab bar.
+                        That is the precondition for ScreenOverlay: nothing left
+                        painting or tappable over a blocking paywall, and the
+                        paywall's window-space `insets.top` counted once. Nothing
+                        in the type system enforces this; do not re-mount it
+                        inside a screen.
+
+                        Neighbours, already checked: AnimatedSplashScreen has
+                        zIndex 999 and renders after, so it covers the paywall
+                        either way; NewBadgeModal / ReferralGrantedModal /
+                        InvitesBanner / GoalInviteCard are ScreenOverlay siblings
+                        rendered after and therefore sit above it (fine — small
+                        transient cards); ProWelcomeModal is still a native
+                        non-transparent Modal, so the purchase celebration always
+                        wins, which is the order we want. */}
+                    <ProPaywallHost />
                     <NewBadgeModal />
                     {/* Full-screen Pro welcome. Mounted at the root (not on the
                         dashboard) because purchases complete on /solon-call,

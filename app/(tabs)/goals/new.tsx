@@ -22,7 +22,7 @@ import { Pressable } from '../../../components/Pressable';
 import { TextInput } from '../../../components/TextInput';
 import { Text } from '../../../components/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ProPaywallModal } from '../../../components/ProPaywallModal';
+import { usePaywall } from '../../../hooks/usePaywall';
 import { useAuth } from '../../../context/AuthContext';
 import { useCurrency } from '../../../context/CurrencyContext';
 import { useTranslation } from '../../../context/LanguageContext';
@@ -87,6 +87,7 @@ export default function NewGoalScreen() {
     const { user } = useAuth();
     const { currencySymbol, currencyCode } = useCurrency();
     const { t } = useTranslation();
+    const { presentPaywall } = usePaywall();
     const [goalName, setGoalName] = useState('');
     const [targetAmount, setTargetAmount] = useState('');
     const [selectedEmoji, setSelectedEmoji] = useState('🎯');
@@ -97,7 +98,6 @@ export default function NewGoalScreen() {
     const [amountError, setAmountError] = useState<string | null>(null);
     const [dateError, setDateError] = useState(false);
     const [loading, setLoading] = useState(false);
-    const [paywallVisible, setPaywallVisible] = useState(false);
     const [targetDate, setTargetDate] = useState<string>('');
     const [showDatePicker, setShowDatePicker] = useState(false);
     /** The single fork in this form: does this goal happen on a day? */
@@ -197,7 +197,7 @@ export default function NewGoalScreen() {
         if (value) {
             const { isPro } = await getSubscriptionStatus();
             if (!isPro) {
-                setPaywallVisible(true);
+                presentPaywall();
                 return;
             }
         }
@@ -286,7 +286,7 @@ export default function NewGoalScreen() {
             const allowed = await canCreateGoal(user.id);
             if (!allowed) {
                 setLoading(false);
-                setPaywallVisible(true);
+                presentPaywall();
                 return;
             }
 
@@ -942,10 +942,6 @@ export default function NewGoalScreen() {
                     </Pressable>
                 </View>
             </KeyboardAvoidingView>
-            <ProPaywallModal
-                visible={paywallVisible}
-                onClose={() => setPaywallVisible(false)}
-            />
             <TargetReserveNoticeModal
                 visible={reserveNotice !== null}
                 notice={reserveNotice}

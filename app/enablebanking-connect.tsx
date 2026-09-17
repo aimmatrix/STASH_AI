@@ -4,7 +4,7 @@
 // Unlike TrueLayer's hosted picker, Enable Banking wants us to pick the bank
 // first: choose a country → list its ASPSPs → tap one → run the consent flow.
 
-import { Stack, useRouter, type Href } from 'expo-router';
+import { Stack, useRouter } from 'expo-router';
 import { ArrowLeft, Building2, Link as LinkIcon, Loader } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, FlatList, StyleSheet, View } from 'react-native';
@@ -98,7 +98,7 @@ export default function EnableBankingConnectScreen() {
                 } else if (err.code === 'pro_required') {
                     Alert.alert('Pro Required', 'Bank linking is a Pro feature. Upgrade to connect your accounts.', [
                         { text: 'Cancel', style: 'cancel' },
-                        { text: 'Upgrade', onPress: () => { if (!openGlobalPaywall('bank_linking')) router.push('/upgrade' as Href); } },
+                        { text: 'Upgrade', onPress: () => { openGlobalPaywall('bank_linking'); } },
                     ]);
                 } else {
                     Alert.alert('Connection Failed', err.message);

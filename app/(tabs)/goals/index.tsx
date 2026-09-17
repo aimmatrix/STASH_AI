@@ -15,7 +15,6 @@ import { AddSavingsBottomSheet, AddSavingsBottomSheetRef } from '../../../compon
 import { C } from '../../../components/chat/chatTokens';
 import { GoalProgressCard } from '../../../components/GoalProgressCard';
 import { JoinGoalSheet, JoinGoalSheetRef } from '../../../components/JoinGoalSheet';
-import { ProPaywallModal } from '../../../components/ProPaywallModal';
 import GoalsListSkeleton from '../../../components/skeletons/GoalsListSkeleton';
 import { Goal, useGoals } from '../../../hooks/useGoals';
 import { GoalPaceRiskCard } from '../../../components/GoalPaceRiskCard';
@@ -28,6 +27,7 @@ import { useAuth } from '../../../context/AuthContext';
 import { translateUiString } from '../../../lib/i18n/translationStore';
 import { FeatureNudgeCard } from '../../../components/FeatureNudgeCard';
 import { useFeatureNudge } from '../../../hooks/useFeatureNudge';
+import { usePaywall } from '../../../hooks/usePaywall';
 import { NUDGE_KEYS } from '../../../lib/featureNudges';
 
 type GoalRowProps = {
@@ -86,7 +86,7 @@ export default function GoalsScreen() {
     const router = useRouter();
     const { openInvites: openInvitesParam } = useLocalSearchParams<{ openInvites?: string }>();
     const [walletBalance, setWalletBalance] = useState<number | undefined>(undefined);
-    const [paywallVisible, setPaywallVisible] = useState(false);
+    const { presentPaywall } = usePaywall();
     const [firstName, setFirstName] = useState<string>('');
 
     useEffect(() => {
@@ -193,13 +193,13 @@ export default function GoalsScreen() {
                 `Free users can create up to ${FREE_LIMITS.goals} goals. Upgrade to Pro for unlimited goals.`,
                 [
                     { text: 'Not Now', style: 'cancel' },
-                    { text: 'Upgrade to Pro', onPress: () => setPaywallVisible(true) },
+                    { text: 'Upgrade to Pro', onPress: () => presentPaywall() },
                 ]
             );
             return;
         }
         router.push('/goals/new');
-    }, [user?.id, router]);
+    }, [user?.id, router, presentPaywall]);
 
     const handleSetTopGoal = useCallback(async (goal: Goal) => {
         await setTopGoal(goal.id);
@@ -213,13 +213,13 @@ export default function GoalsScreen() {
         promptConvertToShared({
             goal,
             userId: user.id,
-            onUpgradeNeeded: () => setPaywallVisible(true),
+            onUpgradeNeeded: () => presentPaywall(),
             onConverted: async () => {
                 await refetch();
                 router.push({ pathname: '/(tabs)/goals/[id]', params: { id: goal.id } });
             },
         });
-    }, [refetch, router, user?.id]);
+    }, [refetch, router, user?.id, presentPaywall]);
 
     const [showPastGoals, setShowPastGoals] = useState(false);
     const pastGoalCount = goals.filter(g => isGoalPastDue(g)).length;
@@ -455,10 +455,9 @@ export default function GoalsScreen() {
                     <JoinGoalSheet
                         ref={joinGoalSheetRef}
                         onJoined={refetch}
-                        onUpgradeNeeded={() => setPaywallVisible(true)}
+                        onUpgradeNeeded={() => presentPaywall()}
                     />
             </View>
-            <ProPaywallModal visible={paywallVisible} onClose={() => setPaywallVisible(false)} />
         </BottomSheetModalProvider>
     );
 }

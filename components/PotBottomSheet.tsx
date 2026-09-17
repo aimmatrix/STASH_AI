@@ -18,7 +18,7 @@ import { supabase } from '../lib/supabase';
 import { getManualWalletBalance, moveMoneyToPot } from '../lib/wallet';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { Analytics } from '../lib/analytics';
-import { ProPaywallModal } from './ProPaywallModal';
+import { usePaywall } from '../hooks/usePaywall';
 
 interface PotBottomSheetProps {
     onPotAdded: () => void;
@@ -32,7 +32,6 @@ export const PotBottomSheet = forwardRef<BottomSheet, PotBottomSheetProps>(
         const [name, setName] = useState(initialName || '');
         const [amount, setAmount] = useState(initialAmount || '');
         const [loading, setLoading] = useState(false);
-        const [paywallVisible, setPaywallVisible] = useState(false);
         // Validation feedback the user can act on stays inline: a native Alert
         // covers the field it is complaining about, and — unlike <Text> — is
         // never run through translateUiString, so it always spoke English.
@@ -40,6 +39,9 @@ export const PotBottomSheet = forwardRef<BottomSheet, PotBottomSheetProps>(
         const [nameError, setNameError] = useState<string | null>(null);
         const [amountError, setAmountError] = useState<string | null>(null);
         const { user } = useAuth();
+        // The pot-limit gate's paywall. The sheet is mounted at screen level by
+        // both of its hosts, so it lives as long as the screen that raised it.
+        const { presentPaywall } = usePaywall();
 
         useEffect(() => {
             if (initialName) setName(initialName);
@@ -88,7 +90,7 @@ export const PotBottomSheet = forwardRef<BottomSheet, PotBottomSheetProps>(
                 const allowed = await canCreatePot(user.id);
                 if (!allowed) {
                     setLoading(false);
-                    setPaywallVisible(true);
+                    presentPaywall();
                     return;
                 }
 
@@ -151,7 +153,6 @@ export const PotBottomSheet = forwardRef<BottomSheet, PotBottomSheetProps>(
         };
 
         return (
-            <>
             <BottomSheet
                 ref={ref}
                 index={-1}
@@ -232,12 +233,6 @@ export const PotBottomSheet = forwardRef<BottomSheet, PotBottomSheetProps>(
 
                 </BottomSheetScrollView>
             </BottomSheet>
-
-            <ProPaywallModal
-                visible={paywallVisible}
-                onClose={() => setPaywallVisible(false)}
-            />
-        </>
         );
     }
 );

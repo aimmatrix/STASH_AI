@@ -46,7 +46,7 @@ import { maybeRequestReview } from '../../../lib/reviewPrompt';
 import { shareInvite } from '../../../lib/referral';
 import { translateUiString } from '../../../lib/i18n/translationStore';
 import { promptConvertToShared } from '../../../lib/goalSharing';
-import { ProPaywallModal } from '../../../components/ProPaywallModal';
+import { usePaywall } from '../../../hooks/usePaywall';
 import { parseMoneyInput } from '../../../lib/parseMoneyInput';
 import { contributionAmountLabel, sharedWithdrawAvailable } from '../../../lib/sharedGoalWithdraw';
 import { Analytics } from '../../../lib/analytics';
@@ -1552,8 +1552,10 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
     const withdrawModalRef = useRef<GoalWithdrawModalRef>(null);
     const personalAutoOpenedRef = useRef(false);
 
-    // Shown when a free user taps "Make shared" — shared goals are Pro.
-    const [paywallVisible, setPaywallVisible] = useState(false);
+    // Raised when a free user taps "Make shared" — shared goals are Pro.
+    // The paywall itself is the single root-mounted one; this binds it to this
+    // screen's lifetime.
+    const { presentPaywall } = usePaywall();
 
     const {
         contributions,
@@ -2057,7 +2059,7 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                             promptConvertToShared({
                                 goal: { id: goalRow.id, name: goalRow.name },
                                 userId: user.id,
-                                onUpgradeNeeded: () => setPaywallVisible(true),
+                                onUpgradeNeeded: () => presentPaywall(),
                                 // The list re-reads the goal on the way back and
                                 // shows it as shared; tapping in again opens the
                                 // group hub with its invite code.
@@ -2261,10 +2263,6 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
 
                 {/* Sub-goal create sheet — lifted to root so it overlays the screen. */}
                 <SubGoalBottomSheet ref={subGoalSheetRef} parentGoalId={goalRow.id} currencySymbol={personalGoalCurrencyMeta.symbol} />
-
-                {/* Shared goals are Pro — "Make shared" above opens this. */}
-                <ProPaywallModal visible={paywallVisible} onClose={() => setPaywallVisible(false)} />
-
 
                 {/* ── Withdraw modal (free-amount + per-row undo) ── */}
                 <GoalWithdrawModal

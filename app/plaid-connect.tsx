@@ -6,7 +6,7 @@
 // a plain https URL opened via expo-web-browser rather than a native SDK sheet,
 // so the flow shape mirrors enablebanking-connect.tsx / trueLayer.
 
-import { Stack, useRouter, type Href } from 'expo-router';
+import { Stack, useRouter } from 'expo-router';
 import { ArrowLeft, Landmark, Link as LinkIcon, Loader } from 'lucide-react-native';
 import { useState } from 'react';
 import { Alert, StyleSheet, View } from 'react-native';
@@ -50,7 +50,7 @@ export default function PlaidConnectScreen() {
                 } else if (err.code === 'pro_required') {
                     Alert.alert('Pro Required', 'Bank linking is a Pro feature. Upgrade to connect your accounts.', [
                         { text: 'Cancel', style: 'cancel' },
-                        { text: 'Upgrade', onPress: () => { if (!openGlobalPaywall('bank_linking')) router.push('/upgrade' as Href); } },
+                        { text: 'Upgrade', onPress: () => { openGlobalPaywall('bank_linking'); } },
                     ]);
                 } else {
                     Alert.alert('Connection Failed', err.message);
