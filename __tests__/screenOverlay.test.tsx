@@ -95,6 +95,17 @@ describe('dashboard auto-presented prompts never use a transparent native Modal'
         'components/referral/ReferralGrantedModal.tsx',
         // Converted 2026-09-17: auto-presentable from the roast prompt.
         'components/RoastHeatSheet.tsx',
+        // Converted 2026-09-17: the tier-1 sites — root-mounted AND triggered
+        // from outside the app (cold-start push tap, deep link, shake), i.e.
+        // presented while the launch splash / Face ID sheet can still be up,
+        // which is the scenario ScreenOverlay.tsx exists for. Note the assert
+        // below greps the WHOLE file: a stale `<Modal>` mention left in a
+        // comment fails it too, which is intended — prose describing native
+        // modal behaviour is wrong once the file is in-tree.
+        'components/QuickExpenseModal.tsx',
+        'components/QuickSubscriptionModal.tsx',
+        'components/GoalInviteCard.tsx',
+        'components/HourlyHoursModal.tsx',
     ];
 
     it.each(AUTO_PRESENTED)('%s renders through ScreenOverlay, not <Modal>', (rel) => {

@@ -6,7 +6,35 @@
 // or from InvitesBanner detecting unseen pending invites on foreground.
 // Visual idiom copied from InvitesBanner/JoinGoalSheet (dark surface + green
 // accent); entrance animation copied from
-// components/achievements/NewBadgeModal.tsx (Modal + reanimated spring).
+// components/achievements/NewBadgeModal.tsx (a reanimated spring).
+//
+// It presents through components/ScreenOverlay, never a transparent native RN
+// modal. A tapped `goal_invite` push is a cold-start entry point: the card is
+// asked to present while the launch splash and the Face ID gate are still up,
+// which is exactly when a transparent native modal gets orphaned as an
+// invisible window that keeps swallowing every tap while its children stop
+// painting — the screen underneath looks normal and is frozen (the class
+// documented in ScreenOverlay.tsx). In-tree there is nothing to orphan.
+//
+// Deltas from the native modal it replaced:
+//
+//  • None on animation. The entrance and exit are this component's own
+//    reanimated opacity/scale/translate, not the presenter's — `animationType`
+//    was already "none" — and closeModal() still holds the card mounted for
+//    EXIT_MS before flipping `visible`, so the fade-out survives intact.
+//    ScreenOverlay's own lack of an exit animation costs nothing here.
+//
+//  • Coverage. ScreenOverlay fills the screen's CONTENT BOX, not the window.
+//    This card is mounted at app/_layout.tsx as a direct child of the app's
+//    GestureHandlerRootView, whose other children are the navigator and
+//    absolutely positioned banners, so the box IS the window and the backdrop
+//    still covers everything. On Android it now also dims under the status
+//    bar, which the old modal did not (it was not statusBarTranslucent) —
+//    consistent with every other overlay in the app. Move this mount under
+//    navigator chrome and the dim would stop at that chrome's edge.
+//
+//  • Hardware Back still dismisses: ScreenOverlay owns and consumes it while
+//    visible, as the modal's onRequestClose did.
 //
 // "Seen" ownership: this component is the ONLY writer of the goal-invite seen
 // set (lib/goalInviteStore's markGoalInvitesSeen) — an invite is marked seen
@@ -18,7 +46,7 @@
 import * as Haptics from 'expo-haptics';
 import { Check, Target, X } from 'lucide-react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Modal, StyleSheet, View } from 'react-native';
+import { Alert, StyleSheet, View } from 'react-native';
 import Animated, {
     useAnimatedStyle,
     useSharedValue,
@@ -26,6 +54,7 @@ import Animated, {
     withTiming,
 } from 'react-native-reanimated';
 import { useRouter } from 'expo-router';
+import { ScreenOverlay } from './ScreenOverlay';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { useAuth } from '../context/AuthContext';
@@ -101,9 +130,10 @@ export function GoalInviteCard() {
         }, EXIT_MS);
     }, [opacity, scale, translateY]);
 
-    // Sign-out / account switch while the card is up: a native <Modal> is not
-    // torn down by the navigator, so without this it would stay stranded over
-    // the login screen showing the previous user's invite.
+    // Sign-out / account switch while the card is up: this card is mounted at
+    // the root, not on a screen, so the navigator swapping to the login screen
+    // does not tear it down — without this it would stay stranded over the
+    // login screen showing the previous user's invite.
     useEffect(() => {
         if (!user?.id && visible) closeModal();
     }, [user?.id, visible, closeModal]);
@@ -216,8 +246,10 @@ export function GoalInviteCard() {
 
         const goalId = res.goal_id;
         setTimeout(() => {
-            // Close the modal BEFORE navigating — a visible native <Modal>
-            // during a route transition hides/blocks it on iOS.
+            // Close BEFORE navigating. This predates the overlay (a visible
+            // native modal blocked the route transition on iOS), but the order
+            // still matters: the card is root-mounted, so it would otherwise
+            // sit over the goal screen it just pushed.
             closeModal(() => {
                 if (goalId) {
                     router.push({ pathname: '/(tabs)/goals/[id]', params: { id: goalId } });
@@ -253,7 +285,12 @@ export function GoalInviteCard() {
         : null;
 
     return (
-        <Modal transparent visible={visible} animationType="none" onRequestClose={dismissAll}>
+        <ScreenOverlay
+            visible={visible}
+            animationType="none"
+            onRequestClose={dismissAll}
+            testID="goal-invite-overlay"
+        >
             <Pressable
                 style={styles.backdrop}
                 onPress={dismissAll}
@@ -342,7 +379,7 @@ export function GoalInviteCard() {
                     </Animated.View>
                 </Pressable>
             </Pressable>
-        </Modal>
+        </ScreenOverlay>
     );
 }
 

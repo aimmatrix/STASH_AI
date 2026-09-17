@@ -1,12 +1,58 @@
+// components/HourlyHoursModal.tsx
+//
+// "How many hours did you work?" — the confirmation an hourly-paid user fills
+// in before payday is credited. Deliberately blank on open (see below): a
+// pre-filled average makes one-tap over-crediting too easy.
+//
+// Where it lives matters. This renders INSIDE components/BiometricVault, the
+// Face ID gate itself, driven by the `onHourlyHoursPrompt` event bus that a
+// tapped `hourly_hours_prompt` notification fires — including on cold start,
+// where the tap arrives while the launch splash and the Face ID sheet are
+// still up. That is the exact scenario in which a transparent native RN Modal
+// gets orphaned as an invisible window that keeps swallowing every tap after
+// its children stop painting, leaving the screen underneath looking normal and
+// frozen (the class documented in ScreenOverlay.tsx). So it presents through
+// components/ScreenOverlay instead — in-tree, nothing to orphan — exactly like
+// its sibling in the same JSX block, PaydaySuccessModal.
+//
+// Deltas from the Modal it replaced:
+//
+//  • No exit animation. ScreenOverlay has none by design (an overlay that
+//    lingers while animating out IS the tap-eating window), so the card now
+//    disappears in one frame instead of cross-dissolving. The entry fade
+//    stays, slightly different: 180ms Easing.out(cubic) on an in-tree opacity
+//    rather than the native fade.
+//
+//  • Coverage. ScreenOverlay fills the screen's CONTENT BOX, not the window.
+//    The host here is BiometricVault's root `<View style={{flex: 1}}>`, which
+//    is a direct child of the app's GestureHandlerRootView with only
+//    absolutely positioned siblings, so the box is the full window and the
+//    0.78 scrim still reaches the status bar.
+//
+//  • Stacking against the lock screen is unchanged. BiometricVault draws its
+//    lock UI as a LATER sibling of this component, so in tree order it would
+//    paint on top; ScreenOverlay's zIndex/elevation of 10_000 beats the lock
+//    view's default, which reproduces what the native Modal window did. (The
+//    prompt only opens while unlocked — this is about the app re-locking
+//    underneath an open prompt.)
+//
+//  • A raised keyboard does not shrink the box the card is centred in: iOS
+//    never resizes the root view and app.json sets Android's
+//    `softwareKeyboardLayoutMode: "pan"`. OverlayKeyboardAvoidingView is used
+//    rather than a bare KeyboardAvoidingView because RN's KAV measures itself
+//    PARENT-relative; inside an overlay it needs the overlay's own window
+//    offset added (zero at this mount, correct if the mount ever moves).
+//
+//  • Hardware Back still dismisses — ScreenOverlay owns and consumes it.
+
 import React, { useEffect, useMemo, useState } from 'react';
 import {
     ActivityIndicator,
-    KeyboardAvoidingView,
-    Modal,
     Platform,
     StyleSheet,
     View,
 } from 'react-native';
+import { OverlayKeyboardAvoidingView, ScreenOverlay } from './ScreenOverlay';
 import { calculateConfirmedHourlyPay } from '../lib/hourlyPay';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
@@ -61,12 +107,17 @@ export function HourlyHoursModal({
         : '';
 
     return (
-        <Modal visible={visible} transparent animationType="fade" onRequestClose={onDismiss}>
-            <KeyboardAvoidingView
+        <ScreenOverlay
+            visible={visible}
+            animationType="fade"
+            onRequestClose={onDismiss}
+            testID="hourly-hours-overlay"
+        >
+            <OverlayKeyboardAvoidingView
                 style={styles.overlay}
                 behavior={Platform.OS === 'ios' ? 'padding' : undefined}
             >
-                <Pressable style={() => styles.backdrop} onPress={onDismiss} />
+                <Pressable style={() => styles.backdrop} onPress={onDismiss} testID="hourly-hours-backdrop" />
                 <View style={styles.card}>
                     <Text style={styles.eyebrow}>UPCOMING PAYDAY</Text>
                     <Text style={styles.title}>How many hours did you work?</Text>
@@ -123,8 +174,8 @@ export function HourlyHoursModal({
                         This amount will be added on payday, not before.
                     </Text>
                 </View>
-            </KeyboardAvoidingView>
-        </Modal>
+            </OverlayKeyboardAvoidingView>
+        </ScreenOverlay>
     );
 }
 

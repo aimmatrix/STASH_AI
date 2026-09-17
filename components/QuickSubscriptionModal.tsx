@@ -1,8 +1,42 @@
+// components/QuickSubscriptionModal.tsx
+//
+// The one-tap subscription / BNPL logger. Root-mounted in app/_layout.tsx
+// (inside BiometricVault) beside QuickExpenseModal, and reached the same way:
+// from outside the app, via the Siri App Intent and the
+// `stashai://quick-subscription` deep link that app/quick-subscription.tsx
+// turns into an open request, plus the shared notification/event-bus path.
+//
+// It presents through components/ScreenOverlay, never a transparent native RN
+// Modal. A deep link can open it while the launch splash and the Face ID gate
+// are still up — precisely when a transparent Modal gets orphaned as an
+// invisible native window that keeps eating taps after its children stop
+// painting, leaving the screen underneath looking normal and frozen (the class
+// documented in ScreenOverlay.tsx). In-tree there is no window to orphan.
+//
+// Deltas from the Modal it replaced (the same four as QuickExpenseModal, whose
+// header explains each in full):
+//
+//  • No exit animation, by ScreenOverlay's design; entry is 260ms of opacity +
+//    a 40pt rise rather than the native full-height slide-up.
+//  • `statusBarTranslucent` has no equivalent — the overlay covers the screen's
+//    content box. At this mount that box is BiometricVault's root flex:1 View,
+//    which is the full window, so the backdrop still reaches the status bar.
+//  • A raised keyboard does not shrink that box (iOS never resizes the root
+//    view; app.json sets Android `softwareKeyboardLayoutMode: "pan"`), so the
+//    sheet is measured against the same frame the Modal window had.
+//  • Hardware Back still closes it — ScreenOverlay owns and consumes it.
+//
+// One thing deliberately NOT changed: SiriShortcutSetupSheet below is still a
+// transparent native Modal of its own. It is tap-triggered from inside this
+// sheet, never auto-presented, so it is not in the freeze class, and a native
+// modal presented from an in-tree overlay still covers the whole window.
+
 import DateTimePicker from '@react-native-community/datetimepicker';
 import * as Haptics from 'expo-haptics';
 import { Calendar, CreditCard, Gift, X } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { ActivityIndicator, Alert, Keyboard, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { OverlayKeyboardAvoidingView, ScreenOverlay } from './ScreenOverlay';
 import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
@@ -193,16 +227,15 @@ export function QuickSubscriptionModal({ visible, onClose }: QuickSubscriptionMo
     };
 
     return (
-        <Modal
+        <ScreenOverlay
             visible={visible}
             animationType="slide"
-            transparent
-            statusBarTranslucent
             onRequestClose={handleClose}
+            testID="quick-subscription-overlay"
         >
             <Pressable style={() => styles.backdrop} /* no press-dim: this is a modal backdrop/scrim, dimming it on tap looks wrong */ onPress={handleClose} />
 
-            <KeyboardAvoidingView
+            <OverlayKeyboardAvoidingView
                 behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
                 style={styles.sheet}
             >
@@ -218,7 +251,7 @@ export function QuickSubscriptionModal({ visible, onClose }: QuickSubscriptionMo
                             <CreditCard color="#10B981" size={18} />
                             <Text style={styles.title}>Quick Subscription</Text>
                         </View>
-                        <Pressable onPress={handleClose} style={styles.closeBtn} hitSlop={8}>
+                        <Pressable onPress={handleClose} style={styles.closeBtn} hitSlop={8} testID="quick-subscription-close">
                             <X color="#9CA3AF" size={20} />
                         </Pressable>
                     </View>
@@ -451,14 +484,14 @@ export function QuickSubscriptionModal({ visible, onClose }: QuickSubscriptionMo
                         )}
                     </Pressable>
                 </ScrollView>
-            </KeyboardAvoidingView>
+            </OverlayKeyboardAvoidingView>
 
             <SiriShortcutSetupSheet
                 visible={siriSheetOpen}
                 onClose={() => setSiriSheetOpen(false)}
                 initialShortcut="subscription"
             />
-        </Modal>
+        </ScreenOverlay>
     );
 }
 

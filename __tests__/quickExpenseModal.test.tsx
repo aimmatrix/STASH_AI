@@ -1,3 +1,5 @@
+import fs from 'fs';
+import path from 'path';
 import React from 'react';
 import { TextInput as RNTextInput } from 'react-native';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
@@ -145,5 +147,51 @@ describe('QuickExpenseModal', () => {
         fireEvent.changeText(nameInput(), 'ub');
         await settleSuggestion();
         await waitFor(() => expect(Analytics.quickExpenseCategorySuggested).not.toHaveBeenCalled());
+    });
+});
+
+/**
+ * Presentation. This sheet is mounted at the root for the whole session and
+ * opened from OUTSIDE the app — a cold-start `quick_expense` notification tap,
+ * a shake, the Siri/widget deep link — i.e. while the launch splash and the
+ * Face ID gate can still be up. That is exactly where a transparent native
+ * Modal gets orphaned as an invisible window that keeps swallowing taps after
+ * its children stop painting, so it has to stay on components/ScreenOverlay.
+ */
+describe('QuickExpenseModal presentation', () => {
+    it('renders nothing while hidden — no overlay left mounted to eat taps', () => {
+        const { toJSON } = render(<QuickExpenseModal visible={false} onClose={jest.fn()} />);
+        expect(toJSON()).toBeNull();
+    });
+
+    it('closes on a backdrop tap', async () => {
+        const onClose = jest.fn();
+        render(<QuickExpenseModal visible onClose={onClose} />);
+        await screen.findByText('Costa Coffee');
+        fireEvent.press(screen.getByTestId('quick-expense-backdrop'));
+        expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('closes on the X', async () => {
+        const onClose = jest.fn();
+        render(<QuickExpenseModal visible onClose={onClose} />);
+        await screen.findByText('Costa Coffee');
+        fireEvent.press(screen.getByTestId('quick-expense-close'));
+        expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('is presented through ScreenOverlay, never a transparent native Modal', () => {
+        const src = fs.readFileSync(
+            path.join(__dirname, '..', 'components', 'QuickExpenseModal.tsx'),
+            'utf8',
+        );
+        expect(src).not.toMatch(/<Modal\b/);
+        expect(src).toMatch(/from ['"]\.\/ScreenOverlay['"]/);
+        // Raw window insets inside an overlay double-pad the sheet.
+        expect(src).not.toMatch(/useSafeAreaInsets/);
+        // RN's KeyboardAvoidingView measures itself PARENT-relative; inside an
+        // overlay it needs the overlay's own window offset added, which is what
+        // OverlayKeyboardAvoidingView does.
+        expect(src).not.toMatch(/<KeyboardAvoidingView\b/);
     });
 });

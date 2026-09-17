@@ -1,8 +1,51 @@
+// components/QuickExpenseModal.tsx
+//
+// The one-tap expense logger. Root-mounted in app/_layout.tsx (inside
+// BiometricVault) rather than on a screen, because every one of its entry
+// points comes from OUTSIDE the app: a cold-start `quick_expense` notification
+// tap (getLastNotificationResponseAsync), the warm notification listener, a
+// shake, and the Siri/widget `stashai://quick-expense` deep link.
+//
+// That mount is exactly why it presents through components/ScreenOverlay and
+// never a transparent native RN Modal. A cold-start tap opens it while the
+// launch splash and the Face ID gate are still up — the window in which a
+// transparent Modal gets orphaned as an invisible native window that keeps
+// swallowing every tap while its children stop painting, leaving the screen
+// underneath looking normal and frozen (the class documented in
+// ScreenOverlay.tsx). In-tree there is no native window to orphan.
+//
+// Deltas from the Modal it replaced, and why each is acceptable here:
+//
+//  • No exit animation. ScreenOverlay has none by design — an overlay that
+//    lingers while it animates out IS the tap-eating window. The sheet used to
+//    slide back down on close; it now goes in one frame. Entry changed too:
+//    260ms of opacity + a 40pt rise on the container instead of the native
+//    full-height slide-up.
+//
+//  • `statusBarTranslucent` has no equivalent — ScreenOverlay covers the
+//    screen's CONTENT BOX, not the window. Here the box IS the window: the
+//    host is BiometricVault's root `<View style={{flex:1}}>`, a direct child of
+//    the app's GestureHandlerRootView whose only siblings are absolutely
+//    positioned banners. So the backdrop still reaches the status bar. Move
+//    this mount under a navigator header or a tab bar and the dim would stop
+//    at that chrome's edge.
+//
+//  • The keyboard does not shrink the box the sheet is measured against.
+//    iOS never resizes the root view, and app.json sets Android's
+//    `softwareKeyboardLayoutMode: "pan"`, so the host View keeps its full
+//    height with the decimal pad up — the same frame the Modal window had.
+//    OverlayKeyboardAvoidingView still adds the overlay's own window offset
+//    (zero at this mount) so it stays correct if the mount ever moves.
+//
+//  • Hardware Back is unchanged: ScreenOverlay owns it while visible and
+//    consumes it, exactly as Modal's onRequestClose did.
+
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
 import { Check, WifiOff, X, Zap } from 'lucide-react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Keyboard, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { OverlayKeyboardAvoidingView, ScreenOverlay } from './ScreenOverlay';
 import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
@@ -385,16 +428,15 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
     const handleSave = () => guardSave(saveExpense);
 
     return (
-        <Modal
+        <ScreenOverlay
             visible={visible}
             animationType="slide"
-            transparent
-            statusBarTranslucent
             onRequestClose={handleClose}
+            testID="quick-expense-overlay"
         >
-            <Pressable style={() => styles.backdrop} /* no press-dim: this is a modal backdrop/scrim, dimming it on tap looks wrong */ onPress={handleClose} />
+            <Pressable style={() => styles.backdrop} /* no press-dim: this is a modal backdrop/scrim, dimming it on tap looks wrong */ onPress={handleClose} testID="quick-expense-backdrop" />
 
-            <KeyboardAvoidingView
+            <OverlayKeyboardAvoidingView
                 behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
                 style={styles.sheet}
             >
@@ -411,7 +453,7 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
                             <Zap color="#10B981" size={18} fill="#10B981" />
                             <Text style={styles.title}>Quick Expense</Text>
                         </View>
-                        <Pressable onPress={handleClose} style={styles.closeBtn} hitSlop={8}>
+                        <Pressable onPress={handleClose} style={styles.closeBtn} hitSlop={8} testID="quick-expense-close">
                             <X color="#9CA3AF" size={20} />
                         </Pressable>
                     </View>
@@ -598,9 +640,9 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
                         )}
                     </Pressable>
                 </ScrollView>
-            </KeyboardAvoidingView>
+            </OverlayKeyboardAvoidingView>
 
-        </Modal>
+        </ScreenOverlay>
     );
 }
 
