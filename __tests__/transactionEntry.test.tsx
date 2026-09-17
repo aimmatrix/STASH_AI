@@ -42,7 +42,7 @@ jest.mock('../lib/offlineQueue', () => ({ enqueue: (...args: any[]) => mockEnque
 jest.mock('../lib/solonTrigger', () => ({ evaluateTransactionForSolon: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('../lib/analytics', () => ({ Analytics: { transactionLogged: jest.fn() }, markActivatedOnce: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('../lib/loggingStreak', () => ({ bumpLoggingStreak: jest.fn().mockResolvedValue(undefined) }));
-jest.mock('../lib/referral', () => ({ redeemPendingReferral: jest.fn() }));
+jest.mock('../lib/referral', () => ({ claimReferrerRewardOnce: jest.fn() }));
 jest.mock('../lib/roundupSweep', () => ({ maybeSweepRoundup: jest.fn() }));
 jest.mock('../lib/walletName', () => ({ getWalletDisplayName: () => 'Wallet', useWalletDisplayName: jest.fn() }));
 jest.mock('react-native-get-random-values', () => ({}));

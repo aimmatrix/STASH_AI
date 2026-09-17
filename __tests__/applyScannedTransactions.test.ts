@@ -43,7 +43,7 @@ jest.mock('../lib/offlineQueue', () => {
 jest.mock('expo-file-system/legacy', () => ({ readAsStringAsync: jest.fn(), EncodingType: { Base64: 'base64' } }));
 jest.mock('../lib/analytics', () => ({ Analytics: { transactionLogged: jest.fn() }, markActivatedOnce: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('../lib/loggingStreak', () => ({ bumpLoggingStreak: jest.fn().mockResolvedValue(undefined) }));
-jest.mock('../lib/referral', () => ({ redeemPendingReferral: jest.fn() }));
+jest.mock('../lib/referral', () => ({ claimReferrerRewardOnce: jest.fn() }));
 jest.mock('../lib/cache/persistentCache', () => ({ buildKey: jest.fn(() => 'k'), invalidate: jest.fn() }));
 jest.mock('../lib/gemini_v2', () => ({ invokeGeminiProxy: jest.fn() }));
 jest.mock('../lib/subscriptionBilling', () => ({ advanceSubscriptionIfMatch: jest.fn().mockResolvedValue(undefined) }));

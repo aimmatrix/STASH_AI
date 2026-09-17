@@ -8,6 +8,7 @@ import { Session, User } from '@supabase/supabase-js';
 import { useRootNavigationState, useRouter, useSegments } from 'expo-router';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { supabase } from '../lib/supabase';
+import { resetReferralSessionState } from '../lib/referral';
 import { isPasswordRecoveryInProgress, consumeRecoveryPendingMarker } from '../lib/recoveryFlow';
 import { initRevenueCat, logOutRevenueCat, resetProSyncState } from '../lib/subscription';
 import { refreshPushTokenIfGranted, registerPushToken } from '../lib/notificationService';
@@ -623,6 +624,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         clearDraft().catch(() => {});
         clearPlanDraft().catch(() => {});
         clearPlanHome().catch(() => {});
+        // The next account on this device must get its own referral attempt.
+        resetReferralSessionState();
         await logOutRevenueCat();
         await supabase.auth.signOut();
     }, []);

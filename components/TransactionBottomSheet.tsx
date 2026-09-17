@@ -25,7 +25,7 @@ import { enqueue, OfflineTransaction } from '../lib/offlineQueue';
 import { evaluateTransactionForSolon } from '../lib/solonTrigger';
 import { Analytics, markActivatedOnce } from '../lib/analytics';
 import { bumpLoggingStreak } from '../lib/loggingStreak';
-import { redeemPendingReferral } from '../lib/referral';
+import { claimReferrerRewardOnce } from '../lib/referral';
 import { maybeSweepRoundup } from '../lib/roundupSweep';
 import { useSingleFlight } from '../lib/singleFlight';
 import { isDuplicateTxnInsertError, txnExternalIdForLocalId } from '../lib/txnIdempotency';
@@ -304,7 +304,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                         void bumpLoggingStreak(user?.id ?? '').catch(() => {});
                         // Logging a transaction is an activation value-moment — redeem any
                         // pending referral now so a referred friend's 14 days land in-session.
-                        void redeemPendingReferral({ force: true });
+                        void claimReferrerRewardOnce();
                         onTransactionAdded();
                         if (ref && typeof ref !== 'function' && ref.current) {
                             ref.current.close();
@@ -363,7 +363,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                 Analytics.transactionLogged({ category: selectedCategory, amount: amountValue, currency: currencySymbol });
                 markActivatedOnce('transaction_logged').catch(() => {});
                 void bumpLoggingStreak(user?.id ?? '').catch(() => {});
-                void redeemPendingReferral({ force: true });
+                void claimReferrerRewardOnce();
                 // ── Round-up sweep — shared across all expense surfaces, best-effort ──
                 void maybeSweepRoundup(user.id, amountValue, selectedCategory);
 

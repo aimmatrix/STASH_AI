@@ -135,7 +135,7 @@ export const InviteFriendsToGoalSheet = forwardRef<InviteFriendsToGoalSheetRef, 
 
         // Two full translated strings rather than English string-concatenation
         // pluralization — matches how other counted strings in the codebase
-        // interpolate (see ReferralStatusCard's `{count}` template).
+        // interpolate (see app/profile/referrals.tsx's `{count}` template).
         const sendInvitesLabel = selected.length === 1
             ? translateUiString('Send 1 invite')
             : translateUiString('Send {n} invites').replace('{n}', String(selected.length));

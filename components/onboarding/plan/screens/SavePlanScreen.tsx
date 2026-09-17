@@ -148,6 +148,8 @@ export function SavePlanScreen({
      *
      *  · capturePendingReferralCode stores it only if it matches the invite
      *    alphabet (6-16 chars, no 0/1/I/L/O). Anything else is a silent no-op.
+     *    It is redeemed for the new account the moment they are signed in
+     *    (app-root flush) and again at onboarding completion.
      *  · whatever is left in `code` reaches the creator card after sign-in,
      *    where the store is the only thing that can actually verify it.
      *
@@ -167,9 +169,9 @@ export function SavePlanScreen({
             return false;
         }
         setCodeError(null);
-        // Preserve the first invitation, including an existing deep link.
-        if (await getPendingReferralCode()) return true;
-        await capturePendingReferralCode(typed, 'typed');
+        // A typed code always wins over an earlier deep link: the user just
+        // told us explicitly whose invite this is.
+        await capturePendingReferralCode(typed, 'typed'); // records referral_code_entered
         if (await getPendingReferralCode() === typed) onChangeCode?.('');
         return true;
     };

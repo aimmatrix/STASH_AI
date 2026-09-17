@@ -46,15 +46,6 @@ export function buildInviteUrl(kind: InviteKind, code: string): string {
     return `${WEB_HOST}/join/${encodeURIComponent(clean)}?k=${kind}`;
 }
 
-/**
- * Build the legacy `stashai://` deep-link form. Useful for in-app QR codes
- * and any flow we know is between two installed clients.
- */
-export function buildSchemeUrl(kind: InviteKind, code: string): string {
-    const clean = code.trim().toUpperCase();
-    const path = SCHEME_PATH[kind];
-    return `stashai://${path}/${encodeURIComponent(clean)}`;
-}
 
 const SCHEME_PATH: Record<InviteKind, string> = {
     split: 'join-split',

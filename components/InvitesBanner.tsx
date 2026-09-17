@@ -315,7 +315,7 @@ export function InvitesBanner() {
                         hitSlop={10}
                         style={styles.dismissBtn}
                         accessibilityRole="button"
-                        accessibilityLabel="Dismiss invite banner"
+                        accessibilityLabel={translateUiString('Dismiss invite banner')}
                     >
                         <X size={16} color={TEXT_MUTED} />
                     </Pressable>
@@ -335,13 +335,15 @@ export function InvitesBanner() {
         router.push(`/split-bill/${banner.firstBillId}` as never);
     };
 
+    // Source-keyed i18n: interpolate AFTER translating a fixed template, never
+    // hand a template literal to <Text> (it can't match a registry key).
     const title = banner.count > 1
-        ? `${banner.count} new split bills`
-        : `${banner.firstSenderLabel} wants to split a bill`;
+        ? translateUiString('{count} new split bills').replace('{count}', String(banner.count))
+        : translateUiString('{name} wants to split a bill').replace('{name}', banner.firstSenderLabel);
 
     const body = banner.count > 1
-        ? `Open the Split Bill list to review.`
-        : `"${banner.firstBillTitle}" — tap to view.`;
+        ? translateUiString('Open the Split Bill list to review.')
+        : translateUiString('"{bill}" — tap to view.').replace('{bill}', banner.firstBillTitle ?? '');
 
     return (
         <View pointerEvents="box-none" style={styles.wrap}>
@@ -350,15 +352,15 @@ export function InvitesBanner() {
                     <Receipt size={18} color="#000000" />
                 </View>
                 <View style={{ flex: 1 }}>
-                    <Text style={styles.title} numberOfLines={1}>{title}</Text>
-                    <Text style={styles.body} numberOfLines={2}>{body}</Text>
+                    <Text style={styles.title} numberOfLines={1} translate={false}>{title}</Text>
+                    <Text style={styles.body} numberOfLines={2} translate={false}>{body}</Text>
                 </View>
                 <Pressable
                     onPress={dismiss}
                     hitSlop={10}
                     style={styles.dismissBtn}
                     accessibilityRole="button"
-                    accessibilityLabel="Dismiss invite banner"
+                    accessibilityLabel={translateUiString('Dismiss invite banner')}
                 >
                     <X size={16} color={TEXT_MUTED} />
                 </Pressable>

@@ -42,7 +42,7 @@ import { canCreateGoal, canCreatePot, canUseAtlas, canUseSolonCall, getSubscript
 import { Analytics, markActivatedOnce, track } from '../../lib/analytics';
 import { markFirstReadDone } from '../../lib/firstWins';
 import { hasSeenNudge, markNudgeSeen, NUDGE_KEYS } from '../../lib/featureNudges';
-import { redeemPendingReferral } from '../../lib/referral';
+import { claimReferrerRewardOnce } from '../../lib/referral';
 import { PotBottomSheet } from '../../components/PotBottomSheet';
 import { safeGoBack } from '../../lib/navigation';
 import { supabase } from '../../lib/supabase';
@@ -2553,6 +2553,7 @@ export default function Chat() {
                             // only users count as activated — the PMF activation
                             // definition. No-ops if already activated.
                             void markActivatedOnce('affordability_check');
+                            void claimReferrerRewardOnce();
 
                             // Fetch product suggestions when: there's an item_query,
                             // verdict is red, or price is null (open-ended browse).
@@ -2654,7 +2655,7 @@ export default function Chat() {
             if (persona === 'atlas') void markFirstReadDone(user?.id);
             // Activation just fired — redeem any pending referral so the reward
             // is credited on activation, not install (growth plan #6).
-            void redeemPendingReferral({ force: true });
+            void claimReferrerRewardOnce();
             // A successful answer is a value moment — after a few, warmly upsell
             // free users once (growth plan #8). No-ops for Pro / once already seen.
             void maybeShowValueMomentPaywall();

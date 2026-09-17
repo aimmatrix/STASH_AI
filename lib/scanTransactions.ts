@@ -12,7 +12,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { roundMoney } from '../constants/Currencies';
 import { Analytics, markActivatedOnce } from './analytics';
 import { bumpLoggingStreak } from './loggingStreak';
-import { redeemPendingReferral } from './referral';
+import { claimReferrerRewardOnce } from './referral';
 import { buildKey, invalidate } from './cache/persistentCache';
 import { invokeGeminiProxy } from './gemini_v2';
 import { enqueue, flushQueueSafe, isPermanentFailure, type OfflineTransaction } from './offlineQueue';
@@ -421,7 +421,7 @@ export async function applyScannedTransactions(
         markActivatedOnce('transaction_logged').catch(() => {});
         void bumpLoggingStreak(userId).catch(() => {});
         // Activation moment — redeem any pending referral (growth plan #6).
-        void redeemPendingReferral({ force: true });
+        void claimReferrerRewardOnce();
         void invalidate(buildKey(userId, 'cashflow'));
         void invalidate(buildKey(userId, 'spending'));
         // Round-up sweep across the whole batch — one transfer for the summed

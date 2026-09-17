@@ -29,6 +29,7 @@ import { useTranslation } from '../../../context/LanguageContext';
 import { canCreateGoal, getSubscriptionStatus } from '../../../lib/subscription';
 import { supabase } from '../../../lib/supabase';
 import { Analytics, markActivatedOnce } from '../../../lib/analytics';
+import { claimReferrerRewardOnce } from '../../../lib/referral';
 import { emitGoalsChanged, generateInviteCodeFallback, isMissingPriorityColumn, setGoalPriority } from '../../../lib/goals';
 import { DEFAULT_GOAL_PRIORITY, type GoalPriority } from '../../../lib/goalPriority';
 import { GoalPrioritySelector } from '../../../components/GoalPrioritySelector';
@@ -406,6 +407,7 @@ export default function NewGoalScreen() {
             // users count as activated (the PMF activation definition). No-ops if
             // already activated.
             void markActivatedOnce('goal_created');
+            void claimReferrerRewardOnce();
 
             const finish = () => {
                 if (isShared) {

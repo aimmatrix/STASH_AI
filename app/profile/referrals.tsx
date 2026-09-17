@@ -1,5 +1,5 @@
 // Invite friends — pushed from the Profile index. Same data as the retired
-// ReferralStatusCard (code + copy, friends joined, Pro-until reward), laid
+// the old dashboard card (code + copy, friends joined, Pro-until reward), laid
 // out as a ledger card in the profile's vocabulary.
 import { Stack } from 'expo-router';
 import { ArrowLeft } from 'lucide-react-native';
@@ -87,7 +87,7 @@ export default function ReferralsScreen() {
             </View>
 
             <View style={styles.content}>
-                <Text style={styles.note}>You and a friend each get 14 days of Pro free when they join.</Text>
+                <Text style={styles.note}>Your friend gets 14 days of Pro when they join. You get yours once they log their first expense.</Text>
 
                 <View style={styles.card}>
                     <View style={[styles.row, styles.rowDivider]}>

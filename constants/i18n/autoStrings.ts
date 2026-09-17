@@ -50,6 +50,7 @@ import { CREDIT_HEALTH_TRANSLATIONS } from './creditHealthStrings';
 import { PROFILE_SCREENS_TRANSLATIONS } from './profileScreensStrings';
 import { SPLIT_PAY_TRANSLATIONS } from './splitPayStrings';
 import { CREATOR_PROMO_TRANSLATIONS } from './creatorPromoStrings';
+import { REFERRAL_TRANSLATIONS } from './referralStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -200,6 +201,8 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
 
     // Creator promo program (2026-09-10): CreatorPromoCard, profile creator-offer screen, lib/creatorPromo errors.
     Object.assign(table, CREATOR_PROMO_TRANSLATIONS[code]);
+    // Referral loop option A (2026-09-17): referrals screen, granted modal, split-bill banner.
+    Object.assign(table, REFERRAL_TRANSLATIONS[code]);
     Object.assign(table, RELEASE_CHECK_TRANSLATIONS[code]);
     return table;
 }

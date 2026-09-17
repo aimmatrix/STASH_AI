@@ -38,7 +38,7 @@ import { SolonCallRecoveryPanel } from '../components/solon/SolonCallRecoveryPan
 import { SolonCharacterPickerSheet } from '@/components/SolonCharacterPicker';
 import { Analytics, markActivatedOnce } from '../lib/analytics';
 import { hasSeenNudge, markNudgeSeen, NUDGE_KEYS } from '../lib/featureNudges';
-import { redeemPendingReferral } from '../lib/referral';
+import { claimReferrerRewardOnce } from '../lib/referral';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { buildAtlasContext } from '../lib/atlasContext';
 import type { AtlasFinancialContext } from '../lib/gemini_v2';
@@ -775,7 +775,7 @@ export default function SolonCall() {
         void markActivatedOnce('solon_call');
         // Activation just fired — redeem any pending referral so the reward is
         // credited on activation, not install (growth plan #6).
-        void redeemPendingReferral({ force: true });
+        void claimReferrerRewardOnce();
 
         // Kick off the context build in the background. processTurn awaits this
         // promise before the brain phase, so the first turn still sees the real

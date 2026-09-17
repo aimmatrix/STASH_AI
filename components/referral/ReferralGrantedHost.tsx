@@ -16,8 +16,6 @@ function failureMessage(reason: ReferralFailureReason): string {
     switch (reason) {
         case 'not_eligible':
             return translateUiString('This invite can only be used on a new account.');
-        case 'referrer_capped':
-            return translateUiString('This invite could not be applied — the referrer has reached their limit.');
         case 'invalid':
         default:
             return translateUiString("That code isn't valid.");

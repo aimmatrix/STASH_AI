@@ -698,15 +698,16 @@ export const Analytics = {
   smartImportCompleted: (props: { source: string; transaction_count?: number; subscriptions_detected?: number }) =>
     track('smart_import_completed', props),
 
-  // Referral loop (growth plan #6) — added 2026-06-14. `referral_link_shared`
-  // fires when the user actually completes an invite share (not on cancel);
-  // `referral_redeemed` fires once on the referred user's activation when the
-  // server grants both users a Pro window; `referral_redeem_failed` flags a
-  // failed redemption so the redeem→grant funnel's drop-off is visible. `reason`
-  // carries either a transient RPC error message or (2026-07-05) the server's
-  // terminal status (not_eligible / self / invalid_code / referrer_capped) —
-  // the terminal cases also surface a one-time in-app banner via
-  // components/referral/ReferralGrantedHost.tsx.
+  // Referral loop (growth plan #6) — added 2026-06-14, option A 2026-09-17.
+  // `referral_link_shared` fires when the user actually completes an invite
+  // share (not on cancel); `referral_redeemed` fires once when the referred
+  // user's own 14 days land (at sign-in / onboarding completion);
+  // `referral_referrer_rewarded` fires when their first activation pays the
+  // REFERRER (status referrer_rewarded / referrer_capped); `referral_redeem_failed`
+  // flags a failed redemption so the redeem→grant funnel's drop-off is visible.
+  // `reason` carries either a transient RPC error message or the server's
+  // terminal status (not_eligible / self / invalid_code) — the terminal cases
+  // also surface a one-time in-app banner via ReferralGrantedHost.tsx.
   // ── Back-to-school giveaway (docs/GIVEAWAY_BTS_2026.md) ──
   giveawayEntryShown: () => track('giveaway_entry_shown'),
   giveawayEntryDismissed: () => track('giveaway_entry_dismissed'),
@@ -727,9 +728,13 @@ export const Analytics = {
   }) => track('referral_redeemed', props),
   referralRedeemFailed: (props: { reason: string }) =>
     track('referral_redeem_failed', props),
-  // `referral_code_entered` fires when a user types an invite code into the
-  // onboarding field (the new-install attribution path); `valid` flags whether
-  // it resolved to a real, non-self referrer.
+  referrerRewardClaimed: (props: { status: string; reward_days: number; referral_count: number }) =>
+    track('referral_referrer_rewarded', props),
+  // `referral_code_entered` fires when a user types a code into the sign-up
+  // screen's "Have a code?" field (the new-install attribution path); `valid`
+  // flags whether it had the shape of a referral code and was stored pending.
+  // (The caller was lost with the old onboarding on 2026-09-07 and restored
+  // 2026-09-17 — the funnel is blind in between.)
   referralCodeEntered: (props: { valid: boolean; kind?: 'referral' | 'goal' | 'split' }) =>
     track('referral_code_entered', props),
 

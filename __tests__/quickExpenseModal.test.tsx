@@ -40,7 +40,7 @@ jest.mock('../lib/analytics', () => ({
     markActivatedOnce: jest.fn(async () => {}),
 }));
 jest.mock('../lib/loggingStreak', () => ({ bumpLoggingStreak: jest.fn(async () => {}) }));
-jest.mock('../lib/referral', () => ({ redeemPendingReferral: jest.fn(async () => {}) }));
+jest.mock('../lib/referral', () => ({ claimReferrerRewardOnce: jest.fn(async () => {}) }));
 jest.mock('../lib/roundupSweep', () => ({ maybeSweepRoundup: jest.fn(async () => {}) }));
 jest.mock('../lib/singleFlight', () => ({ useSingleFlight: () => (fn: () => unknown) => fn() }));
 jest.mock('../lib/txnIdempotency', () => ({ isDuplicateTxnInsertError: () => false, txnExternalIdForLocalId: (id: string) => `ext-${id}` }));

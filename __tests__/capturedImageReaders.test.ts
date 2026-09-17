@@ -30,7 +30,7 @@ jest.mock('../lib/analytics', () => ({
     track: jest.fn(),
 }));
 jest.mock('../lib/loggingStreak', () => ({ bumpLoggingStreak: jest.fn() }));
-jest.mock('../lib/referral', () => ({ redeemPendingReferral: jest.fn() }));
+jest.mock('../lib/referral', () => ({ claimReferrerRewardOnce: jest.fn() }));
 jest.mock('../lib/cache/persistentCache', () => ({ buildKey: jest.fn(), invalidate: jest.fn() }));
 jest.mock('../lib/subscriptionBilling', () => ({ advanceSubscriptionIfMatch: jest.fn() }));
 jest.mock('../lib/roundupSweep', () => ({ maybeSweepRoundupBatch: jest.fn() }));

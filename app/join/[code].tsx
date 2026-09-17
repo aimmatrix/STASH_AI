@@ -19,6 +19,7 @@ import { Text } from '../../components/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { routeForInvite } from '../../lib/inviteLinks';
 import { safeGoBack } from '../../lib/navigation';
+import { translateUiString } from '../../lib/i18n/translationStore';
 
 const C = {
     bg: '#111827', text: '#F9FAFB', muted: '#9CA3AF', emerald: '#10B981',
@@ -30,7 +31,8 @@ export default function UniversalJoinScreen() {
 
     useEffect(() => {
         if (!code) return;
-        const kind = k === 'goal' ? 'goal' : k === 'challenge' ? 'challenge' : 'split';
+        const kk = String(k ?? '').toLowerCase();
+        const kind = kk === 'goal' ? 'goal' : kk === 'challenge' ? 'challenge' : 'split';
         const target = routeForInvite({ kind, code: String(code).toUpperCase() });
         // replace (not push) so the back button skips this loading screen.
         router.replace(target as any);
@@ -50,7 +52,7 @@ export default function UniversalJoinScreen() {
                         onPress={() => safeGoBack()}
                         style={styles.backBtn}
                         accessibilityRole="button"
-                        accessibilityLabel="Go back"
+                        accessibilityLabel={translateUiString('Go back')}
                     >
                         <ArrowLeft size={18} color={C.bg} />
                         <Text style={styles.backBtnText}>Go back</Text>
@@ -84,6 +86,7 @@ const styles = StyleSheet.create({
         backgroundColor: C.emerald,
         paddingHorizontal: 20,
         paddingVertical: 12,
+        minHeight: 44,
         borderRadius: 12,
         marginTop: 8,
     },

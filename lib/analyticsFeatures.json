@@ -201,6 +201,7 @@
     "referral_link_shared": "referral",
     "referral_redeemed": "referral",
     "referral_redeem_failed": "referral",
+    "referral_referrer_rewarded": "referral",
     "giveaway_entry_shown": "giveaway",
     "giveaway_entry_dismissed": "giveaway",
     "giveaway_entered": "giveaway",

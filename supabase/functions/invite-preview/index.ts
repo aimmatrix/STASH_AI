@@ -69,10 +69,22 @@ function serviceClient(): SupabaseClient {
     );
 }
 
+// Supabase Edge Functions sit behind Cloudflare, which OVERWRITES
+// cf-connecting-ip with the real peer address. x-forwarded-for's first hop is
+// whatever the caller sent, so keying the limiter on it let one host mint a
+// fresh bucket per request. Fallbacks take the LAST hop (appended by the proxy
+// that actually saw the connection), never the first.
 function clientIp(req: Request): string {
+    const cf = req.headers.get('cf-connecting-ip')?.trim();
+    if (cf) return cf;
+    const real = req.headers.get('x-real-ip')?.trim();
+    if (real && !real.includes(',')) return real;
     const xff = req.headers.get('x-forwarded-for');
-    if (xff) return xff.split(',')[0].trim();
-    return req.headers.get('x-real-ip') ?? 'unknown';
+    if (xff) {
+        const hops = xff.split(',').map((h) => h.trim()).filter(Boolean);
+        if (hops.length) return hops[hops.length - 1];
+    }
+    return 'unknown';
 }
 
 /** Look up the inviter's public display fields. Never throws. */

@@ -67,7 +67,7 @@ import { invalidate, buildKey } from '../lib/cache/persistentCache';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { Analytics, markActivatedOnce } from '../lib/analytics';
 import { bumpLoggingStreak } from '../lib/loggingStreak';
-import { redeemPendingReferral } from '../lib/referral';
+import { claimReferrerRewardOnce } from '../lib/referral';
 import {
     fetchRecentMerchants,
     filterRecentMerchants,
@@ -250,7 +250,7 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
                 Analytics.transactionLogged({ category, amount: amountValue, currency: currencySymbol });
                 markActivatedOnce('transaction_logged').catch(() => {});
                 void bumpLoggingStreak(user?.id ?? '').catch(() => {});
-                void redeemPendingReferral({ force: true });
+                void claimReferrerRewardOnce();
                 // Round-up needs the network (moves money into a pot), so it's
                 // skipped here — it's applied later when the offline queue syncs
                 // (offlineQueue.flushQueue), so no spare change is lost.
@@ -329,7 +329,7 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
                 Analytics.transactionLogged({ category: expenseSnapshot.category, amount: amountValue, currency: currencySymbol });
                 markActivatedOnce('transaction_logged').catch(() => {});
                 void bumpLoggingStreak(user?.id ?? '').catch(() => {});
-                void redeemPendingReferral({ force: true });
+                void claimReferrerRewardOnce();
                 return true;
             } catch {
                 return false;
@@ -400,7 +400,7 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
             Analytics.transactionLogged({ category: expenseSnapshot.category, amount: amountValue, currency: currencySymbol });
             markActivatedOnce('transaction_logged').catch(() => {});
             void bumpLoggingStreak(user?.id ?? '').catch(() => {});
-            void redeemPendingReferral({ force: true });
+            void claimReferrerRewardOnce();
             // ── Round-up sweep — shared across all expense surfaces, best-effort ──
             void maybeSweepRoundup(user.id, amountValue, expenseSnapshot.category);
 

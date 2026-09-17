@@ -955,10 +955,10 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
     };
   }, [openQuickExpense, openQuickSubscription, user]);
 
-  // Flush a pending referral once the user is signed in. Flag-gated (no `force`)
-  // so it only redeems for an already-ACTIVATED user — the prompt activation
-  // path redeems immediately; this catches a redemption that failed mid-session
-  // (e.g. offline) and retries it on the next app open (growth plan #6).
+  // Redeem a pending referral as soon as the user is signed in — the referee's
+  // 14 days land at sign-up (option A, 2026-09-17); the referrer's reward is
+  // claimed separately on the referee's first activation. Cheap no-op without
+  // a pending code; also retries a redemption that failed offline.
   useEffect(() => {
     if (user) void redeemPendingReferral();
   }, [user]);

@@ -1,8 +1,15 @@
 // supabase/functions/notify-referral/index.ts
 //
-// Sends a push notification to the REFERRER when a referred user completes
-// referral redemption (referral_reward_granted_at transitions NULL → NOT NULL).
-// Called by the DB trigger via pg_net with service-role auth — not user-facing.
+// Sends a push notification to the REFERRER when their reward lands — i.e.
+// when the referee's first activation runs claim_referrer_reward() and
+// profiles.referrer_rewarded_at transitions NULL → NOT NULL
+// (20260917120000_referral_reward_at_signup.sql). Called by the DB trigger via
+// pg_net with the referral_notify_secret — not user-facing.
+//
+// verify_jwt MUST be off for this function (supabase/config.toml): the trigger
+// sends a shared secret, not a JWT, and with the gateway check on every call
+// was rejected with 401 before this code ran (no referrer ever got the push
+// between 2 Jul and 17 Sep 2026).
 
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { sendPushAndReconcile } from '../_shared/expoPush.ts';
@@ -30,20 +37,8 @@ const json = (body: unknown, status = 200) =>
 interface NotifyPayload {
     referrer_id: string;
     referee_display_name: string;
-}
-
-// Referrer reward tier — mirrors redeem_referral's 14/7/7 over three referrals
-// (see 20260724120000_referral_three_friend_tiered_cap.sql) and
-// REFERRAL_* in lib/referral.ts. Past the third referral the referrer earns
-// nothing, so the push drops the reward line rather than promising days.
-const MAX_REWARDED_REFERRALS = 3;
-const FIRST_REFERRAL_DAYS = 14;
-const EXTRA_REFERRAL_DAYS = 7;
-
-function rewardDaysForNthReferral(n: number): number {
-    if (n === 1) return FIRST_REFERRAL_DAYS;
-    if (n > 1 && n <= MAX_REWARDED_REFERRALS) return EXTRA_REFERRAL_DAYS;
-    return 0;
+    /** Days claim_referrer_reward() actually awarded (0 = past the cap). */
+    reward_days?: number;
 }
 
 function referralPushBody(refereeName: string, rewardDays: number): string {
@@ -56,7 +51,7 @@ function referralPushBody(refereeName: string, rewardDays: number): string {
 // The DB trigger authenticates with the dedicated low-privilege
 // referral_notify_secret (system_config_secrets — same pattern as
 // notify-goal-chat-message); the service-role key is also accepted for
-// manual/ops calls. Deploy with --no-verify-jwt.
+// manual/ops calls.
 async function assertTrustedCaller(req: Request, serviceClient: SupabaseClient): Promise<Response | null> {
     const authHeader = req.headers.get('Authorization') ?? '';
     const serviceKey = requireEnv('SUPABASE_SERVICE_ROLE_KEY');
@@ -82,15 +77,11 @@ Deno.serve(async (req: Request) => {
 
         if (!referrerId) return json({ error: 'Missing referrer_id' }, 400);
 
-        // pg_net dispatches the trigger's POST after the referee's claim commits,
-        // so this count already includes them — it is the referral's 1-based
-        // position in the referrer's tier. A failed count falls back to 0 days,
-        // which yields the reward-free copy rather than an inflated promise.
-        const { count: referralCount } = await serviceClient
-            .from('profiles')
-            .select('id', { count: 'exact', head: true })
-            .eq('referred_by', referrerId);
-        const rewardDays = rewardDaysForNthReferral(referralCount ?? 0);
+        // The trigger passes the exact days the RPC awarded. A missing/invalid
+        // value falls back to the reward-free copy rather than a promise the
+        // server never made.
+        const rawDays = Number(body?.reward_days);
+        const rewardDays = Number.isFinite(rawDays) && rawDays > 0 ? Math.floor(rawDays) : 0;
 
         const { data: tokens } = await serviceClient
             .from('push_tokens')

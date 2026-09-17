@@ -82,8 +82,9 @@ test('the code field is one collapsed row until it is opened', () => {
 
 test('an invite-shaped code is kept as a referral and released by the creator gate', async () => {
     mockSocial.mockResolvedValue({ error: null });
-    // getPendingReferralCode: nothing stored yet, then the code we captured.
-    mockPending.mockResolvedValueOnce(null).mockResolvedValue('BRIGHT42');
+    // getPendingReferralCode is read AFTER capture (a typed code always wins
+    // over an earlier deep link, so nothing is checked beforehand).
+    mockPending.mockResolvedValue('BRIGHT42');
     const onChangeCode = jest.fn();
     const ui = render(<SavePlanScreen {...props()} code="BRIGHT42" onChangeCode={onChangeCode} />);
 

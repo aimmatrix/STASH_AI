@@ -5,7 +5,7 @@ import { StudentVerificationPanel } from '../../components/StudentVerificationPa
 import { StyleSheet, View } from 'react-native';
 import { PlanOnboardingFlow } from '../../components/onboarding/plan/PlanOnboardingFlow';
 import { useAuth } from '../../context/AuthContext';
-import { takePendingOnboardingInviteRoute } from '../../lib/inviteRedeem';
+import { redeemPendingReferral } from '../../lib/referral';
 import { markWhatsNewSeen } from '../../lib/whatsNew';
 
 const OnboardingScreen = () => {
@@ -24,19 +24,12 @@ const OnboardingScreen = () => {
         // Resolve the post-onboarding destination BEFORE flipping onboarding
         // state, so we control the transition deterministically (no race with
         // useProtectedRoute).
-        void (async () => {
-            // A hand-entered goal/split invite code routes the new user straight
-            // into the join/accept screen.
-            let inviteRoute: string | null = null;
-            try { inviteRoute = await takePendingOnboardingInviteRoute(); } catch { /* noop */ }
-
-            setHasCompletedOnboarding(true);
-            router.replace('/(tabs)');
-
-            if (inviteRoute) {
-                router.push(inviteRoute as never);
-            }
-        })();
+        setHasCompletedOnboarding(true);
+        router.replace('/(tabs)');
+        // A code typed on the sign-up screen (or carried by a deep link) is
+        // redeemed here so the new user's 14 days land before they see the
+        // dashboard. Idempotent — the app-root flush may already have done it.
+        void redeemPendingReferral();
     };
 
     return (

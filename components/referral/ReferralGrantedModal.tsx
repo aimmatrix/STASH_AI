@@ -52,7 +52,7 @@ export function ReferralGrantedModal({ visible, payload, onDismiss }: Props) {
 
                     <Text style={styles.title}>{title}</Text>
                     <Text style={styles.body}>
-                        {translateUiString('You and your friend both got Pro — enjoy the full experience!')}
+                        {translateUiString('Your friend gets their Pro days once you log your first expense.')}
                     </Text>
 
                     <Pressable
@@ -108,6 +108,7 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_700Bold',
     },
     body: {
+        fontFamily: 'Inter_400Regular',
         fontSize: 14,
         color: '#AAAAAA',
         marginBottom: 20,
@@ -120,6 +121,7 @@ const styles = StyleSheet.create({
         alignItems: 'center',
     },
     primaryBtnText: {
+        fontFamily: 'Inter_700Bold',
         color: '#000000',
         fontSize: 15,
         fontWeight: '700',
