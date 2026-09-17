@@ -5,17 +5,84 @@
 // (quick-pick chips or free text) and the name replaces "Wallet" across the
 // UI via lib/walletName.ts + useWalletDisplayName().
 //
-// Shown once from the dashboard (app/(tabs)/index.tsx) behind the same
-// deferSecondaryPrompts() gate as the feature tour — never stacked over
-// another overlay. Dismissible: closing without saving keeps the translated
-// "Wallet" default forever (the seen-flag is stamped by the caller).
+// Auto-presented once from the dashboard (app/(tabs)/index.tsx) behind the same
+// deferSecondaryPrompts() gate as the feature tour — never stacked over another
+// PROMPT. That gate only ORs the prompt-chain flags
+// (components/dashboard/dashboardModalSequence.ts), so it does not know about
+// the dashboard's own native modals (the import modal among them). While this
+// was a native Modal that did not matter — two native windows stack. Now it
+// does: if one of those is open when this auto-presents, the in-tree sheet
+// renders behind it. Dismissible: closing without saving keeps the translated "Wallet"
+// default forever (the seen-flag is stamped by the caller).
 //
-// NOTE (nested-modal gotcha): this sheet must never push a route — it only
-// saves and closes.
+// That auto-present is why it goes through components/ScreenOverlay rather than
+// a transparent native RN sheet. It opens with no user tap, on a dashboard that
+// may still be behind the launch splash or the Face ID gate, and it can be torn
+// down across a backgrounding — the window in which a transparent native sheet
+// is orphaned as an invisible native window whose children stop painting while
+// it keeps swallowing every tap, so the dashboard underneath looks normal and is
+// frozen (the class documented in ScreenOverlay.tsx). In-tree there is no native
+// window to orphan and the sheet dies with its screen.
+//
+// An in-tree overlay can never rise above a native sheet or a modal route, so
+// that had to be checked before converting — it is what ruled the same
+// conversion out for ProPaywallModal. It holds HERE because every trigger is
+// inline body content (MainAccountCard's pencil / "Choose your bank",
+// StatementAccountPicker's "Name your main account", the dashboard's one-time
+// prompt), so nothing native is ever already on screen when the sheet opens.
+//
+// It is NOT because modal routes are rare: there are four —
+// solon-call (app/_layout.tsx:1014), goals/new and goals/new-event
+// (app/(tabs)/goals/_layout.tsx:15, :21) and challenges/new
+// (app/challenges/_layout.tsx:20). None of this sheet's three hosts is one of
+// them. Mount it from a screen that IS one, or from inside a native modal
+// window, and it will render behind that presentation at any zIndex.
+// (Spelled out rather than written as a tag: the guard in
+// __tests__/screenOverlay.test.tsx greps this whole file, comments included.)
+//
+// Deltas from the native presentation it replaced, and why each is acceptable:
+//
+//  • No exit animation. ScreenOverlay has none by design — an overlay that
+//    lingers while it animates out IS the tap-eating window. The fade-out is
+//    gone and the sheet now leaves in one frame. Entry reads the same but is
+//    180ms Easing.out(cubic) on an in-tree opacity rather than the native
+//    cross-dissolve.
+//
+//  • At the DASHBOARD mount the content box is not the window. ScreenOverlay
+//    fills the screen's content area and has no statusBarTranslucent
+//    equivalent; that mount sits under the tabs navigator's header and above
+//    the tab bar (app/(tabs)/_layout.tsx), so the 70% scrim now stops at both:
+//    they stay lit, and a tap on the tab bar no longer lands on the backdrop
+//    and dismisses the sheet — it switches tab instead, which unmounts the
+//    sheet with the screen. The sheet itself is unaffected: it was already
+//    bottom-anchored and its 32pt bottom padding is a fixed number, not a
+//    safe-area inset, so sitting above the tab bar does not double-pad it.
+//
+//  • Because the overlay fills its PARENT, the mount has to be a direct child
+//    of the screen root, after the scroll content. Two hosts used to render it
+//    nested — MainAccountCard inside its own card (itself a FlatList header)
+//    and StatementAccountPicker inside the per-file picker wrapper. Both now
+//    raise the request instead (onRequestName / onRequestNameMainAccount) and
+//    the screen owns one sheet: app/connected-accounts.tsx after its FlatList,
+//    components/BankImportScreen.tsx after its ScrollView. Keep it that way —
+//    nested, the sheet would be boxed into a card and taps outside that box
+//    would never reach the backdrop.
+//
+//  • The free-text field keeps a keyboard avoider, but the overlay's own
+//    (OverlayKeyboardAvoidingView): RN's measures itself against its parent,
+//    and inside an overlay that parent is offset from the window by whatever
+//    chrome surrounds the screen. No host wraps this sheet in a keyboard
+//    avoider of its own, so it is never measured against a shrunken box.
+//
+//  • Hardware Back is unchanged — ScreenOverlay owns it while visible and
+//    consumes it, exactly as onRequestClose did before.
+//
+// This sheet must never push a route — it only saves and closes.
 
 import * as Haptics from 'expo-haptics';
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Platform, StyleSheet, View } from 'react-native';
+import { OverlayKeyboardAvoidingView, ScreenOverlay } from './ScreenOverlay';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { TextInput } from './TextInput';
@@ -91,9 +158,19 @@ export function BankNameSheet({ visible, onClose, onSaved }: BankNameSheetProps)
     };
 
     return (
-        <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-            <Pressable style={styles.overlay} onPress={onClose} accessibilityLabel={translateUiString('Close')}>
-                <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <ScreenOverlay
+            visible={visible}
+            onRequestClose={onClose}
+            animationType="fade"
+            testID="bank-name-sheet"
+        >
+            <Pressable
+                style={styles.overlay}
+                onPress={onClose}
+                testID="bank-name-backdrop"
+                accessibilityLabel={translateUiString('Close')}
+            >
+                <OverlayKeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
                     {/* Swallow taps inside the sheet so they don't dismiss it. */}
                     <Pressable style={styles.sheet} onPress={() => { }}>
                         <Text style={styles.title}>Name your main account</Text>
@@ -138,6 +215,7 @@ export function BankNameSheet({ visible, onClose, onSaved }: BankNameSheetProps)
                             onPress={handleSave}
                             disabled={!canSave}
                             style={[styles.saveBtn, !canSave && styles.saveBtnDisabled]}
+                            testID="bank-name-save"
                             accessibilityRole="button"
                             accessibilityLabel={translateUiString('Save account name')}
                         >
@@ -146,7 +224,7 @@ export function BankNameSheet({ visible, onClose, onSaved }: BankNameSheetProps)
                                 : <Text style={styles.saveText}>Save account name</Text>}
                         </Pressable>
 
-                        <Pressable onPress={onClose} style={styles.dismissBtn} accessibilityRole="button">
+                        <Pressable onPress={onClose} style={styles.dismissBtn} testID="bank-name-dismiss" accessibilityRole="button">
                             <Text style={styles.dismissText}>Not now</Text>
                         </Pressable>
 
@@ -154,9 +232,9 @@ export function BankNameSheet({ visible, onClose, onSaved }: BankNameSheetProps)
                             You update this balance yourself. Add another account only when you need one.
                         </Text>
                     </Pressable>
-                </KeyboardAvoidingView>
+                </OverlayKeyboardAvoidingView>
             </Pressable>
-        </Modal>
+        </ScreenOverlay>
     );
 }
 

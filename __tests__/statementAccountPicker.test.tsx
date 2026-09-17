@@ -29,12 +29,14 @@ jest.mock('expo-haptics', () => ({ notificationAsync: () => Promise.resolve(), N
 function setup() {
     const onSelect = jest.fn();
     const onAccountCreated = jest.fn();
+    const onRequestNameMainAccount = jest.fn();
     const screen = render(<StatementAccountPicker
         accounts={[{ id: MAIN_ACCOUNT_ID, account_name: 'Wallet', account_type: 'TRANSACTION' }]}
         selectedAccountId={null} onSelect={onSelect} onAccountCreated={onAccountCreated}
+        onRequestNameMainAccount={onRequestNameMainAccount}
         userId="user-1" defaultCurrency="GBP"
     />);
-    return { screen, onSelect, onAccountCreated };
+    return { screen, onSelect, onAccountCreated, onRequestNameMainAccount };
 }
 
 beforeEach(() => {
@@ -52,13 +54,19 @@ it('selects the existing main account without creating a bank record', () => {
     expect(mockInsert).not.toHaveBeenCalled();
 });
 
-it('naming the bank reuses the main account, without a second balance', async () => {
-    const { screen, onSelect, onAccountCreated } = setup();
+// The naming sheet is a ScreenOverlay, so it is mounted once at the IMPORT
+// SCREEN's root rather than inside this wrapper (one picker per uploaded file
+// would otherwise mean one sheet per file, each boxed into its own card). All
+// this picker does is raise the request; __tests__/bankNameSheet.test.tsx owns
+// the other half — that the lifted sheet's save reaches the file that asked.
+it('raises the naming request instead of opening a sheet of its own', () => {
+    const { screen, onSelect, onAccountCreated, onRequestNameMainAccount } = setup();
     fireEvent.press(screen.getByText('Name your main account'));
-    fireEvent.press(screen.getByLabelText('Monzo'));
-    fireEvent.press(screen.getByLabelText('Save account name'));
-    await waitFor(() => expect(onSelect).toHaveBeenCalledWith(MAIN_ACCOUNT_ID));
-    expect(mockSaveName).toHaveBeenCalledWith('user-1', 'Monzo');
+    expect(onRequestNameMainAccount).toHaveBeenCalledTimes(1);
+    // Nothing is chosen, saved or created until the screen's sheet says so.
+    expect(screen.queryByLabelText('Save account name')).toBeNull();
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(mockSaveName).not.toHaveBeenCalled();
     expect(mockInsert).not.toHaveBeenCalled();
     expect(mockRpc).not.toHaveBeenCalled();
     expect(onAccountCreated).not.toHaveBeenCalled();

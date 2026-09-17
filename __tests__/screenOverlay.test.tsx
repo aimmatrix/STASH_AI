@@ -107,12 +107,18 @@ describe('dashboard auto-presented prompts never use a transparent native Modal'
         'components/GoalInviteCard.tsx',
         'components/HourlyHoursModal.tsx',
         // Converted 2026-09-17: the tier-2 sites that were ALREADY mounted at
-        // their screen root. The other four tier-2 components (BankNameSheet,
-        // ExitSurveyModal, HomeWidgetNudge, ProPaywallModal) are deliberately
-        // NOT here: they are mounted inside a ScrollView or a card, and
-        // ScreenOverlay is absoluteFillObject against its PARENT, so
-        // converting them without hoisting the mount first would box the sheet
-        // inside that container. Work preserved on claude/tier2-modals-blocked.
+        // their screen root. The rest of tier 2 followed once each mount was
+        // moved — HomeWidgetNudge by splitting its card from its sheet,
+        // ExitSurveyModal and BankNameSheet by hoisting to the screen root.
+        //
+        // ProPaywallModal is the one that will NEVER be here, and the reason is
+        // not its mounts: an in-tree overlay cannot rise above a native modal or
+        // a `presentation: 'modal'` route, and the paywall is raised from inside
+        // both (components/DashboardCustomizeModal.tsx:258 is a pageSheet;
+        // app/solon-call.tsx is itself a modal route). It also outranks the
+        // splash (zIndex 999) and the Face ID lock, so it would paint over them.
+        // It stays a native Modal deliberately — see
+        // claude/paywall-root-mount-blocked for the refactor that proved it.
         'components/ScanSubscriptionReconcile.tsx',
         'components/SolonMethodSheet.tsx',
         'components/SubscriptionConfirmModal.tsx',
@@ -124,6 +130,10 @@ describe('dashboard auto-presented prompts never use a transparent native Modal'
         // screen's ScrollView in the same commit — the conversion is only safe
         // with the hoist, so never split those two apart.
         'components/ExitSurveyModal.tsx',
+        // Converted 2026-09-17. Its two card mounts (MainAccountCard,
+        // StatementAccountPicker) were lifted to their screen roots in the same
+        // commit; the conversion is only correct with those lifts.
+        'components/BankNameSheet.tsx',
     ];
 
     it.each(AUTO_PRESENTED)('%s renders through ScreenOverlay, not <Modal>', (rel) => {

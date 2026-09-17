@@ -31,6 +31,7 @@ import { collectImportDuplicates, type DuplicateSubscriptionGroup } from '../lib
 import { auditFromCategoryAverages, buildBudgetFromAudit } from '../lib/spendingAudit';
 import { foldBudgetLinesToCanonical } from '../lib/budgetCategories';
 import type { StashBudgetResponse } from '../lib/aiService';
+import { BankNameSheet } from './BankNameSheet';
 import { StatementAccountPicker, type ImportableBankAccount } from './StatementAccountPicker';
 import { statementScoreFromAnalysis, type StatementAnalysisLike, type StatementReconciliation } from '../lib/statementAnalysis';
 import { formatIsolatedAmount } from '../lib/currencyBidi';
@@ -259,6 +260,12 @@ export function BankImportScreen() {
         ...bankAccounts,
     ];
     const [fileAccountMap, setFileAccountMap] = useState<Record<string, string>>({});
+    // Which uploaded file asked to name the main account, or null when the sheet
+    // is closed. The sheet itself is a ScreenOverlay mounted once at the screen
+    // root (it fills its parent, so it cannot live inside a picker), but there is
+    // one picker per file — so the requesting file's name IS the routing key, and
+    // a save is applied to that file and no other.
+    const [namingForFile, setNamingForFile] = useState<string | null>(null);
     const [accountsLoading, setAccountsLoading] = useState(false);
 
     const refreshAccounts = async () => {
@@ -507,6 +514,9 @@ export function BankImportScreen() {
             const next = prev.filter((_, i) => i !== index);
             const removed = prev[index];
             if (removed) {
+                // A sheet opened for a file that no longer exists has nowhere to
+                // route its save, so close it rather than let it land elsewhere.
+                setNamingForFile(curr => (curr === removed.name ? null : curr));
                 setFileAccountMap(curr => {
                     if (!(removed.name in curr)) return curr;
                     const copy = { ...curr };
@@ -1652,6 +1662,7 @@ export function BankImportScreen() {
                                                         selectedAccountId={fileAccountMap[file.name] ?? null}
                                                         onSelect={(id) => handlePickAccountForFile(file.name, id)}
                                                         onAccountCreated={(id) => { void handleAccountCreatedForFile(file.name, id); }}
+                                                        onRequestNameMainAccount={() => setNamingForFile(file.name)}
                                                         userId={user.id}
                                                         defaultCurrency={currencyCode}
                                                         label="Statement is from"
@@ -1719,6 +1730,18 @@ export function BankImportScreen() {
                 )}
 
             </ScrollView>
+
+            {/* "Name your main account", raised by whichever file's picker asked.
+                Mounted here at the screen root because ScreenOverlay is absolute
+                against its parent — inside the ScrollView or a picker it would be
+                boxed in. Saving selects the main account for THAT file only. */}
+            <BankNameSheet
+                visible={namingForFile !== null}
+                onClose={() => setNamingForFile(null)}
+                onSaved={() => {
+                    if (namingForFile) handlePickAccountForFile(namingForFile, MAIN_ACCOUNT_ID);
+                }}
+            />
 
             {/* Review Analysis Sheet */}
             <BottomSheet

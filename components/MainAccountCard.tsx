@@ -8,20 +8,29 @@ import { formatMoney } from '../constants/Currencies';
 import { supabase } from '../lib/supabase';
 import { manualWalletFromProfile } from '../lib/walletMath';
 import { getWalletDisplayName, useWalletDisplayName } from '../lib/walletName';
-import { BankNameSheet } from './BankNameSheet';
 import { EditWalletModal } from './EditWalletModal';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 
+interface MainAccountCardProps {
+    refreshing?: boolean;
+    /**
+     * Ask the HOST to open the naming sheet. The sheet is a ScreenOverlay, which
+     * fills its parent — rendered here it would be boxed inside this card (and
+     * this card is a FlatList header on app/connected-accounts.tsx), so the
+     * screen owns it and mounts it at its own root.
+     */
+    onRequestName: () => void;
+}
+
 /** The existing wallet is the main account; naming it never adds a balance. */
-export function MainAccountCard({ refreshing = false }: { refreshing?: boolean }) {
+export function MainAccountCard({ refreshing = false, onRequestName }: MainAccountCardProps) {
     const { user } = useAuth();
     const { currencyCode, currencySymbol } = useCurrency();
     const savedName = useWalletDisplayName(user?.id);
     const name = getWalletDisplayName(savedName);
     const [snapshot, setSnapshot] = useState<{ userId: string; balance: number } | null>(null);
     const [error, setError] = useState(false);
-    const [naming, setNaming] = useState(false);
     const [editing, setEditing] = useState(false);
     const balance = snapshot?.userId === user?.id ? snapshot?.balance : null;
 
@@ -49,7 +58,7 @@ export function MainAccountCard({ refreshing = false }: { refreshing?: boolean }
                     <Text style={styles.eyebrow}>MAIN ACCOUNT</Text>
                     <Text translate={false} style={styles.name}>{name}</Text>
                 </View>
-                <Pressable onPress={() => setNaming(true)} style={styles.nameButton}
+                <Pressable onPress={onRequestName} style={styles.nameButton}
                     accessibilityRole="button" accessibilityLabel="Change main account name">
                     <Pencil size={17} color="#9CA3AF" />
                 </Pressable>
@@ -64,7 +73,7 @@ export function MainAccountCard({ refreshing = false }: { refreshing?: boolean }
             <Text style={styles.hint}>Your everyday money. Update the balance when it changes.</Text>
             <View style={styles.actions}>
                 {!savedName ? (
-                    <Pressable style={styles.action} onPress={() => setNaming(true)} accessibilityRole="button">
+                    <Pressable style={styles.action} onPress={onRequestName} accessibilityRole="button">
                         <Text style={styles.actionText}>Choose your bank</Text>
                         <ChevronRight size={16} color="#34D399" />
                     </Pressable>
@@ -75,7 +84,6 @@ export function MainAccountCard({ refreshing = false }: { refreshing?: boolean }
                     <ChevronRight size={16} color="#34D399" />
                 </Pressable>
             </View>
-            <BankNameSheet visible={naming} onClose={() => setNaming(false)} />
             {balance != null ? <EditWalletModal visible={editing} onClose={() => setEditing(false)}
                 currentBalance={balance} currencyCode={currencyCode} currencySymbol={currencySymbol}
                 onBalanceUpdated={() => void load()} /> : null}

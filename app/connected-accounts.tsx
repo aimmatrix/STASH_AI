@@ -20,6 +20,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, FlatList, Image, RefreshControl, StyleSheet, View } from 'react-native';
 import { Pressable } from '../components/Pressable';
 import { Text } from '../components/Text';
+import { BankNameSheet } from '../components/BankNameSheet';
 import { MainAccountCard } from '../components/MainAccountCard';
 import { DeleteButton } from '../components/ui/ActionButtons';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -256,6 +257,9 @@ export default function ConnectedAccountsScreen() {
     // preselected since that's the only market live today; the chip row only
     // renders while isBankLinkingEnabled() is true (see ListFooterComponent).
     const [connectCountry, setConnectCountry] = useState<string>('GB');
+    // Owned here, not in MainAccountCard: the sheet is a ScreenOverlay and has
+    // to mount at the screen root, outside the FlatList.
+    const [namingMain, setNamingMain] = useState(false);
     const [cardsAtGlance, setCardsAtGlance] = useState<CardsAtGlanceStats | null>(null);
     // User's primary currency — fetched once and used as the base for any
     // multi-currency aggregation on this screen. Defaults to GBP until the
@@ -731,7 +735,7 @@ export default function ConnectedAccountsScreen() {
                     }
                     ListHeaderComponent={
                         <>
-                        <MainAccountCard refreshing={refreshing} />
+                        <MainAccountCard refreshing={refreshing} onRequestName={() => setNamingMain(true)} />
                         {connections.length > 0 ? <Text style={styles.sectionHeading}>Other accounts</Text> : null}
                         {connections.some(c => c.provider === 'truelayer' && c.status === 'active') ? (
                             <View style={styles.syncCadenceBanner}>
@@ -841,6 +845,11 @@ export default function ConnectedAccountsScreen() {
                     }
                 />
             )}
+
+            {/* The naming sheet is a ScreenOverlay (absolute against its PARENT),
+                so it lives here at the screen root — never inside the FlatList or
+                its ListHeaderComponent, where it would be boxed into the card. */}
+            <BankNameSheet visible={namingMain} onClose={() => setNamingMain(false)} />
         </SafeAreaView>
     );
 }

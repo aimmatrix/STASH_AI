@@ -9,6 +9,13 @@
 // The component is purely presentational from the import screen's
 // perspective: it owns the dropdown / inline form, and reports the selected
 // account id up via onSelect.
+//
+// It does NOT own the "name your main account" sheet any more. That sheet is a
+// components/ScreenOverlay, which is absolute against its PARENT — inside this
+// wrapper it would be boxed into the picker, and the import screen renders one
+// picker per uploaded file, so there would be one sheet per file too. This
+// picker raises onRequestNameMainAccount instead and the screen mounts a single
+// sheet at its root, routing the save back to the file that asked.
 
 import { ChevronDown, Plus, X } from 'lucide-react-native';
 import React, { useState } from 'react';
@@ -24,7 +31,6 @@ import {
 import type { CurrencyCode } from '../constants/Currencies';
 import { MAIN_ACCOUNT_ID } from '../lib/statementAccountSelection';
 import { useWalletDisplayName } from '../lib/walletName';
-import { BankNameSheet } from './BankNameSheet';
 
 export interface ImportableBankAccount {
     id: string;
@@ -40,6 +46,16 @@ interface Props {
     onSelect: (accountId: string) => void;
     /** Called after a new account is created — parent should refresh its list. */
     onAccountCreated: (accountId: string) => void;
+    /**
+     * Ask the HOST to open the "name your main account" sheet FOR THIS PICKER.
+     * That sheet is a ScreenOverlay and fills its parent, so rendered here it
+     * would be boxed inside this wrapper — and the import screen renders one
+     * picker per uploaded file, so it would also be one sheet per file. The
+     * screen mounts a single sheet at its root and, on save, selects the main
+     * account for the file that asked — which is what this picker's own
+     * `onSaved={() => onSelect(MAIN_ACCOUNT_ID)}` used to do.
+     */
+    onRequestNameMainAccount: () => void;
     userId: string;
     defaultCurrency: CurrencyCode;
     /** Optional label shown above the picker — e.g. file name. */
@@ -65,12 +81,12 @@ export function StatementAccountPicker({
     selectedAccountId,
     onSelect,
     onAccountCreated,
+    onRequestNameMainAccount,
     userId,
     defaultCurrency,
     label,
 }: Props) {
     const [dropdownOpen, setDropdownOpen] = useState(false);
-    const [namingMain, setNamingMain] = useState(false);
     const mainAccountName = useWalletDisplayName(userId);
     const [createOpen, setCreateOpen] = useState(false);
     const [saving, setSaving] = useState(false);
@@ -205,13 +221,10 @@ export function StatementAccountPicker({
             </Pressable>
 
             {!mainAccountName && accounts.some(a => a.id === MAIN_ACCOUNT_ID) ? (
-                <Pressable onPress={() => setNamingMain(true)} accessibilityRole="button" style={{ paddingVertical: 12 }}>
+                <Pressable onPress={onRequestNameMainAccount} accessibilityRole="button" style={{ paddingVertical: 12 }}>
                     <Text style={styles.createBtnText}>Name your main account</Text>
                 </Pressable>
             ) : null}
-            <BankNameSheet visible={namingMain} onClose={() => setNamingMain(false)}
-                onSaved={() => onSelect(MAIN_ACCOUNT_ID)} />
-
             {/* Picker modal — options + create-new */}
             <Modal
                 visible={dropdownOpen}
