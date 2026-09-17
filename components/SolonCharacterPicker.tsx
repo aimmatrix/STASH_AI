@@ -28,6 +28,7 @@ import { Check } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { accent, border, control, radius, surface, text } from '../constants/designTokens';
+import { Analytics } from '../lib/analytics';
 import {
     SOLON_CHARACTER_META,
     SOLON_CHARACTER_ORDER,
@@ -37,6 +38,7 @@ import {
     SOLON_CHARACTER_PICKER_SUBTITLE,
     SOLON_CHARACTER_PICKER_TITLE,
     type SolonCharacter,
+    type SolonCharacterSource,
 } from '../lib/solonCharacter';
 import { Pressable } from './Pressable';
 import { ScreenOverlay, useScreenOverlaySafeInsets } from './ScreenOverlay';
@@ -142,6 +144,11 @@ export function SolonCharacterStrip({
 export interface SolonCharacterPickerSheetProps {
     visible: boolean;
     value: SolonCharacter;
+    /**
+     * Which entry point opened the sheet. Carried on the `opened` event so a
+     * character nobody picks can be told apart from one nobody is shown.
+     */
+    source: SolonCharacterSource;
     onSelect: (next: SolonCharacter) => void;
     onDismiss: () => void;
 }
@@ -149,11 +156,30 @@ export interface SolonCharacterPickerSheetProps {
 export function SolonCharacterPickerSheet({
     visible,
     value,
+    source,
     onSelect,
     onDismiss,
 }: SolonCharacterPickerSheetProps): React.JSX.Element {
     const insets = useScreenOverlaySafeInsets();
     const sample = SOLON_CHARACTER_META[value].sample;
+
+    // Exposure, fired here rather than at each mount point so a fourth screen
+    // cannot ship without it. The sheet stays mounted behind `visible`, so
+    // this is gated on the false→true edge: `wasVisible` keeps a re-render
+    // that flips nothing (or a changed `source`) from counting as a re-open,
+    // and `value` is read through a ref so picking inside the open sheet does
+    // not re-fire it either.
+    const valueRef = useRef(value);
+    valueRef.current = value;
+    const wasVisible = useRef(false);
+    useEffect(() => {
+        if (visible && !wasVisible.current) {
+            try {
+                Analytics.solonCharacterPickerOpened({ source, current: valueRef.current });
+            } catch { /* best-effort */ }
+        }
+        wasVisible.current = visible;
+    }, [visible, source]);
 
     const handleChange = useCallback(
         (next: SolonCharacter) => { onSelect(next); },

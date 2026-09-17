@@ -44,6 +44,7 @@ const MODE = (() => {
 })();
 
 const registry = H.loadRegistry(REPO_ROOT);
+const SOLON_CHARACTERS = H.loadSolonCharacters(REPO_ROOT);
 const FEATURE = H.featureExpr(registry);
 const AREA_OF_FEATURE = (expr) => H.areaExpr(registry, expr);
 const FEATURE_LIST = H.featureListArray(registry);
@@ -194,6 +195,90 @@ FROM ev
 CROSS JOIN active AS a
 GROUP BY area
 ORDER BY unique_users DESC`.trim(),
+
+  /**
+   * One row per Solon character, ALWAYS -- the list comes from
+   * lib/solonCharacter.ts via arrayJoin, so a character nobody has ever
+   * picked still appears, at zero. That zero row is the point of the tile:
+   * `solon_character_set` alone can only show what WAS chosen.
+   *
+   * `picks` counts people, not events, so one person flipping between three
+   * characters cannot look like three converts. `currently_on` is the last
+   * character each person set, which is the closest thing to a live install
+   * base -- profiles.solon_character cannot answer this, because its
+   * 'solon' DEFAULT makes "chose Solon" and "never opened the picker"
+   * the same value.
+   */
+  solonCharacterPicks: () =>
+    `
+WITH picks AS (
+  SELECT
+    person_id AS pid,
+    coalesce(toString(properties.character), '(unset)') AS character,
+    timestamp AS ts
+  FROM events
+  WHERE event = 'solon_character_set'
+    AND timestamp >= now() - INTERVAL 90 DAY
+    AND ${NOT_INTERNAL}
+),
+agg AS (
+  SELECT character, uniq(pid) AS picked_by_users, count() AS pick_events
+  FROM picks GROUP BY character
+),
+latest AS (SELECT pid, argMax(character, ts) AS character FROM picks GROUP BY pid),
+live AS (SELECT character, uniq(pid) AS currently_on FROM latest GROUP BY character),
+openers AS (
+  SELECT uniq(person_id) AS users
+  FROM events
+  WHERE event = 'solon_character_picker_opened'
+    AND timestamp >= now() - INTERVAL 90 DAY
+    AND ${NOT_INTERNAL}
+)
+SELECT
+  c.character AS character,
+  coalesce(a.picked_by_users, 0) AS picked_by_users,
+  coalesce(a.pick_events, 0) AS pick_events,
+  coalesce(l.currently_on, 0) AS currently_on,
+  round(100.0 * coalesce(a.picked_by_users, 0) / nullif((SELECT users FROM openers), 0), 1) AS pct_of_openers
+FROM (SELECT arrayJoin(${H.sqlArray(SOLON_CHARACTERS)}) AS character) AS c
+LEFT JOIN agg AS a ON a.character = c.character
+LEFT JOIN live AS l ON l.character = c.character
+ORDER BY picked_by_users DESC, character ASC`.trim(),
+
+  /**
+   * The pick rate the old instrumentation could not express: of the people
+   * who opened the picker, how many actually changed character, split by
+   * where they opened it. A high open / low change row means the roster is
+   * being seen and rejected -- a different problem from nobody finding it.
+   *
+   * Both events are folded into ONE per-person row and counted with
+   * conditional aggregates rather than joined: a LEFT JOIN that misses
+   * yields a zero-UUID row in ClickHouse, not NULL, which would quietly
+   * inflate the "changed" side.
+   */
+  solonCharacterOpenRate: () =>
+    `
+WITH per AS (
+  SELECT
+    person_id AS pid,
+    coalesce(toString(properties.source), '(none)') AS source,
+    countIf(event = 'solon_character_picker_opened') AS opens,
+    countIf(event = 'solon_character_set') AS sets
+  FROM events
+  WHERE event IN ('solon_character_picker_opened', 'solon_character_set')
+    AND timestamp >= now() - INTERVAL 90 DAY
+    AND ${NOT_INTERNAL}
+  GROUP BY pid, source
+)
+SELECT
+  source,
+  uniqIf(pid, opens > 0) AS opened_by_users,
+  uniqIf(pid, opens > 0 AND sets > 0) AS changed_after_opening,
+  uniqIf(pid, sets > 0) AS changed_by_users,
+  round(100.0 * uniqIf(pid, opens > 0 AND sets > 0) / nullif(uniqIf(pid, opens > 0), 0), 1) AS pct_who_changed
+FROM per
+GROUP BY source
+ORDER BY opened_by_users DESC, source ASC`.trim(),
 
   retentionByFirstFeature: () =>
     `
@@ -387,6 +472,20 @@ const DASHBOARDS = [
         description: 'Same data rolled up to the 15 feature areas.',
         hogql: Q.areaReach(),
         query: table(Q.areaReach()),
+      },
+      {
+        name: 'Solon characters — picks (90d)',
+        description:
+          'One row per character, including characters nobody has ever picked (they show as zero). picked_by_users counts people; currently_on is the character each person set last. Do NOT read this off profiles.solon_character — that column DEFAULTs to solon, so it cannot tell a deliberate choice from an untouched picker.',
+        hogql: Q.solonCharacterPicks(),
+        query: table(Q.solonCharacterPicks()),
+      },
+      {
+        name: 'Solon characters — open → change rate (90d)',
+        description:
+          'Of the people who opened the character picker, how many actually changed character, by entry point. Low pct_who_changed = the roster is seen and rejected; zero opened_by_users = nobody is finding it at all. The Roast Me strip is not here: it renders unconditionally inside the heat sheet, so roast_opened is that surface exposure.',
+        hogql: Q.solonCharacterOpenRate(),
+        query: table(Q.solonCharacterOpenRate()),
       },
     ],
   },
@@ -715,16 +814,32 @@ async function apply() {
 /** Read-only: runs each generated HogQL once. Never writes. */
 async function verify() {
   requireKey();
-  console.log('\n=== Verifying HogQL insights (read-only) ===');
+  // `--only=<substring>` checks a single tile. The full sweep runs every
+  // HogQL query in the file and takes minutes; when you are iterating on one
+  // insight's SQL that is the difference between a usable loop and a coffee
+  // break.
+  const onlyArg = process.argv.find((a) => a.startsWith('--only='));
+  const only = onlyArg ? onlyArg.slice('--only='.length).toLowerCase() : null;
+  console.log(`\n=== Verifying HogQL insights (read-only)${only ? ` — matching "${only}"` : ''} ===`);
   const detailed = new Set([
     'Unique users by feature (30d)',
     'Unmapped events (feature = other)',
+    'Solon characters — picks (90d)',
+    'Solon characters — open → change rate (90d)',
   ]);
-  for (const insight of allHogqlInsights()) {
+  const selected = allHogqlInsights().filter(
+    (i) => !only || i.name.toLowerCase().includes(only),
+  );
+  if (only && !selected.length) {
+    console.error(`no insight name matches "${only}"`);
+    process.exitCode = 1;
+    return;
+  }
+  for (const insight of selected) {
     try {
       const { columns, results } = await runHogQL(insight.hogql);
       console.log(`OK   ${insight.name} — ${results.length} row(s)`);
-      if (detailed.has(insight.name) && results.length) printTable(columns, results, 3);
+      if (detailed.has(insight.name) && results.length) printTable(columns, results, 10);
     } catch (err) {
       console.error(`FAIL ${insight.name}\n${err.message}`);
       process.exitCode = 1;

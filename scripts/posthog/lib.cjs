@@ -261,6 +261,23 @@ function loadRegistry(repoRoot) {
   return JSON.parse(fs.readFileSync(file, 'utf8'));
 }
 
+/**
+ * The Solon character ids, read out of lib/solonCharacter.ts so the dashboard
+ * cannot drift from the app. The character tile lists every id even at zero
+ * picks -- that zero row IS the answer to "which ones is nobody choosing?" --
+ * so a hardcoded copy here would silently hide any character added later.
+ * Throws rather than falling back: a short list would read as a real zero.
+ */
+function loadSolonCharacters(repoRoot) {
+  const file = path.join(repoRoot, 'lib', 'solonCharacter.ts');
+  const src = fs.readFileSync(file, 'utf8');
+  const block = src.match(/SOLON_CHARACTER_ORDER[^=]*=\s*\[([^\]]*)\]/);
+  if (!block) throw new Error(`could not find SOLON_CHARACTER_ORDER in ${file}`);
+  const ids = [...block[1].matchAll(/'([a-z0-9_]+)'/g)].map((m) => m[1]);
+  if (!ids.length) throw new Error(`SOLON_CHARACTER_ORDER in ${file} parsed empty`);
+  return ids;
+}
+
 module.exports = {
   INTERNAL_EMAIL_REGEX,
   sqlStr,
@@ -282,4 +299,5 @@ module.exports = {
   parseEnvFile,
   readEnvValue,
   loadRegistry,
+  loadSolonCharacters,
 };

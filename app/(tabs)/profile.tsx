@@ -972,6 +972,7 @@ export default function Profile() {
             <SolonCharacterPickerSheet
                 visible={characterPickerVisible}
                 value={solonCharacter}
+                source="profile"
                 onSelect={(next) => { void setSolonCharacter(next, 'profile'); }}
                 onDismiss={() => setCharacterPickerVisible(false)}
             />

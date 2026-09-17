@@ -4866,6 +4866,7 @@ export default function Chat() {
             <SolonCharacterPickerSheet
                 visible={characterSheetVisible}
                 value={solonCharacter}
+                source="chat"
                 onSelect={(next) => { void setSolonCharacter(next, 'chat'); }}
                 onDismiss={() => setCharacterSheetVisible(false)}
             />

@@ -392,6 +392,19 @@ export const Analytics = {
   // Solon characters (lib/solonCharacter.ts) — the comedic personality Solon
   // and Roast Me speak in. `source` says which entry point set it (roast sheet,
   // chat header, call screen, profile row); a share is the growth event.
+  /**
+   * The picker was opened — the denominator `solon_character_set` never had.
+   * Without it a character with zero picks is indistinguishable from one
+   * nobody ever saw, so `opened` vs `set` is the only honest pick rate, and
+   * `current` says which character they were already on when they looked.
+   *
+   * Fired by SolonCharacterPickerSheet itself (call, chat, profile) so a new
+   * mount point cannot forget it. The Roast Me strip needs no event: it is
+   * rendered unconditionally inside the heat sheet, so `roast_opened` is
+   * already that surface's exposure.
+   */
+  solonCharacterPickerOpened: (props: { source: string; current: string }) =>
+    track('solon_character_picker_opened', props),
   solonCharacterSet: (props: { character: string; source: string }) =>
     track('solon_character_set', props),
   solonReplyShared: (props: { character: string; target: string; kind: 'roast' | 'verdict' }) =>

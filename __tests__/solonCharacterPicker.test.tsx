@@ -13,12 +13,16 @@ jest.mock('../lib/i18n/translationStore', () => ({
     translateUiString: (value: string) => value,
 }));
 jest.mock('lucide-react-native', () => new Proxy({}, { get: () => () => null }));
+jest.mock('../lib/analytics', () => ({
+    Analytics: { solonCharacterPickerOpened: jest.fn() },
+}));
 jest.mock('../components/ScreenOverlay', () => ({
     ScreenOverlay: ({ visible, children }: { visible: boolean; children: React.ReactNode }) =>
         visible ? <>{children}</> : null,
     useScreenOverlaySafeInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
 
+import { Analytics } from '../lib/analytics';
 import { SolonCharacterPickerSheet } from '../components/SolonCharacterPicker';
 import {
     SOLON_CHARACTER_META,
@@ -28,11 +32,14 @@ import {
 } from '../lib/solonCharacter';
 
 describe('SolonCharacterPickerSheet', () => {
+    beforeEach(() => { jest.clearAllMocks(); });
+
     it('renders nothing while hidden', () => {
         const { queryByText } = render(
             <SolonCharacterPickerSheet
                 visible={false}
                 value="solon"
+                source="profile"
                 onSelect={jest.fn()}
                 onDismiss={jest.fn()}
             />,
@@ -45,6 +52,7 @@ describe('SolonCharacterPickerSheet', () => {
             <SolonCharacterPickerSheet
                 visible
                 value="desi_aunty"
+                source="profile"
                 onSelect={jest.fn()}
                 onDismiss={jest.fn()}
             />,
@@ -62,6 +70,7 @@ describe('SolonCharacterPickerSheet', () => {
             <SolonCharacterPickerSheet
                 visible
                 value="solon"
+                source="chat"
                 onSelect={onSelect}
                 onDismiss={jest.fn()}
             />,
@@ -76,6 +85,7 @@ describe('SolonCharacterPickerSheet', () => {
             <SolonCharacterPickerSheet
                 visible
                 value="posh_banker"
+                source="profile"
                 onSelect={jest.fn()}
                 onDismiss={onDismiss}
             />,
@@ -90,9 +100,68 @@ describe('SolonCharacterPickerSheet', () => {
         expect(getByTestId('solon-character-picker-done')).toBeTruthy();
     });
 
+    // The exposure event is the whole point of the tile it feeds: without a
+    // reliable denominator, a character with zero picks cannot be told apart
+    // from one nobody was ever shown.
+    describe('the opened event', () => {
+        it('does not fire while the sheet is hidden', () => {
+            render(
+                <SolonCharacterPickerSheet
+                    visible={false}
+                    value="solon"
+                    source="profile"
+                    onSelect={jest.fn()}
+                    onDismiss={jest.fn()}
+                />,
+            );
+            expect(Analytics.solonCharacterPickerOpened).not.toHaveBeenCalled();
+        });
+
+        it('fires once on open, with the source and the character already set', () => {
+            render(
+                <SolonCharacterPickerSheet
+                    visible
+                    value="desi_aunty"
+                    source="call"
+                    onSelect={jest.fn()}
+                    onDismiss={jest.fn()}
+                />,
+            );
+            expect(Analytics.solonCharacterPickerOpened).toHaveBeenCalledTimes(1);
+            expect(Analytics.solonCharacterPickerOpened).toHaveBeenCalledWith({
+                source: 'call',
+                current: 'desi_aunty',
+            });
+        });
+
+        it('does not re-fire when the value changes inside an open sheet', () => {
+            const { rerender } = render(
+                <SolonCharacterPickerSheet
+                    visible value="solon" source="chat"
+                    onSelect={jest.fn()} onDismiss={jest.fn()}
+                />,
+            );
+            rerender(
+                <SolonCharacterPickerSheet
+                    visible value="recap" source="chat"
+                    onSelect={jest.fn()} onDismiss={jest.fn()}
+                />,
+            );
+            expect(Analytics.solonCharacterPickerOpened).toHaveBeenCalledTimes(1);
+        });
+
+        it('fires again on a genuine reopen', () => {
+            const props = { value: 'solon', source: 'profile', onSelect: jest.fn(), onDismiss: jest.fn() } as const;
+            const { rerender } = render(<SolonCharacterPickerSheet visible {...props} />);
+            rerender(<SolonCharacterPickerSheet visible={false} {...props} />);
+            rerender(<SolonCharacterPickerSheet visible {...props} />);
+            expect(Analytics.solonCharacterPickerOpened).toHaveBeenCalledTimes(2);
+        });
+    });
+
     it('keeps the Done label as the shared source string', () => {
         const { getByText } = render(
-            <SolonCharacterPickerSheet visible value="solon" onSelect={jest.fn()} onDismiss={jest.fn()} />,
+            <SolonCharacterPickerSheet visible value="solon" source="profile" onSelect={jest.fn()} onDismiss={jest.fn()} />,
         );
         expect(getByText(SOLON_CHARACTER_PICKER_DONE)).toBeTruthy();
     });

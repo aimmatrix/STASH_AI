@@ -1448,6 +1448,7 @@ export default function SolonCall() {
             <SolonCharacterPickerSheet
                 visible={characterPickerVisible}
                 value={character}
+                source="call"
                 onSelect={(next) => { void setCharacter(next, 'call'); }}
                 onDismiss={() => setCharacterPickerVisible(false)}
             />
