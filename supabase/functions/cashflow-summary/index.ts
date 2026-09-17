@@ -95,12 +95,7 @@ interface ReserveSubscriptionRow extends SubscriptionRow {
     bnpl_installments_paid: number | null;
 }
 
-interface RecurringPaymentsModernRow {
-    monthly_amount_minor: number | string | null;
-    is_active: boolean | null;
-}
-
-interface RecurringPaymentsLegacyRow {
+interface RecurringPaymentRow {
     amount: number | string | null;
     frequency: string | null;
     source: string | null;
@@ -516,27 +511,20 @@ async function fetchSubscriptionsMonthlyEstimateMinor(
     serviceClient: ReturnType<typeof import('https://esm.sh/@supabase/supabase-js@2').createClient>,
     userId: string,
 ): Promise<number> {
-    const modern = await serviceClient
-        .from('recurring_payments')
-        .select('monthly_amount_minor, is_active')
-        .eq('user_id', userId)
-        .eq('is_active', true);
-
-    if (!modern.error) {
-        const rows = (modern.data ?? []) as RecurringPaymentsModernRow[];
-        return rows.reduce((sum, row) => sum + Math.round(asNumber(row.monthly_amount_minor)), 0);
-    }
-
-    const legacy = await serviceClient
+    // Live recurring_payments has amount + frequency + source only. An earlier
+    // version probed for monthly_amount_minor/is_active first and fell back
+    // here on error; those columns never existed, so every call paid a failed
+    // query (42703 in postgres_logs on each summary). Query the real shape.
+    const result = await serviceClient
         .from('recurring_payments')
         .select('amount, frequency, source')
         .eq('user_id', userId);
 
-    if (legacy.error) {
-        throw new Error(`Failed to fetch recurring_payments: ${legacy.error.message}`);
+    if (result.error) {
+        throw new Error(`Failed to fetch recurring_payments: ${result.error.message}`);
     }
 
-    const rows = (legacy.data ?? []) as RecurringPaymentsLegacyRow[];
+    const rows = (result.data ?? []) as RecurringPaymentRow[];
     return rows.reduce((sum, row) => {
         if ((row.source ?? '').toLowerCase() === 'inactive') return sum;
         const amount = asNumber(row.amount);
