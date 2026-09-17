@@ -12,10 +12,45 @@
 //
 // Everything the user reads comes from constants/i18n/strings.ts. Money and
 // dates are pre-formatted by the caller, so this file contains no maths.
+//
+// It presents through components/ScreenOverlay, never a transparent native RN
+// modal. Nothing is tapped to summon it — it appears because the create flow
+// found the new target reserves money, on a screen that is itself a freshly
+// presented stack modal and may still be mid-transition. That is exactly when a transparent native
+// modal gets orphaned as an invisible window that keeps swallowing taps after
+// its children stop painting, leaving the goal form looking normal and frozen
+// (the class documented in ScreenOverlay.tsx). In-tree there is no native
+// window to orphan, and the notice dies with the screen.
+//
+// Deltas from the native modal it replaced:
+//
+//  • Coverage. ScreenOverlay fills the screen's CONTENT BOX, not the window.
+//    The box here is generous but not the whole window: the notice is mounted
+//    at app/(tabs)/goals/new.tsx:949 as a direct child of the screen root
+//    SafeAreaView (line 650), and that screen has no navigator header and no
+//    tab bar over it — the goals stack sets headerShown: false and presents
+//    `new` as its own modal (app/(tabs)/goals/_layout.tsx:7, :15) — but the
+//    SafeAreaView's `edges={['top']}` padding is still ABOVE us. So the 60%
+//    black dim now starts below the top safe-area strip instead of running to
+//    the window edge, and the centred card sits by that much lower. The dim's
+//    job is to mute the form behind the card, and the form is inside the same
+//    box, so it still does it.
+//
+//  • It leaves in one frame. animationType="fade" keeps the entry fade (180ms
+//    Easing.out(cubic) in-tree rather than the native cross-dissolve), but
+//    ScreenOverlay has no exit animation by design and the parent drops
+//    `reserveNotice` to null on either action, so the fade-out is gone.
+//    Nothing here waits on that fade, and an overlay that lingers while it
+//    animates out is the tap-eating thing this move exists to kill.
+//
+//  • Hardware Back still accepts the notice and moves the create flow on, as
+//    the modal's onRequestClose did: ScreenOverlay owns and consumes Back
+//    while visible.
 
 import * as Haptics from 'expo-haptics';
 import { CalendarClock, TriangleAlert } from 'lucide-react-native';
-import { Modal, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import { ScreenOverlay } from './ScreenOverlay';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { useTranslation } from '../context/LanguageContext';
@@ -44,7 +79,12 @@ export function TargetReserveNoticeModal({ visible, notice, onAccept, onTalkToAt
     };
 
     return (
-        <Modal visible={visible} transparent animationType="fade" onRequestClose={onAccept}>
+        <ScreenOverlay
+            visible={visible}
+            animationType="fade"
+            onRequestClose={onAccept}
+            testID="target-reserve-notice"
+        >
             <View style={styles.backdrop}>
                 <View style={[styles.sheet, flagged && styles.sheetFlagged]}>
                     <View style={styles.headerRow}>
@@ -101,7 +141,7 @@ export function TargetReserveNoticeModal({ visible, notice, onAccept, onTalkToAt
                     </View>
                 </View>
             </View>
-        </Modal>
+        </ScreenOverlay>
     );
 }
 

@@ -11,19 +11,53 @@
 // resets per open by design), and Pressable comes from
 // components/Pressable.tsx (iOS Fabric borders).
 //
-// This sheet is still on a transparent RN Modal and should not be: it is
-// opened from the dashboard, the screen whose freeze class components/
-// ScreenOverlay.tsx was written for. It used to cite RoastHeatSheet as the
-// pattern to copy; RoastHeatSheet moved to ScreenOverlay on 2026-09-17, so
-// copy THAT instead when converting this one.
+// It presents through components/ScreenOverlay, never a transparent native RN
+// modal. It was converted on 2026-09-17, copying RoastHeatSheet: it opens off a
+// tap on the dashboard, the screen whose freeze class ScreenOverlay.tsx was
+// written for, and a transparent native modal there can be orphaned as an
+// invisible window that keeps swallowing taps after its children stop painting.
+// In-tree there is no native window to orphan.
+//
+// Deltas from the native presentation, and why:
+//
+//  • The dim no longer reaches the status bar or the tab bar. There is no
+//    `statusBarTranslucent` equivalent, because ScreenOverlay fills the host
+//    screen's CONTENT BOX and the dashboard is a tab screen with both chrome
+//    edges: app/(tabs)/_layout.tsx:29-30 draws a navigator header for every tab
+//    (`header: renderHeader, headerShown: true`) and :31 a tab bar. So the
+//    backdrop now stops at those two edges, and — unlike the old native window
+//    — it no longer blocks taps on the header icons or on the tab bar while the
+//    sheet is up. Accepted: the sheet is a two-choice question the user can
+//    also answer by walking away, and VoiceOver is still contained by
+//    ScreenOverlay's `accessibilityViewIsModal`.
+//
+//  • Safe-area padding reads `useScreenOverlaySafeInsets()` from a `SheetWrap`
+//    child rather than the raw window insets in the body. The tab bar has
+//    already eaten the home-indicator inset, so window insets would pad the
+//    card a second time; and the overlay-space hook only sees the frame from
+//    INSIDE the overlay, hence the extra child rather than a call up here.
+//
+//    Cost of that hook: it returns the RAW window insets while the frame is
+//    still unmeasured (ScreenOverlay.tsx:95), and the frame lands via an async
+//    measureInWindow fired from onLayout. So the card's first frame is padded
+//    with the window's bottom inset and settles down by the tab bar's share
+//    (~34pt) once the measure arrives — one frame into a 180ms fade, so it
+//    reads as part of the entry rather than a jump. Every ScreenOverlay sheet
+//    that pads from this hook behaves this way; it is not specific to here.
+//
+//  • No exit animation, by ScreenOverlay's design. Nothing is actually lost:
+//    the dashboard unmounts this sheet the moment its payload clears
+//    (app/(tabs)/index.tsx:3867), so the old fade-out never had a chance to run
+//    either. The entry fade is 180ms Easing.out(cubic) on an in-tree opacity
+//    instead of the native cross-dissolve — slightly shorter, reads the same.
 
 import { Flag, MessageCircle, Phone } from 'lucide-react-native';
 import React, { useMemo, useState } from 'react';
-import { Modal, StyleSheet, Switch, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { StyleSheet, Switch, View } from 'react-native';
 import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 import type { SolonContactMethod } from '../lib/solonContactPreference';
 import { Pressable } from './Pressable';
+import { ScreenOverlay, useScreenOverlaySafeInsets } from './ScreenOverlay';
 import { Text } from './Text';
 
 export interface SolonMethodSheetProps {
@@ -37,6 +71,21 @@ export interface SolonMethodSheetProps {
     onChoose: (method: SolonContactMethod, remember: boolean) => void;
     /** Backdrop, "Not now", or hardware back. */
     onDismiss: () => void;
+}
+
+/**
+ * The bottom-anchored wrap, as its own child so it can read the overlay-space
+ * insets. `useScreenOverlaySafeInsets` only reports the overlay's frame from
+ * INSIDE it; called up in the sheet body it silently falls back to raw window
+ * insets and pads over the tab bar's share a second time.
+ */
+function SheetWrap({ children }: { children: React.ReactNode }): React.JSX.Element {
+    const insets = useScreenOverlaySafeInsets();
+    return (
+        <View style={[styles.wrap, { paddingBottom: insets.bottom + 16 }]} pointerEvents="box-none">
+            {children}
+        </View>
+    );
 }
 
 /**
@@ -65,7 +114,6 @@ export function SolonMethodSheet({
     onChoose,
     onDismiss,
 }: SolonMethodSheetProps): React.JSX.Element {
-    const insets = useSafeAreaInsets();
     const [remember, setRemember] = useState(false);
 
     const amountStr = `${currencySymbol}${amount.toFixed(2)}`;
@@ -75,21 +123,21 @@ export function SolonMethodSheet({
     );
 
     return (
-        <Modal
+        <ScreenOverlay
             visible={visible}
-            transparent
-            statusBarTranslucent
-            animationType="fade"
             onRequestClose={onDismiss}
+            animationType="fade"
+            testID="solon-method-sheet"
         >
             <Pressable
                 style={styles.backdrop}
                 onPress={onDismiss}
                 accessibilityRole="button"
                 accessibilityLabel={translateUiString('Close')}
+                testID="solon-method-backdrop"
             />
 
-            <View style={[styles.wrap, { paddingBottom: insets.bottom + 16 }]} pointerEvents="box-none">
+            <SheetWrap>
                 <View style={styles.card}>
                     <View style={styles.grabber} />
 
@@ -115,6 +163,7 @@ export function SolonMethodSheet({
                             onPress={() => onChoose('call', remember)}
                             accessibilityRole="button"
                             accessibilityLabel={translateUiString('Call Solon')}
+                            testID="solon-method-call"
                         >
                             <Phone size={22} color="#04140e" />
                             <Text style={styles.callText}>Call Solon</Text>
@@ -124,6 +173,7 @@ export function SolonMethodSheet({
                             onPress={() => onChoose('text', remember)}
                             accessibilityRole="button"
                             accessibilityLabel={translateUiString('Text instead')}
+                            testID="solon-method-text"
                         >
                             <MessageCircle size={22} color="#E5E7EB" />
                             <Text style={styles.textText}>Text instead</Text>
@@ -140,6 +190,7 @@ export function SolonMethodSheet({
                             // RN Switch is a raw native prop — not the auto-
                             // translating Text — so wrap explicitly.
                             accessibilityLabel={translateUiString('Always use my choice')}
+                            testID="solon-method-remember"
                         />
                     </View>
 
@@ -148,12 +199,13 @@ export function SolonMethodSheet({
                         onPress={onDismiss}
                         accessibilityRole="button"
                         accessibilityLabel={translateUiString('Not now')}
+                        testID="solon-method-dismiss"
                     >
                         <Text style={styles.dismissText}>Not now</Text>
                     </Pressable>
                 </View>
-            </View>
-        </Modal>
+            </SheetWrap>
+        </ScreenOverlay>
     );
 }
 

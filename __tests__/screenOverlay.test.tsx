@@ -106,6 +106,17 @@ describe('dashboard auto-presented prompts never use a transparent native Modal'
         'components/QuickSubscriptionModal.tsx',
         'components/GoalInviteCard.tsx',
         'components/HourlyHoursModal.tsx',
+        // Converted 2026-09-17: the tier-2 sites that were ALREADY mounted at
+        // their screen root. The other four tier-2 components (BankNameSheet,
+        // ExitSurveyModal, HomeWidgetNudge, ProPaywallModal) are deliberately
+        // NOT here: they are mounted inside a ScrollView or a card, and
+        // ScreenOverlay is absoluteFillObject against its PARENT, so
+        // converting them without hoisting the mount first would box the sheet
+        // inside that container. Work preserved on claude/tier2-modals-blocked.
+        'components/ScanSubscriptionReconcile.tsx',
+        'components/SolonMethodSheet.tsx',
+        'components/SubscriptionConfirmModal.tsx',
+        'components/TargetReserveNoticeModal.tsx',
     ];
 
     it.each(AUTO_PRESENTED)('%s renders through ScreenOverlay, not <Modal>', (rel) => {
