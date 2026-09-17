@@ -7,8 +7,19 @@ module.exports = {
   // copies that jest would otherwise discover and run as stale duplicates (the
   // phantom "extra failing tests") and that trigger haste-map name collisions.
   // testPathIgnorePatterns overrides jest's default, so keep /node_modules/ too.
-  testPathIgnorePatterns: ['/node_modules/', '/.claude/worktrees/'],
-  modulePathIgnorePatterns: ['/.claude/worktrees/'],
+  //
+  // These MUST stay `<rootDir>`-anchored. A bare '/.claude/worktrees/' is
+  // matched against the ABSOLUTE path, so it excluded a worktree from ITSELF:
+  // `npx jest` run inside .claude/worktrees/<name> collected zero of its own
+  // tests and died with "No files found". Anyone working in a worktree then
+  // either gated with two override flags, or ran jest from the main checkout
+  // and measured main WITHOUT their changes. Anchored, the pattern only ever
+  // means "worktrees nested under the tree I am running in", which is the
+  // thing we actually wanted to skip.
+  //
+  // Pinned by __tests__/jestConfigWorktrees.test.ts.
+  testPathIgnorePatterns: ['/node_modules/', '<rootDir>/.claude/worktrees/'],
+  modulePathIgnorePatterns: ['<rootDir>/.claude/worktrees/'],
   transformIgnorePatterns: [
     'node_modules/(?!((jest-)?react-native|@react-native(-community)?)|expo(nent)?|@expo(nent)?/.*|@expo-google-fonts/.*|react-navigation|@react-navigation/.*|@unimodules/.*|unimodules|sentry-expo|native-base|react-native-svg)',
   ],
