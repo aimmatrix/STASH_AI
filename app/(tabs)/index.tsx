@@ -79,7 +79,7 @@ import { FirstRunTutorial } from '../../components/FirstRunTutorial';
 import GetMoneyCard from '../../components/GetMoneyCard';
 import IncomeModeCatchUpCard from '../../components/IncomeModeCatchUpCard';
 import RunwayWidget from '../../components/RunwayWidget';
-import HomeWidgetNudge from '../../components/HomeWidgetNudge';
+import HomeWidgetNudge, { HomeWidgetHowToSheet } from '../../components/HomeWidgetNudge';
 import { isFeatureInNav } from '../../lib/featureGates';
 import { FirstWinsCard } from '../../components/FirstWinsCard';
 import { SolonCallCard } from '../../components/SolonCallCard';
@@ -608,6 +608,10 @@ export default function DashboardScreen() {
     });
   }, []);
   const [shakePromptVisible, setShakePromptVisible] = useState(false);
+  // The widget nudge CARD renders inside the ScrollView, where it belongs in
+  // the feed; its how-to sheet is an overlay and must sit at the screen root,
+  // so the open state lives here rather than inside the card.
+  const [widgetHowToOpen, setWidgetHowToOpen] = useState(false);
   const [weeklyRecapVisible, setWeeklyRecapVisible] = useState(false);
   const recapVisibleRef = useRef(false);
   // "Roast Me" — one-time invite to the roast (components/RoastMeModal). The ref
@@ -3087,7 +3091,7 @@ export default function DashboardScreen() {
 
             {/* Retention: the same number, on the Home Screen. Dismissable,
                 iOS 17+ only (the widget extension's floor), self-gating. */}
-            <HomeWidgetNudge />
+            <HomeWidgetNudge onOpenHowTo={() => setWidgetHowToOpen(true)} />
 
             {/* Quick links under the runway — the three student-spine
                 destinations. One horizontal strip of chips so they never
@@ -3745,6 +3749,14 @@ export default function DashboardScreen() {
               setDetectedSub(null);
               refetch(); // Re-fetch to update Safe-to-Spend
             }}
+          />
+
+          {/* How-to for the Home Screen widget. Mounted here, not beside the
+              nudge card: the card is inside the ScrollView above, and an
+              in-tree overlay is sized to its parent. */}
+          <HomeWidgetHowToSheet
+            visible={widgetHowToOpen}
+            onClose={() => setWidgetHowToOpen(false)}
           />
 
           {/* Shake-to-log promo nudge */}

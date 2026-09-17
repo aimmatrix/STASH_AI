@@ -117,6 +117,9 @@ describe('dashboard auto-presented prompts never use a transparent native Modal'
         'components/SolonMethodSheet.tsx',
         'components/SubscriptionConfirmModal.tsx',
         'components/TargetReserveNoticeModal.tsx',
+        // Converted 2026-09-17 by splitting it: the nudge CARD stays in the
+        // dashboard ScrollView, its how-to sheet is mounted at the screen root.
+        'components/HomeWidgetNudge.tsx',
     ];
 
     it.each(AUTO_PRESENTED)('%s renders through ScreenOverlay, not <Modal>', (rel) => {
