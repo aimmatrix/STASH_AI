@@ -13,16 +13,67 @@
 // The parent mounts this only while there are items to resolve and passes the
 // list of handled merchant names to onComplete so the save step can skip the
 // fire-and-forget billing-date auto-advance for them.
+//
+// It presents through components/ScreenOverlay, never a transparent native RN
+// modal. Nobody taps to open this: it appears on its own the instant a Gemini
+// scan returns, and that scan runs 25-55s, so the user has had a long, boring
+// window in which to switch apps. A transparent native modal presented into a
+// backgrounded or still-launching app is the one that gets orphaned as an
+// invisible window — children stop painting, the window keeps eating every
+// tap, and the scan review underneath looks fine and is frozen (the class
+// documented in ScreenOverlay.tsx). In-tree there is no window to orphan.
+//
+// Deltas from the modal it replaced:
+//
+//  • The scrim no longer reaches the very top and bottom of the screen. There
+//    is no `statusBarTranslucent` equivalent — the overlay fills the screen's
+//    CONTENT BOX. The host has no navigator chrome to worry about (the stack
+//    sets headerShown: false at app/_layout.tsx:983 and scan-expenses inherits
+//    it at :1005, and the route is not under (tabs)), but its root IS a
+//    `<SafeAreaView edges={['top', 'bottom']}>` (app/scan-expenses.tsx:321),
+//    whose padding the overlay sits inside. So the status-bar strip and the
+//    home-indicator strip keep the screen's own #111827 instead of going 70%
+//    black. Both are near-black already; the sheet itself is unmoved.
+//
+//  • That same safe-area padding is why the sheet's bottom inset is now read
+//    rather than hardcoded. The old fixed 34pt cleared the home indicator under
+//    a full-window modal; inside the SafeAreaView that indicator is already
+//    paid for, and 34 more would look like a gap. `SheetBody` reads
+//    useScreenOverlaySafeInsets from INSIDE the overlay (outside it the hook
+//    silently returns raw window insets) and gets 0 at this mount, leaving the
+//    20pt the design wanted. Move this mount out of the SafeAreaView and it
+//    starts paying the indicator again on its own.
+//
+//  • No exit animation — ScreenOverlay has none by design, since an overlay
+//    that lingers while it fades out is the tap-eating window. The parent
+//    unmounts this on both complete and cancel anyway, so the only loss is the
+//    native cross-dissolve on the way out; it now goes in one frame. The entry
+//    fade survives as 180ms of in-tree opacity.
+//
+//  • The rename field uses OverlayKeyboardAvoidingView, which adds the
+//    overlay's own window offset to the avoidance. The host's KeyboardAvoidingView
+//    wraps only the review list (app/scan-expenses.tsx:410-551) and this mount
+//    at :721 is a sibling of it, so the sheet is not measured against a box
+//    something else already shrank. iOS never resizes the root and app.json:174
+//    sets Android to "pan", so the box keeps its height with the keyboard up.
+//
+//  • Hardware Back is unchanged: ScreenOverlay owns it while visible and
+//    consumes it, exactly as onRequestClose did before.
 
 import * as Haptics from 'expo-haptics';
 import { CalendarClock, Check, Repeat, X } from 'lucide-react-native';
-import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, StyleSheet, View } from 'react-native';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { ActivityIndicator, Platform, StyleSheet, View } from 'react-native';
 import { Analytics } from '../lib/analytics';
 import { addSubscriptionFromScan, fixSubscriptionDate } from '../lib/scanSubscriptionActions';
 import type { SubscriptionCycle } from '../lib/scanParsing';
 import type { ReconcileSubscription } from '../lib/subscriptionReconcile';
 import { Pressable } from './Pressable';
+import {
+    OverlayKeyboardAvoidingView,
+    ScreenOverlay,
+    useScreenOverlaySafeInsets,
+} from './ScreenOverlay';
 import { Text } from './Text';
 import { TextInput } from './TextInput';
 
@@ -86,6 +137,16 @@ function cycleLabel(cycle: SubscriptionCycle): string {
     if (cycle === 'weekly') return 'Weekly';
     if (cycle === 'yearly') return 'Yearly';
     return 'Monthly';
+}
+
+/**
+ * The sheet itself. It is a child so that useScreenOverlaySafeInsets runs
+ * INSIDE ScreenOverlay's frame provider — called from the component body above
+ * the overlay it quietly hands back raw window insets and we would double-pad.
+ */
+function SheetBody({ children }: { children: ReactNode }) {
+    const insets = useScreenOverlaySafeInsets();
+    return <View style={[styles.sheet, { paddingBottom: insets.bottom + 20 }]}>{children}</View>;
 }
 
 export function ScanSubscriptionReconcile({ items, currencySymbol, onComplete, onCancel }: Props) {
@@ -239,13 +300,18 @@ export function ScanSubscriptionReconcile({ items, currencySymbol, onComplete, o
     const counter = items.length > 1 ? `${index + 1} of ${items.length}` : '';
 
     return (
-        <Modal visible transparent animationType="fade" statusBarTranslucent onRequestClose={onCancel}>
-            <KeyboardAvoidingView
+        <ScreenOverlay
+            visible
+            animationType="fade"
+            onRequestClose={onCancel}
+            testID="scan-subscription-reconcile"
+        >
+            <OverlayKeyboardAvoidingView
                 behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
                 style={styles.keyboardAvoider}
             >
                 <View style={styles.backdrop}>
-                    <View style={styles.sheet}>
+                    <SheetBody>
                         <View style={styles.header}>
                             <View style={styles.iconRing}>
                                 <Repeat size={18} color={COLORS.emerald} />
@@ -400,10 +466,10 @@ export function ScanSubscriptionReconcile({ items, currencySymbol, onComplete, o
                                 <Text style={styles.skipAllText}>Skip all</Text>
                             </Pressable>
                         )}
-                    </View>
+                    </SheetBody>
                 </View>
-            </KeyboardAvoidingView>
-        </Modal>
+            </OverlayKeyboardAvoidingView>
+        </ScreenOverlay>
     );
 }
 
@@ -415,7 +481,6 @@ const styles = StyleSheet.create({
         borderTopLeftRadius: 20,
         borderTopRightRadius: 20,
         padding: 20,
-        paddingBottom: Platform.OS === 'ios' ? 34 : 20,
         gap: 12,
     },
     header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },

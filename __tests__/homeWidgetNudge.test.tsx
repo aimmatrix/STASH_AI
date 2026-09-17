@@ -1,3 +1,17 @@
+/**
+ * HomeWidgetNudge — the dashboard's pointer to the iOS Home Screen widget.
+ *
+ * Two contracts are worth pinning. The self-gating, because a retention nudge
+ * that shows on the wrong OS or comes back after an X is worse than no nudge.
+ * And the presentation: this card appears off app state, not a tap, on the
+ * first screen behind the launch splash and the Face ID gate — precisely where
+ * a transparent native modal gets orphaned as an invisible tap-eating window —
+ * so the how-to sheet must stay on components/ScreenOverlay.
+ *
+ * Nothing here touches the fade: it is timing-driven and would flake.
+ */
+import fs from 'fs';
+import path from 'path';
 import React from 'react';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -12,9 +26,25 @@ jest.mock('expo-haptics', () => ({
     impactAsync: jest.fn(() => Promise.resolve()),
     ImpactFeedbackStyle: { Light: 'light' },
 }));
-jest.mock('react-native-safe-area-context', () => ({
-    useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
-}));
+// The overlay has its own suite; here it is a pass-through that also exposes
+// the close path Android Back and VoiceOver-escape travel down.
+jest.mock('../components/ScreenOverlay', () => {
+    const ReactLocal = require('react');
+    const { Pressable: RNPressable } = require('react-native');
+    return {
+        ScreenOverlay: ({ visible, children, onRequestClose }: {
+            visible: boolean;
+            children: React.ReactNode;
+            onRequestClose: () => void;
+        }) => (visible ? ReactLocal.createElement(
+            ReactLocal.Fragment,
+            null,
+            ReactLocal.createElement(RNPressable, { testID: 'overlay-request-close', onPress: onRequestClose }),
+            children,
+        ) : null),
+        useScreenOverlaySafeInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+    };
+});
 jest.mock('../lib/analytics', () => ({ track: jest.fn() }));
 jest.mock('../lib/i18n/translationStore', () => ({
     translateUiString: (s: string) => s,
@@ -91,5 +121,35 @@ describe('HomeWidgetNudge', () => {
         expect(setItem).toHaveBeenCalledWith(HOME_WIDGET_NUDGE_DISMISSED_KEY, '1');
         expect(track).toHaveBeenCalledWith('home_widget_nudge_dismissed');
         expect(queryByTestId('home-widget-nudge')).toBeNull();
+    });
+
+    it('closes on a backdrop tap', async () => {
+        const { findByTestId, getByTestId, queryByTestId } = render(<HomeWidgetNudge supported />);
+        fireEvent.press(await findByTestId('home-widget-nudge-open'));
+        fireEvent.press(getByTestId('home-widget-sheet-backdrop'));
+        await waitFor(() => expect(queryByTestId('home-widget-sheet')).toBeNull());
+        expect(getByTestId('home-widget-nudge')).toBeTruthy();
+    });
+
+    it('closes on the overlay close request (hardware Back, a11y escape)', async () => {
+        const { findByTestId, getByTestId, queryByTestId } = render(<HomeWidgetNudge supported />);
+        fireEvent.press(await findByTestId('home-widget-nudge-open'));
+        fireEvent.press(getByTestId('overlay-request-close'));
+        await waitFor(() => expect(queryByTestId('home-widget-sheet')).toBeNull());
+        expect(setItem).not.toHaveBeenCalled();
+    });
+
+    // The card presents off app state rather than a tap, on the screen that sits
+    // behind the launch splash and the Face ID gate — the freeze class.
+    it('presents the sheet through ScreenOverlay, never a transparent native modal', () => {
+        const src = fs.readFileSync(
+            path.join(__dirname, '..', 'components', 'HomeWidgetNudge.tsx'),
+            'utf8',
+        );
+        expect(src).not.toMatch(/<Modal\b/);
+        expect(src).toMatch(/from ['"]\.\/ScreenOverlay['"]/);
+        // Raw window insets inside an overlay pad for chrome the sheet no
+        // longer sits on.
+        expect(src).not.toMatch(/useSafeAreaInsets/);
     });
 });

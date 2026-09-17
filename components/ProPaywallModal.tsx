@@ -1,13 +1,71 @@
+// components/ProPaywallModal.tsx
+//
+// The Stash Pro paywall — a full-screen, opaque takeover, presented through
+// components/ScreenOverlay rather than a transparent native RN modal.
+//
+// Why the presenter matters here more than anywhere else: this paywall is not
+// opened by a "Upgrade" tap. It is opened off ASYNC results at fifteen call
+// sites — a 402 from an edge function, a quota gate, the warm value moment
+// after a good Atlas answer — so the open regularly lands while the screen is
+// mid-transition, while the launch splash or the Face ID gate is still up, or
+// on the way back from background. That is exactly when a transparent native
+// modal is orphaned as an invisible window: its children stop painting, the
+// window keeps swallowing every tap, and the screen underneath looks normal and
+// is frozen (the class documented in ScreenOverlay.tsx). Rendered in-tree there
+// is no native window to orphan, and the paywall dies with its screen.
+//
+// Deltas from the native modal it replaced:
+//
+//  • Coverage, and it costs something here. ScreenOverlay fills the screen's
+//    CONTENT BOX; the modal was statusBarTranslucent and filled the window.
+//    Most surfaces are opaque dims where that is invisible — this one is an
+//    opaque takeover, so the uncovered chrome shows. On the seven tab-screen
+//    mounts the tab navigator keeps a header (app/(tabs)/_layout.tsx:28) and a
+//    non-absolute tab bar (:31), so the paywall stops short of both and a free
+//    user can now tab away from it instead of being held on it. Where the mount
+//    is a direct child of the screen root — app/(tabs)/chat.tsx:474,
+//    app/cashflow.tsx:452, app/solon-call.tsx:1429, app/assistant/[id].tsx:4938,
+//    app/manual-bank/new.tsx:60, components/PotBottomSheet.tsx:236 — the box is
+//    the screen and only that chrome is left uncovered.
+//
+//  • Two mounts are not at a screen root and are clipped to a card until their
+//    hosts lift them: components/AIWhisper.tsx:700 sits inside the whisper card,
+//    which the dashboard renders into its ScrollView (app/(tabs)/index.tsx:2623),
+//    and app/(tabs)/profile.tsx:869 sits inside that screen's ScrollView (it
+//    closes at :876). An overlay inside a ScrollView is bounded by its card and
+//    scrolls with the content, which is why profile.tsx:879 already keeps its
+//    other overlays on the screen root. Those two hosts need the same move.
+//
+//  • Stacking is now sibling order, not a native window that always wins. Where
+//    a host mounts other overlays after this one — app/(tabs)/index.tsx renders
+//    the PMF survey below it — that later sibling paints on top if both are up
+//    at once. The dashboard already serialises its prompts
+//    (components/dashboard/dashboardModalSequence.ts), which is what keeps that
+//    theoretical.
+//
+//  • Safe-area padding is read with useScreenOverlaySafeInsets() from
+//    PaywallSurface, a child rendered INSIDE the overlay. Called from the
+//    component body the hook silently hands back raw window insets and the close
+//    button parks itself under the tab header.
+//
+//  • No animation delta. animationType was already "none": the entrance is this
+//    file's own fade + spring, and there was no exit animation before either, so
+//    ScreenOverlay having none costs nothing.
+//
+//  • Hardware Back still dismisses — ScreenOverlay owns and consumes it while
+//    visible, as the modal's onRequestClose did.
+//
 import { router } from 'expo-router';
 import { getStudentStatus } from '../lib/studentVerification';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Check, X } from 'lucide-react-native';
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Animated, Linking, Modal, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Animated, Linking, ScrollView, StyleSheet, View } from 'react-native';
+import { ScreenOverlay, useScreenOverlaySafeInsets } from './ScreenOverlay';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { PACKAGE_TYPE, PurchasesPackage } from 'react-native-purchases';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import type { EdgeInsets } from 'react-native-safe-area-context';
 import { getCurrentOffering, isExpoGo, isFamilyPackage, isLifetimePackage, purchasePackage, restorePurchases } from '../lib/subscription';
 import { Analytics, type ProPlan } from '../lib/analytics';
 import { scheduleTrialEndingReminder } from '../lib/notificationService';
@@ -73,9 +131,11 @@ function foundingDeadlineFrom(metadata: unknown): Date | null {
 // ─── Component ───────────────────────────────────────────────────────────────
 
 /**
- * Long enough for this modal's dismiss animation to finish before the Pro
- * welcome celebration presents. Two RN Modals transitioning at once loses the
- * incoming presentation on iOS.
+ * A beat between this paywall closing and the Pro welcome celebration
+ * presenting. The paywall now unmounts in-tree and instantly, but the
+ * celebration is still a native modal (components/pro/ProWelcomeModal.tsx), and
+ * presenting one in the same tick as the host screen's post-purchase state
+ * churn is how the incoming presentation gets dropped on iOS.
  */
 const PAYWALL_DISMISS_MS = 420;
 
@@ -96,8 +156,17 @@ interface ProPaywallModalProps {
     variant?: 'default' | 'warm';
 }
 
+/**
+ * Everything the paywall draws, rendered INSIDE the overlay so the insets it
+ * pads with are overlay-space. Read from the component body instead, the hook
+ * returns raw window insets with no warning and the padding is silently wrong.
+ */
+function PaywallSurface({ children }: { children: (insets: EdgeInsets) => React.ReactNode }): React.JSX.Element {
+    const insets = useScreenOverlaySafeInsets();
+    return <>{children(insets)}</>;
+}
+
 export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, variant = 'default' }: ProPaywallModalProps) {
-    const insets = useSafeAreaInsets();
     const [isPurchasing, setIsPurchasing] = useState(false);
     const [packages, setPackages] = useState<PurchasesPackage[]>([]);
     const [selectedPkg, setSelectedPkg] = useState<PurchasesPackage | null>(null);
@@ -374,9 +443,9 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                 await onSubscribe?.();
                 onClose();
                 // The full-screen celebration replaces the old "Welcome to Stash
-                // Pro! 🎉" alert. Deferred past this modal's dismiss animation:
-                // presenting a second RN Modal while the paywall is still
-                // animating out drops the presentation on iOS.
+                // Pro! 🎉" alert. Deferred by PAYWALL_DISMISS_MS so it presents
+                // after this paywall is gone and the host screen has settled,
+                // not into the same tick.
                 setTimeout(() => {
                     void emitProWelcome({ trigger: 'purchase', arm: arm ?? null, plan });
                 }, PAYWALL_DISMISS_MS);
@@ -421,13 +490,8 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
             : 'Get Annual — Best Value';
 
     return (
-        <Modal
-            visible={visible}
-            transparent
-            animationType="none"
-            onRequestClose={onClose}
-            statusBarTranslucent
-        >
+        <ScreenOverlay visible={visible} onRequestClose={onClose} animationType="none">
+            <PaywallSurface>{(insets) => (
             <Animated.View style={[styles.root, { opacity: fadeAnim }]}>
                 <Animated.View style={[styles.content, { transform: [{ translateY: slideAnim }] }]}>
                     {/* ── Close button ───────────────────────────────── */}
@@ -700,7 +764,8 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                     </View>
                 </Animated.View>
             </Animated.View>
-        </Modal>
+            )}</PaywallSurface>
+        </ScreenOverlay>
     );
 }
 

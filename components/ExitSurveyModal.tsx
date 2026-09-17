@@ -1,8 +1,8 @@
 // components/ExitSurveyModal.tsx
 //
-// Reusable "why are you leaving?" survey. A centred RN Modal (same family as
-// RetentionPickerModal) presenting single-select reason chips and an optional
-// free-text box for whichever reason is selected. Used by:
+// Reusable "why are you leaving?" survey. A centred card presenting single-
+// select reason chips and an optional free-text box for whichever reason is
+// selected. Used by:
 //   - app/customer-center.tsx       (trial / subscription cancellation)
 //   - app/(tabs)/profile.tsx        (account deletion)
 //
@@ -13,17 +13,65 @@
 // Optional second step (`resolveSaveStep`): after the reason is submitted, the
 // caller-supplied resolver may return a SaveStepSpec — one card naming the fix
 // for the stated problem (and, on the cancel path, possibly a free-extension
-// offer). The modal only RENDERS the spec; routing, sign-out, support mail and
+// offer). The survey only RENDERS the spec; routing, sign-out, support mail and
 // the grant RPC all live in the caller's onSaveAction handler, so this
 // component stays free of expo-router / Supabase imports. When the props are
-// absent, behaviour is byte-identical to the original single-step survey.
-// Deliberately a single <Modal> — presenting a second RN Modal while the first
-// dismisses gets swallowed on iOS (see customer-center's runAfterInteractions
-// comment), and in this flow "stuck, cannot cancel" is an App Review magnet.
+// absent, behaviour is identical to the original single-step survey.
+//
+// One surface, two steps: the save card replaces the reason step in place
+// rather than presenting on top of it. In a cancellation flow "stuck, cannot
+// cancel" is an App Review magnet, and every extra surface a hand-off has to
+// cross is another way to strand someone mid-cancel.
+//
+// ── Why this presents through components/ScreenOverlay ───────────────────────
+// The cancel path auto-opens this survey on arrival at
+// /customer-center?intent=cancel, with no user tap, and then walks the user out
+// to Apple's subscription sheet and back. That crossing backgrounds the app,
+// which is precisely when a transparent native modal window gets orphaned:
+// its children stop painting while the window keeps swallowing every tap, so
+// the screen underneath looks normal and is frozen (the class documented in
+// ScreenOverlay.tsx). Rendered in-tree there is no native window to orphan, and
+// the survey dies with the screen.
+//
+// Deltas from the native presentation this replaced, and why each is acceptable:
+//
+//  • `onNativeDismissed` no longer waits on anything native, because nothing
+//    native is left to wait on. It used to hang off the modal window's own
+//    dismissal so customer-center could present RevenueCat's Customer Center
+//    only once UIKit had let go of the presenting view controller. In-tree the
+//    overlay is simply gone on the frame `visible` turns false, so the callback
+//    fires on that transition instead. It stays iOS-only on purpose: the cancel
+//    path's Android branch runs its own runAfterInteractions hand-off and would
+//    present the Customer Center twice if this fired there too.
+//
+//  • No exit animation. ScreenOverlay has none by design — an overlay that
+//    lingers while it fades out IS the tap-eating window — so the card used to
+//    cross-dissolve away and now goes in one frame. Entry keeps a fade, though
+//    it is now 180ms of in-tree opacity rather than the native cross-dissolve.
+//
+//  • The overlay covers the screen's CONTENT BOX, not the window; there is no
+//    `statusBarTranslucent` equivalent. At the cancel mount the box IS the
+//    window — app/customer-center.tsx renders this as a direct child of its
+//    root `<View style={styles.container}>` (flex: 1), the route is not a tab
+//    and app/_layout.tsx sets `headerShown: false` for the whole stack — so the
+//    scrim still reaches the status bar. At the delete mount it is NOT: the
+//    profile tab has a navigator header and a tab bar, so the scrim stops at
+//    that chrome's edge and the header and tab bar stay tappable behind it.
+//    Moving that mount to the profile screen root (where its sibling overlays
+//    already sit) is the fix; it is a change to the host, not to this file.
+//
+//  • The keyboard: the detail box uses OverlayKeyboardAvoidingView rather than
+//    react-native's, so the overlay's own window offset is added to the avoid
+//    calculation. Neither host wraps this in a KeyboardAvoidingView of its own,
+//    so the box it is measured against is not already keyboard-shrunken.
+//
+//  • Hardware Back is unchanged: ScreenOverlay owns it while visible and
+//    consumes it, exactly as onRequestClose did before.
 
 import * as Haptics from 'expo-haptics';
-import { useEffect, useState } from 'react';
-import { KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { OverlayKeyboardAvoidingView, ScreenOverlay } from './ScreenOverlay';
 import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
@@ -77,12 +125,15 @@ interface ExitSurveyModalProps {
   /** The user's choice on the save step. 'proceeded' also triggers onSubmit. */
   onSaveAction?: (action: ExitSurveySaveAction, spec: SaveStepSpec, result: ExitSurveyResult) => void;
   /**
-   * iOS: fired when the native modal has FINISHED dismissing. Present native
-   * view controllers (e.g. RevenueCat's Customer Center) from here, not from
-   * runAfterInteractions — interactions can settle while the modal's VC is
-   * still animating away, and UIKit refuses to present over a presenting VC
-   * ("Attempt to present ... which is already presenting"). Not fired on
-   * Android (RN Modal onDismiss is iOS-only).
+   * iOS: fired once the survey has gone, i.e. on the frame `visible` turns
+   * false. Present native view controllers (e.g. RevenueCat's Customer Center)
+   * from here rather than from runAfterInteractions — interactions can settle
+   * before the surface the user was looking at is actually off screen, and
+   * UIKit refuses to present over a view controller that is still presenting
+   * ("Attempt to present ... which is already presenting"). In-tree there is no
+   * native window left to wait on, so this is immediate rather than deferred by
+   * a dismissal animation. Still iOS-only: the cancel path's Android branch
+   * does its own runAfterInteractions hand-off and would present twice.
    */
   onNativeDismissed?: () => void;
 }
@@ -127,6 +178,16 @@ export function ExitSurveyModal({
       setSavedResult(null);
     }
   }, [visible]);
+
+  // Stands in for the native window's dismissal callback. The overlay unmounts
+  // with `visible`, so "it is gone" is that transition and nothing more; the
+  // ref is only here to keep the first render (visible=false) from firing it.
+  const wasVisible = useRef(visible);
+  useEffect(() => {
+    const leaving = wasVisible.current && !visible;
+    wasVisible.current = visible;
+    if (leaving && Platform.OS === 'ios') onNativeDismissed?.();
+  }, [visible, onNativeDismissed]);
 
   const handleSelect = (id: string) => {
     void Haptics.selectionAsync().catch(() => {});
@@ -198,19 +259,18 @@ export function ExitSurveyModal({
   };
 
   return (
-    <Modal
+    <ScreenOverlay
       visible={visible}
-      transparent
       animationType="fade"
       onRequestClose={handleDismiss}
-      onDismiss={onNativeDismissed}
+      testID="exit-survey-overlay"
     >
-      <KeyboardAvoidingView
+      <OverlayKeyboardAvoidingView
         style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        <Pressable style={() => styles.backdrop} /* no press-dim: this is a modal backdrop/scrim, dimming it on tap looks wrong */ onPress={handleDismiss}>
-          {/* Inner pressable swallows taps so the sheet itself doesn't dismiss. */}
+        <Pressable style={() => styles.backdrop} /* no press-dim: this is the scrim behind the card, dimming it on tap looks wrong */ onPress={handleDismiss}>
+          {/* Inner pressable swallows taps so the card itself doesn't dismiss. */}
           <Pressable style={styles.sheet} onPress={() => {}}>
             {saveSpec ? (
               // ── Step 2: the save card ──────────────────────────────────────
@@ -346,8 +406,8 @@ export function ExitSurveyModal({
             )}
           </Pressable>
         </Pressable>
-      </KeyboardAvoidingView>
-    </Modal>
+      </OverlayKeyboardAvoidingView>
+    </ScreenOverlay>
   );
 }
 

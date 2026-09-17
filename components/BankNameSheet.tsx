@@ -5,17 +5,63 @@
 // (quick-pick chips or free text) and the name replaces "Wallet" across the
 // UI via lib/walletName.ts + useWalletDisplayName().
 //
-// Shown once from the dashboard (app/(tabs)/index.tsx) behind the same
-// deferSecondaryPrompts() gate as the feature tour — never stacked over
+// Auto-presented once from the dashboard (app/(tabs)/index.tsx:3858) behind the
+// same deferSecondaryPrompts() gate as the feature tour — never stacked over
 // another overlay. Dismissible: closing without saving keeps the translated
 // "Wallet" default forever (the seen-flag is stamped by the caller).
 //
-// NOTE (nested-modal gotcha): this sheet must never push a route — it only
-// saves and closes.
+// That auto-present is why it goes through components/ScreenOverlay and never a
+// transparent native RN modal. It fires with no user tap, on a dashboard that
+// may still be behind the launch splash or the Face ID gate, and it can be torn
+// down across a backgrounding — the window in which a transparent native modal
+// is orphaned as an invisible native window whose children stop painting while
+// it keeps swallowing every tap, so the dashboard underneath looks normal and is
+// frozen (the class documented in ScreenOverlay.tsx). Rendered in-tree there is
+// no native window to orphan, and the sheet dies with the screen.
+//
+// Deltas from the native presentation it replaced, and why each is acceptable:
+//
+//  • No exit animation. ScreenOverlay has none by design — an overlay that
+//    lingers while it animates out IS the tap-eating window. The fade-out is
+//    gone and the sheet now leaves in one frame. Entry reads the same but is
+//    180ms Easing.out(cubic) on an in-tree opacity rather than the native
+//    cross-dissolve.
+//
+//  • The dim no longer reaches the window edges. ScreenOverlay covers the
+//    screen's CONTENT BOX and has no statusBarTranslucent equivalent. The
+//    dashboard mount sits under the tabs navigator's custom header and above the
+//    tab bar (app/(tabs)/_layout.tsx:28-30 sets `header: renderHeader,
+//    headerShown: true`), so the 70% scrim now stops at those two edges: both
+//    stay lit, and a tap on either no longer lands on the backdrop and closes
+//    the sheet. The sheet itself is unaffected — it was already bottom-anchored,
+//    and its 32pt bottom padding is a fixed number rather than a safe-area
+//    inset, so sitting above the tab bar does not double-pad it.
+//
+//  • Two OTHER mounts are nested inside page content and need the host to hoist
+//    them before they read right: components/MainAccountCard.tsx:78 (inside the
+//    card's own View, itself a FlatList header at app/connected-accounts.tsx:734)
+//    and components/StatementAccountPicker.tsx:212 (inside the picker wrapper,
+//    one per uploaded file, components/BankImportScreen.tsx:1650). ScreenOverlay
+//    fills its PARENT, so at those two the sheet is boxed into a card instead of
+//    the screen. Both are user-tap entry points rather than the auto-present
+//    freeze class this conversion exists for, and the fix — move the mount to
+//    the screen root, after the scroll content — is host work, not this file's.
+//
+//  • The free-text field keeps a KeyboardAvoidingView, but the overlay's own
+//    (OverlayKeyboardAvoidingView): RN's measures itself against its parent, and
+//    inside an overlay that parent is offset from the window by the surrounding
+//    chrome. None of the three hosts wraps this sheet in a KeyboardAvoidingView
+//    of its own, so it is never measured against a keyboard-shrunken box.
+//
+//  • Hardware Back is unchanged — ScreenOverlay owns it while visible and
+//    consumes it, exactly as onRequestClose did before.
+//
+// This sheet must never push a route — it only saves and closes.
 
 import * as Haptics from 'expo-haptics';
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Platform, StyleSheet, View } from 'react-native';
+import { OverlayKeyboardAvoidingView, ScreenOverlay } from './ScreenOverlay';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { TextInput } from './TextInput';
@@ -91,9 +137,9 @@ export function BankNameSheet({ visible, onClose, onSaved }: BankNameSheetProps)
     };
 
     return (
-        <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+        <ScreenOverlay visible={visible} onRequestClose={onClose} animationType="fade" testID="bank-name-overlay">
             <Pressable style={styles.overlay} onPress={onClose} accessibilityLabel={translateUiString('Close')}>
-                <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+                <OverlayKeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
                     {/* Swallow taps inside the sheet so they don't dismiss it. */}
                     <Pressable style={styles.sheet} onPress={() => { }}>
                         <Text style={styles.title}>Name your main account</Text>
@@ -154,9 +200,9 @@ export function BankNameSheet({ visible, onClose, onSaved }: BankNameSheetProps)
                             You update this balance yourself. Add another account only when you need one.
                         </Text>
                     </Pressable>
-                </KeyboardAvoidingView>
+                </OverlayKeyboardAvoidingView>
             </Pressable>
-        </Modal>
+        </ScreenOverlay>
     );
 }
 

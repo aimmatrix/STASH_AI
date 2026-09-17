@@ -1,9 +1,63 @@
+// components/SubscriptionConfirmModal.tsx
+//
+// "We spotted a recurring charge — is this a subscription?" Auto-presented on
+// the dashboard off the detector, either straight away or via the toast the
+// user taps; the user never asked for it, so it can land on a screen that is
+// still settling or on one coming back from the background.
+//
+// That is why it presents through components/ScreenOverlay and never a
+// transparent native RN modal. A transparent modal put up in that window, or
+// torn down across a backgrounding, can be orphaned as an invisible native
+// window: its children stop painting but the window keeps swallowing every
+// tap, so the dashboard underneath looks normal and is dead. In-tree there is
+// no native window to orphan, and the overlay unmounts with the screen.
+//
+// Two surfaces convert, not one: the confirm card and the billing-day picker
+// that used to be a second transparent presenter nested inside the first.
+// They are now sibling overlays, the picker rendered last so it paints over
+// the card (ScreenOverlay gives both the same zIndex, so source order is what
+// stacks them).
+//
+// Deltas from the native modals they replaced:
+//
+//  • Coverage. ScreenOverlay fills the screen's CONTENT BOX, not the window,
+//    and here the box is NOT the window: this is mounted at
+//    app/(tabs)/index.tsx:3737, a direct child of the dashboard root
+//    <View style={styles.container}> (index.tsx:2902) under the tab
+//    navigator, which shows a custom header and the tab bar
+//    (app/(tabs)/_layout.tsx:29-34). So the 75%-black scrim now stops at the
+//    header's bottom edge and the tab bar's top edge instead of covering the
+//    whole window, and neither is tap-blocked while the card is up — a user
+//    can switch tabs out from under it. Accepted: the card's own dismiss and
+//    Back still work, the dashboard's other auto-presented prompts (the
+//    shake nudge a few lines below this mount) already live with the same
+//    box, and a scrim that dims the chrome is not worth an invisible window
+//    that eats every tap.
+//
+//  • No exit animation. Both surfaces faded out natively; ScreenOverlay has
+//    none by design — an overlay lingering while it animates out IS the
+//    tap-eating window. They now disappear in one frame. The fade IN is kept
+//    (animationType="fade" on both).
+//
+//  • Hardware Back is unchanged in effect: ScreenOverlay owns and consumes it
+//    while visible, as onRequestClose did. With the picker open, its listener
+//    is the more recent one and runs first, so Back closes the picker and
+//    leaves the card — the same one-layer-at-a-time unwind the nesting gave.
+//
+// The picker's `visible` is now ANDed with the card's: nesting used to
+// guarantee it could not outlive the card, and as a sibling it no longer
+// would if the card were hidden with the picker still open.
+//
+// No TextInput here (the only editable fields are a switch, chips and two
+// pickers), so nothing needs OverlayKeyboardAvoidingView, and the host wraps
+// this in no KeyboardAvoidingView of its own.
 import DateTimePicker from '@react-native-community/datetimepicker';
 import * as Haptics from 'expo-haptics';
 import { Calendar, Check, ChevronDown, CreditCard, Gift } from 'lucide-react-native';
 import React, { useState } from 'react';
-import { ActivityIndicator, Alert, FlatList, Modal, Platform, StyleSheet, Switch, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Platform, StyleSheet, Switch, View } from 'react-native';
 import { Pressable } from './Pressable';
+import { ScreenOverlay } from './ScreenOverlay';
 import { Text } from './Text';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import {
@@ -100,13 +154,19 @@ export function SubscriptionConfirmModal({
     if (!subscription) return null;
 
     return (
-        <Modal
+        <>
+        <ScreenOverlay
             visible={visible}
-            transparent
             animationType="fade"
             onRequestClose={onDismiss}
+            testID="subscription-confirm-overlay"
         >
-            <Pressable style={() => styles.overlay} /* no press-dim: this is a modal backdrop/scrim, dimming it on tap looks wrong */ onPress={onDismiss}>
+            <Pressable
+                style={() => styles.overlay}
+                /* no press-dim: this is a backdrop/scrim, dimming it on tap looks wrong */
+                onPress={onDismiss}
+                testID="subscription-confirm-backdrop"
+            >
                 <View style={styles.card} onStartShouldSetResponder={() => true}>
 
                     {/* ── Header ── */}
@@ -152,6 +212,7 @@ export function SubscriptionConfirmModal({
                         <Pressable
                             style={({ pressed }) => [styles.picker, pressed && { opacity: 0.8 }]}
                             onPress={() => setShowDayPicker(true)}
+                            testID="subscription-confirm-day-trigger"
                         >
                             <View style={styles.pickerContent}>
                                 <Calendar size={15} color="#10B981" />
@@ -175,6 +236,7 @@ export function SubscriptionConfirmModal({
                                         cycle === opt.value && styles.cycleChipActive,
                                     ]}
                                     onPress={() => setCycle(opt.value)}
+                                    testID={`subscription-confirm-cycle-${opt.value}`}
                                 >
                                     <Text
                                         style={[
@@ -202,6 +264,7 @@ export function SubscriptionConfirmModal({
                                 </View>
                             </View>
                             <Switch
+                                testID="subscription-confirm-trial-switch"
                                 value={isFreeTrial}
                                 onValueChange={setIsFreeTrial}
                                 trackColor={{ false: '#1E2D42', true: '#10B981' }}
@@ -248,6 +311,7 @@ export function SubscriptionConfirmModal({
                         <Pressable
                             style={({ pressed }) => [styles.cancelButton, pressed && { opacity: 0.75 }]}
                             onPress={onDismiss}
+                            testID="subscription-confirm-dismiss"
                         >
                             <Text style={styles.cancelText}>Not Now</Text>
                         </Pressable>
@@ -255,6 +319,7 @@ export function SubscriptionConfirmModal({
                             style={[styles.confirmButton, saving && styles.buttonDisabled]}
                             onPress={handleConfirm}
                             disabled={saving}
+                            testID="subscription-confirm-submit"
                         >
                             {saving ? (
                                 <ActivityIndicator color="#000000" size="small" />
@@ -265,17 +330,19 @@ export function SubscriptionConfirmModal({
                     </View>
                 </View>
             </Pressable>
+        </ScreenOverlay>
 
-            {/* ── Day Picker Modal ── */}
-            <Modal
-                visible={showDayPicker}
-                transparent
-                animationType="fade"
-                onRequestClose={() => setShowDayPicker(false)}
-            >
+        {/* ── Billing-day picker ── rendered after the card so it paints over it. */}
+        <ScreenOverlay
+            visible={visible && showDayPicker}
+            animationType="fade"
+            onRequestClose={() => setShowDayPicker(false)}
+            testID="subscription-day-picker-overlay"
+        >
                 <Pressable
                     style={styles.overlay}
                     onPress={() => setShowDayPicker(false)}
+                    testID="subscription-day-picker-backdrop"
                 >
                     <View style={styles.dayPickerCard}>
                         <Text style={styles.dayPickerTitle}>Select Billing Day</Text>
@@ -293,6 +360,7 @@ export function SubscriptionConfirmModal({
                                         setBillingDay(item);
                                         setShowDayPicker(false);
                                     }}
+                                    testID={`subscription-day-option-${item}`}
                                 >
                                     <Text style={[
                                         styles.dayOptionText,
@@ -308,8 +376,8 @@ export function SubscriptionConfirmModal({
                         />
                     </View>
                 </Pressable>
-            </Modal>
-        </Modal>
+        </ScreenOverlay>
+        </>
     );
 }
 

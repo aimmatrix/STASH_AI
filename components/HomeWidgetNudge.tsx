@@ -20,15 +20,60 @@
 //
 // Shares the surface/border language of the runway card directly above it
 // (components/RunwayWidget.tsx) so the two read as one stack.
+//
+// The how-to sheet presents through components/ScreenOverlay, never a
+// transparent native RN modal. Nothing here waits for a tap to exist: the card
+// mounts with the dashboard as soon as the dismissal flag reads false, and the
+// dashboard is the first screen behind the launch splash and the Face ID gate
+// — exactly when a transparent native modal gets orphaned as an invisible
+// window that keeps swallowing every tap while its children stop painting, so
+// the screen underneath looks normal and is frozen (the class documented in
+// ScreenOverlay.tsx). In-tree there is no native window to orphan, and the
+// sheet dies with the screen.
+//
+// Deltas from the native presenter, and what they cost:
+//
+//  • Coverage. ScreenOverlay fills the screen's CONTENT BOX, not the window.
+//    The card is mounted at app/(tabs)/index.tsx:3090, i.e. on a tabs screen
+//    with a navigator header (app/(tabs)/_layout.tsx:28-29) and a tab bar
+//    (line 31), so the backdrop dim now stops at both instead of covering the
+//    whole window. Cheap: the sheet is a how-to, and the two strips it leaves
+//    undimmed are inert while it is open.
+//
+//  • MOUNT — needs a host change this file cannot make. That same line is
+//    INSIDE the dashboard's vertical ScrollView (opened at index.tsx:2903,
+//    closed at 3534), and ScreenOverlay's contract is "a direct child of the
+//    screen root, after the scroll content, never inside a ScrollView": an
+//    overlay under scroll content has the content container as its box, so it
+//    scrolls with the page and a bottom-anchored sheet ends up at the bottom
+//    of the whole dashboard rather than at the bottom of the screen. Every
+//    other overlay on this screen already sits after </ScrollView>
+//    (index.tsx:3752, 3788, 3793). Fixing it means the host owning `sheetOpen`
+//    and rendering the sheet down there while the card stays in the stack —
+//    the card and its sheet have to be mounted in two different places.
+//
+//  • No exit animation, by design: the sheet used to cross-dissolve out and
+//    now leaves in one frame. An overlay that lingers while it fades is the
+//    very thing that eats taps. The entry fade reads the same (180ms
+//    ease-out on an in-tree opacity).
+//
+//  • Hardware Back still closes the sheet — ScreenOverlay owns and consumes it
+//    while visible, as onRequestClose did.
+//
+//  • Bottom padding comes from useScreenOverlaySafeInsets, called from a child
+//    INSIDE the overlay. Raw window insets are wrong here twice over: called
+//    above the overlay the hook silently returns them, and the tab bar under
+//    this screen has already eaten the home-indicator inset, so the sheet
+//    would pad for a strip it no longer sits on.
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
 import { ChevronRight, LayoutGrid, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useState } from 'react';
-import { Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Platform, ScrollView, StyleSheet, View } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
 import { Pressable } from './Pressable';
+import { ScreenOverlay, useScreenOverlaySafeInsets } from './ScreenOverlay';
 import { Text } from './Text';
 import { track } from '../lib/analytics';
 import { translateUiString } from '../lib/i18n/translationStore';
@@ -104,57 +149,64 @@ const STEPS = [
 ] as const;
 
 function HowToSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
-    const insets = useSafeAreaInsets();
     return (
-        <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-            <View style={styles.backdropWrap}>
-                {/* Not an a11y element: a screen-sized "Close" would take
-                    VoiceOver focus ahead of the content; the header X closes. */}
-                <Pressable style={styles.backdrop} onPress={onClose} accessible={false} />
-                <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 16) + 8 }]} testID="home-widget-sheet">
-                    <View style={styles.sheetHeader}>
-                        <Text style={styles.sheetTitle}>Add a Home Screen widget</Text>
-                        <Pressable
-                            onPress={onClose}
-                            hitSlop={10}
-                            style={styles.sheetClose}
-                            accessibilityRole="button"
-                            accessibilityLabel={translateUiString('Close')}
-                        >
-                            <X size={18} color={COLORS.textMuted} />
-                        </Pressable>
-                    </View>
+        <ScreenOverlay visible={visible} onRequestClose={onClose} animationType="fade" style={styles.overlay}>
+            {/* Not an a11y element: a screen-sized "Close" would take
+                VoiceOver focus ahead of the content; the header X closes. */}
+            <Pressable style={styles.backdrop} onPress={onClose} accessible={false} testID="home-widget-sheet-backdrop" />
+            <SheetBody onClose={onClose} />
+        </ScreenOverlay>
+    );
+}
 
-                    {/* Scrolls so large Dynamic Type never pushes the title
-                        and X off the top of the screen. */}
-                    <ScrollView bounces={false} showsVerticalScrollIndicator={false}>
-                    <View style={styles.sheetIntro}>
-                        <WidgetTile />
-                        <Text style={styles.sheetIntroText}>
-                            Add the Stash widget and see today's number without opening the app.
-                        </Text>
-                    </View>
-
-                    <View style={styles.steps}>
-                        {STEPS.map((step, i) => (
-                            <View key={step} style={styles.step}>
-                                <View style={styles.stepBadge}>
-                                    <Text translate={false} style={styles.stepBadgeText}>{String(i + 1)}</Text>
-                                </View>
-                                <Text style={styles.stepText}>{step}</Text>
-                            </View>
-                        ))}
-                    </View>
-
-                    <Text style={styles.footnote}>It works on your Lock Screen too.</Text>
-
-                    <Pressable style={styles.cta} onPress={onClose} accessibilityRole="button" testID="home-widget-sheet-done">
-                        <Text style={styles.ctaText}>Got it</Text>
-                    </Pressable>
-                    </ScrollView>
-                </View>
+/** The sheet itself, split out only so the inset hook runs INSIDE the overlay —
+ *  above it, useScreenOverlaySafeInsets has no frame to subtract and silently
+ *  hands back raw window insets. */
+function SheetBody({ onClose }: { onClose: () => void }) {
+    const insets = useScreenOverlaySafeInsets();
+    return (
+        <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 16) + 8 }]} testID="home-widget-sheet">
+            <View style={styles.sheetHeader}>
+                <Text style={styles.sheetTitle}>Add a Home Screen widget</Text>
+                <Pressable
+                    onPress={onClose}
+                    hitSlop={10}
+                    style={styles.sheetClose}
+                    accessibilityRole="button"
+                    accessibilityLabel={translateUiString('Close')}
+                >
+                    <X size={18} color={COLORS.textMuted} />
+                </Pressable>
             </View>
-        </Modal>
+
+            {/* Scrolls so large Dynamic Type never pushes the title
+                and X off the top of the screen. */}
+            <ScrollView bounces={false} showsVerticalScrollIndicator={false}>
+                <View style={styles.sheetIntro}>
+                    <WidgetTile />
+                    <Text style={styles.sheetIntroText}>
+                        Add the Stash widget and see today's number without opening the app.
+                    </Text>
+                </View>
+
+                <View style={styles.steps}>
+                    {STEPS.map((step, i) => (
+                        <View key={step} style={styles.step}>
+                            <View style={styles.stepBadge}>
+                                <Text translate={false} style={styles.stepBadgeText}>{String(i + 1)}</Text>
+                            </View>
+                            <Text style={styles.stepText}>{step}</Text>
+                        </View>
+                    ))}
+                </View>
+
+                <Text style={styles.footnote}>It works on your Lock Screen too.</Text>
+
+                <Pressable style={styles.cta} onPress={onClose} accessibilityRole="button" testID="home-widget-sheet-done">
+                    <Text style={styles.ctaText}>Got it</Text>
+                </Pressable>
+            </ScrollView>
+        </View>
     );
 }
 
@@ -282,8 +334,7 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
     },
     // Sheet
-    backdropWrap: {
-        flex: 1,
+    overlay: {
         justifyContent: 'flex-end',
     },
     backdrop: {
