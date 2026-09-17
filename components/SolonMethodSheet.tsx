@@ -6,11 +6,16 @@
 // toggle that persists the answer via lib/solonContactPreference.ts so the
 // sheet never shows again.
 //
-// Follows the RoastHeatSheet modal pattern: RN <Modal transparent> with a
-// backdrop Pressable and a bottom-anchored card. Callers mount it
+// Backdrop Pressable over a bottom-anchored card. Callers mount it
 // conditionally so every open gets a fresh instance (the remember toggle
-// resets per open by design). No RNGH inside the modal (nested-root gotcha),
-// and Pressable comes from components/Pressable.tsx (iOS Fabric borders).
+// resets per open by design), and Pressable comes from
+// components/Pressable.tsx (iOS Fabric borders).
+//
+// This sheet is still on a transparent RN Modal and should not be: it is
+// opened from the dashboard, the screen whose freeze class components/
+// ScreenOverlay.tsx was written for. It used to cite RoastHeatSheet as the
+// pattern to copy; RoastHeatSheet moved to ScreenOverlay on 2026-09-17, so
+// copy THAT instead when converting this one.
 
 import { Flag, MessageCircle, Phone } from 'lucide-react-native';
 import React, { useMemo, useState } from 'react';

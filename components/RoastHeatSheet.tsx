@@ -10,14 +10,41 @@
 // behind it. The fire progression IS the feature — this is the app's most
 // shareable moment, so it's built to feel alive rather than like a setting.
 //
+// It presents through components/ScreenOverlay, never a transparent native RN
+// Modal. This sheet auto-opens off a dashboard prompt and a ?roast=1 deep link,
+// i.e. onto a freshly mounted chat screen that may still be mid-transition —
+// exactly when a transparent Modal gets orphaned as an invisible native window
+// that keeps swallowing taps after its children stop painting (the freeze class
+// documented in ScreenOverlay.tsx). In-tree there is no native window to orphan
+// and the sheet dies with the screen.
+//
 // Ported from the "Roast Heat Slider" Claude Design comp. Deltas from the web
 // comp, and why:
 //
 //  • Gestures use react-native's PanResponder, NOT react-native-gesture-handler.
-//    RNGH inside an RN <Modal> needs its own GestureHandlerRootView, and this
-//    repo bans nested roots (see bug-244 in app/(tabs)/index.tsx — a nested root
-//    silently swallows scrolls and taps on RN 0.81 + RNGH 2.28 + Reanimated 4).
-//    PanResponder rides the RN responder system and works in a modal as-is.
+//    In-tree the sheet is already inside the app's single GestureHandlerRootView
+//    (app/_layout.tsx), so RNGH would now be legal here — it just wouldn't buy
+//    anything. The dial is one finger picking the nearest of four stops, which
+//    the RN responder system gives us directly. Nothing can steal the drag:
+//    the dial's only ancestors are the overlay container, the sheet wrap and
+//    the card, none of them a scroll container — the message list is a LATER
+//    sibling we paint over, so it never sees the touch at all. (The
+//    `onPanResponderTerminationRequest: () => false` below is belt and braces,
+//    not the thing holding the list off.) A second gesture system over a 10pt
+//    track would be new failure modes for identical behaviour.
+//
+//  • Leaving the Modal costs the exit fade: ScreenOverlay deliberately has no
+//    close animation (an overlay that lingers while it fades out is the very
+//    thing that eats taps), and the parent unmounts this sheet on dismiss, so it
+//    now leaves in one frame. The entry fade changed too, though it reads the
+//    same: 180ms Easing.out(cubic) on an in-tree opacity instead of the native
+//    cross-dissolve, which was roughly twice as long and ease-in-out.
+//
+//  • The backdrop, the floor glow and the red light on the room reach the status
+//    bar only because the host screen has no navigator header and no tab bar —
+//    the chat header is drawn INSIDE the screen root, so the overlay covers it.
+//    ScreenOverlay fills the screen's content box, not the window: render this
+//    sheet under navigator chrome and the dim stops at that chrome's edge.
 //
 //  • The dial is NOTCHED, matching the comp: a drag picks the nearest of four
 //    stops and the thumb springs to it. Four discrete values don't want a free
@@ -41,8 +68,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
     AccessibilityInfo,
     type AccessibilityActionEvent,
+    Keyboard,
     type LayoutChangeEvent,
-    Modal,
     PanResponder,
     StyleSheet,
     View,
@@ -68,7 +95,6 @@ import Svg, {
     Stop,
     LinearGradient as SvgLinearGradient,
 } from 'react-native-svg';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 import {
     DEFAULT_ROAST_LEVEL,
@@ -77,6 +103,7 @@ import {
 } from '../lib/roastMode';
 import { SOLON_CHARACTER_ROAST_LABEL, type SolonCharacter } from '../lib/solonCharacter';
 import { Pressable } from './Pressable';
+import { ScreenOverlay, useScreenOverlaySafeInsets } from './ScreenOverlay';
 import { SolonCharacterStrip } from './SolonCharacterPicker';
 import { Text } from './Text';
 
@@ -574,6 +601,25 @@ function RadialBlob({
     );
 }
 
+/**
+ * The bottom-anchored wrap, as its own child so it can read the overlay-space
+ * insets. `useScreenOverlaySafeInsets` only sees the overlay's frame from
+ * INSIDE it; called up in the sheet body it would fall back to raw window
+ * insets and double-pad the moment the screen's KeyboardAvoidingView pads for
+ * a keyboard.
+ */
+function SheetWrap({ children }: { children: React.ReactNode }): React.JSX.Element {
+    const insets = useScreenOverlaySafeInsets();
+    return (
+        <View
+            style={[styles.wrap, { paddingBottom: insets.bottom + 22 }]}
+            pointerEvents="box-none"
+        >
+            {children}
+        </View>
+    );
+}
+
 // ── The sheet ───────────────────────────────────────────────────────────────
 export function RoastHeatSheet({
     visible,
@@ -583,7 +629,6 @@ export function RoastHeatSheet({
     onConfirm,
     onDismiss,
 }: RoastHeatSheetProps): React.JSX.Element {
-    const insets = useSafeAreaInsets();
     const [level, setLevel] = useState<RoastLevel>(initialLevel);
     const [reduceMotion, setReduceMotion] = useState(false);
 
@@ -615,6 +660,25 @@ export function RoastHeatSheet({
         );
         return () => { cancelled = true; sub.remove(); };
     }, []);
+
+    // Open with the keyboard down. An in-tree overlay is laid out inside the
+    // host screen's KeyboardAvoidingView, so a raised keyboard shrinks the box
+    // this sheet is measured against and a card this tall gets pushed off the
+    // top — the native Modal sat over the whole window and never shrank. The
+    // chat's chip list uses keyboardShouldPersistTaps, so tapping "Roast my
+    // spending" with the composer focused does NOT close the keyboard.
+    //
+    // This effect keeps the sheet correct on its own, but it runs AFTER the
+    // first commit, so it cannot win the race by itself: the caller dismisses
+    // first (app/assistant/[id].tsx) to give the retraction a head start. Even
+    // then the KAV animates its padding back over the keyboard's own ~250ms
+    // curve, so opening straight from a focused composer can still show a
+    // frame or two measured against the shrunken box. The structural fix is to
+    // mount this sheet OUTSIDE the root KeyboardAvoidingView, which is a change
+    // to the host screen and to every other overlay it holds.
+    useEffect(() => {
+        if (visible) Keyboard.dismiss();
+    }, [visible]);
 
     // No reopen-reset effect: callers mount this sheet conditionally, so every
     // open gets a fresh instance seeded from initialLevel (useState above).
@@ -783,12 +847,18 @@ export function RoastHeatSheet({
     );
 
     return (
-        <Modal visible={visible} transparent statusBarTranslucent animationType="fade" onRequestClose={onDismiss}>
+        <ScreenOverlay
+            visible={visible}
+            onRequestClose={onDismiss}
+            animationType="fade"
+            testID="roast-heat-sheet"
+        >
             <Pressable
                 style={styles.backdrop}
                 onPress={onDismiss}
                 accessibilityRole="button"
                 accessibilityLabel="Close"
+                testID="roast-heat-backdrop"
             />
 
             {/* Red light thrown onto the room as the heat climbs. */}
@@ -804,10 +874,7 @@ export function RoastHeatSheet({
                 />
             </Animated.View>
 
-            <View
-                style={[styles.wrap, { paddingBottom: insets.bottom + 22 }]}
-                pointerEvents="box-none"
-            >
+            <SheetWrap>
                 <Animated.View style={[styles.card, cardStyle]}>
                     <LinearGradient
                         colors={['#3b1206', '#1c0a05', '#0a0a0a']}
@@ -972,6 +1039,7 @@ export function RoastHeatSheet({
                                 <Pressable
                                     key={lvl}
                                     style={styles.stop}
+                                    testID={`roast-heat-stop-${lvl}`}
                                     onPress={() => commitLevel(lvl)}
                                     accessibilityRole="button"
                                     accessibilityLabel={fillTokens(
@@ -1000,6 +1068,7 @@ export function RoastHeatSheet({
                             accessibilityRole="button"
                             accessibilityLabel={meta.cta}
                             style={styles.primaryBtn}
+                            testID="roast-heat-confirm"
                         >
                             {LEVELS.map((lvl) => (
                                 <Fade key={lvl} active={lvl === level} style={styles.ctaLayer}>
@@ -1019,6 +1088,7 @@ export function RoastHeatSheet({
                             onPress={onDismiss}
                             accessibilityRole="button"
                             accessibilityLabel="Not today"
+                            testID="roast-heat-dismiss"
                         >
                             <Text style={styles.secondaryText}>Not today</Text>
                         </Pressable>
@@ -1030,8 +1100,8 @@ export function RoastHeatSheet({
                         <Animated.View style={[styles.emberRing, ringStyle]} />
                     </Fade>
                 </Animated.View>
-            </View>
-        </Modal>
+            </SheetWrap>
+        </ScreenOverlay>
     );
 }
 

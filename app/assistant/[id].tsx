@@ -3519,6 +3519,15 @@ export default function Chat() {
             heatSheetSourceRef.current = source;
             setHeatSheetInitialLevel(lastLevel);
             heatSheetVisibleRef.current = true;
+            // Start the keyboard down BEFORE the sheet mounts. The chip list
+            // uses keyboardShouldPersistTaps, so arriving here with the
+            // composer focused is a real path, and the sheet is laid out
+            // inside this screen's root KeyboardAvoidingView — a raised
+            // keyboard shrinks the box its 610pt card is measured against.
+            // The sheet dismisses again on mount (it must stay correct if a
+            // second caller ever appears); doing it here first is what buys
+            // the retraction a head start on the mount.
+            Keyboard.dismiss();
             setHeatSheetVisible(true);
             // The flow resumes in handleHeatConfirm / handleHeatDismiss.
         } finally {

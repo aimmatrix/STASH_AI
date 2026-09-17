@@ -93,6 +93,8 @@ describe('dashboard auto-presented prompts never use a transparent native Modal'
         'components/animations/GoalReachedCelebration.tsx',
         'components/PaydaySuccessModal.tsx',
         'components/referral/ReferralGrantedModal.tsx',
+        // Converted 2026-09-17: auto-presentable from the roast prompt.
+        'components/RoastHeatSheet.tsx',
     ];
 
     it.each(AUTO_PRESENTED)('%s renders through ScreenOverlay, not <Modal>', (rel) => {
