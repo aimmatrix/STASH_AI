@@ -9,7 +9,9 @@ import {
     Bell,
     Building2,
     CheckCircle2,
+    ChevronDown,
     ChevronRight,
+    ChevronUp,
     Pencil,
     XCircle,
 } from 'lucide-react-native';
@@ -40,6 +42,7 @@ import {
 } from '../../lib/splitBill';
 import { computeSplit } from '../../lib/splitMath';
 import { buildItemClaimants, buildParticipantLines } from '../../lib/splitBreakdown';
+import { cardStartsExpanded } from '../../lib/splitCardCollapse';
 import { roundMoney } from '../../constants/Currencies';
 import SplitReceiptCard from '../../components/SplitReceiptCard';
 import SplitParticipantItems from '../../components/SplitParticipantItems';
@@ -129,6 +132,13 @@ export default function SplitBillDetailScreen() {
         loading: claimsLoading,
     } = useSplitBillClaims(id, !!bill);
     const [finalizing, setFinalizing] = useState(false);
+    // Per-card fold. Absent = use the default from cardStartsExpanded(); once
+    // the user folds or unfolds a row by hand, their choice wins for the rest
+    // of the visit.
+    const [cardFolds, setCardFolds] = useState<Record<string, boolean>>({});
+    const setCardExpanded = useCallback((participantId: string, next: boolean) => {
+        setCardFolds((prev) => ({ ...prev, [participantId]: next }));
+    }, []);
 
     // The organizer is the bill's is_self participant (the creator). Rounding
     // residue from computeSplit is absorbed onto this participant.
@@ -905,6 +915,92 @@ export default function SplitBillDetailScreen() {
                     // the button is neither. See lib/splitReminders.ts.
                     const showReminder = canSendReminder({ participant: p, bill, isCreator });
                     const chaseDue = isChaseDue({ participant: p, bill, now: Date.now() });
+                    // Which of the three action blocks this row would render.
+                    // Named once here so the fold and the blocks themselves
+                    // can never drift apart.
+                    const showsProofActions = pendingProof && isCreator && !hideActions;
+                    const showsSettleActions = p.status !== 'paid' && p.status !== 'declined'
+                        && !hideActions && !showsProofActions;
+                    const showsPaidActions = p.status === 'paid' && isCreator && !hideActions;
+                    // Nothing to fold means no chevron — a control that does
+                    // nothing is worse than no control.
+                    const hasFoldableDetail = hasReceiptItems
+                        || showsProofActions || showsSettleActions || showsPaidActions;
+                    const expanded = cardFolds[p.id] ?? cardStartsExpanded({
+                        participantCount: participants.length,
+                        isMine,
+                        isCreator,
+                        status: p.status,
+                        hideActions,
+                        pendingProof,
+                    });
+                    const showDetail = expanded || !hasFoldableDetail;
+                    // Where the row stands: always on screen, folded or not.
+                    // Only the detail and the buttons go away.
+                    const statusBlock = (
+                        <>
+                            <Text style={styles.partMeta}>
+                                {formatSplitAmount(
+                                    showLiveFigure
+                                        ? (shareByParticipant[p.id] ?? 0)
+                                        : p.amount_owed,
+                                    bill.currency,
+                                )}
+                                {showLiveFigure && (
+                                    <Text style={styles.partMetaLive}> {translateUiString('· live')}</Text>
+                                )}
+                                {' '}·{' '}<Text style={statusColor(p.status)}>{p.status}</Text>
+                            </Text>
+                            {/* Part-paid progress. Only shown mid-way —
+                                a fully settled or untouched share reads
+                                fine from the status alone. */}
+                            {Number(p.amount_paid || 0) > 0 && p.status !== 'paid' && (
+                                <Text style={styles.partProgress} translate={false}>
+                                    {fillTokens(
+                                        translateUiString('{paid} of {total} paid · {left} left'),
+                                        {
+                                            '{paid}': formatSplitAmountIsolated(Number(p.amount_paid), bill.currency),
+                                            '{total}': formatSplitAmountIsolated(Number(p.amount_owed), bill.currency),
+                                            '{left}': formatSplitAmountIsolated(
+                                                Math.max(0, Number(p.amount_owed) - Number(p.amount_paid)),
+                                                bill.currency,
+                                            ),
+                                        },
+                                    )}
+                                </Text>
+                            )}
+                            {pendingProof && isCreator && Number(p.pending_amount || 0) > 0 && (
+                                <Text style={styles.pendingClaimBadge} translate={false}>
+                                    {fillTokens(
+                                        translateUiString('Says they paid {amount} — confirm to record it'),
+                                        { '{amount}': formatSplitAmountIsolated(Number(p.pending_amount), bill.currency) },
+                                    )}
+                                </Text>
+                            )}
+                            {pendingProof && isCreator && (
+                                <Text style={styles.pendingClaimBadge}>
+                                    {translateUiString("Says they've paid via")}{' '}
+                                    {railDisplayName(p.settle_rail)}
+                                    {p.payment_reference ? ` · ref ${p.payment_reference}` : ''}
+                                </Text>
+                            )}
+                            {pendingProof && isMine && (
+                                <Text style={styles.pendingClaimBadge}>
+                                    {translateUiString('Awaiting confirmation')}
+                                </Text>
+                            )}
+                            {rejectedProof && isMine && (
+                                <Text style={styles.rejectedNote}>
+                                    {translateUiString("Creditor didn't receive this — try again")}
+                                </Text>
+                            )}
+                            {showReminder && chaseDue && (
+                                <Text style={styles.chaseBadge}>
+                                    {translateUiString('Still unsettled — worth a nudge')}
+                                </Text>
+                            )}
+                        </>
+                    );
 
                     return (
                         <View key={p.id} style={styles.partCard}>
@@ -928,67 +1024,25 @@ export default function SplitBillDetailScreen() {
                                         <Text style={styles.partName} translate={false}>{displayName}</Text>
                                         <ChevronRight size={16} color={C.muted} />
                                     </Pressable>
-                                    <Text style={styles.partMeta}>
-                                        {formatSplitAmount(
-                                            showLiveFigure
-                                                ? (shareByParticipant[p.id] ?? 0)
-                                                : p.amount_owed,
-                                            bill.currency,
-                                        )}
-                                        {showLiveFigure && (
-                                            <Text style={styles.partMetaLive}> {translateUiString('· live')}</Text>
-                                        )}
-                                        {' '}·{' '}<Text style={statusColor(p.status)}>{p.status}</Text>
-                                    </Text>
-                                    {/* Part-paid progress. Only shown mid-way —
-                                        a fully settled or untouched share reads
-                                        fine from the status alone. */}
-                                    {Number(p.amount_paid || 0) > 0 && p.status !== 'paid' && (
-                                        <Text style={styles.partProgress} translate={false}>
-                                            {fillTokens(
-                                                translateUiString('{paid} of {total} paid · {left} left'),
-                                                {
-                                                    '{paid}': formatSplitAmountIsolated(Number(p.amount_paid), bill.currency),
-                                                    '{total}': formatSplitAmountIsolated(Number(p.amount_owed), bill.currency),
-                                                    '{left}': formatSplitAmountIsolated(
-                                                        Math.max(0, Number(p.amount_owed) - Number(p.amount_paid)),
-                                                        bill.currency,
-                                                    ),
-                                                },
-                                            )}
-                                        </Text>
-                                    )}
-                                    {pendingProof && isCreator && Number(p.pending_amount || 0) > 0 && (
-                                        <Text style={styles.pendingClaimBadge} translate={false}>
-                                            {fillTokens(
-                                                translateUiString('Says they paid {amount} — confirm to record it'),
-                                                { '{amount}': formatSplitAmountIsolated(Number(p.pending_amount), bill.currency) },
-                                            )}
-                                        </Text>
-                                    )}
-                                    {pendingProof && isCreator && (
-                                        <Text style={styles.pendingClaimBadge}>
-                                            {translateUiString("Says they've paid via")}{' '}
-                                            {railDisplayName(p.settle_rail)}
-                                            {p.payment_reference ? ` · ref ${p.payment_reference}` : ''}
-                                        </Text>
-                                    )}
-                                    {pendingProof && isMine && (
-                                        <Text style={styles.pendingClaimBadge}>
-                                            {translateUiString('Awaiting confirmation')}
-                                        </Text>
-                                    )}
-                                    {rejectedProof && isMine && (
-                                        <Text style={styles.rejectedNote}>
-                                            {translateUiString("Creditor didn't receive this — try again")}
-                                        </Text>
-                                    )}
-                                    {showReminder && chaseDue && (
-                                        <Text style={styles.chaseBadge}>
-                                            {translateUiString('Still unsettled — worth a nudge')}
-                                        </Text>
-                                    )}
-                                    {hasReceiptItems && (
+                                    {/* The status line doubles as the fold
+                                        control: tapping it opens or shuts the
+                                        detail below. A separate target from the
+                                        name above, and a separate chevron —
+                                        "›" goes somewhere, "⌄" opens here. */}
+                                    {hasFoldableDetail ? (
+                                        <Pressable
+                                            style={styles.partFoldRow}
+                                            onPress={() => setCardExpanded(p.id, !expanded)}
+                                            accessibilityRole="button"
+                                            accessibilityState={{ expanded }}
+                                        >
+                                            <View style={styles.partFoldText}>{statusBlock}</View>
+                                            {expanded
+                                                ? <ChevronUp size={16} color={C.muted} />
+                                                : <ChevronDown size={16} color={C.muted} />}
+                                        </Pressable>
+                                    ) : statusBlock}
+                                    {showDetail && hasReceiptItems && (
                                         <SplitParticipantItems
                                             lines={myLines}
                                             extrasShare={extrasShareByParticipant[p.id] ?? 0}
@@ -1007,7 +1061,7 @@ export default function SplitBillDetailScreen() {
                                 {p.status === 'declined' && <XCircle size={20} color={C.rose} />}
                             </View>
 
-                            {pendingProof && isCreator && !hideActions && (
+                            {showDetail && showsProofActions && (
                                 <View style={styles.actions}>
                                     <Pressable
                                         style={[styles.actionBtn, styles.actionBtnPrimary, isLoading && { opacity: 0.6 }]}
@@ -1041,7 +1095,7 @@ export default function SplitBillDetailScreen() {
                                 </View>
                             )}
 
-                            {p.status !== 'paid' && p.status !== 'declined' && !hideActions && !(pendingProof && isCreator) && (
+                            {showDetail && showsSettleActions && (
                                 <View style={styles.actions}>
                                     {isMine && (
                                         pendingProof
@@ -1105,7 +1159,7 @@ export default function SplitBillDetailScreen() {
                                 </View>
                             )}
 
-                            {p.status === 'paid' && isCreator && !hideActions && (
+                            {showDetail && showsPaidActions && (
                                 <View style={styles.actions}>
                                     <Pressable
                                         style={[styles.actionBtn, isLoading && { opacity: 0.6 }]}
@@ -1272,6 +1326,8 @@ const styles = StyleSheet.create({
     partName: { color: C.text, fontSize: 15, fontWeight: '600' },
     partNameRow: { flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-start' },
     partMeta: { color: C.muted, fontSize: 12, marginTop: 2 },
+    partFoldRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 32 },
+    partFoldText: { flex: 1, minWidth: 0 },
     partProgress: { color: C.amber, fontSize: 12, marginTop: 4, fontWeight: '600' },
     historyCard: {
         backgroundColor: C.surface, borderRadius: 14, padding: 16, marginTop: 4, marginBottom: 12,
