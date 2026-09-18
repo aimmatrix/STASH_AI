@@ -1,10 +1,12 @@
+// MUST stay first: initialises Sentry before any other module is evaluated,
+// so a throw during import is still reported. See lib/sentry.ts.
+import { SENTRY_DSN, captureFatal } from '../lib/sentry';
 import '../lib/web/bottomSheetShim';
 import '../lib/i18n/alertTranslator';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold, Inter_800ExtraBold, Inter_900Black, useFonts } from '@expo-google-fonts/inter';
 import { JetBrainsMono_500Medium, JetBrainsMono_700Bold } from '@expo-google-fonts/jetbrains-mono';
 import { DarkTheme, ThemeProvider } from '@react-navigation/native';
-import * as Sentry from '@sentry/react-native';
 import * as Notifications from 'expo-notifications';
 import { Stack, router, useGlobalSearchParams, usePathname, type Href } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
@@ -497,111 +499,6 @@ function navigateToScanExpenses(): void {
   }
 }
 
-// Initialize Sentry for crash reporting (no-op if DSN is empty)
-const SENTRY_DSN = process.env.EXPO_PUBLIC_SENTRY_DSN ?? '';
-
-// Redact token/PII-shaped substrings before anything reaches Sentry. Covers
-// JWTs, Bearer tokens, OAuth token/code query params, provider API keys, and
-// email addresses — this is a finance app, so auth and bank-flow strings must
-// never leave the device in a crash report.
-const SENTRY_REDACTORS: { re: RegExp; sub: string }[] = [
-  { re: /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, sub: '[redacted-jwt]' },
-  { re: /Bearer\s+[A-Za-z0-9._-]+/gi, sub: 'Bearer [redacted]' },
-  // Token-shaped keys in EITHER `key=value` (query) OR `"key":"value"` (JSON)
-  // form, quoted or not — catches opaque (non-JWT) refresh tokens too. Bare
-  // `code`/`token` are deliberately excluded: they over-match benign diagnostics
-  // like `status code=500` / `retry token=3`. Specific token keys are covered.
-  { re: /\b(access_token|refresh_token|id_token|api[_-]?key|client_secret|password)"?\s*[=:]\s*"?[^&\s"']+/gi, sub: '$1=[redacted]' },
-  { re: /AIza[0-9A-Za-z_-]{35}/g, sub: '[redacted-key]' },
-  { re: /sk-[A-Za-z0-9]{20,}/g, sub: '[redacted-key]' },
-  { re: /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, sub: '[redacted-email]' },
-];
-
-function sentryRedact(text: unknown): string | undefined {
-  if (typeof text !== 'string') return undefined;
-  let out = text;
-  for (const { re, sub } of SENTRY_REDACTORS) out = out.replace(re, sub);
-  return out;
-}
-
-// Drop everything after the path so OAuth callback URLs (?code=, #access_token=)
-// never ride along in a breadcrumb, request URL, or span attribute.
-function sentryStripUrl(url: unknown): string | undefined {
-  if (typeof url !== 'string') return undefined;
-  const cut = url.split(/[?#]/)[0];
-  return sentryRedact(cut) ?? cut;
-}
-
-// Strip URL/query fields off a request object in place (shared by error + txn).
-function sentryScrubRequest(request: any): void {
-  if (!request) return;
-  if (request.url) request.url = sentryStripUrl(request.url) ?? request.url;
-  delete request.query_string;
-  delete request.headers; // Authorization / Cookie
-  delete request.cookies;
-  delete request.data;
-}
-
-if (SENTRY_DSN) {
-  Sentry.init({
-    dsn: SENTRY_DSN,
-    tracesSampleRate: 0.2,
-    environment: __DEV__ ? 'development' : 'production',
-    enabled: !__DEV__,
-    sendDefaultPii: false,
-    beforeBreadcrumb(breadcrumb: any) {
-      try {
-        // Console breadcrumbs capture app console.warn/error text (auth + bank
-        // flow messages) — drop them wholesale.
-        if (breadcrumb?.category === 'console') return null;
-        if (breadcrumb?.message) breadcrumb.message = sentryRedact(breadcrumb.message) ?? breadcrumb.message;
-        if (breadcrumb?.data?.url) breadcrumb.data.url = sentryStripUrl(breadcrumb.data.url) ?? breadcrumb.data.url;
-        return breadcrumb;
-      } catch {
-        return null; // fail closed — drop the breadcrumb rather than send it unscrubbed
-      }
-    },
-    beforeSend(event: any) {
-      try {
-        if (event?.message) event.message = sentryRedact(event.message) ?? event.message;
-        sentryScrubRequest(event?.request);
-        for (const ex of Array.isArray(event?.exception?.values) ? event.exception.values : []) {
-          if (ex?.value) ex.value = sentryRedact(ex.value) ?? ex.value;
-        }
-        for (const bc of Array.isArray(event?.breadcrumbs) ? event.breadcrumbs : []) {
-          if (bc?.message) bc.message = sentryRedact(bc.message) ?? bc.message;
-          if (bc?.data?.url) bc.data.url = sentryStripUrl(bc.data.url) ?? bc.data.url;
-        }
-        return event;
-      } catch {
-        return null; // fail closed — a scrubbing failure must not leak an unscrubbed event
-      }
-    },
-    // Performance/transaction envelopes flow through a SEPARATE hook — beforeSend
-    // never runs on them. With tracesSampleRate > 0, sampled spans carry raw
-    // http.url attributes (incl. query strings), so scrub them here too.
-    beforeSendTransaction(event: any) {
-      try {
-        sentryScrubRequest(event?.request);
-        for (const span of Array.isArray(event?.spans) ? event.spans : []) {
-          if (typeof span?.description === 'string') span.description = sentryStripUrl(span.description) ?? span.description;
-          const d = span?.data;
-          if (d) for (const k of ['http.url', 'url', 'http.query', 'http.fragment']) {
-            if (typeof d[k] === 'string') d[k] = sentryStripUrl(d[k]) ?? d[k];
-          }
-        }
-        const traceData = event?.contexts?.trace?.data;
-        if (traceData) for (const k of ['http.url', 'url']) {
-          if (typeof traceData[k] === 'string') traceData[k] = sentryStripUrl(traceData[k]) ?? traceData[k];
-        }
-        return event;
-      } catch {
-        return null; // fail closed
-      }
-    },
-  });
-}
-
 // Prevent the splash screen from auto-hiding before asset loading is complete.
 // Wrapped: native bridge can throw during new-arch cold-start on iOS 26 before
 // the JS runtime is fully ready, which crashed build 1.0.0(1) on iPad.
@@ -621,7 +518,7 @@ try {
   runEnvCheck();
 } catch (err) {
   if (!__DEV__ && SENTRY_DSN) {
-    Sentry.captureException(err);
+    void captureFatal(err);
   }
   console.error('[envCheck] Missing required env vars — app may not function correctly:', err);
 }

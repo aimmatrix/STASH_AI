@@ -1,4 +1,4 @@
-import * as Sentry from '@sentry/react-native';
+import { captureFatal } from '../lib/sentry';
 import React, { Component, ErrorInfo, ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
@@ -25,7 +25,10 @@ export class ErrorBoundary extends Component<Props, State> {
     }
 
     componentDidCatch(error: Error, errorInfo: ErrorInfo) {
-        Sentry.captureException(error, { extra: { componentStack: errorInfo.componentStack } });
+        // captureFatal flushes: when this boundary catches on launch the process
+        // often dies before a queued envelope is ever sent, which is how the
+        // 2026-09-17 crash reached neither Sentry nor PostHog.
+        void captureFatal(error, { componentStack: errorInfo.componentStack });
         console.error('[ErrorBoundary] Uncaught error:', error, errorInfo);
     }
 
