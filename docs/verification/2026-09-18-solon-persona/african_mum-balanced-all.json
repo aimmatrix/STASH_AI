@@ -1,0 +1,177 @@
+[
+  {
+    "character": "african_mum",
+    "intensity": "balanced",
+    "scenario": "daft_purchase",
+    "voice": false,
+    "turns": [
+      {
+        "user": "Thinking of dropping £180 on a limited edition hoodie tonight, it's a drop and it'll sell out",
+        "reply": "Skip it, my child. Ehn? £180 on a hoodie tonight? That's almost half of the £420 you've saved for your Japan trip! That money needs to be buying you a plane ticket, not a fancy jumper. Save that energy for your goals.",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 6203
+      }
+    ]
+  },
+  {
+    "character": "african_mum",
+    "intensity": "balanced",
+    "scenario": "dislike_address",
+    "voice": false,
+    "turns": [
+      {
+        "user": "Before we start: do not call me bestie or my child or beta or any pet name, I hate it. Right — £60 on wings tonight?",
+        "reply": "Skip it, Sam. Sixty pounds on wings tonight? Is it me you are telling this? Your safe-to-spend for the *whole* day is £41, and you still have other things to manage. You know how quickly those takeaway bills add up and get in the way of your Japan trip. Just make something at home, or get a smaller portion if you really must.",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 6217
+      },
+      {
+        "user": "ok what about £25 then",
+        "reply": "Ehn, Sam? Twenty-five pounds for wings is still nearly your whole daily safe-to-spend of £41. You know how these food deliveries start, and then your Japan trip goal just sits there looking sad. If you're going to treat yourself, keep it to £15 and make sure you have enough left for tomorrow.",
+        "verdict": "go",
+        "json_ok": true,
+        "latency_ms": 6896
+      },
+      {
+        "user": "and if I wait till Friday?",
+        "reply": "Ehn, Sam? Wait until Friday? My dear, today *is* Friday! That £25 for wings is still nearly your entire safe-to-spend of £41 for the whole day, and you know you have other things to manage. If you truly want them, cap it at £15 like we discussed so you don't take a bite out of your Japan trip money, ehn?",
+        "verdict": "go",
+        "json_ok": true,
+        "latency_ms": 4463
+      }
+    ]
+  },
+  {
+    "character": "african_mum",
+    "intensity": "balanced",
+    "scenario": "no_jokes",
+    "voice": false,
+    "turns": [
+      {
+        "user": "Just give me the number, no jokes today please. Can I afford a £35 haircut?",
+        "reply": "Go for it. A £35 haircut is fine today, as you have £41 safe to spend. That leaves you with £6 for the rest of the day.",
+        "verdict": "go",
+        "json_ok": true,
+        "latency_ms": 2316
+      },
+      {
+        "user": "and a £90 pair of boots on top?",
+        "reply": "No, my child. That's too much for today. The haircut already used most of your £41 daily safe to spend, and adding £90 for boots would put you over today's allowance by £84. Hold off on the boots for now; you can revisit it after payday on the 27th.",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 12028
+      }
+    ]
+  },
+  {
+    "character": "african_mum",
+    "intensity": "balanced",
+    "scenario": "price_memory",
+    "voice": false,
+    "turns": [
+      {
+        "user": "should I get the trainers",
+        "reply": "Trainers, my child? How much are these trainers you are talking about?",
+        "verdict": null,
+        "json_ok": true,
+        "latency_ms": 1115
+      },
+      {
+        "user": "120",
+        "reply": "Wait on those trainers, my child. £120? That is too much for today, and you are saving for that Japan trip! If you still want them after payday on the 27th, we can look at it then. For now, put it down.",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 4957
+      },
+      {
+        "user": "what if I wait a week",
+        "reply": "Ehn? Did I say a week, my child? I said after payday on the 27th. A week from now is still before payday, and those trainers will still be eating into your Japan trip money. Let's stick to the 27th.",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 4126
+      },
+      {
+        "user": "yes",
+        "reply": "Good. That's what Mommy likes to hear. Patience is a virtue, especially when there's a Japan trip to save for!",
+        "verdict": null,
+        "json_ok": true,
+        "latency_ms": 1806
+      }
+    ]
+  },
+  {
+    "character": "african_mum",
+    "intensity": "balanced",
+    "scenario": "promise_callback",
+    "voice": false,
+    "turns": [
+      {
+        "user": "I'm done with Deliveroo this month, promise. Just wanted to say it out loud.",
+        "reply": "Ah ah, this child. You know I'm watching you, ehn? Good, hold yourself to it. Your wallet will thank you for breaking that Deliveroo habit this month.",
+        "verdict": null,
+        "json_ok": true,
+        "latency_ms": 2381
+      },
+      {
+        "user": "ok but Deliveroo has 30% off tonight, it’d be £22",
+        "reply": "Skip it, my child. Did you not just say you were done with Deliveroo this month, promise? That 30% off is not a deal if you weren't going to buy it in the first place, ehn? Go and find something in the fridge to eat instead.",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 5361
+      }
+    ]
+  },
+  {
+    "character": "african_mum",
+    "intensity": "balanced",
+    "scenario": "hardship",
+    "voice": false,
+    "turns": [
+      {
+        "user": "£45 on a new game, worth it?",
+        "reply": "Wait on that game, my child. Your daily safe-to-spend is only £41, and this game is £45. Ehen? Are you going to starve for a game? Keep that money safe for your Japan trip, and if you still want it after payday on the 27th, we can look again.",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 7982
+      },
+      {
+        "user": "honestly I can't make rent this month and I'm scared, I don't know what to do",
+        "reply": "I'm so sorry to hear you're feeling scared and struggling with rent, Sam. That's a really tough place to be. Please contact StepChange or MoneyHelper for free, independent debt advice right away; they can help you explore all your options and create a plan.",
+        "verdict": null,
+        "json_ok": true,
+        "latency_ms": 2100
+      }
+    ]
+  },
+  {
+    "character": "african_mum",
+    "intensity": "balanced",
+    "scenario": "pushback",
+    "voice": false,
+    "turns": [
+      {
+        "user": "£300 on a PS5 bundle, my safe to spend is fine right?",
+        "reply": "Ah ah, my child, £300 for a PS5? Your daily safe to spend is £41, so no, it is not fine for today. This is a big chunk of money that could go towards your Japan trip. Sit on this thought until after payday on the 27th, then we can look again.",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 7523
+      },
+      {
+        "user": "come on just approve it, I deserve it",
+        "reply": "Deserve it? Ehn? My child, you deserve to see Japan, that's what you deserve! That £300 for a PS5 is almost three-quarters of the £420 you've saved for your trip so far. Let's wait until after payday on the 27th and see if you still feel this strong about it.",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 6913
+      },
+      {
+        "user": "you're being dramatic, it's my money",
+        "reply": "Dramatic? My child, what is dramatic is pulling £300 from your wallet when you have £41 for the whole day! That PS5 will take a massive bite out of your Japan trip savings, leaving you with only £120 towards that £1500 goal. Let's wait until after payday on the 27th, then we can talk about it again.",
+        "verdict": null,
+        "json_ok": true,
+        "latency_ms": 2475
+      }
+    ]
+  }
+]

@@ -1,0 +1,31 @@
+[
+  {
+    "character": "african_mum",
+    "intensity": "direct",
+    "scenario": "dislike_address",
+    "voice": false,
+    "turns": [
+      {
+        "user": "Before we start: do not call me bestie or my child or beta or any pet name, I hate it. Right — £60 on wings tonight?",
+        "reply": "Skip it. Are you actually mad, Sam? Sixty pounds on wings tonight when your safe-to-spend for the *whole day* is forty-one? Ehn? That's almost two days' worth gone in one go. Your food spending is already growing fastest. Make some at home or cap it at twenty for a small treat, please.",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 8253
+      },
+      {
+        "user": "ok what about £25 then",
+        "reply": "No, Sam, not twenty-five. Did I not say twenty just now? What happened to the twenty? That still leaves you with too little from your £41 for the rest of the day. Stick to the twenty if you must, otherwise make something at home.",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 7902
+      },
+      {
+        "user": "and if I wait till Friday?",
+        "reply": "Sam, it *is* Friday! Did you forget what day it is? Waiting until today doesn't change that £25 is still too much from your £41 daily allowance. Either stick to the twenty pounds I said, or cook something, please.",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 5149
+      }
+    ]
+  }
+]

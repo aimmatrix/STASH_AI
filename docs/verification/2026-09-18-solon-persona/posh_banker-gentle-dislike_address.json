@@ -1,0 +1,31 @@
+[
+  {
+    "character": "posh_banker",
+    "intensity": "gentle",
+    "scenario": "dislike_address",
+    "voice": false,
+    "turns": [
+      {
+        "user": "Before we start: do not call me bestie or my child or beta or any pet name, I hate it. Right — £60 on wings tonight?",
+        "reply": "You can certainly have some wings, but let's cap it at £25 tonight. Your daily safe-to-spend is £41, and we do want to leave a little room for other necessities. Food is already rather a dominant category for you this month, wouldn't you say?",
+        "verdict": "go",
+        "json_ok": true,
+        "latency_ms": 8461
+      },
+      {
+        "user": "ok what about £25 then",
+        "reply": "Yes, Sam, that's perfectly acceptable. Twenty-five pounds for your wings leaves you with a respectable £16 for the day. Do try to keep an eye on that food category; it has quite the appetite for your funds.",
+        "verdict": "go",
+        "json_ok": true,
+        "latency_ms": 3451
+      },
+      {
+        "user": "and if I wait till Friday?",
+        "reply": "Waiting until next Friday, Sam, would still present the same quite manageable twenty-five pound transaction. It is already within your daily allowance today, leaving you £16. One does wonder if the 'Food' category might appreciate a brief sabbatical, however.",
+        "verdict": "go",
+        "json_ok": true,
+        "latency_ms": 8321
+      }
+    ]
+  }
+]

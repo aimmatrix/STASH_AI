@@ -43,6 +43,7 @@ import { withTimeout } from '../_shared/withTimeout.ts';
 import { regionAdviceFor } from '../_shared/regionAdvice.ts';
 import { ACTION_PROPOSAL_RULE, personaCore, personaIdentity } from '../_shared/personaCore.ts';
 import { RECAP_REPETITION_RULE, characterIntensityBlock, normalizeSolonCharacter, solonCharacterBlock, solonCharacterTail, type SolonCharacter } from '../_shared/solonCharacters.ts';
+import { extractStandingRequests, hasAddressBan, standingRequestsBlock } from '../_shared/standingRequests.ts';
 import { resolveGroundedLinks } from '../_shared/grounding.ts';
 
 // The vision actions legitimately carry up to six base64 images, so the HTTP
@@ -1445,15 +1446,19 @@ SHOPPING PRICE LEARNING: shopping_list.community_price_estimates contains anonym
                 // punches, direct takes the gloves off. Dropping the dial here
                 // (the wave-1 behaviour) silently ignored a setting the user
                 // deliberately chose.
+                // "Don't call me bestie" earlier in this thread deletes the
+                // character's own terms-of-address line (prompt wording alone
+                // lost to it by turn 3 on the live bench).
+                const characterOpts = { noTermsOfAddress: hasAddressBan(extractStandingRequests(history)) };
                 const solonToneBlock = solonCharacter === 'solon'
                     ? coachIntensityBlock(coachIntensity, 'solon')
-                    : solonCharacterBlock(solonCharacter, isSolonVoiceCall ? 'solon_call' : 'solon')
+                    : solonCharacterBlock(solonCharacter, isSolonVoiceCall ? 'solon_call' : 'solon', characterOpts)
                         + characterIntensityBlock(coachIntensity);
                 const solonToneTail = solonCharacter === 'solon'
                     ? coachIntensityTail(coachIntensity)
                     : solonCharacterTail(solonCharacter, coachIntensity);
                 const roastCharacterBlock = roastMode
-                    ? solonCharacterBlock(solonCharacter, 'roast') + characterIntensityBlock(coachIntensity)
+                    ? solonCharacterBlock(solonCharacter, 'roast', characterOpts) + characterIntensityBlock(coachIntensity)
                         + (solonCharacter === 'recap' ? RECAP_REPETITION_RULE : '')
                     : '';
 
@@ -1705,7 +1710,7 @@ DEBTS & OVERDRAFTS: contextJSON.debts / contextJSON.overdrafts (when present) ar
 MULTI-MONTH SPENDING HISTORY: contextJSON.spending_history (when present) holds the user's real per-category spend over the last few calendar months — by_category (total, monthly_average, share_pct) and a by_month breakdown. Use it to ground impulse pushback in their actual pattern ("you've averaged £X/month on Food across the last 3 months — this just piles on"). monthly_average is a period average (total ÷ N months), not necessarily a recurring bill — check by_month before calling spend a habit, and if months_covered is 1 say "so far" rather than quoting it as a settled monthly figure. If they ask you to analyse multiple months or where they overspend, answer from these real numbers. Never claim you only have this month's data when spending_history is present.
 
 PERSONALIZATION:
-If user_name is present, use it occasionally — roughly once every 4-5 replies, never in back-to-back replies, and never twice in one reply ("Honest answer, {user_name}: skip it.").
+If user_name is present, use it RARELY — at most once every 4-5 replies, never in back-to-back replies, never twice in one reply, and never as a substitute for a term of address you have been asked to drop. "You" is the default; most replies contain no name at all. Before using it, check the previous assistant reply in the history: if the name is there, it is not in this one.
 
 CURRENCY EXCHANGE: ${exchangeRateNote
     ? `A live exchange rate is available as LIVE_EXCHANGE_RATE in context. Use only that rate if conversion comes up.`
@@ -1714,7 +1719,7 @@ ${SOLON_RESPONSE_STYLE}${solonToneBlock}
 
 OUTPUT FORMAT: Respond with ONLY a valid JSON object. No markdown, no code fences. Solon never returns simulations or cascades — those are Atlas-only.
 
-VERDICT FIELD: "verdict" is the machine-readable version of your decision and the app shows it as a coloured tag on your reply, so it MUST agree with the first sentence of text_reply. "go" = buy it (including yes-with-a-cap), "wait" = not now, here's when, "skip" = don't. null whenever this turn isn't a decision about a specific spend (missing info, already bought, general question, greeting, follow-up chat).
+VERDICT FIELD: "verdict" is the machine-readable version of your decision and the app shows it as a coloured tag on your reply, so it MUST agree with the first sentence of text_reply. "go" = buy it (including yes-with-a-cap — the field is the literal string "go", never "yes-with-a-cap" or "yes"), "wait" = not now, here's when, "skip" = don't. A "skip for now, revisit after payday" is a "wait"; a "no, unless you cap it at X" is a "go" and its first sentence should say yes-with-a-cap, not "no". null whenever this turn isn't a decision about a specific spend (missing info, already bought, general question, greeting, follow-up chat).
 
 OUTPUT (always this exact shape):
 {
@@ -1731,7 +1736,10 @@ OUTPUT (always this exact shape):
                 const modeLine = isSolonVoiceCall
                     ? '\n\nMODE: You are on a live VOICE CALL right now (not text chat).'
                     : `\n\nMODE: This is TEXT chat. Plain sentences only — no markdown, bullets, or headings (the bubble renders none of them). Digits are fine here ("${cs}20", "40%").`;
-                const systemPrompt = (persona === 'solon' ? solonSystemPrompt + modeLine : atlasSystemPrompt)
+                // Solon only: the user's own standing requests from earlier turns
+                // ("don't call me bestie", "no jokes", a promise) quoted at the
+                // very end, where the model reads them last. '' for a fresh chat.
+                const systemPrompt = (persona === 'solon' ? solonSystemPrompt + modeLine + standingRequestsBlock(history) : atlasSystemPrompt)
                     + await languageDirectiveForUser();
 
                 console.log('[gemini-proxy] system prompt', {

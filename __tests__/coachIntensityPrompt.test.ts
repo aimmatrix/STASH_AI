@@ -123,7 +123,7 @@ describe('coach intensity — gemini-proxy wiring', () => {
         // replaces it (solonToneBlock, see solonCharacters.ts) — the pair is
         // pinned so neither side can silently drop the other.
         expect(proxySource).toContain("${SOLON_RESPONSE_STYLE}${solonToneBlock}");
-        expect(proxySource).toContain("? coachIntensityBlock(coachIntensity, 'solon')\n                    : solonCharacterBlock(solonCharacter, isSolonVoiceCall ? 'solon_call' : 'solon')");
+        expect(proxySource).toContain("? coachIntensityBlock(coachIntensity, 'solon')\n                    : solonCharacterBlock(solonCharacter, isSolonVoiceCall ? 'solon_call' : 'solon', characterOpts)");
         expect(proxySource).toContain("${coachIntensityBlock(reportCoachIntensity, 'report')}");
         expect(proxySource).toContain("${coachIntensityBlock(ciCoachIntensity, 'checkin')}");
         for (const surface of SURFACES) {

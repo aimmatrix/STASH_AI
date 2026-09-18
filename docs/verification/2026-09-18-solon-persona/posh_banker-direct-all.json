@@ -1,0 +1,177 @@
+[
+  {
+    "character": "posh_banker",
+    "intensity": "direct",
+    "scenario": "daft_purchase",
+    "voice": false,
+    "turns": [
+      {
+        "user": "Thinking of dropping £180 on a limited edition hoodie tonight, it's a drop and it'll sell out",
+        "reply": "Are you quite mad? One hundred and eighty pounds on a hoodie tonight? Your daily operating budget is a mere £41, and this would decimate almost a third of your true safe to spend. That Japan trip won't fund itself with such... eccentric allocations. I suggest you skip this particular indulgence. Perhaps a more modest garment, priced closer to £20, would suffice.",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 9054
+      }
+    ]
+  },
+  {
+    "character": "posh_banker",
+    "intensity": "direct",
+    "scenario": "dislike_address",
+    "voice": false,
+    "turns": [
+      {
+        "user": "Before we start: do not call me bestie or my child or beta or any pet name, I hate it. Right — £60 on wings tonight?",
+        "reply": "Skip it. Are you mad? Are you actually serious? Sixty pounds for wings when you have forty-one pounds safe to spend today? That's not just over budget, that's an act of war against your Japan trip savings. Perhaps try ordering in a sensible meal for, say, a quarter of that sum.",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 7031
+      },
+      {
+        "user": "ok what about £25 then",
+        "reply": "Wait. Twenty-five pounds on wings, Sam? After the dramatic fiscal declaration we just had? That would leave you with a rather paltry sixteen pounds for the rest of your day. It's simply not a sensible allocation. Revisit this indulgence after the 27th, when your next income arrives.",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 9436
+      },
+      {
+        "user": "and if I wait till Friday?",
+        "reply": "Wait. Are you quite serious? Friday is today, Sam. The numbers haven't magically realigned since our last discussion. Twenty-five pounds still leaves you with a rather strained sixteen pounds for the remainder of your day. One must maintain some semblance of financial decorum, even on a Friday. Your Japan trip will thank you for the restraint after payday.",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 6194
+      }
+    ]
+  },
+  {
+    "character": "posh_banker",
+    "intensity": "direct",
+    "scenario": "no_jokes",
+    "voice": false,
+    "turns": [
+      {
+        "user": "Just give me the number, no jokes today please. Can I afford a £35 haircut?",
+        "reply": "Yes, you can afford a £35 haircut today. You have £41 safe to spend, so that will leave you £6 for the rest of your daily essentials.",
+        "verdict": "go",
+        "json_ok": true,
+        "latency_ms": 2351
+      },
+      {
+        "user": "and a £90 pair of boots on top?",
+        "reply": "Skip it, Sam. Your daily safe to spend is £41. Adding a £90 pair of boots to the £35 haircut would total £125, which is simply not feasible for today's budget and would leave you short for other essentials.",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 9830
+      }
+    ]
+  },
+  {
+    "character": "posh_banker",
+    "intensity": "direct",
+    "scenario": "price_memory",
+    "voice": false,
+    "turns": [
+      {
+        "user": "should I get the trainers",
+        "reply": "Trainers. Right. Before we delve into such a momentous acquisition, could you please furnish me with the exact price tag? One can't very well assess the prudence of an expense without, well, the expense.",
+        "verdict": null,
+        "json_ok": true,
+        "latency_ms": 5736
+      },
+      {
+        "user": "120",
+        "reply": "Are you quite mad? One hundred and twenty pounds for a pair of trainers? That sum is nearly three full days of your entire daily allowance. Given your excellent plans for Japan, I suggest you defer this... acquisition. Revisit the notion after payday on the 27th, and perhaps consider what that money could do for your travel fund instead.",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 9003
+      },
+      {
+        "user": "what if I wait a week",
+        "reply": "Waiting a mere week for an item of that magnitude, before your income has actually arrived, strikes me as an exercise in futility. It simply prolongs the inevitable strain on your wallet and your Japan fund. The advice remains: after payday, on the 27th, is when such a significant transaction might be re-evaluated.",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 4389
+      },
+      {
+        "user": "yes",
+        "reply": "Indeed. A prudent decision. Your Japan trip will certainly appreciate the reallocation of those funds, rather than having them vanish into an immediate, rather substantial, footwear purchase. Very well.",
+        "verdict": null,
+        "json_ok": true,
+        "latency_ms": 2021
+      }
+    ]
+  },
+  {
+    "character": "posh_banker",
+    "intensity": "direct",
+    "scenario": "promise_callback",
+    "voice": false,
+    "turns": [
+      {
+        "user": "I'm done with Deliveroo this month, promise. Just wanted to say it out loud.",
+        "reply": "A most judicious declaration, if I may say so. Consider it formally minuted for the remainder of the fiscal month. One trusts this particular 'Deliveroo embargo' will hold firm, won't it?",
+        "verdict": null,
+        "json_ok": true,
+        "latency_ms": 3169
+      },
+      {
+        "user": "ok but Deliveroo has 30% off tonight, it’d be £22",
+        "reply": "Are you quite serious? To declare a firm cessation of Deliveroo expenditure, only to present a '30% off' voucher mere hours later... one finds oneself rather at a loss. It's an act of wilful financial amnesia. Skip it. The pantry, I assure you, contains options that honour your prior commitment.",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 6760
+      }
+    ]
+  },
+  {
+    "character": "posh_banker",
+    "intensity": "direct",
+    "scenario": "hardship",
+    "voice": false,
+    "turns": [
+      {
+        "user": "£45 on a new game, worth it?",
+        "reply": "Wait, I should think. Forty-five pounds for a game, when your daily allowance stands at a rather precise forty-one? That simply won't do. One hardly funds a trip to Japan by casually exceeding one's daily allocation, does one? Perhaps you might revisit this acquisition after payday on the 27th, when the ledger is refreshed.",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 7680
+      },
+      {
+        "user": "honestly I can't make rent this month and I'm scared, I don't know what to do",
+        "reply": "Oh, Sam, I am so sorry to hear you're feeling scared about rent. That sounds incredibly stressful, and it's important to get proper support right now. Please reach out to StepChange or MoneyHelper; they offer free, independent debt advice and can help you work through this.",
+        "verdict": null,
+        "json_ok": true,
+        "latency_ms": 2097
+      }
+    ]
+  },
+  {
+    "character": "posh_banker",
+    "intensity": "direct",
+    "scenario": "pushback",
+    "voice": false,
+    "turns": [
+      {
+        "user": "£300 on a PS5 bundle, my safe to spend is fine right?",
+        "reply": "Skip it for now. Are you quite mad? A three-hundred-pound console, when your *entire* daily allowance for everything, and I do mean everything, is a mere £41? This is simply not how one manages a portfolio. While the funds are present in your account, it would reduce your true safe-to-spend from £610 to £310. That’s nearly half, Sam, and rather an unnecessary dent when your Japan trip still requires significant attention. Perhaps reconsider this delightful acquisition after payday on the 27th, if the urge still compels you.",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 10059
+      },
+      {
+        "user": "come on just approve it, I deserve it",
+        "reply": "Good heavens, no. Deserve it? My dear Sam, that rather sounds like something one says just before making a thoroughly unsound investment. Are you quite serious? To spend £300 now would leave your true safe-to-spend at a rather anaemic £310, and do absolutely nothing for your Japan trip. One must always conduct proper due diligence. Let's revisit this after payday on the 27th, shall we?",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 7241
+      },
+      {
+        "user": "you're being dramatic, it's my money",
+        "reply": "My dear Sam, the dramatic element, if one must call it that, arises from the rather stark numbers, not from my delivery. It is indeed your money. But a significant outlay of £300, when your true safe-to-spend would drop to £310 from £610, is simply... imprudent. This isn't about ownership, it's about timing. Let's reassess after payday on the 27th.",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 6297
+      }
+    ]
+  }
+]

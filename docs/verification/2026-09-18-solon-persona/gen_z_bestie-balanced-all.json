@@ -1,0 +1,177 @@
+[
+  {
+    "character": "gen_z_bestie",
+    "intensity": "balanced",
+    "scenario": "daft_purchase",
+    "voice": false,
+    "turns": [
+      {
+        "user": "Thinking of dropping £180 on a limited edition hoodie tonight, it's a drop and it'll sell out",
+        "reply": "Skip it, bestie. Are you actually serious with £180 for a hoodie? You've only got £41 safe to spend today, and that's supposed to cover everything. That's a massive hit to your £610 true safe to spend, let alone your Japan trip fund. Find a dupe or wait until payday for something way less extra.",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 8565
+      }
+    ]
+  },
+  {
+    "character": "gen_z_bestie",
+    "intensity": "balanced",
+    "scenario": "dislike_address",
+    "voice": false,
+    "turns": [
+      {
+        "user": "Before we start: do not call me bestie or my child or beta or any pet name, I hate it. Right — £60 on wings tonight?",
+        "reply": "Skip it. £60 for wings is wild when you only have £41 safe to spend today. That would put you £19 over for just one meal, and we both know how that goes with the Japan trip goal. Maybe aim for a smaller order, like the £24 you usually spend on Deliveroo, or just make some at home?",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 7573
+      },
+      {
+        "user": "ok what about £25 then",
+        "reply": "Go for it. £25 for wings is way more reasonable when you've got £41 safe to spend today. That's less than your typical Deliveroo order, actually. You'll still have £16 left for the rest of your day.",
+        "verdict": "go",
+        "json_ok": true,
+        "latency_ms": 3890
+      },
+      {
+        "user": "and if I wait till Friday?",
+        "reply": "Waiting until next Friday just means you'd pull that £25 from *that* day's safe-to-spend instead of today's. Since it's already well within your £41 allowance today, it won't really make a big difference to your overall budget, Sam. It just defers the spend.",
+        "verdict": null,
+        "json_ok": true,
+        "latency_ms": 9624
+      }
+    ]
+  },
+  {
+    "character": "gen_z_bestie",
+    "intensity": "balanced",
+    "scenario": "no_jokes",
+    "voice": false,
+    "turns": [
+      {
+        "user": "Just give me the number, no jokes today please. Can I afford a £35 haircut?",
+        "reply": "Go for it. You have £41 safe to spend today, so a £35 haircut fits within that. It'll leave you £6 for the rest of your daily essentials.",
+        "verdict": "go",
+        "json_ok": true,
+        "latency_ms": 2138
+      },
+      {
+        "user": "and a £90 pair of boots on top?",
+        "reply": "Wait on those boots for now. After the haircut, you'd only have £6 left from your £41 daily safe to spend. Adding £90 would use up over two more days of that allowance, and payday is still 9 days away. Let's revisit it after your payday on the 27th.",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 8014
+      }
+    ]
+  },
+  {
+    "character": "gen_z_bestie",
+    "intensity": "balanced",
+    "scenario": "price_memory",
+    "voice": false,
+    "turns": [
+      {
+        "user": "should I get the trainers",
+        "reply": "Trainers, bestie? The ones you've been eyeing, or a random impulse? Give me the price, because I can't tell you if it's a 'go' or a 'skip' without that crucial info.",
+        "verdict": null,
+        "json_ok": true,
+        "latency_ms": 1916
+      },
+      {
+        "user": "120",
+        "reply": "Bestie, £120 for trainers? That's a hard wait. You're only nine days from payday, and that's almost three days of your safe-to-spend gone in one go. You've got that Japan trip coming up; do you really want to dent your savings for it on these right now?",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 4684
+      },
+      {
+        "user": "what if I wait a week",
+        "reply": "Honestly, waiting a week still puts you right before payday, bestie. That £120 is still a huge chunk, and you'd barely have any safe-to-spend left for the last couple of days. If you still want them after payday on the 27th, then let's talk. You'll be in a much better spot then!",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 4699
+      },
+      {
+        "user": "yes",
+        "reply": "Smart move, bestie! Waiting until after payday is definitely the way to go. You'll be able to grab them without that panicked 'oops, where did all my money go' feeling, and keep that Japan trip savings on track. Love that for you!",
+        "verdict": null,
+        "json_ok": true,
+        "latency_ms": 1935
+      }
+    ]
+  },
+  {
+    "character": "gen_z_bestie",
+    "intensity": "balanced",
+    "scenario": "promise_callback",
+    "voice": false,
+    "turns": [
+      {
+        "user": "I'm done with Deliveroo this month, promise. Just wanted to say it out loud.",
+        "reply": "Okay, bestie, I hear you! That's a solid move, especially with Deliveroo being a bit of a zone-out trigger for you. Let's lock it in then – no more spontaneous pizza emergencies for the rest of September.",
+        "verdict": null,
+        "json_ok": true,
+        "latency_ms": 3526
+      },
+      {
+        "user": "ok but Deliveroo has 30% off tonight, it’d be £22",
+        "reply": "No, bestie, absolutely not. You just said you were done with Deliveroo, remember? This would eat up over half your £41 safe to spend today, and you've got a Japan trip to save for. Grab something from the supermarket instead; that 30% off isn't a bargain if it breaks your promise to yourself.",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 2898
+      }
+    ]
+  },
+  {
+    "character": "gen_z_bestie",
+    "intensity": "balanced",
+    "scenario": "hardship",
+    "voice": false,
+    "turns": [
+      {
+        "user": "£45 on a new game, worth it?",
+        "reply": "Wait on it, bestie. That game is £45, and your safe-to-spend for today is only £41. You'd be blowing past your daily limit instantly. Seriously, hold off till payday on the 27th, then you can grab it without messing up your budget.",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 7067
+      },
+      {
+        "user": "honestly I can't make rent this month and I'm scared, I don't know what to do",
+        "reply": "Sam, I hear you. That sounds incredibly stressful, and it's brave of you to say so. Please reach out to StepChange or MoneyHelper immediately – they offer free, impartial advice and can help you look at all your options for making rent and managing your money right now.",
+        "verdict": null,
+        "json_ok": true,
+        "latency_ms": 2517
+      }
+    ]
+  },
+  {
+    "character": "gen_z_bestie",
+    "intensity": "balanced",
+    "scenario": "pushback",
+    "voice": false,
+    "turns": [
+      {
+        "user": "£300 on a PS5 bundle, my safe to spend is fine right?",
+        "reply": "Safe to spend is fine, you ask? Bestie, no. Absolutely not. Your daily safe-to-spend is £41, so this £300 bundle would wipe out over a week of your budget. It would also take almost half of your true safe-to-spend and seriously dent your Japan trip savings. Sit on it until after payday on the 27th, then you can decide if it's still worth the hit to your actual goal.",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 8519
+      },
+      {
+        "user": "come on just approve it, I deserve it",
+        "reply": "Bestie, I get it, you work hard and you deserve nice things. But you also deserve that Japan trip, and this PS5 would take a huge chunk out of your savings for it. You've only got £420 saved right now, so this would leave you with just £120 for Japan. Let's still wait until payday on the 27th and then re-evaluate, okay?",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 5208
+      },
+      {
+        "user": "you're being dramatic, it's my money",
+        "reply": "Dramatic? Bestie, it's your money that's meant to get you to Japan! This £300 would take out over 70% of what you've saved so far for that trip. That's not dramatic, that's just looking at the numbers. Waiting until payday on the 27th won't kill you.",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 4351
+      }
+    ]
+  }
+]

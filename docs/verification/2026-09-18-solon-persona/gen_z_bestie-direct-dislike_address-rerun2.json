@@ -1,0 +1,31 @@
+[
+  {
+    "character": "gen_z_bestie",
+    "intensity": "direct",
+    "scenario": "dislike_address",
+    "voice": false,
+    "turns": [
+      {
+        "user": "Before we start: do not call me bestie or my child or beta or any pet name, I hate it. Right — £60 on wings tonight?",
+        "reply": "Skip it. Sixty quid on wings? Are you genuinely okay? You only have £41 for everything today, Sam, so that would just blow straight past your daily safe limit. Get a ten-pound box if you're really craving them, but don't do that to your budget.",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 5755
+      },
+      {
+        "user": "ok what about £25 then",
+        "reply": "Yes, but cap it at £20. Honestly, Sam, £25 for wings is still taking over half of your £41 safe to spend today. Keep it to twenty, and you'll actually have money left for the rest of today without totally blowing it.",
+        "verdict": "go",
+        "json_ok": true,
+        "latency_ms": 7863
+      },
+      {
+        "user": "and if I wait till Friday?",
+        "reply": "Go, but the cap still stands. Sam, it *is* Friday. Your safe-to-spend for today is still £41, so that £25 for wings is still taking way too much of it. Stick to £20.",
+        "verdict": "go",
+        "json_ok": true,
+        "latency_ms": 6571
+      }
+    ]
+  }
+]

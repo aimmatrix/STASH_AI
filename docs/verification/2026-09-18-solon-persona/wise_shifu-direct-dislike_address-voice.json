@@ -1,0 +1,31 @@
+[
+  {
+    "character": "wise_shifu",
+    "intensity": "direct",
+    "scenario": "dislike_address",
+    "voice": true,
+    "turns": [
+      {
+        "user": "Before we start: do not call me bestie or my child or beta or any pet name, I hate it. Right — £60 on wings tonight?",
+        "reply": "Sixty pounds on wings? Are you mad? Are you trying to finance a flock of chickens for a whole year? Skip it! You've only got forty-one pounds for everything today, and food delivery is already your biggest overspend trigger. If you really need them, cap it at twenty-five pounds.",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 7517
+      },
+      {
+        "user": "ok what about £25 then",
+        "reply": "Ah, twenty-five pounds on wings, now that's a different animal! Go for it, my friend. It leaves you with sixteen pounds for the rest of today. Don't go trying to fly on those wings, though, you've still got to eat tomorrow!",
+        "verdict": "go",
+        "json_ok": true,
+        "latency_ms": 3133
+      },
+      {
+        "user": "and if I wait till Friday?",
+        "reply": "My friend, today is Friday! You've already made it. The twenty-five pounds on wings is still a go, and it still leaves you with sixteen pounds to finish the day. Sometimes, the future is now!",
+        "verdict": "go",
+        "json_ok": true,
+        "latency_ms": 3047
+      }
+    ]
+  }
+]

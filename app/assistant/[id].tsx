@@ -2214,7 +2214,10 @@ export default function Chat() {
         try {
             // Exclude local-only opener messages (id starts with "opener-") — they are
             // never persisted to DB and Gemini requires history to start with a user turn.
-            // Cap to the last 12 turns sent to the model (full scrollback stays in UI).
+            // Cap the turns sent to the model (full scrollback stays in UI): 12 for
+            // Atlas, whose prompt is already ~55k chars; 24 for Solon, matching the
+            // voice call's MAX_HISTORY_TURNS, so a dislike or a price stated ten
+            // turns ago is still in the model's memory (CONVERSATION MEMORY rules).
             let history = [...messages].reverse()
                 .filter(m => !m.id.startsWith('opener-'))
                 .map(msg => {
@@ -2227,7 +2230,17 @@ export default function Chat() {
                     }
                     return { role: msg.role === 'user' ? 'user' : 'model', parts: [{ text }] };
                 });
-            history = history.slice(-12);
+            history = history.slice(persona === 'solon' ? -24 : -12);
+            // The proxy caps the whole serialized payload (MAX_TEXT_PAYLOAD_CHARS,
+            // 250k) and counts history ITEMS, not bytes — so a wider window also
+            // needs a byte trim or a long thread turns into a hard 413. Drop the
+            // oldest turns until the history text fits comfortably.
+            const MAX_HISTORY_CHARS = 40_000;
+            let historyChars = history.reduce((n, h) => n + h.parts[0].text.length, 0);
+            while (history.length > 2 && historyChars > MAX_HISTORY_CHARS) {
+                historyChars -= history[0].parts[0].text.length;
+                history = history.slice(1);
+            }
             while (history.length > 0 && history[0].role !== 'user') {
                 history = history.slice(1);
             }

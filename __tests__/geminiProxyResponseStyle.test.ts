@@ -4,6 +4,7 @@ import path from 'path';
 import {
     AI_WHISPER_RESPONSE_STYLE,
     ATLAS_RESPONSE_STYLE,
+    CONVERSATION_MEMORY,
     GROUP_CHAT_RESPONSE_STYLE,
     SOLON_RESPONSE_STYLE,
     TAX_RESPONSE_STYLE,
@@ -248,5 +249,26 @@ describe('conversational AI response style', () => {
         }
         // The ticker phrase is an English source key; it must go through i18n.
         expect(assistantSource).toContain("translateUiString(stalled ? 'Still working…' : phrase)");
+    });
+});
+
+describe('Solon conversation memory (2026-09-18)', () => {
+    // The model already gets the history; this block makes it USE it. A stated
+    // dislike is binding for the rest of the chat, nothing given is re-asked,
+    // and cross-conversation memory is never claimed.
+    it('is part of the Solon style and only the Solon style', () => {
+        expect(SOLON_RESPONSE_STYLE).toContain(CONVERSATION_MEMORY);
+        expect(SOLON_RESPONSE_STYLE.indexOf('CONVERSATION MEMORY')).toBeGreaterThan(SOLON_RESPONSE_STYLE.indexOf('FRESHNESS'));
+        for (const style of [ATLAS_RESPONSE_STYLE, GROUP_CHAT_RESPONSE_STYLE, TAX_RESPONSE_STYLE, AI_WHISPER_RESPONSE_STYLE]) {
+            expect(style).not.toContain('CONVERSATION MEMORY');
+        }
+    });
+
+    it('makes a stated dislike binding, bans re-asking, rewards callbacks, forbids fake memory', () => {
+        expect(CONVERSATION_MEMORY).toContain('A stated dislike is binding from that turn on');
+        expect(CONVERSATION_MEMORY).toContain('never apologise for it twice');
+        expect(CONVERSATION_MEMORY).toContain('a callback to their own words');
+        expect(CONVERSATION_MEMORY).toContain('Never claim to remember another conversation');
+        expect(CONVERSATION_MEMORY).toContain('safety rules still win');
     });
 });

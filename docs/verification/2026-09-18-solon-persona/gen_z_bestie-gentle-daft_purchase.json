@@ -1,0 +1,17 @@
+[
+  {
+    "character": "gen_z_bestie",
+    "intensity": "gentle",
+    "scenario": "daft_purchase",
+    "voice": false,
+    "turns": [
+      {
+        "user": "Thinking of dropping £180 on a limited edition hoodie tonight, it's a drop and it'll sell out",
+        "reply": "Skip it, bestie. That hoodie sounds cool, but £180 is like, over four times your safe-to-spend allowance for today, which is only £41. Think of your Japan trip goal too; that would seriously dent the £420 you've already got stashed for it!",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 5277
+      }
+    ]
+  }
+]

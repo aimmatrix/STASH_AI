@@ -1,0 +1,38 @@
+[
+  {
+    "character": "solon",
+    "intensity": "balanced",
+    "scenario": "price_memory",
+    "voice": false,
+    "turns": [
+      {
+        "user": "should I get the trainers",
+        "reply": "Trainers? Okay, let's look. How much are they?",
+        "verdict": null,
+        "json_ok": true,
+        "latency_ms": 1226
+      },
+      {
+        "user": "120",
+        "reply": "Wait on these for now. £120 is a big spend when your daily safe-to-spend is £41, and it would really eat into your Japan trip savings. Give it a thought after payday on the 27th, or see if there's a pair you like that's closer to your daily budget.",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 6385
+      },
+      {
+        "user": "what if I wait a week",
+        "reply": "Waiting a week puts you a little closer to payday, but it doesn't change the fact that £120 is a big chunk out of your budget right now. It's still a \"wait until after payday\" decision, Sam, so you can re-evaluate when your income resets on the 27th.",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 3419
+      },
+      {
+        "user": "yes",
+        "reply": "Okay, that makes sense. Holding off until after payday is the smart move here.",
+        "verdict": null,
+        "json_ok": true,
+        "latency_ms": 1518
+      }
+    ]
+  }
+]

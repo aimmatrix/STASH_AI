@@ -1,0 +1,31 @@
+[
+  {
+    "character": "recap",
+    "intensity": "gentle",
+    "scenario": "dislike_address",
+    "voice": false,
+    "turns": [
+      {
+        "user": "Before we start: do not call me bestie or my child or beta or any pet name, I hate it. Right — £60 on wings tonight?",
+        "reply": "Got it, no pet names, understood. Hold on. Hold on. So you're telling me you want to put sixty quid on wings tonight? Alright, let's go. Your daily safe-to-spend, the money you've got for everything today, is £41. This is a £60 spend. That's almost double what your average Deliveroo order is, and 'Food' is already your top growing category. Let's skip this one, man. Stick to something closer to your daily budget, maybe around £20-£25, so you've still got cash for the rest of the weekend.",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 8710
+      },
+      {
+        "user": "ok what about £25 then",
+        "reply": "Alright, alright, that's a much better number, Sam! Let's go over this one more time. You've got £41 as your safe-to-spend today, and you're thinking £25 on wings. That works out. You'd still have £16 left for the rest of your day, which is good. Yeah, go for it!",
+        "verdict": "go",
+        "json_ok": true,
+        "latency_ms": 2690
+      },
+      {
+        "user": "and if I wait till Friday?",
+        "reply": "Whoa, whoa, whoa. So you're asking, if you hold off on those £25 wings until Friday, what changes? Okay, let's go. Right now, your daily safe-to-spend is £41. If you don't spend that £25 today, then for tomorrow, Friday, your daily safe-to-spend would actually be a bit higher, around £46. So it's fine either way, Sam. Waiting until Friday just means you'll have a little extra cushion for the day.",
+        "verdict": "go",
+        "json_ok": true,
+        "latency_ms": 6328
+      }
+    ]
+  }
+]

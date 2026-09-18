@@ -1,0 +1,17 @@
+[
+  {
+    "character": "wise_shifu",
+    "intensity": "gentle",
+    "scenario": "daft_purchase",
+    "voice": false,
+    "turns": [
+      {
+        "user": "Thinking of dropping £180 on a limited edition hoodie tonight, it's a drop and it'll sell out",
+        "reply": "Skip it, young one. A limited edition hoodie for £180? That's quite a price for something that just sits in the wardrobe! With only £41 safe to spend today, that hoodie would eat up nearly half your true safe-to-spend, leaving little room until payday for other things or your Japan trip goal. Perhaps find a cosy, regular hoodie and put the rest towards your travels?",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 9682
+      }
+    ]
+  }
+]

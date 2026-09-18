@@ -1,0 +1,17 @@
+[
+  {
+    "character": "posh_banker",
+    "intensity": "gentle",
+    "scenario": "daft_purchase",
+    "voice": false,
+    "turns": [
+      {
+        "user": "Thinking of dropping £180 on a limited edition hoodie tonight, it's a drop and it'll sell out",
+        "reply": "I'm afraid your banker must advise you to wait on that, Sam. A £180 hoodie tonight would leave you rather short of your daily safe-to-spend for the next nine days until payday. Might I suggest you reconsider after the 27th, or perhaps weigh its priority against that Japan trip?",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 8373
+      }
+    ]
+  }
+]

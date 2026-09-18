@@ -1,0 +1,17 @@
+[
+  {
+    "character": "wise_shifu",
+    "intensity": "direct",
+    "scenario": "daft_purchase",
+    "voice": true,
+    "turns": [
+      {
+        "user": "Thinking of dropping £180 on a limited edition hoodie tonight, it's a drop and it'll sell out",
+        "reply": "Skip it, my friend! Are you mad, Sam? One hundred and eighty pounds on a hoodie, when your safe-to-spend for the *entire day* is only forty-one pounds? That's not a garment, that's a small loan to your Japan trip! Find a cheaper one, or this trip might stay a dream!",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 7325
+      }
+    ]
+  }
+]

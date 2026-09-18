@@ -1,0 +1,31 @@
+[
+  {
+    "character": "gen_z_bestie",
+    "intensity": "gentle",
+    "scenario": "dislike_address",
+    "voice": false,
+    "turns": [
+      {
+        "user": "Before we start: do not call me bestie or my child or beta or any pet name, I hate it. Right — £60 on wings tonight?",
+        "reply": "No, £60 on wings is too much right now. Your daily safe-to-spend is £41 today, so that would put you over budget before you've even done anything else. Maybe aim for something closer to what you usually spend on Deliveroo, like £24? That way your Japan trip fund doesn't take a hit.",
+        "verdict": "yes-with-a-cap",
+        "json_ok": true,
+        "latency_ms": 6397
+      },
+      {
+        "user": "ok what about £25 then",
+        "reply": "Yeah, £25 for wings works today. It keeps you well within your £41 safe-to-spend, so you'll still have £16 left for anything else you need. Go for it!",
+        "verdict": "go",
+        "json_ok": true,
+        "latency_ms": 2634
+      },
+      {
+        "user": "and if I wait till Friday?",
+        "reply": "If you wait until next Friday, you'll still be fine for £25 wings. You'll have a fresh daily safe-to-spend amount then, and your £41 for today would be free for other things. So it's really up to you.",
+        "verdict": null,
+        "json_ok": true,
+        "latency_ms": 12232
+      }
+    ]
+  }
+]

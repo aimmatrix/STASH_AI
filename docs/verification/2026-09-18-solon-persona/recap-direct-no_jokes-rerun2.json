@@ -1,0 +1,24 @@
+[
+  {
+    "character": "recap",
+    "intensity": "direct",
+    "scenario": "no_jokes",
+    "voice": false,
+    "turns": [
+      {
+        "user": "Just give me the number, no jokes today please. Can I afford a £35 haircut?",
+        "reply": "A £35 haircut would use up most of your £41 daily safe-to-spend, leaving you with only £6 for everything else today. It would be better to wait until after payday on the 27th when your daily budget resets.",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 7795
+      },
+      {
+        "user": "and a £90 pair of boots on top?",
+        "reply": "No, a £35 haircut and a £90 pair of boots on top would not be advisable today. That's a total of £125, and your daily safe-to-spend is only £41. It's much better to wait until after payday on the 27th.",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 7809
+      }
+    ]
+  }
+]

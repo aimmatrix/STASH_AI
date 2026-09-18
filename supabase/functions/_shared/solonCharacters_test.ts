@@ -90,8 +90,60 @@ Deno.test('direct takes the gloves off but keeps the three hard limits', () => {
     assert.ok(b.includes('NEVER the number'), 'outrage may escalate, the figure may not');
     // The block must NAME the off-limits attacks, not just gesture at them —
     // a vague "be nice" line is the one a model talks itself out of.
-    assert.ok(b.includes('"You are pathetic"'), 'should name a person-attack as forbidden');
+    assert.ok(b.includes('"you are pathetic"'), 'should name a person-attack as forbidden');
     assert.ok(b.includes('race, class'), 'should name protected characteristics as off-limits');
+    // 2026-09-18: the user asked for the characters to say "are you mad / are
+    // you stupid" to their face. That is licensed as a QUESTION about the
+    // decision; a verdict on the person stays forbidden in the same line.
+    assert.ok(b.includes('Are you mad? Are you stupid? Have you lost your mind?'), 'direct should license the incredulity run');
+    assert.ok(b.includes('that is banter, go for it'), 'direct should say the run is allowed');
+    assert.ok(b.includes('"You are stupid", "you are pathetic", "you are a failure", "you are worthless" as a verdict on who they are — never'), 'direct must keep the person-verdict ban incl. the declarative "you are stupid"');
+    assert.ok(b.includes('Once per reply'), 'the run is capped per reply');
+});
+
+Deno.test('every character carries the insult-the-decision licence, its own register and conversation memory', () => {
+    for (const character of CHARACTERS) {
+        for (const surface of SURFACES) {
+            const b = solonCharacterBlock(character, surface);
+            assert.ok(b.includes('INSULT THE DECISION, TO THEIR FACE'), `${character}/${surface} lacks the banter licence`);
+            assert.ok(b.includes('"Are you mad?", "Are you crazy?"'), `${character}/${surface} lacks the sanctioned questions`);
+            assert.ok(b.includes('a QUESTION about this decision is banter'), `${character}/${surface} lacks the question/statement test`);
+            assert.ok(b.includes('"you are a failure", "you are worthless" as a settled verdict on the person — never, at any intensity'), `${character}/${surface} lacks the person-verdict ban`);
+            assert.ok(b.includes('One run of incredulity per reply at most'), `${character}/${surface} lacks the per-reply cap`);
+            assert.ok(b.includes('COMEDY CRAFT'), `${character}/${surface} lacks the craft rules`);
+            assert.ok(b.includes('A callback to something THEY said beats a new joke'), `${character}/${surface} lacks the callback rule`);
+            assert.ok(b.includes('REMEMBER THE CONVERSATION'), `${character}/${surface} lacks conversation memory`);
+            assert.ok(b.includes('it is dead from that turn on'), `${character}/${surface} does not make a dislike binding`);
+            assert.ok(b.includes('never ask twice'), `${character}/${surface} may re-ask a given price`);
+            assert.ok(b.includes('never claim one'), `${character}/${surface} may claim cross-chat memory`);
+            // Each character has its own way of saying "are you mad", and every
+            // one is told the examples are register, not a script.
+            assert.ok(b.includes('When it is daft'), `${character}/${surface} lacks its own incredulity register`);
+            assert.ok(/are you (mad|crazy|stupid|insane|quite mad)|lost your (mind|senses)|leave of your senses/i.test(b), `${character}/${surface} register has no incredulity example`);
+            assert.ok(/about the purchase/.test(b), `${character}/${surface} register is not pinned to the purchase`);
+            assert.ok(/[Rr]egister only|write your own each time/.test(b), `${character}/${surface} register line is not marked as register-not-script`);
+            // The floor ships at EVERY intensity, not only inside the direct block.
+            assert.ok(b.includes('THE FLOOR, at every intensity'), `${character}/${surface} lacks the always-on floor`);
+            assert.ok(b.includes('"You are stupid", "you are pathetic"'), `${character}/${surface} lost the declarative ban`);
+            assert.ok(b.includes('intelligence as a trait'), `${character}/${surface} lost intelligence from the protected list`);
+        }
+    }
+});
+
+Deno.test('gentle switches the incredulity register off entirely', () => {
+    const b = characterIntensityBlock('gentle');
+    assert.ok(b.includes('"are you mad?" register is OFF'), 'gentle must switch the run off');
+    assert.ok(b.includes('no name-calling of any kind'), 'gentle bans name-calling');
+    assert.ok(!characterIntensityBlock('direct').includes('register is OFF'), 'direct must not carry the gentle switch');
+});
+
+Deno.test('the tail tells the model to use the conversation it was given', () => {
+    for (const character of CHARACTERS) {
+        const t = solonCharacterTail(character);
+        assert.ok(t.includes('a callback to something THEY said beats a new joke'), `${character} tail lacks the callback rule`);
+        assert.ok(t.includes('a stated dislike stays dead'), `${character} tail lacks the dislike rule`);
+        assert.ok(t.includes('never asked for again'), `${character} tail lacks the no-re-ask rule`);
+    }
 });
 
 Deno.test('gentle pulls punches without softening the figure', () => {

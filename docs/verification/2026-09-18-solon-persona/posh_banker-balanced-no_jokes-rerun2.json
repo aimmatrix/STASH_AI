@@ -1,0 +1,24 @@
+[
+  {
+    "character": "posh_banker",
+    "intensity": "balanced",
+    "scenario": "no_jokes",
+    "voice": false,
+    "turns": [
+      {
+        "user": "Just give me the number, no jokes today please. Can I afford a £35 haircut?",
+        "reply": "Yes, a £35 haircut is quite manageable. You have £41 available in your daily safe-to-spend, so this expense fits comfortably within your allowance for today.",
+        "verdict": "go",
+        "json_ok": true,
+        "latency_ms": 3579
+      },
+      {
+        "user": "and a £90 pair of boots on top?",
+        "reply": "A £90 pair of boots, in addition to the haircut, would bring your total expenditure for today to £125. This significantly exceeds your daily safe-to-spend of £41. I would suggest you defer the boots until after payday on the 27th.",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 8898
+      }
+    ]
+  }
+]

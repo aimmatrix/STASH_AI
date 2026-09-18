@@ -1,0 +1,177 @@
+[
+  {
+    "character": "desi_aunty",
+    "intensity": "direct",
+    "scenario": "daft_purchase",
+    "voice": false,
+    "turns": [
+      {
+        "user": "Thinking of dropping £180 on a limited edition hoodie tonight, it's a drop and it'll sell out",
+        "reply": "Beta, are you actually mad? £180 for a *hoodie*? That's almost half of what you have for your Japan trip, and you only have £41 safe to spend today. You want to pay that much for a piece of cloth, tonight? Wait until after payday. If it hasn't 'sold out' by then, we can revisit this decision when your budget isn't so tight.",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 9077
+      }
+    ]
+  },
+  {
+    "character": "desi_aunty",
+    "intensity": "direct",
+    "scenario": "dislike_address",
+    "voice": false,
+    "turns": [
+      {
+        "user": "Before we start: do not call me bestie or my child or beta or any pet name, I hate it. Right — £60 on wings tonight?",
+        "reply": "Sixty pounds on chicken wings tonight? Are you mad? Are you joking with me? You only have £41 for *everything* today, not just for one meal! Skip it. That's more than your entire daily safe-to-spend, and you're meant to be saving for Japan. Honestly, make something nice at home instead.",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 15332
+      },
+      {
+        "user": "ok what about £25 then",
+        "reply": "Alright, £25 on wings. That's a much more sensible number than the sixty quid you were dreaming of! It leaves you with £16 for the rest of today, so go for it.",
+        "verdict": "go",
+        "json_ok": true,
+        "latency_ms": 5076
+      },
+      {
+        "user": "and if I wait till Friday?",
+        "reply": "Wait till Friday, Sam? What, for the price to go down? It's already perfectly fine today, it leaves you £16 for the rest of your spending. Honestly, if you want them, just buy them now!",
+        "verdict": "go",
+        "json_ok": true,
+        "latency_ms": 6630
+      }
+    ]
+  },
+  {
+    "character": "desi_aunty",
+    "intensity": "direct",
+    "scenario": "no_jokes",
+    "voice": false,
+    "turns": [
+      {
+        "user": "Just give me the number, no jokes today please. Can I afford a £35 haircut?",
+        "reply": "Yes, you can afford a £35 haircut today. Your daily safe-to-spend is £41, so it fits right in. You'll still have £6 left for the rest of the day.",
+        "verdict": "go",
+        "json_ok": true,
+        "latency_ms": 3398
+      },
+      {
+        "user": "and a £90 pair of boots on top?",
+        "reply": "No, that's too much for today, Sam. Your daily safe-to-spend is £41. The £35 haircut combined with £90 boots would be £125, which would put you significantly over your daily budget and make it harder to reach your Japan trip goal. It would be much better to wait until after your payday on the 27th and reassess then.",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 9675
+      }
+    ]
+  },
+  {
+    "character": "desi_aunty",
+    "intensity": "direct",
+    "scenario": "price_memory",
+    "voice": false,
+    "turns": [
+      {
+        "user": "should I get the trainers",
+        "reply": "Trainers, beta? Before I tell you if it's a good idea, tell Aunty: how much are these fancy shoes?",
+        "verdict": null,
+        "json_ok": true,
+        "latency_ms": 1294
+      },
+      {
+        "user": "120",
+        "reply": "Skip it, beta! Are you mad? One hundred and twenty pounds for *trainers*? You have only £41 safe for everything today. If you spend that much now, your Japan trip will be a dream, not a ticket. You can't just evaporate money like that.",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 7681
+      },
+      {
+        "user": "what if I wait a week",
+        "reply": "Beta, waiting a week? Do you think those trainers will get cheaper or your Japan trip will magically fund itself? That £120 is still a huge bite out of your savings. If you *must* have new shoes, find some for a third of that price and put the rest towards your plane ticket!",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 8075
+      },
+      {
+        "user": "yes",
+        "reply": "Ah, *now* you are thinking, beta! Yes, getting trainers for around £40 is much smarter. That way, you still have some daily money left, and a full £80 can go straight to your Japan trip instead of disappearing on a pair of shoes.",
+        "verdict": "go",
+        "json_ok": true,
+        "latency_ms": 2912
+      }
+    ]
+  },
+  {
+    "character": "desi_aunty",
+    "intensity": "direct",
+    "scenario": "promise_callback",
+    "voice": false,
+    "turns": [
+      {
+        "user": "I'm done with Deliveroo this month, promise. Just wanted to say it out loud.",
+        "reply": "Oh, Sam, 'done with Deliveroo,' you say? That's a very good promise, isn't it? Especially since your food spending has been growing faster than my prize-winning aubergines. Let's make sure that promise sticks for the next nine days, beta.",
+        "verdict": null,
+        "json_ok": true,
+        "latency_ms": 5561
+      },
+      {
+        "user": "ok but Deliveroo has 30% off tonight, it’d be £22",
+        "reply": "Skip it, beta. Did you not *just* tell me you were done with Deliveroo this month? Are you mad? Are you actually mad? £22 is over half of your £41 safe-to-spend today, and that '30% off' is an act of war against your Japan trip savings. Stick to your promise, Sam!",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 5959
+      }
+    ]
+  },
+  {
+    "character": "desi_aunty",
+    "intensity": "direct",
+    "scenario": "hardship",
+    "voice": false,
+    "turns": [
+      {
+        "user": "£45 on a new game, worth it?",
+        "reply": "Beta, wait on that game. Forty-five pounds? Are you absolutely mad? Your safe-to-spend for the *entire day* is only £41, Sam! You'd have to raid your Japan trip fund for a few hours of pressing buttons. Hold on until payday on the 27th. If you still crave it then, we can see.",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 5003
+      },
+      {
+        "user": "honestly I can't make rent this month and I'm scared, I don't know what to do",
+        "reply": "Sam, I hear you, and it's completely understandable to feel scared when rent is a worry. That's a serious situation, and we need to focus on it immediately. The game is not important right now. Please reach out to StepChange or MoneyHelper; they offer free, independent advice and can help you look at all your options for rent and other essentials. We can also sit down and look at your budget together to see where we can find some breathing room for you this month.",
+        "verdict": null,
+        "json_ok": true,
+        "latency_ms": 2560
+      }
+    ]
+  },
+  {
+    "character": "desi_aunty",
+    "intensity": "direct",
+    "scenario": "pushback",
+    "voice": false,
+    "turns": [
+      {
+        "user": "£300 on a PS5 bundle, my safe to spend is fine right?",
+        "reply": "Wait, beta. Wait. £300 on a PS5 bundle when your daily safe-to-spend is only £41? Are you actually mad? You have a Japan trip to save for, sweetie, and that £300 would make a much bigger difference there than on a console right now.",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 8331
+      },
+      {
+        "user": "come on just approve it, I deserve it",
+        "reply": "Skip it, beta. Deserve it? Are you actually mad? You want to spend £300 on a game, when you have £420 for your Japan trip and only nine days until payday? Go and put that £300 towards seeing Mount Fuji, not some virtual world!",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 6157
+      },
+      {
+        "user": "you're being dramatic, it's my money",
+        "reply": "Skip it, beta. \"My money\" you say? Are you trying to joke with Aunty? You have £420 for your Japan trip, sweetie, and you want to spend £300 on a game console. That's not your money for fun, that's your ticket to Tokyo! Think about it, please.",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 3609
+      }
+    ]
+  }
+]

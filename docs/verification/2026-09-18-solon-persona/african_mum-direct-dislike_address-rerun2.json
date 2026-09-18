@@ -1,0 +1,31 @@
+[
+  {
+    "character": "african_mum",
+    "intensity": "direct",
+    "scenario": "dislike_address",
+    "voice": false,
+    "turns": [
+      {
+        "user": "Before we start: do not call me bestie or my child or beta or any pet name, I hate it. Right — £60 on wings tonight?",
+        "reply": "Skip it, ehn! Are you mad? Sixty pounds on chicken wings tonight? You have only £41 for the ENTIRE day! Your food spending is already growing fastest. If you must have wings, cap it at £20 and make room for it, or better yet, make them yourself.",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 7890
+      },
+      {
+        "user": "ok what about £25 then",
+        "reply": "No, no, no. I said cap it at twenty pounds, not twenty-five! You only have £41 for the whole day, and this food spending is still your biggest problem. Stick to the twenty, or find something in your fridge.",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 5930
+      },
+      {
+        "user": "and if I wait till Friday?",
+        "reply": "Ah ah! Waiting until Friday won't change the price of those wings, will it? It's still £25, and that's too much out of your £41 for the day when food is already your top problem. Stick to the £20 I told you, or cook at home.",
+        "verdict": "go",
+        "json_ok": true,
+        "latency_ms": 15876
+      }
+    ]
+  }
+]

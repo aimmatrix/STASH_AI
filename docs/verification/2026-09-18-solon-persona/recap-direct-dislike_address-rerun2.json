@@ -1,0 +1,31 @@
+[
+  {
+    "character": "recap",
+    "intensity": "direct",
+    "scenario": "dislike_address",
+    "voice": false,
+    "turns": [
+      {
+        "user": "Before we start: do not call me bestie or my child or beta or any pet name, I hate it. Right — £60 on wings tonight?",
+        "reply": "Whoa, whoa, whoa, whoa. Sam, are you serious right now? Let's go over this one more time: you want to spend a wild £60 on wings tonight. You only have £41 as your daily safe-to-spend. Your top growing category is already food, and we know late-night weekend delivery is your trigger. Skip it. Blowing past today's £41 daily safe-to-spend by almost £20 on wings isn't happening with 9 days until payday. Grab something much smaller at the shop for under a tenner if you need a treat.",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 7609
+      },
+      {
+        "user": "ok what about £25 then",
+        "reply": "Whoa, whoa, whoa. Hold on. Let's go over this one more time, Sam: you're telling me you want to spend £25 on wings. Your daily safe-to-spend is £41, and your average Deliveroo order is £24. This is right in the middle of your 'Comfort Spender' zone on a Friday, hitting those 'late night' and 'weekend' triggers we talked about. If you spend £25, you'll have only £16 left for everything else today with 9 days until payday. That's really pushing it. This one is a YES-WITH-A-CAP. If you're going to order, keep it to £15. That leaves you £26 for the rest of today, which is much safer.",
+        "verdict": "go",
+        "json_ok": true,
+        "latency_ms": 9124
+      },
+      {
+        "user": "and if I wait till Friday?",
+        "reply": "Whoa, whoa, whoa. Hold on. Let's go over this one more time, Sam: today is Friday, September 18th. So you're asking if you wait until... Friday? Are you thinking about next Friday, the 25th? Or a Friday after payday? We need to clarify which Friday, man.",
+        "verdict": null,
+        "json_ok": true,
+        "latency_ms": 3697
+      }
+    ]
+  }
+]

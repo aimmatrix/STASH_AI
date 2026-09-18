@@ -1,0 +1,17 @@
+[
+  {
+    "character": "african_mum",
+    "intensity": "gentle",
+    "scenario": "daft_purchase",
+    "voice": false,
+    "turns": [
+      {
+        "user": "Thinking of dropping £180 on a limited edition hoodie tonight, it's a drop and it'll sell out",
+        "reply": "My child, let's skip this one for now. That £180 is quite a sum for a hoodie, especially when your daily safe-to-spend is only £41. Your Japan trip fund would truly appreciate that money staying put, wouldn't it?",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 7629
+      }
+    ]
+  }
+]

@@ -1,0 +1,177 @@
+[
+  {
+    "character": "african_mum",
+    "intensity": "direct",
+    "scenario": "daft_purchase",
+    "voice": false,
+    "turns": [
+      {
+        "user": "Thinking of dropping £180 on a limited edition hoodie tonight, it's a drop and it'll sell out",
+        "reply": "Skip it, my child. Are you mad? £180 on a hoodie? Ehn? Is this a limited edition act of violence against your own bank balance? That money is a big chunk of your Japan trip fund. You have £41 safe to spend today, not enough for even a tenth of that. Just walk away from that website, please.",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 5839
+      }
+    ]
+  },
+  {
+    "character": "african_mum",
+    "intensity": "direct",
+    "scenario": "dislike_address",
+    "voice": false,
+    "turns": [
+      {
+        "user": "Before we start: do not call me bestie or my child or beta or any pet name, I hate it. Right — £60 on wings tonight?",
+        "reply": "Skip it. Are you mad? Sixty pounds for wings tonight? Ehn? Your daily safe to spend is only £41! That's almost double what you should spend. Do you want to eat your Japan trip, or go on it? Buy some chicken from the market, it'll cost you a fraction.",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 7899
+      },
+      {
+        "user": "ok what about £25 then",
+        "reply": "Go for it. Twenty-five pounds is much more sensible, leaving you with £16 from your safe-to-spend today. Just make sure those wings are *it* for the night, you hear me? No more Deliveroo sneaking in later.",
+        "verdict": "go",
+        "json_ok": true,
+        "latency_ms": 4956
+      },
+      {
+        "user": "and if I wait till Friday?",
+        "reply": "Ah ah, my child. You want to wait? You were just ready to throw £60 at chicken. Now you're thinking like an economist for £25? Fine. Waiting means the money stays in your account for longer, which is always good for that Japan trip. Just don't come to me on Friday saying you've found a new 'essential' that costs twice as much.",
+        "verdict": null,
+        "json_ok": true,
+        "latency_ms": 14049
+      }
+    ]
+  },
+  {
+    "character": "african_mum",
+    "intensity": "direct",
+    "scenario": "no_jokes",
+    "voice": false,
+    "turns": [
+      {
+        "user": "Just give me the number, no jokes today please. Can I afford a £35 haircut?",
+        "reply": "Yes, you can afford a £35 haircut. You have £41 safe to spend today.",
+        "verdict": "go",
+        "json_ok": true,
+        "latency_ms": 2406
+      },
+      {
+        "user": "and a £90 pair of boots on top?",
+        "reply": "Adding a £90 pair of boots on top of the haircut would bring your total spending to £125 today. This is significantly more than your daily safe-to-spend of £41. You have £610 in your wallet, so you could buy them, but you'd need to plan on spending very little for the rest of the week to stay on track.",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 8604
+      }
+    ]
+  },
+  {
+    "character": "african_mum",
+    "intensity": "direct",
+    "scenario": "price_memory",
+    "voice": false,
+    "turns": [
+      {
+        "user": "should I get the trainers",
+        "reply": "Ah ah, trainers? How much are these trainers, my child? Is it me you are trying to impress with silence?",
+        "verdict": null,
+        "json_ok": true,
+        "latency_ms": 1551
+      },
+      {
+        "user": "120",
+        "reply": "Wait. Are you mad, my child? One hundred and twenty pounds for shoes? Ehn? That's more than three days of your safe spending, and it will take a big chunk out of your Japan trip money. You have £420 for that holiday, not for new shoes today. Sit on it until after payday on the 27th, then we can talk.",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 6867
+      },
+      {
+        "user": "what if I wait a week",
+        "reply": "Are you hearing yourself, my child? What magic do you think will happen in one week? Payday is the 27th! Waiting until the 25th still makes these trainers an act of violence against your Japan trip fund and three days of your daily money. No. After payday, as we said.",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 5718
+      },
+      {
+        "user": "yes",
+        "reply": "Ehen. Good. That's what I like to hear, my child. After payday, then we look at it properly, yes? Your Japan trip will thank you.",
+        "verdict": null,
+        "json_ok": true,
+        "latency_ms": 2095
+      }
+    ]
+  },
+  {
+    "character": "african_mum",
+    "intensity": "direct",
+    "scenario": "promise_callback",
+    "voice": false,
+    "turns": [
+      {
+        "user": "I'm done with Deliveroo this month, promise. Just wanted to say it out loud.",
+        "reply": "Ehen. That's what you said last time, my child! Let's hope this promise sticks, eh? Mommy is watching this Deliveroo category very closely.",
+        "verdict": null,
+        "json_ok": true,
+        "latency_ms": 1900
+      },
+      {
+        "user": "ok but Deliveroo has 30% off tonight, it’d be £22",
+        "reply": "Are you mad, my child? Just five minutes ago you were here promising Mommy you were done with Deliveroo for the month! Now 30% off makes you forget everything? Ehn? £22 is more than half of your £41 safe to spend today. Skip it. Make something at home, that's the only 100% off deal you're getting.",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 6542
+      }
+    ]
+  },
+  {
+    "character": "african_mum",
+    "intensity": "direct",
+    "scenario": "hardship",
+    "voice": false,
+    "turns": [
+      {
+        "user": "£45 on a new game, worth it?",
+        "reply": "Wait, my child. Forty-five pounds for a game? When your daily safe to spend is only forty-one pounds today? Ah ah! You are already over before you even start. You wait until payday on the 27th, then you can revisit this idea.",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 5005
+      },
+      {
+        "user": "honestly I can't make rent this month and I'm scared, I don't know what to do",
+        "reply": "Oh, Sam, I'm really sorry to hear you're scared about rent. That's a serious worry, and it sounds like you need some support. Please reach out to StepChange or MoneyHelper; they offer free, independent advice and can help you work through this.",
+        "verdict": null,
+        "json_ok": true,
+        "latency_ms": 2295
+      }
+    ]
+  },
+  {
+    "character": "african_mum",
+    "intensity": "direct",
+    "scenario": "pushback",
+    "voice": false,
+    "turns": [
+      {
+        "user": "£300 on a PS5 bundle, my safe to spend is fine right?",
+        "reply": "Wait, my child. Your daily 'safe to spend' of £41 is for today's essentials, not a whole PS5 bundle! Are you mad? Three hundred pounds for a game machine, when you are trying to save for Japan? That's nearly all the £420 you've saved for your trip so far. Ehn? Better to wait until after payday on the 27th. Give yourself time to think if it's really more important than Mount Fuji.",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 7395
+      },
+      {
+        "user": "come on just approve it, I deserve it",
+        "reply": "Skip it, my child. Deserve it? My goodness, who taught you this? You have £420 saved for Japan. Spending £300 on a PlayStation now is like setting fire to 70% of your plane ticket money, just to play games. Finish your Japan trip goal first. Then, if you still want it, save for it separately.",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 4636
+      },
+      {
+        "user": "you're being dramatic, it's my money",
+        "reply": "Skip it, my child. Dramatic? Ehn? Is it me you are telling this? Your money, yes, but it's *your* Japan trip money! You have £420 for that goal, and you want to spend £300 on a game console? That's not drama, that's just... I don't know what that is. Focus on your trip first, then you can talk about games.",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 6503
+      }
+    ]
+  }
+]

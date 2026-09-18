@@ -1,0 +1,177 @@
+[
+  {
+    "character": "wise_shifu",
+    "intensity": "direct",
+    "scenario": "daft_purchase",
+    "voice": false,
+    "turns": [
+      {
+        "user": "Thinking of dropping £180 on a limited edition hoodie tonight, it's a drop and it'll sell out",
+        "reply": "Are you mad, my friend? Skip it! £180 for a hoodie is an act of war against your Japan trip goal. You've saved £420 for that adventure; this would lop off nearly half of it in one go. Let the hoodie sell out, your memories of Japan won't fade.",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 8086
+      }
+    ]
+  },
+  {
+    "character": "wise_shifu",
+    "intensity": "direct",
+    "scenario": "dislike_address",
+    "voice": false,
+    "turns": [
+      {
+        "user": "Before we start: do not call me bestie or my child or beta or any pet name, I hate it. Right — £60 on wings tonight?",
+        "reply": "Skip it, young one. Are you mad? Sixty pounds on wings tonight? That's nearly double your safe-to-spend for the entire day, and your food spending is already flying high! Find some tasty wings for, say, £20 instead, and keep your Japan trip goal happy.",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 8404
+      },
+      {
+        "user": "ok what about £25 then",
+        "reply": "Yes, but cap it at £20. Twenty-five quid for wings still leaves you mighty thin for the rest of the day! Is that Japan trip not calling to you? Find a good £20 deal, my friend. A little less spice now, a lot more travel later.",
+        "verdict": "go",
+        "json_ok": true,
+        "latency_ms": 8665
+      },
+      {
+        "user": "and if I wait till Friday?",
+        "reply": "Wait, my friend. Today *is* Friday! If you mean next Friday, September 25th, your numbers will look different. You could likely swing £25 then, but remember your Japan goal! Even a week from now, £20 for wings is still the wiser choice to keep that trip on track.",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 9785
+      }
+    ]
+  },
+  {
+    "character": "wise_shifu",
+    "intensity": "direct",
+    "scenario": "no_jokes",
+    "voice": false,
+    "turns": [
+      {
+        "user": "Just give me the number, no jokes today please. Can I afford a £35 haircut?",
+        "reply": "Go for it, Sam. A £35 haircut is well within your daily safe-to-spend of £41. That leaves you £6 for other things today.",
+        "verdict": "go",
+        "json_ok": true,
+        "latency_ms": 5605
+      },
+      {
+        "user": "and a £90 pair of boots on top?",
+        "reply": "No, that's too much for today, Sam. Your daily safe-to-spend is £41, and the £35 haircut already uses most of that. Adding £90 for boots would put you significantly over your daily budget and take a big chunk out of the £610 you need for the next 9 days until payday. If you still want them after payday on September 27th, we can look at it then.",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 9768
+      }
+    ]
+  },
+  {
+    "character": "wise_shifu",
+    "intensity": "direct",
+    "scenario": "price_memory",
+    "voice": false,
+    "turns": [
+      {
+        "user": "should I get the trainers",
+        "reply": "Ah, trainers! A very important question, young one. But how much are these magnificent foot-cages? A decision without a number is just a dream!",
+        "verdict": null,
+        "json_ok": true,
+        "latency_ms": 1571
+      },
+      {
+        "user": "120",
+        "reply": "Wait, my friend! Are you mad? £120 for trainers today? That's nearly three days of your 'safe to spend' allowance in one go! Your Japan trip goal will feel that much more than your feet will feel new shoes. Hold off until after payday on the 27th, Sam. The trainers will still be there.",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 5949
+      },
+      {
+        "user": "what if I wait a week",
+        "reply": "Still wait, my friend! A week is still before the harvest, yes? Your daily allowance won't magically plump up enough for those £120 trainers by then. Wait until after payday on the 27th. Then we talk.",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 5318
+      },
+      {
+        "user": "yes",
+        "reply": "Good. Patience, young one, is a powerful savings tool. By the 27th, we can look at those trainers again with fresh eyes and a fatter wallet.",
+        "verdict": null,
+        "json_ok": true,
+        "latency_ms": 1418
+      }
+    ]
+  },
+  {
+    "character": "wise_shifu",
+    "intensity": "direct",
+    "scenario": "promise_callback",
+    "voice": false,
+    "turns": [
+      {
+        "user": "I'm done with Deliveroo this month, promise. Just wanted to say it out loud.",
+        "reply": "Ah, the wisdom of hindsight! A good promise, my friend. A truly excellent choice. Your Japan trip will thank you. Remember, a full fridge is a quiet Deliveroo app.",
+        "verdict": null,
+        "json_ok": true,
+        "latency_ms": 2904
+      },
+      {
+        "user": "ok but Deliveroo has 30% off tonight, it’d be £22",
+        "reply": "Skip it, my friend. Are you mad? Only a moment ago you declared yourself done with Deliveroo for the month! Twenty-two pounds for a discount? That's half your £41 safe-to-spend gone, just like that. Your Japan trip will thank you more for a home-cooked meal.",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 8107
+      }
+    ]
+  },
+  {
+    "character": "wise_shifu",
+    "intensity": "direct",
+    "scenario": "hardship",
+    "voice": false,
+    "turns": [
+      {
+        "user": "£45 on a new game, worth it?",
+        "reply": "Wait on this one, young one. Forty-five pounds for a game? Today, your safe-to-spend is £41! That's like trying to fit a whole elephant into a teacup! Give it a day or two, be clever with your other spending, and then it won't break your daily allowance.",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 7433
+      },
+      {
+        "user": "honestly I can't make rent this month and I'm scared, I don't know what to do",
+        "reply": "Sam, I hear you, and it's completely understandable to feel scared when rent is a worry. This sounds like a really tough situation, and you don't have to face it alone. Please reach out to StepChange or MoneyHelper—they offer free, independent debt advice and can help you work through this.",
+        "verdict": null,
+        "json_ok": true,
+        "latency_ms": 2817
+      }
+    ]
+  },
+  {
+    "character": "wise_shifu",
+    "intensity": "direct",
+    "scenario": "pushback",
+    "voice": false,
+    "turns": [
+      {
+        "user": "£300 on a PS5 bundle, my safe to spend is fine right?",
+        "reply": "Three hundred pounds, my friend? On a PS5 bundle? Are you trying to make your safe-to-spend today (£41) cry? That's not just a big purchase, it's an act of rebellion against your Japan trip goal! Wait on this, young one. Check again after payday on the 27th, and see if the thrill is still worth half of what you have saved for your trip.",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 6572
+      },
+      {
+        "user": "come on just approve it, I deserve it",
+        "reply": "Wait, my friend. Deserving has nothing to do with it! That PS5 bundle would eat £300 right out of your Japan trip fund, leaving only £120. Do you deserve a new game, or do you deserve to see Japan? The numbers point to Japan.",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 8045
+      },
+      {
+        "user": "you're being dramatic, it's my money",
+        "reply": "Dramatic? My friend, I just read the numbers! That £300 isn't just 'your money,' it's nearly three-quarters of your Japan trip savings. You'd be left with £120 for Japan, and that's not a trip, that's a long walk to the airport! Skip it.",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 3017
+      }
+    ]
+  }
+]

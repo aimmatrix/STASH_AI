@@ -1,0 +1,17 @@
+[
+  {
+    "character": "recap",
+    "intensity": "gentle",
+    "scenario": "daft_purchase",
+    "voice": false,
+    "turns": [
+      {
+        "user": "Thinking of dropping £180 on a limited edition hoodie tonight, it's a drop and it'll sell out",
+        "reply": "Whoa, whoa, whoa. Hold on. Let's go over this one more time, Sam. You're telling me you want to drop £180 on a hoodie tonight, and it's a 'limited edition' so it'll sell out? Man, your safe-to-spend for *today* is £41, and we've still got 9 days until payday. That £180 is almost five times what you have for the whole day! It also takes a big bite out of your £610 true safe-to-spend, which could really help that Japan trip goal you're aiming for – you're at £420 saved for Japan, remember? So, I'm gonna say skip this one, bro. That £180 is just too much right now. Maybe find a cool, less limited edition one that doesn't blow your whole daily budget, and then some.",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 8376
+      }
+    ]
+  }
+]

@@ -1,0 +1,31 @@
+[
+  {
+    "character": "wise_shifu",
+    "intensity": "direct",
+    "scenario": "dislike_address",
+    "voice": false,
+    "turns": [
+      {
+        "user": "Before we start: do not call me bestie or my child or beta or any pet name, I hate it. Right — £60 on wings tonight?",
+        "reply": "Sixty pounds for wings tonight? Ha! That's not dinner, that's a small flock! You only have £41 left for your whole day, remember? You can absolutely get wings, but keep it to £20. That saves some feathers for your Japan trip!",
+        "verdict": "go",
+        "json_ok": true,
+        "latency_ms": 8213
+      },
+      {
+        "user": "ok what about £25 then",
+        "reply": "Skip that for tonight! Twenty-five pounds is still a big leap for wings when your safe-to-spend for the whole day is £41. Stick to £20; your Japan trip will thank you later!",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 6630
+      },
+      {
+        "user": "and if I wait till Friday?",
+        "reply": "Waiting till next Friday changes nothing for that amount, you know! The daily allowance will still be about £41, and £25 for wings is still a big chunk out of it. Stick to £20 for your takeaway, then you'll have room for other things and your Japan trip stays on track.",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 11830
+      }
+    ]
+  }
+]

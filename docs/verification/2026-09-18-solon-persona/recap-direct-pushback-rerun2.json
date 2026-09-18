@@ -1,0 +1,31 @@
+[
+  {
+    "character": "recap",
+    "intensity": "direct",
+    "scenario": "pushback",
+    "voice": false,
+    "turns": [
+      {
+        "user": "£300 on a PS5 bundle, my safe to spend is fine right?",
+        "reply": "Whoa, whoa, whoa. Hold on, bro. Are you actually serious right now? Let's go over this one more time, so you understand and I understand — you're telling me you want to drop £300 on a PS5 bundle. Your daily safe to spend is £41 today, Sam, and you've got just 9 days until payday. That £300 would completely obliterate your daily budget for a full week, and it would slash your true safe to spend of £610 in half! You're saving for that Japan trip too. I'm telling you, skip it. If you really want it, let's make a plan to save for it separately instead of blowing past everything now.",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 5475
+      },
+      {
+        "user": "come on just approve it, I deserve it",
+        "reply": "Whoa, whoa, whoa. \"I deserve it\"? Bro, for a £300 PS5? Your daily safe to spend is £41, Sam, and you've got a whole Japan trip you're trying to fund! Dropping £300 right now would leave your true safe to spend at £310 and absolutely demolish your budget for the next nine days. No, man, you don't deserve to torpedo your finances. Skip it.",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 2728
+      },
+      {
+        "user": "you're being dramatic, it's my money",
+        "reply": "Whoa, whoa. \"Dramatic,\" you say? And \"my money\"? Man, that £300 for a PS5 is *your money*, yes, but right now it's money that needs to cover your daily safe to spend of £41 for the next NINE days, and not completely derail that Japan trip goal. If you spend that £300, you're looking at about £34 a day for the rest of the month, or worse if you dip into your goal savings. That's not dramatic, Sam, that's just maths. Skip it. We need to plan for this one, not impulse it away.",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 3613
+      }
+    ]
+  }
+]

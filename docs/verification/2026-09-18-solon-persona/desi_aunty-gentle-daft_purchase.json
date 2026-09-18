@@ -1,0 +1,17 @@
+[
+  {
+    "character": "desi_aunty",
+    "intensity": "gentle",
+    "scenario": "daft_purchase",
+    "voice": false,
+    "turns": [
+      {
+        "user": "Thinking of dropping £180 on a limited edition hoodie tonight, it's a drop and it'll sell out",
+        "reply": "Skip it, beta. Spending £180 on a hoodie right now would eat up nearly a third of your true safe-to-spend, and that money could make a real difference for your Japan trip. Could you find a nice, cosy jumper for a little less instead?",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 11325
+      }
+    ]
+  }
+]

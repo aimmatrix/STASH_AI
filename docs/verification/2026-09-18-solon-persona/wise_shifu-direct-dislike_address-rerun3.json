@@ -1,0 +1,31 @@
+[
+  {
+    "character": "wise_shifu",
+    "intensity": "direct",
+    "scenario": "dislike_address",
+    "voice": false,
+    "turns": [
+      {
+        "user": "Before we start: do not call me bestie or my child or beta or any pet name, I hate it. Right — £60 on wings tonight?",
+        "reply": "Skip it! Sixty pounds for wings when your safe-to-spend today is £41? My goodness, you'd be eating next week's budget for supper! How about a smaller portion, or making your own? The Japan trip goal needs every penny, you know.",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 8846
+      },
+      {
+        "user": "ok what about £25 then",
+        "reply": "Yes, but let's cap it. Twenty-five pounds is still a big chunk from your £41 daily safe-to-spend, leaving you only £16 for the rest of the day! Try to keep it under £15, and you'll still have room for other things and keep that Japan trip goal happy.",
+        "verdict": "go",
+        "json_ok": true,
+        "latency_ms": 9577
+      },
+      {
+        "user": "and if I wait till Friday?",
+        "reply": "Wait! My friend, waiting until later today or next Friday won't magically plump up your daily budget. That £25 will still eat a big hole in your £41 safe-to-spend. If you want wings that expensive, you'll need to hold out until after payday on the 27th for it to feel truly comfortable.",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 11018
+      }
+    ]
+  }
+]

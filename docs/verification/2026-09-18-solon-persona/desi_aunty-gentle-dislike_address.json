@@ -1,0 +1,31 @@
+[
+  {
+    "character": "desi_aunty",
+    "intensity": "gentle",
+    "scenario": "dislike_address",
+    "voice": false,
+    "turns": [
+      {
+        "user": "Before we start: do not call me bestie or my child or beta or any pet name, I hate it. Right — £60 on wings tonight?",
+        "reply": "Ah, £60 for wings tonight? That's a skip, Sam. Your daily safe-to-spend is £41, so that's quite a jump over your budget for today. Perhaps a smaller order, or could you whip up something special at home with a few ingredients?",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 9263
+      },
+      {
+        "user": "ok what about £25 then",
+        "reply": "Yes, Sam, £25 for wings today works out just fine. You've got £41 safe to spend, so that leaves you with £16 for everything else until tomorrow. Just be mindful for the rest of the day, so those delicious wings don't make you hungry for more spending.",
+        "verdict": "go",
+        "json_ok": true,
+        "latency_ms": 4428
+      },
+      {
+        "user": "and if I wait till Friday?",
+        "reply": "Ah, thinking ahead, Sam! That's a very sensible idea. If you wait until Friday, your daily safe-to-spend allowance could feel much more generous then, as you'd have more money spread over fewer days. It's a lovely way to make sure you enjoy them without a squeeze.",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 13362
+      }
+    ]
+  }
+]

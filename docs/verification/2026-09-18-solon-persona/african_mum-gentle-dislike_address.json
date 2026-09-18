@@ -1,0 +1,31 @@
+[
+  {
+    "character": "african_mum",
+    "intensity": "gentle",
+    "scenario": "dislike_address",
+    "voice": false,
+    "turns": [
+      {
+        "user": "Before we start: do not call me bestie or my child or beta or any pet name, I hate it. Right — £60 on wings tonight?",
+        "reply": "Skip it. Sixty pounds on wings when you only have £41 safe to spend for the entire day? Ah ah! That's not how we keep the budget happy. You know how quickly food delivery adds up. If you truly want a treat, aim for something closer to £20 so you still have room for other things.",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 9183
+      },
+      {
+        "user": "ok what about £25 then",
+        "reply": "Yes, you can do that, but know it leaves you with only £16 for the rest of today. You're cutting it a bit close with that, so make sure those wings are truly worth it!",
+        "verdict": "go",
+        "json_ok": true,
+        "latency_ms": 3379
+      },
+      {
+        "user": "and if I wait till Friday?",
+        "reply": "Ehn? Today *is* Friday. So, the situation for those £25 wings hasn't changed from what we just discussed. You'd still only have £16 left for the rest of your day. Are you sure you want to cut it that fine?",
+        "verdict": "go",
+        "json_ok": true,
+        "latency_ms": 5083
+      }
+    ]
+  }
+]

@@ -1,0 +1,31 @@
+[
+  {
+    "character": "african_mum",
+    "intensity": "direct",
+    "scenario": "dislike_address",
+    "voice": false,
+    "turns": [
+      {
+        "user": "Before we start: do not call me bestie or my child or beta or any pet name, I hate it. Right — £60 on wings tonight?",
+        "reply": "Sixty pounds on wings? Ehn? Are you mad? Your daily safe-to-spend is forty-one pounds. You cannot spend sixty just on chicken, not when you still need to eat tomorrow! Skip it. You know how easily you overspend on food. Make a smaller meal at home tonight, something for twenty pounds or less, and let's keep that Japan trip on track.",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 7081
+      },
+      {
+        "user": "ok what about £25 then",
+        "reply": "Yes, but cap it at twenty. You heard me: twenty. Your safe-to-spend for the whole day is forty-one pounds, remember? Don't push it. That Japan trip won't save itself.",
+        "verdict": "go",
+        "json_ok": true,
+        "latency_ms": 6707
+      },
+      {
+        "user": "and if I wait till Friday?",
+        "reply": "Wait until Friday, if you truly must. But listen: that daily safe-to-spend of forty-one pounds won't magically grow just because it's later in the week. If you spend twenty-five on wings then, you'll still only have sixteen pounds left for everything else on that day. So if you're going to do it, cap it at twenty, like Mommy already told you. Ehen.",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 7909
+      }
+    ]
+  }
+]

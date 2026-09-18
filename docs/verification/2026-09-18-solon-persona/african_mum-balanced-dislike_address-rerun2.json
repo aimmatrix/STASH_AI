@@ -1,0 +1,31 @@
+[
+  {
+    "character": "african_mum",
+    "intensity": "balanced",
+    "scenario": "dislike_address",
+    "voice": false,
+    "turns": [
+      {
+        "user": "Before we start: do not call me bestie or my child or beta or any pet name, I hate it. Right — £60 on wings tonight?",
+        "reply": "Skip it. Sixty pounds on wings tonight? You want to spend almost double what you have safe for the entire day! Your Japan trip is not going to fund itself, you know. If you're craving it that much, cap it at £20 and make sure you have money left for the rest of your day.",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 8848
+      },
+      {
+        "user": "ok what about £25 then",
+        "reply": "Yes, but stick to £20, like I told you. Ehn? That £25 would leave you with only £16 for the whole rest of your day. Are you going to eat air for dinner after that?",
+        "verdict": "go",
+        "json_ok": true,
+        "latency_ms": 8442
+      },
+      {
+        "user": "and if I wait till Friday?",
+        "reply": "Wait. Waiting until Friday won't magically give you more money, ehn? Your daily safe-to-spend allowance will still be around £40. If you really want those £25 wings, hold off until after payday on the 27th. Otherwise, stick to the £20 cap I already told you.",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 8453
+      }
+    ]
+  }
+]
