@@ -6,9 +6,9 @@ identities remain available, so installed shortcuts keep working.
 
 | Action | Built-in phrase | Result |
 | --- | --- | --- |
-| Log Spoken Expense | “Log expense in Stash AI” | Siri asks what you spent. Say “I just spent £10 at McDonald’s”; Stash records an expense and debits the manual wallet, then Siri reads the confirmation. |
+| Log Spoken Expense | “Log expense in Stash AI” | Siri asks what you spent. Say “I just spent £15 at Sainsbury’s”; Stash records a £15 Food expense and debits the manual wallet once, then Siri reads the confirmation. |
 | Next Subscription | “When is my next subscription in Stash AI?” | Reads the merchant, original-currency amount and next billing date. |
-| Call Solon | “Call Solon in Stash AI” | Checks the normal call entitlement, then enters the voice call, preserving free-call eligibility. |
+| Call Solon | “Call Solon in Stash AI”, “Call an African mom in Stash AI”, or “Call an African mum in Stash AI” | Checks the normal call entitlement, then enters the voice call with the user's selected voice, preserving free-call eligibility. All phrases invoke the same action. |
 | Daily Safe to Spend | “What’s my daily safe to spend in Stash AI?” or “How much do I have left in my daily safe to spend in Stash AI?” | Reads today’s remaining allowance using the dashboard calculation and active-runway override. |
 
 These are foreground actions: Stash opens and its existing vault unlock applies.
@@ -22,7 +22,12 @@ remains available in the expense form.
 
 The Shortcuts action accepts a String parameter, so a user can pass Dictate Text
 or another shortcut's output into Log Spoken Expense. A custom shortcut named
-“Call Solon” removes the app-name suffix. Bare arbitrary sentences cannot be
+“Call Solon” or “Call an African mom” removes the app-name suffix. Both use the
+**Call Solon** action. These aliases leave the selected Solon character in place.
+The setup sheet in Profile → App & security → Siri Shortcuts includes instructions
+and an **Open Shortcuts** button. For an expense shortcut, set **Expense** to
+**Ask Each Time**, or pass the output of **Dictate Text** into **Log Spoken Expense**.
+Bare arbitrary sentences cannot be
 promised to dispatch to this app on every Siri version: the reliable built-in path
 is the registered app phrase followed by Siri's expense prompt. The setup sheet
 explains both built-in and named shortcuts. Apple's documentation covers
@@ -37,7 +42,9 @@ The route waits for session/onboarding/vault gates, reads the request, and sends
 spoken result through the mailbox. The native intent deletes request and reply
 when it finishes or is cancelled. No auth tokens are copied into the App Group.
 The call screen is opened after native code consumes the result and Stash becomes active, to avoid starting
-the microphone while the intent is still waiting.
+the microphone while the intent is still waiting. The Siri action loads the signed-in
+user's selected Solon voice before navigation so a cold launch has it ready for the
+first greeting, and rechecks authentication and vault unlock after that load.
 
 `log_siri_expense` binds the operation to `auth.uid()` and the expected user, checks
 wallet currency under a row lock, and inserts the transaction and subtracts from
@@ -76,3 +83,12 @@ metadata extraction and English shortcut phrase training. Local verification use
 `CODE_SIGNING_ALLOWED=NO SENTRY_DISABLE_AUTO_UPLOAD=true`; the first packaging
 attempt stopped at the existing Sentry upload configuration (missing organization).
 No database migration, store build, or production deployment was performed.
+
+Verified locally on 2026-09-18 after adding the mom/mum aliases and cold-launch
+voice loading: the Siri/native-auth suites (74 tests), voice-store regressions,
+TypeScript, Swift type checking and SQL smoke test passed. Scoped ESLint had no
+errors (two existing require-import warnings in the route test). The full Debug
+simulator build passed for arm64 and x86_64 with code signing and Sentry upload
+disabled. Its generated App Intents metadata contains all four African mom/mum
+aliases on `CallSolonAppIntent`. Physical-device phrase recognition and audio
+handoff remain release checks; this change does not deploy the database or app.

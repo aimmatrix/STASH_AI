@@ -2,6 +2,9 @@ import { parseSiriExpense, SiriInputError } from '../lib/siriExpense';
 
 describe('spoken expenses', () => {
     test.each([
+        ["I just spent £15 at Sainsbury's", 15, "Sainsbury's", 'Food'],
+        ['I just spent fifteen pounds at Sainsbury’s.', 15, 'Sainsbury’s', 'Food'],
+        ['I spent 15 pounds at Sainsburys', 15, 'Sainsburys', 'Food'],
         ["I just spent £10 at McDonald's", 10, "McDonald's", 'Food'],
         ["I spent ten pounds at McDonald’s", 10, 'McDonald’s', 'Food'],
         ['spent 10.50 at Costa', 10.5, 'Costa', 'Food'],

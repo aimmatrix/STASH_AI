@@ -52,11 +52,11 @@ enum StashSiriRequest {
 @available(iOS 16.0, *)
 struct LogSpokenExpenseAppIntent: AppIntent {
   static var title: LocalizedStringResource = "Log Spoken Expense"
-  static var description = IntentDescription("Log a purchase from a sentence such as I just spent £10 at McDonald's. Uses your manual wallet.")
+  static var description = IntentDescription("Log a purchase from a sentence such as I just spent £15 at Sainsbury's. Uses your manual wallet.")
   static var openAppWhenRun: Bool = true
   static var authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
-  @Parameter(title: "Expense", requestValueDialog: "What did you spend? For example, I just spent ten pounds at McDonald's.")
+  @Parameter(title: "Expense", requestValueDialog: "What did you spend? For example, I just spent fifteen pounds at Sainsbury's.")
   var expense: String
 
   static var parameterSummary: some ParameterSummary { Summary("Log \(\.$expense)") }
@@ -146,7 +146,13 @@ struct StashAIAppShortcuts: AppShortcutsProvider {
       "Next subscription in \(.applicationName)"
     ], shortTitle: "Next Subscription", systemImageName: "calendar")
     AppShortcut(intent: CallSolonAppIntent(), phrases: [
-      "Call Solon in \(.applicationName)", "Talk to Solon in \(.applicationName)"
+      "Call Solon in \(.applicationName)", "Talk to Solon in \(.applicationName)",
+      // These are aliases for the same call, using the user's selected voice.
+      // App-name-free versions are available via user-named Shortcuts.
+      "Call an African mom in \(.applicationName)",
+      "Call an African mum in \(.applicationName)",
+      "Call African mom in \(.applicationName)",
+      "Call African mum in \(.applicationName)"
     ], shortTitle: "Call Solon", systemImageName: "phone.fill")
     AppShortcut(intent: DailySafeToSpendAppIntent(), phrases: [
       "What's my daily safe to spend in \(.applicationName)",

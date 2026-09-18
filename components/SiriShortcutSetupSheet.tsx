@@ -1,6 +1,6 @@
 import { Mic, X } from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';
-import { Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { Linking, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 
@@ -16,7 +16,7 @@ const COPY: Record<Shortcut, { label: string; intentName: string; suggestedName:
     expense: {
         label: 'Log spending', intentName: 'Log Spoken Expense', suggestedName: 'Log expense',
         phrase: 'Hey Siri, log expense in Stash AI',
-        detail: 'When Siri asks what you spent, say “I just spent £10 at McDonald’s.” Stash saves the purchase and deducts it from your manual wallet. You can also pass dictated text into this action in Shortcuts.',
+        detail: 'When Siri asks what you spent, say “I just spent £15 at Sainsbury’s.” Stash automatically saves the purchase and deducts £15 from your manual wallet. Start with the phrase above so Siri knows to use Stash.',
     },
     subscription: {
         label: 'Add subscription', intentName: 'Quick Subscription', suggestedName: 'Add subscription',
@@ -31,7 +31,7 @@ const COPY: Record<Shortcut, { label: string; intentName: string; suggestedName:
     'call-solon': {
         label: 'Call Solon', intentName: 'Call Solon', suggestedName: 'Call Solon',
         phrase: 'Hey Siri, call Solon in Stash AI',
-        detail: 'Goes straight into your Solon voice call. Your usual call access and microphone permission apply.',
+        detail: 'Opens your Solon voice call with your selected voice. You can also say “Call an African mom in Stash AI” or “Call an African mum in Stash AI”. Your usual call access and microphone permission apply.',
     },
     'safe-to-spend': {
         label: 'Safe to spend', intentName: 'Daily Safe to Spend', suggestedName: 'What is my daily safe to spend',
@@ -42,8 +42,11 @@ const COPY: Record<Shortcut, { label: string; intentName: string; suggestedName:
 
 export function SiriShortcutSetupSheet({ visible, onClose, initialShortcut = 'expense' }: Props) {
     const [active, setActive] = useState<Shortcut>(initialShortcut);
+    const [shortcutsError, setShortcutsError] = useState(false);
 
-    useEffect(() => { if (visible) setActive(initialShortcut); }, [visible, initialShortcut]);
+    useEffect(() => {
+        if (visible) { setActive(initialShortcut); setShortcutsError(false); }
+    }, [visible, initialShortcut]);
 
     if (Platform.OS !== 'ios') return null;
 
@@ -86,7 +89,17 @@ export function SiriShortcutSetupSheet({ visible, onClose, initialShortcut = 'ex
                             <Step n={1} text={'Open Shortcuts, tap +, and search for Stash AI.'} />
                             <Step n={2} text={`Add “${copy.intentName}”${active === 'expense' ? ' and set Expense to Ask Each Time' : ''}.`} />
                             <Step n={3} text={`Name the shortcut “${copy.suggestedName}”. Then say “Hey Siri, ${copy.suggestedName.toLowerCase()}”.`} />
+                            {active === 'call-solon' && <Text style={styles.tipBody}>For “Hey Siri, call an African mom”, create another shortcut with the same “Call Solon” action and name it “Call an African mom”. You can use “mum” in the name instead.</Text>}
+                            {active === 'expense' && <Text style={styles.tipBody}>For a dictation shortcut, add “Dictate Text” before “Log Spoken Expense” and use its result as Expense. Each run logs a new purchase; check Activity before repeating an unconfirmed request.</Text>}
                             <Text style={styles.tipBody}>Siri recognises phrases differently across iOS versions and languages. A named shortcut gives you a short phrase without saying the app name.</Text>
+                            <Pressable accessibilityRole="button" style={styles.shortcutsBtn} onPress={async () => {
+                                setShortcutsError(false);
+                                try { await Linking.openURL('shortcuts://'); }
+                                catch { setShortcutsError(true); }
+                            }}>
+                                <Text style={styles.shortcutsBtnText}>Open Shortcuts</Text>
+                            </Pressable>
+                            {shortcutsError && <Text style={styles.tipBody} accessibilityRole="alert">Could not open Shortcuts. Open the Shortcuts app from your Home Screen, or install it from the App Store.</Text>}
                         </View>
                     </ScrollView>
 
@@ -256,6 +269,8 @@ const styles = StyleSheet.create({
         paddingVertical: 14,
         alignItems: 'center',
     },
+    shortcutsBtn: { paddingVertical: 12, marginTop: 8, alignItems: 'center', borderRadius: 10, backgroundColor: '#E2E8F0' },
+    shortcutsBtnText: { color: '#0F172A', fontWeight: '600', fontSize: 14 },
     doneBtnText: {
         color: '#FFFFFF',
         fontSize: 15,

@@ -294,12 +294,12 @@ export default function AppSecurityScreen() {
                         onPress={() => setSiriSheetOpen(true)}
                         accessible={true}
                         accessibilityRole="button"
-                        accessibilityLabel="Set up Siri Shortcut for Quick Expense or Quick Subscription"
+                        accessibilityLabel="Set up Siri for spending, Solon calls, subscriptions and safe to spend"
                     >
                         <View style={styles.rowMain}>
                             <Text style={styles.rowLabel}>Siri Shortcuts</Text>
                             <Text style={styles.rowHint}>
-                                Set up "Hey Siri, log expense" or "Hey Siri, add subscription" — works even when the app is closed.
+                                Log spending or call Solon with Siri. Set up your own phrases, including "Call an African mom".
                             </Text>
                         </View>
                         <View style={styles.rowRight}>

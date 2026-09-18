@@ -3,6 +3,7 @@ import { parseSiriExpense, SiriInputError } from './siriExpense';
 import { spokenMoney, subscriptionReply } from './siriSubscriptions';
 import { emitDashboardInvalidate } from './offlineEvents';
 import { canUseSolonCall } from './subscription';
+import { loadSolonCharacter } from '../hooks/useSolonCharacter';
 import type { SiriRequest } from './siriMailbox';
 
 export interface SiriActionResult { reply: string; route?: '/solon-call' | '/solon-call?freeCall=1' }
@@ -20,6 +21,10 @@ export async function performSiriAction(request: SiriRequest, userId: string, is
         const access = await canUseSolonCall();
         await assertCurrent();
         if (!access.allowed) return { reply: 'A Solon call is not available on your plan right now. Open Stash AI to see your call options.' };
+        // Siri can cold-launch straight into a call, before any screen has
+        // loaded the saved voice. Prime it before the call's first greeting.
+        await loadSolonCharacter(userId);
+        await assertCurrent();
         return { reply: 'Calling Solon.', route: access.isFreeCall ? '/solon-call?freeCall=1' : '/solon-call' };
     }
     const { data: profile, error: profileError } = await supabase.from('profiles').select('currency_code').eq('id', userId).single();

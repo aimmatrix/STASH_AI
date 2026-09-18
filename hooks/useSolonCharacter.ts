@@ -52,7 +52,7 @@ export function resetSolonCharacterStore() {
     writeEpoch = 0;
 }
 
-/** Exported for the store test; the hook is the only production caller. */
+/** Shared by the hook and the Siri call entry point, which primes the greeting. */
 export async function loadSolonCharacter(userId: string): Promise<void> {
     if (state.userId === userId && state.loaded) return;
     if (loadPromise && state.userId === userId) return loadPromise;

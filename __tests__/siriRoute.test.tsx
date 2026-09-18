@@ -14,6 +14,7 @@ let mockMailboxOpen = true;
 let mockUnlocked = true;
 let mockUser: { id: string } | null = { id: 'user-1' };
 let mockDashboard: any;
+let requestNumber = 0;
 
 jest.mock('expo-router', () => ({ useRouter: () => mockRouter, useLocalSearchParams: () => ({ id: mockRequest.id }) }));
 jest.mock('../components/Text', () => ({ Text: require('react-native').Text }));
@@ -28,6 +29,7 @@ jest.mock('../lib/siriActions', () => ({ performSiriAction: (...args: any[]) => 
 
 beforeEach(() => {
     jest.clearAllMocks();
+    mockRequest.id = `12345678-1234-1234-1234-${String(++requestNumber).padStart(12, '0')}`;
     mockRequest.action = 'safe-to-spend'; mockMailboxOpen = true;
     mockUnlocked = true; mockUser = { id: 'user-1' };
     mockRequest.expiresAt = Date.now() + 55000;
@@ -96,6 +98,28 @@ it('waits for Siri acknowledgement and foreground activation before starting Sol
         AppState.currentState = 'active';
         act(() => jest.advanceTimersByTime(300));
         expect(mockReplace).toHaveBeenCalledWith('/solon-call?freeCall=1');
+    } finally {
+        AppState.currentState = previousState;
+        jest.useRealTimers();
+    }
+});
+
+it.each(['locked', 'switched', 'unmounted'])('cancels the Solon handoff when %s', async reason => {
+    jest.useFakeTimers();
+    const previousState = AppState.currentState;
+    try {
+        AppState.currentState = 'inactive';
+        mockRequest.action = 'call-solon';
+        mockAction.mockResolvedValue({ reply: 'Calling Solon.', route: '/solon-call' });
+        const screen = render(<SiriActionRoute />); await act(async () => {});
+        if (reason === 'locked') mockUnlocked = false;
+        if (reason === 'switched') mockUser = { id: 'user-2' };
+        if (reason === 'unmounted') screen.unmount();
+        else screen.rerender(<SiriActionRoute />);
+        mockMailboxOpen = false;
+        AppState.currentState = 'active';
+        act(() => jest.advanceTimersByTime(600));
+        expect(mockReplace).not.toHaveBeenCalled();
     } finally {
         AppState.currentState = previousState;
         jest.useRealTimers();
