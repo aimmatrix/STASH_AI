@@ -302,8 +302,10 @@ async function runOne({ character, intensity, scenario, voice, model }) {
         console.log(`[${tag}] turn ${i + 1}  USER: ${user}`);
         // Mirrors gemini-proxy: the user's standing requests from earlier
         // turns are quoted at the very end of the prompt on every turn.
-        const systemText = buildSystemPrompt({ character, intensity, voice, history });
-        const result = await callGemini(model, systemText + standingRequestsBlock(history), history, user);
+        // Mirrors gemini-proxy: the current message counts as a standing request too.
+        const historyWithCurrent = [...history, { role: 'user', parts: [{ text: user }] }];
+        const systemText = buildSystemPrompt({ character, intensity, voice, history: historyWithCurrent });
+        const result = await callGemini(model, systemText + standingRequestsBlock(historyWithCurrent), history, user);
 
         if (result.error) {
             console.log(`[${tag}] turn ${i + 1}  ERROR: ${result.error}`);

@@ -103,6 +103,15 @@ describe('coach intensity — server-side tone block', () => {
     });
 });
 
+describe('standing requests — gemini-proxy wiring', () => {
+    it('reads the CURRENT message as well as the history, for both the block and the address ban', () => {
+        expect(proxySource).toContain("const historyWithCurrent = [...history, { role: 'user', parts: [{ text: userMessage }] }];");
+        expect(proxySource).toContain('hasAddressBan(extractStandingRequests(historyWithCurrent))');
+        expect(proxySource).toContain('standingRequestsBlock(historyWithCurrent)');
+        expect(proxySource).not.toContain('standingRequestsBlock(history)');
+    });
+});
+
 describe('coach intensity — gemini-proxy wiring', () => {
     it('reads the level from the caller profile, never from the payload', () => {
         expect(proxySource).toContain('const getProfileCoachIntensity = () => {');

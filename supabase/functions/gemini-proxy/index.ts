@@ -1449,7 +1449,10 @@ SHOPPING PRICE LEARNING: shopping_list.community_price_estimates contains anonym
                 // "Don't call me bestie" earlier in this thread deletes the
                 // character's own terms-of-address line (prompt wording alone
                 // lost to it by turn 3 on the live bench).
-                const characterOpts = { noTermsOfAddress: hasAddressBan(extractStandingRequests(history)) };
+                // The CURRENT message counts too: "no pet names, should I buy X?"
+                // must be honoured on the turn it is said, not one turn later.
+                const historyWithCurrent = [...history, { role: 'user', parts: [{ text: userMessage }] }];
+                const characterOpts = { noTermsOfAddress: hasAddressBan(extractStandingRequests(historyWithCurrent)) };
                 const solonToneBlock = solonCharacter === 'solon'
                     ? coachIntensityBlock(coachIntensity, 'solon')
                     : solonCharacterBlock(solonCharacter, isSolonVoiceCall ? 'solon_call' : 'solon', characterOpts)
@@ -1739,7 +1742,7 @@ OUTPUT (always this exact shape):
                 // Solon only: the user's own standing requests from earlier turns
                 // ("don't call me bestie", "no jokes", a promise) quoted at the
                 // very end, where the model reads them last. '' for a fresh chat.
-                const systemPrompt = (persona === 'solon' ? solonSystemPrompt + modeLine + standingRequestsBlock(history) : atlasSystemPrompt)
+                const systemPrompt = (persona === 'solon' ? solonSystemPrompt + modeLine + standingRequestsBlock(historyWithCurrent) : atlasSystemPrompt)
                     + await languageDirectiveForUser();
 
                 console.log('[gemini-proxy] system prompt', {
