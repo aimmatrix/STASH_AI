@@ -1005,7 +1005,10 @@ export default function ScanReceiptScreen() {
                         {translateUiString('Add friends from your list or type names below. You are always included.')}
                     </Text>
 
+                    {/* Collapsible: a long friends list must never push the
+                        participant fields and Continue button off the screen. */}
                     <FriendPicker
+                        collapsible
                         label={translateUiString('Add friends')}
                         selectedUserIds={participants
                             .map((p) => p.userId)

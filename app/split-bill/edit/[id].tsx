@@ -507,6 +507,8 @@ export default function EditSplitBillScreen() {
                     {/* Friends first — a linked friend gets the push + email and
                         sees the bill without typing the code. */}
                     <FriendPicker
+                        collapsible
+                        defaultExpanded={false}
                         label="Add friends"
                         selectedUserIds={participants.map((p) => p.friendUserId).filter((u): u is string => !!u)}
                         disabledUserIds={participants.filter((p) => p.id && p.friendUserId).map((p) => p.friendUserId as string)}

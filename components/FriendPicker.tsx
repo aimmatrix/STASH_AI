@@ -75,12 +75,13 @@ export function FriendPicker({
         }).filter((n): n is string => !!n)
     ), [selectedUserIds, data.friends]);
 
-    const headerTitle = (() => {
-        const base = label ?? 'Friends';
-        if (!expanded && selectedNames.length > 0) return `${base} · ${selectedNames.join(', ')}`;
-        if (expanded) return `${base} (${selectedUserIds.length} selected)`;
-        return base;
-    })();
+    // Collapsed, the header carries who is already picked — that is what the
+    // user needs to know without opening the list. Open, the checkmarks say it,
+    // so the header stays the plain label (and stays translatable: a composed
+    // string never matches a key in the auto-translator's table).
+    const headerTitle = !expanded && selectedNames.length > 0
+        ? `${label ?? 'Friends'} · ${selectedNames.join(', ')}`
+        : (label ?? 'Friends');
 
     const visibleFriends = useMemo(() => {
         const q = filter.trim().toLowerCase();
