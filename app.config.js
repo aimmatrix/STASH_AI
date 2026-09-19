@@ -7,6 +7,13 @@ const appJson = require('./app.json');
 module.exports = {
   ...appJson.expo,
   plugins: [
+    // MUST STAY FIRST. Expo executes platform mods in reverse registration
+    // order, so the first plugin listed here has the LAST word on the
+    // AndroidManifest — and this one can only add tools:replace for the
+    // backup attributes once expo-secure-store has actually written them.
+    // Moving it later in this array silently reverts the Android build to
+    // the merge failure it exists to fix. See the plugin's own header.
+    './plugins/withAndroidSecureStoreBackupRules',
     ...(appJson.expo.plugins ?? []),
     './plugins/withQuickExpenseAppIntent',
     // Generates the StashWidget WidgetKit extension target from /targets/widget
