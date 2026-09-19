@@ -3,7 +3,7 @@ import { getStudentStatus } from '../lib/studentVerification';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Check, X } from 'lucide-react-native';
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Animated, Linking, Modal, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Animated, Linking, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { PACKAGE_TYPE, PurchasesPackage } from 'react-native-purchases';
@@ -320,7 +320,9 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
             if (isExpoGo) {
                 Alert.alert(
                     'Expo Go / Simulator',
-                    'In-app purchases require the production build. Download Stash AI from the App Store to subscribe.',
+                    Platform.OS === 'android'
+                        ? 'In-app purchases require the production build. Download Stash AI from Google Play to subscribe.'
+                        : 'In-app purchases require the production build. Download Stash AI from the App Store to subscribe.',
                 );
                 return;
             }
@@ -557,7 +559,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                                                     {translateUiString('≈ {price} / month').replace('{price}', studentPerMonth)}
                                                 </Text>
                                             )}
-                                            {!isAnnual && !isLifetime && pkgTrialDays && (
+                                            {!isLifetime && pkgTrialDays && (
                                                 <Text style={styles.planTrial}>{pkgTrialDays}-day free trial</Text>
                                             )}
                                         </Pressable>
@@ -630,7 +632,9 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                                     {translateUiString('{price} once').replace('{price}', selectedPkg.product.priceString)}
                                 </Text>
                                 <Text style={styles.disclosureBody}>
-                                    {translateUiString('Payment will be charged to your Apple ID account at confirmation of purchase. This is a one-time purchase, not a subscription: it does not renew and there is nothing to cancel. Restore Purchases brings it to your other devices.')}
+                                    {Platform.OS === 'android'
+                                        ? translateUiString('Payment will be charged to your Google Play account at confirmation of purchase. This is a one-time purchase, not a subscription: it does not renew and there is nothing to cancel. Restore Purchases brings it to your other devices.')
+                                        : translateUiString('Payment will be charged to your Apple ID account at confirmation of purchase. This is a one-time purchase, not a subscription: it does not renew and there is nothing to cancel. Restore Purchases brings it to your other devices.')}
                                 </Text>
                             </View>
                         ) : (
@@ -647,7 +651,9 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                                     </Text>
                                 ) : null}
                                 <Text style={styles.disclosureBody}>
-                                    Payment will be charged to your Apple ID account at confirmation of purchase. Subscription automatically renews unless auto-renew is turned off at least 24 hours before the end of the current period. Your account will be charged for renewal within 24 hours prior to the end of the current period. You can manage and cancel your subscription by going to your App Store account settings after purchase.
+                                    {Platform.OS === 'android'
+                                        ? translateUiString('Payment will be charged to your Google Play account at confirmation of purchase. Subscription automatically renews unless it is cancelled at least 24 hours before the end of the current period. Your account will be charged for renewal within 24 hours prior to the end of the current period. You can manage and cancel your subscription in Google Play under Payments and subscriptions after purchase.')
+                                        : translateUiString('Payment will be charged to your Apple ID account at confirmation of purchase. Subscription automatically renews unless auto-renew is turned off at least 24 hours before the end of the current period. Your account will be charged for renewal within 24 hours prior to the end of the current period. You can manage and cancel your subscription by going to your App Store account settings after purchase.')}
                                 </Text>
                             </View>
                         )}
