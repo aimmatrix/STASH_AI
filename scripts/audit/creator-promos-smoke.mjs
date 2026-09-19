@@ -371,5 +371,5 @@ try {
   const promoReport = (await query('select * from creator_promo_report where id=$1', [code.code_id]))[0];
   assert.equal(Number(promoReport.redeemed), 1);
   assert.equal(promoReport.offer_mode, 'gift');
-  console.log('PASS: 1 October launch boundary/no early claims, creator issuance, one-month gifts, renewing trials (App Store + Play), terms gate, replay, limits, private tables/RPCs/views, rate limiting, account age, anonymous denial, offer dates, existing promo stacking, paid/lifetime protection, webhook protection, month-length + sandbox confirmation rules, frozen claimed terms, trial reporting, account isolation and atomic rollback.');
+  console.log('PASS: 1 October launch boundary (store trials wait, gifts are banked and start on the code date), delivery resolved from the code, creator issuance, one-month gifts, renewing trials (App Store + Play), terms gate, replay, limits, private tables/RPCs/views, rate limiting, account age, anonymous denial, offer dates, existing promo stacking, paid/lifetime protection, webhook protection, month-length + sandbox confirmation rules, frozen claimed terms, trial reporting, account isolation and atomic rollback.');
 } finally { await db.close(); }

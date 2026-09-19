@@ -21,6 +21,37 @@ against every writer while that window is in the future — including
 `promo-expiry` and the dashboard promo banner both exclude live gift windows, so
 a claimer is never told their free Pro is ending three days before it starts.
 
+## Launching JSMCC (staged 2026-09-19 — not yet fired)
+
+The code is built and rehearsed but **nothing is live**: `creator_promo_codes`
+is still empty in production, so JSMCC returns `invalid_code` today. Fire these
+in order, checking each before the next.
+
+1. **Migration.** Apply `20260919140000_creator_promo_prelaunch_gift` to
+   production. It replaces two functions and one view and adds one helper; it
+   creates no tables and grants nothing new to `authenticated`.
+   Verify: `select public.creator_promo_effective_delivery('JSMCC','app_store');`
+   returns `app_store` before the code exists and `gift` after step 3.
+2. **Edge functions.** `supabase functions deploy creator-promo-redeem`
+   (gmail canonicalisation), `promo-expiry` and `promo-end-reconcile` (both now
+   exclude live gift windows). Confirm `CREATOR_PROMO_RISK_SECRET` is set and at
+   least 32 characters, or every redemption returns `risk_unavailable`.
+3. **Issue the code.** Dry run first, then `--apply`:
+   `node scripts/creator-promos.mjs issue --name "JSMCC" --code JSMCC --contact "@jsmcc" --mode gift --gift --starts-at 2026-10-01T00:00:00Z --limit 1000 --expires 2026-12-31T00:00:00Z --activate`
+4. **OTA the client** so redeemers see "Your free month is saved" instead of a
+   bare end date six weeks out. Follow `docs/deploy/ota-safety.md` —
+   `npm run test:release`, `npm run ota:prepare`, `npm run ota:publish`; never a
+   bare `eas update`. Confirm first that the live production OTA on runtime
+   2.2.6 actually carries the creator-offer screen: it was published as a
+   narrow fix-only group on 18 September, and the served manifest is the only
+   ground truth.
+5. **Test one real redemption** on a release device before the creator posts,
+   and check `node scripts/creator-promos.mjs report --apply` shows it under
+   `offer_windows_scheduled`, not `offer_windows_active`.
+
+Steps 1–3 deliver the promise on their own: a claim made after them is banked
+correctly whatever the client shows. Step 4 only changes what the claimer reads.
+
 ## Offer modes
 
 Every code has one `offer_mode`, fixed once anyone has claimed it.

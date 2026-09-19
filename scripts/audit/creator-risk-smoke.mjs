@@ -28,9 +28,10 @@ try {
   await migration('20260909190000_creator_promos');
   await migration('20260914010000_creator_promo_risk_gate');
   await migration('20260913170000_fix_username_matches_format_grant');
+  await migration('20260919140000_creator_promo_prelaunch_gift');
   await db.exec(`alter table profiles add constraint profiles_username_format check (username is null or public.username_matches_format(username));
     create or replace function public.creator_promos_launch_at() returns timestamptz language sql immutable set search_path = '' as 'select timestamptz ''2000-01-01 00:00:00+00''';`);
-  for(let n=1;n<=27;n++) {
+  for(let n=1;n<=30;n++) {
     await q('insert into auth.users(id) values($1)', [uid(n)]);
     await q('insert into profiles(id,username) values($1,$2)', [uid(n),`user.${n}`]);
   }
@@ -76,9 +77,24 @@ try {
   await receipt(18,'receipt-1');
   await q('delete from profiles where id=$1',[uid(18)]);
   await assert.rejects(receipt(19,'receipt-2'),/already used/);
+  // A store trial still gets the softer ladder: Apple and Google each allow one
+  // introductory offer per store account, so a genuinely shared phone is not
+  // the last line of defence and two people on it are let through.
+  await service();
+  await q('select public.issue_creator_promo($1,$2,$3)', ['Trial Creator','TRIALCODE',JSON.stringify({
+    offer_mode:'renewing_trial',status:'active',apple_trial_verified:true,
+    apple_code:'TRIALCODE',apple_offer_reference:'test-TRIALCODE',apple_product_id:'test.monthly',
+  })]);
+  assert.equal((await claim(28,101,null,28,'app_store','TRIALCODE')).status,'pending');
+  assert.equal((await claim(29,101,null,29,'app_store','TRIALCODE')).status,'pending','a store trial allows two people sharing an installation');
+  assert.equal((await claim(30,101,null,30,'app_store','TRIALCODE')).status,'trial_not_eligible','the third account on one install is denied');
+  // A gift has none of that: no store account, no payment method, no receipt.
+  // The install is the only thing tying two claims to one person, so a single
+  // reuse is decisive — otherwise one phone takes two free months under two
+  // addresses and only the third account is stopped.
   assert.equal((await claim(20,100,null)).status,'confirmed');
-  assert.equal((await claim(21,100,null)).status,'confirmed','allow two people sharing an installation');
-  assert.equal((await claim(22,100,null)).status,'trial_not_eligible','repeated device use blocks even without an IP');
+  assert.equal((await claim(21,100,null)).status,'trial_not_eligible','a gift denies the second account on one install');
+  assert.equal((await claim(22,100,null)).status,'trial_not_eligible','and every one after it');
   // One lifetime offer across different creators, independent of trial expiry
   // and the shorter-lived device/email/IP risk evidence.
   assert.equal((await claim(24,24,null,24,'gift','MRBEAST')).status,'confirmed');
