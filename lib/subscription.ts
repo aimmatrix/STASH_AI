@@ -3,6 +3,7 @@ import Purchases, {
   CustomerInfo,
   PurchasesOffering,
   PurchasesPackage,
+  SubscriptionOption,
   LOG_LEVEL,
   PACKAGE_TYPE,
 } from 'react-native-purchases';
@@ -577,9 +578,48 @@ export async function getCurrentOffering(): Promise<PurchasesOffering | null> {
   }
 }
 
+// ─── Google Play student pricing ─────────────────────────────────────────────
+//
+// The App Store carries student pricing as its OWN auto-renewing product
+// (stash_ai_pro_student_annual), which is why the iOS path filters student
+// PACKAGES in and out of the offering. Google Play models the same thing
+// differently and better: it is an OFFER on the annual base plan, so there is
+// no student package to find — the discount is one of the annual product's
+// `subscriptionOptions`.
+//
+// That difference is not cosmetic. A standalone student SKU renews at the
+// student price forever, and the app cannot reprice a live subscription, so a
+// single verification buys a permanent discount. The Play offer is a single
+// discounted period that reverts to the base plan afterwards, which is what
+// scripts/student/check-student-pricing-ready.mjs demands.
+//
+// The offer is matched on its Play Console TAG rather than its id, because the
+// id is a Play-generated composite and the tag is the documented hook.
+export const PLAY_STUDENT_OFFER_TAG = 'student';
+
+/**
+ * The Play subscription option carrying student pricing for this package, or
+ * null on any platform/catalogue where that does not apply. Never returns the
+ * base plan — buying that would charge full price while showing a discount.
+ */
+export function playStudentOption(pkg: PurchasesPackage | null | undefined): SubscriptionOption | null {
+    if (Platform.OS !== 'android') return null;
+    const options = pkg?.product?.subscriptionOptions;
+    if (!Array.isArray(options)) return null;
+    return options.find(o => o && !o.isBasePlan && (o.tags ?? []).includes(PLAY_STUDENT_OFFER_TAG)) ?? null;
+}
+
+/** The price a student actually pays first, e.g. "£29.99". */
+export function studentOptionPriceString(option: SubscriptionOption | null | undefined): string | null {
+    return option?.pricingPhases?.[0]?.price?.formatted ?? null;
+}
+
 // ─── Purchase ────────────────────────────────────────────────────────────────
 
-export async function purchasePackage(pkg: PurchasesPackage): Promise<{
+export async function purchasePackage(
+  pkg: PurchasesPackage,
+  subscriptionOption?: SubscriptionOption | null,
+): Promise<{
   success: boolean;
   isPro: boolean;
   error?: string;
@@ -589,11 +629,20 @@ export async function purchasePackage(pkg: PurchasesPackage): Promise<{
 }> {
   if (isExpoGo) return { success: false, isPro: false, error: 'Purchases not available in Expo Go' };
   try {
-    if (isStudentPackage(pkg)) {
+    // Both shapes of student pricing gate on the same server-authoritative
+    // check: the iOS standalone product, and the Play offer passed in here.
+    const isStudentBuy = isStudentPackage(pkg)
+      || (subscriptionOption?.tags ?? []).includes(PLAY_STUDENT_OFFER_TAG);
+    if (isStudentBuy) {
       const student = await getStudentStatus();
       if (!student.eligible || !student.pricingEnabled) return { success: false, isPro: false, error: 'Student pricing requires current verification and an available student offer.' };
     }
-    const { customerInfo } = await Purchases.purchasePackage(pkg);
+    // purchaseSubscriptionOption is the only way to buy a specific Play offer;
+    // purchasePackage would silently fall back to the base plan and charge full
+    // price while the paywall showed the discount.
+    const { customerInfo } = subscriptionOption
+      ? await Purchases.purchaseSubscriptionOption(subscriptionOption)
+      : await Purchases.purchasePackage(pkg);
     const isPro = !!customerInfo.entitlements.active[ENTITLEMENT_ID];
     // The entitlement is already known from customerInfo. The Supabase
     // bookkeeping sync is a best-effort hint (the RevenueCat webhook is

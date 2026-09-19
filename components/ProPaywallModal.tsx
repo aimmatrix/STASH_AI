@@ -8,7 +8,7 @@ import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { PACKAGE_TYPE, PurchasesPackage } from 'react-native-purchases';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { getCurrentOffering, isExpoGo, isFamilyPackage, isLifetimePackage, purchasePackage, restorePurchases } from '../lib/subscription';
+import { getCurrentOffering, isExpoGo, isFamilyPackage, isLifetimePackage, playStudentOption, purchasePackage, restorePurchases, studentOptionPriceString } from '../lib/subscription';
 import { Analytics, type ProPlan } from '../lib/analytics';
 import { scheduleTrialEndingReminder } from '../lib/notificationService';
 import { LEGAL_URLS } from '../constants/Legal';
@@ -103,6 +103,10 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
     const [selectedPkg, setSelectedPkg] = useState<PurchasesPackage | null>(null);
     const [offeringsError, setOfferingsError] = useState(false);
     const [trialEligible, setTrialEligible] = useState<Set<string>>(new Set());
+    // Verified student AND pricing switched on server-side. Gates the Play
+    // student offer, which unlike the iOS student product is not a package and
+    // so is never removed by the offering filter.
+    const [studentPricing, setStudentPricing] = useState(false);
     const offeringLoadRef = useRef(0);
     // Founding-price deadline for the Lifetime product, from the offering's
     // `founding_ends_at` metadata. null = no founding window configured.
@@ -144,7 +148,9 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                 return;
             }
             armRef.current = offering.identifier;
-            const pkgs = offering.availablePackages.filter(p => !isStudentPackage(p) || student?.eligible === true && student.pricingEnabled === true);
+            const mayUseStudentPricing = student?.eligible === true && student.pricingEnabled === true;
+            setStudentPricing(mayUseStudentPricing);
+            const pkgs = offering.availablePackages.filter(p => !isStudentPackage(p) || mayUseStudentPricing);
             setPackages(pkgs);
             void eligibleTrialProducts(pkgs).then(eligible => {
                 if (load === offeringLoadRef.current) setTrialEligible(eligible);
@@ -346,7 +352,10 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                 fetchOfferings();
                 return;
             }
-            const result = await purchasePackage(activePkg);
+            // On Play the discount is an offer on the annual base plan, so the
+            // option has to be named explicitly or the buyer is charged full price.
+            const activeStudentOption = studentPricing ? playStudentOption(activePkg) : null;
+            const result = await purchasePackage(activePkg, activeStudentOption);
             if (result.userCancelled) return;
             if (result.success && result.isPro) {
                 const arm = armRef.current ?? undefined;
@@ -501,7 +510,9 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                             <View style={styles.planRow}>
                                 {individualPackages.map((p) => {
                                     const isAnnual = isAnnualPeriod(p);
-                                    const isStudent = isStudentPackage(p);
+                                    const studentOption = studentPricing ? playStudentOption(p) : null;
+                                    const studentOptionPrice = studentOptionPriceString(studentOption);
+                                    const isStudent = isStudentPackage(p) || !!studentOption;
                                     const isLifetime = isLifetimePackage(p);
                                     const isSelected = selectedPkg?.product.identifier === p.product.identifier;
                                     const pkgTrialDays = isLifetime ? null : freeTrialDays(p, trialEligible);
@@ -539,7 +550,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                                             <Text style={[styles.planPrice, isSelected && styles.planPriceSelected]}>
                                                 {isLifetime
                                                     ? translateUiString('{price} once').replace('{price}', p.product.priceString)
-                                                    : p.product.priceString}
+                                                    : studentOptionPrice ?? p.product.priceString}
                                             </Text>
                                             <Text style={styles.planPeriod}>
                                                 {isLifetime ? translateUiString('one-time') : isAnnual ? '/ year' : '/ month'}

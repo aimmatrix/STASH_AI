@@ -51,6 +51,10 @@ jest.mock('../lib/subscription', () => ({
         String(pkg?.product?.identifier ?? '').toLowerCase().includes('lifetime'),
     purchasePackage: jest.fn(),
     restorePurchases: jest.fn(),
+    // Google Play student pricing. Inert here: these suites render the iOS
+    // catalogue, and ProPaywallModal calls both on every card.
+    playStudentOption: () => null,
+    studentOptionPriceString: () => null,
 }));
 
 jest.mock('../lib/analytics', () => ({
