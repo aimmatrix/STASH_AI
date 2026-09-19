@@ -111,7 +111,7 @@ export function useSplitBills() {
             // than losing the whole participants fetch.
             //
             // Order matters and is not cosmetic: the reminder fields arrive with
-            // migration 20260915140000, which is NEWER than pending_amount(_local)
+            // migration 20260915172139, which is NEWER than pending_amount(_local)
             // from split-partial-payments. Collapsing straight to the legacy list
             // when the reminder columns are missing would also drop pending_amount,
             // which is already live in production — a real regression in

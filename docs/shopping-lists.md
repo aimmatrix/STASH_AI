@@ -33,7 +33,7 @@ Atlas revision proposals use the version of the list actually read for that requ
 
 ## Release steps
 
-1. Apply `supabase/migrations/20260915130000_shopping_lists.sql`, then `supabase/migrations/20260915160000_shopping_completion_price_learning.sql`, through the normal database release process. Review pending migrations before running a general database push.
+1. Apply `supabase/migrations/20260915172404_shopping_lists.sql`, then `supabase/migrations/20260915172456_shopping_completion_price_learning.sql`, through the normal database release process. Review pending migrations before running a general database push.
 2. Deploy the updated `gemini-proxy` function (including `_shared/shoppingPlan.ts` and `_shared/personaCore.ts`). The fresh-list context, shopping proposal type and privacy-thresholded price estimates require this backend update. A completed, archived or removed list degrades to an `unavailable` note in context rather than failing the chat turn.
 3. Release the client build containing the dashboard widget, editor and Atlas card.
 4. In staging, create a £200 list, ask Atlas for estimates, review/save its proposal, finish it with paid prices and a loyalty card, then reuse it. Verify the reused list carries the paid unit prices as estimates and resets all purchase marks. Complete opted-in matching lists from three test accounts, confirm Atlas receives only the aggregate median, and verify a different account cannot read either the list or raw observations.

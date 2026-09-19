@@ -45,7 +45,7 @@ try {
       end if; return new; end$$;
     create trigger trg_guard_profile_entitlement before update on profiles for each row execute function guard_existing();`);
   await db.exec(await readFile(new URL('../../supabase/migrations/20260909190000_creator_promos.sql', import.meta.url), 'utf8'));
-  await db.exec(await readFile(new URL('../../supabase/migrations/20260919140000_creator_promo_prelaunch_gift.sql', import.meta.url), 'utf8'));
+  await db.exec(await readFile(new URL('../../supabase/migrations/20260919134520_creator_promo_prelaunch_gift.sql', import.meta.url), 'utf8'));
   await db.exec(`reset role;
     drop function public.redeem_creator_promo(text,text,text);
     grant execute on function public.redeem_creator_promo_unchecked(text,text,text) to authenticated;`);

@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 
-const migration = fs.readFileSync(path.join(process.cwd(), 'supabase/migrations/20260915160000_shopping_completion_price_learning.sql'), 'utf8');
+const migration = fs.readFileSync(path.join(process.cwd(), 'supabase/migrations/20260915172456_shopping_completion_price_learning.sql'), 'utf8');
 const proxy = fs.readFileSync(path.join(process.cwd(), 'supabase/functions/gemini-proxy/index.ts'), 'utf8');
 
 describe('anonymous shopping price learning', () => {

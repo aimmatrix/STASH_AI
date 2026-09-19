@@ -95,7 +95,7 @@ export default function NotificationsScreen() {
     const [notifyPersonalityDrift, setNotifyPersonalityDrift] = useState(true);
     const [notifySplitReminder, setNotifySplitReminder] = useState(true);
     const [notifyAppUpdate, setNotifyAppUpdate] = useState(true);
-    // False until the 20260915150000 columns actually load — hiding the
+    // False until the 20260915172238 columns actually load — hiding the
     // toggles (and omitting them from upsert) so a missing migration cannot
     // break every other pref on this screen.
     const [nudgePrefsSupported, setNudgePrefsSupported] = useState(false);

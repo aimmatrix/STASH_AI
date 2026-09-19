@@ -23,7 +23,7 @@ try {
         create function public.submit_winback_feedback(uuid, text, text) returns timestamptz
             language sql as 'select null::timestamptz';
     `);
-    const lifetime = await readFile(new URL('../../supabase/migrations/20260907160000_lifetime_pro_plan.sql', import.meta.url), 'utf8');
+    const lifetime = await readFile(new URL('../../supabase/migrations/20260908010010_lifetime_pro_plan.sql', import.meta.url), 'utf8');
     const start = lifetime.indexOf('create or replace function public.protect_referral_pro_window()');
     const end = lifetime.indexOf('create or replace function public.protect_points_pro_window()', start);
     await db.exec(lifetime.slice(start, end));

@@ -21,7 +21,7 @@ import { currentAppVersion } from './whatsNew';
 //   • INVISIBLE — best-effort, never awaited on a UI path, all errors swallowed.
 //   • PUSH-ONLY surface — no-op on web (no push notifications there).
 // The columns carry dedicated GRANTs (last_active_at: migration 20260622000000;
-// app_version/platform: migration 20260915140000) because profiles uses
+// app_version/platform: migration 20260915172139) because profiles uses
 // column-level grants. The entitlement guard trigger touches none of them.
 
 const THROTTLE_MS = 6 * 60 * 60 * 1000; // 6h
@@ -70,7 +70,7 @@ export async function touchLastActive(userId: string | null | undefined): Promis
             return;
         }
 
-        // Fallback for the window before migration 20260915140000 is applied:
+        // Fallback for the window before migration 20260915172139 is applied:
         // app_version/platform do not exist yet, so the combined write fails as
         // a whole and would silently stop last_active_at from advancing —
         // blinding the lifecycle cohort. Retry with the column we know exists.

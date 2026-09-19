@@ -107,7 +107,7 @@ character to ElevenLabs and adds a fifth character.
    ```bash
    supabase secrets set ELEVENLABS_API_KEY=<paid-plan key> --project-ref inilmwnucqhxdnznlidt
    ```
-2. **Migration.** `20260915120000_profiles_solon_character_wise_shifu.sql` —
+2. **Migration.** `20260915030833_profiles_solon_character_wise_shifu.sql` —
    extends the CHECK constraint to accept `wise_shifu`. Without it the picker
    appears to work and every write of the new character fails with a silent
    23514.

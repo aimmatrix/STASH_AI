@@ -11,7 +11,7 @@ it('keeps client, server, persistence constraint and voice choices in sync', () 
     expect(SOLON_CHARACTER_ORDER).toEqual(SOLON_CHARACTER_IDS);
     expect(normalizeSolonCharacter('recap')).toBe('recap');
     // The rename migration is the one that now defines the allowed set.
-    const migration = fs.readFileSync(path.join(process.cwd(), 'supabase/migrations/20260915190000_solon_character_hype_man_to_recap.sql'), 'utf8');
+    const migration = fs.readFileSync(path.join(process.cwd(), 'supabase/migrations/20260915175000_solon_character_hype_man_to_recap.sql'), 'utf8');
     for (const id of SOLON_CHARACTER_IDS) {
         expect(migration).toContain(`'${id}'`);
         if (id !== 'solon') expect(CHARACTER_TTS[id].voiceId).toMatch(/^[A-Za-z0-9]{20}$/);
@@ -24,7 +24,7 @@ it('drops the retired hype_man id everywhere it would silently linger', () => {
     expect(normalizeSolonCharacter('hype_man')).toBe('solon');
     expect(SOLON_CHARACTER_IDS).not.toContain('hype_man');
     expect(CHARACTER_TTS.hype_man).toBeUndefined();
-    const migration = fs.readFileSync(path.join(process.cwd(), 'supabase/migrations/20260915190000_solon_character_hype_man_to_recap.sql'), 'utf8');
+    const migration = fs.readFileSync(path.join(process.cwd(), 'supabase/migrations/20260915175000_solon_character_hype_man_to_recap.sql'), 'utf8');
     // Existing rows must move before the constraint that would reject them.
     // Comments mention both statements, so compare the SQL with them stripped.
     const sql = migration.split('\n').filter((l) => !l.trim().startsWith('--')).join('\n');

@@ -28,7 +28,7 @@ try {
   await migration('20260909190000_creator_promos');
   await migration('20260914010000_creator_promo_risk_gate');
   await migration('20260913170000_fix_username_matches_format_grant');
-  await migration('20260919140000_creator_promo_prelaunch_gift');
+  await migration('20260919134520_creator_promo_prelaunch_gift');
   await db.exec(`alter table profiles add constraint profiles_username_format check (username is null or public.username_matches_format(username));
     create or replace function public.creator_promos_launch_at() returns timestamptz language sql immutable set search_path = '' as 'select timestamptz ''2000-01-01 00:00:00+00''';`);
   for(let n=1;n<=30;n++) {

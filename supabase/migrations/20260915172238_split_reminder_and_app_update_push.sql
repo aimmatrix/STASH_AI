@@ -3,10 +3,10 @@
 -- Companion to:
 --   supabase/functions/notify-split-reminder/index.ts
 --   supabase/functions/notify-app-update/index.ts
--- and the client columns in 20260915140000_app_version_and_split_reminders.sql.
+-- and the client columns in 20260915172139_app_version_and_split_reminders.sql.
 --
 -- Do NOT apply without an explicit go. The client share-sheet + in-app banner
--- already work against 20260915140000 alone; this migration only turns on the
+-- already work against 20260915172139 alone; this migration only turns on the
 -- server-side pushes.
 
 -- ── 1. Prefs (table-level grants already cover new columns) ─────────────────

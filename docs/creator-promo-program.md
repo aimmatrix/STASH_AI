@@ -27,7 +27,7 @@ The code is built and rehearsed but **nothing is live**: `creator_promo_codes`
 is still empty in production, so JSMCC returns `invalid_code` today. Fire these
 in order, checking each before the next.
 
-1. **Migration.** Apply `20260919140000_creator_promo_prelaunch_gift` to
+1. **Migration.** Apply `20260919134520_creator_promo_prelaunch_gift` to
    production. It replaces two functions and one view and adds one helper; it
    creates no tables and grants nothing new to `authenticated`.
    Verify: `select public.creator_promo_effective_delivery('JSMCC','app_store');`

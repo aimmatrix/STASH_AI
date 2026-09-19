@@ -3,7 +3,7 @@
 // Sends a push notification to the REFERRER when their reward lands — i.e.
 // when the referee's first activation runs claim_referrer_reward() and
 // profiles.referrer_rewarded_at transitions NULL → NOT NULL
-// (20260917120000_referral_reward_at_signup.sql). Called by the DB trigger via
+// (20260917155206_referral_reward_at_signup.sql). Called by the DB trigger via
 // pg_net with the referral_notify_secret — not user-facing.
 //
 // verify_jwt MUST be off for this function (supabase/config.toml): the trigger
