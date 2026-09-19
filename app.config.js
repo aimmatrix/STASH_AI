@@ -26,6 +26,11 @@ module.exports = {
     // from `extra` below, not baked in here. Needs a rebuild — an OTA update
     // alone cannot add the native module.
     'react-native-appsflyer',
+    // Android counterpart to the line above: react-native-appsflyer's
+    // build.gradle defaults kotlin-stdlib to 2.4.10, which Expo SDK 54's Kotlin
+    // 2.1.20 cannot read, so the Android build dies on
+    // :react-native-appsflyer:compileReleaseKotlin. Pins it to kotlinVersion.
+    './plugins/withAndroidKotlinStdlibPin',
     // ATT prompt. AppsFlyer can attribute without the IDFA (SKAdNetwork +
     // probabilistic), but paid-ad attribution is materially better with it.
     // Copy lives in ios.infoPlist.NSUserTrackingUsageDescription (app.json).
