@@ -6,8 +6,10 @@ import {
   BUDGET_MEALS_TOOL,
   COMBO_DERIVED_TAGS,
   avoidWordBlocksItem,
+  budgetMealsFallbackText,
   eligibleCombos,
   executeBudgetMeals,
+  isBudgetMealsRequest,
   planBudgetMeals,
   type BudgetMealsPlan,
   type BudgetMealsResult,
@@ -70,6 +72,15 @@ describe('BUDGET_MEALS_TOOL declaration', () => {
     expect(BUDGET_MEALS_TOOL.parameters.properties.dietary.type).toBe('ARRAY');
     expect(BUDGET_MEALS_TOOL.parameters.properties.store_tier.type).toBe('STRING');
     expect(BUDGET_MEALS_TOOL.parameters.properties.avoid.type).toBe('ARRAY');
+  });
+});
+
+describe('budget meal intent', () => {
+  it.each(['what can I cook with £25', 'what can I make with £25', 'food shop for the week on £20', 'cheap meals until payday'])('requires the meal tool for %s', message => {
+    expect(isBudgetMealsRequest(message)).toBe(true);
+  });
+  it.each(['Estimate prices on my food shopping list with a £30 budget', 'Estimate prices for groceries under £30', 'Get unit prices for my shopping list', 'make a £30 school shopping list', 'make a budget', 'make £100 last until payday', 'Where can I eat for £12 nearby', 'How much did I spend on groceries?'])('keeps non-meal-planning request out of the tool for %s', message => {
+    expect(isBudgetMealsRequest(message)).toBe(false);
   });
 });
 
@@ -345,6 +356,14 @@ describe('planBudgetMeals — avoid matches food TYPE, not just the name (review
     expect(avoidWordBlocksItem(rice, 'dairy')).toBe(false);
     expect(avoidWordBlocksItem(rice, 'rice')).toBe(true);
   });
+
+  it('normalises natural allergy phrases instead of silently ignoring them', () => {
+    expect(eligibleIds({ avoid: ['no tree nuts'] })).not.toContain('peanut_butter_banana_toast');
+    for (const combo of eligibleCombos({ avoid: ['coeliac'] })) {
+      for (const id of combo.item_ids) expect(STAPLE_BY_ID.get(id)!.tags ?? []).toContain('gluten_free');
+    }
+    expect(eligibleIds({ avoid: ['shellfish'] })).not.toContain('prawn_noodle_stirfry');
+  });
 });
 
 describe('planBudgetMeals — avoid filter', () => {
@@ -538,8 +557,31 @@ describe('executeBudgetMeals — defensive arg handling', () => {
     expect(executeBudgetMeals({ budget: 25, dietary: 'vegan' }).model_payload.error).toBeUndefined();
   });
 
+  it('server-enforces a stored halal preference when the model omits it', () => {
+    const payload = executeBudgetMeals({ budget: 25 }, { requiredDietary: ['halal'] }).model_payload;
+    expect(payload.applied_constraints).toMatchObject({ dietary: ['halal'] });
+    for (const name of payload.meals as string[]) expect(derivedTags(name)).toContain('halal');
+  });
+
   it('keeps the payload compact enough for the model context', () => {
     const { model_payload } = executeBudgetMeals({ budget: 60 });
     expect(JSON.stringify(model_payload).length).toBeLessThan(6000);
+  });
+});
+
+describe('budgetMealsFallbackText', () => {
+  it('returns grounded useful details when post-tool model JSON is malformed', () => {
+    const payload = executeBudgetMeals({ budget: 12, dietary: ['vegetarian'] }).model_payload;
+    const text = budgetMealsFallbackText(payload);
+    expect(text).toContain('rough own-brand basket');
+    expect(text).toContain('£12.00 budget');
+    expect(text).toContain((payload.meals as string[])[0]);
+    expect(text).toContain('not live shelf prices');
+  });
+
+  it('handles no-match and too-small results without an empty promise', () => {
+    expect(budgetMealsFallbackText({ no_matches: true })).toContain('no matching meal plan');
+    const tiny = planBudgetMeals({ budget: 0.2 }) as unknown as Record<string, unknown>;
+    expect(budgetMealsFallbackText(tiny)).toContain('cheapest matching basket');
   });
 });

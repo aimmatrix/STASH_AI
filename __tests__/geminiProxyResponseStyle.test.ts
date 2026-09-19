@@ -95,7 +95,7 @@ describe('conversational AI response style', () => {
     it('clamps the verdict server-side and strips it from Atlas turns', () => {
         expect(proxySource).toContain("const SOLON_VERDICTS = ['go', 'wait', 'skip'] as const;");
         expect(proxySource).toContain('function sanitizeSolonVerdict(raw: unknown)');
-        expect(proxySource).toContain('result = withValidatedProposal(result, atlasAllowProposal, atlasPersona);');
+        expect(proxySource).toContain('result = withValidatedProposal(result, atlasAllowProposal, atlasPersona, atlasShoppingContext);');
         const validator = proxySource.slice(
             proxySource.indexOf('function withValidatedProposal('),
             proxySource.indexOf('function stripMarkdownForCard('),

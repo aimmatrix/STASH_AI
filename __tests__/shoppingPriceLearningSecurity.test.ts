@@ -28,4 +28,14 @@ describe('anonymous shopping price learning', () => {
         expect(proxy).toContain('anonymous median unit prices contributed by at least three users');
         expect(proxy).not.toMatch(/community_price_estimates:\s*.*user_id/);
     });
+
+    it('resolves region before the shopping-price RPC and keeps UK meal prices in GBP', () => {
+        const atlasCase = proxy.indexOf("case 'atlas_chat'");
+        const region = proxy.indexOf('const regionCode = await getProfileRegionCode();', atlasCase);
+        const estimates = proxy.indexOf("rpc('shopping_price_estimates'", atlasCase);
+        expect(atlasCase).toBeGreaterThanOrEqual(0);
+        expect(region).toBeGreaterThan(atlasCase);
+        expect(region).toBeLessThan(estimates);
+        expect(proxy).toContain("regionCode === 'GB' && atlasCurrencyCode === 'GBP'");
+    });
 });

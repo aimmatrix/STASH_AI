@@ -27,6 +27,41 @@ const MAX_AVOID_WORDS = 20;
 const MAX_AVOID_WORD_LEN = 40;
 const MAX_DIETARY = DIETARY_TAGS.length;
 
+/** High-confidence grocery/cooking budget asks should always run the tool. */
+export function isBudgetMealsRequest(message: string): boolean {
+  const text = message.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[’']/g, '');
+  if (/\b(restaurant\w*|cafe\w*|takeaway\w*|takeout|eat out|eating out|near me|nearby|around here)\b/.test(text)) return false;
+  if (/\b(spent|spending|transactions?|last month|last week|yesterday|calories|nutrition)\b/.test(text)) return false;
+  // Shopping-list price/revision requests belong to the shopping proposal
+  // contract, even when the list contains food and states a budget.
+  if (/\bshopping list\b/.test(text) || /\b(?:estimate|get|fill|add)\b[^.!?]{0,50}\b(?:prices?|unit prices?)\b/.test(text)) return false;
+  const foodPlan = /\b(cook\w*|meal prep|meals?\b|grocer\w*|supermarket\w*|food shop|feed(?:ing)?|what can i (?:eat|make|cook)|food (?:for|this|until)|eat (?:for|this|until))\b/.test(text);
+  const constrained = /(?:[£$€]\s*\d|\b\d+(?:[.,]\d+)?\s*(?:pounds?|quid|dollars?|euros?)?\b|\bbudget\b|\bcheap\b|\bskint\b|\bbroke\b|\buntil payday\b)/.test(text);
+  return foodPlan && constrained;
+}
+
+/**
+ * Models and users naturally send phrases such as "no tree nuts" or
+ * "coeliac" even though the matching layer works with ingredient words.
+ * Expand those phrases here so an allergy is never silently ignored merely
+ * because the tool call was not phrased as one perfect keyword.
+ */
+function normalizeAvoidTerms(raw: string[]): string[] {
+  const out = new Set<string>();
+  const stop = new Set(['a', 'all', 'an', 'and', 'any', 'avoid', 'containing', 'free', 'from', 'no', 'of', 'or', 'products', 'with', 'without']);
+  for (const value of raw) {
+    const phrase = value.toLowerCase().replace(/[_-]+/g, ' ').replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!phrase) continue;
+    out.add(phrase);
+    for (const token of phrase.split(' ')) if (token.length > 1 && !stop.has(token)) out.add(token);
+    if (/\b(?:coeliac|celiac)\b/.test(phrase)) { out.add('gluten'); out.add('wheat'); }
+    if (/\blactose\b/.test(phrase)) { out.add('dairy'); out.add('milk'); }
+    if (/\btree nuts?\b/.test(phrase)) { out.add('nut'); out.add('nuts'); }
+    if (/\bshellfish\b/.test(phrase)) { out.add('shellfish'); out.add('seafood'); }
+  }
+  return [...out];
+}
+
 export interface BudgetMealsParams {
   budget: number;
   dietary?: DietaryTag[];
@@ -195,7 +230,7 @@ export function avoidWordBlocksItem(item: StapleItem, word: string): boolean {
  */
 export function eligibleCombos(params: { dietary?: DietaryTag[]; avoid?: string[] } = {}): MealCombo[] {
   const dietary = params.dietary ?? [];
-  const avoid = (params.avoid ?? []).map((w) => w.toLowerCase()).filter((w) => w.length > 0);
+  const avoid = normalizeAvoidTerms(params.avoid ?? []);
   const out: MealCombo[] = [];
   for (const combo of MEAL_COMBOS) {
     const items = requiredItems(combo);
@@ -380,7 +415,10 @@ function coerceAvoid(raw: unknown): string[] {
  * recoverable, and hand back an `error` string the model can relay in plain
  * language rather than throwing into the chat turn.
  */
-export function executeBudgetMeals(args: unknown): { model_payload: Record<string, unknown> } {
+export function executeBudgetMeals(
+  args: unknown,
+  enforced: { requiredDietary?: DietaryTag[] } = {},
+): { model_payload: Record<string, unknown> } {
   const a = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>;
 
   const budget = coerceBudget(a.budget);
@@ -396,12 +434,60 @@ export function executeBudgetMeals(args: unknown): { model_payload: Record<strin
   const tierRaw = typeof a.store_tier === 'string' ? a.store_tier.trim().toLowerCase() : '';
   const store_tier: StoreTier = tierRaw === 'mid' ? 'mid' : 'discounter';
 
+  const dietary = coerceDietary(a.dietary);
+  for (const required of enforced.requiredDietary ?? []) {
+    if (DIETARY_TAGS.includes(required) && !dietary.includes(required)) dietary.push(required);
+  }
+  const avoid = coerceAvoid(a.avoid);
   const result = planBudgetMeals({
     budget,
-    dietary: coerceDietary(a.dietary),
+    dietary,
     store_tier,
-    avoid: coerceAvoid(a.avoid),
+    avoid,
   });
 
-  return { model_payload: result as unknown as Record<string, unknown> };
+  return {
+    model_payload: {
+      ...(result as unknown as Record<string, unknown>),
+      applied_constraints: { dietary, avoid: normalizeAvoidTerms(avoid) },
+    },
+  };
+}
+
+/**
+ * Grounded last-resort prose when the model's post-tool JSON is malformed.
+ * The user still gets the useful totals and meal names instead of an empty
+ * promise to explain the plan later.
+ */
+export function budgetMealsFallbackText(payload: Record<string, unknown>, currencySymbol = '£'): string {
+  const money = (value: unknown) => typeof value === 'number' && Number.isFinite(value)
+    ? `${currencySymbol}${value.toFixed(2)}`
+    : null;
+  if (payload.no_matches === true) {
+    return 'Those dietary and ingredient filters left no matching meal plan. Tell me which constraint, if any, you want to change; I won’t remove one silently.';
+  }
+  if (payload.too_small === true && Array.isArray(payload.cheapest_options)) {
+    const options = payload.cheapest_options
+      .filter((v): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v))
+      .map((v) => typeof v.name === 'string' && money(v.total_cost) ? `${v.name} (about ${money(v.total_cost)})` : null)
+      .filter((v): v is string => !!v)
+      .slice(0, 3);
+    return options.length
+      ? `That budget is below the cheapest matching basket. The nearest rough own-brand estimates are ${options.join(', ')}; these are not live shelf prices.`
+      : 'That budget is below the cheapest matching basket. Prices are rough own-brand estimates, not live shelf prices.';
+  }
+  const total = money(payload.basket_total);
+  const budget = money(payload.budget);
+  const remaining = money(payload.budget_remaining);
+  const meals = Array.isArray(payload.meals)
+    ? payload.meals.filter((v): v is string => typeof v === 'string' && v.trim().length > 0).slice(0, 10)
+    : [];
+  if (!total || !budget || meals.length === 0) {
+    return 'I couldn’t finish a usable food plan from that request. Please try again with your food budget and any dietary needs.';
+  }
+  const constrained = payload.applied_constraints && typeof payload.applied_constraints === 'object'
+    && (Array.isArray((payload.applied_constraints as Record<string, unknown>).avoid)
+      ? ((payload.applied_constraints as Record<string, unknown>).avoid as unknown[]).length > 0
+      : false);
+  return `A rough own-brand basket is ${total} of your ${budget} budget${remaining ? `, leaving ${remaining}` : ''}. It can cover ${meals.join(', ')}. These are estimates, not live shelf prices${constrained ? '; if a restriction is an allergy, check product labels because ingredients can change' : ''}.`;
 }

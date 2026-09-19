@@ -19,7 +19,7 @@ export function ShoppingProposalCard({ proposal, proposalRef }: { proposal: Shop
             ? <Text style={ss.body}>{fillTokens(t('Budget {budget}'), { '{budget}': formatMoneyAnyCurrency(plan.budget, plan.currency_code) })}</Text>
             : <ShoppingSummary plan={plan} compact />}
         <Text style={ss.body}>{proposal.list_id ? 'Your bought items are kept. Check the changes, then save.' : 'Prices are estimates. Check the list, then save it.'}</Text>
-        <ShoppingButton label="Check the list" onPress={() => router.push({ pathname: '/shopping-lists/[id]', params: {
+        <ShoppingButton label="Check the list" onPress={() => router.replace({ pathname: '/shopping-lists/[id]', params: {
             id: proposal.list_id ?? proposalRef, proposal: JSON.stringify(proposal),
         } } as never)} />
     </View>;

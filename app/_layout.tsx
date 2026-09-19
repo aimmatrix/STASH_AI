@@ -1,5 +1,4 @@
-// MUST stay first: initialises Sentry before any other module is evaluated,
-// so a throw during import is still reported. See lib/sentry.ts.
+// Sentry is initialized eagerly by index.js before Expo Router loads routes.
 import { SENTRY_DSN, captureFatal } from '../lib/sentry';
 import '../lib/web/bottomSheetShim';
 import '../lib/i18n/alertTranslator';

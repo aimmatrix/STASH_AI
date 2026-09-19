@@ -6,7 +6,7 @@
 // stack. solonCall.ts re-exports everything here for the screen + existing
 // import sites.
 
-import { getCallGreeting, getVoiceString } from './voice/voiceStrings';
+import { getCallGreeting } from './voice/voiceStrings';
 import type { LanguageCode } from '../constants/i18n/languages';
 
 export type ChatTurn = { role: 'user' | 'model'; parts: { text: string }[] };
@@ -373,6 +373,22 @@ export function appendRevealedChunk(prev: string, sentence: string): string {
 }
 
 /**
+ * Reveal a spoken caption up to a word boundary using the audio player's real
+ * playback position. Keeping this pure makes the UI resilient to noisy or
+ * missing progress events: 0 shows nothing, 1 always shows the full chunk, and
+ * intermediate values never expose half a word.
+ */
+export function revealSpokenText(text: string, progress: number): string {
+    const trimmed = text.trim();
+    if (!trimmed || !Number.isFinite(progress) || progress <= 0) return '';
+    if (progress >= 1) return trimmed;
+
+    const words = trimmed.split(/\s+/);
+    const visibleCount = Math.max(1, Math.min(words.length, Math.floor(words.length * progress)));
+    return words.slice(0, visibleCount).join(' ');
+}
+
+/**
  * Energy (0..1) for the orb WHILE Solon is speaking. expo-av exposes no playback
  * amplitude, so we synthesize a gentle speech-cadence oscillation around a mid
  * level and add a transient "kick" each time a new chunk starts — so the orb
@@ -483,20 +499,18 @@ export function shouldResumeListeningOnUnmute(
 /** Floor below which we never auto-endpoint, mirroring MIN_RECORDING_MS. */
 export const ENDPOINT_MIN_MS = 800;
 /** Trailing-silence hold for a short utterance (Whisper benefits from context). */
-export const ENDPOINT_HOLD_SHORT_MS = 900;
+export const ENDPOINT_HOLD_SHORT_MS = 1500;
 /** Trailing-silence hold once the utterance already has heft. */
-export const ENDPOINT_HOLD_LONG_MS = 480;
+export const ENDPOINT_HOLD_LONG_MS = 1200;
 /** An utterance at/over this length is "long" and can endpoint on a shorter hold. */
 export const ENDPOINT_LONG_UTTERANCE_MS = 1500;
 
 /**
- * Adaptive endpointing: should we stop recording now? Replaces the fixed 900ms
- * trailing-silence wait that was paid as dead air on EVERY turn. Once the user
- * has clearly said something substantial (utterance ≥ 1.5s) or ended on a strong
- * falling edge, a much shorter hold (~480ms) is enough — shaving ~350-450ms off
- * most turns. Very short utterances keep the full 900ms so a brief "yes" isn't
- * clipped and Whisper still gets trailing context. Never endpoints before the
- * MIN floor.
+ * Adaptive endpointing: should we stop recording now? Natural mid-sentence
+ * pauses regularly exceed half a second, so the old 480ms long-turn hold could
+ * cut a thought in two. Longer speech now gets 1.2s and short answers 1.5s,
+ * which still feels conversational while preserving normal pauses and giving
+ * Whisper useful trailing context. Never endpoints before the MIN floor.
  */
 export function shouldEndpoint(args: {
     elapsedMs: number;

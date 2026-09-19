@@ -1,5 +1,6 @@
 /** Regressions from the 2026-09-15 shopping-list stress test. Each block names the finding it pins. */
 import { amountText, mergeShoppingProposal, parseAmountText, parseShoppingProposal, proposalPlanChanges, shoppingSummary, type ShoppingItem, type ShoppingList } from '../lib/shoppingLists';
+import { resolveShoppingContext, shoppingSchemaUnavailable } from '../supabase/functions/_shared/shoppingPlan';
 
 const item = (o: Partial<ShoppingItem> & { id: string }): ShoppingItem => ({
     name: o.id, category: 'Food', quantity: 1, estimated_unit_price: null, priority: 'important', purchased: false, actual_total: null, ...o });
@@ -82,5 +83,34 @@ describe('18 lenient proposal parsing', () => {
     it('still rejects bad money and quantities outright', () => {
         expect(parseShoppingProposal({ ...base, plan: plan([item({ id: 'a', quantity: 1000 })]) })).toBeNull();
         expect(parseShoppingProposal({ ...base, plan: plan([item({ id: 'a', estimated_unit_price: -1 })]) })).toBeNull();
+    });
+    it('recovers omitted model-only item fields instead of dropping the review card', () => {
+        const proposal = parseShoppingProposal({ ...base, plan: plan([
+            { id: 'milk', name: 'Milk', category: 'Food' },
+        ] as unknown as ShoppingItem[]) })!;
+        expect(proposal.plan.items[0]).toMatchObject({
+            id: 'milk', quantity: 1, estimated_unit_price: null,
+            priority: 'important', purchased: false, actual_total: null,
+        });
+    });
+});
+
+describe('local-only Atlas context fallback', () => {
+    const snapshot = { ...plan([item({ id: 'milk' })]), list_id: 'l1', revision: 2 };
+    it.each(['42P01', '42703', 'PGRST204', 'pgrst205'])('recognises explicit missing-schema code %s', code => {
+        expect(shoppingSchemaUnavailable({ code })).toBe(true);
+    });
+    it('uses a matching valid snapshot only when the schema is proven unavailable', () => {
+        expect(resolveShoppingContext({ requestedId: 'l1', serverRow: null, serverError: { code: '42P01' }, localSnapshot: snapshot }))
+            .toMatchObject({ listId: 'l1', revision: 2, localOnly: true });
+        expect(resolveShoppingContext({ requestedId: 'l1', serverRow: null, serverError: null, localSnapshot: snapshot })).toBeNull();
+        expect(resolveShoppingContext({ requestedId: 'l1', serverRow: null, serverError: { code: 'ECONNRESET' }, localSnapshot: snapshot })).toBeNull();
+        expect(resolveShoppingContext({ requestedId: 'other', serverRow: null, serverError: { code: '42P01' }, localSnapshot: snapshot })).toBeNull();
+    });
+    it('keeps an active server row canonical and rejects archived rows', () => {
+        const serverRow = { id: 'l1', plan: plan([item({ id: 'server', estimated_unit_price: 2 })]), revision: 4, archived: false, completed_at: null };
+        expect(resolveShoppingContext({ requestedId: 'l1', serverRow, serverError: null, localSnapshot: snapshot }))
+            .toMatchObject({ revision: 4, localOnly: false, plan: { items: [{ id: 'server' }] } });
+        expect(resolveShoppingContext({ requestedId: 'l1', serverRow: { ...serverRow, archived: true }, serverError: null, localSnapshot: snapshot })).toBeNull();
     });
 });

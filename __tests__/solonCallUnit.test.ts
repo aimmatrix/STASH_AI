@@ -105,11 +105,33 @@ describe('P4 — wall-clock finalize backstop', () => {
     await startListening({ onSilence, onNoSpeech, onError: jest.fn() });
 
     // No ticks delivered at all. Pre-fix this hung in "listening" forever.
-    jest.advanceTimersByTime(13_001); // MAX_RECORDING_MS (12s) + 1s backstop margin
+    jest.advanceTimersByTime(46_001); // MAX_RECORDING_MS (45s) + 1s backstop margin
     await flush();
 
     expect(onNoSpeech).toHaveBeenCalledTimes(1);
     expect(onSilence).not.toHaveBeenCalled();
+  });
+});
+
+describe('live microphone feedback', () => {
+  afterEach(async () => { await cancelListening(); });
+
+  it('reports speech only after the sustained-speech gate latches', async () => {
+    const onSpeechStart = jest.fn();
+    await startListening({
+      onSilence: jest.fn(),
+      onNoSpeech: jest.fn(),
+      onError: jest.fn(),
+      onSpeechStart,
+    });
+    const rec = recorders[0];
+
+    rec.cb({ isRecording: true, metering: -30 });
+    expect(onSpeechStart).not.toHaveBeenCalled();
+    rec.cb({ isRecording: true, metering: -30 });
+    expect(onSpeechStart).toHaveBeenCalledTimes(1);
+    rec.cb({ isRecording: true, metering: -30 });
+    expect(onSpeechStart).toHaveBeenCalledTimes(1);
   });
 });
 

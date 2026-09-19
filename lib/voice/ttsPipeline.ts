@@ -62,6 +62,28 @@ export interface PipelineHooks {
   isCancelled(): boolean;
 }
 
+/**
+ * Convert a native playback status into a caption progress value. A cancelled
+ * session returns null even if expo-av delivers one final late status callback
+ * while stop/unload is settling, so an interrupted caption can never jump to
+ * the end after the user has cut Solon off.
+ */
+export function playbackCaptionProgress(args: {
+  sessionActive: boolean;
+  durationMillis?: number | null;
+  positionMillis?: number | null;
+  isPlaying?: boolean;
+  didJustFinish?: boolean;
+}): number | null {
+  if (!args.sessionActive) return null;
+  const duration = args.durationMillis ?? 0;
+  const position = args.positionMillis ?? 0;
+  if (!(duration > 0)) return null;
+  if (!args.isPlaying && !(position > 0) && !args.didJustFinish) return null;
+  if (args.didJustFinish) return 1;
+  return Math.max(0, Math.min(1, position / duration));
+}
+
 async function drainPreload<H>(p: Promise<H | null> | null, player: ChunkPlayer<H>): Promise<void> {
   if (!p) return;
   const h = await p.catch(() => null);

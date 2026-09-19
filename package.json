@@ -1,6 +1,6 @@
 {
   "name": "stash-ai",
-  "main": "expo-router/entry",
+  "main": "index.js",
   "version": "1.0.0",
   "scripts": {
     "start": "expo start",
@@ -11,6 +11,8 @@
     "test": "jest",
     "check:env": "node scripts/check-env.js",
     "ota:prepare": "node scripts/ota-sourcemaps.js",
+    "ota:publish": "node scripts/ota-release.js publish",
+    "test:release": "jest --runInBand __tests__/otaVerifyBundle.test.ts __tests__/otaRelease.test.ts __tests__/sentryBootstrapGuard.test.ts",
     "eas-build-pre-install": "node scripts/check-env.js",
     "postinstall": "patch-package"
   },

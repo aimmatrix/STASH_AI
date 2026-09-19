@@ -26,6 +26,15 @@ it('keeps normal questions on the existing automatic tool path', async () => {
     expect(chat.sendMessage).toHaveBeenCalledWith('How much have I spent on food?');
 });
 
+it('can require the budget meal tool on an explicit cooking-budget request', async () => {
+    const content = { role: 'model', parts: [{ functionCall: { name: 'plan_budget_meals', args: { budget: 20 } } }] };
+    const res = { response: { candidates: [{ content }] } };
+    const model = { generateContent: jest.fn().mockResolvedValue(res), startChat: jest.fn().mockReturnValue({ sendMessage: jest.fn() }) };
+    await startNearbyToolTurn(model, [], 'what can I cook with £20', 'plan_budget_meals');
+    expect(model.generateContent.mock.calls[0][0].toolConfig.functionCallingConfig)
+        .toEqual({ mode: 'ANY', allowedFunctionNames: ['plan_budget_meals'] });
+});
+
 it.each(['Where can we get fast food now', 'Where can we get fast food'])(
     'still requires search for "%s" after the stale location instruction appears in history', async message => {
         const history = [

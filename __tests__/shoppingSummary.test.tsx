@@ -24,3 +24,15 @@ it('removes the estimate caveat once the actual purchase total is supplied', () 
     expect(ui.getByText('£87.00 left')).toBeTruthy();
     expect(ui.queryByText(/Add what you paid/)).toBeNull();
 });
+
+it('does not present unknown item costs as money definitely left to spend', () => {
+    const unknown = { ...plan, budget: 30, buffer_percent: 0, items: [
+        { ...plan.items[0], purchased: false, estimated_unit_price: null },
+        { ...plan.items[0], id: 'bread', name: 'Bread', purchased: false, estimated_unit_price: null },
+    ] };
+    const ui = render(<ShoppingSummary plan={unknown} />);
+    expect(ui.getByText('estimated so far of £30.00')).toBeTruthy();
+    expect(ui.getByText('£30.00 available before missing estimates')).toBeTruthy();
+    expect(ui.getByText('2 items still need estimates. Add your own or ask Atlas.')).toBeTruthy();
+    expect(ui.queryByText('£30.00 left')).toBeNull();
+});

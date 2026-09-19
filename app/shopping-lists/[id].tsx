@@ -18,7 +18,7 @@ import { ShoppingCompletionModal, type ShoppingCompletionDetails } from '../../c
 import { SC, ss, ShoppingButton, ShoppingField } from '../../components/shopping/ui';
 import { completeShoppingList, deleteShoppingList, fetchShoppingList, saveShoppingList } from '../../lib/shoppingListStore';
 import { amountText, mergeShoppingProposal, parseAmountText, parseQuickAdd, parseShoppingProposal, priorityLabel, proposalPlanChanges, SHOPPING_MAX_ITEMS,
-    reusableShoppingPlan, SHOPPING_PRIORITIES, shoppingAtlasPrompt, shoppingSummary, sortShoppingItems, type ShoppingItem, type ShoppingList, type ShoppingPlan } from '../../lib/shoppingLists';
+    reusableShoppingPlan, SHOPPING_PRIORITIES, ShoppingProposalStaleError, shoppingAtlasPrompt, shoppingSummary, sortShoppingItems, type ShoppingItem, type ShoppingList, type ShoppingPlan, type ShoppingProposal } from '../../lib/shoppingLists';
 
 const newItem = (name = '', quantity = 1): ShoppingItem => ({ id: Crypto.randomUUID(), name, category: 'Other', quantity,
     estimated_unit_price: null, priority: 'important', purchased: false, actual_total: null });
@@ -59,6 +59,9 @@ export default function ShoppingListEditor() {
     const [finishing, setFinishing] = useState(false);
     const [reloadRequested, setReloadRequested] = useState(false);
     const [planChanges, setPlanChanges] = useState<string[]>([]);
+    const [proposalNotice, setProposalNotice] = useState<string | null>(null);
+    const [reviewingProposal, setReviewingProposal] = useState(false);
+    const [replacementProposal, setReplacementProposal] = useState<ShoppingProposal | null>(null);
     const identity = useRef({ userId, route: params.id, proposal: params.proposal });
     identity.current = { userId, route: params.id, proposal: params.proposal };
     const saving = useRef(false);
@@ -66,9 +69,10 @@ export default function ShoppingListEditor() {
     const draftOwner = useRef<string | undefined>(undefined);
     const createdList = useRef<{ owner: string; id: string } | null>(null);
     const loadGeneration = useRef(0);
-    const load = useCallback(async () => {
+    const load = useCallback(async (savedOnly = false) => {
         const gen = ++loadGeneration.current;
         setLoading(true); setError(null); setLoadFailed(false); setItem(null); setAddText(''); setDirty(false); setPlanChanges([]);
+        setProposalNotice(null); setReviewingProposal(false); setReplacementProposal(null);
         if (!userId) { setOwner(undefined); setLoading(false); return; }
         try {
             if (draftOwner.current !== userId) {
@@ -80,24 +84,41 @@ export default function ShoppingListEditor() {
             const current = targetId ? await fetchShoppingList(userId, targetId) : null;
             if (gen !== loadGeneration.current) return;
             let next: ShoppingPlan = current ?? emptyPlan(currencyRef.current);
-            let proposalIsRevision = false;
-            if (params.proposal) {
-                const proposal = parseShoppingProposal(JSON.parse(params.proposal));
-                if (!proposal) throw new Error(t('Atlas could not prepare this list. Please ask for a new plan.'));
-                // A new proposal uses the assistant message UUID as its stable list id.
-                // Opening it again after save returns the saved list, never creates a copy.
-                next = !proposal.list_id && current ? current : mergeShoppingProposal(proposal, current);
-                proposalIsRevision = !!proposal.list_id;
-                if (proposalIsRevision && current) {
-                    setPlanChanges(proposalPlanChanges(proposal, current).map(c => c.field === 'budget'
-                        ? `${t(changeLabel[c.field])}: ${formatMoneyAnyCurrency(Number(c.from), current.currency_code)} → ${formatMoneyAnyCurrency(Number(c.to), current.currency_code)}`
-                        : c.field === 'buffer_percent' ? `${t(changeLabel[c.field])}: ${c.from}% → ${c.to}%`
-                        : `${t(changeLabel[c.field])}: “${c.from || '—'}” → “${c.to || '—'}”`));
+            let proposalNeedsSave = false;
+            if (params.proposal && !savedOnly) {
+                try {
+                    let raw: unknown;
+                    try { raw = JSON.parse(params.proposal); } catch { /* invalid suggestion: keep the saved list usable */ }
+                    const proposal = parseShoppingProposal(raw);
+                    if (!proposal) throw new Error(t('Atlas could not prepare this list. Please ask for a new plan.'));
+                    if (proposal.list_id && !current) {
+                        setReplacementProposal({ ...proposal, list_id: null, revision: null });
+                        throw new Error(t('This shopping list is no longer available.'));
+                    }
+                    // A new proposal uses the assistant message UUID as its stable list id.
+                    // Opening it again after save returns the saved list, never creates a copy.
+                    next = !proposal.list_id && current ? current : mergeShoppingProposal(proposal, current);
+                    proposalNeedsSave = !current || !!proposal.list_id;
+                    if (proposal.list_id && current) {
+                        setPlanChanges(proposalPlanChanges(proposal, current).map(c => c.field === 'budget'
+                            ? `${t(changeLabel[c.field])}: ${formatMoneyAnyCurrency(Number(c.from), current.currency_code)} → ${formatMoneyAnyCurrency(Number(c.to), current.currency_code)}`
+                            : c.field === 'buffer_percent' ? `${t(changeLabel[c.field])}: ${c.from}% → ${c.to}%`
+                            : `${t(changeLabel[c.field])}: “${c.from || '—'}” → “${c.to || '—'}”`));
+                    }
+                } catch (e) {
+                    if (!current) throw e;
+                    // A suggestion is optional. Never block access to the user's
+                    // saved items or apply an old plan over their newer changes.
+                    next = current;
+                    proposalNeedsSave = false;
+                    setProposalNotice(e instanceof ShoppingProposalStaleError
+                        ? 'This Atlas suggestion is out of date. Your latest saved list is shown below.'
+                        : 'This Atlas suggestion could not be applied. Your saved list is shown below.');
                 }
             } else if (!current && params.id !== 'new') throw new Error(t('This shopping list is no longer available.'));
             setSaved(current); setPlan(next);
             setBudgetText(current || params.proposal ? amountText(next.budget, next.currency_code) : '');
-            setOwner(userId); setDirty(!!params.proposal && (!current || proposalIsRevision));
+            setOwner(userId); setDirty(proposalNeedsSave); setReviewingProposal(proposalNeedsSave);
         } catch (e) { if (gen === loadGeneration.current) { setError(errorMessage(e)); setLoadFailed(true); } }
         finally { if (gen === loadGeneration.current) setLoading(false); }
     }, [userId, params.id, params.proposal]);
@@ -153,21 +174,22 @@ export default function ShoppingListEditor() {
                 { ...plan, budget, items: nextItems }, saved?.revision, archive);
             if (identity.current.userId !== expected.userId || identity.current.route !== expected.route || identity.current.proposal !== expected.proposal) return null;
             createdList.current = { owner: userId, id: result.id };
-            setSaved(result); setPlan(result); setAddText(''); setDirty(false); setPlanChanges([]);
+            setSaved(result); setPlan(result); setAddText(''); setDirty(false); setPlanChanges([]); setReviewingProposal(false); setProposalNotice(null);
             return result;
         } catch (e) { if (identity.current.userId === expected.userId) setError(errorMessage(e)); return null; }
         finally { saving.current = false; setBusy(false); }
     };
+    const backToLists = () => router.dismissTo('/shopping-lists' as never);
     const remove = async () => {
         if (!userId || !saved || saving.current) return;
         saving.current = true; setBusy(true); setError(null); setConfirmingDelete(false);
-        try { await deleteShoppingList(userId, saved.id); router.replace('/shopping-lists' as never); }
+        try { await deleteShoppingList(userId, saved.id); backToLists(); }
         catch (e) { setError(errorMessage(e)); }
         finally { saving.current = false; setBusy(false); }
     };
     const askAtlas = async () => {
         const result = dirty || !saved ? await save() : saved;
-        if (result) router.push({ pathname: '/assistant/atlas', params: { ask: shoppingAtlasPrompt(result), shoppingList: result.id } } as never);
+        if (result) router.replace({ pathname: '/assistant/atlas', params: { ask: shoppingAtlasPrompt(result), shoppingList: result.id } } as never);
     };
     const complete = async (details: ShoppingCompletionDetails) => {
         if (!userId || !saved || saving.current) return;
@@ -218,8 +240,11 @@ export default function ShoppingListEditor() {
     if (loading || (userId && !loadFailed && owner !== userId)) return <SafeAreaView style={ss.screen}><Stack.Screen options={{ headerShown: false }} /><ActivityIndicator color={SC.mint} style={{ marginTop: 80 }} /></SafeAreaView>;
     if (!userId || loadFailed) return <SafeAreaView style={ss.screen}><Stack.Screen options={{ headerShown: false }} /><View style={ss.content}>
         <Text style={ss.error}>{userId ? error : 'Sign in to use shopping lists.'}</Text>
-        {!!userId && <ShoppingButton label="Try again" onPress={load} />}
-        <ShoppingButton label="Back to lists" secondary onPress={() => router.replace('/shopping-lists' as never)} />
+        {!!userId && replacementProposal && <ShoppingButton label="Review as a new list" onPress={() => router.replace({ pathname: '/shopping-lists/[id]', params: {
+            id: Crypto.randomUUID(), proposal: JSON.stringify(replacementProposal),
+        } } as never)} />}
+        {!!userId && <ShoppingButton label="Try again" onPress={() => { void load(); }} />}
+        <ShoppingButton label="Back to lists" secondary onPress={backToLists} />
     </View></SafeAreaView>;
 
     const statusText = busy ? 'Saving…' : dirty ? 'Not saved yet' : saved ? 'Saved' : '';
@@ -229,14 +254,18 @@ export default function ShoppingListEditor() {
         : saved.archived ? { label: 'Restore list', onPress: () => { void save(false); } }
         : saved.completed_at ? { label: busy ? 'Creating…' : 'Use this list again', onPress: () => { void reuse(); } }
         : summary.purchasedCount > 0 ? { label: 'Mark list as done', onPress: () => setFinishing(true) }
-        : { label: summary.unknown > 0 ? 'Get prices from Atlas' : 'Plan with Atlas', onPress: () => { void askAtlas(); } };
+        : { label: summary.unknown > 0 ? 'Estimate prices with Atlas' : 'Plan with Atlas', onPress: () => { void askAtlas(); } };
     return <SafeAreaView style={ss.screen}>
         <Stack.Screen options={{ headerShown: false, gestureEnabled: !dirty }} />
         <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
             <ScrollView contentContainerStyle={ss.content} keyboardShouldPersistTaps="handled">
-                <View style={ss.between}><Pressable accessibilityRole="button" accessibilityLabel={t('Back to shopping lists')} disabled={busy} style={{ padding: 8, marginLeft: -8 }} onPress={() => dirty ? setLeaving(true) : router.back()}><ArrowLeft color={SC.ink} /></Pressable>
+                <View style={ss.between}><Pressable accessibilityRole="button" accessibilityLabel={t('Back to shopping lists')} disabled={busy} style={{ padding: 8, marginLeft: -8 }} onPress={() => dirty ? setLeaving(true) : backToLists()}><ArrowLeft color={SC.ink} /></Pressable>
                     <Text style={[ss.body, dirty && { color: SC.amber }]}>{statusText}</Text></View>
-                {!!params.proposal && <Text style={ss.eyebrow}>{planChanges.length ? 'ATLAS CHANGED THIS LIST' : 'ATLAS MADE THIS LIST'}</Text>}
+                {reviewingProposal && <Text style={ss.eyebrow}>{saved ? 'ATLAS CHANGED THIS LIST' : 'ATLAS MADE THIS LIST'}</Text>}
+                {proposalNotice && <View style={[ss.card, { borderColor: SC.amber }]}>
+                    <Text accessibilityRole="alert" style={ss.body}>{proposalNotice}</Text>
+                    {saved && !saved.archived && !saved.completed_at && <ShoppingButton label="Get a fresh plan from Atlas" secondary disabled={busy} onPress={() => { void askAtlas(); }} />}
+                </View>}
                 {saved?.archived && <Text style={ss.eyebrow}>ARCHIVED</Text>}
                 {saved?.completed_at && <Text style={ss.eyebrow}>DONE</Text>}
                 {planChanges.length > 0 && <View style={[ss.card, { borderColor: SC.amber }]}>
@@ -250,6 +279,12 @@ export default function ShoppingListEditor() {
                         onChangeText={text => { setBudgetText(text); const parsed = amountFromText(text); setPlan(p => ({ ...p, budget: parsed ?? p.budget })); setDirty(true); }} />
                     {!!plan.store && <Text style={ss.body} translate={false}>{plan.store}</Text>}
                     {plan.items.length > 0 && <ShoppingSummary plan={plan} completed={!!saved?.completed_at} />}
+                    {/* Archived matches the guard on the proposal card above: the
+                        server refuses Atlas turns on an archived list, so offering
+                        the button there is a tap that can only ever come back as
+                        "that list is unavailable". */}
+                    {!saved?.completed_at && !saved?.archived && summary.unknown > 0 && (dirty || !saved || summary.purchasedCount > 0) &&
+                        <ShoppingButton label="Estimate missing prices with Atlas" secondary disabled={busy} onPress={() => { void askAtlas(); }} />}
                     {saved?.completed_at && <Text style={ss.body}>{saved.loyalty_used
                         ? fillTokens(t('Loyalty card used{card}'), { '{card}': saved.loyalty_program ? ` · ${saved.loyalty_program}` : '' })
                         : t('No loyalty card used')}</Text>}
@@ -291,7 +326,7 @@ export default function ShoppingListEditor() {
             </ScrollView>
             <View style={ss.footer}>
                 {error && <Text accessibilityRole="alert" style={ss.error}>{error}</Text>}
-                {error && saved && <ShoppingButton label="Reload saved list" secondary disabled={busy} onPress={() => dirty ? (setReloadRequested(true), setLeaving(true)) : void load()} />}
+                {error && saved && <ShoppingButton label="Reload saved list" secondary disabled={busy} onPress={() => dirty ? (setReloadRequested(true), setLeaving(true)) : void load(true)} />}
                 <ShoppingButton label={primary.label} disabled={busy} onPress={primary.onPress} />
             </View>
         </KeyboardAvoidingView>
@@ -304,7 +339,7 @@ export default function ShoppingListEditor() {
                         <TextInput accessibilityLabel={t('Quantity')} value={quantityText} onChangeText={setQuantityText} keyboardType="number-pad" maxLength={3} style={[ss.input, ss.stepInput]} />
                         <Pressable accessibilityRole="button" accessibilityLabel={t('One more')} onPress={() => stepQuantity(1)} style={ss.step}><Plus color={SC.ink} /></Pressable>
                     </View></View>
-                    <ShoppingField label="Price each" suffix={plan.currency_code} value={priceText} numeric onChangeText={setPriceText} placeholder="Optional" hint="Not sure? Leave it blank and Atlas can estimate it." />
+                    <ShoppingField label="Estimated price each" suffix={plan.currency_code} value={priceText} numeric onChangeText={setPriceText} placeholder="Optional" hint="Not sure? Leave it blank and Atlas can estimate it." />
                     <View style={ss.field}><Text style={ss.label}>How important is it?</Text><View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{SHOPPING_PRIORITIES.map(priority => <Pressable key={priority} accessibilityRole="radio" accessibilityState={{ checked: item.priority === priority }} style={[ss.chip, item.priority === priority && { borderColor: SC.mint, backgroundColor: SC.card }]} onPress={() => setItem({ ...item, priority })}><Text style={{ color: item.priority === priority ? SC.mint : SC.muted, fontWeight: '600' }}>{priorityLabel[priority]}</Text></Pressable>)}</View></View>
                     {item.purchased && <ShoppingField label="Paid in total" suffix={plan.currency_code} value={actualText} numeric onChangeText={setActualText} placeholder="Optional" hint="What you paid for all of them. Leave blank to keep the estimate." />}
                     {itemError && <Text accessibilityRole="alert" style={ss.error}>{itemError}</Text>}
@@ -317,8 +352,8 @@ export default function ShoppingListEditor() {
         {/* In-tree overlays, not native Modals — see components/ScreenOverlay.tsx (freeze class). */}
         <ScreenOverlay visible={leaving} onRequestClose={() => setLeaving(false)}>
             <View style={{ flex: 1, backgroundColor: '#000A', justifyContent: 'center', padding: 24 }}><View style={ss.card}><Text style={ss.heading}>Save your changes?</Text><Text style={ss.body}>This list has changes that are not saved yet.</Text>
-                <ShoppingButton label="Save" disabled={busy} onPress={async () => { if (await save()) { setLeaving(false); if (reloadRequested) { setReloadRequested(false); void load(); } else router.replace('/shopping-lists' as never); } else setLeaving(false); }} />
-                <ShoppingButton label={reloadRequested ? 'Discard and reload' : 'Discard changes'} secondary disabled={busy} onPress={() => { setLeaving(false); if (reloadRequested) { setReloadRequested(false); void load(); } else router.replace('/shopping-lists' as never); }} />
+                <ShoppingButton label="Save" disabled={busy} onPress={async () => { if (await save()) { setLeaving(false); if (reloadRequested) { setReloadRequested(false); void load(true); } else backToLists(); } else setLeaving(false); }} />
+                <ShoppingButton label={reloadRequested ? 'Discard and reload' : 'Discard changes'} secondary disabled={busy} onPress={() => { setLeaving(false); if (reloadRequested) { setReloadRequested(false); void load(true); } else backToLists(); }} />
                 <ShoppingButton label="Keep editing" secondary onPress={() => { setReloadRequested(false); setLeaving(false); }} />
             </View></View>
         </ScreenOverlay>

@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-require-imports */
 import { readFileSync } from 'fs';
 import { join } from 'path';
 
@@ -10,15 +11,27 @@ const read = (rel: string) => readFileSync(join(__dirname, '..', rel), 'utf8');
  * These are the three arrangements that have to hold for a report to land.
  */
 describe('Sentry bootstrap guards', () => {
-    it('initialises Sentry before any other import in the root layout', () => {
-        const layout = read('app/_layout.tsx');
-        const firstImport = layout
-            .split('\n')
-            .find((line) => line.trimStart().startsWith('import '));
-
-        // If this moves, every module evaluated before it — i.e. the entire
-        // import graph — can throw with no Sentry client to report it.
-        expect(firstImport).toContain("from '../lib/sentry'");
+    it('initialises Sentry before a route can throw, even with inlineRequires', () => {
+        const { transformSync } = require('@babel/core');
+        const { importExportPlugin, inlineRequiresPlugin } = require('metro-transform-plugins');
+        const { runInNewContext } = require('vm');
+        const entry = JSON.parse(read('package.json')).main;
+        const commonjs = transformSync(read(entry), {
+            configFile: false, babelrc: false,
+            plugins: [[importExportPlugin, { importDefault: '_importDefault', importAll: '_importAll' }]],
+        }).code;
+        const compiled = transformSync(commonjs, {
+            configFile: false, babelrc: false, plugins: [inlineRequiresPlugin],
+        }).code;
+        const evaluated: string[] = [];
+        expect(() => runInNewContext(compiled, {
+            require(name: string) {
+                evaluated.push(name);
+                if (name === 'expo-router/entry') throw new Error('route import failed');
+                return {};
+            },
+        })).toThrow('route import failed');
+        expect(evaluated).toEqual(['@expo/metro-runtime', './lib/sentry', 'expo-router/entry']);
     });
 
     it('flushes the envelope when the root ErrorBoundary catches', () => {

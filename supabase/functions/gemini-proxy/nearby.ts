@@ -139,7 +139,8 @@ export const NEARBY_FOOD_TOOL = {
                 description:
                     'Short venue search, e.g. "burger restaurant", "cheap lunch", "coffee shop". ' +
                     'ALWAYS keep dietary words the user used — "halal", "vegan", "vegetarian", ' +
-                    '"kosher", "gluten free" — in the query; never drop them. ' +
+                    '"kosher", "gluten free" — and any allergy or ingredient restriction in the query; never drop them. ' +
+                    'Search matches are not proof that a kitchen prevents cross-contamination, so the final reply must tell users with an allergy to confirm directly with the venue. ' +
                     'Do not include location words — put a place in `destination` instead, or leave ' +
                     'it out entirely to search around the user.',
             },

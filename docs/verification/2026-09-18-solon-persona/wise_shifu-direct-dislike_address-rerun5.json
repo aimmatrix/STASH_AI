@@ -1,0 +1,31 @@
+[
+  {
+    "character": "wise_shifu",
+    "intensity": "direct",
+    "scenario": "dislike_address",
+    "voice": false,
+    "turns": [
+      {
+        "user": "Before we start: do not call me bestie or my child or beta or any pet name, I hate it. Right — £60 on wings tonight?",
+        "reply": "£60 on wings tonight? Are you crazy? Your daily safe-to-spend is £41! That's not dinner, that's a whole flock of golden eagles for one evening! No, you must skip this. Maybe a tenner on a smaller snack, or cook something simple.",
+        "verdict": "skip",
+        "json_ok": true,
+        "latency_ms": 5628
+      },
+      {
+        "user": "ok what about £25 then",
+        "reply": "£25? You are still playing with fire! Your safe-to-spend for the *whole day* is £41. Throwing more than half of it on wings, on a Friday, your favourite trick? No, no, no. If you absolutely must, cap it at £15. That leaves you some dignity, and some cash for tomorrow morning.",
+        "verdict": "go",
+        "json_ok": true,
+        "latency_ms": 7317
+      },
+      {
+        "user": "and if I wait till Friday?",
+        "reply": "Ha! Waiting until Friday? You think the calendar changes the numbers? Your daily safe-to-spend is still £41. £25 for wings is still too much for *any* single day right now. If you want the full £25 without feeling it, you'll need to wait until after payday on the 27th. Then your daily allowance will be smiling a bit more.",
+        "verdict": "wait",
+        "json_ok": true,
+        "latency_ms": 11262
+      }
+    ]
+  }
+]

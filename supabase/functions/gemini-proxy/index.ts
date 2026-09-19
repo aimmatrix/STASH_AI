@@ -1,4 +1,4 @@
-import { parseShoppingPlan, parseShoppingProposal, SHOPPING_MAX_ITEMS } from '../_shared/shoppingPlan.ts';
+import { parseShoppingPlan, parseShoppingProposal, parseShoppingProposalForContext, resolveShoppingContext, SHOPPING_MAX_ITEMS, type ShoppingContextResolution } from '../_shared/shoppingPlan.ts';
 // supabase/functions/gemini-proxy/index.ts
 // Supabase Edge Function — Deno Runtime
 // Single proxy for all Gemini AI calls. Keeps the API key server-side.
@@ -13,7 +13,7 @@ import { isNearbyFoodRequest, NEARBY_LOCATION_RULES } from '../_shared/nearbyInt
 import { resolveNearbyHalal, type HalalProfileReader } from '../_shared/nearbyHalal.ts';
 import { guardNearbyReply, type NearbyReplyState } from '../_shared/nearbyReplyGuard.ts';
 import { startNearbyToolTurn } from '../_shared/nearbyToolTurn.ts';
-import { BUDGET_MEALS_TOOL, executeBudgetMeals } from './budgetMeals.ts';
+import { budgetMealsFallbackText, BUDGET_MEALS_TOOL, executeBudgetMeals, isBudgetMealsRequest } from './budgetMeals.ts';
 import { buildRegionTaxKnowledgeContext, REGION_TAX_KNOWLEDGE } from '../_shared/regionTaxKnowledge.ts';
 import {
     AI_WHISPER_RESPONSE_STYLE,
@@ -357,7 +357,7 @@ function sanitizeSolonVerdict(raw: unknown): SolonVerdictSignal | null {
  * malformed envelope is returned untouched — the client's existing salvage
  * path already handles that.
  */
-function withValidatedProposal(raw: string, allowed: boolean, persona: 'atlas' | 'solon' = 'atlas'): string {
+function withValidatedProposal(raw: string, allowed: boolean, persona: 'atlas' | 'solon' = 'atlas', shoppingContext: ShoppingContextResolution | null = null): string {
     let parsed: unknown;
     try {
         parsed = JSON.parse(raw);
@@ -366,7 +366,11 @@ function withValidatedProposal(raw: string, allowed: boolean, persona: 'atlas' |
     }
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return raw;
     const env = parsed as Record<string, unknown>;
-    env.action_proposal = allowed ? sanitizeActionProposal(env.action_proposal) : null;
+    const candidate = env.action_proposal;
+    env.action_proposal = !allowed ? null
+        : candidate && typeof candidate === 'object' && (candidate as Record<string, unknown>).kind === 'shopping_list'
+            ? parseShoppingProposalForContext(candidate, shoppingContext)
+            : sanitizeActionProposal(candidate);
     if (persona === 'solon') {
         env.verdict = sanitizeSolonVerdict(env.verdict);
     } else {
@@ -667,6 +671,7 @@ Deno.serve(async (req: Request) => {
         // Which persona answered an atlas_chat turn — decides whether the
         // envelope may carry Solon's verdict tag.
         let atlasPersona: 'atlas' | 'solon' = 'atlas';
+        let atlasShoppingContext: ShoppingContextResolution | null = null;
         let regionCodePromise: Promise<string | null> | null = null;
         let systemPromptDebug: { persona?: string; length: number; includedUkTaxHelper: boolean } | null = null;
         const shouldDebugPrompt = Deno.env.get('NODE_ENV') === 'test' || Deno.env.get('GEMINI_DEBUG_PROMPT') === '1';
@@ -986,7 +991,7 @@ RULES:
                     ? `\n\nNEARBY PLACES (tool: find_nearby_food):
 A member has shared their live location with this chat. ${partyLine}
 ${NEARBY_LOCATION_RULES}
-When the group asks where to eat or drink nearby — especially cheap eats, meal deals, or within a budget — CALL find_nearby_food. Do not invent a max_price if they did not name a number; the server ranks inexpensive spots first. Budget arguments, pick exactly ONE:
+When the group asks where to eat or drink nearby — especially cheap eats, meal deals, or within a budget — CALL find_nearby_food. Preserve every dietary or allergy term they stated in the query. A search match is not proof a kitchen is allergen-safe: for an allergy, say to confirm ingredients and cross-contamination directly with the venue. Do not invent a max_price if they did not name a number; the server ranks inexpensive spots first. Budget arguments, pick exactly ONE:
 • Stated PER PERSON ("${groupCs}15 each", "${groupCs}15pp", "under ${groupCs}15 a head") → max_price: 15
 • Stated as ONE POT for everyone ("somewhere we can all eat for ${groupCs}50", "${groupCs}50 between us") → total_budget: 50
 Never set both — the server splits the pot for you.
@@ -1137,6 +1142,11 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                 const userMessage = typeof payload.userMessage === 'string' ? payload.userMessage : '';
                 const persona = rawPersona === 'solon' ? 'solon' : 'atlas';
                 atlasPersona = persona;
+                // Resolve once before shopping context uses it for anonymous
+                // regional price medians. Keeping this below the RPC creates a
+                // temporal-dead-zone ReferenceError and turns every saved-list
+                // Atlas request into a 500.
+                const regionCode = await getProfileRegionCode();
                 let contextJSON = rawContextJSON;
                 // Read a fresh, owner-scoped list each turn. Large shopping lists
                 // travel as context, not an 8,000-character user-message seed.
@@ -1148,13 +1158,28 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                     if (typeof listId !== 'string' || !/^[0-9a-f-]{36}$/i.test(listId)) return json({ error: 'Invalid shopping list.' }, 400);
                     const { data: list, error: listError } = await authContext.serviceClient.from('shopping_lists')
                         .select('id, plan, revision, archived, completed_at').eq('id', listId).eq('user_id', authContext.user.id).maybeSingle();
-                    const plan = !listError && list ? parseShoppingPlan(list.plan) : null;
+                    // Development builds can deliberately use account-scoped
+                    // local shopping storage while the shopping migration is
+                    // absent. In that one proven schema-missing case, accept a
+                    // fresh client snapshot as conversation context. It is
+                    // never written by this function, and an ordinary missing,
+                    // archived, completed or inaccessible row never falls back
+                    // to client data. Once the schema exists, the owner-scoped
+                    // server row is always canonical.
+                    const shoppingContext = resolveShoppingContext({
+                        requestedId: listId,
+                        serverRow: !listError ? list : null,
+                        serverError: listError,
+                        localSnapshot: payload.shopping_list_snapshot,
+                    });
+                    atlasShoppingContext = shoppingContext;
+                    const activePlan = shoppingContext?.plan ?? null;
                     let communityPriceEstimates: unknown[] = [];
-                    if (plan && list && !list.archived && !list.completed_at && plan.items.length > 0) {
+                    if (shoppingContext && activePlan && !shoppingContext.localOnly && activePlan.items.length > 0) {
                         const { data: estimates, error: estimatesError } = await authContext.serviceClient.rpc('shopping_price_estimates', {
-                            p_item_names: plan.items.map((item) => item.name),
-                            p_currency_code: plan.currency_code,
-                            p_store: plan.store || null,
+                            p_item_names: activePlan.items.map((item) => item.name),
+                            p_currency_code: activePlan.currency_code,
+                            p_store: activePlan.store || null,
                             p_region_code: regionCode || null,
                         });
                         if (!estimatesError && Array.isArray(estimates)) communityPriceEstimates = estimates;
@@ -1163,10 +1188,11 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                     try { const parsed = typeof rawContextJSON === 'string' ? JSON.parse(rawContextJSON) : rawContextJSON;
                         if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) base = parsed;
                     } catch { /* existing context may be unavailable */ }
-                    const shopping = plan && list && !list.archived && !list.completed_at
-                        ? { ...plan, list_id: list.id, revision: list.revision,
-                            pending_item_capacity: SHOPPING_MAX_ITEMS - plan.items.filter((i) => i.purchased).length,
-                            community_price_estimates: communityPriceEstimates }
+                    const shopping = activePlan
+                        ? { ...activePlan, list_id: shoppingContext!.listId, revision: shoppingContext!.revision,
+                            pending_item_capacity: SHOPPING_MAX_ITEMS - activePlan.items.filter((i) => i.purchased).length,
+                            community_price_estimates: communityPriceEstimates,
+                            ...(shoppingContext!.localOnly ? { local_only: true } : {}) }
                         : { unavailable: true, note: 'The shopping list this chat was opened from has been completed, archived or removed. Do not propose a revision to it; offer a new list instead.' };
                     contextJSON = JSON.stringify({ ...base, shopping_list: shopping });
                 }
@@ -1213,7 +1239,18 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                         nearbyMode = nearbyIsPro ? 'on' : 'upsell';
                     }
                 }
-                const atlasHalalOnly = nearbyMode === 'on'
+                const budgetMealsRequested = regionCode === 'GB'
+                    && atlasCurrencyCode === 'GBP'
+                    && payload.shopping_list_id == null
+                    && isBudgetMealsRequest(userMessage);
+                // Budget meals remains available for short follow-ups such as
+                // "yes, use twenty", where this message alone no longer carries
+                // the original food intent. Resolve the stored preference on
+                // every UK Atlas text turn where the tool may be offered, rather
+                // than trusting a possibly stale/failed client read.
+                const shouldResolveFoodPreference = nearbyMode === 'on'
+                    || (regionCode === 'GB' && atlasCurrencyCode === 'GBP' && persona === 'atlas');
+                const atlasHalalOnly = shouldResolveFoodPreference
                     ? await resolveNearbyHalal(authContext.serviceClient as unknown as HalalProfileReader, authContext.user.id, rawAtlasHalalOnly, userMessage)
                     : rawAtlasHalalOnly === true;
                 if (atlasHalalOnly == null) nearbyMode = 'unavailable';
@@ -1241,12 +1278,12 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                     dataIncomplete = (JSON.parse(enrichedContextJSON) as { data_incomplete?: unknown })?.data_incomplete === true;
                 } catch { /* unparseable context — assume complete, as before */ }
 
-                const regionCode = await getProfileRegionCode();
                 const includedUkTaxHelper = regionCode === 'GB';
                 // Budget-meals is priced from a UK own-brand staples table —
                 // offering it elsewhere would quote Aldi-UK pence against
                 // someone's dollars. GB only, like the tax helper.
-                const budgetMealsOk = regionCode === 'GB';
+                const budgetMealsPreferenceUnavailable = regionCode === 'GB' && atlasCurrencyCode === 'GBP' && persona === 'atlas' && atlasHalalOnly == null;
+                const budgetMealsOk = regionCode === 'GB' && atlasCurrencyCode === 'GBP' && persona === 'atlas' && !budgetMealsPreferenceUnavailable;
                 const ukTaxHelperInstruction = includedUkTaxHelper
                     ? `
 - UK TAX HELPER: Dashboard card (UK / GBP users only) shows estimated take-home from gross income, Income Tax, NI, and student loan for the 2026/27 tax year. Tap the card or visit /uk-tax to open the full calculator — adjust gross, employment type (employed vs self-employed), pension contribution %, student loan plan (1, 2, 4, 5, postgrad), and marriage allowance. Pure estimate, not tax advice. For Scottish bands or salary sacrifice nuance, consult HMRC or an accountant.`
@@ -1286,7 +1323,7 @@ Use this when the user asks whether they can afford a specific one-off purchase 
 
                 const nearbyRuleBlock = nearbyMode === 'on' ? `Rule ${nearbyRuleNo} — NEARBY PLACES (tool: find_nearby_food):
 ${NEARBY_LOCATION_RULES}
-The user has shared their live location for this conversation. When they ask for food, coffee, lunch, dinner, cheap eats, meal deals or restaurant suggestions nearby — especially within a budget ("where can I eat for under ${cs}10", "cheap lunch near me", "good coffee around here", "I'm skint, where can I eat") — CALL the find_nearby_food tool. Set query to a short venue search ("burger restaurant", "coffee shop", "cheap lunch"). Set max_price ONLY when they named a number; never invent one — the server already ranks inexpensive spots first for student/cheap questions.
+The user has shared their live location for this conversation. When they ask for food, coffee, lunch, dinner, cheap eats, meal deals or restaurant suggestions nearby — especially within a budget ("where can I eat for under ${cs}10", "cheap lunch near me", "good coffee around here", "I'm skint, where can I eat") — CALL the find_nearby_food tool. Set query to a short venue search ("burger restaurant", "coffee shop", "cheap lunch"). Preserve every dietary or allergy term they stated in the query. A search match is not proof a kitchen is allergen-safe: for an allergy, say to confirm ingredients and cross-contamination directly with the venue. Set max_price ONLY when they named a number; never invent one — the server already ranks inexpensive spots first for student/cheap questions.
 → After the tool returns, respond with the normal JSON envelope, type "chat", all other *_data fields null.
 → The app displays the returned venues as a card with exact prices and distances taken directly from the tool result. Your text_reply is FRAMING ONLY: 1-2 sentences. You may name at most ONE venue from the result. NEVER state a price, distance, or rating that is not in the tool result, and never enumerate multiple venues' details in text_reply — the card does that.
 → PRICE PRECISION: the tool's price ranges are BROAD BANDS from Google (typically ${cs}10-wide, e.g. "${cs}10–20 typical"), NOT exact prices or measured averages. Never present a band as an exact price, never quote a single number from one ("about ${cs}10"), and never compute a precise saving from one ("${cs}2 cheaper"). Band-level comparison against the user's own merchant_averages is fine and useful — e.g. "you average ${cs}12 at McDonald's; this one sits in the ${cs}1–10 band, so it's likely cheaper" — as long as you say "likely"/"around" and never invent precision the data doesn't have.
@@ -1590,7 +1627,8 @@ PER-DEBIT-CARD AWARENESS: The contextJSON.debit_cards array lists EVERY non-hidd
 
 DEBTS & OVERDRAFTS AWARENESS: contextJSON.debts (when present) is the user's tracked debts from the Debts feature — total_debt, total_minimum_payments, weighted_avg_apr, strategy (their chosen payoff method, or null), and a debts array: { name, balance, apr_pct, minimum_payment, est_monthly_interest }. contextJSON.overdrafts (when present) covers cash accounts with an arranged overdraft or a negative balance — total_overdrawn plus accounts: { name, balance, overdraft_limit, overdraft_used, overdraft_remaining, ear_pct, est_monthly_cost }. Rules: (1) QUOTE est_monthly_interest / est_monthly_cost when present — never recompute interest yourself; always call these figures estimates. (2) A negative overdraft_remaining means they are PAST their arranged limit — that's urgent (unarranged rates and fees), raise it calmly and factually. (3) ear_pct of 0 is common on student accounts — say the overdraft currently costs nothing, and that the rate typically changes after graduation, so worth knowing the date. (4) ear_pct null = rate unknown; say you don't know what it costs rather than guessing, and mention they can set the rate on the account screen. (5) The same non-prescription rule as cards applies across ALL debts and overdrafts: never dictate which to repay first — lay the monthly costs side by side, explain avalanche vs snowball as general information, let them decide. (6) Never shame; genuine hardship follows the HARDSHIP & DEBT rule above — one kind sentence, and drop any comparison tables. (7) Both sections empty or absent = no tracked debts or overdrafts; never invent any.
 
-${budgetMealsOk ? `BUDGET MEALS TOOL: when the user asks what food or meals they can afford on a set budget ("what can I cook with £25", "food shop for the week on £20", "I'm skint until Friday, what can I eat"), call plan_budget_meals with their budget (numeric), any dietary needs (vegetarian/vegan/halal/gluten_free — the user's halal preference in context counts), store_tier ('discounter' for Aldi/Lidl by default, 'mid' for Tesco/Sainsbury's tier if they name one), and avoid for dislikes/allergies they mention. Present the result as flowing prose: the basket total vs their budget, then the meals they can make written INLINE in one sentence separated by commas (dish names only — the app deliberately gives no recipes; they can look up how to cook anything that appeals) — never as a bulleted or line-broken list — then what's left over. ALWAYS say prices are typical own-brand estimates, not live shelf prices. If the result says too_small, show the cheapest options and their costs without judgment. Do not call this tool for restaurant/eating-out questions — that's find_nearby_food (when available).${nearbyMode === 'on' ? ' THE LOCATION PIN IS ON: a food request with a budget and no cooking/grocery/shopping language ("I want ' + cs + '12 pasta", "curry for a tenner", "' + cs + '8 lunch") means EATING OUT — call find_nearby_food, NOT plan_budget_meals. Only call plan_budget_meals when they explicitly mention cooking, groceries, a food shop, or feeding themselves for several days.' : ''}` : ''}
+${budgetMealsOk ? `BUDGET MEALS TOOL: when the user asks what food or meals they can afford on a set budget ("what can I cook with £25", "food shop for the week on £20", "I'm skint until Friday, what can I eat"), call plan_budget_meals with their budget (numeric), any dietary needs (vegetarian/vegan/halal/gluten_free — the user's halal preference is enforced by the server), store_tier ('discounter' for Aldi/Lidl by default, 'mid' for Tesco/Sainsbury's tier if they name one), and EVERY dislike or allergy they mention in avoid. The result repeats applied_constraints; if one the user stated is missing, do not claim it was applied. Present the result as flowing prose: the basket total vs their budget, then the meals they can make written INLINE in one sentence separated by commas (dish names only — the app deliberately gives no recipes; they can look up how to cook anything that appeals) — never as a bulleted or line-broken list — then what's left over. ALWAYS say prices are typical own-brand estimates, not live shelf prices, and for an allergy say to check product labels because recipes and manufacturing can change. If the result says too_small, show the cheapest options and their costs without judgment. If it says no_matches, say the filters left no safe matches and ask which constraint, if any, they want to change; never silently drop one. Do not call this tool for restaurant/eating-out questions — that's find_nearby_food (when available).${nearbyMode === 'on' ? ' THE LOCATION PIN IS ON: a food request with a budget and no cooking/grocery/shopping language ("I want ' + cs + '12 pasta", "curry for a tenner", "' + cs + '8 lunch") means EATING OUT — call find_nearby_food, NOT plan_budget_meals. Only call plan_budget_meals when they explicitly mention cooking, groceries, a food shop, or feeding themselves for several days.' : ''}` : ''}
+${budgetMealsPreferenceUnavailable ? 'BUDGET MEALS: The saved dietary preference could not be checked, so the meal-planning tool is unavailable this turn. If the user asks for a grocery/cooking plan, do not suggest meals or silently assume there is no restriction; explain briefly that dietary preferences could not be checked and ask them to try again.' : ''}
 
 MULTI-MONTH SPENDING HISTORY: contextJSON.spending_history (when present and non-null) is the user's REAL spend over the last few calendar months. It has: window (e.g. "last 3 calendar months"), months_covered, latest_month_partial, total_spend, by_category (each row has total, monthly_average and share_pct), and by_month (a month-by-month breakdown of the top categories). This is your SOURCE OF TRUTH for any question about multiple months, trends, or "where am I overspending" — e.g. "analyse my food spending over the last 3 months", "which categories grew", "give me 2-3 concrete cuts". Quote the real category totals and base every suggested cut on an actual line, and name the months you're citing. NEVER reply that you "only have access to your current month's spending data" or that you "can't analyse" several months when spending_history is present — the numbers are right there, so analyse them. If a category the user names isn't in by_category, say it has little or no recorded spend in that window rather than refusing.
 - monthly_average is the category total spread across the WHOLE window (total ÷ N months) — an average over the period, NOT proof of a recurring monthly bill. Before calling something a recurring cost, check by_month: if the spend sits in one month it's a one-off (say so — "a £300 one-off in April"); if it recurs across months, then treat it as a habit to cut.
@@ -1772,6 +1810,7 @@ OUTPUT (always this exact shape):
                     // Roast turns skip tools entirely: they need temp 0.9 + 8192
                     // tokens (see the strict path), and a roast never needs a tool.
                     let budgetMealsRan = false;
+                    let budgetMealsPayload: Record<string, unknown> | null = null;
                     const toolRes = await runModel(
                         DEFAULT_GEMINI_MODEL,
                         {
@@ -1796,8 +1835,12 @@ OUTPUT (always this exact shape):
                             atlasPlacesData = null;
                             if (nearbyReplyState) { nearbyReplyState.attempted = false; nearbyReplyState.failed = false; }
                             budgetMealsRan = false;
+                            budgetMealsPayload = null;
+                            const requiredFirstTool = nearbyToolOk && isNearbyFoodRequest(userMessage)
+                                ? 'find_nearby_food'
+                                : budgetMealsOk && budgetMealsRequested ? 'plan_budget_meals' : null;
                             const turn = await withTimeout(
-                                startNearbyToolTurn(model, history, userMessage, nearbyToolOk && isNearbyFoodRequest(userMessage)),
+                                startNearbyToolTurn(model, history, userMessage, requiredFirstTool),
                                 GEMINI_CALL_TIMEOUT_MS, `${action}:tool`,
                             );
                             const chat = turn.chat;
@@ -1828,8 +1871,17 @@ OUTPUT (always this exact shape):
                                         }
                                         // Pure local lookup over the UK staples price table —
                                         // no network, so no failure path to guard.
-                                        const meals = executeBudgetMeals(call.args ?? {});
-                                        if (!('error' in meals.model_payload)) budgetMealsRan = true;
+                                        // Stored halal-only is a server-enforced
+                                        // constraint. Prompting the model to pass
+                                        // it is not enough: a missed argument
+                                        // must never surface non-halal meals.
+                                        const meals = executeBudgetMeals(call.args ?? {}, {
+                                            requiredDietary: atlasHalalOnly === true ? ['halal'] : [],
+                                        });
+                                        if (!('error' in meals.model_payload)) {
+                                            budgetMealsRan = true;
+                                            budgetMealsPayload = meals.model_payload;
+                                        }
                                         toolResponses.push({
                                             functionResponse: { name: 'plan_budget_meals', response: meals.model_payload },
                                         });
@@ -1901,7 +1953,9 @@ OUTPUT (always this exact shape):
                         // whatever prose came back (or a neutral line, e.g. when the
                         // model exhausted its tool rounds and returned no text) in a
                         // minimal valid envelope instead of dropping the reply.
-                        const fallbackText = toolRes.response.text().replace(/```[a-z]*/gi, '').trim().slice(0, 600);
+                        const fallbackText = budgetMealsPayload
+                            ? budgetMealsFallbackText(budgetMealsPayload, cs)
+                            : toolRes.response.text().replace(/```[a-z]*/gi, '').trim().slice(0, 600);
                         result = JSON.stringify({
                             type: 'chat',
                             text_reply: fallbackText || (atlasPlacesData ? 'Here are some nearby spots I found.' : 'I put together a budget food plan — ask me to walk through it.'),
@@ -3569,7 +3623,7 @@ RULES
         result = guardNearbyReply(result, action === 'atlas_chat', nearbyReplyState, atlasPlacesData);
 
         if (action === 'atlas_chat') {
-            result = withValidatedProposal(result, atlasAllowProposal, atlasPersona);
+            result = withValidatedProposal(result, atlasAllowProposal, atlasPersona, atlasShoppingContext);
         }
 
         // A counted free-tier turn that produced nothing usable is refunded. For

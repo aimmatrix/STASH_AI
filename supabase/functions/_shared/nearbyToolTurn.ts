@@ -5,17 +5,18 @@ export async function startNearbyToolTurn(
     model: any,
     history: any[],
     message: string,
-    requireSearch: boolean,
+    requiredTool: boolean | 'find_nearby_food' | 'plan_budget_meals' | null,
 ): Promise<{ chat: any; res: any }> {
-    if (!requireSearch) {
+    if (!requiredTool) {
         const chat = model.startChat({ history });
         return { chat, res: await chat.sendMessage(message) };
     }
+    const requiredToolName = requiredTool === true ? 'find_nearby_food' : requiredTool;
     const userContent = { role: 'user', parts: [{ text: message }] };
     const res = await model.generateContent({
         contents: [...history, userContent],
         toolConfig: {
-            functionCallingConfig: { mode: 'ANY', allowedFunctionNames: ['find_nearby_food'] },
+            functionCallingConfig: { mode: 'ANY', allowedFunctionNames: [requiredToolName] },
         },
     });
     const content = res.response.candidates?.[0]?.content;

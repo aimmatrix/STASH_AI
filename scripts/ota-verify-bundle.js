@@ -12,10 +12,13 @@
  * "Missing EXPO_PUBLIC_SUPABASE_ANON_KEY" on every launch. Two OTAs to
  * runtime 2.2.6 (17–18 Sep 2026) crashed every user this way.
  *
- * Usage (values come from the shell, never from this script):
- *   set -a; source .env; set +a
- *   EXPO_NO_DOTENV=1 npx expo export --platform ios --clear --output-dir /tmp/ota-check
- *   node scripts/ota-verify-bundle.js /tmp/ota-check
+ * Usage: this runs inside `npm run ota:prepare`, which supplies the values from
+ * EAS production variables. Do NOT source a local .env to satisfy it — that
+ * makes the bundle pass here from values the next operator or worktree will not
+ * have, which is exactly how 17–18 September shipped. Fix the EAS variable
+ * instead (it must be plaintext or sensitive, not secret). To check an existing
+ * export by hand:
+ *   node scripts/ota-verify-bundle.js dist/ota-XXXXXX
  *
  * Exit 1 if any required var is missing from the shell OR absent from the
  * bundle bytes. Values are never printed — only names and counts.
@@ -24,8 +27,8 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
-const SCAN_DIRS = ['app', 'lib', 'components', 'hooks', 'contexts', 'constants'];
-const SCAN_FILES = ['app.config.js'];
+const SCAN_DIRS = ['app', 'lib', 'components', 'hooks', 'context', 'contexts', 'constants'];
+const SCAN_FILES = ['index.js', 'app.config.js'];
 
 /** Names the app reads that may legitimately be absent (mirrors check-env.js). */
 const OPTIONAL_NAMES = new Set([
@@ -120,12 +123,12 @@ function main() {
     console.log(`[ota-verify] ${path.relative(process.cwd(), bundle)}`);
     for (const n of result.present) console.log(`  ok       ${n}`);
     for (const n of result.optionalAbsent) console.log(`  optional ${n} (absent — feature silently off)`);
-    for (const n of result.emptyInShell) console.log(`  MISSING  ${n} — no value in the shell; \`set -a; source .env; set +a\` before exporting`);
+    for (const n of result.emptyInShell) console.log(`  MISSING  ${n} — no value in the environment; set it as a readable (plaintext or sensitive) EAS production variable, not from a local .env`);
     for (const n of result.missingFromBundle) console.log(`  MISSING  ${n} — has a shell value but is NOT in the bundle; export with --clear (stale Metro cache)`);
     if (result.emptyInShell.length || result.missingFromBundle.length) failed = true;
   }
   if (failed) {
-    console.error('[ota-verify] FAIL — do not publish this bundle. Every device that applies it will crash at launch.');
+    console.error('[ota-verify] FAIL — do not publish: required configuration is missing; startup or affected features can fail.');
     process.exit(1);
   }
   const requiredCount = names.filter((n) => !OPTIONAL_NAMES.has(n)).length;

@@ -1,10 +1,9 @@
 // Sentry bootstrap.
 //
-// This module is imported on line 1 of app/_layout.tsx, BEFORE any other import.
-// Init used to sit at the bottom of _layout's module body, which meant every
-// top-level import was evaluated first — so a module that threw while being
-// evaluated (the most likely shape of a launch crash) happened before Sentry
-// existed and was reported nowhere. Keep this file's own imports to Sentry only.
+// index.js imports this for its side effect before importing Expo Router.
+// A named import in _layout can be deferred by Metro's inlineRequires and
+// cannot guarantee initialization before other modules. Keep imports here to
+// Sentry only so application dependencies cannot throw before init.
 import * as Sentry from '@sentry/react-native';
 
 // Initialize Sentry for crash reporting (no-op if DSN is empty)

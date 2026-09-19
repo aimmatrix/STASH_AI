@@ -143,7 +143,7 @@ export function buildTourSlides(mode: FeatureTourMode, taxRoute: string): TourSl
             tint: '#10B981',
             kicker: 'Spend with intent',
             title: 'Call Solon before you splurge',
-            body: 'Solon flags impulse buys and takes live voice calls. Get an honest verdict with your real numbers — before the money leaves.',
+            body: "Solon flags impulse buys and takes live voice calls. Tap Solon's name at the top of the call to choose a personality, then get an honest verdict with your real numbers.",
             pro: true,
             route: '/solon-call',
             ctaLabel: 'Meet Solon',

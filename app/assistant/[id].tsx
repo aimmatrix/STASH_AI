@@ -1,5 +1,6 @@
 import { buildSpendingReview, type SpendingReview } from '../../lib/spendingReview';
 import { loadActiveRunwayState } from '../../lib/runwayStore';
+import { localShoppingAtlasSnapshot } from '../../lib/shoppingAtlasContext';
 import { isFeatureAvailable } from '../../lib/featureGates';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import BottomSheet from '@gorhom/bottom-sheet';
@@ -2268,6 +2269,9 @@ export default function Chat() {
                 }
             }
 
+            const shoppingListSnapshot = persona === 'atlas' && user?.id
+                ? await localShoppingAtlasSnapshot(user.id, shoppingListRef.current)
+                : undefined;
             const atlasTimeoutPromise = new Promise<never>((_, reject) =>
                 setTimeout(() => reject(new Error('ATLAS_TIMEOUT')), 30000)
             );
@@ -2328,6 +2332,7 @@ export default function Chat() {
                     persona,
                     {
                         shoppingListId: persona === 'atlas' ? shoppingListRef.current : undefined,
+                        shoppingListSnapshot,
                         nearby: nearbyForSend,
                         nearbyEnabled: nearbyEnabledRef.current,
                         halalOnly: halalOnlyRef.current,

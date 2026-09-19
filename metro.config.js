@@ -9,9 +9,10 @@
 // `inlineRequires` rewrites top-level imports into lazy requires at first use,
 // so a module is only evaluated when something actually reads from it. This
 // moves most of that cost off the tab-switch frame.
-const { getDefaultConfig } = require('expo/metro-config');
+const { getSentryExpoConfig } = require('@sentry/react-native/metro');
 
-const config = getDefaultConfig(__dirname);
+// Inject matching debug IDs so uploaded OTA maps can resolve device stacks.
+const config = getSentryExpoConfig(__dirname);
 
 config.transformer.getTransformOptions = async () => ({
     transform: {

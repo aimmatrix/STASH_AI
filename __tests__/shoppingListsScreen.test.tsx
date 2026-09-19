@@ -5,7 +5,8 @@ import { ShoppingListsUnavailableError } from '../lib/shoppingListStore';
 
 const mockFetch = jest.fn();
 jest.mock('@react-navigation/native', () => ({ useFocusEffect: (callback: () => void) => require('react').useEffect(callback, [callback]) }));
-jest.mock('expo-router', () => ({ Stack: { Screen: () => null }, router: { push: jest.fn(), back: jest.fn() } }));
+const mockDismissTo = jest.fn();
+jest.mock('expo-router', () => ({ Stack: { Screen: () => null }, router: { push: jest.fn(), back: jest.fn(), dismissTo: (...args: unknown[]) => mockDismissTo(...args) } }));
 jest.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: { id: 'owner' } }) }));
 jest.mock('../lib/shoppingListStore', () => ({
     ...jest.requireActual('../lib/shoppingListStore'),
@@ -19,7 +20,7 @@ jest.mock('../lib/i18n/translationStore', () => ({
     getActiveTranslationLanguage: () => 'en', subscribeActiveLanguage: () => () => {},
 }));
 
-beforeEach(() => { mockFetch.mockReset(); });
+beforeEach(() => { mockFetch.mockReset(); mockDismissTo.mockReset(); });
 
 it('shows the normal empty state with an enabled New list action', async () => {
     mockFetch.mockResolvedValue([]);
@@ -37,7 +38,15 @@ it('shows a quiet unavailable state without pretending the account is empty or t
     expect(ui.queryByText('Try again')).toBeNull();
     expect(ui.queryByText(/No lists yet/)).toBeNull();
     expect(ui.getByLabelText('New list')).toBeDisabled();
-    expect(ui.getByLabelText('Build one with Atlas')).toBeDisabled();
+    expect(ui.getByLabelText('Start with Atlas')).toBeDisabled();
+});
+
+it('returns from the list hub to the dashboard in one back press', async () => {
+    mockFetch.mockResolvedValue([]);
+    const ui = render(<ShoppingListsScreen />);
+    await waitFor(() => expect(ui.getByText('Shopping lists')).toBeTruthy());
+    fireEvent.press(ui.getByLabelText('Back'));
+    expect(mockDismissTo).toHaveBeenCalledWith('/(tabs)');
 });
 
 it('keeps genuine read failures retryable and recovers to the empty state', async () => {

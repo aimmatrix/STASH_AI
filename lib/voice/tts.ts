@@ -24,7 +24,7 @@ import { getFunctionAuthHeaders } from '../functionAuth';
 
 import { checkVoiceTtsBudget, commitVoiceTtsUsage } from './types';
 import { splitIntoSpeakableChunks } from './ttsChunker';
-import { runChunkedPlayback, type ChunkPlayer } from './ttsPipeline';
+import { playbackCaptionProgress, runChunkedPlayback, type ChunkPlayer } from './ttsPipeline';
 
 const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL!;
 const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY!;
@@ -391,6 +391,12 @@ export type PlayVoiceTtsChunkedOptions = PlayVoiceTtsOptions & {
   /** Fires when chunk `index` finishes playing. */
   onChunkEnd?: (index: number) => void;
   /**
+   * Fires from the native audio clock while a chunk is audible. `progress` is
+   * clamped to 0..1 and lets captions follow speech instead of revealing the
+   * whole synthesized sentence before it has been heard.
+   */
+  onChunkProgress?: (index: number, sentence: string, progress: number) => void;
+  /**
    * The reply was CUT SHORT: chunk 0 played but a later chunk failed to
    * synthesize, so Solon stopped mid-thought. Fires at most once, before the
    * playback-end signal. The returned promise still RESOLVES (it resolved at
@@ -491,9 +497,20 @@ export async function playVoiceTtsChunked(
         const finished = new Promise<void>((resolve) => { settle = resolve; });
         const { sound } = await Audio.Sound.createAsync(
           { uri: path },
-          { shouldPlay: false },
+          { shouldPlay: false, progressUpdateIntervalMillis: 80 },
           (status) => {
-            if (status.isLoaded && status.didJustFinish) settle();
+            if (!status.isLoaded) return;
+            const progress = playbackCaptionProgress({
+              sessionActive: !isCancelled(),
+              durationMillis: status.durationMillis,
+              positionMillis: status.positionMillis,
+              isPlaying: status.isPlaying,
+              didJustFinish: status.didJustFinish,
+            });
+            if (progress != null) {
+              try { options.onChunkProgress?.(_index, sentence, progress); } catch { /* UI callback */ }
+            }
+            if (status.didJustFinish) settle();
           },
         );
         pendingPaths.delete(path); // the sound now owns the file

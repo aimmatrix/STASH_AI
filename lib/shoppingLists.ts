@@ -67,10 +67,17 @@ export function shoppingSummary(plan: ShoppingPlan) {
         unknown, unconfirmedPurchases, fits, wait, needsPrice, categories, purchasedCount: bought.length };
 }
 
+export class ShoppingProposalStaleError extends Error {
+    constructor() {
+        super('This list has changed. Open it and ask Atlas for a fresh plan.');
+        this.name = 'ShoppingProposalStaleError';
+    }
+}
+
 export function mergeShoppingProposal(proposal: ShoppingProposal, current: ShoppingList | null): ShoppingPlan {
     if (!proposal.list_id) return proposal.plan;
     if (!current || current.id !== proposal.list_id || current.revision !== proposal.revision || current.archived || current.completed_at) {
-        throw new Error('This list has changed. Open it and ask Atlas for a fresh plan.');
+        throw new ShoppingProposalStaleError();
     }
     if (current.currency_code !== proposal.plan.currency_code) throw new Error('Keep the original list currency.');
     const bought = current.items.filter(i => i.purchased);
@@ -115,7 +122,7 @@ export function parseAmountText(text: string, currencyCode: string): number | nu
 }
 
 export function shoppingAtlasPrompt(list: ShoppingList): string {
-    return `Help me plan my shopping list “${list.name}” within its ${list.currency_code} ${list.budget} budget. Discuss priorities, estimate missing unit prices, suggest cheaper alternatives and what could wait. Ask about pack sizes or requirements when unclear. Keep the buffer and account for bought items. Offer the complete pending shopping_list plan for review. Use the fresh shopping_list context supplied with this message. Prices are rough estimates, not live shop quotes. This is separate from my monthly budget and savings goals.`;
+    return `Estimate the missing prices for my “${list.name}” list now. Use reasonable standard pack sizes when needed, keep my ${list.currency_code} ${list.budget} budget and anything already bought, and show me a complete plan I can review. Rough estimates are fine.`;
 }
 
 /**

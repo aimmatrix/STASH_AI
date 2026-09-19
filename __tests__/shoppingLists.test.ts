@@ -1,4 +1,4 @@
-import { mergeShoppingProposal, parseQuickAdd, parseQuickAddLine, parseShoppingPlan, parseShoppingProposal, reusableShoppingPlan, shoppingSummary, type ShoppingItem, type ShoppingList, type ShoppingPlan } from '../lib/shoppingLists';
+import { mergeShoppingProposal, parseQuickAdd, parseQuickAddLine, parseShoppingPlan, parseShoppingProposal, reusableShoppingPlan, shoppingAtlasPrompt, shoppingSummary, type ShoppingItem, type ShoppingList, type ShoppingPlan } from '../lib/shoppingLists';
 import { parseActionProposal, safeParseGeminiResponse, chatHistoryContentFor } from '../lib/api/geminiWrapper';
 const item = (id: string, price: number | null, patch: Partial<ShoppingItem> = {}): ShoppingItem => ({ id, name: id, category: 'School', quantity: 1, estimated_unit_price: price, priority: 'important', purchased: false, actual_total: null, ...patch });
 const plan = (items: ShoppingItem[], patch: Partial<ShoppingPlan> = {}): ShoppingPlan => ({ name: 'Back to school', store: '', currency_code: 'GBP', budget: 200, buffer_percent: 10, items, ...patch });
@@ -59,6 +59,14 @@ describe('shopping proposals and persisted payloads', () => {
         expect(() => mergeShoppingProposal({ ...proposal, plan: { ...proposal.plan, currency_code: 'USD' } }, current)).toThrow('currency');
         expect(() => mergeShoppingProposal(proposal, null)).toThrow('changed');
     });
+});
+
+it('keeps the auto-sent Atlas estimate request natural and user-facing', () => {
+    const list: ShoppingList = { ...plan([item('books', null)]), id: 'list-1', revision: 2, archived: false, updated_at: '' };
+    const prompt = shoppingAtlasPrompt(list);
+    expect(prompt).toContain('Estimate the missing prices for my “Back to school” list now.');
+    expect(prompt).toContain('show me a complete plan I can review');
+    expect(prompt).not.toMatch(/shopping_list|item IDs|fresh .* context|revision/i);
 });
 
 describe('quick add quantities', () => {

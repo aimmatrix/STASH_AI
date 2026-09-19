@@ -56,7 +56,10 @@ export type { TranscribeOptions, WhisperTranscription } from './voice/whisper';
 // floor live in shouldEndpoint (lib/voiceTurnLogic.ts) so endpointing is adaptive
 // (short utterances keep the full hold; longer ones endpoint sooner).
 const SPEECH_THRESHOLD_DB = -50;       // absolute floor for the speech gate
-const MAX_RECORDING_MS = 12_000;       // hard cap: auto-send after 12s even if mid-speech
+// A 12-second cap chopped ordinary explanations in half. Keep a defensive cap,
+// but make it long enough for a complete voice turn; users can still tap Send
+// to finish earlier and silence endpointing closes normal turns automatically.
+const MAX_RECORDING_MS = 45_000;
 const NO_SPEECH_TIMEOUT_MS = 10_000;   // give up listening after 10s of no detected speech
 
 // Metering tick cadence (ms). Used both as the recorder's update interval and to
@@ -125,9 +128,10 @@ export async function prepareCallAudioSession(forRecording: boolean): Promise<vo
  * `thresholdDb` overrides the speech-detection threshold (default -50). Barge-in
  * passes a lower (more sensitive) value (~-42) tuned for close-held speech.
  *
- * `onSpeechStart` (optional) is DORMANT for the Solon call and must stay that
- * way: expo-av has no acoustic echo cancellation, so Solon's own loudspeaker
- * playback trips the detector and he barges in on himself.
+ * `onSpeechStart` is safe for the foreground listening phase and powers honest
+ * "Hearing you" feedback. It must not be used for a recorder running during
+ * Solon's playback: expo-av has no acoustic echo cancellation, so the speaker
+ * could otherwise trip the detector.
  *
  * `onSpeechStart` fires EXACTLY ONCE, mid-utterance, as soon as the
  * level has stayed above threshold for ~300ms (SPEECH_ONSET_TICKS consecutive
@@ -142,8 +146,7 @@ export async function startListening(opts: {
     onNoSpeech: () => void;
     onError: (err: Error) => void;
     onLevel?: (db: number) => void;
-    // DORMANT — do NOT wire this for barge-in: expo-av has no echo cancellation,
-    // so Solon's own playback trips the detector and he interrupts himself.
+    // Safe for foreground listening feedback; do not use for speaker barge-in.
     onSpeechStart?: () => void;
     thresholdDb?: number;
 }): Promise<void> {
@@ -255,7 +258,8 @@ export async function startListening(opts: {
                     return;
                 }
 
-                // Hard cap: send whatever we have if the user keeps talking past 12s.
+                // Defensive hard cap for an uninterrupted monologue. This is
+                // deliberately generous so normal explanations are not cut.
                 if (hasSpoken && elapsed > MAX_RECORDING_MS) {
                     void finalize('silence');
                     return;

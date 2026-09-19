@@ -49,6 +49,12 @@ describe('buildWhatsStashDoesSlides', () => {
         expect(solonWithoutFree?.body.toLowerCase()).not.toContain('free');
     });
 
+    it('teaches users that Solon calls have selectable personalities', () => {
+        const solon = buildWhatsStashDoesSlides().find((s) => s.id === 'wsd_solon');
+        expect(solon?.body).toContain("Tap Solon's name at the top of the call");
+        expect(solon?.body.toLowerCase()).toContain('choose a personality');
+    });
+
     it('marks the nearby/places slide as Pro', () => {
         const slides = buildWhatsStashDoesSlides();
         const nearby = slides.find((s) => s.id === 'wsd_nearby');

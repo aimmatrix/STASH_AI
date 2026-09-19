@@ -1,3 +1,12 @@
+# Mandatory OTA release safety
+
+Before any OTA work, read `docs/deploy/ota-safety.md`. Use `npm run ota:prepare`
+and `npm run ota:publish`; never run bare `eas update` or bypass a failed gate.
+Run `npm run test:release`, check shipped native-runtime compatibility, and test
+the candidate on a compatible release device. Local `.env` fallback and rebuilding
+after verifying can repeat the 17–18 September launch crash. Preparing or reviewing
+a fix does not itself authorize publishing it to production.
+
 # Context management
 
 This project uses **graphify** for context management. OpenWolf is retired (as of 2026-05-25 per user instruction).

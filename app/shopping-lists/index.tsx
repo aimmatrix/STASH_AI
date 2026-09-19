@@ -24,10 +24,14 @@ export default function ShoppingListsScreen() {
     return <SafeAreaView style={ss.screen}>
         <Stack.Screen options={{ headerShown: false }} />
         <ScrollView contentContainerStyle={ss.content} refreshControl={<RefreshControl refreshing={loading} onRefresh={refresh} tintColor={SC.mint} />}>
-            <Pressable accessibilityRole="button" accessibilityLabel={t('Back')} onPress={() => router.back()} style={{ paddingVertical: 8 }}><ArrowLeft color={SC.ink} /></Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel={t('Back')} onPress={() => router.dismissTo('/(tabs)' as never)} style={{ paddingVertical: 8 }}><ArrowLeft color={SC.ink} /></Pressable>
             <Text style={ss.title}>Shopping lists</Text>
             <ShoppingButton label="New list" disabled={unavailable} onPress={() => router.push('/shopping-lists/new' as never)} />
-            <ShoppingButton label="Build one with Atlas" secondary disabled={unavailable} onPress={() => router.push({ pathname: '/assistant/atlas', params: { shoppingList: '', ask: 'Help me build a shopping list with a budget, estimated unit prices and priorities. Ask what I need and what I can spend, then offer a shopping_list plan for me to review. Keep this separate from savings goals and my monthly budget.' } } as never)} />
+            <View style={[ss.card, { gap: 10 }]}>
+                <Text style={ss.heading}>Build a list with Atlas</Text>
+                <Text style={ss.body}>Tell Atlas what you need and your budget. It will suggest quantities, priorities and rough price estimates for you to review.</Text>
+                <ShoppingButton label="Start with Atlas" secondary disabled={unavailable} onPress={() => router.push({ pathname: '/assistant/atlas', params: { shoppingList: '', ask: 'Help me build a shopping list. Ask me what I need, my total budget, and any important shop, dietary or product requirements. Then suggest quantities, priorities and rough price estimates in a plan I can review.' } } as never)} />
+            </View>
             {/* Done and Archived only appear once the user has something there. */}
             {(hasDone || hasArchived) && <View style={ss.row}>{tabs.map(value =>
                 <Pressable key={value} accessibilityRole="tab" accessibilityState={{ selected: tab === value }} onPress={() => setTab(value)} style={[ss.chip, tab === value && { borderColor: SC.mint }]}>

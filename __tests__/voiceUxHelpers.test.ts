@@ -7,6 +7,7 @@ import {
   mapStateToHaptic,
   nextNoSpeechAction,
   normalizeVoiceErrorSubtitle,
+  revealSpokenText,
   shouldEndpoint,
   shouldOfferVoiceValueMomentPaywall,
   shouldResumeListeningOnUnmute,
@@ -145,6 +146,25 @@ describe('appendRevealedChunk', () => {
   });
 });
 
+describe('revealSpokenText — playback-synchronised captions', () => {
+  const line = 'Right now you can spend ninety pounds.';
+
+  it('shows nothing before playback and the full line at completion', () => {
+    expect(revealSpokenText(line, 0)).toBe('');
+    expect(revealSpokenText(line, 1)).toBe(line);
+  });
+
+  it('reveals whole words as playback advances', () => {
+    expect(revealSpokenText(line, 0.5)).toBe('Right now you');
+  });
+
+  it('clamps progress and handles invalid values', () => {
+    expect(revealSpokenText(line, 2)).toBe(line);
+    expect(revealSpokenText(line, Number.NaN)).toBe('');
+    expect(revealSpokenText('   ', 0.5)).toBe('');
+  });
+});
+
 describe('speakingEnvelope', () => {
   it('stays within 0..1 across the phase cycle', () => {
     for (let p = 0; p < Math.PI * 4; p += 0.2) {
@@ -277,6 +297,24 @@ describe('shouldEndpoint — adaptive endpointing', () => {
     expect(shouldEndpoint({ ...base, msSinceLastSpeech: ENDPOINT_HOLD_LONG_MS - 50 })).toBe(false);
     // And the long hold is strictly shorter than the short hold (real time saved).
     expect(ENDPOINT_HOLD_LONG_MS).toBeLessThan(ENDPOINT_HOLD_SHORT_MS);
+  });
+
+  it('does not cut a normal one-second pause in a longer thought', () => {
+    expect(shouldEndpoint({
+      elapsedMs: 6000,
+      msSinceLastSpeech: 1000,
+      hadSpeech: true,
+      utteranceLenMs: 5000,
+    })).toBe(false);
+  });
+
+  it('gives a short answer more than a one-second thinking pause', () => {
+    expect(shouldEndpoint({
+      elapsedMs: 1400,
+      msSinceLastSpeech: 1100,
+      hadSpeech: true,
+      utteranceLenMs: 700,
+    })).toBe(false);
   });
 
   it('endpoints sooner on a strong falling edge even mid-length', () => {

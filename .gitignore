@@ -83,3 +83,15 @@ google-play-service-account.json
 
 # voice bake-off keys (scripts/bench/character-voices.mjs) — never commit
 .env.bench
+
+# Creator/UGC outreach working files (names, handles, follower counts, drafted
+# DMs). Generated alongside marketing work, never part of the app: nothing in
+# the module graph imports them, so Metro cannot bundle them — but they should
+# not enter the repo's history either.
+/Stash_AI_*.md
+/Stash_AI_*.txt
+/Stash_AI_*.xlsx
+/stash_ai_*.csv
+/batch2_*.js
+/batch2_*.json
+/batch2_*.md

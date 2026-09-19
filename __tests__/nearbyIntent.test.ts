@@ -41,6 +41,7 @@ describe('map search routing', () => {
         // Pin on + budget + a dish name is eating out, not a grocery basket (2026-09-10 regression).
         'I want £12 pasta', 'curry for a tenner', 'fried chicken', 'somewhere for tacos', 'ice cream near here',
         'halal food for £8', 'a greek place', 'want some pho', 'fish and chips',
+        'somewhere safe for my peanut allergy', 'nut-free places nearby',
     ])('searches for %s without requiring a location in the text', (message) => {
         expect(isNearbyFoodRequest(message)).toBe(true);
     });

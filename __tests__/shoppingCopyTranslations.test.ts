@@ -1,0 +1,22 @@
+import { SHOPPING_TRANSLATIONS } from '../constants/i18n/shoppingStrings';
+import { SUPPORTED_LANGUAGE_CODES } from '../constants/i18n/languages';
+
+const estimateFlowCopy = [
+    'Build a list with Atlas',
+    'Start with Atlas',
+    'Estimate prices with Atlas',
+    'Estimate missing prices with Atlas',
+    'Estimated price each',
+    'estimated so far of {budget}',
+    '{amount} available before missing estimates',
+    '1 item still needs an estimate. Add your own or ask Atlas.',
+    '{count} items still need estimates. Add your own or ask Atlas.',
+    'This Atlas suggestion is out of date. Your latest saved list is shown below.',
+    'This Atlas suggestion could not be applied. Your saved list is shown below.',
+    'Get a fresh plan from Atlas',
+    'Review as a new list',
+] as const;
+
+it.each(SUPPORTED_LANGUAGE_CODES.filter(code => code !== 'en'))('localises the estimate flow in %s', code => {
+    for (const source of estimateFlowCopy) expect(SHOPPING_TRANSLATIONS[code]?.[source]).toBeTruthy();
+});

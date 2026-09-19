@@ -21,6 +21,7 @@ import type { CategorySpendingHistory } from './categorySpendingHistory';
 import { normalizeNearbyPlacesData, type NearbyPlacesData } from './nearbyTypes';
 import type { MerchantAverage } from './merchantAverages';
 import type { RoastLevel } from './roastMode';
+import type { ShoppingListSnapshot } from './shoppingAtlasContext';
 import { parseSolonVerdict, type SolonVerdictSignal } from './solon/verdictSignal';
 import {
     parseActionProposal,
@@ -1086,6 +1087,7 @@ export const getAtlasResponse = async (
     opts?: {
         voiceCall?: boolean;
         shoppingListId?: string;
+        shoppingListSnapshot?: ShoppingListSnapshot;
         // Atlas Nearby — device coords for this turn. Only ever sent to the
         // server when persona === 'atlas' and !voiceCall (see below); a
         // caller passing this for solon/voice is a no-op by design, not an
@@ -1631,6 +1633,7 @@ export const getAtlasResponse = async (
             history,
             contextJSON,
             ...(isAtlasTextTurn && opts?.shoppingListId ? { shopping_list_id: opts.shoppingListId } : {}),
+            ...(isAtlasTextTurn && opts?.shoppingListSnapshot ? { shopping_list_snapshot: opts.shoppingListSnapshot } : {}),
             userMessage,
             currencySymbol: cs,
             exchangeRateNote, // null when not a currency query

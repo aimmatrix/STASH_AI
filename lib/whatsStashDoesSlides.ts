@@ -96,8 +96,8 @@ export function buildWhatsStashDoesSlides(opts?: { includeFreeCall?: boolean }):
             kicker: 'Spend with intent',
             title: 'Talk yourself out of an impulse buy',
             body: opts?.includeFreeCall
-                ? 'Call Solon before you spend — a voice coach with your real numbers, ready in seconds. Your first call is free.'
-                : 'Call Solon before you spend — a voice coach with your real numbers, ready in seconds.',
+                ? "Call Solon before you spend — a voice coach with your real numbers. Tap Solon's name at the top of the call to choose a personality. Your first call is free."
+                : "Call Solon before you spend — a voice coach with your real numbers. Tap Solon's name at the top of the call to choose a personality.",
             route: '/solon-call',
             ctaLabel: 'Call Solon',
             // solonCall is Pro (one free taster call aside) — same badge the

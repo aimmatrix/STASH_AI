@@ -65,11 +65,11 @@ import {
 import { resolveLanguage } from '../lib/languageService';
 import { DEFAULT_LANGUAGE, type LanguageCode } from '../constants/i18n/languages';
 import {
-    appendRevealedChunk,
     buildVoiceAccessibilityAnnouncement,
     mapStateToHaptic,
     nextNoSpeechAction,
     normalizeVoiceErrorSubtitle,
+    revealSpokenText,
     shouldOfferVoiceValueMomentPaywall,
     shouldResumeListeningOnUnmute,
     speakingEnvelope,
@@ -85,8 +85,8 @@ import { makeSpeakable } from '../lib/voice/speakableText';
 import { getCallGreeting, getVoiceString } from '../lib/voice/voiceStrings';
 import { saveCallTranscript, type SolonTranscriptTurn } from '../lib/solonTranscript';
 
-/** One rendered row of the call transcript. `you` is null for Solon's greeting. */
-type TranscriptEntry = { id: string; you: string | null; solon: string };
+/** One rendered row. `spokenSolon` never runs ahead of audible playback. */
+type TranscriptEntry = { id: string; you: string | null; solon: string; spokenSolon: string };
 
 const MAX_CONSECUTIVE_ERRORS = 3;
 const RETRY_BACKOFF_MS = 800;
@@ -113,6 +113,9 @@ export default function SolonCall() {
     const [fatalErrorKind, setFatalErrorKind] = useState<VoiceErrorKind | null>(null);
     const [recoveryVisible, setRecoveryVisible] = useState(false);
     const [level, setLevel] = useState(-160);
+    // Becomes true only after the recorder's sustained-speech gate latches.
+    // This is honest live feedback from the mic, not a made-up interim STT.
+    const [heardSpeech, setHeardSpeech] = useState(false);
     const [muted, setMuted] = useState(false);
     // Speakerphone: routes Solon's voice to the LOUDSPEAKER instead of the
     // earpiece. iOS routing is category-driven (see setSpeakingAudioSession).
@@ -128,9 +131,6 @@ export default function SolonCall() {
     // on himself; cutting in is a deliberate tap on the orb.
     const [speakerOn, setSpeakerOn] = useState(true);
     const [turnCount, setTurnCount] = useState(0);
-    // Solon's reply, revealed sentence-by-sentence as each TTS chunk starts
-    // (the "karaoke" caption) instead of popping in all at once after the turn.
-    const [revealedText, setRevealedText] = useState('');
     // Synthesized orb energy while Solon speaks (expo-av exposes no playback
     // amplitude, so we animate a speech-cadence envelope + per-sentence kick).
     const [speakingEnergy, setSpeakingEnergy] = useState(0.5);
@@ -171,6 +171,7 @@ export default function SolonCall() {
     // Cached transcript of the in-flight turn so a transient BRAIN failure can
     // retry without re-recording / re-transcribing (no double STT commit).
     const pendingTranscriptRef = useRef<string | null>(null);
+    const pendingUserEntryIdRef = useRef<string | null>(null);
     // Pending retry timer so mute / end / unmount can cancel it deterministically
     // instead of relying on activeRef/listenGuardRef to absorb a stray re-listen.
     const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -202,8 +203,12 @@ export default function SolonCall() {
     const playbackEndUnsubRef = useRef<(() => void) | null>(null);
     // Monotonic id source for transcript rows (stable keys across re-renders).
     const entrySeqRef = useRef(0);
+    const currentCaptionEntryIdRef = useRef<string | null>(null);
+    const captionChunksRef = useRef(new Map<number, { text: string; progress: number }>());
+    const transcriptTurnIndexByEntryRef = useRef(new Map<string, number>());
     // The transcript ScrollView, kept pinned to the newest turn.
     const transcriptScrollRef = useRef<ScrollView | null>(null);
+    const transcriptAutoFollowRef = useRef(true);
     // Where to go once the call has torn down: back to wherever we came from
     // (End call / swipe-down) or straight into the text chat (overflow menu).
     const exitTargetRef = useRef<'back' | 'chat'>('back');
@@ -253,27 +258,83 @@ export default function SolonCall() {
         }, delayMs);
     }, [clearRetryTimer]);
 
-    // A new TTS chunk started: append its sentence to the caption + kick the orb.
-    const onSolonChunkStart = useCallback((_index: number, sentence: string) => {
-        setRevealedText((prev) => appendRevealedChunk(prev, sentence));
-        chunkPulseRef.current = 1; // decays in the speaking-envelope interval
-        Haptics.selectionAsync().catch(() => {});
+    const publishCaption = useCallback(() => {
+        const spoken = [...captionChunksRef.current.entries()]
+            .sort(([a], [b]) => a - b)
+            .map(([, chunk]) => revealSpokenText(chunk.text, chunk.progress))
+            .filter(Boolean)
+            .join(' ');
+        const entryId = currentCaptionEntryIdRef.current;
+        if (entryId) {
+            setEntries((prev) => prev.map((entry) => (
+                entry.id === entryId ? { ...entry, spokenSolon: spoken } : entry
+            )));
+            const transcriptIndex = transcriptTurnIndexByEntryRef.current.get(entryId);
+            if (transcriptIndex != null && transcriptTurnsRef.current[transcriptIndex]?.role === 'solon') {
+                transcriptTurnsRef.current[transcriptIndex] = {
+                    ...transcriptTurnsRef.current[transcriptIndex]!,
+                    text: spoken,
+                };
+            }
+        }
     }, []);
 
-    // Commit a row to the on-screen transcript. Called once per spoken reply
-    // (greeting included) at the moment Solon starts speaking it, so the row is
-    // already in the list while the karaoke reveal fills it in. Each row is
-    // mirrored into transcriptTurnsRef so the finished call can be persisted
-    // (lib/solonTranscript.ts) from teardown, where `entries` state is stale.
-    const appendEntry = useCallback((you: string | null, solon: string) => {
+    // A new TTS chunk started: register it for playback-clock captions + kick the orb.
+    const onSolonChunkStart = useCallback((index: number, sentence: string) => {
+        const previous = captionChunksRef.current.get(index);
+        captionChunksRef.current.set(index, { text: sentence, progress: previous?.progress ?? 0 });
+        publishCaption();
+        chunkPulseRef.current = 1; // decays in the speaking-envelope interval
+        Haptics.selectionAsync().catch(() => {});
+    }, [publishCaption]);
+
+    const onSolonChunkProgress = useCallback((index: number, sentence: string, progress: number) => {
+        const previous = captionChunksRef.current.get(index);
+        captionChunksRef.current.set(index, {
+            text: sentence,
+            progress: Math.max(previous?.progress ?? 0, progress),
+        });
+        publishCaption();
+    }, [publishCaption]);
+
+    const onSolonChunkEnd = useCallback((index: number) => {
+        const chunk = captionChunksRef.current.get(index);
+        if (!chunk) return;
+        captionChunksRef.current.set(index, { ...chunk, progress: 1 });
+        publishCaption();
+    }, [publishCaption]);
+
+    // Whisper only returns a whole-turn transcript after recording ends. Show
+    // that real recognized text immediately while the model is still thinking.
+    const appendUserEntry = useCallback((you: string): string => {
         entrySeqRef.current += 1;
         const id = `turn-${entrySeqRef.current}`;
-        setEntries((prev) => [...prev, { id, you, solon }]);
+        setEntries((prev) => [...prev, { id, you, solon: '', spokenSolon: '' }]);
         const at = Date.now();
-        if (you != null && you.trim().length > 0) {
-            transcriptTurnsRef.current.push({ role: 'user', text: you, at });
-        }
-        transcriptTurnsRef.current.push({ role: 'solon', text: solon, at });
+        transcriptTurnsRef.current.push({ role: 'user', text: you, at });
+        return id;
+    }, []);
+
+    // Greeting has no user side. Like replies, its stored transcript advances
+    // only with audible playback so a cut-in cannot reveal unheard words.
+    const appendSolonEntry = useCallback((solon: string): string => {
+        entrySeqRef.current += 1;
+        const id = `turn-${entrySeqRef.current}`;
+        currentCaptionEntryIdRef.current = id;
+        setEntries((prev) => [...prev, { id, you: null, solon, spokenSolon: '' }]);
+        const at = Date.now();
+        transcriptTurnsRef.current.push({ role: 'solon', text: '', at });
+        transcriptTurnIndexByEntryRef.current.set(id, transcriptTurnsRef.current.length - 1);
+        return id;
+    }, []);
+
+    const attachSolonReply = useCallback((entryId: string, solon: string) => {
+        currentCaptionEntryIdRef.current = entryId;
+        setEntries((prev) => prev.map((entry) => (
+            entry.id === entryId ? { ...entry, solon, spokenSolon: '' } : entry
+        )));
+        transcriptTurnsRef.current.push({ role: 'solon', text: '', at: Date.now() });
+        transcriptTurnIndexByEntryRef.current.set(entryId, transcriptTurnsRef.current.length - 1);
     }, []);
 
     // ── Persisted call transcript ─────────────────────────────────────────────
@@ -288,7 +349,7 @@ export default function SolonCall() {
     // showed "No saved calls yet" for the call just hung up. The []-cleanup
     // backstop still calls it fire-and-forget (nothing to sequence there).
     const persistTranscript = useCallback(async (): Promise<boolean> => {
-        const turns = transcriptTurnsRef.current;
+        const turns = transcriptTurnsRef.current.filter((turn) => turn.text.trim().length > 0);
         const hasUserTurn = turns.some((t) => t.role === 'user');
         if (transcriptSavedRef.current) return hasUserTurn;
         transcriptSavedRef.current = true;
@@ -437,6 +498,8 @@ export default function SolonCall() {
         if (listenGuardRef.current) return;
         listenGuardRef.current = true;
 
+        setHeardSpeech(false);
+        setLevel(-160);
         setState('listening');
         setErrorMessage(null);
 
@@ -448,6 +511,9 @@ export default function SolonCall() {
         void startListening({
             onLevel: (db) => {
                 if (!bgPausedRef.current) setLevel(db);
+            },
+            onSpeechStart: () => {
+                if (!bgPausedRef.current) setHeardSpeech(true);
             },
             onSilence: (uri, durationMs) => {
                 listenGuardRef.current = false;
@@ -506,13 +572,13 @@ export default function SolonCall() {
             consecutiveErrorsRef.current = 0;
         }
         if (!isPrompt) {
-            setRevealedText('');
+            captionChunksRef.current.clear();
             // A new reply supersedes any "reply was cut short" notice.
             setCallPrompt(null);
         }
-        // The greeting has no user side; real turns are appended by speakTurn
-        // (which also knows what the user said). Fillers/prompts never appear.
-        if (isGreeting) appendEntry(null, rawText);
+        // The greeting has no user side; real user text was already appended as
+        // soon as Whisper returned. Fillers/prompts never appear.
+        if (isGreeting) appendSolonEntry(rawText);
         chunkPulseRef.current = 0;
         setState('speaking');
 
@@ -572,6 +638,8 @@ export default function SolonCall() {
                     persona: 'solon',
                     character: characterRef.current,
                     onChunkStart: onChunkStartTracked,
+                    onChunkProgress: isPrompt ? undefined : onSolonChunkProgress,
+                    onChunkEnd: isPrompt ? undefined : onSolonChunkEnd,
                     // A later chunk failed to synthesize, so Solon stopped
                     // mid-sentence. This used to resolve as a clean success and
                     // the call simply went quiet — the user reads that as "it
@@ -615,7 +683,7 @@ export default function SolonCall() {
             }
             scheduleReListen(RETRY_BACKOFF_MS);
         }
-    }, [appendEntry, clearPlaybackEndSub, hangUpFatal, onSolonChunkStart, scheduleReListen]);
+    }, [appendSolonEntry, clearPlaybackEndSub, hangUpFatal, onSolonChunkEnd, onSolonChunkProgress, onSolonChunkStart, scheduleReListen]);
 
     useEffect(() => { speakTextRef.current = speakText; }, [speakText]);
 
@@ -635,12 +703,14 @@ export default function SolonCall() {
         historyRef.current = turn.history;
         if (!isGreeting) {
             setLastTurn(turn);
-            appendEntry(turn.transcript_in || null, turn.transcript_out);
+            const entryId = pendingUserEntryIdRef.current ?? appendUserEntry(turn.transcript_in);
+            pendingUserEntryIdRef.current = null;
+            attachSolonReply(entryId, turn.transcript_out);
             turnCountRef.current += 1;
             setTurnCount((n) => n + 1);
         }
         await speakText(turn.transcript_out, { isGreeting, resumeListeningOnEnd: true });
-    }, [appendEntry, speakText]);
+    }, [appendUserEntry, attachSolonReply, speakText]);
 
     // Run one turn: STT (once) → context-aware Solon → reply, then speak it. A
     // transient BRAIN failure retries the brain with the SAME transcript (no
@@ -701,6 +771,7 @@ export default function SolonCall() {
         }
         noSpeechCountRef.current = 0;
         pendingTranscriptRef.current = transcript;
+        pendingUserEntryIdRef.current = appendUserEntry(transcript);
         noSpeechCountRef.current = 0;
 
         // ── Brain phase (retryable with the cached transcript) ──────────────
@@ -743,7 +814,7 @@ export default function SolonCall() {
             }
         };
         await runBrain();
-    }, [clearFillerTimer, clearPlaybackEndSub, clearRetryTimer, speakTurn, handleTurnError, waitForPlaybackEnd]);
+    }, [appendUserEntry, clearFillerTimer, clearPlaybackEndSub, clearRetryTimer, speakTurn, handleTurnError, waitForPlaybackEnd]);
 
     // Keep the refs pointed at the latest callbacks.
     useEffect(() => { beginListeningRef.current = beginListening; }, [beginListening]);
@@ -1072,7 +1143,10 @@ export default function SolonCall() {
     const handleClearTranscript = useCallback(() => {
         setEntries([]);
         setLastTurn(null);
-        setRevealedText('');
+        captionChunksRef.current.clear();
+        currentCaptionEntryIdRef.current = null;
+        pendingUserEntryIdRef.current = null;
+        transcriptTurnIndexByEntryRef.current.clear();
         transcriptTurnsRef.current = [];
     }, []);
 
@@ -1132,8 +1206,10 @@ export default function SolonCall() {
         switch (state) {
             case 'listening':
                 return {
-                    label: translateUiString('Listening…'),
-                    subtitle: callPrompt ?? translateUiString('Speak — tap Send when done'),
+                    label: translateUiString(heardSpeech ? 'Hearing you…' : 'Listening…'),
+                    subtitle: callPrompt ?? translateUiString(
+                        heardSpeech ? 'Keep talking — tap Send when done' : 'Speak — tap Send when done',
+                    ),
                 };
             case 'processing':
                 return {
@@ -1320,11 +1396,18 @@ export default function SolonCall() {
                 contentContainerStyle={styles.transcriptScrollContent}
                 showsVerticalScrollIndicator={false}
                 onContentSizeChange={() => {
-                    transcriptScrollRef.current?.scrollToEnd({ animated: !reduceMotion });
+                    if (transcriptAutoFollowRef.current) {
+                        transcriptScrollRef.current?.scrollToEnd({ animated: !reduceMotion });
+                    }
                 }}
+                onScroll={(event) => {
+                    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+                    const distanceFromBottom = contentSize.height - (contentOffset.y + layoutMeasurement.height);
+                    transcriptAutoFollowRef.current = distanceFromBottom <= 48;
+                }}
+                scrollEventThrottle={100}
             >
-                {!connecting && !recoveryVisible && entries.map((entry, index) => {
-                    const isLast = index === entries.length - 1;
+                {!connecting && !recoveryVisible && entries.map((entry) => {
                     return (
                         <Animated.View
                             key={entry.id}
@@ -1340,12 +1423,16 @@ export default function SolonCall() {
                             )}
                             {/* Spacing comes from transcriptCard's `gap`; an
                                 extra margin here stacked on top of it. */}
-                            <Text style={styles.transcriptCaption}>SOLON</Text>
-                            {/* Captions reveal sentence-by-sentence as each chunk
-                                plays; earlier rows always show the full reply. */}
-                            <Text style={styles.transcriptOut}>
-                                {(isLast ? revealedText : '') || entry.solon || '…'}
-                            </Text>
+                            {entry.solon ? (
+                                <>
+                                    <Text style={styles.transcriptCaption}>SOLON</Text>
+                                    {/* Caption text is driven by the audio clock. If the
+                                        user cuts in, it stays at the last heard word. */}
+                                    <Text style={styles.transcriptOut}>
+                                        {entry.spokenSolon || '…'}
+                                    </Text>
+                                </>
+                            ) : null}
                         </Animated.View>
                     );
                 })}

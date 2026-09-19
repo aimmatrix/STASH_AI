@@ -8,10 +8,11 @@ const mockFetch = jest.fn();
 const mockDelete = jest.fn();
 const mockComplete = jest.fn();
 const mockReplace = jest.fn();
+const mockDismissTo = jest.fn();
 const mockAuth: { user: { id: string } | null } = { user: { id: 'user-1' } };
 let mockParams: { id: string; proposal?: string } = { id: 'new' };
 let mockCurrency = 'GBP';
-jest.mock('expo-router', () => ({ Stack: { Screen: () => null }, router: { push: jest.fn(), back: jest.fn(), replace: (...a: unknown[]) => mockReplace(...a) }, useLocalSearchParams: () => mockParams }));
+jest.mock('expo-router', () => ({ Stack: { Screen: () => null }, router: { push: jest.fn(), back: jest.fn(), replace: (...a: unknown[]) => mockReplace(...a), dismissTo: (...a: unknown[]) => mockDismissTo(...a) }, useLocalSearchParams: () => mockParams }));
 jest.mock('expo-crypto', () => { let id = 0; return { randomUUID: jest.fn(() => `new-uuid-${++id}`) }; });
 jest.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: mockAuth.user }) }));
 jest.mock('../context/CurrencyContext', () => ({ useCurrency: () => ({ currencyCode: mockCurrency }) }));
@@ -67,7 +68,7 @@ it('05 lets an item Atlas priced at three decimals be re-saved', async () => {
     const ui = render(<ShoppingListEditor />);
     await waitFor(() => expect(ui.getByLabelText('Edit Books')).toBeTruthy());
     fireEvent.press(ui.getByLabelText('Edit Books'));
-    expect(ui.getByLabelText('Price each (GBP)').props.value).toBe('0.33');
+    expect(ui.getByLabelText('Estimated price each (GBP)').props.value).toBe('0.33');
     fireEvent.press(ui.getByLabelText('Save item'));
     expect(ui.queryByText(/Enter the price/)).toBeNull();
 });
@@ -106,7 +107,7 @@ it('14 deletes an archived list only after confirmation', async () => {
     expect(mockDelete).not.toHaveBeenCalled();
     fireEvent.press(ui.getByLabelText('Delete for good'));
     await waitFor(() => expect(mockDelete).toHaveBeenCalledWith('user-1', 'list-1'));
-    expect(mockReplace).toHaveBeenCalledWith('/shopping-lists');
+    expect(mockDismissTo).toHaveBeenCalledWith('/shopping-lists');
 });
 it('15 keeps the last valid budget while a decimal is being typed', async () => {
     const ui = await startDraft();
@@ -125,4 +126,12 @@ it('16 shows one primary action at a time: Save while editing, Atlas once saved'
     expect(ui.getByLabelText('Save list')).toBeTruthy();
     expect(ui.queryByLabelText('Plan with Atlas')).toBeNull();
     expect(ui.queryByLabelText('Archive list')).toBeNull();   // secondary actions hide while there are unsaved edits
+});
+it('17 returns directly to the canonical list screen from a clean editor', async () => {
+    mockParams = { id: 'list-1' };
+    mockFetch.mockResolvedValue(savedRow());
+    const ui = render(<ShoppingListEditor />);
+    await waitFor(() => expect(ui.getByLabelText('Back to shopping lists')).toBeTruthy());
+    fireEvent.press(ui.getByLabelText('Back to shopping lists'));
+    expect(mockDismissTo).toHaveBeenCalledWith('/shopping-lists');
 });

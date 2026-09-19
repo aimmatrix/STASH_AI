@@ -1,4 +1,4 @@
-import { runChunkedPlayback, type ChunkPlayer } from '../lib/voice/ttsPipeline';
+import { playbackCaptionProgress, runChunkedPlayback, type ChunkPlayer } from '../lib/voice/ttsPipeline';
 
 type Ev = [string, number];
 
@@ -228,5 +228,40 @@ describe('runChunkedPlayback', () => {
     // Chunk 1 was never played, and the natural end-signal is suppressed on cancel.
     expect(events).not.toContainEqual(['play', 1]);
     expect(calls.allEnd).toBe(0);
+  });
+});
+
+describe('playbackCaptionProgress', () => {
+  it('tracks the native audio clock and clamps its result', () => {
+    expect(playbackCaptionProgress({
+      sessionActive: true,
+      durationMillis: 1000,
+      positionMillis: 400,
+      isPlaying: true,
+    })).toBe(0.4);
+    expect(playbackCaptionProgress({
+      sessionActive: true,
+      durationMillis: 1000,
+      positionMillis: 1200,
+      isPlaying: true,
+    })).toBe(1);
+  });
+
+  it('drops late progress after cancellation or replacement playback', () => {
+    expect(playbackCaptionProgress({
+      sessionActive: false,
+      durationMillis: 1000,
+      positionMillis: 1000,
+      didJustFinish: true,
+    })).toBeNull();
+  });
+
+  it('ignores preload statuses before a chunk is audible', () => {
+    expect(playbackCaptionProgress({
+      sessionActive: true,
+      durationMillis: 1000,
+      positionMillis: 0,
+      isPlaying: false,
+    })).toBeNull();
   });
 });
