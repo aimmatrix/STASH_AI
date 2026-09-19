@@ -49,7 +49,7 @@ try {
   await db.exec(`reset role;
     drop function public.redeem_creator_promo(text,text,text);
     grant execute on function public.redeem_creator_promo_unchecked(text,text,text) to authenticated;`);
-  for (let n = 1; n <= 24; n++) {
+  for (let n = 1; n <= 25; n++) {
     await query('insert into auth.users(id) values($1)', [uid(n)]);
     await query('insert into profiles(id) values($1)', [uid(n)]);
   }
@@ -100,6 +100,12 @@ try {
 
   // iOS always asks for the App Store; a gift code with no verified Apple offer
   // is served as the in-app gift rather than refused as platform_unavailable.
+  await asUser(25);
+  const android = await redeem('LAUNCH', 'play_store');
+  assert.equal(android.status, 'confirmed', 'an Android device asking for Google Play gets the gift');
+  assert.equal(android.delivery, 'gift', 'with no Play offer, product or option configured on the code');
+  assert.equal(new Date(android.starts_at).toISOString(), '2026-10-01T00:00:00.000Z',
+    'and the same banked start date as iPhone');
   await asUser(24);
   const resolved = await redeem('LAUNCH', 'app_store');
   assert.equal(resolved.status, 'confirmed', 'an iPhone asking for the App Store still gets the gift');
@@ -108,10 +114,12 @@ try {
     'so re-entering the same code from the same phone recovers the claim');
   await db.exec('reset role');
   assert.equal((await query("select creator_promo_effective_delivery('LAUNCH','app_store') d"))[0].d, 'gift');
+  assert.equal((await query("select creator_promo_effective_delivery('LAUNCH','play_store') d"))[0].d, 'gift',
+    'Android sends play_store and is served the same gift');
   assert.equal((await query("select creator_promo_effective_delivery('LAUNCHTRIAL','app_store') d"))[0].d, 'app_store',
     'a store trial is never rewritten to a gift');
   const banking = (await query("select offer_windows_active a, offer_windows_scheduled s from creator_promo_report where code='LAUNCH'"))[0];
-  assert.equal(Number(banking.s), 3, 'banked months report as scheduled');
+  assert.equal(Number(banking.s), 4, 'banked months report as scheduled');
   assert.equal(Number(banking.a), 0, 'and never as already running');
 
   const clamped = await gift('EARLY', { starts_at: '2026-09-30T23:59:59Z' });

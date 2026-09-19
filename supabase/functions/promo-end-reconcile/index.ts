@@ -140,15 +140,13 @@ Deno.serve(async (req) => {
     // no-op that nonetheless stamps reverted_at on their snapshot and nulls
     // referral_pro_until, recording a downgrade that did not happen. Skip them:
     // their entitlement is already settled and outlasts the promo.
-    const giftCutoff = new Date().toISOString();
-    const { data: candidates, error: candErr } = await serviceClient
+    const { data: allCandidates, error: candErr } = await serviceClient
         .from('promo_aug2026_snapshot')
         .select('id, is_pro, subscription_status, subscription_tier, subscription_current_period_end, referral_pro_until, profiles!inner(referral_pro_until, is_pro, creator_pro_until)')
         .is('reverted_at', null)
         .is('rc_checked_at', null)
         .eq('profiles.referral_pro_until', PROMO_END_ISO)
         .eq('profiles.is_pro', true)
-        .or(`creator_pro_until.is.null,creator_pro_until.lte.${giftCutoff}`, { referencedTable: 'profiles' })
         .limit(limit);
     if (candErr) {
         console.error('[promo-end-reconcile] candidate fetch failed:', candErr);
@@ -156,6 +154,34 @@ Deno.serve(async (req) => {
             status: 500,
             headers: { 'Content-Type': 'application/json' },
         });
+    }
+    // Deliberately filtered here and not in the query above. This job is the only
+    // thing that ends the promo; a PostgREST filter on an embedded column that
+    // silently matched nothing — or, worse, dropped every row whose
+    // creator_pro_until is NULL, which is almost everyone — would leave the whole
+    // estate comped indefinitely. Plain code cannot get that wrong. The batch
+    // limit is applied before this filter, so a batch containing gift users is
+    // simply smaller, and the skipped rows are marked settled just below.
+    const giftCutoff = Date.now();
+    const skippedGift: string[] = [];
+    const candidates = (allCandidates ?? []).filter((row) => {
+        const embedded = (row as { profiles?: { creator_pro_until?: string | null } }).profiles;
+        const until = embedded?.creator_pro_until ? Date.parse(embedded.creator_pro_until) : NaN;
+        if (Number.isFinite(until) && until > giftCutoff) { skippedGift.push(row.id as string); return false; }
+        return true;
+    });
+    // Settle them for good. Skipping without marking would leave them in every
+    // future candidate batch, and since the batch limit is applied before the
+    // filter, enough gift users would fill each pass and the promo would never
+    // finish unwinding. (checked, rc_active=false, reverted_at=null) is unique
+    // to this case and is literally true: we looked, RevenueCat has nothing,
+    // and we reverted nothing because their creator gift outlasts the promo.
+    if (!dryRun && skippedGift.length) {
+        const { error: markErr } = await serviceClient
+            .from('promo_aug2026_snapshot')
+            .update({ rc_checked_at: new Date().toISOString(), rc_active: false })
+            .in('id', skippedGift);
+        if (markErr) console.error('[promo-end-reconcile] creator gift mark failed:', markErr);
     }
 
     let kept = 0;
@@ -224,17 +250,17 @@ Deno.serve(async (req) => {
     // How much is left after this pass (for observability across the cron fleet).
     const { count: remaining } = await serviceClient
         .from('promo_aug2026_snapshot')
-        .select('id, profiles!inner(referral_pro_until, is_pro, creator_pro_until)', { count: 'exact', head: true })
+        .select('id, profiles!inner(referral_pro_until, is_pro)', { count: 'exact', head: true })
         .is('reverted_at', null)
         .is('rc_checked_at', null)
         .eq('profiles.referral_pro_until', PROMO_END_ISO)
-        .eq('profiles.is_pro', true)
-        .or(`creator_pro_until.is.null,creator_pro_until.lte.${giftCutoff}`, { referencedTable: 'profiles' });
+        .eq('profiles.is_pro', true);
 
     return new Response(
         JSON.stringify({
             dry_run: dryRun,
-            batch: (candidates ?? []).length,
+            batch: candidates.length,
+            skipped_creator_gift: skippedGift.length,
             kept_rc_active: kept,
             reverted,
             rc_unknown_retry: unknown,
