@@ -1,3 +1,4 @@
+import { ExpenseEntry } from './ExpenseEntry';
 // components/QuickExpenseModal.tsx
 //
 // The one-tap expense logger. Root-mounted in app/_layout.tsx (inside
@@ -42,23 +43,20 @@
 
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
-import { Check, WifiOff, X, Zap } from 'lucide-react-native';
+import { X } from 'lucide-react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Keyboard, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { Alert, Keyboard, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { OverlayKeyboardAvoidingView, ScreenOverlay } from './ScreenOverlay';
 import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
-import { FeatureNudgeCard } from './FeatureNudgeCard';
-import { CATEGORIES } from '../constants/Categories';
+import { border, surface, text } from '../constants/designTokens';
 import { isKnownCategory, suggestCategory } from '../lib/categorySuggest';
 import { cacheCategory } from '../lib/merchantCategoryCache';
 import { useAuth } from '../context/AuthContext';
 import { useCurrency } from '../context/CurrencyContext';
 import { useNetwork } from '../context/NetworkContext';
-import { useFeatureNudge } from '../hooks/useFeatureNudge';
-import { accountDisplayLabel, fetchBankAccountOptions, type BankAccountOption } from '../lib/accountOptions';
-import { NUDGE_KEYS } from '../lib/featureNudges';
+import { fetchBankAccountOptions, type BankAccountOption } from '../lib/accountOptions';
 import { supabase } from '../lib/supabase';
 import { cancelDailyCheckInReminder } from '../lib/notificationService';
 import { enqueue, OfflineTransaction } from '../lib/offlineQueue';
@@ -105,14 +103,9 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
     // Once the user taps a category themselves, stop auto-suggesting one.
     const [categoryTouched, setCategoryTouched] = useState(false);
 
-    const scanNudge = useFeatureNudge(NUDGE_KEYS.scanScreenshots, {
-        surface: 'quick_expense_modal',
-        enabled: visible,
-    });
-
     const amountRef = useRef<TextInput>(null);
 
-    // Reset form and focus the amount input whenever modal opens
+    // Reset the form whenever the sheet opens; the amount pad comes up right away.
     useEffect(() => {
         if (visible) {
             setMerchant('');
@@ -121,9 +114,14 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
             setSelectedBankAccountId(null);
             setCategoryTouched(false);
             setLoading(false);
-            // Give the modal animation time to finish before focusing
-            setTimeout(() => amountRef.current?.focus(), 350);
         }
+    }, [visible]);
+
+    useEffect(() => {
+        if (!visible) return;
+        // Give the overlay animation time to finish before focusing.
+        const timer = setTimeout(() => amountRef.current?.focus(), 350);
+        return () => clearTimeout(timer);
     }, [visible]);
 
     // Same "Pay from" options as the Add Transaction sheet — Quick Expense
@@ -426,6 +424,7 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
     // insert; the single-flight claim happens synchronously with the tap.
     const guardSave = useSingleFlight();
     const handleSave = () => guardSave(saveExpense);
+    const canSave = parseMoneyInput(amount) > 0 && merchant.trim().length > 0;
 
     return (
         <ScreenOverlay
@@ -449,66 +448,39 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
                 >
                     {/* Header */}
                     <View style={styles.header}>
-                        <View style={styles.headerLeft}>
-                            <Zap color="#10B981" size={18} fill="#10B981" />
-                            <Text style={styles.title}>Quick Expense</Text>
-                        </View>
+                        <Text style={styles.title}>Log expense</Text>
                         <Pressable onPress={handleClose} style={styles.closeBtn} hitSlop={8} testID="quick-expense-close">
                             <X color="#9CA3AF" size={20} />
                         </Pressable>
                     </View>
 
-                    {/* Screenshot-scan tip — shows once, suggests scanning a
-                        whole day instead of typing entries one by one. */}
-                    {scanNudge.visible && (
-                        <FeatureNudgeCard
-                            emoji="📸"
-                            body="Logging a whole day? Screenshot your bank app and scan everything at once instead"
-                            ctaLabel="Scan screenshots"
-                            onPressCta={() => {
-                                scanNudge.markActed();
-                                handleClose();
-                                router.push('/scan-expenses' as never);
-                            }}
-                            onDismiss={scanNudge.dismiss}
-                            variant="inline-strip"
-                        />
-                    )}
-
-                    {/* Amount first — it's the one thing every quick log
-                        needs, and the decimal pad comes up the moment the
-                        sheet opens. Name follows (tap into it; the decimal
-                        pad has no return key on iOS). */}
-                    <View style={styles.inputGroup}>
-                        <Text style={styles.label}>Amount</Text>
-                        <View style={styles.amountRow}>
-                            <Text style={styles.currencyPrefix}>{currencySymbol}</Text>
-                            <TextInput
-                                ref={amountRef}
-                                style={[styles.input, styles.amountInput]}
-                                placeholder="0.00"
-                                placeholderTextColor="#555555"
-                                value={amount}
-                                onChangeText={setAmount}
-                                keyboardType="decimal-pad"
-                            />
-                        </View>
-                    </View>
-
-                    {/* Name */}
-                    <View style={styles.inputGroup}>
-                        <Text style={styles.label}>Name</Text>
-                        <TextInput
-                            style={styles.input}
-                            placeholder="e.g. Coffee, Lunch, Gym…"
-                            placeholderTextColor="#555555"
-                            value={merchant}
-                            onChangeText={setMerchant}
-                            returnKeyType="done"
-                            onSubmitEditing={handleSave}
-                            maxLength={60}
-                        />
-                        {visibleRecents.length > 0 && (
+                    <ExpenseEntry
+                        currencySymbol={currencySymbol}
+                        amount={amount}
+                        onAmountChange={setAmount}
+                        merchant={merchant}
+                        onMerchantChange={setMerchant}
+                        category={category}
+                        onCategoryChange={(name) => {
+                            setCategoryTouched(true);
+                            setCategory(name);
+                        }}
+                        accounts={bankAccounts}
+                        walletLabel={walletLabel}
+                        selectedAccountId={selectedBankAccountId}
+                        onAccountChange={setSelectedBankAccountId}
+                        isOnline={isOnline}
+                        loading={loading}
+                        canSave={canSave}
+                        onSave={handleSave}
+                        saveOnNameSubmit
+                        onScanBankApp={() => {
+                            try { Analytics.logSheetScanTapped(); } catch { /* best-effort */ }
+                            handleClose();
+                            router.push('/scan-expenses' as never);
+                        }}
+                        amountRef={amountRef}
+                        recents={visibleRecents.length > 0 ? (
                             <ScrollView
                                 horizontal
                                 directionalLockEnabled
@@ -520,125 +492,24 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
                                     <Pressable
                                         key={recent.merchant.toLowerCase()}
                                         onPress={() => pickRecentMerchant(recent)}
-                                        style={styles.accountChip}
+                                        style={styles.recentChip}
                                         accessibilityRole="button"
                                         accessibilityLabel={recent.merchant}
                                     >
-                                        <Text style={styles.accountChipText} numberOfLines={1}>
+                                        <Text style={styles.recentChipText} numberOfLines={1} translate={false}>
                                             {recent.merchant}
                                         </Text>
                                         {formatRecentAmount(recent.amount) ? (
-                                            <Text style={styles.recentAmount}>
+                                            <Text style={styles.recentAmount} translate={false}>
                                                 {currencySymbol}{formatRecentAmount(recent.amount)}
                                             </Text>
                                         ) : null}
                                     </Pressable>
                                 ))}
                             </ScrollView>
-                        )}
-                    </View>
+                        ) : null}
+                    />
 
-                    {/* Pay from — wallet or a linked/manual account, matching
-                        the Add Transaction sheet so both surfaces can spend
-                        from the right balance. Hidden when there are no
-                        accounts (wallet is the only option anyway). */}
-                    {bankAccounts.length > 0 && (
-                        <View style={styles.inputGroup}>
-                            <Text style={styles.label}>Pay from</Text>
-                            <ScrollView
-                                horizontal
-                                directionalLockEnabled
-                                showsHorizontalScrollIndicator={false}
-                                keyboardShouldPersistTaps="handled"
-                                contentContainerStyle={styles.accountChipRow}
-                            >
-                                <Pressable
-                                    onPress={() => setSelectedBankAccountId(null)}
-                                    style={[styles.accountChip, selectedBankAccountId === null && styles.accountChipSelected]}
-                                    accessibilityRole="button"
-                                    accessibilityState={{ selected: selectedBankAccountId === null }}
-                                >
-                                    {selectedBankAccountId === null ? <Check size={13} color="#FFFFFF" /> : null}
-                                    <Text style={[styles.accountChipText, selectedBankAccountId === null && styles.accountChipTextSelected]}>
-                                        {walletLabel}
-                                    </Text>
-                                </Pressable>
-                                {bankAccounts.map((account) => {
-                                    const active = selectedBankAccountId === account.id;
-                                    return (
-                                        <Pressable
-                                            key={account.id}
-                                            onPress={() => setSelectedBankAccountId(account.id)}
-                                            style={[styles.accountChip, active && styles.accountChipSelected]}
-                                            accessibilityRole="button"
-                                            accessibilityState={{ selected: active }}
-                                        >
-                                            {active ? <Check size={13} color="#FFFFFF" /> : null}
-                                            <Text
-                                                style={[styles.accountChipText, active && styles.accountChipTextSelected]}
-                                                numberOfLines={1}
-                                            >
-                                                {accountDisplayLabel(account)}
-                                            </Text>
-                                        </Pressable>
-                                    );
-                                })}
-                            </ScrollView>
-                        </View>
-                    )}
-
-                    {/* Category chips */}
-                    <View style={styles.inputGroup}>
-                        <Text style={styles.label}>Category</Text>
-                        <View style={styles.chipsWrap}>
-                            {CATEGORIES.map((cat) => {
-                                const active = category === cat.name;
-                                return (
-                                    <Pressable
-                                        key={cat.name}
-                                        style={[
-                                            styles.chip,
-                                            active && { backgroundColor: cat.color + '22', borderColor: cat.color },
-                                        ]}
-                                        onPress={() => {
-                                            setCategoryTouched(true);
-                                            setCategory(cat.name);
-                                        }}
-                                    >
-                                        <Text style={styles.chipEmoji}>{cat.emoji}</Text>
-                                        <Text style={[styles.chipText, active && { color: cat.color }]}>
-                                            {cat.name}
-                                        </Text>
-                                    </Pressable>
-                                );
-                            })}
-                        </View>
-                    </View>
-
-                    {/* Offline notice */}
-                    {!isOnline && (
-                        <View style={styles.offlineNotice}>
-                            <WifiOff color="#F59E0B" size={14} />
-                            <Text style={styles.offlineNoticeText}>
-                                You're offline — expense will sync when you reconnect
-                            </Text>
-                        </View>
-                    )}
-
-                    {/* Save button */}
-                    <Pressable
-                        style={[styles.saveBtn, loading && styles.saveBtnDisabled]}
-                        onPress={handleSave}
-                        disabled={loading}
-                    >
-                        {loading ? (
-                            <ActivityIndicator color="#000000" />
-                        ) : (
-                            <Text style={styles.saveBtnText}>
-                                {isOnline ? 'Save Expense' : 'Save Offline'}
-                            </Text>
-                        )}
-                    </Pressable>
                 </ScrollView>
             </OverlayKeyboardAvoidingView>
 
@@ -652,181 +523,66 @@ const styles = StyleSheet.create({
         backgroundColor: 'rgba(0,0,0,0.6)',
     },
     sheet: {
-        backgroundColor: '#1F2937',
-        borderTopLeftRadius: 20,
-        borderTopRightRadius: 20,
+        backgroundColor: surface.screen,
+        borderTopLeftRadius: 24,
+        borderTopRightRadius: 24,
         paddingBottom: Platform.OS === 'ios' ? 34 : 20,
-        maxHeight: '85%',
+        maxHeight: '92%',
     },
     handle: {
-        width: 40,
-        height: 4,
-        borderRadius: 2,
-        backgroundColor: '#666666',
+        width: 36,
+        height: 5,
+        borderRadius: 3,
+        backgroundColor: 'rgba(148,163,184,0.28)',
         alignSelf: 'center',
         marginTop: 10,
-        marginBottom: 4,
     },
     content: {
-        padding: 24,
-        gap: 20,
+        padding: 20,
+        paddingTop: 0,
+        gap: 16,
     },
     header: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
-    },
-    headerLeft: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 8,
+        minHeight: 56,
     },
     title: {
         fontSize: 20,
-        fontWeight: '700',
-        color: '#FFFFFF',
-        fontFamily: 'Inter_700Bold',
+        fontWeight: '600',
+        color: text.primary,
     },
     closeBtn: {
-        padding: 4,
-    },
-    inputGroup: {
-        gap: 8,
-    },
-    label: {
-        fontSize: 14,
-        color: '#FFFFFF',
-        fontFamily: 'Inter_600SemiBold',
-        fontWeight: '600',
-        marginLeft: 4,
-    },
-    input: {
-        backgroundColor: '#111827',
-        borderRadius: 12,
-        paddingHorizontal: 16,
-        paddingVertical: 14,
-        fontSize: 16,
-        color: '#FFFFFF',
-        borderWidth: 1,
-        borderColor: '#222222',
-    },
-    amountRow: {
-        flexDirection: 'row',
+        width: 44,
+        height: 44,
+        marginRight: -12,
         alignItems: 'center',
-        backgroundColor: '#111827',
-        borderRadius: 12,
-        borderWidth: 1,
-        borderColor: '#222222',
-    },
-    currencyPrefix: {
-        fontSize: 16,
-        color: '#10B981',
-        fontFamily: 'Inter_600SemiBold',
-        fontWeight: '600',
-        paddingLeft: 16,
-    },
-    amountInput: {
-        flex: 1,
-        borderWidth: 0,
-        backgroundColor: 'transparent',
-    },
-    chipsWrap: {
-        flexDirection: 'row',
-        flexWrap: 'wrap',
-        gap: 8,
-    },
-    accountChipRow: {
-        gap: 8,
-        paddingRight: 20,
+        justifyContent: 'center',
     },
     recentRow: {
         gap: 8,
-        paddingRight: 20,
-        marginTop: 10,
+        paddingTop: 10,
     },
-    recentAmount: {
-        color: '#6B7280',
-        fontSize: 13,
-        fontWeight: '600',
-        fontFamily: 'Inter_500Medium',
-    },
-    accountChip: {
+    recentChip: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 6,
-        maxWidth: 220,
-        backgroundColor: '#111827',
-        borderRadius: 999,
-        paddingHorizontal: 12,
-        paddingVertical: 9,
-        borderWidth: 1,
-        borderColor: '#374151',
-    },
-    accountChipSelected: {
-        backgroundColor: '#10B981',
-        borderColor: '#10B981',
-    },
-    accountChipText: {
-        flexShrink: 1,
-        color: '#9CA3AF',
-        fontSize: 13,
-        fontWeight: '700',
-        fontFamily: 'Inter_600SemiBold',
-    },
-    accountChipTextSelected: {
-        color: '#FFFFFF',
-    },
-    chip: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 5,
-        paddingVertical: 7,
-        paddingHorizontal: 12,
-        borderRadius: 20,
-        borderWidth: 1,
-        borderColor: '#374151',
-        backgroundColor: 'transparent',
-    },
-    chipEmoji: {
-        fontSize: 14,
-    },
-    chipText: {
-        fontSize: 13,
-        color: '#9CA3AF',
-        fontFamily: 'Inter_500Medium',
-        fontWeight: '500',
-    },
-    saveBtn: {
-        backgroundColor: '#10B981',
-        borderRadius: 12,
-        paddingVertical: 16,
-        alignItems: 'center',
-        marginTop: 4,
-    },
-    saveBtnDisabled: {
-        opacity: 0.5,
-    },
-    saveBtnText: {
-        fontSize: 16,
-        fontWeight: '700',
-        color: '#000000',
-        fontFamily: 'Inter_700Bold',
-    },
-    offlineNotice: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 8,
-        backgroundColor: '#F59E0B15',
-        borderRadius: 10,
+        height: 38,
         paddingHorizontal: 14,
-        paddingVertical: 10,
+        borderRadius: 19,
         borderWidth: 1,
-        borderColor: '#F59E0B33',
+        borderColor: border.hairline,
+        backgroundColor: surface.card,
     },
-    offlineNoticeText: {
-        flex: 1,
-        fontSize: 13,
-        color: '#F59E0B',
-        fontFamily: 'Inter_400Regular',
+    recentChipText: {
+        fontSize: 14,
+        fontWeight: '500',
+        color: text.primary,
+        maxWidth: 160,
+    },
+    recentAmount: {
+        fontSize: 14,
+        color: text.muted,
     },
 });

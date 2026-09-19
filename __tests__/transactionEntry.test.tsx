@@ -9,6 +9,7 @@ let mockOnline = false;
 const mockBillingUpdate = jest.fn().mockResolvedValue(undefined);
 const mockInsert = jest.fn(() => ({ select: () => ({ single: async () => ({ data: { id: 'saved' }, error: null }) }) }));
 const mockRpc = jest.fn().mockResolvedValue({ error: null });
+const mockPush = jest.fn();
 
 jest.mock('@gorhom/bottom-sheet', () => {
     const React = require('react');
@@ -27,7 +28,7 @@ jest.mock('../components/Text', () => ({ Text: require('react-native').Text }));
 jest.mock('../components/Pressable', () => ({ Pressable: require('react-native').Pressable }));
 jest.mock('../components/FeatureNudgeCard', () => ({ FeatureNudgeCard: () => null }));
 jest.mock('../components/SiriShortcutSetupSheet', () => ({ SiriShortcutSetupSheet: () => null }));
-jest.mock('expo-router', () => ({ useRouter: () => ({ push: jest.fn() }) }));
+jest.mock('expo-router', () => ({ useRouter: () => ({ push: mockPush }) }));
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ bottom: 20 }) }));
 jest.mock('expo-haptics', () => ({ notificationAsync: (...args: any[]) => mockNotify(...args), NotificationFeedbackType: { Success: 'success' } }));
 jest.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: { id: 'user-1' } }) }));
@@ -53,6 +54,31 @@ import { TransactionBottomSheet } from '../components/TransactionBottomSheet';
 describe('expense entry', () => {
     beforeEach(() => { jest.clearAllMocks(); mockOnline = false; mockGetUser.mockResolvedValue({ data: { user: { id: 'user-1' } } }); });
 
+    it('shows the amount straight away, with the scan card hopping to the scanner', async () => {
+        mockOnline = true;
+        const screen = render(<TransactionBottomSheet onTransactionAdded={jest.fn()} />);
+        await act(async () => {});
+        expect(screen.getByLabelText('Expense amount')).toBeTruthy();
+        fireEvent.press(screen.getByRole('button', { name: 'Scan bank app' }));
+        expect(mockPush).toHaveBeenCalledWith('/scan-expenses');
+    });
+
+    it('picks a category inline and keeps the draft', async () => {
+        mockOnline = true;
+        const screen = render(<TransactionBottomSheet onTransactionAdded={jest.fn()} />);
+        await act(async () => {});
+        fireEvent.changeText(screen.getByLabelText('Expense amount'), '8.50');
+        fireEvent.changeText(screen.getByLabelText('Expense name'), 'Lunch');
+        expect(screen.queryByText('Transport')).toBeNull();
+        fireEvent.press(screen.getByLabelText('Change category'));
+        fireEvent.press(screen.getByText('Transport'));
+        expect(screen.queryByText('Health')).toBeNull();
+        expect(screen.getByText('Transport')).toBeTruthy();
+        expect(screen.getByLabelText('Expense amount').props.value).toBe('8.50');
+        expect(screen.getByLabelText('Expense name').props.value).toBe('Lunch');
+        expect(screen.getByRole('button', { name: 'Save expense' }).props.accessibilityState.disabled).toBe(false);
+    });
+
     it('enables the visible save action only when amount and name are entered', async () => {
         const screen = render(<TransactionBottomSheet onTransactionAdded={jest.fn()} />);
         await act(async () => {});
@@ -62,6 +88,16 @@ describe('expense entry', () => {
         expect(save().props.accessibilityState.disabled).toBe(true);
         fireEvent.changeText(screen.getByLabelText('Expense name'), 'Lunch');
         expect(save().props.accessibilityState.disabled).toBe(false);
+    });
+
+    it('keeps the return key on the name field from saving before the category is chosen', async () => {
+        mockOnline = true;
+        const screen = render(<TransactionBottomSheet onTransactionAdded={jest.fn()} />);
+        await act(async () => {});
+        fireEvent.changeText(screen.getByLabelText('Expense amount'), '5');
+        fireEvent.changeText(screen.getByLabelText('Expense name'), 'Lunch');
+        await act(async () => { fireEvent(screen.getByLabelText('Expense name'), 'submitEditing'); });
+        expect(mockInsert).not.toHaveBeenCalled();
     });
 
     it('finishes an online expense while subscription bookkeeping is pending', async () => {
@@ -85,6 +121,8 @@ describe('expense entry', () => {
         const added = jest.fn();
         const screen = render(<TransactionBottomSheet onTransactionAdded={added} />);
         await act(async () => {});
+        expect(screen.getByRole('button', { name: 'Scan bank app' }).props.accessibilityState.disabled).toBe(true);
+        expect(screen.getByText('Scanning needs internet.')).toBeTruthy();
         fireEvent.changeText(screen.getByLabelText('Expense amount'), '12,50');
         fireEvent.changeText(screen.getByLabelText('Expense name'), 'Lunch');
         await act(async () => {

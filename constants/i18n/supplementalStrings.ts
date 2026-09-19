@@ -9,6 +9,19 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    // Add-expense redesign — 2026-09-19
+    "Scan bank app": "مسح تطبيق البنك",
+    "Scan receipt": "مسح الإيصال",
+    "Scanning needs internet.": "المسح الضوئي يحتاج إلى اتصال بالإنترنت.",
+    "Save expense": "حفظ المصروف",
+    "Save offline": "حفظ دون اتصال",
+    "Save expense offline": "حفظ المصروف دون اتصال",
+    "You're offline. This saves when you're back online.": "أنت غير متصل. سيُحفظ هذا عند عودة الاتصال.",
+    "What was it? Coffee, Tesco, rent": "ماذا كان؟ قهوة، Tesco، إيجار",
+    "Expense amount": "مبلغ المصروف",
+    "Expense name": "اسم المصروف",
+    "Change category": "تغيير الفئة",
+    "Change account": "تغيير الحساب",
     // Split-bill settle-up reminder — 2026-09-15
     "Hi {name} — a quick reminder about {title}: {amount} is still outstanding. You can settle up here: {link}": "مرحبًا {name} — تذكير سريع بخصوص {title}: لا يزال {amount} مستحقًا. يمكنك التسوية هنا: {link}",
     "Still unsettled — worth a nudge": "لم تتم التسوية بعد — تستحق تذكيرًا",
@@ -3175,6 +3188,19 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · خلال {days} يومًا",
   },
   "de": {
+    // Add-expense redesign — 2026-09-19
+    "Scan bank app": "Banking-App scannen",
+    "Scan receipt": "Kassenbon scannen",
+    "Scanning needs internet.": "Zum Scannen ist Internet nötig.",
+    "Save expense": "Ausgabe speichern",
+    "Save offline": "Offline speichern",
+    "Save expense offline": "Ausgabe offline speichern",
+    "You're offline. This saves when you're back online.": "Du bist offline. Das wird gespeichert, sobald du wieder online bist.",
+    "What was it? Coffee, Tesco, rent": "Was war es? Kaffee, Tesco, Miete",
+    "Expense amount": "Ausgabebetrag",
+    "Expense name": "Name der Ausgabe",
+    "Change category": "Kategorie ändern",
+    "Change account": "Konto ändern",
     // Split-bill settle-up reminder — 2026-09-15
     "Hi {name} — a quick reminder about {title}: {amount} is still outstanding. You can settle up here: {link}": "Hi {name} — kurze Erinnerung zu {title}: {amount} ist noch offen. Hier kannst du ausgleichen: {link}",
     "Still unsettled — worth a nudge": "Noch offen — eine Erinnerung wert",
@@ -6346,6 +6372,19 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · in {days} Tagen",
   },
   "fr": {
+    // Add-expense redesign — 2026-09-19
+    "Scan bank app": "Scanner l'appli bancaire",
+    "Scan receipt": "Scanner le reçu",
+    "Scanning needs internet.": "Le scan nécessite une connexion internet.",
+    "Save expense": "Enregistrer la dépense",
+    "Save offline": "Enregistrer hors ligne",
+    "Save expense offline": "Enregistrer la dépense hors ligne",
+    "You're offline. This saves when you're back online.": "Vous êtes hors ligne. Ceci sera enregistré dès que vous serez de nouveau en ligne.",
+    "What was it? Coffee, Tesco, rent": "C'était quoi ? Café, Tesco, loyer",
+    "Expense amount": "Montant de la dépense",
+    "Expense name": "Nom de la dépense",
+    "Change category": "Modifier la catégorie",
+    "Change account": "Modifier le compte",
     // Split-bill settle-up reminder — 2026-09-15
     "Hi {name} — a quick reminder about {title}: {amount} is still outstanding. You can settle up here: {link}": "Salut {name} — petit rappel pour {title} : {amount} reste à régler. Tu peux régler ça ici : {link}",
     "Still unsettled — worth a nudge": "Pas encore réglé — ça mérite un rappel",
@@ -9518,6 +9557,19 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · dans {days} jours",
   },
   "es": {
+    // Add-expense redesign — 2026-09-19
+    "Scan bank app": "Escanear app del banco",
+    "Scan receipt": "Escanear recibo",
+    "Scanning needs internet.": "Escanear necesita conexión a internet.",
+    "Save expense": "Guardar gasto",
+    "Save offline": "Guardar sin conexión",
+    "Save expense offline": "Guardar el gasto sin conexión",
+    "You're offline. This saves when you're back online.": "Estás sin conexión. Esto se guardará cuando vuelvas a estar en línea.",
+    "What was it? Coffee, Tesco, rent": "¿Qué fue? Café, Tesco, alquiler",
+    "Expense amount": "Importe del gasto",
+    "Expense name": "Nombre del gasto",
+    "Change category": "Cambiar categoría",
+    "Change account": "Cambiar cuenta",
     // Split-bill settle-up reminder — 2026-09-15
     "Hi {name} — a quick reminder about {title}: {amount} is still outstanding. You can settle up here: {link}": "Hola {name} — un recordatorio rápido sobre {title}: aún queda pendiente {amount}. Puedes saldarlo aquí: {link}",
     "Still unsettled — worth a nudge": "Sin saldar — merece un recordatorio",
@@ -12690,6 +12742,19 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · en {days} días",
   },
   "it": {
+    // Add-expense redesign — 2026-09-19
+    "Scan bank app": "Scansiona l'app della banca",
+    "Scan receipt": "Scansiona lo scontrino",
+    "Scanning needs internet.": "La scansione richiede una connessione a internet.",
+    "Save expense": "Salva spesa",
+    "Save offline": "Salva offline",
+    "Save expense offline": "Salva la spesa offline",
+    "You're offline. This saves when you're back online.": "Sei offline. Questo verrà salvato quando sarai di nuovo in linea.",
+    "What was it? Coffee, Tesco, rent": "Cos'era? Caffè, Tesco, affitto",
+    "Expense amount": "Importo della spesa",
+    "Expense name": "Nome della spesa",
+    "Change category": "Cambia categoria",
+    "Change account": "Cambia conto",
     // Split-bill settle-up reminder — 2026-09-15
     "Hi {name} — a quick reminder about {title}: {amount} is still outstanding. You can settle up here: {link}": "Ciao {name} — un rapido promemoria per {title}: {amount} è ancora da saldare. Puoi saldare qui: {link}",
     "Still unsettled — worth a nudge": "Non ancora saldato — merita un promemoria",
@@ -15861,6 +15926,19 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · tra {days} giorni",
   },
   "nl": {
+    // Add-expense redesign — 2026-09-19
+    "Scan bank app": "Bank-app scannen",
+    "Scan receipt": "Bon scannen",
+    "Scanning needs internet.": "Scannen heeft internet nodig.",
+    "Save expense": "Uitgave opslaan",
+    "Save offline": "Offline opslaan",
+    "Save expense offline": "Uitgave offline opslaan",
+    "You're offline. This saves when you're back online.": "Je bent offline. Dit wordt opgeslagen zodra je weer online bent.",
+    "What was it? Coffee, Tesco, rent": "Wat was het? Koffie, Tesco, huur",
+    "Expense amount": "Uitgavebedrag",
+    "Expense name": "Naam van de uitgave",
+    "Change category": "Categorie wijzigen",
+    "Change account": "Rekening wijzigen",
     // Split-bill settle-up reminder — 2026-09-15
     "Hi {name} — a quick reminder about {title}: {amount} is still outstanding. You can settle up here: {link}": "Hoi {name} — een snelle herinnering over {title}: {amount} staat nog open. Je kunt hier afrekenen: {link}",
     "Still unsettled — worth a nudge": "Nog open — verdient een herinnering",
@@ -19033,6 +19111,19 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · over {days} dagen",
   },
   "tr": {
+    // Add-expense redesign — 2026-09-19
+    "Scan bank app": "Banka uygulamasını tara",
+    "Scan receipt": "Fişi tara",
+    "Scanning needs internet.": "Tarama için internet gerekir.",
+    "Save expense": "Harcamayı kaydet",
+    "Save offline": "Çevrimdışı kaydet",
+    "Save expense offline": "Harcamayı çevrimdışı kaydet",
+    "You're offline. This saves when you're back online.": "Çevrimdışısın. Tekrar çevrimiçi olduğunda bu kaydedilecek.",
+    "What was it? Coffee, Tesco, rent": "Neydi? Kahve, Tesco, kira",
+    "Expense amount": "Harcama tutarı",
+    "Expense name": "Harcama adı",
+    "Change category": "Kategoriyi değiştir",
+    "Change account": "Hesabı değiştir",
     // Split-bill settle-up reminder — 2026-09-15
     "Hi {name} — a quick reminder about {title}: {amount} is still outstanding. You can settle up here: {link}": "Selam {name} — {title} hakkında hızlı bir hatırlatma: {amount} hâlâ ödenmedi. Buradan ödeyebilirsin: {link}",
     "Still unsettled — worth a nudge": "Ödenmedi — hatırlatma zamanı",

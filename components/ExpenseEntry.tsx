@@ -1,0 +1,318 @@
+// components/ExpenseEntry.tsx
+//
+// The one expense form. Both logging surfaces render it — QuickExpenseModal
+// (root-mounted overlay) and TransactionBottomSheet (dashboard sheet) — and
+// keep the draft + save logic themselves; this file is presentation only.
+//
+// Shape (design: "Add Expense Redesign", option A, 2026-09-19):
+//   scan cards → big amount → what it was → [recents] → Category / Pay from
+//   rows → [extras] → Save. One primary action, at the bottom. Category and
+//   account choices open inline under their row and close on pick, so the
+//   draft above never moves out of view and no nested overlay is needed
+//   inside a gorhom sheet.
+import { type ComponentProps, type ComponentType, type ReactNode, type Ref, useState } from 'react';
+import { ActivityIndicator, Keyboard, StyleSheet, View, type TextInput as RNTextInput } from 'react-native';
+import { Check, ChevronRight, Receipt, Smartphone, Wallet, WifiOff } from 'lucide-react-native';
+import { Pressable } from './Pressable';
+import { Text } from './Text';
+import { TextInput } from './TextInput';
+import { CATEGORIES } from '../constants/Categories';
+import { accent, border, surface, text } from '../constants/designTokens';
+import { accountDisplayLabel, type BankAccountOption } from '../lib/accountOptions';
+import { translateUiString } from '../lib/i18n/translationStore';
+
+export type ExpenseEntryProps = {
+    currencySymbol: string;
+    amount: string;
+    onAmountChange: (value: string) => void;
+    merchant: string;
+    onMerchantChange: (value: string) => void;
+    category: string;
+    onCategoryChange: (name: string) => void;
+    /** Linked / manual accounts. The "Pay from" row only shows when there is a choice. */
+    accounts: BankAccountOption[];
+    walletLabel: string;
+    selectedAccountId: string | null;
+    onAccountChange: (id: string | null) => void;
+    isOnline: boolean;
+    loading: boolean;
+    canSave: boolean;
+    onSave: () => void;
+    /** Quick Expense saves from the keyboard's return key; the dashboard sheet just puts the keyboard away. */
+    saveOnNameSubmit?: boolean;
+    onScanBankApp: () => void;
+    /** Receipt scanning has no backend mode yet; the card renders only once a handler exists. */
+    onScanReceipt?: () => void;
+    /** Rendered under the name field (Quick Expense's recent-merchant chips). */
+    recents?: ReactNode;
+    /** Rendered between the choice rows and Save (the split-with-others toggle). */
+    children?: ReactNode;
+    /** gorhom sheets must use BottomSheetTextInput so the keyboard is handled by the sheet. */
+    Input?: ExpenseInputComponent;
+    amountRef?: Ref<RNTextInput>;
+    /** Which inline picker is open. Control it from a parent that stays mounted between openings. */
+    openPicker?: ExpensePicker | null;
+    onOpenPickerChange?: (picker: ExpensePicker | null) => void;
+};
+
+export type ExpensePicker = 'category' | 'account';
+
+export type ExpenseInputComponent = ComponentType<ComponentProps<typeof TextInput>>;
+
+const WALLET_ID = null;
+
+export function ExpenseEntry({
+    currencySymbol, amount, onAmountChange, merchant, onMerchantChange, category, onCategoryChange,
+    accounts, walletLabel, selectedAccountId, onAccountChange, isOnline, loading, canSave, onSave,
+    onScanBankApp, onScanReceipt, recents, children, Input = TextInput, amountRef, saveOnNameSubmit = false,
+    openPicker, onOpenPickerChange,
+}: ExpenseEntryProps) {
+    const [localOpen, setLocalOpen] = useState<ExpensePicker | null>(null);
+    const open = openPicker === undefined ? localOpen : openPicker;
+    const setOpen = (next: ExpensePicker | null) => {
+        setLocalOpen(next);
+        onOpenPickerChange?.(next);
+    };
+    const toggle = (which: ExpensePicker) => {
+        Keyboard.dismiss();
+        setOpen(open === which ? null : which);
+    };
+    const selectedCategory = CATEGORIES.find((cat) => cat.name === category) ?? { name: category, emoji: '📦', color: '#64748B' };
+    const selectedAccount = accounts.find((account) => account.id === selectedAccountId);
+    const accountLabel = selectedAccount ? accountDisplayLabel(selectedAccount) : walletLabel;
+    const saveDisabled = loading || !canSave;
+
+    return (
+        <View style={styles.form}>
+            {!isOnline && (
+                <View style={styles.offline} accessibilityRole="text">
+                    <WifiOff size={18} color={OFFLINE} />
+                    <Text style={styles.offlineText}>You're offline. This saves when you're back online.</Text>
+                </View>
+            )}
+
+            {/* Scan cards — the fast path. Offline they stay visible but inert,
+                with one line saying why, so the layout never jumps. */}
+            <View>
+                <View style={styles.scanRow}>
+                    <ScanCard icon={<Smartphone size={18} color={accent.light} />} label="Scan bank app" onPress={onScanBankApp} disabled={!isOnline} />
+                    {onScanReceipt ? (
+                        <ScanCard icon={<Receipt size={18} color={accent.light} />} label="Scan receipt" onPress={onScanReceipt} disabled={!isOnline} />
+                    ) : null}
+                </View>
+                {!isOnline && <Text style={styles.scanHint}>Scanning needs internet.</Text>}
+            </View>
+
+            {/* Amount is the hero: the one thing every expense needs. */}
+            <View style={styles.amountRow}>
+                <Text style={styles.currency} translate={false}>{currencySymbol}</Text>
+                <Input
+                    ref={amountRef}
+                    style={styles.amount}
+                    value={amount}
+                    onChangeText={onAmountChange}
+                    placeholder="0"
+                    placeholderTextColor={text.muted}
+                    keyboardType="decimal-pad"
+                    accessibilityLabel={translateUiString('Expense amount')}
+                    returnKeyType="done"
+                    onSubmitEditing={() => Keyboard.dismiss()}
+                    maxLength={12}
+                />
+            </View>
+
+            <View>
+                <Input
+                    style={styles.name}
+                    value={merchant}
+                    onChangeText={onMerchantChange}
+                    placeholder={translateUiString('What was it? Coffee, Tesco, rent')}
+                    placeholderTextColor={text.muted}
+                    accessibilityLabel={translateUiString('Expense name')}
+                    returnKeyType="done"
+                    onSubmitEditing={() => (saveOnNameSubmit && canSave ? onSave() : Keyboard.dismiss())}
+                    maxLength={60}
+                />
+                {recents}
+            </View>
+
+            {/* Choice rows. The value is always visible; tapping opens the
+                options inline under the row and picking one closes them. */}
+            <View style={styles.rows}>
+                <ChoiceRow
+                    icon={<Text style={styles.emoji} translate={false}>{selectedCategory.emoji}</Text>}
+                    tint={selectedCategory.color}
+                    label="Category"
+                    value={translateUiString(selectedCategory.name)}
+                    expanded={open === 'category'}
+                    onPress={() => toggle('category')}
+                    accessibilityLabel={translateUiString('Change category')}
+                    divider={open === 'category' || accounts.length > 0}
+                />
+                {open === 'category' && (
+                    <View style={[styles.options, accounts.length > 0 && styles.optionsDivider]}>
+                        {CATEGORIES.map((cat) => {
+                            const selected = cat.name === selectedCategory.name;
+                            return (
+                                <Pressable
+                                    key={cat.name}
+                                    onPress={() => { onCategoryChange(cat.name); setOpen(null); }}
+                                    style={[styles.tile, selected && styles.tileSelected]}
+                                    accessibilityRole="button"
+                                    accessibilityState={{ selected }}
+                                >
+                                    <View style={[styles.tileIcon, { backgroundColor: cat.color + '29' }]}>
+                                        <Text style={styles.emojiSmall} translate={false}>{cat.emoji}</Text>
+                                    </View>
+                                    <Text style={styles.tileLabel} numberOfLines={1}>{cat.name}</Text>
+                                    {selected && <Check size={14} color={accent.light} />}
+                                </Pressable>
+                            );
+                        })}
+                    </View>
+                )}
+                {accounts.length > 0 && (
+                    <ChoiceRow
+                        icon={<Wallet size={18} color={accent.light} />}
+                        tint={accent.base}
+                        label="Pay from"
+                        value={accountLabel}
+                        expanded={open === 'account'}
+                        onPress={() => toggle('account')}
+                        accessibilityLabel={translateUiString('Change account')}
+                        divider={open === 'account'}
+                    />
+                )}
+                {open === 'account' && (
+                    <View style={styles.list}>
+                        {[{ id: WALLET_ID, label: walletLabel }, ...accounts.map((account) => ({ id: account.id, label: accountDisplayLabel(account) }))].map((option) => {
+                            const selected = option.id === selectedAccountId;
+                            return (
+                                <Pressable
+                                    key={option.id ?? 'wallet'}
+                                    onPress={() => { onAccountChange(option.id); setOpen(null); }}
+                                    style={styles.listRow}
+                                    accessibilityRole="button"
+                                    accessibilityState={{ selected }}
+                                >
+                                    <Text style={[styles.listLabel, selected && styles.listLabelSelected]} numberOfLines={1} translate={false}>{option.label}</Text>
+                                    {selected && <Check size={18} color={accent.light} />}
+                                </Pressable>
+                            );
+                        })}
+                    </View>
+                )}
+            </View>
+
+            {children}
+
+            <Pressable
+                style={[styles.save, saveDisabled && styles.saveDisabled]}
+                onPress={onSave}
+                disabled={saveDisabled}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: saveDisabled, busy: loading }}
+                accessibilityLabel={translateUiString(isOnline ? 'Save expense' : 'Save expense offline')}
+            >
+                {loading ? (
+                    <ActivityIndicator color={accent.onAccent} />
+                ) : (
+                    <Text style={styles.saveText}>{isOnline ? 'Save expense' : 'Save offline'}</Text>
+                )}
+            </Pressable>
+        </View>
+    );
+}
+
+function ScanCard({ icon, label, onPress, disabled }: { icon: ReactNode; label: string; onPress: () => void; disabled: boolean }) {
+    return (
+        <Pressable
+            onPress={onPress}
+            disabled={disabled}
+            style={[styles.scanCard, disabled && styles.disabled]}
+            accessibilityRole="button"
+            accessibilityState={{ disabled }}
+        >
+            <View style={styles.scanIcon}>{icon}</View>
+            <Text style={styles.scanLabel} numberOfLines={1}>{label}</Text>
+        </Pressable>
+    );
+}
+
+function ChoiceRow({ icon, tint, label, value, expanded, onPress, accessibilityLabel, divider }: {
+    icon: ReactNode; tint: string; label: string; value: string; expanded: boolean;
+    onPress: () => void; accessibilityLabel: string; divider: boolean;
+}) {
+    return (
+        <Pressable
+            onPress={onPress}
+            style={[styles.row, divider && styles.rowDivider]}
+            accessibilityRole="button"
+            accessibilityLabel={accessibilityLabel}
+            accessibilityValue={{ text: value }}
+            accessibilityState={{ expanded }}
+        >
+            <View style={[styles.rowIcon, { backgroundColor: tint + '29' }]}>{icon}</View>
+            <Text style={styles.rowLabel}>{label}</Text>
+            <Text style={styles.rowValue} numberOfLines={1} translate={false}>{value}</Text>
+            <View style={expanded ? styles.chevronOpen : undefined}>
+                <ChevronRight size={18} color={text.muted} />
+            </View>
+        </Pressable>
+    );
+}
+
+const OFFLINE = '#fbbf24';
+
+const styles = StyleSheet.create({
+    form: { gap: 16 },
+    offline: {
+        flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44, paddingHorizontal: 14,
+        borderRadius: 12, backgroundColor: 'rgba(245,158,11,0.12)',
+    },
+    offlineText: { flex: 1, color: OFFLINE, fontSize: 14, fontWeight: '500' },
+    scanRow: { flexDirection: 'row', gap: 10 },
+    scanCard: {
+        flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 54, paddingHorizontal: 12,
+        borderRadius: 14, borderWidth: 1, borderColor: border.hairline, backgroundColor: surface.card,
+    },
+    scanIcon: { width: 32, height: 32, borderRadius: 16, backgroundColor: accent.washStrong, alignItems: 'center', justifyContent: 'center' },
+    scanLabel: { flex: 1, color: text.primary, fontSize: 14, fontWeight: '500' },
+    scanHint: { color: text.muted, fontSize: 13, textAlign: 'center', paddingTop: 8 },
+    disabled: { opacity: 0.4 },
+    amountRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'center', gap: 4, paddingTop: 4 },
+    currency: { fontSize: 30, fontWeight: '500', color: text.muted },
+    amount: {
+        minWidth: 72, maxWidth: 300, fontSize: 56, fontWeight: '600', letterSpacing: -1.5, color: text.primary,
+        textAlign: 'center', padding: 0, includeFontPadding: false,
+    },
+    name: {
+        height: 52, fontSize: 18, letterSpacing: 0, color: text.primary, textAlign: 'center', paddingHorizontal: 8,
+        borderBottomWidth: 1, borderBottomColor: border.hairline,
+    },
+    rows: { borderRadius: 16, borderWidth: 1, borderColor: border.hairline, backgroundColor: surface.card, overflow: 'hidden' },
+    row: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 58, paddingLeft: 12, paddingRight: 10 },
+    rowDivider: { borderBottomWidth: 1, borderBottomColor: border.divider },
+    rowIcon: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
+    rowLabel: { flex: 1, fontSize: 16, color: text.secondary },
+    rowValue: { flexShrink: 1, fontSize: 16, fontWeight: '500', color: text.primary },
+    chevronOpen: { transform: [{ rotate: '90deg' }] },
+    emoji: { fontSize: 17 },
+    emojiSmall: { fontSize: 13 },
+    options: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, padding: 12 },
+    optionsDivider: { borderBottomWidth: 1, borderBottomColor: border.divider },
+    tile: {
+        width: '48%', flexGrow: 1, flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 52, paddingHorizontal: 10,
+        borderRadius: 14, borderWidth: 1, borderColor: border.hairline, backgroundColor: surface.panel,
+    },
+    tileSelected: { borderColor: accent.base, backgroundColor: accent.wash },
+    tileIcon: { width: 26, height: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
+    tileLabel: { flex: 1, fontSize: 14, fontWeight: '500', color: text.primary },
+    list: { paddingVertical: 4 },
+    listRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 50, paddingLeft: 58, paddingRight: 16 },
+    listLabel: { flex: 1, fontSize: 16, color: text.secondary },
+    listLabelSelected: { color: text.primary, fontWeight: '500' },
+    save: { minHeight: 56, borderRadius: 16, backgroundColor: accent.base, alignItems: 'center', justifyContent: 'center' },
+    saveDisabled: { opacity: 0.4 },
+    saveText: { color: accent.onAccent, fontSize: 17, fontWeight: '600' },
+});

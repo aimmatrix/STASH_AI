@@ -1,22 +1,24 @@
+import { Disclosure } from './ui/Disclosure';
+import { ExpenseEntry, type ExpenseInputComponent, type ExpensePicker } from './ExpenseEntry';
 import BottomSheet from '@gorhom/bottom-sheet';
 import { BottomSheetTextInput } from './BottomSheetTextInput';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
-import { Check, ChevronRight, ScanLine, Users, WifiOff } from 'lucide-react-native';
+import { Users } from 'lucide-react-native';
 import { forwardRef, useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Keyboard, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { Alert, Keyboard, Platform, ScrollView, StyleSheet, View, type TextInput as RNTextInput } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { FeatureNudgeCard } from './FeatureNudgeCard';
 import { SiriShortcutSetupSheet } from './SiriShortcutSetupSheet';
-import { CATEGORIES } from '../constants/Categories';
+import { surface, text } from '../constants/designTokens';
 import { useAuth } from '../context/AuthContext';
 import { useNetwork } from '../context/NetworkContext';
 import { useFeatureNudge } from '../hooks/useFeatureNudge';
 import { NUDGE_KEYS } from '../lib/featureNudges';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
-import { accountDisplayLabel, fetchBankAccountOptions, type BankAccountOption } from '../lib/accountOptions';
+import { fetchBankAccountOptions, type BankAccountOption } from '../lib/accountOptions';
 import { confirmSubscription } from '../lib/subscriptionDetector';
 import { advanceSubscriptionIfMatch } from '../lib/subscriptionBilling';
 import { supabase } from '../lib/supabase';
@@ -47,16 +49,17 @@ interface TransactionBottomSheetProps {
 export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomSheetProps>(
     function TransactionBottomSheet({ onTransactionAdded, currencySymbol = '$', onAddMoney }, ref) {
         const scrollRef = useRef<ScrollView>(null);
+        const amountRef = useRef<RNTextInput>(null);
         const lastSheetIndex = useRef(-1);
         const [amount, setAmount] = useState('');
         const [merchant, setMerchant] = useState('');
         const [selectedCategory, setSelectedCategory] = useState('Food');
-        const [categoriesExpanded, setCategoriesExpanded] = useState(false);
+        const [moreWaysExpanded, setMoreWaysExpanded] = useState(false);
+        const [openPicker, setOpenPicker] = useState<ExpensePicker | null>(null);
         const [loading, setLoading] = useState(false);
         const [siriSheetOpen, setSiriSheetOpen] = useState(false);
         const [splitWithOthers, setSplitWithOthers] = useState(false);
         const [bankAccounts, setBankAccounts] = useState<BankAccountOption[]>([]);
-        const [accountsLoading, setAccountsLoading] = useState(false);
         const [selectedBankAccountId, setSelectedBankAccountId] = useState<string | null>(null);
         const router = useRouter();
         const insets = useSafeAreaInsets();
@@ -67,26 +70,19 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
             enabled: Platform.OS === 'ios',
             surface: 'transaction_sheet',
         });
-        const scanNudge = useFeatureNudge(NUDGE_KEYS.scanScreenshots, {
-            surface: 'transaction_sheet',
-        });
         const { isOnline, refreshPendingCount } = useNetwork();
 
         const loadBankAccounts = useCallback(async () => {
             if (!user?.id) {
                 setBankAccounts([]);
                 setSelectedBankAccountId(null);
-                setAccountsLoading(false);
                 return;
             }
-
-            setAccountsLoading(true);
             const rows = await fetchBankAccountOptions(user.id);
             setBankAccounts(rows);
             setSelectedBankAccountId((current) => (
                 current && rows.some(account => account.id === current) ? current : null
             ));
-            setAccountsLoading(false);
         }, [user?.id]);
 
         useEffect(() => {
@@ -479,9 +475,12 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                 accessible={false}
                 enableContentPanningGesture={false}
                 onChange={(index) => {
-                    setCategoriesExpanded(false);
+                    setMoreWaysExpanded(false);
+                    setOpenPicker(null);
                     if (index >= 0 && lastSheetIndex.current === -1) {
                         scrollRef.current?.scrollTo({ y: 0, animated: false });
+                        // Amount first: bring the decimal pad up once the sheet has settled.
+                        setTimeout(() => amountRef.current?.focus(), 350);
                     }
                     lastSheetIndex.current = index;
                 }}
@@ -506,196 +505,33 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                         </Pressable>
                     </View>
 
-                    {/* Expense / Add money picker — money OUT (this form) vs money IN.
-                        Tapping "Add money" hands off to the Add Cash flow (income →
-                        wallet/bank), so "+" isn't expense-only. */}
-                    {onAddMoney ? (
-                        <View style={styles.modeSegment}>
-                            <View style={[styles.modeSegmentBtn, styles.modeSegmentBtnActive]}>
-                                <Text style={[styles.modeSegmentText, styles.modeSegmentTextActive]}>Expense</Text>
-                            </View>
-                            <Pressable
-                                style={styles.modeSegmentBtn}
-                                onPress={() => {
-                                    Haptics.selectionAsync().catch(() => {});
-                                    Keyboard.dismiss();
-                                    if (ref && typeof ref !== 'function' && ref.current) ref.current.close();
-                                    onAddMoney();
-                                }}
-                                accessible={true}
-                                accessibilityRole="button"
-                                accessibilityLabel="Add money to your account instead of logging an expense"
-                            >
-                                <Text style={styles.modeSegmentText}>Add money</Text>
-                            </Pressable>
-                        </View>
-                    ) : null}
-
-                    {/* Keep scanning visible before any manual fields. */}
-                    <Pressable
-                        style={styles.scanCta}
-                        onPress={() => {
-                            try { scanNudge.markActed(); Analytics.logSheetScanTapped(); } catch { /* best-effort */ }
+                    <ExpenseEntry
+                        currencySymbol={currencySymbol}
+                        amount={amount}
+                        onAmountChange={setAmount}
+                        merchant={merchant}
+                        onMerchantChange={setMerchant}
+                        category={selectedCategory}
+                        onCategoryChange={setSelectedCategory}
+                        accounts={bankAccounts}
+                        walletLabel={walletLabel}
+                        selectedAccountId={selectedBankAccountId}
+                        onAccountChange={setSelectedBankAccountId}
+                        isOnline={isOnline}
+                        loading={loading}
+                        canSave={canSave}
+                        onSave={handleSubmit}
+                        onScanBankApp={() => {
+                            try { Analytics.logSheetScanTapped(); } catch { /* best-effort */ }
                             Keyboard.dismiss();
                             if (ref && typeof ref !== 'function' && ref.current) ref.current.close();
                             router.push('/scan-expenses' as never);
                         }}
-                        accessible={true}
-                        accessibilityRole="button"
-                        accessibilityLabel="Scan a receipt or transaction screenshot instead of typing"
+                        Input={BottomSheetTextInput as unknown as ExpenseInputComponent}
+                        amountRef={amountRef}
+                        openPicker={openPicker}
+                        onOpenPickerChange={setOpenPicker}
                     >
-                        <View style={styles.scanCtaIcon}>
-                            <ScanLine size={24} color="#10B981" strokeWidth={2.2} />
-                        </View>
-                        <View style={{ flex: 1 }}>
-                            <Text style={styles.scanCtaTitle}>Scan instead</Text>
-                            <Text style={styles.scanCtaBody}>Receipt or screenshot. Review, then save.</Text>
-                        </View>
-                        <ChevronRight size={20} color="#10B981" />
-                    </Pressable>
-
-                    {/* Amount Input */}
-                    <View style={styles.inputGroup}>
-                        <Text style={styles.label}>Amount</Text>
-                        <View style={styles.inputWithPrefix}>
-                            <Text style={styles.prefix}>{currencySymbol}</Text>
-                            <BottomSheetTextInput
-                                style={[styles.input, styles.inputWithPrefixField]}
-                                placeholder="0.00"
-                                accessibilityLabel="Expense amount"
-                                placeholderTextColor="#666666"
-                                value={amount}
-                                onChangeText={setAmount}
-                                keyboardType="decimal-pad"
-                                returnKeyType="done"
-                                onSubmitEditing={() => Keyboard.dismiss()}
-                            />
-                        </View>
-                    </View>
-
-                    {/* Merchant Input */}
-                    <View style={styles.inputGroup}>
-                        <Text style={styles.label}>Where or what?</Text>
-                        <BottomSheetTextInput
-                            style={styles.input}
-                            placeholder="e.g., Tesco or lunch"
-                            accessibilityLabel="Expense name"
-                            placeholderTextColor="#666666"
-                            value={merchant}
-                            onChangeText={setMerchant}
-                            returnKeyType="done"
-                            onSubmitEditing={() => Keyboard.dismiss()}
-                        />
-                    </View>
-
-                    {/* Category Selector */}
-                    <View style={styles.inputGroup}>
-                        <Text style={styles.label}>Category</Text>
-                        <Pressable
-                            style={styles.categoryChip}
-                            accessibilityRole="button"
-                            accessibilityLabel={`Category: ${selectedCategory}. Change category`}
-                            accessibilityState={{ expanded: categoriesExpanded }}
-                            onPress={() => setCategoriesExpanded(value => !value)}
-                        >
-                            <Text style={styles.categoryChipText}>{CATEGORIES.find(cat => cat.name === selectedCategory)?.emoji} {selectedCategory} · {categoriesExpanded ? 'Close' : 'Change'}</Text>
-                        </Pressable>
-                        {categoriesExpanded && <View style={styles.categoryGrid}>
-                            {CATEGORIES.map((cat) => (
-                                <Pressable
-                                    key={cat.name}
-                                    style={[
-                                        styles.categoryChip,
-                                        selectedCategory === cat.name && styles.categoryChipSelected,
-                                    ]}
-                                    accessibilityRole="button"
-                                    accessibilityState={{ selected: selectedCategory === cat.name }}
-                                    onPress={() => { setSelectedCategory(cat.name); setCategoriesExpanded(false); }}
-                                >
-                                    <Text
-                                        style={[
-                                            styles.categoryChipText,
-                                            selectedCategory === cat.name && styles.categoryChipTextSelected,
-                                        ]}
-                                    >
-                                        {cat.emoji} {cat.name}
-                                    </Text>
-                                </Pressable>
-                            ))}
-                        </View>}
-                    </View>
-
-                    {/* Account Selector */}
-                    <View style={styles.inputGroup}>
-                        <Text style={styles.label}>Pay from</Text>
-                        <ScrollView
-                            horizontal
-                            directionalLockEnabled
-                            showsHorizontalScrollIndicator={false}
-                            keyboardShouldPersistTaps="handled"
-                            contentContainerStyle={styles.accountChipRow}
-                        >
-                            <Pressable
-                                onPress={() => setSelectedBankAccountId(null)}
-                                style={[
-                                    styles.accountChip,
-                                    selectedBankAccountId === null && styles.accountChipSelected,
-                                ]}
-                                accessibilityRole="button"
-                                accessibilityState={{ selected: selectedBankAccountId === null }}
-                            >
-                                {selectedBankAccountId === null ? <Check size={13} color="#FFFFFF" /> : null}
-                                <Text
-                                    style={[
-                                        styles.accountChipText,
-                                        selectedBankAccountId === null && styles.accountChipTextSelected,
-                                    ]}
-                                >
-                                    {walletLabel}
-                                </Text>
-                            </Pressable>
-                            {bankAccounts.map(account => {
-                                const active = selectedBankAccountId === account.id;
-                                return (
-                                    <Pressable
-                                        key={account.id}
-                                        onPress={() => setSelectedBankAccountId(account.id)}
-                                        style={[
-                                            styles.accountChip,
-                                            active && styles.accountChipSelected,
-                                        ]}
-                                        accessibilityRole="button"
-                                        accessibilityState={{ selected: active }}
-                                    >
-                                        {active ? <Check size={13} color="#FFFFFF" /> : null}
-                                        <Text
-                                            style={[
-                                                styles.accountChipText,
-                                                active && styles.accountChipTextSelected,
-                                            ]}
-                                            numberOfLines={1}
-                                        >
-                                            {accountDisplayLabel(account)}
-                                        </Text>
-                                    </Pressable>
-                                );
-                            })}
-                        </ScrollView>
-                        {accountsLoading ? (
-                            <Text style={styles.accountHint}>Loading accounts...</Text>
-                        ) : null}
-                    </View>
-
-                    {/* Offline notice */}
-                    {!isOnline && (
-                        <View style={styles.offlineNotice}>
-                            <WifiOff color="#F59E0B" size={14} />
-                            <Text style={styles.offlineNoticeText}>
-                                You're offline — transaction will sync when you reconnect
-                            </Text>
-                        </View>
-                    )}
-
                     {/* Split-with-others toggle. When on, we save the expense
                         then hand off to /split-bill/create with merchant +
                         amount prefilled so the user lands on a started form. */}
@@ -719,41 +555,55 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                         </Pressable>
                     ) : null}
 
-                    <View style={styles.footer}>
-                        <Pressable
-                            style={[styles.button, (loading || !canSave) && styles.buttonDisabled]}
-                            onPress={handleSubmit}
-                            disabled={loading || !canSave}
-                            accessibilityRole="button"
-                            accessibilityState={{ disabled: loading || !canSave, busy: loading }}
-                            accessibilityLabel={isOnline ? 'Save expense' : 'Save expense offline'}
-                        >
-                            {loading ? <ActivityIndicator color="#000000" /> : (
-                                <Text style={styles.buttonText}>{isOnline ? 'Save expense' : 'Save offline'}</Text>
-                            )}
-                        </Pressable>
-                    </View>
+                    </ExpenseEntry>
 
-                    <Pressable accessibilityRole="button" onPress={() => {
-                        Keyboard.dismiss();
-                        if (ref && typeof ref !== 'function' && ref.current) ref.current.close();
-                        router.push('/logging-reminder' as never);
-                    }}><Text style={styles.doneButtonText}>Set a daily logging reminder</Text></Pressable>
+                    <Disclosure title="More options" summary={onAddMoney ? "Add money or set up reminders" : "Set up reminders"} expanded={moreWaysExpanded} onExpandedChange={setMoreWaysExpanded}>
+                        {/* Expense / Add money picker — money OUT (this form) vs money IN.
+                            Tapping "Add money" hands off to the Add Cash flow (income →
+                            wallet/bank), so "+" isn't expense-only. */}
+                        {onAddMoney ? (
+                            <View style={styles.modeSegment}>
+                                <View style={[styles.modeSegmentBtn, styles.modeSegmentBtnActive]}>
+                                    <Text style={[styles.modeSegmentText, styles.modeSegmentTextActive]}>Expense</Text>
+                                </View>
+                                <Pressable
+                                    style={styles.modeSegmentBtn}
+                                    onPress={() => {
+                                        Haptics.selectionAsync().catch(() => {});
+                                        Keyboard.dismiss();
+                                        if (ref && typeof ref !== 'function' && ref.current) ref.current.close();
+                                        onAddMoney();
+                                    }}
+                                    accessible={true}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Add money to your account instead of logging an expense"
+                                >
+                                    <Text style={styles.modeSegmentText}>Add money</Text>
+                                </Pressable>
+                            </View>
+                        ) : null}
 
-                    {/* Siri Shortcut tip — iOS only, dismissible, shows once */}
-                    {siriNudge.visible && (
-                        <FeatureNudgeCard
-                            emoji="💡"
-                            body="Say 'Hey Siri, log expense' from anywhere — set it up in 30 seconds"
-                            ctaLabel="Set up Siri Shortcut"
-                            onPressCta={() => {
-                                siriNudge.markActed();
-                                setSiriSheetOpen(true);
-                            }}
-                            onDismiss={siriNudge.dismiss}
-                            variant="inline-strip"
-                        />
-                    )}
+                        <Pressable accessibilityRole="button" onPress={() => {
+                            Keyboard.dismiss();
+                            if (ref && typeof ref !== 'function' && ref.current) ref.current.close();
+                            router.push('/logging-reminder' as never);
+                        }}><Text style={styles.doneButtonText}>Set a daily logging reminder</Text></Pressable>
+
+                        {/* Siri Shortcut tip — iOS only, dismissible, shows once */}
+                        {siriNudge.visible && (
+                            <FeatureNudgeCard
+                                emoji="💡"
+                                body="Say 'Hey Siri, log expense' from anywhere — set it up in 30 seconds"
+                                ctaLabel="Set up Siri Shortcut"
+                                onPressCta={() => {
+                                    siriNudge.markActed();
+                                    setSiriSheetOpen(true);
+                                }}
+                                onDismiss={siriNudge.dismiss}
+                                variant="inline-strip"
+                            />
+                        )}
+                    </Disclosure>
 
                 </ScrollView>
             </BottomSheet>
@@ -771,10 +621,10 @@ TransactionBottomSheet.displayName = 'TransactionBottomSheet';
 
 const styles = StyleSheet.create({
     bottomSheetBackground: {
-        backgroundColor: '#1F2937',
+        backgroundColor: surface.screen,
     },
     handleIndicator: {
-        backgroundColor: '#666666',
+        backgroundColor: 'rgba(148,163,184,0.28)',
     },
     scrollContent: {
         flex: 1,
@@ -790,10 +640,9 @@ const styles = StyleSheet.create({
         alignItems: 'center',
     },
     title: {
-        fontSize: 24,
-        fontWeight: '700',
-        color: '#FFFFFF',
-        fontFamily: 'Inter_700Bold',
+        fontSize: 20,
+        fontWeight: '600',
+        color: text.primary,
     },
     doneButton: {
         paddingHorizontal: 12,
@@ -832,176 +681,6 @@ const styles = StyleSheet.create({
     },
     modeSegmentTextActive: {
         color: '#000000',
-    },
-    scanCta: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 12,
-        padding: 14,
-        borderRadius: 14,
-        borderWidth: 1,
-        borderColor: 'rgba(16,185,129,0.65)',
-        backgroundColor: 'rgba(16,185,129,0.12)',
-    },
-    scanCtaIcon: {
-        width: 44,
-        height: 44,
-        borderRadius: 12,
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: 'rgba(16,185,129,0.12)',
-    },
-    scanCtaTitle: {
-        fontSize: 17,
-        color: '#F9FAFB',
-        fontFamily: 'Inter_700Bold',
-        marginBottom: 2,
-    },
-    scanCtaBody: {
-        fontSize: 12,
-        color: '#D1D5DB',
-        fontFamily: 'Inter_400Regular',
-    },
-    inputGroup: {
-        gap: 8,
-    },
-    label: {
-        fontSize: 14,
-        color: '#FFFFFF',
-        fontWeight: '600',
-        marginLeft: 4,
-        fontFamily: 'Inter_600SemiBold',
-    },
-    accountChipRow: {
-        gap: 8,
-        paddingRight: 20,
-    },
-    accountChip: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 6,
-        maxWidth: 220,
-        backgroundColor: '#111827',
-        borderRadius: 999,
-        paddingHorizontal: 12,
-        paddingVertical: 9,
-        borderWidth: 1,
-        borderColor: '#374151',
-    },
-    accountChipSelected: {
-        backgroundColor: '#10B981',
-        borderColor: '#10B981',
-    },
-    accountChipText: {
-        flexShrink: 1,
-        color: '#9CA3AF',
-        fontSize: 13,
-        fontWeight: '700',
-        fontFamily: 'Inter_600SemiBold',
-    },
-    accountChipTextSelected: {
-        color: '#FFFFFF',
-    },
-    accountHint: {
-        color: '#9CA3AF',
-        fontSize: 11,
-        marginLeft: 4,
-        fontFamily: 'Inter_400Regular',
-    },
-    input: {
-        backgroundColor: '#111827',
-        borderRadius: 12,
-        paddingHorizontal: 16,
-        paddingVertical: 16,
-        fontSize: 16,
-        color: '#FFFFFF',
-        borderWidth: 1,
-        borderColor: '#222222',
-    },
-    inputWithPrefix: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        backgroundColor: '#111827',
-        borderRadius: 12,
-        borderWidth: 1,
-        borderColor: '#222222',
-    },
-    prefix: {
-        fontSize: 16,
-        color: '#10B981',
-        fontWeight: '600',
-        paddingLeft: 16,
-        fontFamily: 'Inter_600SemiBold',
-    },
-    inputWithPrefixField: {
-        flex: 1,
-        borderWidth: 0,
-        backgroundColor: 'transparent',
-    },
-    categoryGrid: {
-        flexDirection: 'row',
-        flexWrap: 'wrap',
-        gap: 8,
-    },
-    categoryChip: {
-        backgroundColor: '#111827',
-        borderRadius: 20,
-        paddingHorizontal: 16,
-        paddingVertical: 10,
-        borderWidth: 1,
-        borderColor: '#222222',
-    },
-    categoryChipSelected: {
-        backgroundColor: '#10B981',
-        borderColor: '#10B981',
-    },
-    categoryChipText: {
-        fontSize: 14,
-        color: '#FFFFFF',
-        fontFamily: 'Inter_400Regular',
-    },
-    categoryChipTextSelected: {
-        color: '#000000',
-        fontWeight: '600',
-        fontFamily: 'Inter_600SemiBold',
-    },
-    button: {
-        backgroundColor: '#10B981',
-        borderRadius: 12,
-        paddingVertical: 16,
-        alignItems: 'center',
-        marginTop: 8,
-    },
-    footer: {
-        backgroundColor: '#1F2937',
-        marginTop: 8,
-        paddingBottom: 12,
-    },
-    buttonDisabled: {
-        opacity: 0.5,
-    },
-    buttonText: {
-        color: '#000000',
-        fontSize: 16,
-        fontWeight: '600',
-        fontFamily: 'Inter_600SemiBold',
-    },
-    offlineNotice: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 8,
-        backgroundColor: '#F59E0B15',
-        borderRadius: 10,
-        paddingHorizontal: 14,
-        paddingVertical: 10,
-        borderWidth: 1,
-        borderColor: '#F59E0B33',
-    },
-    offlineNoticeText: {
-        flex: 1,
-        fontSize: 13,
-        color: '#F59E0B',
-        fontFamily: 'Inter_400Regular',
     },
     splitToggle: {
         flexDirection: 'row',

@@ -7,6 +7,8 @@ import { QuickExpenseModal } from '../components/QuickExpenseModal';
 import { Analytics } from '../lib/analytics';
 import { fetchRecentMerchants } from '../lib/recentMerchants';
 
+const mockPush = jest.fn();
+
 // jest.mock calls are hoisted above the imports by babel-jest.
 jest.mock('react-native-get-random-values', () => ({}));
 jest.mock('uuid', () => ({ v4: () => 'op-1' }));
@@ -15,7 +17,7 @@ jest.mock('expo-haptics', () => ({
     notificationAsync: jest.fn(() => Promise.resolve()),
     NotificationFeedbackType: { Success: 'success' },
 }));
-jest.mock('expo-router', () => ({ useRouter: () => ({ push: jest.fn() }) }));
+jest.mock('expo-router', () => ({ useRouter: () => ({ push: mockPush }) }));
 jest.mock('../components/Pressable', () => ({ Pressable: jest.requireActual('react-native').Pressable }));
 jest.mock('../components/Text', () => ({ Text: jest.requireActual('react-native').Text }));
 jest.mock('../components/TextInput', () => ({ TextInput: jest.requireActual('react-native').TextInput }));
@@ -36,6 +38,7 @@ jest.mock('../lib/analytics', () => ({
         transactionLogged: jest.fn(),
         quickExpenseRecentChipTapped: jest.fn(),
         quickExpenseCategorySuggested: jest.fn(),
+        logSheetScanTapped: jest.fn(),
     },
     markActivatedOnce: jest.fn(async () => {}),
 }));
@@ -86,8 +89,60 @@ async function open() {
     render(<QuickExpenseModal visible onClose={jest.fn()} />);
     await screen.findByText('Costa Coffee');
 }
+const openCategories = () => fireEvent.press(screen.getByLabelText('Change category'));
 
 describe('QuickExpenseModal', () => {
+    it('opens on the amount, with the scan card closing the overlay before opening the scanner', async () => {
+        const onClose = jest.fn();
+        render(<QuickExpenseModal visible onClose={onClose} />);
+        await act(async () => {});
+        expect(amountInput()).toBeTruthy();
+        fireEvent.press(screen.getByRole('button', { name: 'Scan bank app' }));
+        expect(onClose).toHaveBeenCalledTimes(1);
+        expect(mockPush).toHaveBeenCalledWith('/scan-expenses');
+    });
+
+    it('does not offer receipt scanning until it exists', async () => {
+        await open();
+        expect(screen.queryByText('Scan receipt')).toBeNull();
+    });
+
+    it('opens category choices under the row, picks one, and keeps the draft', async () => {
+        await open();
+        fireEvent.changeText(amountInput(), '12.50');
+        fireEvent.changeText(nameInput(), 'Lunch');
+        expect(screen.queryByText('Health')).toBeNull();
+        openCategories();
+        fireEvent.press(screen.getByText('Health'));
+        expect(screen.getByText('Health')).toBeTruthy(); // selected value stays visible in the row
+        expect(screen.queryByText('Transport')).toBeNull(); // picking closes the choices
+        openCategories();
+        expect(screen.getByText('Transport')).toBeTruthy();
+        expect(amountInput().props.value).toBe('12.50');
+        expect(nameInput().props.value).toBe('Lunch');
+    });
+
+    it('logs the scan tap before handing off to the scanner', async () => {
+        await open();
+        fireEvent.press(screen.getByRole('button', { name: 'Scan bank app' }));
+        expect(Analytics.logSheetScanTapped).toHaveBeenCalledTimes(1);
+    });
+
+    it('hides Pay from until there is more than the wallet to choose from', async () => {
+        await open();
+        expect(screen.queryByLabelText('Change account')).toBeNull();
+    });
+
+    it('enables Save expense only once amount and name are in', async () => {
+        await open();
+        const save = () => screen.getByRole('button', { name: 'Save expense' });
+        expect(save().props.accessibilityState.disabled).toBe(true);
+        fireEvent.changeText(amountInput(), '3');
+        expect(save().props.accessibilityState.disabled).toBe(true);
+        fireEvent.changeText(nameInput(), 'Tea');
+        expect(save().props.accessibilityState.disabled).toBe(false);
+    });
+
     it('puts Amount before Name', async () => {
         await open();
         const [first, second] = inputs();
@@ -136,6 +191,7 @@ describe('QuickExpenseModal', () => {
 
     it('stops suggesting once the user picks a category themselves', async () => {
         await open();
+        openCategories();
         fireEvent.press(screen.getByText('Health'));
         fireEvent.changeText(nameInput(), 'uber');
         await settleSuggestion();
@@ -167,7 +223,7 @@ describe('QuickExpenseModal presentation', () => {
     it('closes on a backdrop tap', async () => {
         const onClose = jest.fn();
         render(<QuickExpenseModal visible onClose={onClose} />);
-        await screen.findByText('Costa Coffee');
+        await act(async () => {});
         fireEvent.press(screen.getByTestId('quick-expense-backdrop'));
         expect(onClose).toHaveBeenCalledTimes(1);
     });
@@ -175,7 +231,7 @@ describe('QuickExpenseModal presentation', () => {
     it('closes on the X', async () => {
         const onClose = jest.fn();
         render(<QuickExpenseModal visible onClose={onClose} />);
-        await screen.findByText('Costa Coffee');
+        await act(async () => {});
         fireEvent.press(screen.getByTestId('quick-expense-close'));
         expect(onClose).toHaveBeenCalledTimes(1);
     });
