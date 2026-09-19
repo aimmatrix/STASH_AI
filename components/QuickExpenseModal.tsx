@@ -1,4 +1,5 @@
-import { ExpenseEntry } from './ExpenseEntry';
+import { ExpenseEntry, SAVED_HOLD_MS } from './ExpenseEntry';
+import { useReceiptExpense } from '../hooks/useReceiptExpense';
 // components/QuickExpenseModal.tsx
 //
 // The one-tap expense logger. Root-mounted in app/_layout.tsx (inside
@@ -102,6 +103,19 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
     const [recentMerchants, setRecentMerchants] = useState<RecentMerchant[]>([]);
     // Once the user taps a category themselves, stop auto-suggesting one.
     const [categoryTouched, setCategoryTouched] = useState(false);
+    // The Save button holds a tick for SAVED_HOLD_MS before the sheet closes.
+    const [saved, setSaved] = useState(false);
+    const receipt = useReceiptExpense({
+        surface: 'quick_expense',
+        onResult: ({ merchant: name, amountText }) => {
+            setMerchant(name);
+            setAmount(amountText);
+            Keyboard.dismiss();
+        },
+    });
+    // Read through a ref so the reset-on-open effect keys on `visible` alone.
+    const resetReceiptRef = useRef(receipt.reset);
+    resetReceiptRef.current = receipt.reset;
 
     const amountRef = useRef<TextInput>(null);
 
@@ -114,6 +128,8 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
             setSelectedBankAccountId(null);
             setCategoryTouched(false);
             setLoading(false);
+            setSaved(false);
+            resetReceiptRef.current();
         }
     }, [visible]);
 
@@ -198,6 +214,11 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
         Keyboard.dismiss();
         onClose();
     };
+    /** Play the saved beat (button → tick) and hold it before closing. */
+    const showSaved = async () => {
+        setSaved(true);
+        await new Promise((resolve) => setTimeout(resolve, SAVED_HOLD_MS));
+    };
 
     const saveExpense = async () => {
         const amountValue = parseMoneyInput(amount);
@@ -252,6 +273,7 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
                 // Round-up needs the network (moves money into a pot), so it's
                 // skipped here — it's applied later when the offline queue syncs
                 // (offlineQueue.flushQueue), so no spare change is lost.
+                await showSaved();
                 handleClose();
             } catch {
                 Alert.alert('Error', 'Something went wrong. Please try again.');
@@ -271,6 +293,7 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
         setRecentMerchants(rememberRecentMerchant(user.id, expenseSnapshot.merchant, category, amountValue));
         // Teach the suggester: next time this name is typed, this category wins.
         void cacheCategory(expenseSnapshot.merchant, category);
+        await showSaved();
         handleClose();
 
         // Guarded region ends HERE (review F2): this modal mounts ONCE at the
@@ -480,6 +503,10 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
                             router.push('/scan-expenses' as never);
                         }}
                         amountRef={amountRef}
+                        saved={saved}
+                        onScanReceipt={receipt.run}
+                        receiptStatus={receipt.status}
+                        receiptRunId={receipt.runId}
                         recents={visibleRecents.length > 0 ? (
                             <ScrollView
                                 horizontal

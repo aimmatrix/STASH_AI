@@ -98,6 +98,7 @@
     "log_sheet_scan_tapped": "transactions",
     "bnpl_marked": "transactions",
     "receipt_scanned": "scanner",
+    "expense_receipt_scanned": "scanner",
     "receipt_tax_heuristic": "scanner",
     "receipt_tax_corrected": "scanner",
     "smart_import_started": "scanner",

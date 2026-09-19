@@ -1,5 +1,7 @@
 import { Disclosure } from './ui/Disclosure';
-import { ExpenseEntry, type ExpenseInputComponent, type ExpensePicker } from './ExpenseEntry';
+import { ExpenseEntry, SAVED_HOLD_MS, type ExpenseInputComponent, type ExpensePicker } from './ExpenseEntry';
+import { useReceiptExpense } from '../hooks/useReceiptExpense';
+import { suggestCategory } from '../lib/categorySuggest';
 import BottomSheet from '@gorhom/bottom-sheet';
 import { BottomSheetTextInput } from './BottomSheetTextInput';
 import { useRouter } from 'expo-router';
@@ -56,6 +58,28 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
         const [selectedCategory, setSelectedCategory] = useState('Food');
         const [moreWaysExpanded, setMoreWaysExpanded] = useState(false);
         const [openPicker, setOpenPicker] = useState<ExpensePicker | null>(null);
+        const [saved, setSaved] = useState(false);
+        // Bumped on every open: a save whose tick outlives a dismiss + reopen
+        // must not close the new session.
+        const openGenRef = useRef(0);
+        const receipt = useReceiptExpense({
+            surface: 'log_sheet',
+            onResult: ({ merchant: name, amountText }) => {
+                setMerchant(name);
+                setAmount(amountText);
+                Keyboard.dismiss();
+                void suggestCategory(name, []).then((suggestion) => {
+                    if (suggestion) setSelectedCategory(suggestion.category);
+                }).catch(() => {});
+            },
+        });
+        /** Play the saved beat (button → tick) and hold it before closing. */
+        const showSaved = async () => {
+            const gen = openGenRef.current;
+            setSaved(true);
+            await new Promise((resolve) => setTimeout(resolve, SAVED_HOLD_MS));
+            return gen === openGenRef.current;
+        };
         const [loading, setLoading] = useState(false);
         const [siriSheetOpen, setSiriSheetOpen] = useState(false);
         const [splitWithOthers, setSplitWithOthers] = useState(false);
@@ -144,15 +168,15 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
 
                     // Reset form
+                    const stillOpen = await showSaved();
                     setAmount('');
                     setMerchant('');
                     setSelectedCategory('Food');
                     setSelectedBankAccountId(null);
                     setLoading(false);
-
                     onTransactionAdded();
 
-                    if (ref && typeof ref !== 'function' && ref.current) {
+                    if (stillOpen && ref && typeof ref !== 'function' && ref.current) {
                         ref.current.close();
                     }
                     return;
@@ -240,6 +264,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                         const dupHandoffMerchant = merchant.trim();
                         const dupHandoffAmount = amountValue;
                         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+                        const stillOpen = await showSaved();
                         setAmount('');
                         setMerchant('');
                         setSelectedCategory('Food');
@@ -247,7 +272,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                         setSplitWithOthers(false);
                         setLoading(false);
                         onTransactionAdded();
-                        if (ref && typeof ref !== 'function' && ref.current) {
+                        if (stillOpen && ref && typeof ref !== 'function' && ref.current) {
                             ref.current.close();
                         }
                         if (dupHandoffToSplit) {
@@ -290,6 +315,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                         await enqueue(offlineTxn);
                         await refreshPendingCount();
                         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+                        const stillOpen = await showSaved();
                         setAmount('');
                         setMerchant('');
                         setSelectedCategory('Food');
@@ -302,7 +328,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                         // pending referral now so a referred friend's 14 days land in-session.
                         void claimReferrerRewardOnce();
                         onTransactionAdded();
-                        if (ref && typeof ref !== 'function' && ref.current) {
+                        if (stillOpen && ref && typeof ref !== 'function' && ref.current) {
                             ref.current.close();
                         }
                         return;
@@ -412,6 +438,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                 const shouldHandoffToSplit = splitWithOthers;
 
                 // Reset form
+                const stillOpen = await showSaved();
                 setAmount('');
                 setMerchant('');
                 setSelectedCategory('Food');
@@ -423,7 +450,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                 onTransactionAdded();
 
                 // Close bottom sheet
-                if (ref && typeof ref !== 'function' && ref.current) {
+                if (stillOpen && ref && typeof ref !== 'function' && ref.current) {
                     ref.current.close();
                 }
 
@@ -439,6 +466,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                     } as never);
                 }
             } catch (err) {
+                setSaved(false);
                 // Surface the real error so users + Sentry can act on it.
                 // Previously this was a bare `catch {}` that swallowed
                 // everything, which is what users hit when something
@@ -478,6 +506,9 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                     setMoreWaysExpanded(false);
                     setOpenPicker(null);
                     if (index >= 0 && lastSheetIndex.current === -1) {
+                        setSaved(false);
+                        receipt.reset();
+                        openGenRef.current += 1;
                         scrollRef.current?.scrollTo({ y: 0, animated: false });
                         // Amount first: bring the decimal pad up once the sheet has settled.
                         setTimeout(() => amountRef.current?.focus(), 350);
@@ -531,6 +562,10 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                         amountRef={amountRef}
                         openPicker={openPicker}
                         onOpenPickerChange={setOpenPicker}
+                        saved={saved}
+                        onScanReceipt={receipt.run}
+                        receiptStatus={receipt.status}
+                        receiptRunId={receipt.runId}
                     >
                     {/* Split-with-others toggle. When on, we save the expense
                         then hand off to /split-bill/create with merchant +

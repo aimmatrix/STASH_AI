@@ -6,6 +6,7 @@ import { AccessibilityInfo, Animated, Easing, NativeScrollEvent, NativeSynthetic
 import { Pressable } from './Pressable';
 import Svg, { Circle, Defs, LinearGradient as SvgLinearGradient, Stop } from 'react-native-svg';
 import { Text } from './Text';
+import { RollingMoney } from './RollingMoney';
 import { formatMoney, formatMoneyAnyCurrency, type CurrencyCode } from '../constants/Currencies';
 import { formatIsolatedAmount, isolateName, stripIsolates } from '../lib/currencyBidi';
 import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
@@ -661,21 +662,18 @@ const BalanceHeaderImpl = ({
                             <HiddenAmount currencyCode={currencyCode} variant="hero" />
                         </View>
                     ) : (
-                        <Animated.Text
+                        <RollingMoney
+                            text={formatMoney(displayedAmount, currencyCode as CurrencyCode)}
+                            lineHeight={40}
                             style={[
                                 styles.safeToSpendAmount,
                                 { color: totalTextColor(displayedAmount, dailyBudget ?? 0, okTone.text) },
                             ]}
-                            numberOfLines={1}
-                            adjustsFontSizeToFit
-                            minimumFontScale={0.4}
                             accessibilityLabel={pageA11yLabel(
                                 { id: 'total', kind: 'total', label: 'Total', amount: displayedAmount, currency: currencyCode },
                                 0,
                             )}
-                        >
-                            {formatMoney(displayedAmount, currencyCode as CurrencyCode)}
-                        </Animated.Text>
+                        />
                     )}
                     {/* The amount above already speaks "… of £X daily limit"
                         (pageA11yLabel), so the visual caption is hidden from

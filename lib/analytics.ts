@@ -807,6 +807,9 @@ export const Analytics = {
     track('split_bill_created', p),
   receiptScanned: (p: { items: number }) =>
     track('receipt_scanned', p),
+  // "Scan receipt" card on the expense form (Quick Expense / Log expense sheet) — 2026-09-19.
+  expenseReceiptScanned: (p: { surface: 'quick_expense' | 'log_sheet' }) =>
+    track('expense_receipt_scanned', p),
   receiptTaxHeuristic: (p: { direction: 'dropped' | 'missing'; currency: string; items: number }) =>
     track('receipt_tax_heuristic', p),
   receiptTaxCorrected: (p: { direction: 'dropped' | 'missing'; currency: string }) =>

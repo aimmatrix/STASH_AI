@@ -10,8 +10,9 @@
 //   account choices open inline under their row and close on pick, so the
 //   draft above never moves out of view and no nested overlay is needed
 //   inside a gorhom sheet.
-import { type ComponentProps, type ComponentType, type ReactNode, type Ref, useState } from 'react';
-import { ActivityIndicator, Keyboard, StyleSheet, View, type TextInput as RNTextInput } from 'react-native';
+import { type ComponentProps, type ComponentType, type ReactNode, type Ref, useEffect, useState } from 'react';
+import { ActivityIndicator, Keyboard, StyleSheet, View, type LayoutChangeEvent, type TextInput as RNTextInput } from 'react-native';
+import Animated, { Easing, Extrapolation, FadeInDown, interpolate, useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withSpring, withTiming } from 'react-native-reanimated';
 import { Check, ChevronRight, Receipt, Smartphone, Wallet, WifiOff } from 'lucide-react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
@@ -20,6 +21,8 @@ import { CATEGORIES } from '../constants/Categories';
 import { accent, border, surface, text } from '../constants/designTokens';
 import { accountDisplayLabel, type BankAccountOption } from '../lib/accountOptions';
 import { translateUiString } from '../lib/i18n/translationStore';
+import { SPRING } from '../lib/motion';
+import { ReceiptScanBeam } from './animations/ReceiptScanBeam';
 
 export type ExpenseEntryProps = {
     currencySymbol: string;
@@ -38,6 +41,12 @@ export type ExpenseEntryProps = {
     loading: boolean;
     canSave: boolean;
     onSave: () => void;
+    /** True once the save went through: the button becomes a tick and the parent closes after SAVED_HOLD_MS. */
+    saved?: boolean;
+    /** Receipt scan state: 'reading' swaps the amount block for the beam; 'done' shows the receipt chip. */
+    receiptStatus?: ReceiptStatus;
+    /** Bumps per finished receipt read so the filled fields replay their landing. */
+    receiptRunId?: number;
     /** Quick Expense saves from the keyboard's return key; the dashboard sheet just puts the keyboard away. */
     saveOnNameSubmit?: boolean;
     onScanBankApp: () => void;
@@ -56,6 +65,9 @@ export type ExpenseEntryProps = {
 };
 
 export type ExpensePicker = 'category' | 'account';
+export type ReceiptStatus = 'idle' | 'reading' | 'done';
+/** How long the tick stays before the parent closes the sheet: press → morph → tick lands. */
+export const SAVED_HOLD_MS = 650;
 
 export type ExpenseInputComponent = ComponentType<ComponentProps<typeof TextInput>>;
 
@@ -65,8 +77,13 @@ export function ExpenseEntry({
     currencySymbol, amount, onAmountChange, merchant, onMerchantChange, category, onCategoryChange,
     accounts, walletLabel, selectedAccountId, onAccountChange, isOnline, loading, canSave, onSave,
     onScanBankApp, onScanReceipt, recents, children, Input = TextInput, amountRef, saveOnNameSubmit = false,
-    openPicker, onOpenPickerChange,
+    openPicker, onOpenPickerChange, saved = false, receiptStatus = 'idle', receiptRunId = 0,
 }: ExpenseEntryProps) {
+    const reduceMotion = useReducedMotion();
+    // After a receipt read, the filled fields land in a stagger. Keyed on the
+    // run so it replays per read and never on ordinary re-renders.
+    const land = (delay: number) => (receiptRunId > 0 && !reduceMotion ? FadeInDown.duration(280).delay(delay) : undefined);
+    const runKey = `run-${receiptRunId}`;
     const [localOpen, setLocalOpen] = useState<ExpensePicker | null>(null);
     const open = openPicker === undefined ? localOpen : openPicker;
     const setOpen = (next: ExpensePicker | null) => {
@@ -93,7 +110,7 @@ export function ExpenseEntry({
 
             {/* Scan cards — the fast path. Offline they stay visible but inert,
                 with one line saying why, so the layout never jumps. */}
-            <View>
+            {receiptStatus !== 'reading' && <View>
                 <View style={styles.scanRow}>
                     <ScanCard icon={<Smartphone size={18} color={accent.light} />} label="Scan bank app" onPress={onScanBankApp} disabled={!isOnline} />
                     {onScanReceipt ? (
@@ -101,10 +118,14 @@ export function ExpenseEntry({
                     ) : null}
                 </View>
                 {!isOnline && <Text style={styles.scanHint}>Scanning needs internet.</Text>}
-            </View>
+            </View>}
 
-            {/* Amount is the hero: the one thing every expense needs. */}
-            <View style={styles.amountRow}>
+            {receiptStatus === 'reading' ? (
+                <View style={styles.reading} accessibilityRole="progressbar" accessibilityLabel={translateUiString('Reading your receipt')}>
+                    <ReceiptScanBeam />
+                </View>
+            ) : (
+            <Animated.View key={`${runKey}-amount`} entering={land(0)} style={styles.amountRow}>
                 <Text style={styles.currency} translate={false}>{currencySymbol}</Text>
                 <Input
                     ref={amountRef}
@@ -119,9 +140,11 @@ export function ExpenseEntry({
                     onSubmitEditing={() => Keyboard.dismiss()}
                     maxLength={12}
                 />
-            </View>
+            </Animated.View>
+            )}
 
-            <View>
+            {receiptStatus !== 'reading' && (
+            <Animated.View key={`${runKey}-name`} entering={land(120)}>
                 <Input
                     style={styles.name}
                     value={merchant}
@@ -133,12 +156,23 @@ export function ExpenseEntry({
                     onSubmitEditing={() => (saveOnNameSubmit && canSave ? onSave() : Keyboard.dismiss())}
                     maxLength={60}
                 />
+                {receiptStatus === 'done' && (
+                    <View style={styles.receiptChip}>
+                        <Receipt size={15} color={accent.light} />
+                        <Text style={styles.receiptChipText}>From your receipt</Text>
+                        <Check size={14} color={accent.light} />
+                    </View>
+                )}
                 {recents}
-            </View>
+            </Animated.View>
+            )}
 
             {/* Choice rows. The value is always visible; tapping opens the
-                options inline under the row and picking one closes them. */}
-            <View style={styles.rows}>
+                options inline under the row and picking one closes them.
+                While a receipt is being read, only the beam shows: nothing to
+                pick or save until the fields land. */}
+            {receiptStatus !== 'reading' && (<>
+            <Animated.View key={`${runKey}-rows`} entering={land(240)} style={styles.rows}>
                 <ChoiceRow
                     icon={<Text style={styles.emoji} translate={false}>{selectedCategory.emoji}</Text>}
                     tint={selectedCategory.color}
@@ -202,24 +236,92 @@ export function ExpenseEntry({
                         })}
                     </View>
                 )}
-            </View>
+            </Animated.View>
 
             {children}
 
-            <Pressable
-                style={[styles.save, saveDisabled && styles.saveDisabled]}
-                onPress={onSave}
+            <SaveButton
+                saved={saved}
+                loading={loading}
                 disabled={saveDisabled}
-                accessibilityRole="button"
-                accessibilityState={{ disabled: saveDisabled, busy: loading }}
+                onPress={onSave}
+                label={isOnline ? 'Save expense' : 'Save offline'}
                 accessibilityLabel={translateUiString(isOnline ? 'Save expense' : 'Save expense offline')}
-            >
-                {loading ? (
-                    <ActivityIndicator color={accent.onAccent} />
-                ) : (
-                    <Text style={styles.saveText}>{isOnline ? 'Save expense' : 'Save offline'}</Text>
-                )}
-            </Pressable>
+            />
+            </>)}
+        </View>
+    );
+}
+
+/**
+ * The one primary button. On `saved` it presses, narrows into a 56 pt disc
+ * with SPRING.snappy while the label fades, the tick springs in and a ring
+ * ripples out — the "expense logged" beat from the design. Reduced motion
+ * jumps to the tick.
+ */
+function SaveButton({ saved, loading, disabled, onPress, label, accessibilityLabel }: {
+    saved: boolean; loading: boolean; disabled: boolean; onPress: () => void; label: string; accessibilityLabel: string;
+}) {
+    const reduceMotion = useReducedMotion();
+    const [size, setSize] = useState({ width: 0, height: 0 });
+    const progress = useSharedValue(0);
+    const ripple = useSharedValue(0);
+    useEffect(() => {
+        if (!saved) {
+            progress.value = 0;
+            ripple.value = 0;
+            return;
+        }
+        if (reduceMotion) {
+            progress.value = 1;
+            return;
+        }
+        progress.value = withSpring(1, SPRING.snappy);
+        ripple.value = withDelay(220, withTiming(1, { duration: 600, easing: Easing.out(Easing.quad) }));
+    }, [saved, reduceMotion, progress, ripple]);
+    // Clamped: SPRING.snappy overshoots ~4%, which would squash the disc into an oval.
+    const shell = useAnimatedStyle(() => ({
+        width: size.width > 0 ? interpolate(progress.value, [0, 1], [size.width, 56], Extrapolation.CLAMP) : undefined,
+        height: size.height > 0 ? interpolate(progress.value, [0, 1], [size.height, 56], Extrapolation.CLAMP) : undefined,
+        borderRadius: interpolate(progress.value, [0, 1], [16, 28], Extrapolation.CLAMP),
+    }));
+    const labelStyle = useAnimatedStyle(() => ({
+        opacity: interpolate(progress.value, [0, 0.35], [1, 0], Extrapolation.CLAMP),
+    }));
+    const tick = useAnimatedStyle(() => ({
+        opacity: interpolate(progress.value, [0.4, 1], [0, 1], Extrapolation.CLAMP),
+        transform: [{ scale: interpolate(progress.value, [0.4, 1], [0.4, 1], Extrapolation.CLAMP) }],
+    }));
+    const rippleStyle = useAnimatedStyle(() => ({
+        // Invisible at rest (the disabled button is translucent, so it would show through).
+        opacity: interpolate(ripple.value, [0, 0.02, 1], [0, 0.45, 0], Extrapolation.CLAMP),
+        transform: [{ scale: interpolate(ripple.value, [0, 1], [1, 2.6]) }],
+    }));
+    const inert = disabled || saved;
+    return (
+        <View style={styles.saveWrap} onLayout={(e: LayoutChangeEvent) => setSize({ width: e.nativeEvent.layout.width, height: e.nativeEvent.layout.height })}>
+            <Animated.View pointerEvents="none" style={[styles.ripple, rippleStyle]} />
+            <Animated.View style={[styles.save, shell, disabled && !saved && styles.saveDisabled]}>
+                <Pressable
+                    style={({ pressed }) => [styles.saveHit, pressed && !inert && styles.saveHitPressed]}
+                    onPress={onPress}
+                    disabled={inert}
+                    accessibilityRole="button"
+                    accessibilityState={{ disabled: inert, busy: loading && !saved }}
+                    accessibilityLabel={saved ? translateUiString('Saved') : accessibilityLabel}
+                >
+                    {loading && !saved ? (
+                        <ActivityIndicator color={accent.onAccent} />
+                    ) : (
+                        <Animated.View style={labelStyle}>
+                            <Text style={styles.saveText}>{label}</Text>
+                        </Animated.View>
+                    )}
+                    <Animated.View style={[styles.saveTick, tick]} pointerEvents="none">
+                        <Check size={28} color={accent.onAccent} strokeWidth={2.6} />
+                    </Animated.View>
+                </Pressable>
+            </Animated.View>
         </View>
     );
 }
@@ -312,7 +414,18 @@ const styles = StyleSheet.create({
     listRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 50, paddingLeft: 58, paddingRight: 16 },
     listLabel: { flex: 1, fontSize: 16, color: text.secondary },
     listLabelSelected: { color: text.primary, fontWeight: '500' },
-    save: { minHeight: 56, borderRadius: 16, backgroundColor: accent.base, alignItems: 'center', justifyContent: 'center' },
+    saveWrap: { minHeight: 56, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center' },
+    ripple: { position: 'absolute', width: 56, height: 56, borderRadius: 28, backgroundColor: accent.base },
+    save: { alignSelf: 'stretch', minHeight: 56, borderRadius: 16, backgroundColor: accent.base, overflow: 'hidden' },
+    saveHit: { flex: 1, minHeight: 56, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
+    saveHitPressed: { backgroundColor: 'rgba(4,20,14,0.14)' },
     saveDisabled: { opacity: 0.4 },
-    saveText: { color: accent.onAccent, fontSize: 17, fontWeight: '600' },
+    saveText: { color: accent.onAccent, fontSize: 17, fontWeight: '600', textAlign: 'center' },
+    saveTick: { position: 'absolute', alignItems: 'center', justifyContent: 'center' },
+    reading: { alignItems: 'center', paddingVertical: 4 },
+    receiptChip: {
+        alignSelf: 'center', marginTop: 10, flexDirection: 'row', alignItems: 'center', gap: 8, height: 34, paddingHorizontal: 12,
+        borderRadius: 17, borderWidth: 1, borderColor: border.hairline, backgroundColor: surface.card,
+    },
+    receiptChipText: { fontSize: 13, color: text.secondary },
 });

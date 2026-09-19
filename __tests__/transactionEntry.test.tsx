@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, fireEvent, render } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 
 const mockEnqueue = jest.fn().mockResolvedValue(undefined);
 const mockGetUser = jest.fn();
@@ -27,6 +27,11 @@ jest.mock('../components/BottomSheetTextInput', () => ({ BottomSheetTextInput: r
 jest.mock('../components/Text', () => ({ Text: require('react-native').Text }));
 jest.mock('../components/Pressable', () => ({ Pressable: require('react-native').Pressable }));
 jest.mock('../components/FeatureNudgeCard', () => ({ FeatureNudgeCard: () => null }));
+jest.mock('../components/animations/ReceiptScanBeam', () => ({ ReceiptScanBeam: () => null }));
+jest.mock('../hooks/useReceiptExpense', () => {
+    const receipt = { status: 'idle', runId: 0, run: jest.fn(), reset: jest.fn() };
+    return { useReceiptExpense: () => receipt };
+});
 jest.mock('../components/SiriShortcutSetupSheet', () => ({ SiriShortcutSetupSheet: () => null }));
 jest.mock('expo-router', () => ({ useRouter: () => ({ push: mockPush }) }));
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ bottom: 20 }) }));
@@ -113,7 +118,9 @@ describe('expense entry', () => {
         expect(mockInsert).toHaveBeenCalledTimes(1);
         expect(mockRpc).toHaveBeenCalledWith('adjust_wallet_balance', { p_user_id: 'user-1', p_delta: -12.5 });
         expect(mockBillingUpdate).toHaveBeenCalledWith('user-1', 'Lunch');
-        expect(added).toHaveBeenCalledTimes(1);
+        // Save holds its tick for SAVED_HOLD_MS before the sheet reports and closes.
+        expect(screen.getByRole('button', { name: 'Saved' })).toBeTruthy();
+        await waitFor(() => expect(added).toHaveBeenCalledTimes(1), { timeout: 3000 });
     });
 
     it('saves offline without a network auth call, even if haptics fail', async () => {
@@ -131,7 +138,7 @@ describe('expense entry', () => {
         expect(mockGetUser).not.toHaveBeenCalled();
         expect(mockEnqueue).toHaveBeenCalledTimes(1);
         expect(mockEnqueue).toHaveBeenCalledWith(expect.objectContaining({ user_id: 'user-1', merchant: 'Lunch', amount: -12.5 }));
-        expect(added).toHaveBeenCalledTimes(1);
+        await waitFor(() => expect(added).toHaveBeenCalledTimes(1), { timeout: 3000 });
         expect(screen.getByLabelText('Expense amount').props.value).toBe('');
     });
 });

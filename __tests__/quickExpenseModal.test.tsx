@@ -22,6 +22,11 @@ jest.mock('../components/Pressable', () => ({ Pressable: jest.requireActual('rea
 jest.mock('../components/Text', () => ({ Text: jest.requireActual('react-native').Text }));
 jest.mock('../components/TextInput', () => ({ TextInput: jest.requireActual('react-native').TextInput }));
 jest.mock('../components/FeatureNudgeCard', () => ({ FeatureNudgeCard: () => null }));
+jest.mock('../components/animations/ReceiptScanBeam', () => ({ ReceiptScanBeam: () => null }));
+jest.mock('../hooks/useReceiptExpense', () => {
+    const receipt = { status: 'idle', runId: 0, run: jest.fn(), reset: jest.fn() };
+    return { useReceiptExpense: () => receipt };
+});
 jest.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: { id: 'u1', created_at: '2026-01-01T00:00:00Z' } }) }));
 jest.mock('../context/CurrencyContext', () => ({ useCurrency: () => ({ currencySymbol: '£' }) }));
 jest.mock('../context/NetworkContext', () => ({ useNetwork: () => ({ isOnline: true, refreshPendingCount: jest.fn() }) }));
@@ -102,9 +107,11 @@ describe('QuickExpenseModal', () => {
         expect(mockPush).toHaveBeenCalledWith('/scan-expenses');
     });
 
-    it('does not offer receipt scanning until it exists', async () => {
+    it('offers receipt scanning next to the bank-app card', async () => {
         await open();
-        expect(screen.queryByText('Scan receipt')).toBeNull();
+        fireEvent.press(screen.getByRole('button', { name: 'Scan receipt' }));
+        const { useReceiptExpense } = jest.requireMock('../hooks/useReceiptExpense');
+        expect(useReceiptExpense().run).toHaveBeenCalledTimes(1);
     });
 
     it('opens category choices under the row, picks one, and keeps the draft', async () => {

@@ -39,6 +39,8 @@ import { classifyScannedSubscription } from '../lib/subscriptionReconcile';
 import { ScanSubscriptionReconcile, type ReconcileItem } from '../components/ScanSubscriptionReconcile';
 import { ReadingTransactions } from '../components/animations/ReadingTransactions';
 import { ScanSuccess } from '../components/animations/ScanSuccess';
+import Animated, { FadeInDown, FadeInUp, ZoomIn, useReducedMotion } from 'react-native-reanimated';
+import { staggerDelays } from '../lib/motion';
 
 const COLORS = {
     bg: '#111827',
@@ -80,6 +82,7 @@ export default function ScanExpensesScreen() {
     const { currencyCode, currencySymbol } = useCurrency();
     const { isOnline } = useNetwork();
     const { open: openCamera, cameraElement } = useStashCamera();
+    const reduceMotion = useReducedMotion();
 
     const [step, setStep] = useState<Step>('pick');
     const [screenshots, setScreenshots] = useState<PickedScreenshot[]>([]);
@@ -178,6 +181,12 @@ export default function ScanExpensesScreen() {
     const includedRows = useMemo(() => rows.filter((r) => r.included), [rows]);
 
     const includedTotal = useMemo(() => totalOutgoing(includedRows), [includedRows]);
+
+    // Review-step entrance stagger: rows rise + fade in one after another, 160ms
+    // apart, capped at 9 slots so a 30-row scan doesn't take forever to land —
+    // rows after the ninth animate together with the ninth.
+    const rowStaggerDelays = useMemo(() => staggerDelays(9, { step: 160 }), []);
+    const lastRowDelay = rowStaggerDelays[Math.min(Math.max(rows.length - 1, 0), 8)];
 
     // Write the reviewed rows. `handledMerchants` (lowercased) are subscriptions
     // already reconciled in the sheet, so their billing-date auto-advance is
@@ -438,10 +447,15 @@ export default function ScanExpensesScreen() {
                                     </View>
                                 )}
 
-                                {rows.map((row) => {
+                                {rows.map((row, rowIndex) => {
                                     const categoryDef = CATEGORIES.find((c) => c.name === row.category);
+                                    const rowDelay = rowStaggerDelays[Math.min(rowIndex, 8)];
                                     return (
-                                        <View key={row.id} style={[styles.rowCard, !row.included && styles.rowCardExcluded]}>
+                                        <Animated.View
+                                            key={row.id}
+                                            entering={reduceMotion ? undefined : FadeInDown.duration(280).delay(rowDelay)}
+                                            style={[styles.rowCard, !row.included && styles.rowCardExcluded]}
+                                        >
                                             <View style={styles.rowTop}>
                                                 <Pressable
                                                     onPress={() => {
@@ -454,7 +468,11 @@ export default function ScanExpensesScreen() {
                                                     accessibilityLabel={`${translateUiString('Include')} ${row.merchant}`}
                                                     hitSlop={8}
                                                 >
-                                                    {row.included && <Check size={14} color="#000000" strokeWidth={3} />}
+                                                    {row.included && (
+                                                        <Animated.View entering={reduceMotion ? undefined : ZoomIn.springify().stiffness(400).damping(28).mass(0.8)}>
+                                                            <Check size={14} color="#000000" strokeWidth={3} />
+                                                        </Animated.View>
+                                                    )}
                                                 </Pressable>
                                                 <TextInput
                                                     style={styles.merchantInput}
@@ -544,7 +562,7 @@ export default function ScanExpensesScreen() {
                                                     <Text style={styles.dupeText}>Hard to read — double-check the name and amount.</Text>
                                                 </View>
                                             )}
-                                        </View>
+                                        </Animated.View>
                                     );
                                 })}
                             </ScrollView>
@@ -560,21 +578,23 @@ export default function ScanExpensesScreen() {
                                     {includedTotal >= 0 ? '−' : '+'}{currencySymbol}{Math.abs(includedTotal).toFixed(2)}
                                 </Text>
                             </View>
-                            <Pressable
-                                style={[styles.primaryBtn, (includedRows.length === 0 || (step === 'saving' && reconcileItems.length === 0)) && styles.primaryBtnDisabled]}
-                                onPress={handleSave}
-                                disabled={includedRows.length === 0 || (step === 'saving' && reconcileItems.length === 0)}
-                                accessibilityRole="button"
-                                accessibilityLabel={`${translateUiString('Add')} ${includedRows.length} ${translateUiString('transactions')}`}
-                            >
-                                {step === 'saving' && reconcileItems.length === 0 ? (
-                                    <ActivityIndicator color="#000000" />
-                                ) : (
-                                    <Text style={styles.primaryBtnText}>
-                                        Add {includedRows.length} Transaction{includedRows.length === 1 ? '' : 's'}
-                                    </Text>
-                                )}
-                            </Pressable>
+                            <Animated.View entering={reduceMotion ? undefined : FadeInUp.duration(300).delay(lastRowDelay + 200)}>
+                                <Pressable
+                                    style={[styles.primaryBtn, (includedRows.length === 0 || (step === 'saving' && reconcileItems.length === 0)) && styles.primaryBtnDisabled]}
+                                    onPress={handleSave}
+                                    disabled={includedRows.length === 0 || (step === 'saving' && reconcileItems.length === 0)}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={`${translateUiString('Add')} ${includedRows.length} ${translateUiString('transactions')}`}
+                                >
+                                    {step === 'saving' && reconcileItems.length === 0 ? (
+                                        <ActivityIndicator color="#000000" />
+                                    ) : (
+                                        <Text style={styles.primaryBtnText}>
+                                            Add {includedRows.length} Transaction{includedRows.length === 1 ? '' : 's'}
+                                        </Text>
+                                    )}
+                                </Pressable>
+                            </Animated.View>
                         </View>
                     </>
                 )}
