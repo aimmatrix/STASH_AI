@@ -20,7 +20,10 @@ jest.mock('../lib/supabase', () => ({ supabase: {} }));
 jest.mock('../lib/subscription', () => ({ initRevenueCat: jest.fn(), isExpoGo: false }));
 
 const NON_ENGLISH = SUPPORTED_LANGUAGE_CODES.filter(c => c !== 'en');
-const PLACEHOLDER = /\{[a-z]+\}/g;
+// Wide enough that a future {startDate} or {end_date} is actually inspected.
+// The old lowercase-only form matched neither, so both sides of the assertion
+// below evaluated to [] and a translation that dropped the token passed.
+const PLACEHOLDER = /\{[a-zA-Z_]+\}/g;
 const PERIOD_LABELS = new Set(['week', 'month', '2 months', '3 months', '6 months', 'year']);
 const TWO_WEEK_PROMISE = /\b14\b|zwei Wochen|quinze jours|deux semaines|quincena|dos semanas|due settimane|quindici giorni|twee weken|veertien dagen|iki hafta|أسبوعين/iu;
 

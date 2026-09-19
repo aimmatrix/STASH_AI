@@ -108,6 +108,20 @@ describe('shouldShowPromoExpiryBanner', () => {
         expect(shouldShowPromoExpiryBanner({ now: at(2 * D), customerInfo: noSub, accountCreatedAt: oldAccount, openEndedPro: true })).toBe(false);
     });
 
+    it('hides for a creator gift, whose free month starts when the promo ends', () => {
+        // JSMCC banked during the promotion: 1 Oct -> 1 Nov. Warning this user
+        // that their free Pro stops on 1 October — seven days out, and again on
+        // the morning it begins — contradicts what the creator card told them
+        // and walks them into a paywall for something they already hold.
+        const giftUntil = new Date(END + 31 * D);
+        expect(shouldShowPromoExpiryBanner({ now: at(-7 * D), customerInfo: noSub, accountCreatedAt: oldAccount, grantedProUntil: giftUntil })).toBe(false);
+        expect(shouldShowPromoExpiryBanner({ now: at(2 * D), customerInfo: noSub, accountCreatedAt: oldAccount, grantedProUntil: giftUntil })).toBe(false);
+        // A plain promo grant ends exactly at the promo end and is not exempt.
+        expect(shouldShowPromoExpiryBanner({ now: at(-7 * D), customerInfo: noSub, accountCreatedAt: oldAccount, grantedProUntil: new Date(END) })).toBe(true);
+        // An unreadable grant fails open: the countdown still shows.
+        expect(shouldShowPromoExpiryBanner({ now: at(-7 * D), customerInfo: noSub, accountCreatedAt: oldAccount, grantedProUntil: null })).toBe(true);
+    });
+
     it('shows during the promo when RevenueCat is unavailable', () => {
         expect(shouldShowPromoExpiryBanner({ now: at(-2 * D), customerInfo: null, accountCreatedAt: null })).toBe(true);
     });

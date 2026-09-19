@@ -27,6 +27,10 @@
 // Preview sends (only_user_id) skip this exclusion so you can always test on
 // your own device.
 //
+// Creator gift holders (profiles.creator_pro_until in the future) are excluded
+// for the opposite reason: the app told them their free month STARTS when the
+// promo ends, so a "free Pro is switching off" push contradicts it.
+//
 // Copy is localised per profiles.language, same convention as
 // _shared/lifecycleTouches.ts: normalise to a 2-letter key, fall back to
 // English for an unknown/absent language.
@@ -236,6 +240,32 @@ Deno.serve(async (req) => {
         excludedComped = before - recipients.length;
     }
 
+    // Creator gift holders (JSMCC) are told in the app that their free month
+    // STARTS on 1 October, because the all-Pro promotion covers them until
+    // then. Pushing them "your free Pro switches off on 1 October — keep it for
+    // £x" on the 28th says the opposite of what the app said, and invites them
+    // to pay for the month they were just given. profiles.creator_pro_until is
+    // the server-owned window; it is only ever in the future while the gift is
+    // live, so this filter empties itself once the gifts run out.
+    let excludedCreatorGift = 0;
+    if (!payload.only_user_id) {
+        const { data: giftRows, error: giftError } = await serviceClient
+            .from('profiles')
+            .select('id')
+            .gt('creator_pro_until', new Date().toISOString());
+        if (giftError) {
+            console.error('[promo-expiry] creator gift lookup failed:', giftError);
+            return new Response(JSON.stringify({ error: 'creator gift lookup failed' }), {
+                status: 500,
+                headers: { 'Content-Type': 'application/json' },
+            });
+        }
+        const gifted = new Set((giftRows ?? []).map((r) => r.id as string));
+        const before = recipients.length;
+        recipients = recipients.filter((r) => !gifted.has(r.userId));
+        excludedCreatorGift = before - recipients.length;
+    }
+
     // Double-send guard, looked up BEFORE dry_run so a rehearsal also reports
     // "already sent". A failed lookup is a hard stop: guessing "not sent" is
     // exactly how a phase would reach every user twice.
@@ -287,6 +317,7 @@ Deno.serve(async (req) => {
                 recipients: recipients.length,
                 excluded_subscribers: excludedSubscribers,
                 excluded_comped: excludedComped,
+                excluded_creator_gift: excludedCreatorGift,
                 by_language: byLanguage,
                 sample: copyForPhase[Object.keys(byLanguage)[0] ?? 'en'],
             }),
@@ -337,6 +368,7 @@ Deno.serve(async (req) => {
             recipients: recipients.length,
             excluded_subscribers: excludedSubscribers,
                 excluded_comped: excludedComped,
+                excluded_creator_gift: excludedCreatorGift,
             preview: !!payload.only_user_id,
             log_failed: logFailed,
             warning: logFailed ? 'pushes sent but promo_announce_log write failed — do NOT re-fire this phase' : undefined,

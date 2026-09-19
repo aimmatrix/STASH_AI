@@ -131,13 +131,24 @@ Deno.serve(async (req) => {
     // Candidates: still promo-shaped in profiles, no verdict recorded yet.
     // Real subscribers were never granted the promo marker, so they are
     // structurally outside this set.
+    //
+    // A live creator gift (profiles.creator_pro_until in the future) is excluded
+    // explicitly. Such a user is still promo-shaped and has no RevenueCat
+    // subscription, so they would probe not_active and be "reverted" every pass
+    // — except trg_protect_creator_pro_window immediately forces is_pro, tier,
+    // status and period end back from the gift window. The revert is therefore a
+    // no-op that nonetheless stamps reverted_at on their snapshot and nulls
+    // referral_pro_until, recording a downgrade that did not happen. Skip them:
+    // their entitlement is already settled and outlasts the promo.
+    const giftCutoff = new Date().toISOString();
     const { data: candidates, error: candErr } = await serviceClient
         .from('promo_aug2026_snapshot')
-        .select('id, is_pro, subscription_status, subscription_tier, subscription_current_period_end, referral_pro_until, profiles!inner(referral_pro_until, is_pro)')
+        .select('id, is_pro, subscription_status, subscription_tier, subscription_current_period_end, referral_pro_until, profiles!inner(referral_pro_until, is_pro, creator_pro_until)')
         .is('reverted_at', null)
         .is('rc_checked_at', null)
         .eq('profiles.referral_pro_until', PROMO_END_ISO)
         .eq('profiles.is_pro', true)
+        .or(`creator_pro_until.is.null,creator_pro_until.lte.${giftCutoff}`, { referencedTable: 'profiles' })
         .limit(limit);
     if (candErr) {
         console.error('[promo-end-reconcile] candidate fetch failed:', candErr);
@@ -213,11 +224,12 @@ Deno.serve(async (req) => {
     // How much is left after this pass (for observability across the cron fleet).
     const { count: remaining } = await serviceClient
         .from('promo_aug2026_snapshot')
-        .select('id, profiles!inner(referral_pro_until, is_pro)', { count: 'exact', head: true })
+        .select('id, profiles!inner(referral_pro_until, is_pro, creator_pro_until)', { count: 'exact', head: true })
         .is('reverted_at', null)
         .is('rc_checked_at', null)
         .eq('profiles.referral_pro_until', PROMO_END_ISO)
-        .eq('profiles.is_pro', true);
+        .eq('profiles.is_pro', true)
+        .or(`creator_pro_until.is.null,creator_pro_until.lte.${giftCutoff}`, { referencedTable: 'profiles' });
 
     return new Response(
         JSON.stringify({

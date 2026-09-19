@@ -19,3 +19,28 @@ export async function promoSignalHash(kind: string, value: string, secret: strin
   const bytes = new Uint8Array(await crypto.subtle.sign('HMAC', key, encode.encode(`${kind}:${value}`)));
   return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
 }
+
+/**
+ * Collapse the addresses a mail provider treats as one inbox, so the
+ * one-offer-per-identity signal cannot be defeated by punctuation.
+ *
+ * Gmail (and googlemail, the same mailbox) ignores dots in the local part and
+ * everything from a '+'. Without this, a@gmail.com and a+1@gmail.com hash
+ * differently, the "this identity already claimed" rule never fires, and one
+ * person can take a second free month from the same phone. Deliberately limited
+ * to the providers whose aliasing rules are documented: guessing at another
+ * host's semantics would merge two real people's accounts, which is the far
+ * worse error.
+ */
+export function canonicalPromoEmail(email: string): string {
+  const trimmed = email.trim().toLowerCase();
+  const at = trimmed.lastIndexOf('@');
+  if (at <= 0) return trimmed;
+  const local = trimmed.slice(0, at);
+  const domain = trimmed.slice(at + 1);
+  if (domain !== 'gmail.com' && domain !== 'googlemail.com') return trimmed;
+  const base = local.split('+')[0].replace(/\./g, '');
+  // An address that is nothing but punctuation is not a real alias; keep it as
+  // typed rather than collapsing every such account onto one empty local part.
+  return base ? `${base}@gmail.com` : trimmed;
+}

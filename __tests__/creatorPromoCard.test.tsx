@@ -61,9 +61,11 @@ test('a renewing trial shows the one-month terms and price before checkout can s
     apple_code:'JSMCC', renewal_terms:SHOWN_TERMS, renewal_price:'£6.99', renewal_period:'month' });
   const ui = render(<CreatorPromoCard code="JSMCC" onChangeCode={jest.fn()} userId="user1" />);
   await waitFor(() => expect(mockGet).toHaveBeenCalled());
-  expect(ui.getByText('Get one month of Stash Pro free with an eligible subscription. Review the renewal price before starting your trial.')).toBeTruthy();
+  // Not before the server says so: the typed code could equally be a gift.
+  expect(ui.queryByText(/eligible subscription/)).toBeNull();
   fireEvent.press(ui.getByText('Check creator code'));
   await waitFor(() => expect(ui.getByText('Start your free month')).toBeTruthy());
+  expect(ui.getByText('Get one month of Stash Pro free with an eligible subscription. Review the renewal price before starting your trial.')).toBeTruthy();
   expect(ui.getByText(SHOWN_TERMS)).toBeTruthy();
   expect(mockStart).not.toHaveBeenCalled();
 });
@@ -259,4 +261,51 @@ test('an expired confirmed offer is described in the past tense', async () => {
   await waitFor(() => expect(ui.getByText('Your creator offer has ended')).toBeTruthy());
   expect(ui.getByText(/^Offer access ended .*2020\.$/)).toBeTruthy();
   expect(ui.queryByText(/^Offer access ends /)).toBeNull();
+});
+
+// ── A gift banked before its start date (JSMCC during the all-Pro promotion) ──
+// The claim is confirmed the moment it is made, but the month begins on
+// 2026-10-01. Without the scheduled panel the card says only "Offer access ends
+// 1 November", six weeks out, with nothing to explain why — and because the
+// promotion already makes the claimer Pro, absolutely nothing else on screen
+// changes to show the code worked.
+const BANKED = {
+  status: 'confirmed', code: 'JSMCC', creator: 'JSMCC', offer_mode: 'gift', delivery: 'gift',
+  starts_at: '2026-10-01T00:00:00Z', pro_until: '2026-11-01T00:00:00Z',
+};
+test('a banked gift says when the free month starts, not just when it ends', async () => {
+  jest.useFakeTimers().setSystemTime(new Date('2026-09-19T12:00:00Z'));
+  try {
+    const onConfirmed = jest.fn();
+    mockGet.mockResolvedValue(BANKED);
+    const ui = render(<CreatorPromoCard code="" onChangeCode={jest.fn()} userId="user1" onConfirmed={onConfirmed} />);
+    await waitFor(() => expect(ui.getByText('Your free month is saved')).toBeTruthy());
+    // Formatted from a UTC midnight boundary: under TZ=America/Los_Angeles a
+    // local-time format would read "September 30" and "October 31" instead.
+    expect(ui.getByText(/^Your free month starts .*October.*2026.* and ends .*November.*2026\.$/)).toBeTruthy();
+    expect(ui.queryByText(/September/)).toBeNull();
+    expect(ui.getByText('Everything in Stash is free right now, so your month is saved for later.')).toBeTruthy();
+    // The bare end date on its own would read as "access ends in six weeks".
+    expect(ui.queryByText(/^Offer access ends/)).toBeNull();
+    expect(ui.queryByText('Your creator offer is confirmed')).toBeNull();
+    expect(onConfirmed).toHaveBeenCalledTimes(1);
+  } finally { jest.useRealTimers(); }
+});
+test('once the month is running the card goes back to the plain end date', async () => {
+  jest.useFakeTimers().setSystemTime(new Date('2026-10-09T12:00:00Z'));
+  try {
+    mockGet.mockResolvedValue(BANKED);
+    const ui = render(<CreatorPromoCard code="" onChangeCode={jest.fn()} userId="user1" />);
+    await waitFor(() => expect(ui.getByText('Your creator offer is confirmed')).toBeTruthy());
+    expect(ui.getByText(/^Offer access ends .*November.*2026\.$/)).toBeTruthy();
+    expect(ui.queryByText(/October 31/)).toBeNull();
+    expect(ui.queryByText('Your free month is saved')).toBeNull();
+  } finally { jest.useRealTimers(); }
+});
+test('before the server answers, the card promises neither a gift nor a subscription', () => {
+  const ui = render(<CreatorPromoCard code="" onChangeCode={jest.fn()} userId={null} />);
+  expect(ui.getByText('One month of Stash Pro, free. Enter the code your creator gave you.')).toBeTruthy();
+  // This is what every JSMCC redeemer used to read first: a renewal price and a
+  // subscription that a gift never has.
+  expect(ui.queryByText(/eligible subscription/)).toBeNull();
 });

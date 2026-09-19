@@ -145,6 +145,15 @@ export function promoIntroPriceString(packages: OfferPackageLike[] | null | unde
  * skipped them, so nothing of theirs ends). The expired phase additionally
  * requires the account to predate the promo end — someone who signed up after
  * 1 Oct never had free Pro to lose.
+ *
+ * Nor does anyone whose server-granted Pro outlasts the promo. A creator gift
+ * claimed during the promo (JSMCC) is written as a window running to a month
+ * AFTER the promo ends, and the card that granted it says so in as many words:
+ * telling the same person seven days out that their free Pro is about to stop,
+ * and again on the very morning their gifted month begins, contradicts the
+ * promise and walks them into a paywall for something they already hold. The
+ * test is the window, not the reason for it, so a referral month or any other
+ * comped extension is covered by the same rule.
  */
 export function shouldShowPromoExpiryBanner(args: {
   now?: Date;
@@ -152,11 +161,14 @@ export function shouldShowPromoExpiryBanner(args: {
   accountCreatedAt: Date | null;
   /** Server-granted Pro with no expiry (lifetime / comped). */
   openEndedPro?: boolean;
+  /** End of the user's server-granted Pro window, when they have one. */
+  grantedProUntil?: Date | null;
 }): boolean {
   const phase = promoPhase(args.now);
   if (phase === 'over') return false;
   if (args.customerInfo?.entitlements?.active?.['stash_ai_pro']) return false;
   if (args.openEndedPro) return false;
+  if (args.grantedProUntil && args.grantedProUntil.getTime() > PROMO_ALL_PRO_END.getTime()) return false;
   if (phase === 'expired') {
     return !!args.accountCreatedAt && args.accountCreatedAt.getTime() < PROMO_ALL_PRO_END.getTime();
   }

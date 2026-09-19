@@ -31,6 +31,10 @@ Gift (no store billing, ends automatically, never charges):
   issue --name "Maya" --code MAYA --mode gift --apple-code MAYA --apple-offer GIFT1M \\
     --apple-product stash_ai_pro_monthly --no-renew-verified --gift --activate --apply
 
+A gift code can be entered from today: the month is banked and starts on
+--starts-at. A renewing trial cannot — the store begins it on redemption — so it
+stays blocked until then.
+
   activate --code JSMCC --apply
   pause --code JSMCC --apply
   report --apply
@@ -47,7 +51,8 @@ product, subscription option id and offer id of a 1-month free-trial offer;
 --play-trial-verified attests the same for Google Play.
 Gift mode: the App Store offer must be FREE, 1 MONTH with auto-renew DISABLED
 (--no-renew-verified attests you tested exactly that); --gift enables the no-payment
-server gift on Android/web. Keep store limits aligned with --limit.
+server gift, which is served on every platform (iPhone included) unless this code
+also has a verified Apple no-renew offer. Keep store limits aligned with --limit.
 
 Environment: SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY (server/operator only).
 Optional defaults: CREATOR_APPLE_OFFER_REFERENCE, CREATOR_APPLE_PRODUCT_ID.
@@ -116,16 +121,39 @@ function handoff(code, mode, options, status) {
   // "not available on your device".
   const apple = mode === 'trial' ? options.apple_trial_verified : options.apple_no_renew_verified;
   const play = mode === 'trial' ? options.play_trial_verified : options.gift_enabled;
-  const where = apple && play ? ' iPhone users confirm the offer in the App Store; Android users confirm it in Google Play.'
+  // A server gift reaches every platform, not just Android and the web:
+  // redeem_creator_promo resolves the delivery from the CODE, so an iPhone that
+  // asks for the App Store is served the in-app gift unless this code has its
+  // own verified Apple no-renew offer. Saying "does not work on iPhone" here
+  // sent creators to tell an almost entirely iOS audience not to bother.
+  const where = mode === 'gift'
+    ? (options.gift_enabled
+        ? (options.apple_no_renew_verified
+            ? ' iPhone users confirm the offer in the App Store; everyone else gets the month in the app, with no store step and no card.'
+            : ' It works on iPhone, Android and the web: the month is granted in the app, with no store step and no card.')
+        : options.apple_no_renew_verified
+            ? ' iPhone users confirm the offer in the App Store. This code does not work on Android yet.'
+            : ' WARNING: no delivery is configured for this code yet, so nobody can redeem it.')
+    : apple && play ? ' iPhone users confirm the offer in the App Store; Android users confirm it in Google Play.'
     : apple ? ' iPhone users confirm the offer in the App Store. This code does not work on Android yet.'
-    : play ? (mode === 'trial'
-        ? ' Android users confirm the offer in Google Play. This code does not work on iPhone yet.'
-        : ' This code works on Android and the web. It does not work on iPhone yet.')
+    : play ? ' Android users confirm the offer in Google Play. This code does not work on iPhone yet.'
     : ' WARNING: no store is verified for this code yet, so nobody can redeem it.';
   const starts = new Date(options.starts_at).toLocaleDateString('en-GB', {
     day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC',
   });
-  return `\nCreator handoff draft:\nYour Stash code is ${code}. It becomes available on ${starts}, after the current all-Pro promotion ends. Your audience enters it in the Creator code field while signing up. ${terms}${where}\nStatus: ${status}. Share only after activation and a tested redemption.`;
+  // Claimable-from and month-starts-on are the same date for a store trial and
+  // different for a gift. Apple and Google start a trial the instant it is
+  // redeemed, so a trial genuinely cannot be entered before the program opens;
+  // a gift is a server-owned window, so it is banked now and begins on the
+  // code's own date.
+  const when = mode === 'gift'
+    ? `It can be entered now, and the free month starts on ${starts}.`
+    : `It becomes available on ${starts}, after the current all-Pro promotion ends.`;
+  // Eligibility is not a footnote: the code is only open to accounts in their
+  // first 30 days, so a creator who tells a long-standing follower to use it
+  // sends them to a flat refusal. Say it in the copy the creator actually posts.
+  const who = ' It is for people in their first 30 days with Stash, which is everyone who joins from your post.';
+  return `\nCreator handoff draft:\nYour Stash code is ${code}. ${when} Your audience enters it in the Creator code field while signing up. ${terms}${who}${where}\nStatus: ${status}. Share only after activation and a tested redemption.`;
 }
 
 async function main() {
@@ -161,8 +189,9 @@ async function main() {
     console.table(promo.data);
     const trials = await client.from('creator_trial_report').select('*').order('creator');
     if (trials.error) throw new Error(trials.error.message);
-    console.log('Renewing trials (store outcomes):');
-    console.table(trials.data);
+    // An empty table under a heading reads as "nothing happened"; say why.
+    if (!trials.data?.length) console.log('Renewing trials (store outcomes): none — no store-billed code has been redeemed.');
+    else { console.log('Renewing trials (store outcomes):'); console.table(trials.data); }
   } else {
     const { data, error } = await client.from('creator_promo_codes')
       .update({ status: command === 'pause' ? 'paused' : 'active' }).eq('code', code).select('code,status,offer_mode').single();

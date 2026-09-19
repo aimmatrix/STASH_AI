@@ -1,5 +1,5 @@
 import { AuthError, requireAuthenticatedUser } from '../_shared/auth.ts';
-import { installationIdIsValid, promoSignalHash, observedClientIp } from '../_shared/creatorPromoRisk.ts';
+import { canonicalPromoEmail, installationIdIsValid, promoSignalHash, observedClientIp } from '../_shared/creatorPromoRisk.ts';
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
@@ -22,7 +22,7 @@ Deno.serve(async req => {
     // Never trust an arbitrary client-supplied X-Forwarded-For chain.
     const ip = Deno.env.get('CREATOR_PROMO_TRUST_PROXY_IP') === 'true' ? observedClientIp(req.headers) : null;
     const [emailHash, installationHash, ipHash] = await Promise.all([
-      promoSignalHash('email', user.email.trim().toLowerCase(), secret),
+      promoSignalHash('email', canonicalPromoEmail(user.email), secret),
       promoSignalHash('installation', body.installation_id.toLowerCase(), secret),
       ip ? promoSignalHash('ip', ip, secret) : Promise.resolve(null),
     ]);

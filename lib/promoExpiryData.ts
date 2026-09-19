@@ -18,6 +18,12 @@ export interface PromoExpiryData {
     accountCreatedAt: Date | null;
     /** Server-granted Pro with no period end (lifetime / comped) — never had the promo. */
     openEndedPro: boolean;
+    /**
+     * End of the server-granted Pro window, when there is one. A creator gift
+     * claimed during the promo pushes this past the promo end, which is how
+     * lib/promo.ts knows not to warn that free Pro is stopping.
+     */
+    grantedProUntil: Date | null;
     signals: PromoLossSignals;
     /** e.g. "£2.99" when an introductory price is configured in ASC; else null. */
     introPriceString: string | null;
@@ -70,10 +76,14 @@ export async function loadPromoExpiryData(): Promise<PromoExpiryData> {
             : [];
     const introPriceString = promoIntroPriceString(eligiblePackages);
     const openEndedPro = grant.status === 'fulfilled' && grant.value.isPro && grant.value.expiresAt === null;
+    // Fails closed like the two account facts above: an unreadable grant reads
+    // as "no window", which shows the countdown rather than silently hiding it.
+    const grantedProUntil = grant.status === 'fulfilled' && grant.value.isPro ? grant.value.expiresAt : null;
 
     return {
         accountCreatedAt,
         openEndedPro,
+        grantedProUntil,
         signals: {
             atlasChatsThisMonth: Number.isFinite(atlasChatsThisMonth) ? atlasChatsThisMonth : 0,
             importedTransactions: Number.isFinite(importedTransactions) ? importedTransactions : 0,

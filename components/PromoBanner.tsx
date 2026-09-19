@@ -113,6 +113,7 @@ export const PromoBanner = React.memo(function PromoBanner() {
                     customerInfo: status.customerInfo,
                     accountCreatedAt: data?.accountCreatedAt ?? null,
                     openEndedPro: data?.openEndedPro ?? false,
+                    grantedProUntil: data?.grantedProUntil ?? null,
                 });
                 if (!visible) return;
 

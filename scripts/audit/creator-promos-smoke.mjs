@@ -14,8 +14,13 @@ const asUser = async n => {
 };
 const asService = () => db.exec('reset role; set role service_role');
 const TERMS = 'creator-trial-v1';
+// 20260914010000 renamed the implementation to redeem_creator_promo_unchecked and
+// left redeem_creator_promo as an update_required stub for old app builds, so
+// rehearsing the old name proved nothing about production. Only the service-role
+// screened wrapper may call this in production; the harness grants it to
+// authenticated below to exercise the inner logic without the risk tables.
 const redeem = async (code, delivery = 'gift', terms = TERMS) =>
-  (await query('select redeem_creator_promo($1,$2,$3) r', [code, delivery, terms]))[0].r;
+  (await query('select redeem_creator_promo_unchecked($1,$2,$3) r', [code, delivery, terms]))[0].r;
 const issue = async (code, options = {}) => (await query('select issue_creator_promo($1,$2,$3) r', ['Creator', code, JSON.stringify(options)]))[0].r;
 const gift = (code, options = {}) => issue(code, { offer_mode: 'gift', gift_enabled: true, status: 'active', ...options });
 const confirm = async (values) => (await query('select confirm_creator_store_promo($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) mode', values))[0].mode;
@@ -40,12 +45,16 @@ try {
       end if; return new; end$$;
     create trigger trg_guard_profile_entitlement before update on profiles for each row execute function guard_existing();`);
   await db.exec(await readFile(new URL('../../supabase/migrations/20260909190000_creator_promos.sql', import.meta.url), 'utf8'));
-  for (let n = 1; n <= 20; n++) {
+  await db.exec(await readFile(new URL('../../supabase/migrations/20260919140000_creator_promo_prelaunch_gift.sql', import.meta.url), 'utf8'));
+  await db.exec(`reset role;
+    drop function public.redeem_creator_promo(text,text,text);
+    grant execute on function public.redeem_creator_promo_unchecked(text,text,text) to authenticated;`);
+  for (let n = 1; n <= 24; n++) {
     await query('insert into auth.users(id) values($1)', [uid(n)]);
     await query('insert into profiles(id) values($1)', [uid(n)]);
   }
 
-  // ── Program launch: creator offers cannot overlap the all-Pro promo ─────
+  // ── Program launch: a store trial waits, a gift is banked ──────────────
   const launch = await gift('LAUNCH');
   const launchRow = (await query('select starts_at from creator_promo_codes where id=$1', [launch.code_id]))[0];
   assert.equal(new Date(launchRow.starts_at).toISOString(), '2026-10-01T00:00:00.000Z',
@@ -54,13 +63,57 @@ try {
     "select starts_at > timestamptz '2026-09-30 23:59:59+00' and starts_at <= timestamptz '2026-10-01 00:00:00+00' ok from creator_promo_codes where id=$1",
     [launch.code_id],
   ))[0].ok, true, 'the launch boundary is exactly 1 October UTC');
-  await asUser(1);
-  const beforeLaunch = await redeem('LAUNCH');
-  assert.equal(beforeLaunch.status, 'not_started');
-  assert.equal(new Date(beforeLaunch.starts_at).toISOString(), '2026-10-01T00:00:00.000Z');
+  // A store trial still cannot be queued: Apple and Google begin the free month
+  // the instant the code is accepted, so redeeming one now would spend it inside
+  // the all-Pro promotion, while Stash is free anyway.
+  await issue('LAUNCHTRIAL', { offer_mode: 'renewing_trial', status: 'active',
+    apple_code: 'LAUNCHTRIAL', apple_offer_reference: 'CREATOR1M',
+    apple_product_id: 'pro_monthly', apple_trial_verified: true });
+  await asUser(21);
+  const storeEarly = await redeem('LAUNCHTRIAL', 'app_store');
+  assert.equal(storeEarly.status, 'not_started', 'a store trial cannot be queued before launch');
+  assert.equal(new Date(storeEarly.starts_at).toISOString(), '2026-10-01T00:00:00.000Z');
   await asService();
   assert.equal((await query('select count(*)::int n from creator_promo_redemptions'))[0].n, 0,
-    'checking early never reserves a seat or grants Pro');
+    'checking a store code early never reserves a seat or grants Pro');
+
+  // A gift is a server-owned window, so it is claimed now and banked for the
+  // start date. This claimer is promo-shaped: free Pro until the promotion ends.
+  await db.exec('reset role');
+  await query(`update profiles set is_pro=true, subscription_status='active',
+    subscription_current_period_end=timestamptz '2026-10-01 00:00:00+00' where id=$1`, [uid(22)]);
+  await asUser(22);
+  const banked = await redeem('LAUNCH');
+  assert.equal(banked.status, 'confirmed', 'a gift is claimable before the program opens');
+  assert.equal(new Date(banked.starts_at).toISOString(), '2026-10-01T00:00:00.000Z',
+    'the banked month starts when the promotion ends, not on the day it was claimed');
+  assert.equal(await monthExact(banked), true, 'a banked gift is still exactly one calendar month');
+  await db.exec('reset role');
+  assert.equal(new Date((await query('select creator_pro_until c from profiles where id=$1', [uid(22)]))[0].c).toISOString(),
+    new Date(banked.pro_until).toISOString(),
+    'the window is written at claim time, so nothing has to run on launch day');
+
+  // Without any existing access the code's own start date still floors it.
+  await asUser(23);
+  assert.equal(new Date((await redeem('LAUNCH')).starts_at).toISOString(), '2026-10-01T00:00:00.000Z',
+    "the code's start date floors the window even with no access to stack behind");
+
+  // iOS always asks for the App Store; a gift code with no verified Apple offer
+  // is served as the in-app gift rather than refused as platform_unavailable.
+  await asUser(24);
+  const resolved = await redeem('LAUNCH', 'app_store');
+  assert.equal(resolved.status, 'confirmed', 'an iPhone asking for the App Store still gets the gift');
+  assert.equal(resolved.delivery, 'gift', 'and it is recorded as a gift, whatever the caller asked for');
+  assert.equal((await redeem('LAUNCH', 'app_store')).status, 'confirmed',
+    'so re-entering the same code from the same phone recovers the claim');
+  await db.exec('reset role');
+  assert.equal((await query("select creator_promo_effective_delivery('LAUNCH','app_store') d"))[0].d, 'gift');
+  assert.equal((await query("select creator_promo_effective_delivery('LAUNCHTRIAL','app_store') d"))[0].d, 'app_store',
+    'a store trial is never rewritten to a gift');
+  const banking = (await query("select offer_windows_active a, offer_windows_scheduled s from creator_promo_report where code='LAUNCH'"))[0];
+  assert.equal(Number(banking.s), 3, 'banked months report as scheduled');
+  assert.equal(Number(banking.a), 0, 'and never as already running');
+
   const clamped = await gift('EARLY', { starts_at: '2026-09-30T23:59:59Z' });
   assert.equal(new Date((await query(
     'select starts_at from creator_promo_codes where id=$1', [clamped.code_id],
@@ -293,8 +346,23 @@ try {
   await gift('FUTURE', { starts_at: at(DAY) });
   await gift('EXPIRED', { starts_at: at(-2 * DAY), expires_at: at(-DAY) });
   await asUser(11);
-  assert.equal((await redeem('FUTURE')).status, 'not_started');
+  // Expired first: once this account holds a banked gift, every later redeem
+  // recovers that claim instead of judging the code it was handed.
   assert.equal((await redeem('EXPIRED')).status, 'unavailable');
+  const future = await redeem('FUTURE');
+  assert.equal(future.status, 'confirmed', 'a gift with a future start date is banked, not refused');
+  assert.ok(Date.parse(future.starts_at) >= Date.now() + DAY - 60_000,
+    'and the month begins on that date rather than today');
+  assert.equal(await monthExact(future), true, 'still exactly one calendar month from its start');
+  // Only gifts are banked. A store trial with the same future start is refused,
+  // because Apple and Google would begin the month on redemption.
+  await db.exec('reset role');
+  await issue('FUTURETRIAL', { offer_mode: 'renewing_trial', status: 'active', starts_at: at(DAY),
+    apple_code: 'FUTURETRIAL', apple_offer_reference: 'CREATOR1M',
+    apple_product_id: 'pro_monthly', apple_trial_verified: true });
+  await asUser(20);
+  assert.equal((await redeem('FUTURETRIAL', 'app_store')).status, 'not_started',
+    'a store trial is never banked, whatever its start date');
   await db.exec('reset role');
   const before = (await query('select count(*)::int n from creator_partners'))[0].n;
   await assert.rejects(issue('MAYA'), /duplicate key/);

@@ -35,8 +35,10 @@ function resultError(next: CreatorPromoResult): string {
   const startsAt = next.starts_at ? Date.parse(next.starts_at) : NaN;
   if (!Number.isFinite(startsAt)) return creatorPromoError('unavailable');
   return tf(template, {
+    // UTC for the same reason as windowDate below: a code that opens at
+    // 2026-10-01T00:00Z must not be announced as opening on 30 September.
     '{date}': new Date(startsAt).toLocaleDateString(getActiveTranslationLanguage(), {
-      day: 'numeric', month: 'long', year: 'numeric',
+      day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC',
     }),
   });
 }
@@ -177,27 +179,55 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
     ? !!result.renewal_terms && (result.delivery === 'play_store' || !!result.apple_code)
     : !!result.apple_code);
   const expired = confirmed && Date.parse(result.pro_until!) <= Date.now();
+  // Both boundaries are server-owned UTC instants, not local events. A month
+  // that runs 1 Oct → 1 Nov UTC has to read as those dates everywhere: formatted
+  // in device-local time, 2026-10-01T00:00Z shows as "30 September" anywhere
+  // west of UTC — a day before the promotion ends, and the exact opposite of the
+  // reassurance this card exists to give.
+  const windowDate = (iso: string) => new Date(iso).toLocaleDateString(getActiveTranslationLanguage(), {
+    day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC',
+  });
+  // A gift claimed before its start date is banked, not running: the claimer
+  // already has Pro free, so the month waits instead of draining away. Nothing
+  // else on this card says why the end date is six weeks out, and without it the
+  // code looks like it did nothing at all.
+  const startsAt = confirmed && result.starts_at ? Date.parse(result.starts_at) : NaN;
+  const scheduled = Number.isFinite(startsAt) && startsAt > Date.now();
   const startTitle = renewing ? 'Start your free month' : 'Redeem gift in App Store';
   const endsTemplate = renewing
     ? (expired ? 'Your free month ended {date}.' : 'Your free month ends {date}.')
     : (expired ? 'Offer access ended {date}.' : 'Offer access ends {date}.');
   return <View style={[p.panel, p.stack14, { padding: 18 }]}>
-    <Text style={p.bodyStrong}>{confirmed ? (expired ? 'Your creator offer has ended' : 'Your creator offer is confirmed') : 'Have a creator code?'}</Text>
-    <Text style={p.label}>{renewing
-      ? 'Get one month of Stash Pro free with an eligible subscription. Review the renewal price before starting your trial.'
-      : 'One month of Stash Pro, free. This gift ends automatically with no charge.'}</Text>
+    <Text style={p.bodyStrong}>{confirmed
+      ? (scheduled ? 'Your free month is saved' : expired ? 'Your creator offer has ended' : 'Your creator offer is confirmed')
+      : 'Have a creator code?'}</Text>
+    {/* Until the server says which kind of offer the typed code is, promise
+        neither. Defaulting to the trial copy advertised "an eligible
+        subscription" and a renewal price to every gift redeemer, before they
+        had typed anything. The renewal disclosure is shown on its own, from the
+        store's live terms, at the only moment it matters: before checkout. */}
+    <Text style={p.label}>{!result?.offer_mode
+      ? 'One month of Stash Pro, free. Enter the code your creator gave you.'
+      : renewing
+        ? 'Get one month of Stash Pro free with an eligible subscription. Review the renewal price before starting your trial.'
+        : 'One month of Stash Pro, free. This gift ends automatically with no charge.'}</Text>
     {confirmed ? <View accessibilityLiveRegion="polite" style={p.stack8}>
       <Text style={p.labelAccent} translate={false}>{tf('From {creator} · {code}', {
         '{creator}': result.creator ?? '', '{code}': result.code ?? '',
       })}</Text>
-      <Text style={p.label} translate={false}>{tf(endsTemplate, {
-        // The app language, not the device locale: the rest of the card is
-        // translated, so a device-locale date would be the odd one out.
-        '{date}': new Date(result.pro_until!).toLocaleDateString(getActiveTranslationLanguage(), { day: 'numeric', month: 'long', year: 'numeric' }),
-      })}</Text>
-      <Text style={p.label}>{renewing
-        ? 'Your subscription renews at the price confirmed in the store unless cancelled. Manage or cancel it in your store subscription settings.'
-        : 'Keeping Pro afterward is your choice. Any existing subscription keeps its own terms.'}</Text>
+      {/* The app language, not the device locale: the rest of the card is
+          translated, so a device-locale date would be the odd one out. */}
+      {scheduled ? <>
+        <Text style={p.label} translate={false}>{tf('Your free month starts {date} and ends {ends}.', {
+          '{date}': windowDate(result.starts_at!), '{ends}': windowDate(result.pro_until!),
+        })}</Text>
+        <Text style={p.label}>Everything in Stash is free right now, so your month is saved for later.</Text>
+      </> : <>
+        <Text style={p.label} translate={false}>{tf(endsTemplate, { '{date}': windowDate(result.pro_until!) })}</Text>
+        <Text style={p.label}>{renewing
+          ? 'Your subscription renews at the price confirmed in the store unless cancelled. Manage or cancel it in your store subscription settings.'
+          : 'Keeping Pro afterward is your choice. Any existing subscription keeps its own terms.'}</Text>
+      </>}
       {notice ? <Text style={p.labelAmber} accessibilityLiveRegion="polite">{notice}</Text> : null}
     </View> : <>
       <AuthField label="Creator code (optional)" icon={Gift} value={result?.code ?? code}
