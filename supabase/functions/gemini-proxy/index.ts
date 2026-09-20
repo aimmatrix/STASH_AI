@@ -44,6 +44,7 @@ import { regionAdviceFor } from '../_shared/regionAdvice.ts';
 import { ACTION_PROPOSAL_RULE, personaCore, personaIdentity } from '../_shared/personaCore.ts';
 import { RECAP_REPETITION_RULE, characterIntensityBlock, normalizeSolonCharacter, solonCharacterBlock, solonCharacterTail, type SolonCharacter } from '../_shared/solonCharacters.ts';
 import { extractStandingRequests, hasAddressBan, standingRequestsBlock } from '../_shared/standingRequests.ts';
+import { withStrippedAddressTerms } from '../_shared/replyAddressStrip.ts';
 import { resolveGroundedLinks } from '../_shared/grounding.ts';
 
 // The vision actions legitimately carry up to six base64 images, so the HTTP
@@ -424,6 +425,10 @@ Deno.serve(async (req: Request) => {
     // like complaint_draft's refundFreeDraft, and equally best-effort: a missing
     // RPC logs and continues rather than turning a bad reply into a 500.
     let refundAtlasMessage: (() => Promise<void>) | null = null;
+    // Set once the standing requests are read, consumed after generation by
+    // the deterministic address strip. Prompt-side bans fade by turn 3 (see
+    // _shared/replyAddressStrip.ts), so the reply itself gets cleaned too.
+    let replyAddressBanned = false;
 
     try {
         if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405, req);
@@ -1490,6 +1495,7 @@ SHOPPING PRICE LEARNING: shopping_list.community_price_estimates contains anonym
                 // must be honoured on the turn it is said, not one turn later.
                 const historyWithCurrent = [...history, { role: 'user', parts: [{ text: userMessage }] }];
                 const characterOpts = { noTermsOfAddress: hasAddressBan(extractStandingRequests(historyWithCurrent)) };
+                replyAddressBanned = characterOpts.noTermsOfAddress;
                 const solonToneBlock = solonCharacter === 'solon'
                     ? coachIntensityBlock(coachIntensity, 'solon')
                     : solonCharacterBlock(solonCharacter, isSolonVoiceCall ? 'solon_call' : 'solon', characterOpts)
@@ -3624,6 +3630,9 @@ RULES
 
         if (action === 'atlas_chat') {
             result = withValidatedProposal(result, atlasAllowProposal, atlasPersona, atlasShoppingContext);
+            // Last line of defence on terms of address. Deletes only; a reply
+            // with nothing to strip comes back byte-identical.
+            result = withStrippedAddressTerms(result, replyAddressBanned);
         }
 
         // A counted free-tier turn that produced nothing usable is refunded. For
