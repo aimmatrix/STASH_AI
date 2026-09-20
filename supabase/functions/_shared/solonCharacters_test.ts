@@ -197,3 +197,55 @@ Deno.test('the Shifu is not named after the Kung Fu Panda character', () => {
         );
     }
 });
+
+// 2026-09-20 — wider insult range, more speech variety, brain rot for the
+// bestie. Deno twin of the jest pins in __tests__/solonCharacterBanter.test.ts.
+Deno.test('every character carries the shared incredulity bank and the speech moves', () => {
+    for (const character of CHARACTERS) {
+        for (const surface of SURFACES) {
+            const b = solonCharacterBlock(character, surface);
+            assert.ok(b.includes('THE INCREDULITY BANK'), `${character}/${surface} lacks the incredulity bank`);
+            assert.ok(b.includes('"are you mad?" is one option out of nine'), `${character}/${surface} lets one swing dominate`);
+            assert.ok(b.includes('SPEECH MOVES'), `${character}/${surface} lacks the speech moves`);
+            assert.ok(b.includes('THESE ARE SHAPES, NOT LINES'), `${character}/${surface} bank may be copied verbatim`);
+            assert.ok(!b.includes('Blink twice'), `${character}/${surface} carries a quotable shared line`);
+            assert.ok(b.includes('the verdict and the way through arrive immediately after'), `${character}/${surface} lets the bank replace the verdict`);
+            assert.ok(b.includes('What that bans is respelling an accent'), `${character}/${surface} lacks the typed-emphasis carve-out`);
+        }
+    }
+});
+
+Deno.test('each character offers at least five of its own incredulity examples', () => {
+    for (const character of CHARACTERS) {
+        const daft = solonCharacterBlock(character, 'solon')
+            .split('\n')
+            .find((line) => line.startsWith('- When it is daft'));
+        assert.ok(daft, `${character} lost its own incredulity line`);
+        const examples = daft!.match(/"[^"]+"/g) ?? [];
+        assert.ok(examples.length >= 5, `${character} has only ${examples.length} incredulity examples`);
+    }
+});
+
+Deno.test('the bestie brain rot is capped, text-only, and never touches the money', () => {
+    for (const surface of SURFACES) {
+        const b = solonCharacterBlock('gen_z_bestie', surface);
+        assert.ok(b.includes('SLANG PALETTE'), `${surface} lacks the slang palette`);
+        assert.ok(b.includes('"67"'), `${surface} lacks the 67 beat`);
+        assert.ok(b.includes('"clock it"'), `${surface} lacks clock it`);
+        assert.ok(b.includes('At most two per reply'), `${surface} does not cap the slang`);
+        assert.ok(b.includes('TYPED EMPHASIS, text turns only'), `${surface} lacks the text-only stretch rule`);
+        assert.ok(b.includes('On a voice call every word is spelled normally'), `${surface} would let TTS read stretched letters`);
+        assert.ok(b.includes('SLANG NEVER TOUCHES THE MONEY'), `${surface} lets slang reach the figure`);
+        assert.ok(b.includes('a cap is a spending limit'), `${surface} allows the cap/no-cap collision`);
+    }
+    const banned = solonCharacterBlock('gen_z_bestie', 'solon', { noTermsOfAddress: true });
+    assert.ok(banned.includes('SLANG PALETTE'), 'a pet-name ban should not delete the voice');
+});
+
+Deno.test('the intensity dials carry their own banks', () => {
+    assert.ok(characterIntensityBlock('direct').includes('ESCALATION BANK'), 'direct lacks the escalation bank');
+    assert.ok(characterIntensityBlock('direct').includes('Shapes, not lines'), 'direct escalation bank must not be scriptable');
+    assert.ok(!characterIntensityBlock('direct').includes('Are you mad? Are you actually mad?'), 'direct must not ship a stock incredulity stack');
+    assert.ok(characterIntensityBlock('gentle').includes('warm bank'), 'gentle lacks the warm bank');
+    assert.ok(!characterIntensityBlock('gentle').includes('ESCALATION BANK'), 'gentle must not escalate');
+});
