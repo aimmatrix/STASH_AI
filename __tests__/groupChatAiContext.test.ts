@@ -54,4 +54,49 @@ describe('group chat AI context', () => {
         // M4 privacy: still no ASKER wallet/income line.
         expect(lines.some((l) => l.startsWith('ASKER (who summoned you)'))).toBe(false);
     });
+
+    // Regression for 2026-09-21: the caller fetched sub-goals from a `sub_goals`
+    // relation that does not exist, so this array was always empty in the real
+    // app and the block below never reached the model. Both earlier cases pass
+    // `subGoals: []`, which is exactly why they could not catch it.
+    it('puts existing sub-goals into the prompt, in goal currency', async () => {
+        const lines = await buildGroupChatAiContextLines({
+            goal: {
+                name: 'Holiday',
+                target_amount: 2500,
+                current_amount: 500,
+                currency_code: 'GBP',
+            },
+            goalNameFallback: 'Goal',
+            profile: { currency_code: 'GBP' },
+            contributions: [],
+            subGoals: [
+                { name: 'Flights', target_amount: 900, current_amount: 300 },
+                { name: 'Hotel', target_amount: 1200, current_amount: 0 },
+            ],
+            memberNames: ['Alice'],
+        });
+        const subGoalLine = lines.find((l) => l.startsWith('SUB-GOALS'));
+        expect(subGoalLine).toBeDefined();
+        expect(subGoalLine).toContain('SUB-GOALS (GBP)');
+        expect(subGoalLine).toContain('Flights: \u00a3300.00 / \u00a3900.00');
+        expect(subGoalLine).toContain('Hotel: \u00a30.00 / \u00a31,200.00');
+    });
+
+    it('omits the sub-goal block entirely when there are none', async () => {
+        const lines = await buildGroupChatAiContextLines({
+            goal: {
+                name: 'Holiday',
+                target_amount: 2500,
+                current_amount: 500,
+                currency_code: 'GBP',
+            },
+            goalNameFallback: 'Goal',
+            profile: { currency_code: 'GBP' },
+            contributions: [],
+            subGoals: [],
+            memberNames: ['Alice'],
+        });
+        expect(lines.some((l) => l.startsWith('SUB-GOALS'))).toBe(false);
+    });
 });
