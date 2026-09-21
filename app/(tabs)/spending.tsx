@@ -2,7 +2,7 @@ import BottomSheet, { BottomSheetModalProvider, BottomSheetView } from '@gorhom/
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as LocalAuthentication from 'expo-local-authentication';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
     ArrowLeft,
     ChevronRight,
@@ -254,6 +254,19 @@ export default function SpendingScreen() {
     const [amountLoading, setAmountLoading] = useState(false);
     const [pendingWithdraw, setPendingWithdraw] = useState<PendingWithdraw | null>(null);
 
+    // A `?stash=` amount handed over by another screen — today the weekly
+    // report, whose "Put £94 in a pot" button knows the amount but not which
+    // pot. It types the figure into the next deposit the user opens, then
+    // clears itself, so the pot stays the user's choice and nothing is moved
+    // without them pressing the button on this screen.
+    const { stash } = useLocalSearchParams<{ stash?: string }>();
+    const pendingStashRef = useRef<string | null>(null);
+    useEffect(() => {
+        const amount = Number(Array.isArray(stash) ? stash[0] : stash);
+        pendingStashRef.current =
+            Number.isFinite(amount) && amount > 0 ? String(Math.floor(amount)) : null;
+    }, [stash]);
+
     const fetchPots = useCallback(async (opts?: { silent?: boolean }) => {
         if (!user) return;
 
@@ -388,7 +401,11 @@ export default function SpendingScreen() {
     const openAmountModal = useCallback((potId: string, mode: 'deposit' | 'withdraw') => {
         setAmountModalPotId(potId);
         setAmountModalMode(mode);
-        setAmountInput('');
+        // A handed-over amount prefills the first deposit and is then spent, so
+        // going back to a pot a second time starts blank like every other time.
+        const prefill = mode === 'deposit' ? pendingStashRef.current : null;
+        pendingStashRef.current = null;
+        setAmountInput(prefill ?? '');
         amountSheetRef.current?.expand();
     }, []);
 

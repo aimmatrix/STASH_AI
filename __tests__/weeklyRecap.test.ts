@@ -20,13 +20,19 @@ jest.mock('../lib/supabase', () => ({
 // budgetCategories is a pure module — no mocks needed
 import {
     aggregateWeeklyRecap,
-    buildWeekChips,
-    buildWeekVerdict,
+    benchmarkLabel,
+    benchmarkTone,
+    buildRecapAction,
+    buildRecapBenchmark,
+    buildRecapHeadline,
+    countNoSpendDays,
+    elapsedDaysFor,
     isQuietWeek,
-    longestNoSpendStreak,
-    recapTone,
+    recapWeekStart,
+    rowsInWindow,
     startOfWeek,
     weekRangeLabel,
+    weeklyPlanFromRows,
     WeeklyRecapData,
     WeeklyTxRow,
 } from '../lib/weeklyRecap';
@@ -247,6 +253,102 @@ describe('aggregateWeeklyRecap — dailySpend', () => {
 
 // ─── Recap copy ───────────────────────────────────────────────────────────────
 
+describe('recapWeekStart', () => {
+    it('reports the week in progress on a Sunday, which is the week that is ending', () => {
+        // Sunday 13 September 2026 → the Monday that opened that same week.
+        expect(recapWeekStart(new Date(2026, 8, 13, 18, 0))).toEqual(new Date(2026, 8, 7));
+    });
+
+    it('looks back a week on a Monday, when the current one is hours old', () => {
+        // Monday 14 September 2026 → the week of 7–13, not the one starting today.
+        expect(recapWeekStart(new Date(2026, 8, 14, 9, 0))).toEqual(new Date(2026, 8, 7));
+    });
+
+    it('reports the week in progress on any other day', () => {
+        expect(recapWeekStart(new Date(2026, 8, 16, 9, 0))).toEqual(new Date(2026, 8, 14));
+    });
+});
+
+describe('rowsInWindow', () => {
+    const rows: WeeklyTxRow[] = [
+        tx({ amount: -10, created_at: new Date(2026, 8, 6, 23, 0).toISOString() }),
+        tx({ amount: -20, created_at: new Date(2026, 8, 7, 0, 0).toISOString() }),
+        tx({ amount: -30, created_at: new Date(2026, 8, 13, 23, 59).toISOString() }),
+        tx({ amount: -40, created_at: new Date(2026, 8, 14, 0, 0).toISOString() }),
+        tx({ amount: -50, created_at: 'not a date' }),
+    ];
+
+    it('includes the first instant and excludes the last', () => {
+        const got = rowsInWindow(rows, new Date(2026, 8, 7), new Date(2026, 8, 14));
+        expect(got.map((r) => r.amount)).toEqual([-20, -30]);
+    });
+
+    it('drops rows whose timestamp will not parse', () => {
+        expect(rowsInWindow(rows, new Date(2026, 8, 1), new Date(2026, 8, 30))).toHaveLength(4);
+    });
+});
+
+describe('elapsedDaysFor', () => {
+    it('is the whole week for a week that has finished', () => {
+        expect(elapsedDaysFor(new Date(2026, 8, 7), new Date(2026, 8, 16, 12, 0))).toBe(7);
+    });
+
+    it('stops at today for the week in progress', () => {
+        // Wednesday of the week that began Monday 14 September.
+        expect(elapsedDaysFor(new Date(2026, 8, 14), new Date(2026, 8, 16, 12, 0))).toBe(3);
+    });
+});
+
+// ─── The plan the week is measured against ───────────────────────────────────
+
+describe('weeklyPlanFromRows', () => {
+    const budgets = [
+        { category_name: 'Food', monthly_limit: 400 },
+        { category_name: 'Transport', monthly_limit: 200 },
+        { category_name: 'Savings', monthly_limit: 800 },
+    ];
+
+    it('divides monthly limits by four and leaves Savings out of the ceiling', () => {
+        expect(weeklyPlanFromRows([], budgets).limit).toBe(150);
+    });
+
+    it('counts spend only in categories that have a budget', () => {
+        const txs = [
+            tx({ amount: -50, category: 'Food' }),
+            tx({ amount: -25, category: 'Transport' }),
+            tx({ amount: -90, category: 'Entertainment' }), // no budget → not measured
+        ];
+        expect(weeklyPlanFromRows(txs, budgets).spent).toBe(75);
+    });
+
+    it('ignores income, pot stashes and goal contributions', () => {
+        const txs = [
+            tx({ amount: 2000, category: 'Food' }),
+            tx({ amount: -100, category: 'Manual Stash' }),
+            tx({ amount: -100, category: 'Goal' }),
+            tx({ amount: -10, category: 'Food' }),
+        ];
+        expect(weeklyPlanFromRows(txs, budgets).spent).toBe(10);
+    });
+
+    it('folds a freeform category onto the canonical one it belongs to', () => {
+        const txs = [tx({ amount: -30, category: 'Groceries' })];
+        expect(weeklyPlanFromRows(txs, budgets).spent).toBe(30);
+    });
+
+    it('reports no ceiling when the user has set no budgets', () => {
+        expect(weeklyPlanFromRows([tx({ amount: -30 })], [])).toEqual({ limit: 0, spent: 0 });
+    });
+
+    it('treats a zero monthly limit as no budget for that category', () => {
+        const rows = [{ category_name: 'Food', monthly_limit: 0 }];
+        const plan = weeklyPlanFromRows([tx({ amount: -30, category: 'Food' })], rows);
+        expect(plan).toEqual({ limit: 0, spent: 0 });
+    });
+});
+
+// ─── Recap copy ───────────────────────────────────────────────────────────────
+
 describe('recap copy', () => {
     const money = (n: number) => `£${n.toFixed(2)}`;
     const moneyWhole = (n: number) => `£${Math.round(n)}`;
@@ -267,116 +369,219 @@ describe('recap copy', () => {
         };
     }
 
-    it('calls a week with nothing in it quiet', () => {
-        const d = recap();
-        expect(isQuietWeek(d)).toBe(true);
-        expect(buildWeekVerdict(d, fmt)).toBe('A quiet week — nothing moved yet');
-        expect(buildWeekChips(d, fmt, 7).tone).toBe('nudge');
-    });
-
-    it('leads with the surplus on a positive week', () => {
-        const d = recap({ income: 1000, spent: 900, net: 100 });
-        expect(recapTone(d)).toBe('positive');
-        expect(buildWeekVerdict(d, fmt)).toBe('You kept £100.00 more than you spent');
-    });
-
-    it('names the culprit when one category dominates a losing week', () => {
-        const d = recap({
-            income: 100,
-            spent: 300,
-            net: -200,
-            allCategories: [
-                { category: 'Eating out', amount: 200 },
-                { category: 'Transport', amount: 100 },
-            ],
+    /** A week that spent `spent`, all of it in one named category. */
+    function week(spent: number, categories: [string, number][] = []): WeeklyRecapData {
+        const allCategories = categories.map(([category, amount]) => ({ category, amount }));
+        return recap({
+            spent,
+            allCategories,
+            topCategories: allCategories.slice(0, 3),
+            dailySpend: [spent, 0, 0, 0, 0, 0, 0],
         });
-        expect(recapTone(d)).toBe('negative');
-        expect(buildWeekVerdict(d, fmt)).toBe('A spendy week — mostly eating out');
-    });
+    }
 
-    it('falls back to the shortfall when spend is spread evenly', () => {
-        const d = recap({
-            income: 100,
-            spent: 300,
-            net: -200,
-            allCategories: [
-                { category: 'A', amount: 75 },
-                { category: 'B', amount: 75 },
-                { category: 'C', amount: 75 },
-                { category: 'D', amount: 75 },
-            ],
+    describe('buildRecapBenchmark', () => {
+        it('prefers the user’s own plan over any comparison we invent', () => {
+            const b = buildRecapBenchmark(week(400), { limit: 360, spent: 412 }, 300);
+            expect(b).toEqual({ kind: 'plan', delta: 52, limit: 360 });
         });
-        expect(buildWeekVerdict(d, fmt)).toBe('You spent £200.00 more than came in');
-    });
 
-    it('collects wins on a positive week', () => {
-        const d = recap({
-            income: 1000,
-            spent: 400,
-            net: 600,
-            goalContributions: [{ name: 'Goa trip', amount: 50 }],
-            stashedInPots: 25,
-            windfall: 120,
-            dailySpend: [0, 0, 0, 400, 0, 0, 0],
+        it('falls back to last week when no budget is set', () => {
+            const b = buildRecapBenchmark(week(340), { limit: 0, spent: 0 }, 300);
+            expect(b).toEqual({ kind: 'lastWeek', delta: 40, lastWeek: 300 });
         });
-        const chips = buildWeekChips(d, fmt, 7);
-        expect(chips.tone).toBe('good');
-        expect(chips.label).toBe('Wins this week');
-        expect(chips.chips.map((c) => c.label)).toEqual([
-            '£50.00 to Goa trip 🎯',
-            '£25.00 locked in pots 🔒',
-            '3-day no-spend streak',
-            '£120.00 windfall landed ✨',
-        ]);
-    });
 
-    it('gives a losing week exactly one suggestion', () => {
-        const d = recap({
-            income: 100,
-            spent: 300,
-            net: -200,
-            stashedInPots: 25,
-            allCategories: [{ category: 'Eating out', amount: 250 }],
+        it('has nothing to compare on a first week with no budget', () => {
+            expect(buildRecapBenchmark(week(340), null, 0)).toEqual({ kind: 'none', delta: 0 });
+            expect(buildRecapBenchmark(week(340), null, null)).toEqual({ kind: 'none', delta: 0 });
         });
-        const chips = buildWeekChips(d, fmt, 7);
-        expect(chips.tone).toBe('nudge');
-        expect(chips.chips).toHaveLength(1);
-        expect(chips.chips[0].label).toBe('Eating out was 83% — try a £200 cap 💡');
-    });
 
-    it('falls back to the two-decimal formatter when no whole-unit one is given', () => {
-        const d = recap({
-            income: 100,
-            spent: 300,
-            net: -200,
-            allCategories: [{ category: 'Eating out', amount: 250 }],
+        it('rounds the delta to the penny rather than leaving float dust', () => {
+            const b = buildRecapBenchmark(week(0), { limit: 0.1, spent: 0.3 }, null);
+            expect(b.delta).toBe(0.2);
         });
-        expect(buildWeekChips(d, { money }, 7).chips[0].label).toBe(
-            'Eating out was 83% — try a £200.00 cap 💡',
-        );
     });
 
-    it('never claims a win on a week with activity but nothing to celebrate', () => {
-        const d = recap({ income: 500, spent: 500, net: 0, dailySpend: [500, 0, 0, 0, 0, 0, 0] });
-        const chips = buildWeekChips(d, fmt, 1);
-        expect(chips.tone).toBe('good');
-        expect(chips.chips).toEqual([{ key: 'black', label: 'You stayed in the black ✅' }]);
+    describe('benchmarkLabel', () => {
+        it('names the plan when there is one', () => {
+            const over = buildRecapBenchmark(week(412), { limit: 360, spent: 412 }, null);
+            expect(benchmarkLabel(over, fmt)).toBe('£52.00 over your plan');
+
+            const under = buildRecapBenchmark(week(266), { limit: 360, spent: 266 }, null);
+            expect(benchmarkLabel(under, fmt)).toBe('£94.00 under your plan');
+        });
+
+        it('names last week when there is no plan', () => {
+            const b = buildRecapBenchmark(week(340), null, 300);
+            expect(benchmarkLabel(b, fmt)).toBe('£40.00 more than last week');
+        });
+
+        it('says level rather than an amount of zero', () => {
+            const plan = buildRecapBenchmark(week(360), { limit: 360, spent: 360 }, null);
+            expect(benchmarkLabel(plan, fmt)).toBe('Exactly on your plan');
+            expect(benchmarkLabel(buildRecapBenchmark(week(300), null, 300), fmt)).toBe(
+                'The same as last week',
+            );
+        });
+
+        it('draws no line at all when there is nothing to compare against', () => {
+            expect(benchmarkLabel({ kind: 'none', delta: 0 }, fmt)).toBeNull();
+        });
+
+        it('does not call a rounding error an overspend', () => {
+            const b = buildRecapBenchmark(week(0), { limit: 100, spent: 100.001 }, null);
+            expect(benchmarkTone(b)).toBe('level');
+        });
+    });
+
+    describe('buildRecapHeadline', () => {
+        it('tells an empty week what to do', () => {
+            const d = recap();
+            expect(isQuietWeek(d)).toBe(true);
+            expect(buildRecapHeadline(d, { kind: 'none', delta: 0 }, fmt, 7)).toBe(
+                'Nothing recorded yet. Add a spend and this fills in.',
+            );
+        });
+
+        it('names the culprit and the cap that would have held', () => {
+            const d = week(412, [['Eating out', 138], ['Groceries', 96]]);
+            const b = buildRecapBenchmark(d, { limit: 360, spent: 412 }, null);
+            expect(buildRecapHeadline(d, b, fmt, 7)).toBe(
+                'Eating out was 33% of it. A £110 cap next week keeps you under.',
+            );
+        });
+
+        it('says so plainly when no single category did it', () => {
+            const d = week(400, [
+                ['Food', 100],
+                ['Transport', 100],
+                ['Bills', 100],
+                ['Shopping', 100],
+            ]);
+            const b = buildRecapBenchmark(d, { limit: 360, spent: 400 }, null);
+            expect(buildRecapHeadline(d, b, fmt, 7)).toBe(
+                'No one thing did it — Food was the biggest at £100.00.',
+            );
+        });
+
+        it('counts the quiet days on a week that came in under', () => {
+            const d = recap({
+                spent: 266,
+                allCategories: [{ category: 'Groceries', amount: 266 }],
+                dailySpend: [200, 0, 0, 66, 0, 0, 0],
+            });
+            const b = buildRecapBenchmark(d, { limit: 360, spent: 266 }, null);
+            expect(buildRecapHeadline(d, b, fmt, 7)).toBe(
+                '5 no-spend days, and you came in under. Nothing to fix.',
+            );
+        });
+
+        it('does not count days that have not happened yet as quiet', () => {
+            const d = recap({
+                spent: 266,
+                allCategories: [{ category: 'Groceries', amount: 266 }],
+                dailySpend: [266, 0, 0, 0, 0, 0, 0],
+            });
+            const b = buildRecapBenchmark(d, { limit: 360, spent: 266 }, null);
+            // Tuesday: one elapsed day after Monday's spend, so no quiet days yet.
+            expect(buildRecapHeadline(d, b, fmt, 2)).toBe('You came in under. Nothing to fix.');
+        });
+
+        it('describes the week when there is nothing to measure it against', () => {
+            const d = week(150, [['Food', 90], ['Transport', 60]]);
+            expect(buildRecapHeadline(d, { kind: 'none', delta: 0 }, fmt, 7)).toBe(
+                'Food took the biggest share, at £90.00.',
+            );
+        });
+
+        it('never scolds — an overspend is described, not judged', () => {
+            const d = week(412, [['Eating out', 138]]);
+            const b = buildRecapBenchmark(d, { limit: 360, spent: 412 }, null);
+            const line = buildRecapHeadline(d, b, fmt, 7).toLowerCase();
+            expect(line).not.toMatch(/too much|should|careless|overspent|bad/);
+        });
+    });
+
+    describe('buildRecapAction', () => {
+        it('asks an empty week for its first transaction', () => {
+            expect(buildRecapAction(recap(), { kind: 'none', delta: 0 }, fmt)).toEqual({
+                kind: 'add',
+                label: 'Add a spend',
+            });
+        });
+
+        it('caps the category that broke the week, a fifth under what it cost', () => {
+            const d = week(412, [['Eating out', 138], ['Groceries', 96]]);
+            const b = buildRecapBenchmark(d, { limit: 360, spent: 412 }, null);
+            expect(buildRecapAction(d, b, fmt)).toEqual({
+                kind: 'cap',
+                // The button names the budget the editor will open, not the
+                // freeform transaction category above it.
+                category: 'Food',
+                weeklyCap: 110,
+                label: 'Cap Food at £110 a week',
+            });
+        });
+
+        it('offers to bank what a good week left over', () => {
+            const d = week(266, [['Groceries', 266]]);
+            const b = buildRecapBenchmark(d, { limit: 360, spent: 266 }, null);
+            expect(buildRecapAction(d, b, fmt)).toEqual({
+                kind: 'stash',
+                amount: 94,
+                label: 'Put £94 in a pot',
+            });
+        });
+
+        it('rounds the amount to bank down to a whole unit', () => {
+            const d = week(100, [['Groceries', 100]]);
+            const b = buildRecapBenchmark(d, { limit: 113.72, spent: 100 }, null);
+            expect(buildRecapAction(d, b, fmt)).toMatchObject({ kind: 'stash', amount: 13 });
+        });
+
+        it('does not offer to bank a few pence', () => {
+            const d = week(100, [['Groceries', 100]]);
+            const b = buildRecapBenchmark(d, { limit: 100.4, spent: 100 }, null);
+            expect(buildRecapAction(d, b, fmt)).toEqual({ kind: 'done', label: 'Done' });
+        });
+
+        it('has nothing to propose on a week that is exactly level', () => {
+            const d = week(360, [['Groceries', 360]]);
+            const b = buildRecapBenchmark(d, { limit: 360, spent: 360 }, null);
+            expect(buildRecapAction(d, b, fmt)).toEqual({ kind: 'done', label: 'Done' });
+        });
+
+        it('never proposes a cap under the floor, however small the category', () => {
+            const d = week(4, [['Coffee', 4]]);
+            const b = buildRecapBenchmark(d, { limit: 1, spent: 4 }, null);
+            expect(buildRecapAction(d, b, fmt)).toMatchObject({ weeklyCap: 10 });
+        });
+    });
+
+    it('agrees with the benchmark: the sentence and the button describe one week', () => {
+        const d = week(412, [['Eating out', 138], ['Groceries', 96]]);
+        const b = buildRecapBenchmark(d, { limit: 360, spent: 412 }, null);
+        const action = buildRecapAction(d, b, fmt);
+        expect(action.kind).toBe('cap');
+        // The cap named in the sentence is the cap the button sets.
+        expect(buildRecapHeadline(d, b, fmt, 7)).toContain('£110');
+        expect(action).toMatchObject({ weeklyCap: 110 });
     });
 });
 
-describe('longestNoSpendStreak', () => {
+describe('countNoSpendDays', () => {
     it('counts only days that have already happened', () => {
         // Spent on Monday, nothing since — but it is only Wednesday.
-        expect(longestNoSpendStreak([10, 0, 0, 0, 0, 0, 0], 3)).toBe(2);
-        expect(longestNoSpendStreak([10, 0, 0, 0, 0, 0, 0], 7)).toBe(6);
+        expect(countNoSpendDays([10, 0, 0, 0, 0, 0, 0], 3)).toBe(2);
+        expect(countNoSpendDays([10, 0, 0, 0, 0, 0, 0], 7)).toBe(6);
     });
 
-    it('returns the longest run, not the last one', () => {
-        expect(longestNoSpendStreak([0, 0, 0, 5, 0, 0, 5], 7)).toBe(3);
+    it('counts every quiet day, not just the longest run of them', () => {
+        expect(countNoSpendDays([0, 0, 0, 5, 0, 0, 5], 7)).toBe(5);
     });
 
     it('is zero when every elapsed day had spend', () => {
-        expect(longestNoSpendStreak([1, 2, 3, 4, 5, 6, 7], 7)).toBe(0);
+        expect(countNoSpendDays([1, 2, 3, 4, 5, 6, 7], 7)).toBe(0);
     });
 });
 

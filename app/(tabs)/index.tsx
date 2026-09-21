@@ -64,6 +64,8 @@ import {
   setSolonContactPreference,
   type SolonContactMethod,
 } from '../../lib/solonContactPreference';
+import { canonicalizeBudgetCategory } from '../../lib/budgetCategories';
+import { WEEKS_PER_MONTH } from '../../lib/budgetPeriod';
 import { AtlasCheckinCard } from '../../components/AtlasCheckinCard';
 import { SubscriptionCarousel } from '../../components/SubscriptionCarousel';
 import { UkTaxCard } from '../../components/UkTaxCard';
@@ -2212,6 +2214,37 @@ export default function DashboardScreen() {
     setBudgetProposal({ limits, rationale });
     setBudgetModalVisible(true);
   }, []);
+
+  // ── The weekly report's one button ────────────────────────────────────────
+  //
+  // The report knows what to do; it does not know how budgets or pots work, so
+  // the dashboard owns the wiring. Each of these runs after the sheet closes
+  // itself, so the editor or the next screen is never stacked behind it.
+
+  /**
+   * Cap one category. The report proposes a WEEKLY figure (it reports a week);
+   * category_budgets stores monthly limits, so it is multiplied back up by the
+   * same WEEKS_PER_MONTH the whole app divides by — the editor then shows the
+   * monthly field with "≈ {weekly}/wk" under it, matching the button's promise.
+   */
+  const handleRecapSetCap = useCallback((category: string, weeklyCap: number) => {
+    const canon = canonicalizeBudgetCategory(category);
+    const limits = { ...(data?.categoryLimitsRaw ?? {}), [canon]: weeklyCap * WEEKS_PER_MONTH };
+    handleBudgetRebalanceApply(
+      limits,
+      `A ${canon.toLowerCase()} cap, from your weekly report.`,
+    );
+  }, [data?.categoryLimitsRaw, handleBudgetRebalanceApply]);
+
+  /** Bank what a good week left over: pots, with the amount already typed in. */
+  const handleRecapStash = useCallback((amount: number) => {
+    router.push(`/spending?stash=${encodeURIComponent(String(amount))}` as Href);
+  }, [router]);
+
+  /** An empty week's only useful action. */
+  const handleRecapAddSpend = useCallback(() => {
+    bottomSheetRef.current?.expand();
+  }, []);
   // Text half of a Solon-flag tap — the pre-existing Atlas route, unchanged.
   const routeSolonFlagToAtlas = useCallback((payload: SolonTapPayload) => {
     router.push(`/assistant/atlas?solonFlag=${encodeURIComponent(JSON.stringify(payload))}` as Href);
@@ -3849,6 +3882,9 @@ export default function DashboardScreen() {
             }}
             userId={user?.id}
             currencyCode={currencyCode}
+            onSetCap={handleRecapSetCap}
+            onStash={handleRecapStash}
+            onAddSpend={handleRecapAddSpend}
           />
 
           {/* "Roast Me" — one-time invite into the Atlas roast */}

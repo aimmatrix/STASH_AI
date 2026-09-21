@@ -38,6 +38,7 @@ import { WALLET_NAME_TRANSLATIONS } from './walletNameStrings';
 import { HERO_TRANSLATIONS } from './heroStrings';
 import { SOLON_METHOD_TRANSLATIONS } from './solonMethodStrings';
 import { RECAP_TRANSLATIONS } from './recapStrings';
+import { WEEKLY_REPORT_TRANSLATIONS } from './weeklyReportStrings';
 import { FEEDBACK_TRANSLATIONS } from './feedbackStrings';
 import { RETENTION_TRANSLATIONS } from './retentionStrings';
 import { GAPFILL_TRANSLATIONS } from './gapfillStrings';
@@ -122,6 +123,11 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     if (solonMethod) Object.assign(table, solonMethod);
     const recap = RECAP_TRANSLATIONS[code];
     if (recap) Object.assign(table, recap);
+
+    // Weekly report sheet (components/WeeklyRecapModal.tsx) — own module, same
+    // reason as the modules above.
+    const weeklyReport = WEEKLY_REPORT_TRANSLATIONS[code];
+    if (weeklyReport) Object.assign(table, weeklyReport);
 
     // 11. "Name your bank" sheet copy (components/BankNameSheet.tsx) — own
     // module, same reason as the modules above.

@@ -1,56 +1,60 @@
 // components/WeeklyRecapModal.tsx
 //
-// "Your Week in Money" — the Monday recap sheet.
+// The weekly report — the sheet that opens on Sunday, and from the dashboard's
+// insight card.
 //
-// Ported from the "Week in Money" Claude Design comp
-// (claude.ai/design project 116a1e98-0c8a-436c-a0f4-cd655799486a).
+// It answers one question, in this order: how much did I spend, was that
+// alright, and what do I do about it. So the sheet is a hero figure, one line
+// comparing it to the user's plan (or, for the many users with no plan set, to
+// last week), one sentence, the three categories that made up the number, and
+// one button that acts on it — cap the category that broke the week, bank what
+// a good week left over, or record the first spend of an empty one.
 //
-// The comp's argument is that a recap is a *verdict*, not a report: one
-// sentence, one big number, and only then the breakdown. So the sheet leads
-// with a headline and a 52pt monospace net figure over a tinted gradient, and
-// the whole header changes temperature with the week — emerald when the user
-// kept money, muted red (#F87171, never alarm red) when they didn't. Below it
-// the breakdown is ranked with bars rather than listed, and the week closes
-// with either wins or exactly ONE suggestion. A losing week never gets a list
-// of things you did wrong.
+// Deliberately absent, all of which this sheet used to carry:
 //
-// Deltas from the web comp, and why:
+//  • The net figure as the hero. Most weeks have no payday in them, so net was
+//    negative on a perfectly normal week and the sheet opened by calling it a
+//    loss. Spend is the number the user can act on.
+//  • An In / Spent / Net row restating the hero three ways.
+//  • A "+N more" drawer over the top three categories. The four smallest
+//    categories in a week have never changed anyone's mind.
+//  • Wins and nudge chips. A row of emoji pills is decoration; the one
+//    suggestion worth making is now the button.
+//  • The spend-by-day chart. It is a shape, not a decision.
+//  • A "Got it" button, which only closed the sheet it was already easy to
+//    dismiss.
 //
-//  • Percentage bar heights become pixel heights off a fixed CHART_HEIGHT.
-//    A `height: '60%'` child needs a definite parent height in Yoga, and the
-//    day columns are flex children — computing the pixels is one line and
-//    removes the dependency entirely.
-//
-//  • Nothing relies on `overflow: hidden` to round a child: the category bar
-//    fill carries its own borderRadius, because clipping an absolutely- or
-//    fully-filled child is unreliable on iOS Fabric.
-//
-//  • Days that haven't happened yet render as a flat stub rather than a
-//    zero-height bar, so Tuesday's chart doesn't look like a week of nothing.
-//
-//  • Interpolated copy is translated as a template (translateUiString) and
-//    filled afterwards — <Text> can only auto-translate whole static strings.
+// Design source: the "Weekly Report Redesign" canvas
+// (claude.ai/artifact/BBX1j7isuFVYKNkATUNZnE). Colours, radii and type come
+// from constants/designTokens rather than the sheet's old bespoke near-black.
 
-import { LinearGradient } from 'expo-linear-gradient';
-import { ArrowUpRight, X } from 'lucide-react-native';
+import { ArrowUpRight, TrendingDown, TrendingUp, X } from 'lucide-react-native';
 import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, ScrollView, Share, StyleSheet, View } from 'react-native';
 import { CurrencyCode, formatMoney, formatMoneyWhole } from '../constants/Currencies';
-import { moneyFont } from '../constants/designTokens';
-import { getWeekWindow } from '../lib/budgetPeriod';
+import { accent, border, moneyFont, radius, surface, text as textColor } from '../constants/designTokens';
+import { iconForCategory } from '../lib/categoryIcon';
 import { formatIsolatedAmount } from '../lib/currencyBidi';
 import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 import { supabase } from '../lib/supabase';
-import { emojiForCategory } from '../lib/transactionEmoji';
 import {
+    CategoryBudgetRow,
+    RecapAction,
     WeeklyRecapData,
+    WeeklyTxRow,
     aggregateWeeklyRecap,
-    buildWeekChips,
-    buildWeekVerdict,
-    isQuietWeek,
-    recapTone,
-    startOfWeek,
+    benchmarkLabel,
+    benchmarkTone,
+    buildRecapAction,
+    buildRecapBenchmark,
+    buildRecapHeadline,
+    elapsedDaysFor,
+    isWeekInProgress,
+    recapWeekStart,
+    rowsInWindow,
+    weekEnd,
     weekRangeLabel,
+    weeklyPlanFromRows,
 } from '../lib/weeklyRecap';
 import { Pressable } from './Pressable';
 import { ScreenOverlay, useScreenOverlaySafeInsets } from './ScreenOverlay';
@@ -61,15 +65,27 @@ interface Props {
     onClose: () => void;
     userId: string | undefined;
     currencyCode: string;
+    /**
+     * Open the budget editor with a weekly cap proposed for one category. The
+     * sheet knows what to cap and by how much; it does not know how budgets are
+     * stored, so the dashboard wires this to the editor.
+     */
+    onSetCap?: (category: string, weeklyCap: number) => void;
+    /** Send the user to pots with this amount ready to put away. */
+    onStash?: (amount: number) => void;
+    /** Open the add-transaction sheet — the only useful action on an empty week. */
+    onAddSpend?: () => void;
 }
 
-/** Height of the spend-by-day chart's plot area, in points. */
-const CHART_HEIGHT = 48;
-/** Height of the stub drawn for a zero-spend or not-yet-happened day. */
-const STUB_HEIGHT = 2;
+/**
+ * Attention amber, for the one week where something needs doing. Not red: going
+ * over a self-set weekly cap is a thing to adjust, not an emergency.
+ */
+const WARN = '#fbbf24';
+const WARN_WASH = 'rgba(245,158,11,0.12)';
 
-/** Ranked red ramp for the "where it went" bars — first place is the loudest. */
-const BAR_COLORS = ['#EF4444', 'rgba(239,68,68,0.55)', 'rgba(239,68,68,0.32)'];
+/** Emerald ramp for the category bars, loudest first. */
+const BAR_GOOD = ['#10b981', 'rgba(16,185,129,0.55)', 'rgba(16,185,129,0.32)'];
 
 const EMPTY_RECAP: WeeklyRecapData = {
     spent: 0,
@@ -83,31 +99,44 @@ const EMPTY_RECAP: WeeklyRecapData = {
     windfall: 0,
 };
 
-function dayOfWeek(weekStart: Date, index: number): Date {
-    return new Date(weekStart.getFullYear(), weekStart.getMonth(), weekStart.getDate() + index);
-}
-
-export function WeeklyRecapModal({ visible, onClose, userId, currencyCode }: Props) {
+export function WeeklyRecapModal({
+    visible,
+    onClose,
+    userId,
+    currencyCode,
+    onSetCap,
+    onStash,
+    onAddSpend,
+}: Props) {
     // Overlay-space insets: the tab bar under this overlay already consumed the
     // home-indicator inset, so raw useSafeAreaInsets() would double-pad.
     const insets = useScreenOverlaySafeInsets();
     const [loading, setLoading] = useState(true);
     const [data, setData] = useState<WeeklyRecapData | null>(null);
-    const [weekStart, setWeekStart] = useState<Date>(() => startOfWeek());
-    const [expanded, setExpanded] = useState(false);
+    const [week, setWeek] = useState<Date>(() => recapWeekStart());
+    const [lastWeekSpent, setLastWeekSpent] = useState<number | null>(null);
+    const [budgetRows, setBudgetRows] = useState<CategoryBudgetRow[]>([]);
+    // The reported week's rows, kept alongside the aggregate: the plan fold
+    // needs raw rows to tell budgeted spend from the rest.
+    const [planRows, setPlanRows] = useState<WeeklyTxRow[]>([]);
 
     useEffect(() => {
         if (!visible || !userId) return;
         let cancelled = false;
 
-        // Collapse the "+N more" drawer between openings — the sheet is a
-        // summary first every time it appears.
-        setExpanded(false);
-
         const load = async () => {
             setLoading(true);
-            const week = startOfWeek();
-            setWeekStart(week);
+            // The week that is ending, not always the one in progress — see
+            // recapWeekStart. On a Monday that is the week just finished.
+            const reported = recapWeekStart();
+            const end = weekEnd(reported);
+            const previous = new Date(
+                reported.getFullYear(),
+                reported.getMonth(),
+                reported.getDate() - 7,
+            );
+            setWeek(reported);
+
             try {
                 // Single authoritative source: the transactions log.
                 //
@@ -115,26 +144,43 @@ export function WeeklyRecapModal({ visible, onClose, userId, currencyCode }: Pro
                 // useGoals.addSavings(). Pot stashes are tagged
                 // `category = 'Manual Stash'` by lib/wallet.moveMoneyToPot().
                 // Both insert a transaction row at the moment the action
-                // happens, so a date-range query gives an accurate picture
-                // of what the user actually did this week (instead of using
-                // goals.updated_at / pots.updated_at which can be touched
-                // for other reasons).
-                const { data: txs } = await supabase
-                    .from('transactions')
-                    .select('amount, category, merchant, is_one_off, created_at')
-                    .eq('user_id', userId)
-                    .gte('created_at', week.toISOString());
+                // happens, so a date-range query gives an accurate picture of
+                // what the user actually did (instead of using goals.updated_at
+                // / pots.updated_at, which can be touched for other reasons).
+                //
+                // Two weeks in one query: the week being reported, and the one
+                // before it, which is the benchmark for a user who has set no
+                // budget. Splitting in JS costs nothing and saves a round trip.
+                const [{ data: txs }, { data: budgets }] = await Promise.all([
+                    supabase
+                        .from('transactions')
+                        .select('amount, category, merchant, is_one_off, created_at')
+                        .eq('user_id', userId)
+                        .gte('created_at', previous.toISOString())
+                        .lt('created_at', end.toISOString()),
+                    supabase
+                        .from('category_budgets')
+                        .select('category_name, monthly_limit')
+                        .eq('user_id', userId),
+                ]);
 
-                // Delegate to the shared pure aggregation — same logic as the
-                // weekly push notification body so the two surfaces always agree.
-                const result = aggregateWeeklyRecap(txs || [], week);
+                const rows = txs || [];
+                const thisWeek = rowsInWindow(rows, reported, end);
+                const priorWeek = rowsInWindow(rows, previous, reported);
 
-                if (!cancelled) {
-                    setData(result);
-                }
+                if (cancelled) return;
+                setData(aggregateWeeklyRecap(thisWeek, reported));
+                setLastWeekSpent(aggregateWeeklyRecap(priorWeek, previous).spent);
+                setBudgetRows((budgets || []) as CategoryBudgetRow[]);
+                // The plan is measured over the same rows the sheet aggregates,
+                // so "over your plan" can never describe a different week.
+                setPlanRows(thisWeek);
             } catch {
                 if (!cancelled) {
                     setData(EMPTY_RECAP);
+                    setLastWeekSpent(null);
+                    setBudgetRows([]);
+                    setPlanRows([]);
                 }
             } finally {
                 if (!cancelled) setLoading(false);
@@ -148,7 +194,7 @@ export function WeeklyRecapModal({ visible, onClose, userId, currencyCode }: Pro
     }, [visible, userId]);
 
     const money = (n: number) => formatMoney(n, currencyCode as CurrencyCode);
-    /** Round-number money for suggested targets — "try a £390 cap", not "£390.00". */
+    /** Round-number money for proposed targets — "a £390 cap", not "£390.00". */
     const moneyWhole = (n: number) => formatMoneyWhole(n, currencyCode as CurrencyCode);
     /** Standalone figure — isolated so an Arabic-script symbol can't reorder it. */
     const figure = (s: string) => formatIsolatedAmount('', s);
@@ -156,72 +202,53 @@ export function WeeklyRecapModal({ visible, onClose, userId, currencyCode }: Pro
     const view = useMemo(() => {
         if (!data) return null;
 
-        const elapsed = getWeekWindow(new Date(), 1).daysElapsed;
-        const positive = recapTone(data) === 'positive';
         const fmt = { money, moneyWhole, t: translateUiString };
+        const elapsed = elapsedDaysFor(week);
+        const plan = weeklyPlanFromRows(planRows, budgetRows);
+        const benchmark = buildRecapBenchmark(data, plan, lastWeekSpent);
+        const tone = benchmarkTone(benchmark);
 
-        const netStr = data.net >= 0 ? `+${money(data.net)}` : money(data.net);
         const top = data.allCategories.slice(0, 3);
-        const rest = data.allCategories.slice(3);
         const topAmount = top[0]?.amount ?? 0;
+        const over = tone === 'over';
 
-        // Scale and pick the peak from the part of the week that has happened.
-        // Mid-week, a bar scaled against a day still in the future would read as
-        // a quiet day, and "peak Friday" on a Tuesday is nonsense.
-        const soFar = data.dailySpend.slice(0, elapsed);
-        const max = Math.max(0, ...soFar);
-        const peakIndex = max > 0 ? soFar.indexOf(max) : -1;
+        const saved = data.stashedInPots + data.goalContributions.reduce((s, g) => s + g.amount, 0);
+        const savedInto = data.goalContributions.map((g) => g.name);
 
         return {
-            positive,
-            weekLabel: weekRangeLabel(weekStart),
-            verdict: buildWeekVerdict(data, fmt),
-            netStr,
-            netColor: data.net >= 0 ? '#10B981' : '#F87171',
-            chips: buildWeekChips(data, fmt, elapsed),
-            quiet: isQuietWeek(data),
-            top: top.map((c, i) => ({
+            weekLabel: weekRangeLabel(week),
+            spent: figure(money(data.spent)),
+            benchmark: benchmarkLabel(benchmark, fmt),
+            tone,
+            headline: buildRecapHeadline(data, benchmark, fmt, elapsed),
+            action: buildRecapAction(data, benchmark, fmt),
+            categories: top.map((c, i) => ({
                 ...c,
-                emoji: emojiForCategory(c.category) ?? '🏷️',
-                bar: BAR_COLORS[i] ?? BAR_COLORS[BAR_COLORS.length - 1],
+                Icon: iconForCategory(c.category),
+                // The category that broke the week is the one the button acts
+                // on, so it is the one marked. Everything else stays emerald.
+                warn: over && i === 0,
+                bar: over && i === 0 ? WARN : (BAR_GOOD[i] ?? BAR_GOOD[BAR_GOOD.length - 1]),
                 /** Percent of the largest category, floored so a tiny slice still reads. */
                 widthPct: topAmount > 0 ? Math.max(4, (c.amount / topAmount) * 100) : 0,
             })),
-            rest: rest.map((c) => ({
-                ...c,
-                emoji: emojiForCategory(c.category) ?? '🏷️',
-            })),
-            peakDay:
-                peakIndex >= 0
-                    ? new Intl.DateTimeFormat(undefined, { weekday: 'long' }).format(
-                          dayOfWeek(weekStart, peakIndex),
-                      )
+            saved,
+            savedLabel:
+                saved > 0
+                    ? fillTokens(translateUiString('Saved {amount}'), {
+                          '{amount}': money(saved),
+                      })
                     : null,
-            days: data.dailySpend.map((amount, i) => {
-                const future = i >= elapsed;
-                const height =
-                    future || max <= 0
-                        ? STUB_HEIGHT
-                        : Math.max(STUB_HEIGHT, Math.round((amount / max) * CHART_HEIGHT));
-                return {
-                    key: i,
-                    height,
-                    color: future
-                        ? 'rgba(148,163,184,0.14)'
-                        : amount > 0 && amount === max
-                          ? '#10B981'
-                          : amount > 0
-                            ? 'rgba(16,185,129,0.28)'
-                            : 'rgba(16,185,129,0.16)',
-                    label: new Intl.DateTimeFormat(undefined, { weekday: 'narrow' }).format(
-                        dayOfWeek(weekStart, i),
-                    ),
-                };
-            }),
+            savedInto:
+                savedInto.length > 0
+                    ? fillTokens(translateUiString('Into {names}'), {
+                          '{names}': savedInto.join(', '),
+                      })
+                    : translateUiString('Into your pots'),
         };
         // `money` closes over currencyCode; everything else is state.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [data, weekStart, currencyCode]);
+    }, [data, week, currencyCode, lastWeekSpent, budgetRows, planRows]);
 
     const onShare = async () => {
         if (!data || !view) return;
@@ -229,12 +256,12 @@ export function WeeklyRecapModal({ visible, onClose, userId, currencyCode }: Pro
             fillTokens(translateUiString('My week in money · {range}'), {
                 '{range}': view.weekLabel,
             }),
-            view.verdict,
-            fillTokens(translateUiString('In {income} · Spent {spent} · Net {net}'), {
-                '{income}': money(data.income),
-                '{spent}': money(data.spent),
-                '{net}': view.netStr,
-            }),
+            view.benchmark
+                ? fillTokens(translateUiString('Spent {spent} — {benchmark}'), {
+                      '{spent}': money(data.spent),
+                      '{benchmark}': view.benchmark.toLowerCase(),
+                  })
+                : fillTokens(translateUiString('Spent {spent}'), { '{spent}': money(data.spent) }),
         ];
         try {
             await Share.share({ message: lines.join('\n') });
@@ -243,23 +270,41 @@ export function WeeklyRecapModal({ visible, onClose, userId, currencyCode }: Pro
         }
     };
 
-    const netFontSize = view
-        ? view.netStr.length > 12
-            ? 36
-            : view.netStr.length > 9
-              ? 44
-              : 52
-        : 52;
+    const runAction = (action: RecapAction) => {
+        switch (action.kind) {
+            case 'cap':
+                onClose();
+                onSetCap?.(action.category, action.weeklyCap);
+                return;
+            case 'stash':
+                onClose();
+                onStash?.(action.amount);
+                return;
+            case 'add':
+                onClose();
+                onAddSpend?.();
+                return;
+            default:
+                onClose();
+        }
+    };
+
+    /** A long category name would push the label onto three lines. */
+    const actionFontSize = view && view.action.label.length > 30 ? 15 : 17;
+
+    const benchmarkColor = view?.tone === 'over' ? WARN : accent.light;
+    const BenchmarkIcon = view?.tone === 'over' ? TrendingUp : TrendingDown;
 
     return (
-        // In-tree overlay, not a native Modal — see components/ScreenOverlay.tsx (dashboard freeze class).
+        // In-tree overlay, not a native Modal — see components/ScreenOverlay.tsx
+        // (dashboard freeze class).
         <ScreenOverlay visible={visible} animationType="slide" onRequestClose={onClose}>
             <View style={styles.backdrop}>
                 <Pressable
                     style={StyleSheet.absoluteFill}
                     onPress={onClose}
                     accessibilityRole="button"
-                    accessibilityLabel="Dismiss weekly recap"
+                    accessibilityLabel={translateUiString('Dismiss weekly report')}
                 />
 
                 <View style={styles.sheet}>
@@ -267,56 +312,31 @@ export function WeeklyRecapModal({ visible, onClose, userId, currencyCode }: Pro
                         <View style={styles.grabber} />
                     </View>
 
-                    <LinearGradient
-                        colors={
-                            view && !view.positive ? ['#2b1a1a', '#0a0a0a'] : ['#0f3d2e', '#0a0a0a']
-                        }
-                        style={styles.header}
-                    >
-                        <View style={styles.headerRow}>
-                            <Text
-                                style={[
-                                    styles.eyebrow,
-                                    { color: view && !view.positive ? '#F87171' : '#34D399' },
-                                ]}
-                                translate={false}
-                            >
-                                {view ? view.weekLabel : weekRangeLabel(weekStart)}
+                    <View style={styles.headerRow}>
+                        <View style={styles.headerText}>
+                            {/* Named for the week being reported, which on a
+                                Monday is the one that just finished. */}
+                            <Text style={styles.eyebrow}>
+                                {isWeekInProgress(week) ? 'This week' : 'Last week'}
                             </Text>
-                            <Pressable
-                                style={styles.closeBtn}
-                                onPress={onClose}
-                                hitSlop={12}
-                                accessibilityRole="button"
-                                accessibilityLabel="Close weekly recap"
-                            >
-                                <X size={14} color="#9CA3AF" strokeWidth={2.5} />
-                            </Pressable>
+                            <Text style={styles.weekLabel} translate={false}>
+                                {view ? view.weekLabel : weekRangeLabel(week)}
+                            </Text>
                         </View>
-
-                        <Text style={styles.verdict}>
-                            {view ? view.verdict : 'Crunching the numbers…'}
-                        </Text>
-
-                        <Text
-                            style={[
-                                styles.netBig,
-                                {
-                                    fontSize: netFontSize,
-                                    lineHeight: netFontSize,
-                                    color: view ? view.netColor : '#4B5563',
-                                },
-                            ]}
-                            translate={false}
+                        <Pressable
+                            style={styles.closeBtn}
+                            onPress={onClose}
+                            hitSlop={8}
+                            accessibilityRole="button"
+                            accessibilityLabel={translateUiString('Close weekly report')}
                         >
-                            {view ? figure(view.netStr) : '—'}
-                        </Text>
-                        <Text style={styles.netCaption}>Net for the week · 7 days</Text>
-                    </LinearGradient>
+                            <X size={18} color={textColor.primary} strokeWidth={2} />
+                        </Pressable>
+                    </View>
 
                     {loading || !data || !view ? (
                         <View style={styles.loadingBox}>
-                            <ActivityIndicator color="#10B981" />
+                            <ActivityIndicator color={accent.base} />
                         </View>
                     ) : (
                         <ScrollView
@@ -324,213 +344,84 @@ export function WeeklyRecapModal({ visible, onClose, userId, currencyCode }: Pro
                             contentContainerStyle={styles.body}
                             showsVerticalScrollIndicator={false}
                         >
-                            {/* In / Spent / Net */}
-                            <View style={styles.summaryRow}>
-                                <View style={styles.summaryBox}>
-                                    <Text style={styles.eyebrow}>In</Text>
+                            <Text style={styles.heroLabel}>Spent</Text>
+                            <Text style={styles.hero} translate={false}>
+                                {view.spent}
+                            </Text>
+
+                            {view.benchmark && (
+                                <View style={styles.benchmarkRow}>
+                                    <BenchmarkIcon
+                                        size={16}
+                                        color={benchmarkColor}
+                                        strokeWidth={2.2}
+                                    />
                                     <Text
-                                        style={[styles.summaryValue, { color: '#10B981' }]}
+                                        style={[styles.benchmark, { color: benchmarkColor }]}
                                         translate={false}
                                     >
-                                        {figure(money(data.income))}
+                                        {view.benchmark}
                                     </Text>
                                 </View>
-                                <View style={styles.summaryBox}>
-                                    <Text style={styles.eyebrow}>Spent</Text>
-                                    <Text
-                                        style={[styles.summaryValue, { color: '#EF4444' }]}
-                                        translate={false}
-                                    >
-                                        {figure(money(data.spent))}
-                                    </Text>
-                                </View>
-                                <View style={styles.summaryBox}>
-                                    <Text style={styles.eyebrow}>Net</Text>
-                                    <Text
-                                        style={[styles.summaryValue, { color: view.netColor }]}
-                                        translate={false}
-                                    >
-                                        {figure(view.netStr)}
-                                    </Text>
-                                </View>
-                            </View>
+                            )}
 
-                            {/* Where it went */}
-                            <View style={styles.section}>
-                                <Text style={styles.eyebrow}>Where it went</Text>
+                            <Text style={styles.headline} translate={false}>
+                                {view.headline}
+                            </Text>
 
-                                {view.top.length === 0 ? (
-                                    <Text style={styles.emptyText}>
-                                        No spending recorded this week — nicely done!
-                                    </Text>
-                                ) : (
-                                    <>
-                                        {view.top.map((c) => (
-                                            <View key={c.category} style={styles.catBlock}>
-                                                <View style={styles.catRow}>
-                                                    <Text style={styles.catEmoji} translate={false}>
-                                                        {c.emoji}
-                                                    </Text>
-                                                    <Text style={styles.catName} numberOfLines={1}>
-                                                        {c.category}
-                                                    </Text>
-                                                    <Text
-                                                        style={styles.catAmount}
-                                                        translate={false}
-                                                    >
-                                                        {figure(money(c.amount))}
-                                                    </Text>
-                                                </View>
-                                                <View style={styles.barTrack}>
-                                                    <View
-                                                        style={[
-                                                            styles.barFill,
-                                                            {
-                                                                width: `${c.widthPct}%`,
-                                                                backgroundColor: c.bar,
-                                                            },
-                                                        ]}
-                                                    />
-                                                </View>
-                                            </View>
-                                        ))}
-
-                                        {expanded && view.rest.length > 0 && (
-                                            <View style={styles.restList}>
-                                                {view.rest.map((r) => (
-                                                    <View key={r.category} style={styles.restRow}>
-                                                        <Text
-                                                            style={styles.restEmoji}
-                                                            translate={false}
-                                                        >
-                                                            {r.emoji}
-                                                        </Text>
-                                                        <Text
-                                                            style={styles.restName}
-                                                            numberOfLines={1}
-                                                        >
-                                                            {r.category}
-                                                        </Text>
-                                                        <Text
-                                                            style={styles.restAmount}
-                                                            translate={false}
-                                                        >
-                                                            {figure(money(r.amount))}
-                                                        </Text>
-                                                    </View>
-                                                ))}
-                                            </View>
-                                        )}
-
-                                        {view.rest.length > 0 && (
-                                            <Pressable
-                                                style={styles.moreBtn}
-                                                onPress={() => setExpanded((e) => !e)}
-                                                hitSlop={8}
-                                                accessibilityRole="button"
-                                                accessibilityState={{ expanded }}
-                                                accessibilityLabel={
-                                                    expanded
-                                                        ? translateUiString('Show less')
-                                                        : fillTokens(
-                                                              translateUiString(
-                                                                  'Show {count} more categories',
-                                                              ),
-                                                              { '{count}': String(view.rest.length) },
-                                                          )
-                                                }
-                                            >
-                                                <Text style={styles.moreLabel} translate={false}>
-                                                    {expanded
-                                                        ? translateUiString('Show less')
-                                                        : fillTokens(
-                                                              translateUiString('+{count} more'),
-                                                              {
-                                                                  '{count}': String(
-                                                                      view.rest.length,
-                                                                  ),
-                                                              },
-                                                          )}
-                                                </Text>
-                                            </Pressable>
-                                        )}
-                                    </>
-                                )}
-                            </View>
-
-                            {/* Wins, or the one thing to try */}
-                            <View style={styles.section}>
-                                <Text style={styles.eyebrow} translate={false}>
-                                    {view.chips.label}
-                                </Text>
-                                <View style={styles.chipWrap}>
-                                    {view.chips.chips.map((chip) => (
-                                        <View
-                                            key={chip.key}
-                                            style={[
-                                                styles.chip,
-                                                view.chips.tone === 'good'
-                                                    ? styles.chipGood
-                                                    : styles.chipNudge,
-                                            ]}
-                                        >
-                                            <Text
-                                                style={[
-                                                    styles.chipText,
-                                                    {
-                                                        color:
-                                                            view.chips.tone === 'good'
-                                                                ? '#34D399'
-                                                                : '#FBBF24',
-                                                    },
-                                                ]}
-                                                translate={false}
-                                            >
-                                                {chip.label}
-                                            </Text>
-                                        </View>
-                                    ))}
-                                </View>
-                            </View>
-
-                            {/* Spend by day */}
-                            {!view.quiet && (
-                                <View style={styles.chartCard}>
-                                    <View style={styles.chartHeader}>
-                                        <Text style={styles.eyebrow}>Spend by day</Text>
-                                        {view.peakDay && (
-                                            <Text style={styles.peakLabel} translate={false}>
-                                                {fillTokens(translateUiString('peak {day}'), {
-                                                    '{day}': view.peakDay,
-                                                })}
-                                            </Text>
-                                        )}
-                                    </View>
-                                    <View style={styles.chartPlot}>
-                                        {view.days.map((d) => (
-                                            <View key={d.key} style={styles.chartColumn}>
+                            {view.categories.length > 0 && (
+                                <View style={styles.card}>
+                                    <Text style={styles.eyebrow}>Where it went</Text>
+                                    {view.categories.map((c) => (
+                                        <View key={c.category} style={styles.catBlock}>
+                                            <View style={styles.catRow}>
                                                 <View
                                                     style={[
-                                                        styles.chartBar,
+                                                        styles.iconDisc,
+                                                        c.warn && { backgroundColor: WARN_WASH },
+                                                    ]}
+                                                >
+                                                    <c.Icon
+                                                        size={16}
+                                                        color={c.warn ? WARN : accent.light}
+                                                        strokeWidth={2}
+                                                    />
+                                                </View>
+                                                <Text style={styles.catName} numberOfLines={1}>
+                                                    {c.category}
+                                                </Text>
+                                                <Text style={styles.catAmount} translate={false}>
+                                                    {figure(money(c.amount))}
+                                                </Text>
+                                            </View>
+                                            <View style={styles.barTrack}>
+                                                <View
+                                                    style={[
+                                                        styles.barFill,
                                                         {
-                                                            height: d.height,
-                                                            backgroundColor: d.color,
+                                                            width: `${c.widthPct}%`,
+                                                            backgroundColor: c.bar,
                                                         },
                                                     ]}
                                                 />
                                             </View>
-                                        ))}
+                                        </View>
+                                    ))}
+                                </View>
+                            )}
+
+                            {view.savedLabel && (
+                                <View style={[styles.card, styles.savedCard]}>
+                                    <View style={styles.iconDisc}>
+                                        <PiggyBankIcon />
                                     </View>
-                                    <View style={styles.chartLabels}>
-                                        {view.days.map((d) => (
-                                            <Text
-                                                key={d.key}
-                                                style={styles.chartLabel}
-                                                translate={false}
-                                            >
-                                                {d.label}
-                                            </Text>
-                                        ))}
+                                    <View style={styles.savedText}>
+                                        <Text style={styles.savedTitle} translate={false}>
+                                            {view.savedLabel}
+                                        </Text>
+                                        <Text style={styles.savedInto} translate={false}>
+                                            {view.savedInto}
+                                        </Text>
                                     </View>
                                 </View>
                             )}
@@ -540,26 +431,40 @@ export function WeeklyRecapModal({ visible, onClose, userId, currencyCode }: Pro
                     <View style={[styles.footer, { paddingBottom: 18 + insets.bottom }]}>
                         <Pressable
                             style={styles.primaryBtn}
-                            onPress={onClose}
+                            onPress={() => (view ? runAction(view.action) : onClose())}
+                            disabled={!view}
                             accessibilityRole="button"
+                            accessibilityLabel={view ? view.action.label : translateUiString('Done')}
                         >
-                            <Text style={styles.primaryBtnText}>Got it</Text>
+                            <Text
+                                style={[styles.primaryBtnText, { fontSize: actionFontSize }]}
+                                numberOfLines={2}
+                                translate={false}
+                            >
+                                {view ? view.action.label : translateUiString('Done')}
+                            </Text>
                         </Pressable>
                         <Pressable
                             style={styles.shareBtn}
                             onPress={onShare}
                             disabled={!view}
                             accessibilityRole="button"
-                            accessibilityLabel="Share my week"
+                            accessibilityLabel={translateUiString('Share my week')}
                         >
                             <Text style={styles.shareText}>Share my week</Text>
-                            <ArrowUpRight size={14} color="#9CA3AF" strokeWidth={2.5} />
+                            <ArrowUpRight size={14} color={textColor.secondary} strokeWidth={2.5} />
                         </Pressable>
                     </View>
                 </View>
             </View>
         </ScreenOverlay>
     );
+}
+
+/** The saved row's mark — the same pot icon the Savings category carries. */
+function PiggyBankIcon() {
+    const Icon = iconForCategory('Manual Stash');
+    return <Icon size={16} color={accent.light} strokeWidth={2} />;
 }
 
 const styles = StyleSheet.create({
@@ -569,7 +474,7 @@ const styles = StyleSheet.create({
         justifyContent: 'flex-end',
     },
     sheet: {
-        backgroundColor: '#0a0a0a',
+        backgroundColor: surface.screen,
         borderTopLeftRadius: 24,
         borderTopRightRadius: 24,
         maxHeight: '92%',
@@ -583,66 +488,44 @@ const styles = StyleSheet.create({
         width: 36,
         height: 4,
         borderRadius: 999,
-        backgroundColor: '#2A2A2A',
+        backgroundColor: 'rgba(148,163,184,0.25)',
     },
 
     // ─── Header ──────────────────────────────────────────────────────────────
-    header: {
-        paddingTop: 14,
-        paddingHorizontal: 20,
-        paddingBottom: 22,
-        borderBottomWidth: 1,
-        borderBottomColor: '#1A1A1A',
-    },
     headerRow: {
         flexDirection: 'row',
         justifyContent: 'space-between',
-        alignItems: 'flex-start',
+        alignItems: 'center',
+        paddingHorizontal: 24,
+        paddingTop: 18,
     },
-    /**
-     * The sheet's one label style: 11pt, heavy, wide-tracked, uppercase. Used
-     * for the week range, the summary boxes and every section heading, so the
-     * eye learns it once.
-     */
+    headerText: {
+        gap: 4,
+    },
+    /** The sheet's one label style, used for the header and each card heading. */
     eyebrow: {
         fontSize: 11,
-        fontWeight: '700',
-        letterSpacing: 0.8,
+        fontWeight: '600',
+        letterSpacing: 1.2,
         textTransform: 'uppercase',
-        color: '#666666',
+        color: textColor.secondary,
+    },
+    weekLabel: {
+        fontSize: 15,
+        fontWeight: '500',
+        color: textColor.primary,
     },
     closeBtn: {
-        width: 26,
-        height: 26,
-        borderRadius: 999,
-        backgroundColor: 'rgba(255,255,255,0.06)',
+        width: 44,
+        height: 44,
+        borderRadius: 22,
+        backgroundColor: surface.subtle,
         alignItems: 'center',
         justifyContent: 'center',
     },
-    verdict: {
-        marginTop: 16,
-        fontSize: 20,
-        lineHeight: 26,
-        fontWeight: '700',
-        fontFamily: 'Inter_700Bold',
-        color: '#FFFFFF',
-        letterSpacing: -0.2,
-        maxWidth: 280,
-    },
-    netBig: {
-        marginTop: 14,
-        fontFamily: moneyFont,
-        letterSpacing: -1.5,
-    },
-    netCaption: {
-        marginTop: 8,
-        fontSize: 12,
-        fontWeight: '500',
-        color: '#666666',
-    },
 
     loadingBox: {
-        paddingVertical: 48,
+        paddingVertical: 96,
         alignItems: 'center',
     },
 
@@ -651,217 +534,140 @@ const styles = StyleSheet.create({
         flexShrink: 1,
     },
     body: {
-        paddingTop: 18,
-        paddingHorizontal: 20,
+        paddingHorizontal: 24,
+        paddingTop: 24,
         paddingBottom: 24,
     },
-    section: {
-        marginTop: 22,
-        gap: 12,
+    heroLabel: {
+        fontSize: 13,
+        fontWeight: '500',
+        color: textColor.secondary,
+        marginBottom: 8,
     },
-
-    summaryRow: {
-        flexDirection: 'row',
-        gap: 8,
-    },
-    summaryBox: {
-        flex: 1,
-        backgroundColor: '#0f0f0f',
-        borderRadius: 12,
-        padding: 12,
-        borderWidth: 1,
-        borderColor: '#1A1A1A',
-        gap: 6,
-    },
-    summaryValue: {
-        fontSize: 15,
+    hero: {
         fontFamily: moneyFont,
+        fontSize: 56,
+        lineHeight: 60,
+        letterSpacing: -1.5,
+        color: textColor.primary,
+    },
+    benchmarkRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        marginTop: 10,
+    },
+    benchmark: {
+        fontSize: 15,
+        fontWeight: '600',
+    },
+    headline: {
+        marginTop: 18,
+        fontSize: 15,
+        lineHeight: 22,
+        color: textColor.primary,
     },
 
+    card: {
+        marginTop: 20,
+        padding: 18,
+        borderRadius: radius.panel,
+        backgroundColor: surface.card,
+        borderWidth: 1,
+        borderColor: border.hairline,
+        gap: 16,
+    },
     catBlock: {
-        gap: 7,
+        gap: 8,
     },
     catRow: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 10,
     },
-    catEmoji: {
-        fontSize: 15,
-        width: 20,
-        textAlign: 'center',
+    iconDisc: {
+        width: 32,
+        height: 32,
+        borderRadius: 16,
+        backgroundColor: accent.washStrong,
+        alignItems: 'center',
+        justifyContent: 'center',
     },
     catName: {
         flex: 1,
-        fontSize: 14,
-        fontWeight: '600',
-        color: '#F9FAFB',
+        fontSize: 15,
+        fontWeight: '500',
+        color: textColor.primary,
     },
     catAmount: {
-        fontSize: 14,
+        fontSize: 15,
         fontFamily: moneyFont,
-        color: '#F9FAFB',
+        color: textColor.primary,
     },
     barTrack: {
         height: 5,
-        borderRadius: 999,
-        backgroundColor: '#141414',
-        marginLeft: 30,
+        borderRadius: 3,
+        backgroundColor: surface.track,
     },
     barFill: {
         height: 5,
-        borderRadius: 999,
+        borderRadius: 3,
     },
 
-    restList: {
-        gap: 10,
-        paddingTop: 2,
-    },
-    restRow: {
+    savedCard: {
+        marginTop: 12,
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 10,
-    },
-    restEmoji: {
-        fontSize: 13,
-        width: 20,
-        textAlign: 'center',
-        opacity: 0.8,
-    },
-    restName: {
-        flex: 1,
-        fontSize: 13,
-        fontWeight: '500',
-        color: '#9CA3AF',
-    },
-    restAmount: {
-        fontSize: 13,
-        fontFamily: moneyFont,
-        color: '#9CA3AF',
-    },
-    moreBtn: {
-        alignSelf: 'flex-start',
-        marginLeft: 30,
-        paddingVertical: 4,
-    },
-    moreLabel: {
-        fontSize: 12,
-        fontWeight: '600',
-        color: '#34D399',
-    },
-    emptyText: {
-        fontSize: 13,
-        color: '#666666',
-        fontStyle: 'italic',
-    },
-
-    chipWrap: {
-        flexDirection: 'row',
-        flexWrap: 'wrap',
-        gap: 8,
-    },
-    chip: {
-        paddingVertical: 8,
-        paddingHorizontal: 13,
-        borderRadius: 999,
-        borderWidth: 1,
-    },
-    chipGood: {
-        backgroundColor: 'rgba(16,185,129,0.10)',
-        borderColor: 'rgba(16,185,129,0.20)',
-    },
-    chipNudge: {
-        backgroundColor: 'rgba(245,158,11,0.12)',
-        borderColor: 'rgba(245,158,11,0.22)',
-    },
-    chipText: {
-        fontSize: 12.5,
-        fontWeight: '600',
-    },
-
-    chartCard: {
-        marginTop: 22,
-        backgroundColor: '#0f0f0f',
-        borderWidth: 1,
-        borderColor: '#1A1A1A',
-        borderRadius: 12,
-        paddingTop: 14,
-        paddingHorizontal: 14,
-        paddingBottom: 12,
+        paddingVertical: 14,
         gap: 12,
     },
-    chartHeader: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'baseline',
-    },
-    peakLabel: {
-        fontSize: 11,
-        fontWeight: '600',
-        color: '#666666',
-    },
-    chartPlot: {
-        flexDirection: 'row',
-        alignItems: 'flex-end',
-        gap: 8,
-        height: CHART_HEIGHT,
-    },
-    chartColumn: {
+    savedText: {
         flex: 1,
-        justifyContent: 'flex-end',
+        gap: 2,
     },
-    chartBar: {
-        width: '100%',
-        borderRadius: 4,
+    savedTitle: {
+        fontSize: 15,
+        fontWeight: '500',
+        color: textColor.primary,
     },
-    chartLabels: {
-        flexDirection: 'row',
-        gap: 8,
-    },
-    chartLabel: {
-        flex: 1,
-        textAlign: 'center',
-        fontSize: 10,
-        fontWeight: '600',
-        letterSpacing: 0.4,
-        color: '#4B5563',
+    savedInto: {
+        fontSize: 13,
+        color: textColor.secondary,
     },
 
     // ─── Footer ──────────────────────────────────────────────────────────────
     footer: {
         paddingTop: 14,
-        paddingHorizontal: 20,
+        paddingHorizontal: 24,
         borderTopWidth: 1,
-        borderTopColor: '#1A1A1A',
-        backgroundColor: '#0a0a0a',
-        gap: 12,
+        borderTopColor: border.hairline,
+        backgroundColor: surface.screen,
+        gap: 6,
     },
     primaryBtn: {
-        backgroundColor: '#10B981',
-        borderRadius: 12,
-        paddingVertical: 15,
+        minHeight: 56,
+        borderRadius: 16,
+        backgroundColor: accent.base,
         alignItems: 'center',
-        shadowColor: '#10B981',
-        shadowOpacity: 0.22,
-        shadowRadius: 24,
-        shadowOffset: { width: 0, height: 8 },
+        justifyContent: 'center',
+        paddingHorizontal: 20,
+        paddingVertical: 14,
     },
     primaryBtnText: {
-        color: '#000000',
-        fontSize: 15,
-        fontWeight: '700',
-        fontFamily: 'Inter_700Bold',
+        color: accent.onAccent,
+        fontWeight: '600',
+        textAlign: 'center',
     },
     shareBtn: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
         gap: 5,
-        paddingVertical: 4,
+        minHeight: 44,
     },
     shareText: {
         fontSize: 13,
-        fontWeight: '600',
-        color: '#9CA3AF',
+        fontWeight: '500',
+        color: textColor.secondary,
     },
 });

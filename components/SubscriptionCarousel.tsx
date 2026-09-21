@@ -5,14 +5,8 @@ import {
     Calendar,
     Check,
     CreditCard,
-    Film,
     Gift,
-    Globe,
-    Heart,
-    Lightbulb,
     Plus,
-    ShoppingBag,
-    Utensils,
     X,
     ChevronRight,
 } from 'lucide-react-native';
@@ -22,6 +16,7 @@ import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
 import { DeleteButton } from './ui/ActionButtons';
+import { iconForCategory } from '../lib/categoryIcon';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { removeSubscription, saveSubscriptionEdit } from '../lib/subscriptionEdit';
@@ -51,21 +46,6 @@ interface SubscriptionCarouselProps {
     compact?: boolean;
     /** Increment to refresh subscription data without remounting the carousel. */
     refetchToken?: number;
-}
-
-const CATEGORY_ICONS: Record<string, React.ComponentType<any>> = {
-    'Food': Utensils,
-    'Transport': Globe,
-    'Shopping': ShoppingBag,
-    'Entertainment': Film,
-    'Bills': Lightbulb,
-    'Health': Heart,
-    'Subscriptions': CreditCard,
-    'Other': CreditCard,
-};
-
-function getCategoryIcon(category: string) {
-    return CATEGORY_ICONS[category] || CATEGORY_ICONS['Other'];
 }
 
 function getDaysUntil(dateStr: string): number {
@@ -99,7 +79,7 @@ const SubRow = React.memo(function SubRow({
     onMarkPaid: (sub: Subscription) => void;
     markingPaid: boolean;
 }) {
-    const IconComp = getCategoryIcon(sub.category);
+    const IconComp = iconForCategory(sub.category);
     const daysUntil = getDaysUntil(sub.next_billing_date);
     const cycleLabel = sub.cycle.charAt(0).toUpperCase() + sub.cycle.slice(1);
     const dateLabel = daysUntil <= 0
