@@ -47,6 +47,7 @@ import { runEnvCheck } from '../lib/envCheck';
 import { initAppsFlyer } from '../lib/appsflyer';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { OfflineBanner } from '../components/OfflineBanner';
+import { UpdateAvailableBanner } from '../components/UpdateAvailableBanner';
 import { AuthTimeoutBanner } from '../components/AuthTimeoutBanner';
 import { AuthProvider, useAuth } from '../context/AuthContext';
 import { BiometricUnlockProvider, useBiometricUnlock } from '../context/BiometricUnlockContext';
@@ -875,7 +876,7 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
     );
   }
 
-  const content = (
+  const stack = (
     <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: '#111827' } }}>
       <Stack.Screen name="(tabs)" />
       <Stack.Screen name="(auth)" />
@@ -898,6 +899,7 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
       <Stack.Screen name="quick-subscription" />
       <Stack.Screen name="widget-reveal" />
       <Stack.Screen name="siri-action" options={{ headerShown: false }} />
+      <Stack.Screen name="voice-expense" options={{ headerShown: false }} />
       <Stack.Screen name="scan-expenses" />
       <Stack.Screen name="simulator" />
       <Stack.Screen name="goal-chat/[id]" options={{ headerShown: false }} />
@@ -911,6 +913,17 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
       <Stack.Screen name="add-friend/[username]" options={{ headerShown: false }} />
       <Stack.Screen name="+not-found" />
     </Stack>
+  );
+
+  // The blocking update wall lives here, beside the Stack, so it can appear
+  // BEFORE sign-in too (a stranded build may never reach the dashboard). In
+  // wall mode the component renders nothing unless the native build is below
+  // the server minimum; the dismissable card stays on the dashboard.
+  const content = (
+    <>
+      {stack}
+      <UpdateAvailableBanner mode="wall" />
+    </>
   );
 
   const modal = (

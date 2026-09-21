@@ -16,36 +16,72 @@
  * Styling mirrors components/PromoBanner.tsx (same card idiom, mint accent
  * used elsewhere for neutral/informational dashboard banners) rather than
  * inventing a new look.
+ *
+ * BLOCKING MODE: when the installed native build is below the server-set
+ * minimum (`app_config.min_supported_ios_build`), the same component renders a
+ * full-screen wall instead — one sentence and one button, no dismiss — because
+ * such a build can never receive a JS fix. The Modal is deliberately opaque
+ * (`presentationStyle="fullScreen"`, never `transparent`): transparent modals
+ * are a known freeze class in this app, and an opaque one is the correct idiom
+ * for something intentionally non-dismissable anyway.
  */
 
 import { ArrowUpCircle, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useState } from 'react';
-import { Linking, StyleSheet, View } from 'react-native';
+import { AppState, Image, Linking, Modal, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { dismissUpdateBanner, getUpdateAvailability, APP_STORE_URL } from '../lib/appUpdate';
 import { translateUiString } from '../lib/i18n/translationStore';
 
 const MINT = '#10B981';
+/** Matches the root layout's navy so the wall reads as the app, not a crash. */
+const NAVY = '#111827';
 
-export const UpdateAvailableBanner = React.memo(function UpdateAvailableBanner() {
+export interface UpdateAvailableBannerProps {
+    /**
+     * 'card' (default, dashboard): the dismissable "update available" card.
+     * Renders nothing while a wall is due — the wall mounted in the root
+     * layout covers the screen, so a card underneath it would be noise.
+     * 'wall' (root layout): ONLY the non-dismissable full-screen wall, shown
+     * when the native build is below the server minimum; nothing otherwise.
+     */
+    mode?: 'card' | 'wall';
+}
+
+export const UpdateAvailableBanner = React.memo(function UpdateAvailableBanner({ mode = 'card' }: UpdateAvailableBannerProps) {
     const [storeVersion, setStoreVersion] = useState<string | null>(null);
+    const [blocking, setBlocking] = useState(false);
 
     useEffect(() => {
         let cancelled = false;
-        (async () => {
+        const check = async () => {
             try {
-                const { visible, storeVersion: version } = await getUpdateAvailability();
-                if (cancelled || !visible) return;
+                const { visible, blocking: mustUpdate, storeVersion: version } = await getUpdateAvailability();
+                if (cancelled) return;
+                // The wall follows the server floor in BOTH directions: lowering
+                // the floor (the runbook's rollback) must release a walled device
+                // on its next foreground, not only on its next cold start.
+                setBlocking(mustUpdate);
+                if (mustUpdate) return;
+                if (!visible) return;
                 setStoreVersion(version);
             } catch {
                 // Fail closed — never surface an error state for this banner.
             }
-        })();
+        };
+        void check();
+        // The root-mounted wall lives for the whole app session, so re-check the
+        // floor whenever the app comes back to the foreground (the cached value
+        // is at most an hour old, so this is one cheap read per foreground).
+        const sub = mode === 'wall'
+            ? AppState.addEventListener('change', (state) => { if (state === 'active') void check(); })
+            : null;
         return () => {
             cancelled = true;
+            sub?.remove();
         };
-    }, []);
+    }, [mode]);
 
     const handleUpdate = useCallback(() => {
         Linking.openURL(APP_STORE_URL).catch(() => {});
@@ -58,7 +94,44 @@ export const UpdateAvailableBanner = React.memo(function UpdateAvailableBanner()
         dismissUpdateBanner(version).catch(() => {});
     }, [storeVersion]);
 
-    if (!storeVersion) return null;
+    if (mode === 'wall') {
+        if (!blocking) return null;
+        return (
+            <Modal
+                visible
+                animationType="fade"
+                presentationStyle="fullScreen"
+                onRequestClose={() => {}}
+            >
+                <View style={styles.wall} testID="update-required-wall">
+                    <View style={styles.wallCentre}>
+                        <Image
+                            source={require('../assets/images/icon.png')}
+                            style={styles.wallIcon}
+                            resizeMode="contain"
+                        />
+                        <Text style={styles.wallTitle}>
+                            {translateUiString('Update Stash to keep going')}
+                        </Text>
+                        <Text style={styles.wallBody}>
+                            {translateUiString("This version can't receive fixes any more. The update takes about a minute.")}
+                        </Text>
+                    </View>
+                    <Pressable
+                        onPress={handleUpdate}
+                        accessibilityRole="button"
+                        accessibilityLabel={translateUiString('Update Stash')}
+                        style={styles.wallCta}
+                        testID="update-required-wall-cta"
+                    >
+                        <Text style={styles.wallCtaText}>{translateUiString('Update Stash')}</Text>
+                    </Pressable>
+                </View>
+            </Modal>
+        );
+    }
+
+    if (blocking || !storeVersion) return null;
 
     return (
         <View style={styles.banner} testID="update-available-banner" accessibilityRole="summary">
@@ -94,6 +167,51 @@ export const UpdateAvailableBanner = React.memo(function UpdateAvailableBanner()
 });
 
 const styles = StyleSheet.create({
+    wall: {
+        flex: 1,
+        backgroundColor: NAVY,
+        paddingHorizontal: 24,
+        paddingTop: 24,
+        // Safe-area bottom padding: the wall owns the whole screen, so nothing
+        // else is there to keep the button clear of the home indicator.
+        paddingBottom: 32,
+    },
+    wallCentre: {
+        flex: 1,
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 16,
+    },
+    wallIcon: {
+        width: 72,
+        height: 72,
+        borderRadius: 18,
+    },
+    wallTitle: {
+        fontSize: 22,
+        fontFamily: 'Inter_700Bold',
+        color: '#FFFFFF',
+        textAlign: 'center',
+    },
+    wallBody: {
+        fontSize: 15,
+        lineHeight: 21,
+        fontFamily: 'Inter_400Regular',
+        color: '#9CA3AF',
+        textAlign: 'center',
+    },
+    wallCta: {
+        marginTop: 'auto',
+        backgroundColor: MINT,
+        borderRadius: 14,
+        paddingVertical: 16,
+        alignItems: 'center',
+    },
+    wallCtaText: {
+        fontSize: 16,
+        color: '#0B0F14',
+        fontFamily: 'Inter_700Bold',
+    },
     banner: {
         flexDirection: 'row',
         alignItems: 'flex-start',

@@ -1,5 +1,10 @@
 /**
- * In-app "update available" banner support.
+ * In-app "update available" support, in two modes. The NUDGE mode is a
+ * dismissable dashboard banner shown when the App Store has a newer version
+ * than the installed one. The BLOCKING mode is a full-screen, non-dismissable
+ * wall shown when the installed NATIVE BUILD is below a server-set minimum
+ * (`app_config.min_supported_ios_build`), because such a build can never
+ * receive a JS fix at all and a dismissal must not be able to hide that.
  *
  * WHY THIS EXISTS: runtimeVersion policy is `appVersion` (see
  * env_no_ota_channel_configured), so an OTA update only ever reaches a device
@@ -25,11 +30,16 @@ import { Platform } from 'react-native';
 import { currentAppVersion } from './whatsNew';
 
 const STORE_VERSION_CACHE_KEY = '@stashai:app_update_store_version_cache';
+const MIN_BUILD_CACHE_KEY = '@stashai:app_update_min_build_cache';
 const DISMISSAL_KEY = '@stashai:app_update_dismissed';
 
 const STORE_VERSION_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // one lookup a day, max
+const MIN_BUILD_CACHE_TTL_MS = 60 * 60 * 1000; // re-check the floor hourly: it is the only remote off-switch for the wall
 const DISMISS_WINDOW_MS = 7 * 24 * 60 * 60 * 1000; // re-show a week after a dismiss
 const FETCH_TIMEOUT_MS = 8000;
+
+/** The `app_config` row holding the oldest iOS native build we still support. */
+const MIN_BUILD_CONFIG_KEY = 'min_supported_ios_build';
 
 /** apps.apple.com id for STASH AI — see itunes.apple.com/lookup?id=... */
 const APP_STORE_ID = '6760971684';
@@ -235,26 +245,191 @@ export async function dismissUpdateBanner(storeVersion: string): Promise<void> {
     }
 }
 
-export interface UpdateAvailability {
-    visible: boolean;
-    storeVersion: string | null;
+// ---------------------------------------------------------------------------
+// Blocking mode: server-set minimum native build.
+// ---------------------------------------------------------------------------
+
+/**
+ * The running native build number (iOS CFBundleVersion), e.g. 129. Null when
+ * expo-application can't supply it or it isn't a clean integer, so callers
+ * fail open rather than guess. Never throws.
+ */
+export function currentNativeBuild(): number | null {
+    try {
+        // Required at call time so a test that mocks './whatsNew' (and so never
+        // loads expo-application) can still import this module's pure helpers.
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const Application = require('expo-application') as { nativeBuildVersion?: string | number | null };
+        const raw = Application?.nativeBuildVersion;
+        if (typeof raw !== 'string' && typeof raw !== 'number') return null;
+        // Strict: Apple allows a dotted CFBundleVersion ("2.2.6"); parseInt would
+        // read that as build 2 and wall every device. Anything but digits = unknown.
+        return coerceBuildValue(raw);
+    } catch {
+        return null;
+    }
 }
 
 /**
- * Full decision for whether to render the banner right now. iOS only — see
- * the file header for why Android has no equivalent lookup and is out of
- * scope. No-op (never visible) on web and Android. Fails closed on every
- * error path: any AsyncStorage/network/parse failure means no banner, never
- * a thrown error into a UI path.
+ * PURE. Is this install below the supported floor?
+ *
+ * True only when both numbers are finite integers greater than zero and the
+ * installed build is strictly below the minimum. Anything else — a null, a
+ * NaN, a zero, a negative, a fractional value — fails OPEN (false). The wall
+ * locks a user out of their own money app, so an unreadable config must never
+ * be able to raise it.
+ */
+export function isBuildBlocked(
+    installedBuild: number | null,
+    minSupportedBuild: number | null,
+): boolean {
+    if (typeof installedBuild !== 'number' || typeof minSupportedBuild !== 'number') return false;
+    if (!Number.isInteger(installedBuild) || !Number.isInteger(minSupportedBuild)) return false;
+    if (installedBuild <= 0 || minSupportedBuild <= 0) return false;
+    return installedBuild < minSupportedBuild;
+}
+
+interface MinBuildCacheEntry {
+    build: number;
+    fetchedAt: number;
+}
+
+async function readCachedMinBuild(now: number): Promise<number | null> {
+    try {
+        const raw = await AsyncStorage.getItem(MIN_BUILD_CACHE_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw) as Partial<MinBuildCacheEntry> | null;
+        if (!parsed || typeof parsed.build !== 'number' || typeof parsed.fetchedAt !== 'number') {
+            return null;
+        }
+        if (now - parsed.fetchedAt > MIN_BUILD_CACHE_TTL_MS) return null;
+        return Number.isInteger(parsed.build) && parsed.build > 0 ? parsed.build : null;
+    } catch {
+        return null;
+    }
+}
+
+async function writeCachedMinBuild(build: number, now: number): Promise<void> {
+    try {
+        const entry: MinBuildCacheEntry = { build, fetchedAt: now };
+        await AsyncStorage.setItem(MIN_BUILD_CACHE_KEY, JSON.stringify(entry));
+    } catch {
+        // best-effort — worst case we read the row again next call.
+    }
+}
+
+/** jsonb comes back as a number or a numeric string; accept both, else null. */
+function coerceBuildValue(value: unknown): number | null {
+    if (typeof value === 'number') {
+        return Number.isInteger(value) && value > 0 ? value : null;
+    }
+    if (typeof value === 'string') {
+        const trimmed = value.trim();
+        if (!/^\d+$/.test(trimmed)) return null;
+        const parsed = parseInt(trimmed, 10);
+        return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+    }
+    return null;
+}
+
+/** Reject a promise after `ms` so a hung request can never block the caller. */
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('timeout')), ms);
+        promise.then(
+            (value) => { clearTimeout(timer); resolve(value); },
+            (error) => { clearTimeout(timer); reject(error); },
+        );
+    });
+}
+
+async function fetchMinSupportedBuild(): Promise<number | null> {
+    // Required lazily, not imported: lib/supabase throws at module scope without
+    // env vars and drags in the whole client, which would make merely importing
+    // this module (e.g. for the pure comparison helpers) expensive and fragile.
+    // `require` rather than `await import()` because a real dynamic import is
+    // not available in the test VM.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { supabase } = require('./supabase') as typeof import('./supabase');
+    const { data, error } = await supabase
+        .from('app_config')
+        .select('value')
+        .eq('key', MIN_BUILD_CONFIG_KEY)
+        .maybeSingle();
+    if (error || !data) return null;
+    return coerceBuildValue((data as { value?: unknown }).value);
+}
+
+/**
+ * The server-set minimum supported iOS build, from a 1h AsyncStorage cache
+ * when fresh, else a bounded read of the `app_config` row (which is then
+ * cached). iOS only. Fails OPEN — any error, timeout, missing row or garbage
+ * value returns null, which means no wall. Never throws.
+ */
+export async function getMinSupportedBuild(): Promise<number | null> {
+    if (Platform.OS !== 'ios') return null;
+    // Dev clients and simulators run whatever native build was last compiled
+    // (often far behind the store) and have no App Store to go to — a wall
+    // there is a lock-out with no exit. The floor only applies to release builds.
+    if (__DEV__) return null;
+    const now = Date.now();
+    try {
+        const cached = await readCachedMinBuild(now);
+        if (cached) return cached;
+    } catch {
+        // fall through to a live read
+    }
+    try {
+        const fetched = await withTimeout(fetchMinSupportedBuild(), FETCH_TIMEOUT_MS);
+        if (fetched) await writeCachedMinBuild(fetched, now);
+        return fetched;
+    } catch {
+        return null;
+    }
+}
+
+export interface UpdateAvailability {
+    visible: boolean;
+    /** True when this install is below the supported floor: full-screen wall. */
+    blocking: boolean;
+    storeVersion: string | null;
+    minSupportedBuild: number | null;
+}
+
+const NOT_AVAILABLE: UpdateAvailability = {
+    visible: false,
+    blocking: false,
+    storeVersion: null,
+    minSupportedBuild: null,
+};
+
+/**
+ * Full decision for what to render right now. iOS only — see the file header
+ * for why Android has no equivalent lookup and is out of scope. No-op (never
+ * visible) on web and Android. Fails closed on every error path: any
+ * AsyncStorage/network/parse failure means no banner and no wall, never a
+ * thrown error into a UI path.
+ *
+ * The blocking check runs FIRST and ignores both the dismissal record and the
+ * store-version comparison: a build below the floor cannot receive a fix, so
+ * a previous dismissal must never be able to suppress the wall.
  */
 export async function getUpdateAvailability(): Promise<UpdateAvailability> {
-    if (Platform.OS !== 'ios') return { visible: false, storeVersion: null };
+    if (Platform.OS !== 'ios') return NOT_AVAILABLE;
     try {
-        const installed = currentAppVersion();
-        if (!installed) return { visible: false, storeVersion: null };
+        const minSupportedBuild = await getMinSupportedBuild();
+        const blocking = isBuildBlocked(currentNativeBuild(), minSupportedBuild);
 
-        const storeVersion = await getStoreVersion();
-        if (!storeVersion) return { visible: false, storeVersion: null };
+        const installed = currentAppVersion();
+        const storeVersion = installed ? await getStoreVersion() : null;
+
+        if (blocking) {
+            return { visible: true, blocking: true, storeVersion, minSupportedBuild };
+        }
+
+        if (!installed || !storeVersion) {
+            return { ...NOT_AVAILABLE, storeVersion, minSupportedBuild };
+        }
 
         const dismissal = await readDismissal();
         const visible = shouldShowUpdateBanner({
@@ -263,8 +438,8 @@ export async function getUpdateAvailability(): Promise<UpdateAvailability> {
             dismissal,
             now: Date.now(),
         });
-        return { visible, storeVersion };
+        return { visible, blocking: false, storeVersion, minSupportedBuild };
     } catch {
-        return { visible: false, storeVersion: null };
+        return NOT_AVAILABLE;
     }
 }

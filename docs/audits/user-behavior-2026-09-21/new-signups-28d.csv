@@ -1,0 +1,44 @@
+user_id,email,provider,platform,country,signed_up,active_days,active_dates,segment,what_happened,emails_received,last_email,email_action
+f170b032,vgvrbgd4nb@privaterelay.appleid.com,apple,ios 2.1.8,GB,2026-08-24,2,"08-24,08-26",came_back_once_then_gone,"Set up budgets, 1 tx, opened chat once; nothing since 26 Aug. 8 emails already.",8,09-17,HOLD until promo-end email
+ebcd2fb9,daberennankwocha@gmail.com,google,ios 2.2.6,NG,2026-08-25,3,"08-25,09-09,09-18",crash_victim_18sep,"Returned after tips (9 Sep) and win-back (17 Sep) emails; 18 Sep 10:48Z session ran on the bad OTA window, never seen again. Push token registered 18 Sep.",8,09-17,EMAIL NOW - crash apology
+8f74438b,goals.verify.20260826@gmail.com,email,ios 2.1.8,GB,2026-08-26,2,"08-26,08-27",internal_test,Your QA account (hard-bounced).,2,08-27,NEVER
+9c2fbf31,matrife@gsnfs.com,email,-,-,2026-08-27,0,"",never_confirmed_email,"Email never confirmed, never signed in, disposable-looking domain. Still received promo + tips + finish-signup emails.",3,09-21,NEVER (unconfirmed)
+a3290805,4wy6rh2894@privaterelay.appleid.com,apple,ios 2.1.9,ES,2026-08-27,2,"08-27,09-01",came_back_once_then_gone,"EUR user, budgets set, 2 tx, came back once on 1 Sep.",7,09-17,HOLD
+6dcc9099,simverify.20260828@gmail.com,email,-,-,2026-08-28,0,"",internal_test,Your sim test (hard-bounced).,0,-,NEVER
+e13939c4,gabbyechiejile@gmail.com,apple,ios 2.1.9,NG,2026-08-28,1,"08-28",one_session_only,"22-minute first session, no income set (0), 1 tx, never returned.",7,09-17,HOLD
+a958731c,abdulrahmanahmedrasheed@gmail.com,google,ios 2.1.9,NG,2026-08-30,2,"08-30,08-31",trial_cancelled,"Deep first day (835 events, 3 Solon calls), cancelled trial 30 Aug (survey skipped), gone since 31 Aug.",8,09-17,HOLD - ask why (1:1 not blast)
+5bf204cc,shahbaz.sa.ahmad@gmail.com,google,ios 2.1.9,GB,2026-08-30,1,"08-30",one_session_only,"GB, income 2500, budgets, 1 Atlas message, left from the Atlas screen.",8,09-17,HOLD
+f2b811f4,fatima452009@gmail.com,google,ios 2.1.9,NG,2026-09-02,3,"09-02,09-03,09-04",came_back_then_lapsed,"3 consecutive days, created a goal, 5 AI calls; nothing since 4 Sep.",5,09-17,HOLD
+19310e3a,maimunamustaphasani@gmail.com,google,ios 2.1.9,GB,2026-09-02,2,"09-02,09-04",came_back_once_then_gone,"Budgets + 2 tx, one return on 4 Sep.",5,09-17,HOLD
+9e89ff8d,hjfv26rdwm@privaterelay.appleid.com,apple,ios 2.2.6,TR,2026-09-02,5,"09-02,09-03,09-06,09-07,09-21",returning,"TRY user, 8 chat messages, active today (21 Sep). Retained by Atlas chat.",5,09-17,DO NOT BLAST - feedback ask only
+cce95b9d,ummusalmah789@gmail.com,google,ios 2.1.9,GB,2026-09-02,1,"09-02,09-03",one_session_only,"One 15-minute session spanning midnight, ended on Profile screen.",5,09-17,HOLD
+c96a9db9,pohaal001@gmail.com,google,ANDROID 2.0.6 (build 9),NG,2026-09-03,2,"09-03,09-04",asked_to_delete_account,"Filled the account-deletion survey on 4 Sep (reason: duplicate account) but the account still exists. On the June Android test build.",3,09-10,NEVER - honour the delete
+4cd02ee0,ilhammustapha801@gmail.com,google,ANDROID 2.0.6 (build 9),NG,2026-09-03,1,"09-03",one_session_only,"Android June build, NGN 300k/wk income set, 2 tx, never returned.",3,09-10,HOLD
+ab246413,22gz5k8jv9@privaterelay.appleid.com,apple,ios 2.1.9,NG,2026-09-03,1,"09-03",one_session_only,"Income 0, 2 tx, last screen Friends.",5,09-17,HOLD
+c83be3cc,inuwaaffafatima@gmail.com,google,ANDROID 2.0.6 (build 9),NG,2026-09-03,5,"09-03,09-04,09-05,09-12,09-14",was_returning_now_lapsed,"Best of the 3 Sep burst: 5 days, goal, 4 chat messages. Stuck on the June Android build (no fixes reach it). Nothing since 14 Sep.",3,09-10,EMAIL NOW - personal, ask what stopped
+ddb6030d,walili.bebe@gmail.com,google,ANDROID 2.0.6 (build 9),NG,2026-09-03,1,"09-03",one_session_only,"Android June build, 1 tx, ended on Profile.",3,09-10,HOLD
+cf7ab50d,97d5zn6r52@privaterelay.appleid.com,apple,ios 2.1.9,NG,2026-09-03,2,"09-03,09-04",came_back_once_then_gone,"Budgets set, 0 tx, opened roast, ended on Profile.",6,09-17,HOLD
+7f5b48a1,maryambebe018@gmail.com,google,ANDROID 2.0.6 (build 9),NG,2026-09-03,1,"09-03",one_session_only,"Android June build, ended on Profile.",3,09-10,HOLD
+29683ece,aminuayman3@gmail.com,apple,ios 2.1.9,US,2026-09-03,1,"09-03",one_session_only,"5-minute session, income 0, no budgets, ended on Profile.",6,09-17,HOLD
+f6114c7b,walidafaruk18@gmail.com,google,ANDROID 2.0.6 (build 9),NG,2026-09-03,1,"09-03",one_session_only,"Android June build, ended on Profile.",3,09-10,HOLD
+eb45fa14,yakuburabiu00@gmail.com,apple,ios 2.2.6,TR,2026-09-03,2,"09-03,09-19",came_back_on_winback_email,"Returned 19 Sep (after win-back email), registered a push token, 1 Solon call; not since.",5,09-17,HOLD - watch
+4f05b1ff,n8hfvpz547@privaterelay.appleid.com,apple,ios 2.1.9,NG,2026-09-03,1,"09-03",one_session_only,"Deepest one-day session of the cohort (722 events, 6 chat messages, roast) and still never came back.",5,09-17,EMAIL NOW - personal, ask why
+6930b990,streetgamers96@gmail.com,email,-,-,2026-09-03,0,"",never_confirmed_email,"Confirmation requested 00:53; same person registered streetgamers97 at 00:54 and confirmed that one. Duplicate.",2,09-21,NEVER (duplicate)
+6320ff65,streetgamers97@gmail.com,email,ios 2.1.9,NG,2026-09-03,1,"09-03",one_session_only,"EUR region, 1 tx, ended on Friends.",5,09-17,HOLD
+8a2ddc34,affakhadijainuwa@gmail.com,email,ios 2.1.9,NG,2026-09-03,3,"09-03,09-06,09-08",came_back_then_lapsed,"3 days, no budgets, 5 AI calls, gone since 8 Sep.",5,09-17,HOLD
+a21ca5ef,muhsin0418@gmail.com,google,ios 2.2.1,NG,2026-09-03,2,"09-03,09-09",came_back_once_then_gone,"Returned once on 9 Sep (tips email day). On 2.2.1 so no OTA fixes reach them.",5,09-17,HOLD
+86d3ef9d,amirisah100@gmail.com,email,ios 2.1.9,NG,2026-09-03,1,"09-03",one_session_only,"One of only 7 new users with a push token; got d6/d8/inactive_7d pushes; never returned.",5,09-17,HOLD
+e0dab689,muazzamibrahim305@gmail.com,apple,ios 2.1.9,NG,2026-09-03,1,"09-03",one_session_only,"Referred by zangoamir13 (the only referral redemption). 20-minute session, never returned.",5,09-17,HOLD
+0d5a2cfb,haneefyusuf789@gmail.com,apple,ios 2.1.9,NG,2026-09-03,1,"09-03",one_session_only,"Budgets + 2 tx, ended on Friends.",5,09-17,HOLD
+986a2fca,jorrjagne@gmail.com,email,ios 2.2.1,GM,2026-09-04,2,"09-04,09-05",trapped_by_route_guard,"has_completed_onboarding=false, last screen /onboarding on both days = the route-guard trap (fixed 15 Sep, OTA 19 Sep) but on 2.2.1 the fix never reaches them. Got finish-signup email 21 Sep.",3,09-21,WAIT - already emailed 21 Sep
+9b1e542f,social.chamomile889@passfwd.com,email,ios 2.2.6,GB,2026-09-06,7,"09-06,09-07,09-08,09-10,09-11,09-13,09-20",returning,"18 tx incl. statement import, 2 bank connections, 25 AI calls, PMF survey shown. Verify this is not one of your own test accounts (forwarding-alias domain).",6,09-14,DO NOT BLAST - feedback ask only
+e16a70e1,(anonymous),anon,ios 2.1.10,GB,2026-09-08,1,"09-08",anonymous_never_converted,Anonymous session on the deferred-signup flow; no email.,0,-,CANNOT
+8ce7751d,(anonymous),anon,ios 2.1.10,GB,2026-09-12,1,"09-12",anonymous_never_converted,"Same IP as your own sessions (86.24.253.29) on the day of the sign-up 500 test: almost certainly your throwaway.",0,-,CANNOT
+74e72609,(anonymous),anon,ios 2.1.10,GB,2026-09-13,1,"09-13",anonymous_never_converted,Likely your throwaway (GB, ended on /login).,0,-,CANNOT
+455ca10d,(anonymous),anon,ios 2.2.5,IN,2026-09-15,1,"09-15",anonymous_never_converted,"Real anonymous user from India, never converted; no email.",0,-,CANNOT
+3a255225,yc8hcg9hz8@privaterelay.appleid.com,apple,ios 2.2.5,GB,2026-09-16,1,"09-16",one_session_only,"Income 0, 1 tx, one screen, gone.",3,09-17,HOLD
+e5550f07,gddpk2cmdw@privaterelay.appleid.com,apple,ios 2.2.6,AE,2026-09-18,1,"09-18",fresh_one_session,"Signed up 01:17Z inside the crash window; sessions through 19:07Z after rollback; not seen 19-21 Sep.",3,09-19,WAIT (3 days old)
+48b90b66,zabdullahi228@gmail.com,google,ios 2.2.6,NG,2026-09-18,1,"09-18",crash_victim_18sep,"Signed up 12:52Z during the crash window; 2-minute first session; the next launch would have crashed until 15:25Z. Never seen again.",3,09-19,EMAIL NOW - crash apology
+69a04e1f,j12tyw@gmail.com,google,ios 2.2.6,NL,2026-09-18,1,"09-18",fresh_one_session,"Signed up 13:58Z, active until 15:29Z (survived rollback), push token + d0/d1 pushes sent; not seen since.",3,09-19,WAIT (3 days old)
+3c01fc67,a.rahmakoko@gmail.com,google,ios 2.2.6,GB,2026-09-18,1,"09-18",fresh_one_session,"Signed up after rollback, income set, notif prompt shown, push token, d0/d1/d2 pushes sent; not seen since.",3,09-19,WAIT (3 days old)
+f7bf1907,muhammadtaisir42@gmail.com,apple,ios 2.2.6,NG,2026-09-19,1,"09-19",fresh_one_session,"1 tx, income 0, one session.",3,09-20,WAIT (2 days old)

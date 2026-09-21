@@ -75,6 +75,9 @@ supabase/.temp/
 scripts/i18n/missing*.json
 scripts/i18n/out/
 
+# Email cohort exports (recipient uuid lists — regenerate, never commit)
+scripts/email/out/
+
 # Google Play service account key (never commit)
 google-play-service-account.json
 

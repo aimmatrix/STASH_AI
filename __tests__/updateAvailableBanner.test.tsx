@@ -84,3 +84,39 @@ it('hides itself and records the dismissal against the store version shown', asy
     // against anything else would silence a DIFFERENT release.
     expect(mockDismiss).toHaveBeenCalledWith('2.3.0');
 });
+
+describe('blocking wall (mode="wall")', () => {
+    const blocked = { visible: true, blocking: true, storeVersion: '2.2.6', minSupportedBuild: 129 };
+
+    it('renders the non-dismissable wall when the native build is below the minimum', async () => {
+        mockGetAvailability.mockResolvedValue(blocked);
+        const ui = render(<UpdateAvailableBanner mode="wall" />);
+        await waitFor(() => expect(ui.getByTestId('update-required-wall')).toBeTruthy());
+        expect(ui.getByText('Update Stash to keep going')).toBeTruthy();
+        expect(ui.queryByTestId('update-available-banner-dismiss')).toBeNull();
+        expect(ui.queryByTestId('update-available-banner')).toBeNull();
+    });
+
+    it('opens the App Store from the wall CTA', async () => {
+        mockGetAvailability.mockResolvedValue(blocked);
+        const ui = render(<UpdateAvailableBanner mode="wall" />);
+        await waitFor(() => expect(ui.getByTestId('update-required-wall-cta')).toBeTruthy());
+        fireEvent.press(ui.getByTestId('update-required-wall-cta'));
+        expect(Linking.openURL).toHaveBeenCalledWith('https://apps.apple.com/app/id6760971684');
+    });
+
+    it('renders nothing in wall mode when only the dismissable card is due', async () => {
+        mockGetAvailability.mockResolvedValue({ visible: true, blocking: false, storeVersion: '2.3.0', minSupportedBuild: 129 });
+        const ui = render(<UpdateAvailableBanner mode="wall" />);
+        await new Promise((r) => setTimeout(r, 0));
+        expect(ui.toJSON()).toBeNull();
+    });
+
+    it('hides the dashboard card while a wall is due, so the two never stack', async () => {
+        mockGetAvailability.mockResolvedValue(blocked);
+        const ui = render(<UpdateAvailableBanner />);
+        await new Promise((r) => setTimeout(r, 0));
+        expect(ui.queryByTestId('update-available-banner')).toBeNull();
+        expect(ui.queryByTestId('update-required-wall')).toBeNull();
+    });
+});

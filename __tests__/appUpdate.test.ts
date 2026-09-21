@@ -36,20 +36,60 @@ jest.mock('../lib/whatsNew', () => ({
     currentAppVersion: jest.fn(() => mockVersion),
 }));
 
+let mockNativeBuild: string | null = '129';
+jest.mock('expo-application', () => ({
+    __esModule: true,
+    get nativeBuildVersion() {
+        return mockNativeBuild;
+    },
+}));
+
+// The min-build row is read through the shared client; mocked so the test
+// never touches the network and can drive the value row-by-row.
+let mockMinBuildRow: { data: unknown; error: unknown } = { data: null, error: null };
+jest.mock('../lib/supabase', () => ({
+    __esModule: true,
+    supabase: {
+        from: jest.fn(() => ({
+            select: jest.fn(() => ({
+                eq: jest.fn(() => ({
+                    maybeSingle: jest.fn(async () => mockMinBuildRow),
+                })),
+            })),
+        })),
+    },
+}));
+
 import {
     compareVersions,
     dismissUpdateBanner,
+    getMinSupportedBuild,
     getUpdateAvailability,
+    isBuildBlocked,
+    currentNativeBuild,
     shouldShowUpdateBanner,
 } from '../lib/appUpdate';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+// The wall only applies to release builds: getMinSupportedBuild() returns null
+// under __DEV__ so a simulator / dev client (whose native build lags the store)
+// can never be locked out. Jest runs with __DEV__ = true, so the wall tests
+// model a release build explicitly and restore the flag afterwards.
+const ORIGINAL_DEV = (global as any).__DEV__;
+
 beforeEach(() => {
     mockMemoryStore.clear();
     mockPlatformOS = 'ios';
     mockVersion = '2.2.5';
+    mockNativeBuild = '129';
+    mockMinBuildRow = { data: null, error: null };
     (global as any).fetch = undefined;
+    (global as any).__DEV__ = false;
+});
+
+afterEach(() => {
+    (global as any).__DEV__ = ORIGINAL_DEV;
 });
 
 describe('compareVersions', () => {
@@ -173,14 +213,14 @@ describe('getUpdateAvailability', () => {
         mockPlatformOS = 'android';
         mockFetchOnce('2.2.9');
         const result = await getUpdateAvailability();
-        expect(result).toEqual({ visible: false, storeVersion: null });
+        expect(result).toEqual({ visible: false, blocking: false, storeVersion: null, minSupportedBuild: null });
     });
 
     it('is visible on iOS when the store is ahead of the installed version', async () => {
         mockVersion = '2.2.4';
         mockFetchOnce('2.2.5');
         const result = await getUpdateAvailability();
-        expect(result).toEqual({ visible: true, storeVersion: '2.2.5' });
+        expect(result).toEqual({ visible: true, blocking: false, storeVersion: '2.2.5', minSupportedBuild: null });
         expect((global as any).fetch).toHaveBeenCalledWith(
             expect.stringMatching(/itunes\.apple\.com\/lookup\?id=6760971684&country=us/),
             expect.anything(),
@@ -191,14 +231,14 @@ describe('getUpdateAvailability', () => {
         mockVersion = '2.2.5';
         mockFetchOnce('2.2.5');
         const result = await getUpdateAvailability();
-        expect(result).toEqual({ visible: false, storeVersion: '2.2.5' });
+        expect(result).toEqual({ visible: false, blocking: false, storeVersion: '2.2.5', minSupportedBuild: null });
     });
 
     it('fails closed when the network call throws', async () => {
         mockVersion = '2.2.4';
         (global as any).fetch = jest.fn(async () => { throw new Error('network down'); });
         const result = await getUpdateAvailability();
-        expect(result).toEqual({ visible: false, storeVersion: null });
+        expect(result).toEqual({ visible: false, blocking: false, storeVersion: null, minSupportedBuild: null });
     });
 
     it('respects a stored dismissal for the same store version', async () => {
@@ -206,6 +246,133 @@ describe('getUpdateAvailability', () => {
         mockFetchOnce('2.2.5');
         await dismissUpdateBanner('2.2.5');
         const result = await getUpdateAvailability();
-        expect(result).toEqual({ visible: false, storeVersion: '2.2.5' });
+        expect(result).toEqual({ visible: false, blocking: false, storeVersion: '2.2.5', minSupportedBuild: null });
+    });
+});
+
+describe('isBuildBlocked', () => {
+    it('blocks only when the installed build is strictly below the minimum', () => {
+        expect(isBuildBlocked(128, 129)).toBe(true);
+        expect(isBuildBlocked(1, 129)).toBe(true);
+    });
+
+    it('does not block at or above the minimum', () => {
+        expect(isBuildBlocked(129, 129)).toBe(false);
+        expect(isBuildBlocked(130, 129)).toBe(false);
+    });
+
+    it('fails open when either side is missing', () => {
+        expect(isBuildBlocked(null, 129)).toBe(false);
+        expect(isBuildBlocked(128, null)).toBe(false);
+        expect(isBuildBlocked(null, null)).toBe(false);
+    });
+
+    it('fails open on NaN, zero, negative and fractional values', () => {
+        expect(isBuildBlocked(NaN, 129)).toBe(false);
+        expect(isBuildBlocked(128, NaN)).toBe(false);
+        expect(isBuildBlocked(0, 129)).toBe(false);
+        expect(isBuildBlocked(128, 0)).toBe(false);
+        expect(isBuildBlocked(-1, 129)).toBe(false);
+        expect(isBuildBlocked(128, -129)).toBe(false);
+        expect(isBuildBlocked(128.5, 129)).toBe(false);
+        expect(isBuildBlocked(128, 129.5)).toBe(false);
+    });
+});
+
+describe('currentNativeBuild', () => {
+    it('reads a plain integer CFBundleVersion', () => {
+        mockNativeBuild = '131';
+        expect(currentNativeBuild()).toBe(131);
+    });
+
+    it('refuses a dotted CFBundleVersion instead of reading "2.2.6" as build 2', () => {
+        mockNativeBuild = '2.2.6';
+        expect(currentNativeBuild()).toBeNull();
+    });
+});
+
+describe('getMinSupportedBuild', () => {
+    it('never reads the floor in a dev build, so a simulator cannot be walled', async () => {
+        (global as any).__DEV__ = true;
+        mockMinBuildRow = { data: { value: '999' }, error: null };
+        expect(await getMinSupportedBuild()).toBeNull();
+    });
+
+    it('reads the app_config row and accepts a numeric string in jsonb', async () => {
+        mockMinBuildRow = { data: { value: '129' }, error: null };
+        expect(await getMinSupportedBuild()).toBe(129);
+    });
+
+    it('accepts a plain number in jsonb', async () => {
+        mockMinBuildRow = { data: { value: 140 }, error: null };
+        expect(await getMinSupportedBuild()).toBe(140);
+    });
+
+    it('fails open on an error, a missing row or a garbage value', async () => {
+        mockMinBuildRow = { data: null, error: { message: 'boom' } };
+        expect(await getMinSupportedBuild()).toBeNull();
+        mockMemoryStore.clear();
+        mockMinBuildRow = { data: null, error: null };
+        expect(await getMinSupportedBuild()).toBeNull();
+        mockMemoryStore.clear();
+        mockMinBuildRow = { data: { value: 'nope' }, error: null };
+        expect(await getMinSupportedBuild()).toBeNull();
+    });
+
+    it('is null off iOS', async () => {
+        mockPlatformOS = 'android';
+        mockMinBuildRow = { data: { value: '129' }, error: null };
+        expect(await getMinSupportedBuild()).toBeNull();
+    });
+});
+
+describe('getUpdateAvailability — blocking wall', () => {
+    it('blocks a build below the server minimum even after a dismissal', async () => {
+        // The exact situation the wall exists for: the user dismissed the
+        // nudge banner for this store version, and their build can still never
+        // receive a fix. A dismissal must not be able to suppress the wall.
+        mockVersion = '2.2.3';
+        mockNativeBuild = '120';
+        mockMinBuildRow = { data: { value: '129' }, error: null };
+        (global as any).fetch = jest.fn(async () => ({
+            ok: true,
+            json: async () => ({ results: [{ version: '2.2.6' }] }),
+        }));
+        await dismissUpdateBanner('2.2.6');
+
+        const result = await getUpdateAvailability();
+        expect(result.blocking).toBe(true);
+        expect(result.visible).toBe(true);
+        expect(result.minSupportedBuild).toBe(129);
+    });
+
+    it('does not block a build at the minimum', async () => {
+        mockVersion = '2.2.6';
+        mockNativeBuild = '129';
+        mockMinBuildRow = { data: { value: '129' }, error: null };
+        (global as any).fetch = jest.fn(async () => ({
+            ok: true,
+            json: async () => ({ results: [{ version: '2.2.6' }] }),
+        }));
+        const result = await getUpdateAvailability();
+        expect(result).toEqual({
+            visible: false,
+            blocking: false,
+            storeVersion: '2.2.6',
+            minSupportedBuild: 129,
+        });
+    });
+
+    it('does not block when the config row is unreadable (fails open)', async () => {
+        mockVersion = '2.2.3';
+        mockNativeBuild = '120';
+        mockMinBuildRow = { data: null, error: { message: 'offline' } };
+        (global as any).fetch = jest.fn(async () => ({
+            ok: true,
+            json: async () => ({ results: [{ version: '2.2.6' }] }),
+        }));
+        const result = await getUpdateAvailability();
+        expect(result.blocking).toBe(false);
+        expect(result.minSupportedBuild).toBeNull();
     });
 });

@@ -1,0 +1,38 @@
+user_id,email,signed_up,platform,country,active_days_28d,active_dates,segment,what_happened,email_action
+73d332d3,ammadatu@gmail.com,2026-05-11,ios 2.1.10,GB,26,daily,owner,Your account.,NEVER
+9dd6c1e2,matrixm.u123@gmail.com,2026-04-29,ios 2.2.6,GB,25,daily,owner,Your account.,NEVER
+1bee8f7b,demo@testing.com,2026-04-23,ios 2.2.6,US,4,"08-25,08-30,09-04,09-15",demo_account,Marketing demo account on the sim.,NEVER
+742ac0fd,testerjohn480@gmail.com,2026-06-16,ios 2.1.10,GB,4,"09-02..09-05",internal_test,QA account.,NEVER
+d01b3ebc,ismohamman@gmail.com,2026-04-30,ios 2.2.6,NG,13,"09-03..09-20 (13 days)",power_user,"Logs manually: 42 tx in 28 days, 31 transaction_logged events, 2 Solon calls, notification prefs tuned. PMF: somewhat disappointed. Your best real user.",FEEDBACK CALL - not a blast
+a4fc2d64,dikkojunaid21@gmail.com,2026-06-15,ios 2.2.6,GB,6,"09-02,09-03,09-08,09-09,09-17,09-18",payer_returning,"Pays GBP 6.99/mo (renews 2 Oct). 11 Atlas messages, 3 Solon calls, PMF: very disappointed. Was on 2.2.6 during the crash window (17-18 Sep), came back after rollback, not seen since 18 Sep.",EMAIL NOW - personal check-in (crash + renewal 2 Oct)
+04ba256c,jd8b6sttg2@privaterelay.appleid.com,2026-05-07,ios 2.2.3,GB,1,"09-09",payer_lapsing,"Pays GBP 6.99/mo since 9 Sep (renews 18 Oct) but opened the app once in 28 days (split bill). On 2.2.3, no OTA fixes reach them.",EMAIL NOW - what did you buy it for + update nudge
+a47a78a6,abubakaralijoda7@gmail.com,2026-05-07,ios 2.2.6,EG,6,"09-03,09-04,09-07,09-09,09-10,09-19",returning,"Atlas user (last screen assistant/atlas), 1 bank connection, PMF: very disappointed. Returned 19 Sep after win-back email.",FEEDBACK ASK - not a blast
+410b12af,zangoamir13@gmail.com,2026-05-07,ios 2.2.5,NG,7,"09-03..09-16",returning_lapsing,"7 days, lives in chat; referred muazzamibrahim305 on 3 Sep (only referral ever). Nothing since 16 Sep.",FEEDBACK ASK
+05f8efba,ahmedsharfi318@gmail.com,2026-04-30,ios 2.2.6,NG,5,"09-06,09-12,09-14,09-16,09-19",returning,"Atlas user, comes back every few days.",FEEDBACK ASK
+2e53f784,ajikolomohammed3@gmail.com,2026-04-30,ios 2.2.6,US,5,"09-13,09-14,09-20,09-21",returning,"Active today, 1 Solon call, 21 AI calls in 28 days.",FEEDBACK ASK
+86a6fcce,vikkash27@outlook.com,2026-05-04,ios 2.2.6,GB,3,"09-13,09-19,09-21",returning_light,Active today.,HOLD
+556f5d5b,y5qj4ryr6k@privaterelay.appleid.com,2026-05-02,ios 2.2.6,GB,3,"08-29,09-18,09-20",crash_window_survived,"Returned 18 Sep 13:24Z (win-back email), 1-minute session, came back 20 Sep.",HOLD
+c47c5f78,nafeesah773@gmail.com,2026-05-12,ios 2.2.6,NG,2,"09-18,09-19",crash_window_survived,"Returned 18 Sep 14:28Z after win-back email, came back 19 Sep.",HOLD
+346740eb,rimisuleiman4@gmail.com,2026-05-04,ios 2.2.6,NG,1,"09-18",crash_victim_18sep,"Dormant since May; win-back email brought them back 18 Sep 08:34Z, updated to 2.2.6, 3-minute session, next launch crashed (bad OTA until 15:25Z). Never seen again.",EMAIL NOW - crash apology
+93202987,syruplovingmaryam@gmail.com,2026-05-02,ios 2.2.6,AE,1,"09-18",crash_victim_18sep,"Same as above: back 18 Sep 08:55Z after win-back email, 1-minute session, gone.",EMAIL NOW - crash apology
+b0f913c2,abdulqadirjega3999@gmail.com,2026-05-11,ANDROID 2.0.8 (build 88),NG,1,"09-18",android_stale_build,"Win-back email brought them back 18 Sep for 9 events on the June Android build.",HOLD until Android is on Play publicly
+02f64a26,z498p5ymdq@privaterelay.appleid.com,2026-05-06,ios 2.2.6,EG,1,"09-20",came_back_on_winback_email,"One 11-minute session on 20 Sep (393 events), 2 tx.",HOLD
+eb45fa14,(see new-signups),,,,,,,,
+fa46743f,zeekaydauda@gmail.com,2026-05-05,ios 2.2.4,CA,2,"09-07,09-12",light,3 tx in 28 days.,HOLD
+0f8d48b7,amirahusman64@gmail.com,2026-05-06,ios 2.2.3,GB,2,"09-09,09-10",split_bill_user,"Came for a split bill, 1 bank connection. On 2.2.3 (no OTA).",HOLD
+e7b7366e,dkbs020@gmail.com,2026-05-06,ios 2.2.1,GB,1,"09-08",light,Opened goals once. On 2.2.1 (no OTA).,HOLD
+12a7d8e8,rafeeqsada@icloud.com,2026-05-01,ios 2.2.3,NL,1,"09-11",light,6 tx logged in 28 days in one session.,HOLD
+627af587,iyabubakar00@gmail.com,2026-05-06,ios 2.2.5,GB,2,"09-15,09-16",zero_data_ever,"0 transactions ever; came back after review-ask email.",HOLD
+c6b3fd0f,b678n95pws@privaterelay.appleid.com,2026-08-12,ios 2.2.6,GB,1,"09-21",zero_data_ever,"Active today, 0 tx ever.",HOLD
+1e161039,a.asmabell@gmail.com,2026-07-03,ANDROID 2.0.4 (build 82),GB,1,"09-14",android_stale_build,Went to connected-accounts on a June Android build.,HOLD until Android public
+3a444df5,9jmyfzs5wp@privaterelay.appleid.com,2026-06-17,ANDROID 2.0.8 (build 88),NG,1,"09-09",android_stale_build,,HOLD until Android public
+26760fea,sami.almuqeemi@gmail.com,2026-05-06,ANDROID 2.0.8 (build 88),OM,1,"08-25",android_stale_build,,HOLD until Android public
+f8a7b811,suhaibibrahim840@gmail.com,2026-06-21,ios 2.2.1,GB,2,"08-30,09-08",light,15 events total.,HOLD
+c4455bae,rn9ytbnydc@privaterelay.appleid.com,2026-06-21,ios 2.1.9,GB,1,"09-03",light,,HOLD
+72fe2c5d,maryamnasser390@gmail.com,2026-06-14,ios 2.1.9,NG,1,"08-30",light,,HOLD
+f665a7b6,mohamedalaffi@gmail.com,2026-05-27,ios 2.2.1,US,1,"09-10",came_back_on_tips_email,,HOLD
+9df7e528,p6zfjzjzp9@privaterelay.appleid.com,2026-05-07,ios 2.2.1,NG,1,"09-10",came_back_on_tips_email,,HOLD
+a9cf8c8a,jasrajassy@gmail.com,2026-05-07,ios 2.2.2,NG,1,"09-10",came_back_on_tips_email,,HOLD
+20f573c7,rqpvd7cv4w@privaterelay.appleid.com,2026-05-06,ios 2.2.1,EG,1,"09-10",came_back_on_tips_email,,HOLD
+b3ae9994,ayshahumarrs@icloud.com,2026-05-04,ios 2.1.9,NG,1,"09-02",came_back_on_promo_email,,HOLD
+4ccd33ed,smnnwywr4p@privaterelay.appleid.com,2026-06-14,-,-,0,"(DB last_active 09-14)",came_back_on_review_email,No PostHog events (old SDK?); DB shows 1 tx on 14 Sep.,HOLD

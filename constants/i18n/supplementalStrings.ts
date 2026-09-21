@@ -40,6 +40,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Send {name} a reminder": "إرسال تذكير إلى {name}",
     // App update banner — 2026-09-15
     "Update available": "يتوفر تحديث",
+    "Update Stash to keep going": "حدّث Stash للمتابعة",
+    "This version can't receive fixes any more. The update takes about a minute.": "لم يعد بإمكان هذا الإصدار تلقي الإصلاحات. يستغرق التحديث حوالي دقيقة.",
+    "Update Stash": "تحديث Stash",
     "A new version of Stash AI is ready in the App Store.": "يتوفر إصدار جديد من Stash AI في App Store.",
     "Update now": "تحديث الآن",
     "Dismiss update reminder": "تجاهل تذكير التحديث",
@@ -3244,6 +3247,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Send {name} a reminder": "{name} eine Erinnerung senden",
     // App update banner — 2026-09-15
     "Update available": "Update verfügbar",
+    "Update Stash to keep going": "Aktualisiere Stash, um fortzufahren",
+    "This version can't receive fixes any more. The update takes about a minute.": "Diese Version kann keine Fehlerbehebungen mehr erhalten. Das Update dauert etwa eine Minute.",
+    "Update Stash": "Stash aktualisieren",
     "A new version of Stash AI is ready in the App Store.": "Eine neue Version von Stash AI ist im App Store verfügbar.",
     "Update now": "Jetzt aktualisieren",
     "Dismiss update reminder": "Update-Erinnerung ausblenden",
@@ -6453,6 +6459,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Send {name} a reminder": "Envoyer un rappel à {name}",
     // App update banner — 2026-09-15
     "Update available": "Mise à jour disponible",
+    "Update Stash to keep going": "Mettez à jour Stash pour continuer",
+    "This version can't receive fixes any more. The update takes about a minute.": "Cette version ne peut plus recevoir de correctifs. La mise à jour prend environ une minute.",
+    "Update Stash": "Mettre à jour Stash",
     "A new version of Stash AI is ready in the App Store.": "Une nouvelle version de Stash AI est disponible sur l'App Store.",
     "Update now": "Mettre à jour",
     "Dismiss update reminder": "Ignorer le rappel de mise à jour",
@@ -9663,6 +9672,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Send {name} a reminder": "Enviarle un recordatorio a {name}",
     // App update banner — 2026-09-15
     "Update available": "Actualización disponible",
+    "Update Stash to keep going": "Actualiza Stash para continuar",
+    "This version can't receive fixes any more. The update takes about a minute.": "Esta versión ya no puede recibir correcciones. La actualización tarda aproximadamente un minuto.",
+    "Update Stash": "Actualizar Stash",
     "A new version of Stash AI is ready in the App Store.": "Hay una nueva versión de Stash AI disponible en App Store.",
     "Update now": "Actualizar ahora",
     "Dismiss update reminder": "Descartar recordatorio de actualización",
@@ -12873,6 +12885,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Send {name} a reminder": "Invia un promemoria a {name}",
     // App update banner — 2026-09-15
     "Update available": "Aggiornamento disponibile",
+    "Update Stash to keep going": "Aggiorna Stash per continuare",
+    "This version can't receive fixes any more. The update takes about a minute.": "Questa versione non può più ricevere correzioni. L'aggiornamento richiede circa un minuto.",
+    "Update Stash": "Aggiorna Stash",
     "A new version of Stash AI is ready in the App Store.": "Una nuova versione di Stash AI è disponibile su App Store.",
     "Update now": "Aggiorna ora",
     "Dismiss update reminder": "Ignora promemoria di aggiornamento",
@@ -16082,6 +16097,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Send {name} a reminder": "Stuur {name} een herinnering",
     // App update banner — 2026-09-15
     "Update available": "Update beschikbaar",
+    "Update Stash to keep going": "Update Stash om door te gaan",
+    "This version can't receive fixes any more. The update takes about a minute.": "Deze versie kan geen fixes meer ontvangen. De update duurt ongeveer een minuut.",
+    "Update Stash": "Stash updaten",
     "A new version of Stash AI is ready in the App Store.": "Er is een nieuwe versie van Stash AI beschikbaar in de App Store.",
     "Update now": "Nu updaten",
     "Dismiss update reminder": "Update-herinnering negeren",
@@ -19292,6 +19310,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Send {name} a reminder": "{name} kişisine hatırlatma gönder",
     // App update banner — 2026-09-15
     "Update available": "Güncelleme mevcut",
+    "Update Stash to keep going": "Devam etmek için Stash'i güncelle",
+    "This version can't receive fixes any more. The update takes about a minute.": "Bu sürüm artık düzeltme alamıyor. Güncelleme yaklaşık bir dakika sürer.",
+    "Update Stash": "Stash'i güncelle",
     "A new version of Stash AI is ready in the App Store.": "Stash AI'nin yeni bir sürümü App Store'da hazır.",
     "Update now": "Şimdi güncelle",
     "Dismiss update reminder": "Güncelleme hatırlatmasını kapat",

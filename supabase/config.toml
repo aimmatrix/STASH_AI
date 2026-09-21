@@ -186,6 +186,11 @@ enabled = true
 verify_jwt = false
 entrypoint = "./functions/promo-expiry/index.ts"
 
+[functions.adhoc-email]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/adhoc-email/index.ts"
+
 [functions.finish-signup-email]
 enabled = true
 verify_jwt = false

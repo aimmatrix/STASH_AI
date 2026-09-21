@@ -1,0 +1,322 @@
+// adhoc-email — one-shot, named email campaigns to an EXPLICIT list of users.
+//
+// Why this exists (2026-09-21 user audit, docs/audits/user-behavior-2026-09-21):
+//   • 70% of active users run iOS builds below 2.2.4 and can never receive an
+//     OTA fix. The only channel into those devices is email, and the cohort
+//     can only be built from PostHog ($app_build), not from the DB — so the
+//     caller passes user_ids in.
+//   • The 17 Sep win-back email walked six dormant users into the 18 Sep
+//     launch crash. They deserve a personal note, not another drip touch.
+//
+// Deliberately NOT a cron. Fired by a human with the derived cron bearer:
+//   Authorization: <public.cron_bearer('adhoc-email')>
+//
+// Body:
+//   { "campaign": "crash_apology" | "update_ios",
+//     "user_ids": ["<uuid>", ...],      // required for update_ios; ignored for crash_apology (fixed list)
+//     "dry_run": true,                  // resolve + report, send nothing
+//     "only_user_id": "<uuid>" }        // preview to ONE inbox (repeatable; bypasses the cohort list)
+//
+// Compliance lives in _shared/email.ts, not here: suppression list, consent,
+// unsubscribe link and the lifecycle_messages once-guard are all enforced by
+// sendRawProductEmail. Rate: batches of 2 with a pause — Resend's documented
+// limit is 2 req/s and a 10-wide batch failed 11 of 48 on 2026-09-21.
+
+import { assertCronAuth } from '../_shared/cronAuth.ts';
+import { createServiceClient, sendRawProductEmail, type SendResult } from '../_shared/email.ts';
+import type { EmailClass } from '../_shared/emailTemplates.ts';
+
+const FN_NAME = 'adhoc-email';
+const APP_URL = 'https://stashai.co.uk';
+const APP_STORE_URL = 'https://apps.apple.com/app/id6760971684';
+const BATCH_SIZE = 2;
+const BATCH_PAUSE_MS = 1100;
+const MAX_RECIPIENTS = 500;
+const SIGNATURE = 'Muhammad Usman, Founder, Stash AI';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// Owner / demo / QA accounts. They can still be reached via only_user_id
+// (that is how a preview lands in your own inbox) but never by a campaign list.
+const INTERNAL_USER_IDS = new Set([
+    '73d332d3-fa1c-4d4a-a58a-245857dde35a', // owner
+    '9dd6c1e2-a756-40f2-9029-095690f49cf9', // owner
+    '1bee8f7b-8c6d-4ee6-9afe-d222950f4dfd', // demo@testing
+    '742ac0fd-0d94-43b5-8c7d-52c95d5515ed', // QA
+    '8f74438b-8b92-4635-b293-00e6943c8225', // QA
+]);
+
+// The two paying users in the crash cohort get an extra paragraph.
+const PAYER_USER_IDS = new Set([
+    'a4fc2d64-c5aa-4c9a-a55a-2ff3b967348d',
+    '04ba256c-4876-4fce-853d-26afb3afe0d9',
+]);
+
+interface Recipient {
+    id: string;
+    email: string | null;
+    confirmed: boolean;
+    nickname: string | null;
+    fullName: string | null;
+}
+
+interface Copy {
+    subject: string;
+    heading: string;
+    paragraphs: string[];
+    cta: string;
+    ctaUrl: string;
+}
+
+interface Campaign {
+    touchKey: string;
+    emailClass: EmailClass;
+    /** When set, the body's user_ids are ignored and this list is used. */
+    fixedUserIds?: string[];
+    build: (r: Recipient) => Copy;
+}
+
+function greeting(r: Recipient): string {
+    const nick = (r.nickname ?? '').trim();
+    if (nick.length > 0) return `Hi ${nick},`;
+    const full = (r.fullName ?? '').trim();
+    if (full.length > 0) return `Hi ${full.split(/\s+/)[0]},`;
+    return 'Hi,';
+}
+
+const CAMPAIGNS: Record<string, Campaign> = {
+    // Six people: four who opened the app in the bad-OTA window on 18 Sep and
+    // never came back, plus the two payers who were on 2.2.6 through it.
+    // Transactional: this is an incident notice about their own service, not
+    // marketing, so it must reach the one person who opted out of lifecycle mail.
+    crash_apology: {
+        touchKey: 'adhoc:crash_apology:2026-09',
+        emailClass: 'transactional',
+        fixedUserIds: [
+            '346740eb-77b2-4fdc-8819-76bcc0460ded', // rimisuleiman4
+            '93202987-fb97-492b-9f6e-98cc96ac7c2a', // syruplovingmaryam
+            'ebcd2fb9-1e3b-4ba8-b97e-623366568cf1', // daberennankwocha
+            '48b90b66-78b1-4b38-8f8f-1cf8d110106e', // zabdullahi228 (signed up inside the window)
+            'a4fc2d64-c5aa-4c9a-a55a-2ff3b967348d', // dikkojunaid21 (payer)
+            '04ba256c-4876-4fce-853d-26afb3afe0d9', // jd8b6sttg2 (payer)
+        ],
+        build: (r) => {
+            const paragraphs = [
+                `${greeting(r)} on Thursday 18 September you opened Stash right after an update, and the next time you launched it, it crashed. That was our fault: a bad build setting on our side, nothing on your phone. It was fixed by 4:25pm UK time the same day.`,
+                "Everything you had in Stash is still there. If it is still misbehaving for you, reply to this email and I will sort it personally.",
+            ];
+            if (PAYER_USER_IDS.has(r.id)) {
+                paragraphs.push(
+                    "You pay for Stash Pro, and Thursday is not the service you paid for. If you would rather not continue, reply and I will cancel and refund the month, no questions.",
+                );
+            }
+            paragraphs.push(SIGNATURE);
+            return {
+                subject: 'Sorry about Thursday',
+                heading: 'That crash was ours',
+                paragraphs,
+                cta: 'Open Stash',
+                ctaUrl: APP_URL,
+            };
+        },
+    },
+
+    // iOS users on native builds < 2.2.4 (build 129): OTA can never reach them.
+    // The list comes from scripts/email/build-cohort.mjs (PostHog $app_build).
+    update_ios: {
+        touchKey: 'adhoc:update_ios:2026-09',
+        emailClass: 'marketing',
+        build: (r) => ({
+            subject: 'Your Stash is a few updates behind',
+            heading: 'Update Stash from the App Store',
+            paragraphs: [
+                `${greeting(r)} the version of Stash on your phone can no longer receive our fixes. Everything shipped since the summer is waiting in the App Store: the faster set-up, the redesigned add-expense screen, Solon's characters, and the notification fixes.`,
+                'It takes about a minute: open the App Store, search for Stash AI, tap Update. Your account and everything in it stay exactly as they are.',
+                SIGNATURE,
+            ],
+            cta: 'Update in the App Store',
+            ctaUrl: APP_STORE_URL,
+        }),
+    },
+};
+
+type Body = {
+    campaign?: string;
+    user_ids?: unknown;
+    dry_run?: boolean;
+    only_user_id?: string;
+};
+
+const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+Deno.serve(async (req: Request) => {
+    if (req.method === 'OPTIONS') return new Response('ok');
+    if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
+
+    const authFail = await assertCronAuth(req, 'LIFECYCLE_CRON_SECRET', FN_NAME);
+    if (authFail) return authFail;
+
+    let body: Body = {};
+    try {
+        body = (await req.json()) as Body;
+    } catch {
+        return json({ error: 'bad_json' }, 400);
+    }
+
+    const campaign = body.campaign && Object.prototype.hasOwnProperty.call(CAMPAIGNS, body.campaign)
+        ? CAMPAIGNS[body.campaign]
+        : undefined;
+    if (!campaign) {
+        return json({ error: 'unknown_campaign', campaigns: Object.keys(CAMPAIGNS) }, 400);
+    }
+
+    // ── Resolve the id list ───────────────────────────────────────────────
+    let ids: string[];
+    if (body.only_user_id) {
+        // A preview is for putting the copy in YOUR inbox. It bypasses the
+        // campaign list and clears the once-guard for that user, so it must
+        // never be pointed at a real recipient — that would be a real send plus
+        // a wiped proof-of-send. Internal accounts only.
+        if (!UUID_RE.test(body.only_user_id)) return json({ error: 'bad_only_user_id' }, 400);
+        if (!INTERNAL_USER_IDS.has(body.only_user_id)) {
+            return json({ error: 'preview_internal_only', internal: [...INTERNAL_USER_IDS] }, 400);
+        }
+        ids = [body.only_user_id];
+    } else if (campaign.fixedUserIds) {
+        ids = campaign.fixedUserIds;
+    } else {
+        if (!Array.isArray(body.user_ids) || body.user_ids.length === 0) {
+            return json({ error: 'user_ids_required', hint: 'run scripts/email/build-cohort.mjs' }, 400);
+        }
+        const bad = body.user_ids.filter((v) => typeof v !== 'string' || !UUID_RE.test(v));
+        if (bad.length > 0) return json({ error: 'bad_user_ids', bad: bad.slice(0, 5) }, 400);
+        ids = Array.from(new Set(body.user_ids as string[]));
+        if (ids.length > MAX_RECIPIENTS) return json({ error: 'too_many', max: MAX_RECIPIENTS }, 400);
+    }
+
+    const preview = !!body.only_user_id;
+    const candidates = preview ? ids : ids.filter((id) => !INTERNAL_USER_IDS.has(id));
+    if (candidates.length === 0) {
+        return json({ error: 'no_candidates', requested: ids.length, internal_skipped: ids.length }, 400);
+    }
+
+    // ── Resolve recipients: email lives on auth.users, names on profiles ──
+    const supabase = createServiceClient();
+    const admin = supabase.auth.admin;
+
+    const { data: profileRows, error: profileError } = await supabase
+        .from('profiles')
+        .select('id, nickname, full_name')
+        .in('id', candidates);
+    if (profileError) {
+        console.error(`[${FN_NAME}] profiles lookup failed:`, profileError.message);
+        return json({ error: 'profiles_failed', detail: profileError.message }, 500);
+    }
+    const profileById = new Map((profileRows ?? []).map((p) => [p.id as string, p]));
+
+    // Admin lookups in chunks of 10: the caller's pg_net request has a finite
+    // timeout, and 50+ serial round trips ahead of the send loop would eat it.
+    const recipients: Recipient[] = [];
+    const missing: string[] = [];
+    const LOOKUP_CHUNK = 10;
+    for (let i = 0; i < candidates.length; i += LOOKUP_CHUNK) {
+        const chunk = candidates.slice(i, i + LOOKUP_CHUNK);
+        const looked = await Promise.all(chunk.map(async (id) => ({ id, res: await admin.getUserById(id) })));
+        for (const { id, res } of looked) {
+            if (res.error || !res.data?.user) {
+                missing.push(id);
+                continue;
+            }
+            const p = profileById.get(id);
+            recipients.push({
+                id,
+                email: res.data.user.email ?? null,
+                confirmed: !!res.data.user.email_confirmed_at,
+                nickname: (p?.nickname as string | null) ?? null,
+                fullName: (p?.full_name as string | null) ?? null,
+            });
+        }
+    }
+
+    // Never mail an address its owner has not confirmed (the audit found
+    // unconfirmed sign-ups receiving marketing). sendRawProductEmail does not
+    // know about confirmation, so it is gated here.
+    const sendable = recipients.filter((r) => r.confirmed && !!r.email);
+    const unconfirmed = recipients.filter((r) => !r.confirmed || !r.email).map((r) => r.id);
+
+    // ── Dry run: the resolved list, plus the live suppression/once state ──
+    if (body.dry_run) {
+        const emails = sendable.map((r) => r.email!.toLowerCase());
+        const [{ data: supp }, { data: prior }] = await Promise.all([
+            supabase.from('email_suppressions').select('email').in('email', emails),
+            supabase.from('lifecycle_messages').select('user_id')
+                .eq('touch_key', campaign.touchKey).eq('channel', 'email').in('user_id', sendable.map((r) => r.id)),
+        ]);
+        const suppressed = new Set((supp ?? []).map((s) => (s.email as string).toLowerCase()));
+        const alreadySent = new Set((prior ?? []).map((p) => p.user_id as string));
+        return json({
+            dry_run: true,
+            campaign: body.campaign,
+            touch_key: campaign.touchKey,
+            requested: ids.length,
+            internal_skipped: ids.length - candidates.length,
+            missing,
+            unconfirmed,
+            would_send: sendable
+                .filter((r) => !suppressed.has(r.email!.toLowerCase()) && !alreadySent.has(r.id))
+                .map((r) => ({ id: r.id, email: r.email, greeting: greeting(r) })),
+            suppressed: sendable.filter((r) => suppressed.has(r.email!.toLowerCase())).map((r) => r.id),
+            already_sent: sendable.filter((r) => alreadySent.has(r.id)).map((r) => r.id),
+            sample_copy: sendable[0] ? campaign.build(sendable[0]) : null,
+        });
+    }
+
+    // A preview must stay repeatable while copy is iterated: clear the
+    // once-guard row for that one user so the send is not reported as
+    // 'already_sent' (same trick as finish-signup-email).
+    if (preview) {
+        await supabase
+            .from('lifecycle_messages')
+            .delete()
+            .eq('user_id', body.only_user_id!)
+            .eq('touch_key', campaign.touchKey)
+            .eq('channel', 'email');
+    }
+
+    // ── Send in batches of 2 ──────────────────────────────────────────────
+    const results: Partial<Record<SendResult, number>> = {};
+    const tally = (k: SendResult) => { results[k] = (results[k] ?? 0) + 1; };
+
+    for (let i = 0; i < sendable.length; i += BATCH_SIZE) {
+        const batch = sendable.slice(i, i + BATCH_SIZE);
+        const outcomes = await Promise.all(batch.map(async (r): Promise<SendResult> => {
+            const copy = campaign.build(r);
+            try {
+                return await sendRawProductEmail({
+                    supabase,
+                    userId: r.id,
+                    email: r.email,
+                    subject: copy.subject,
+                    heading: copy.heading,
+                    paragraphs: copy.paragraphs,
+                    cta: copy.cta,
+                    ctaUrl: copy.ctaUrl,
+                    touchKey: campaign.touchKey,
+                    emailClass: campaign.emailClass,
+                    once: true,
+                });
+            } catch (err) {
+                console.error(`[${FN_NAME}] send error for ${r.id}:`, err instanceof Error ? err.message : String(err));
+                return 'send_failed';
+            }
+        }));
+        outcomes.forEach(tally);
+        if (i + BATCH_SIZE < sendable.length) await sleep(BATCH_PAUSE_MS);
+    }
+
+    console.log(`[${FN_NAME}] ${body.campaign} complete`, JSON.stringify({ total: sendable.length, unconfirmed: unconfirmed.length, missing: missing.length, ...results }));
+    return json({ ok: true, campaign: body.campaign, preview, total: sendable.length, unconfirmed, missing, results });
+});
