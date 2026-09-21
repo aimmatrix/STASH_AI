@@ -5,7 +5,7 @@
 // subscription lets peers see each other's edits live.
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { ChevronLeft, List, ListOrdered, Paperclip, Plus, Type as TypeIcon } from 'lucide-react-native';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, AppState, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from '../../components/Pressable';
 import { TextInput } from '../../components/TextInput';
@@ -193,13 +193,30 @@ export default function GoalJournalScreen() {
         };
     }, [goalId, user, applyRowToState]);
 
+    /**
+     * Distinct per mounted instance, so two journal screens for one goal can
+     * never collide on a single topic. supabase-js DEDUPES `channel()` BY
+     * TOPIC: a second caller is handed the FIRST caller's RealtimeChannel, its
+     * `.on()` bindings are appended to that shared object, and its
+     * `.subscribe()` silently no-ops because the channel is no longer
+     * `closed`. The server then ACKs the join with fewer bindings than the
+     * client holds and realtime-js errors the whole channel ("mismatch between
+     * server and client bindings"), so two screens meant NO realtime rather
+     * than two — and the first to unmount called `removeChannel` on the shared
+     * object, killing it for the screen still on display. Nothing stops this
+     * route being pushed twice for one goal: `app/(tabs)/goals/[id].tsx` and
+     * `app/goal-chat/[id].tsx` push it on a plain tap with no dedupe, so a
+     * double tap mounts two screens for one id.
+     */
+    const journalChannelInstanceId = useId();
+
     // Realtime — when ANY member edits the journal, refresh.
     // Ignore echoes from our own writes within a small window so we don't
     // fight the user's cursor while they're typing.
     useEffect(() => {
         if (!goalId) return;
         const channel = supabase
-            .channel(`goal-journal-${goalId}`)
+            .channel(`goal-journal-${goalId}-${journalChannelInstanceId}`)
             .on(
                 'postgres_changes',
                 { event: '*', schema: 'public', table: 'goal_journals', filter: `goal_id=eq.${goalId}` },
@@ -221,11 +238,18 @@ export default function GoalJournalScreen() {
                     applyRowToState(row);
                 },
             )
-            .subscribe();
+            // Without a status callback the failure above is completely
+            // invisible: nothing throws, nothing logs, peers' edits just stop
+            // arriving. Cheap insurance against the next version of this bug.
+            .subscribe((status) => {
+                if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+                    console.warn(`[goal-journal] realtime ${status} for goal ${goalId}`);
+                }
+            });
         return () => {
             supabase.removeChannel(channel);
         };
-    }, [goalId, user?.id, applyRowToState]);
+    }, [goalId, user?.id, applyRowToState, journalChannelInstanceId]);
 
     // Debounced auto-save with optimistic concurrency (M5). A blind upsert on
     // goal_id was last-write-wins: two members editing at once silently lost
