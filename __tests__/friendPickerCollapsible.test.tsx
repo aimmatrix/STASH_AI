@@ -23,6 +23,7 @@ const mockFriendsState = {
         outgoing_pending: [] as any[],
     },
     loading: false,
+    refreshing: false,
     error: null as string | null,
     refresh: jest.fn(),
 };

@@ -85,7 +85,7 @@ function shortName(row: FriendRowData): string {
 }
 
 export default function FriendsScreen() {
-    const { data, loading, error, refresh } = useFriends();
+    const { data, loading, refreshing, error, refresh } = useFriends();
     const { isOnline } = useNetwork();
     const c = useFriendsCopy();
 
@@ -268,7 +268,7 @@ export default function FriendsScreen() {
                 keyboardShouldPersistTaps="handled"
                 refreshControl={
                     <RefreshControl
-                        refreshing={loading}
+                        refreshing={refreshing}
                         onRefresh={refreshAll}
                         tintColor={F.accent}
                         colors={[F.accent]}
