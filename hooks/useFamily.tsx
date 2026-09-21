@@ -181,7 +181,15 @@ function useFamilyStore(enabled: boolean): UseFamilyReturn {
                 { event: '*', schema: 'public', table: 'family_links', filter: `member_id=eq.${userId}` },
                 debouncedRefresh,
             )
-            .subscribe();
+            // Warned about because the failure this whole file exists to
+            // prevent is SILENT: nothing throws and nothing logs, the chore
+            // list just stops updating. If a second owner ever reappears, this
+            // is what says so.
+            .subscribe((status) => {
+                if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+                    console.warn(`[useFamily] realtime ${status}`);
+                }
+            });
         return () => {
             if (debounceRef.current) clearTimeout(debounceRef.current);
             supabase.removeChannel(channel);

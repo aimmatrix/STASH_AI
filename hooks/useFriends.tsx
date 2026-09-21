@@ -273,7 +273,16 @@ function useFriendsStore(enabled: boolean) {
             )
             // Catch-up for anything that changed between the mount fetch and
             // the join completing. Silent: the user did not ask for it.
-            .subscribe((status) => { if (status === 'SUBSCRIBED') void fetchAll('background'); });
+            // CHANNEL_ERROR / TIMED_OUT are warned about because the failure
+            // this whole file exists to prevent is SILENT: nothing throws and
+            // nothing logs, the list just stops updating. If a second owner
+            // ever reappears, this is what says so.
+            .subscribe((status) => {
+                if (status === 'SUBSCRIBED') void fetchAll('background');
+                if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+                    console.warn(`[useFriends] realtime ${status}`);
+                }
+            });
         return () => {
             void supabase.removeChannel(channel);
         };
