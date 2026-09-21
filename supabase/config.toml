@@ -186,6 +186,11 @@ enabled = true
 verify_jwt = false
 entrypoint = "./functions/promo-expiry/index.ts"
 
+[functions.finish-signup-email]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/finish-signup-email/index.ts"
+
 [functions.promo-announce-email]
 enabled = true
 verify_jwt = false
