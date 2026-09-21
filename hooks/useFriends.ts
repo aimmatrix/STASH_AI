@@ -1,30 +1,10 @@
-// hooks/useFriends.tsx
+// hooks/useFriends.ts
 //
 // Friends data + mutations. One overview fetch returns three lists (friends,
 // incoming pending, outgoing pending); mutations refetch the overview so the
 // UI stays in sync without optimistic plumbing.
-//
-// Shared through a provider, for the same reason GoalsProvider exists: this
-// used to be a per-screen hook, so every consumer owned a private copy. There
-// were up to three live at once — each of the four split-bill screens calls
-// useFriends() AND renders <FriendPicker>, which called it again zero levels of
-// prop drilling away, and the Friends tab never unmounts once visited, so it
-// was a permanent third.
-//
-// The duplicate RPC was real. The duplicate SUBSCRIPTION was not, and the truth
-// is worse: supabase-js dedupes channel() BY TOPIC, and this topic is keyed on
-// the viewer's own id, so it collides for ANY two concurrent mounts rather than
-// only two instances of one screen. The second consumer was handed the FIRST
-// one's RealtimeChannel, appended its bindings to that shared object, and its
-// subscribe() no-opped because the channel was no longer 'closed'. The server
-// then ACKed the join with fewer bindings than the client held, which
-// realtime-js treats as fatal ("mismatch between server and client bindings for
-// postgres changes"), and it errored the channel. So two mounted consumers
-// meant NO friend-request realtime at all, not two refetches — and whichever
-// consumer unmounted first called removeChannel on the shared object, killing
-// it for the one still on screen.
 
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { AppState } from 'react-native';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
@@ -54,47 +34,19 @@ export interface FriendsOverview {
 
 const EMPTY: FriendsOverview = { friends: [], incoming_pending: [], outgoing_pending: [] };
 
-/**
- * Who asked for a friends refetch — decides which spinner (if any) it may
- * drive. 'initial' owns `loading` (the list skeleton and FriendPicker's
- * spinner), 'refresh' owns `refreshing` (the Friends tab's RefreshControl),
- * 'background' owns nothing and stays invisible. Realtime wakeups, AppState
- * foregrounds and post-mutation refetches are all background.
- */
-export type FriendsFetchMode = 'initial' | 'refresh' | 'background';
-
-/**
- * The full friends data layer. Instantiated exactly once by `FriendsProvider`
- * and shared through context.
- *
- * `enabled` exists so the fallback instance inside `useFriends()` can sit inert
- * when a provider is present. Hooks cannot be called conditionally, so the
- * fallback is always constructed; this flag stops it doing any work.
- */
-function useFriendsStore(enabled: boolean) {
+export function useFriends() {
     const { user } = useAuth();
     const [data, setData] = useState<FriendsOverview>(EMPTY);
     const [loading, setLoading] = useState(true);
-    const [refreshing, setRefreshing] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
-    const refresh = useCallback(async (mode: FriendsFetchMode = 'background') => {
-        if (!enabled) return; // Inert fallback instance — a provider is supplying the real one.
+    const refresh = useCallback(async () => {
         if (!user?.id) {
             setData(EMPTY);
             setLoading(false);
-            setRefreshing(false);
             return;
         }
-        // Only the caller that owns a spinner may raise one. This mattered less
-        // when every screen had a private copy; now that the instance is shared,
-        // an unmoded refetch would drive the Friends tab's RefreshControl and
-        // every open FriendPicker's spinner from a realtime wakeup. A realtime
-        // wakeup driving a RefreshControl mid-inset is the freeze already fixed
-        // in useDashboardData and useGoals — see 039f45bb, which tagged the
-        // split-bill fetches for exactly this reason.
-        if (mode === 'initial') setLoading(true);
-        if (mode === 'refresh') setRefreshing(true);
+        setLoading(true);
         try {
             const { data: res, error: err } = await supabase.rpc('list_friends_overview');
             if (err || !res) {
@@ -116,14 +68,11 @@ function useFriendsStore(enabled: boolean) {
             setData(EMPTY);
         } finally {
             setLoading(false);
-            setRefreshing(false);
         }
-    }, [enabled, user?.id]);
+    }, [user?.id]);
 
-    // Initial load (and reload on account switch — `refresh` is keyed on the
-    // user id, so this re-runs when the signed-in account changes).
     useEffect(() => {
-        void refresh('initial');
+        void refresh();
     }, [refresh]);
 
     // Realtime — keep the friends list in sync without forcing a manual
@@ -132,7 +81,7 @@ function useFriendsStore(enabled: boolean) {
     // outgoing requests) or the recipient (so we see incoming requests land
     // and any accept/decline we ourselves perform).
     useEffect(() => {
-        if (!enabled || !user?.id) return;
+        if (!user?.id) return;
         const channel = supabase
             .channel(`friend_requests_overview:${user.id}`)
             .on(
@@ -155,65 +104,20 @@ function useFriendsStore(enabled: boolean) {
                 },
                 () => { void refresh(); },
             )
-            // A status callback is what makes the failure above visible at all:
-            // without one nothing throws and nothing logs, the list just stops
-            // updating. The SUBSCRIBED refetch closes the gap between the last
-            // fetch and the join.
-            .subscribe((status) => {
-                if (status === 'SUBSCRIBED') void refresh();
-                if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-                    console.warn(`[useFriends] realtime ${status}`);
-                }
-            });
+            .subscribe((status) => { if (status === 'SUBSCRIBED') void refresh(); });
         return () => {
             void supabase.removeChannel(channel);
         };
-    }, [enabled, user?.id, refresh]);
+    }, [user?.id, refresh]);
 
     useEffect(() => {
-        if (!enabled) return;
         const subscription = AppState.addEventListener('change', state => {
             if (state === 'active') void refresh();
         });
         return () => subscription.remove();
-    }, [enabled, refresh]);
+    }, [refresh]);
 
-    return { data, loading, refreshing, error, refresh };
-}
-
-export type FriendsApi = ReturnType<typeof useFriendsStore>;
-
-const FriendsContext = createContext<FriendsApi | null>(null);
-
-/**
- * Owns the single shared friends instance. Mount once, above anything that
- * reads friends.
- *
- * A root-mounted provider never unmounts, so unlike the old per-screen
- * instances its state does not die with the screen on sign-out. It does not
- * need its own auth listener for that: every piece of work here is keyed on
- * `user?.id` from AuthContext, which already nulls on SIGNED_OUT and changes on
- * an account switch, so the next account cannot be shown the previous one's
- * friends. Keyed on the id, not the `user` object — AuthContext re-issues that
- * object on every TOKEN_REFRESHED.
- */
-export function FriendsProvider({ children }: { children: React.ReactNode }) {
-    const value = useFriendsStore(true);
-    return <FriendsContext.Provider value={value}>{children}</FriendsContext.Provider>;
-}
-
-/**
- * Reads the shared friends instance.
- *
- * Falls back to a private instance when no provider is mounted, so components
- * rendered in isolation (unit tests, storybook-style harnesses) keep working
- * exactly as they did before. In the app the provider is always present, so the
- * fallback stays inert and costs nothing.
- */
-export function useFriends(): FriendsApi {
-    const shared = useContext(FriendsContext);
-    const fallback = useFriendsStore(shared === null);
-    return shared ?? fallback;
+    return { data, loading, error, refresh };
 }
 
 export type FindUserRelationship =

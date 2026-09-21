@@ -41,7 +41,6 @@ import {
     removeFriend,
     respondToFriendRequest,
     useFriends,
-    type FriendsFetchMode,
     type FriendRow as FriendRowData,
     type PendingRow,
 } from '../../hooks/useFriends';
@@ -86,7 +85,7 @@ function shortName(row: FriendRowData): string {
 }
 
 export default function FriendsScreen() {
-    const { data, loading, refreshing, error, refresh } = useFriends();
+    const { data, loading, error, refresh } = useFriends();
     const { isOnline } = useNetwork();
     const c = useFriendsCopy();
 
@@ -178,12 +177,8 @@ export default function FriendsScreen() {
     // ── Mutations ───────────────────────────────────────────────────────────
     const showToast = useCallback((message: string) => setToast(message), []);
 
-    // `mode` decides which spinner this drives, and defaults to none: the
-    // post-mutation calls below must not flash a skeleton over a list the user
-    // is already looking at, and the friends instance is shared app-wide now,
-    // so an unmoded refetch would spin every other mounted consumer too.
-    const refreshAll = useCallback(async (mode: FriendsFetchMode = 'background') => {
-        await refresh(mode);
+    const refreshAll = useCallback(async () => {
+        await refresh();
         void refreshSharedGoals();
         void refreshBalances();
     }, [refresh, refreshSharedGoals, refreshBalances]);
@@ -273,8 +268,8 @@ export default function FriendsScreen() {
                 keyboardShouldPersistTaps="handled"
                 refreshControl={
                     <RefreshControl
-                        refreshing={refreshing}
-                        onRefresh={() => { void refreshAll('refresh'); }}
+                        refreshing={loading}
+                        onRefresh={refreshAll}
                         tintColor={F.accent}
                         colors={[F.accent]}
                     />
@@ -332,7 +327,7 @@ export default function FriendsScreen() {
                             icon={<WifiOff size={32} color={EMPTY_STATE_ICON_COLOR.neutral} strokeWidth={1.6} />}
                             title={c.screen.offlineTitle}
                             body={c.screen.offlineBody}
-                            action={{ label: c.screen.retry, onPress: () => { void refreshAll('initial'); }, variant: 'outline' }}
+                            action={{ label: c.screen.retry, onPress: refreshAll, variant: 'outline' }}
                         />
                     ) : hasFriends ? (
                         // The list is non-empty but the filter matched nothing.

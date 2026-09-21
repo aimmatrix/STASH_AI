@@ -58,8 +58,6 @@ import { NetworkProvider } from '../context/NetworkContext';
 import { openGlobalPaywall, ProStatusProvider } from '../context/ProStatusContext';
 import { RegionProvider } from '../context/RegionProvider';
 import { GoalsProvider } from '../hooks/useGoals';
-import { FriendsProvider } from '../hooks/useFriends';
-import { FamilyProvider } from '../hooks/useFamily';
 import { startShakeDetector, stopShakeDetector, onShake } from '../lib/shakeDetector';
 import { getShakeEnabled, onShakeEnabledChange } from '../lib/shakePrefs';
 import { restoreDeadLetterOnNewBuild, startAutoSync } from '../lib/offlineQueue';
@@ -1132,8 +1130,6 @@ export default function RootLayout() {
                   <IncomeModeProvider>
                   <ProStatusProvider>
                     <GoalsProvider>
-                    <FriendsProvider>
-                    <FamilyProvider>
                     <RootLayoutNav splashFinished={!showSplash} />
                     <NewBadgeModal />
                     {/* Full-screen Pro welcome. Mounted at the root (not on the
@@ -1153,8 +1149,6 @@ export default function RootLayout() {
                     <GoalInviteCard />
                     <StatusBar style="light" />
                     {splashVisible && <AnimatedSplashScreen onFinish={handleSplashFinish} />}
-                    </FamilyProvider>
-                    </FriendsProvider>
                     </GoalsProvider>
                   </ProStatusProvider>
                   </IncomeModeProvider>
