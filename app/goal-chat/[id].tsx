@@ -585,10 +585,11 @@ export default function GoalChatScreen() {
                 .eq('goal_id', goalId)
                 .order('created_at', { ascending: false })
                 .limit(20),
-            supabase
-                .from('sub_goals')
-                .select('name, target_amount, current_amount')
-                .eq('parent_goal_id', goalId),
+            // Sub-goals are `goals` rows with parent_goal_id set — there is no
+            // `sub_goals` relation. Read them through the same RPC the sub-goal
+            // UI uses (hooks/useSubGoals.ts) so `current_amount` reflects the
+            // contributions earmarked to each sub-goal, not the raw column.
+            supabase.rpc('get_sub_goal_progress', { p_parent_goal_id: goalId }),
             user
                 ? supabase
                     .from('profiles')
@@ -601,6 +602,12 @@ export default function GoalChatScreen() {
                     .maybeSingle()
                 : Promise.resolve({ data: null }),
         ]);
+        // A failed sub-goal read used to vanish into `?? []` below, which is how
+        // the dead `sub_goals` query went unnoticed: the prompt simply lost the
+        // sub-goal block with no signal anywhere.
+        if (subGoalsRes.error) {
+            console.warn('[goal-chat] sub-goal context fetch failed:', subGoalsRes.error.message);
+        }
         return {
             goal: (goalRes.data ?? null) as
                 | { id: string; name: string; target_amount: number | null; current_amount: number | null; target_date: string | null; emoji: string | null; is_shared: boolean | null; currency_code: string | null }
