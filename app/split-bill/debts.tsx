@@ -78,8 +78,15 @@ export default function SplitDebtsScreen() {
         }
         let cancelled = false;
         setRatesLoading(true);
+        // Rates are best-effort. `fetchRate` already swallows network failure
+        // (resolving with the rates it did get), so this catch is for the paths
+        // that still reject — a null currency code slipping past the types into
+        // `.trim()`. Falling back to no rates makes netMinorInUserCurrency
+        // return null and the row degrade to no amount shown, which is the same
+        // outcome as a partial fetch. Mirrors hooks/useFriendBalances.ts.
         fetchRatesBillToUser(currencies, currencyCode)
             .then((r) => { if (!cancelled) setRates(r); })
+            .catch(() => { if (!cancelled) setRates({}); })
             .finally(() => { if (!cancelled) setRatesLoading(false); });
         return () => { cancelled = true; };
     }, [currencies, currencyCode, needsFx]);

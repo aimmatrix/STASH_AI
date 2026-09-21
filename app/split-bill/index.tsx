@@ -139,8 +139,12 @@ export default function SplitBillsHubScreen() {
         }
         let cancelled = false;
         setRatesLoading(true);
+        // Best-effort, same contract as app/split-bill/debts.tsx: a rejected
+        // fetch degrades to no rates, so the totals read as unusable via
+        // exposureRatesUsable rather than rendering a half-converted number.
         fetchRatesBillToUser(activeCurrencies, currencyCode)
             .then((r) => { if (!cancelled) setRates(r); })
+            .catch(() => { if (!cancelled) setRates({}); })
             .finally(() => { if (!cancelled) setRatesLoading(false); });
         return () => { cancelled = true; };
     }, [activeCurrencies, currencyCode, needsFx]);
