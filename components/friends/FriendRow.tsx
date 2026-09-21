@@ -2,49 +2,82 @@
  * components/friends/FriendRow.tsx
  *
  * A single friend in the list: avatar tile, display name with FOUNDER/PRO
- * badges, "@username · N shared goals" subline, and an overflow button that
- * opens the action sheet.
+ * badges, and one status line. The whole row is a single tappable target that
+ * ends in a chevron — there is no overflow button; per-friend actions live on
+ * whatever screen `onPress` opens.
+ *
+ * The status line shows the FIRST of two pre-translated inputs that applies —
+ * a money line (`balanceLabel`, coloured by `balance`) or a fallback context
+ * line (`contextLabel`, e.g. a shared goal) — and renders nothing when
+ * neither is supplied. This component never decides what the line says; it
+ * only decides which one wins and how it's coloured.
  *
  * Naming rule is inherited from the previous screen deliberately: friend rows
- * lead with resolveDisplayName() and never show full_name, and the top line is
- * suppressed when it would just repeat the @username. Search hits and pending
- * rows use a different rule — see SearchResultRow.
+ * lead with resolveDisplayName() and never show full_name, falling back to
+ * @username when that would just repeat it. Search hits and pending rows use
+ * a different rule — see SearchResultRow and PendingRequests.
  */
 
 import { memo } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { MoreVertical } from 'lucide-react-native';
+import { ChevronRight } from 'lucide-react-native';
 import { Pressable } from '../Pressable';
 import { Text } from '../Text';
 import { ProBadge } from '../ProBadge';
 import { VerifiedBadge } from '../VerifiedBadge';
 import { resolveDisplayName } from '../../lib/userDisplay';
 import type { FriendRow as FriendRowData } from '../../hooks/useFriends';
+import type { FriendBalance } from '../../hooks/useFriendBalances';
 import { FriendAvatar } from './FriendAvatar';
-import { F, HIT, PRESS_SCALE, RADIUS } from './friendsTokens';
+import { F, PRESS_SCALE, RADIUS } from './friendsTokens';
 
 function FriendRowBase({
     row,
-    sharedGoals,
+    balanceLabel,
+    balance,
     contextLabel,
-    onOpenMenu,
-    menuAccessibilityLabel,
+    onPress,
+    accessibilityLabel,
+    accessibilityValue,
 }: {
     row: FriendRowData;
-    /** Shared active goals with this friend. 0 or undefined hides the context. */
-    sharedGoals?: number;
-    /** Pre-translated "3 shared goals" / "1 shared goal". Omitted when zero. */
+    /** Pre-translated money line, e.g. "Owes you £12.50". Wins over contextLabel. */
+    balanceLabel?: string | null;
+    /** Drives the money line's colour only. */
+    balance?: FriendBalance | null;
+    /** Pre-translated fallback, e.g. "Saving for Japan with you". */
     contextLabel?: string | null;
-    onOpenMenu: (row: FriendRowData) => void;
-    /** Pre-translated, e.g. "More options for ava". */
-    menuAccessibilityLabel: string;
+    onPress: (row: FriendRowData) => void;
+    /**
+     * Spoken after the label. The row is a single button, so its children are
+     * invisible to VoiceOver; the money line has to be surfaced here or it is
+     * never announced. Pass an already-translated string.
+     */
+    accessibilityValue?: string | null;
+    /** Pre-translated, e.g. "Open Ava". */
+    accessibilityLabel: string;
 }) {
     const topName = resolveDisplayName(row, '').trim();
     const showTop = !!topName && topName.toLowerCase() !== row.username.toLowerCase();
-    const showContext = !!contextLabel && (sharedGoals ?? 0) > 0;
+
+    // First applicable wins: a money line beats a context line, and either
+    // can be absent. `F.gold` here is the "you owe / not owed to you" tone,
+    // not a Pro indicator — reused deliberately rather than adding a token.
+    const statusText = balanceLabel || contextLabel || null;
+    const statusIsBalance = !!balanceLabel;
 
     return (
-        <View style={styles.row}>
+        <Pressable
+            onPress={() => onPress(row)}
+            accessibilityRole="button"
+            accessibilityLabel={accessibilityLabel}
+            accessibilityValue={accessibilityValue ? { text: accessibilityValue } : undefined}
+            style={({ pressed }) => [
+                styles.row,
+                pressed && styles.rowPressed,
+                pressed && { transform: [{ scale: PRESS_SCALE.row }] },
+            ]}
+        >
             <FriendAvatar username={row.username} avatarUrl={row.avatar_url} size={46} />
 
             <View style={styles.body}>
@@ -57,47 +90,43 @@ function FriendRowBase({
                     <ProBadge isPro={row.is_pro} size="sm" style={styles.badge} />
                 </View>
 
-                <View style={styles.metaLine}>
-                    {showTop ? (
-                        <Text style={styles.meta} numberOfLines={1} translate={false}>
-                            {`@${row.username}`}
-                        </Text>
-                    ) : null}
-                    {showTop && showContext ? <Text style={styles.dot}>·</Text> : null}
-                    {showContext ? (
-                        <Text style={styles.context} numberOfLines={1} translate={false}>
-                            {contextLabel}
-                        </Text>
-                    ) : null}
-                </View>
+                {statusText ? (
+                    <Text
+                        style={[
+                            styles.status,
+                            // Never F.textTertiary here — at 13.5px it fails WCAG AA
+                            // (4.05:1). F.textSecondary is the floor for this line.
+                            statusIsBalance
+                                ? { fontFamily: 'Inter_500Medium', color: balance?.owesYou ? F.accent : F.gold }
+                                : { fontFamily: 'Inter_400Regular', color: F.textSecondary },
+                        ]}
+                        numberOfLines={1}
+                        translate={false}
+                    >
+                        {statusText}
+                    </Text>
+                ) : null}
             </View>
 
-            <Pressable
-                onPress={() => onOpenMenu(row)}
-                hitSlop={8}
-                accessibilityRole="button"
-                accessibilityLabel={menuAccessibilityLabel}
-                style={({ pressed }) => [
-                    styles.menuBtn,
-                    pressed && { transform: [{ scale: PRESS_SCALE.iconButton }] },
-                ]}
-            >
-                <MoreVertical size={20} color={F.textTertiary} />
-            </Pressable>
-        </View>
+            <ChevronRight size={18} color={F.textTertiary} strokeWidth={2.2} />
+        </Pressable>
     );
 }
 
 const styles = StyleSheet.create({
+    // Flat, not a card. A surface fill here plus the screen's hairline
+    // separator says the same thing twice, and a stack of cards reads as
+    // several objects where the redesign wants one list.
     row: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 13,
-        paddingLeft: 13,
-        paddingRight: 8,
-        paddingVertical: 13,
+        height: 68,
+        paddingHorizontal: 4,
+    },
+    rowPressed: {
+        backgroundColor: F.surfacePressed,
         borderRadius: RADIUS.row,
-        backgroundColor: F.surface,
     },
     body: { flex: 1, minWidth: 0 },
     nameLine: {
@@ -112,35 +141,9 @@ const styles = StyleSheet.create({
         flexShrink: 1,
     },
     badge: { flexShrink: 0 },
-    metaLine: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 5,
+    status: {
+        fontSize: 13.5,
         marginTop: 3,
-    },
-    meta: {
-        color: F.textTertiary,
-        fontFamily: 'Inter_400Regular',
-        fontSize: 13,
-        flexShrink: 1,
-    },
-    dot: {
-        color: F.textQuaternary,
-        fontSize: 13,
-    },
-    context: {
-        color: F.textSecondary,
-        fontFamily: 'Inter_500Medium',
-        fontSize: 13,
-        flexShrink: 1,
-    },
-    menuBtn: {
-        width: 40,
-        height: HIT,
-        alignItems: 'center',
-        justifyContent: 'center',
-        borderRadius: 10,
-        flexShrink: 0,
     },
 });
 

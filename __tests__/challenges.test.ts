@@ -585,11 +585,21 @@ describe('dormant until the migration is applied', () => {
         expect(probe).toMatch(/isMissingTableError\(error\)[\s\S]{0,120}noteAvailability\(false\)/);
     });
 
-    it('hides the Friends entry row until availability is known to be true', () => {
-        // Strictly `=== true`: `null` (still resolving) must render nothing, or
-        // the row flashes in and then vanishes on an un-migrated database.
-        expect(friends).toMatch(/challengesAvailable === true \?/);
-        expect(friends).toMatch(/useChallengesAvailable/);
+    it('has no entry point on the Friends tab', () => {
+        // Changed 2026-09-21 by the "Friends, simplified" redesign. The entry
+        // row was cut deliberately: useChallengesAvailable() is hardcoded to
+        // `return false` during the early-user rollout, so the row had never
+        // rendered for anyone, and it was the only thing standing between the
+        // Friends tab and a single readable list.
+        //
+        // CONSEQUENCE, and it is intentional: /challenges now has NO route into
+        // it anywhere in the app. Restoring the feature means giving it its own
+        // home, not putting this row back. Until then this test pins the
+        // absence so nobody re-adds a dead promo by accident.
+        // Matches code, not prose — the screen's header comment explains the
+        // removal and would otherwise trip a bare /challenges search.
+        expect(friends).not.toMatch(/router\.push\(\s*['"`]\/challenges/);
+        expect(friends).not.toMatch(/from '.*hooks\/useChallenges/);
     });
 
     it('gates the hub on availability rather than on an empty list', () => {
@@ -609,11 +619,12 @@ describe('dormant until the migration is applied', () => {
     });
 
     it('keeps the availability hook free of the analytics import chain', () => {
-        // The Friends tab imports this module; pulling lib/analytics in behind
-        // it drags posthog + expo-modules-core into a screen that needs neither
-        // and breaks unrelated tests at load time.
+        // The hub and hooks/useChallenges import this module; pulling
+        // lib/analytics in behind it drags posthog + expo-modules-core into
+        // surfaces that need neither and breaks unrelated tests at load time.
+        // (The Friends tab was the original importer — see the entry-point test
+        // above for why it no longer is.)
         expect(availabilityHook).not.toMatch(/from '\.\.\/lib\/analytics'/);
-        expect(friends).toMatch(/hooks\/useChallengesAvailable/);
     });
 
     it('has an unavailable string in every locale', () => {

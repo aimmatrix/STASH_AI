@@ -29,6 +29,7 @@ function FriendsSearchFieldBase({
     placeholder,
     accessibilityLabel,
     clearAccessibilityLabel,
+    autoFocus = false,
 }: {
     value: string;
     onChangeText: (text: string) => void;
@@ -40,6 +41,13 @@ function FriendsSearchFieldBase({
     placeholder: string;
     accessibilityLabel: string;
     clearAccessibilityLabel: string;
+    /**
+     * Raises the keyboard on mount. Used by app/add-friend/index.tsx, where the
+     * whole screen exists to type into this one field — landing there with the
+     * keyboard down costs a second tap for no reason. Left off on the Friends
+     * tab, where the field only filters a list you can already read.
+     */
+    autoFocus?: boolean;
 }) {
     return (
         <View style={[styles.field, focused && styles.fieldFocused]}>
@@ -57,6 +65,7 @@ function FriendsSearchFieldBase({
                 style={styles.input}
                 accessibilityLabel={accessibilityLabel}
                 returnKeyType="search"
+                autoFocus={autoFocus}
             />
 
             {searching ? (

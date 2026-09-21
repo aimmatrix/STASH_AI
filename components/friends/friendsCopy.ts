@@ -91,6 +91,28 @@ export function friendsScreenCopy() {
         removedFriend: (name: string) => fill('Removed {name}', { '{name}': name }),
         couldNotCancel: t('Could not cancel that request.'),
         couldNotRemove: t('Could not remove that friend.'),
+
+        // Friends, simplified redesign (2026-09-21): the header add-friend
+        // entry point, the local friends-list filter, the person-sheet money
+        // line, and the row's open-sheet accessibility label.
+        addFriend: t('Add a friend'),
+        filterPlaceholder: t('Filter your friends'),
+        filterAccessibilityLabel: t('Filter your friends by name or username'),
+        clearFilter: t('Clear filter'),
+        noFilterMatchTitle: (query: string) =>
+            fill('No matches for “{query}”', { '{query}': query }),
+        noFilterMatchBody: t('Try a different name or username.'),
+        openPerson: (username: string) => fill('Open {username}', { '{username}': username }),
+        owesYou: (amount: string) => fill('Owes you {amount}', { '{amount}': amount }),
+        youOwe: (amount: string) => fill('You owe {amount}', { '{amount}': amount }),
+        // Deliberately carries NO amount. The button's figure would be in the
+        // viewer's display currency, while the settle sheet it opens asks for
+        // the participant's own LOCKED currency — a viewer on GBP settling a
+        // EUR-locked row would read "Settle up £42.00" and land on €50.00.
+        // The balance line above it already states the amount.
+        settleUp: t('Settle up'),
+        seeWhatTheyOwe: (name: string) =>
+            fill('See the bill {name} owes you', { '{name}': name }),
     };
 }
 
@@ -102,6 +124,10 @@ export function friendsRequestsCopy() {
             fill('{in} in · {out} out', { '{in}': String(incoming), '{out}': String(outgoing) }),
         sentByYou: t('Sent by you'),
         accept: t('Accept'),
+        // PendingRequests.tsx (2026-09-21): the always-visible incoming card's
+        // second line, and its Accept/Ignore pair.
+        wantsToBeFriends: t('Wants to be friends'),
+        ignore: t('Ignore'),
         decline: t('Decline'),
         pending: t('Pending'),
         inlineEmpty: t('No pending requests. New ones show up here.'),
@@ -197,6 +223,17 @@ export function friendsRemoveDialogCopy(name: string) {
     };
 }
 
+/** app/add-friend/index.tsx — the dedicated add-a-friend screen: search,
+ * outgoing pending requests, and the invite-link fallback. */
+export function friendsAddFriendCopy() {
+    return {
+        title: t('Add a friend'),
+        backAccessibilityLabel: t('Back'),
+        cancelButtonLabel: t('Cancel'),
+        inviteRowLabel: t('Not on STASH? Send an invite link'),
+    };
+}
+
 /**
  * All Friends copy, rebuilt only when the active language changes.
  *
@@ -219,6 +256,7 @@ export function useFriendsCopy() {
             actions: friendsActionCopy(),
             addFamily: friendsAddFamilyCopy(),
             shareGoal: friendsShareGoalCopy(),
+            addFriend: friendsAddFriendCopy(),
             alerts: friendsAlertCopy(),
         }),
         // Language is the only input; every builder reads the same table.

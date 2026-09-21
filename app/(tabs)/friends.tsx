@@ -1,58 +1,57 @@
 // app/(tabs)/friends.tsx
 //
-// Friends tab, rebuilt to the "Friends Redesign" design doc.
+// Friends tab, rebuilt to the "Friends, simplified" redesign (2026-09-21).
 //
-// Structure: a single FlatList (so friend rows stay virtualised) whose header
-// holds the title, the search field, and — depending on state — either the
-// search results or the default view (requests accordion + friends heading).
-// Overlays (action sheet, share-goal sheet, remove dialog, toast) are siblings
-// of the list inside a flex root.
+// The screen answers one question per row: does this person owe me, or do I
+// owe them. Everything that did not change what the user does next came off:
 //
-// Deliberate departures from the design doc, all forced by what the backend
-// actually supports:
-//   - The search placeholder says "username or nickname", not "username,
-//     phone, or email" — search_users_by_prefix matches those two columns only.
-//   - No "mutual friends" line: no RPC exposes it and RLS forbids reading
-//     another user's friend list.
-//   - No "View profile" / "Start chat" in the action sheet: the app has no
-//     user-profile screen and no 1:1 messaging, so both would be dead ends.
-//   - No sort control: list_friends_overview returns username-alphabetical
-//     order and carries no friendship timestamp, so "Recent" and "Balances"
-//     have nothing to sort by.
-// The friend context line ("3 shared goals") is derived client-side — see
-// hooks/useSharedGoalCounts.ts.
+//   - the subtitle ("Share goals and split bills with…") — marketing copy on a
+//     tab the user already chose.
+//   - the Group challenges promo row. /challenges now has NO entry point in
+//     the app; that was an explicit product call, not an oversight. The
+//     feature is already behind a migration gate (useChallengesAvailable), so
+//     it was dormant either way — it needs its own home before it comes back.
+//   - the Requests accordion. The most time-sensitive thing on the screen was
+//     collapsed by default; incoming requests now sit at the top, open, and
+//     render nothing at all when there are none. OUTGOING requests moved to
+//     app/add-friend/index.tsx, which is where they were sent from.
+//   - the "YOUR FRIENDS" eyebrow and its count — a header for the only list.
+//   - the ⋮ overflow button. The row itself is the tap target now and ends in
+//     a chevron; the menu it used to open became the person sheet.
+//   - the always-on user search, which moved wholesale to /add-friend. What is
+//     left here is a LOCAL filter over your own list, and it only appears once
+//     the list is long enough to need one (FILTER_THRESHOLD).
+//
+// Money: every figure comes from computeNetByPerson via hooks/useFriendBalances
+// — the same pipeline the dashboard tile and app/split-bill/debts.tsx read. No
+// arithmetic happens in this file, so these rows can never disagree with them.
+// A friend with nothing outstanding, or whose legs need an FX rate we could not
+// fetch, simply has no money line; we never render a placeholder.
 //
 // All copy lives in components/friends/friendsCopy.ts so interpolated strings
 // stay translatable; see the note at the top of that file.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { Alert, FlatList, RefreshControl, StyleSheet, View } from 'react-native';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import * as Haptics from 'expo-haptics';
-import { ChevronRight, Search, Share2, Trophy, UserPlus, Users, WifiOff } from 'lucide-react-native';
+import { UserPlus, Users, WifiOff } from 'lucide-react-native';
 import { Text } from '../../components/Text';
 import {
-    cancelFriendRequest,
     removeFriend,
     respondToFriendRequest,
-    searchUsers,
-    sendFriendRequest,
     useFriends,
     type FriendRow as FriendRowData,
-    type UserSearchHit,
+    type PendingRow,
 } from '../../hooks/useFriends';
 import { useSharedGoalCounts } from '../../hooks/useSharedGoalCounts';
-// Imported from its own module, not hooks/useChallenges: that file pulls in
-// lib/analytics → posthog, which this screen has no need for.
-import { useChallengesAvailable } from '../../hooks/useChallengesAvailable';
-import { confirmAction } from '../../lib/webConfirm';
-import { shareInvite } from '../../lib/referral';
-import { useAuth } from '../../context/AuthContext';
+import { useFriendBalances } from '../../hooks/useFriendBalances';
+import { friendBalanceRoute } from '../../lib/friendBalanceRoute';
+import { formatSplitAmountIsolated } from '../../lib/splitBill';
 import { useNetwork } from '../../context/NetworkContext';
 import FriendsListSkeleton from '../../components/skeletons/FriendsListSkeleton';
 import { FriendRow } from '../../components/friends/FriendRow';
-import { SearchResultRow } from '../../components/friends/SearchResultRow';
-import { RequestsSection } from '../../components/friends/RequestsSection';
+import { PendingRequests } from '../../components/friends/PendingRequests';
 import { FriendsSearchField } from '../../components/friends/FriendsSearchField';
 import { FriendsEmptyState, EMPTY_STATE_ICON_COLOR } from '../../components/friends/FriendsEmptyState';
 import { FriendsToast } from '../../components/friends/FriendsToast';
@@ -60,13 +59,21 @@ import { RemoveFriendDialog } from '../../components/friends/RemoveFriendDialog'
 import {
     FriendActionSheet,
     type FriendActionSheetRef,
+    type FriendSheetBalance,
 } from '../../components/friends/FriendActionSheet';
 import { ShareGoalSheet, type ShareGoalSheetRef } from '../../components/friends/ShareGoalSheet';
 import { AddFamilySheet, type AddFamilySheetRef } from '../../components/friends/AddFamilySheet';
 import { isFeatureInNav } from '../../lib/featureGates';
 import { friendsRemoveDialogCopy, useFriendsCopy } from '../../components/friends/friendsCopy';
-import { F, MOTION, SPACING } from '../../components/friends/friendsTokens';
+import { F, SPACING } from '../../components/friends/friendsTokens';
 import { Pressable } from '../../components/Pressable';
+
+/**
+ * How many friends before the list earns a filter field. Below this you can see
+ * everyone without scrolling, so a search box is furniture — see rule 5 in
+ * docs/design/PRINCIPLES.md.
+ */
+export const FILTER_THRESHOLD = 8;
 
 /** Best short name for toasts and dialog titles — a first name where we have one. */
 function shortName(row: FriendRowData): string {
@@ -79,123 +86,106 @@ function shortName(row: FriendRowData): string {
 
 export default function FriendsScreen() {
     const { data, loading, error, refresh } = useFriends();
-    const { username: myUsername, nickname: myNickname } = useAuth();
     const { isOnline } = useNetwork();
-    // null until resolved — see the entry row below for why that matters.
-    const challengesAvailable = useChallengesAvailable();
     const c = useFriendsCopy();
 
-    const [query, setQuery] = useState('');
-    const [focused, setFocused] = useState(false);
-    const [searching, setSearching] = useState(false);
-    const [searchFailed, setSearchFailed] = useState(false);
-    const [searchHits, setSearchHits] = useState<UserSearchHit[]>([]);
     const [busyId, setBusyId] = useState<string | null>(null);
-    const [sendingFor, setSendingFor] = useState<string | null>(null);
-    const [requestsOpen, setRequestsOpen] = useState(false);
     const [toast, setToast] = useState<string | null>(null);
     const [pendingRemoval, setPendingRemoval] = useState<FriendRowData | null>(null);
     const [removing, setRemoving] = useState(false);
-    const [searchNonce, setSearchNonce] = useState(0);
+    const [filter, setFilter] = useState('');
+    const [filterFocused, setFilterFocused] = useState(false);
+    // Which friend the person sheet is showing. Kept here rather than inside
+    // the sheet so the screen can resolve that person's balance and route.
+    const [sheetFriend, setSheetFriend] = useState<FriendRowData | null>(null);
 
-    const searchToken = useRef(0);
     const actionSheet = useRef<FriendActionSheetRef>(null);
     const shareGoalSheet = useRef<ShareGoalSheetRef>(null);
     const addFamilySheet = useRef<AddFamilySheetRef>(null);
 
-    const trimmedQuery = query.trim();
-    const isSearchMode = trimmedQuery.length > 0;
+    const hasFriends = data.friends.length > 0;
+    // Both are only worth deriving while there are friends to annotate.
+    const { counts: sharedGoals, refresh: refreshSharedGoals } = useSharedGoalCounts(hasFriends);
+    const { balances, refresh: refreshBalances } = useFriendBalances(hasFriends);
 
-    // Only worth deriving while there are friends to annotate.
-    const { counts: sharedGoals, refresh: refreshSharedGoals } = useSharedGoalCounts(
-        data.friends.length > 0,
+    const showEmptyListSkeleton = loading && !hasFriends;
+    const showOffline = !isOnline && !hasFriends && !loading;
+    const showFilter = data.friends.length >= FILTER_THRESHOLD;
+
+    const visibleFriends = useMemo(() => {
+        const q = filter.trim().toLowerCase();
+        if (!q) return data.friends;
+        return data.friends.filter((row) =>
+            row.username.toLowerCase().includes(q)
+            || (row.nickname ?? '').toLowerCase().includes(q)
+            || (row.full_name ?? '').toLowerCase().includes(q),
+        );
+    }, [data.friends, filter]);
+
+    // ── Money ───────────────────────────────────────────────────────────────
+    // One formatter for every money string on the screen, so the row line, the
+    // sheet line and the settle button can never render the same balance two
+    // different ways.
+    const amountFor = useCallback(
+        (userId: string): string | null => {
+            const b = balances[userId];
+            if (!b) return null;
+            return formatSplitAmountIsolated(Math.abs(b.netMinor) / 100, b.currencyCode);
+        },
+        [balances],
     );
 
-    const showEmptyListSkeleton = loading && data.friends.length === 0;
-    const showOffline = !isOnline && data.friends.length === 0 && !loading;
+    const balanceLabelFor = useCallback(
+        (userId: string): string | null => {
+            const b = balances[userId];
+            const amount = amountFor(userId);
+            if (!b || !amount) return null;
+            return b.owesYou ? c.screen.owesYou(amount) : c.screen.youOwe(amount);
+        },
+        [balances, amountFor, c],
+    );
 
-    // ── Search ──────────────────────────────────────────────────────────────
-    // Debounced typeahead. A monotonically-increasing token guards against a
-    // slow response for an older query overwriting a newer one.
-    useEffect(() => {
-        if (!trimmedQuery) {
-            setSearchHits([]);
-            setSearching(false);
-            setSearchFailed(false);
-            return;
-        }
-        setSearching(true);
-        setSearchFailed(false);
-        const token = ++searchToken.current;
-        const timer = setTimeout(async () => {
-            const { ok, hits } = await searchUsers(trimmedQuery, 8);
-            if (token !== searchToken.current) return;
-            setSearchHits(hits);
-            setSearchFailed(!ok);
-            setSearching(false);
-        }, MOTION.searchDebounce);
-        return () => clearTimeout(timer);
-        // searchNonce is the retry trigger — bumping it re-runs the same query.
-    }, [trimmedQuery, searchNonce]);
+    /** The sheet's money block — null when this person has nothing outstanding. */
+    const sheetBalance = useMemo((): FriendSheetBalance | null => {
+        if (!sheetFriend) return null;
+        const b = balances[sheetFriend.user_id];
+        const label = balanceLabelFor(sheetFriend.user_id);
+        if (!b || !label) return null;
+        return {
+            label,
+            owesYou: b.owesYou,
+            settleLabel: c.screen.settleUp,
+            accessibilityLabel: b.owesYou
+                ? c.screen.seeWhatTheyOwe(shortName(sheetFriend))
+                : c.screen.settleUp,
+        };
+    }, [sheetFriend, balances, balanceLabelFor, c]);
 
-    // The RPC returns one row per user, but guard against a transient duplicate
-    // by keying on user_id — preferring the entry carrying a nickname so the
-    // person always renders once, with their nickname on top.
-    const visibleHits = useMemo(() => {
-        const byId = new Map<string, UserSearchHit>();
-        for (const hit of searchHits) {
-            const existing = byId.get(hit.user_id);
-            if (!existing || (!existing.nickname && hit.nickname)) byId.set(hit.user_id, hit);
-        }
-        return Array.from(byId.values());
-    }, [searchHits]);
+    const handleBalanceAction = useCallback(() => {
+        if (!sheetFriend) return;
+        const b = balances[sheetFriend.user_id];
+        if (!b) return;
+        router.push(friendBalanceRoute(b) as never);
+    }, [sheetFriend, balances]);
 
-    const retrySearch = useCallback(() => setSearchNonce((n) => n + 1), []);
+    // A bill settled on the split-bill screen must not linger here. This tab
+    // never unmounts, so without this the row keeps reading "You owe £8.00"
+    // after you have paid, and the sheet keeps offering to settle it again.
+    // app/split-bill/debts.tsx carries the same guard for the same reason.
+    useFocusEffect(useCallback(() => { refreshBalances(); }, [refreshBalances]));
 
     // ── Mutations ───────────────────────────────────────────────────────────
     const showToast = useCallback((message: string) => setToast(message), []);
 
-    const handleSendRequest = useCallback(async (username: string) => {
-        setSendingFor(username);
-        const res = await sendFriendRequest(username);
-        setSendingFor(null);
-
-        if (!res.ok) {
-            void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => { });
-            const msg = res.code === 'already_friends'
-                ? c.alerts.alreadyFriends
-                : res.code === 'already_pending'
-                    ? c.alerts.alreadyPending
-                    : res.code === 'not_found'
-                        ? c.alerts.notFound
-                        : res.code === 'self'
-                            ? c.alerts.self
-                            : c.alerts.couldNotSend;
-            Alert.alert(c.alerts.friendRequestTitle, msg);
-            return;
-        }
-
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => { });
-        showToast(
-            res.result === 'accepted_reciprocal'
-                ? c.screen.reciprocalFriends
-                : c.screen.requestSentTo(username),
-        );
-
-        // Optimistically flip the row so the state change is immediate rather
-        // than waiting for the next debounced refetch.
-        setSearchHits((curr) => curr.map((h) =>
-            h.username.toLowerCase() === username.toLowerCase()
-                ? { ...h, relationship: res.result === 'accepted_reciprocal' ? 'friends' : 'pending_sent' }
-                : h,
-        ));
+    const refreshAll = useCallback(async () => {
         await refresh();
-    }, [refresh, showToast, c]);
+        void refreshSharedGoals();
+        void refreshBalances();
+    }, [refresh, refreshSharedGoals, refreshBalances]);
 
-    const handleRespond = useCallback(async (requestId: string, accept: boolean) => {
-        const row = data.incoming_pending.find((r) => r.request_id === requestId);
-        setBusyId(requestId);
-        const res = await respondToFriendRequest(requestId, accept);
+    const handleRespond = useCallback(async (row: PendingRow, accept: boolean) => {
+        setBusyId(row.request_id);
+        const res = await respondToFriendRequest(row.request_id, accept);
         setBusyId(null);
 
         if (!res.ok) {
@@ -206,41 +196,9 @@ export default function FriendsScreen() {
         }
 
         void Haptics.selectionAsync().catch(() => { });
-        showToast(
-            accept && row
-                ? c.screen.nowFriendsWith(shortName(row))
-                : c.screen.requestDeclined,
-        );
-        await refresh();
-        void refreshSharedGoals();
-    }, [data.incoming_pending, refresh, refreshSharedGoals, showToast, c]);
-
-    const handleCancel = useCallback((requestId: string, recipientUsername: string) => {
-        confirmAction(
-            c.alerts.cancelRequestTitle,
-            c.alerts.cancelRequestBody(recipientUsername),
-            [
-                { text: c.alerts.keep, style: 'cancel' },
-                {
-                    text: c.alerts.cancelRequest,
-                    style: 'destructive',
-                    onPress: async () => {
-                        setBusyId(requestId);
-                        const res = await cancelFriendRequest(requestId);
-                        setBusyId(null);
-                        // The old screen ignored this result, so a failed cancel
-                        // looked identical to a successful one.
-                        showToast(res.ok ? c.screen.requestCanceled : c.screen.couldNotCancel);
-                        await refresh();
-                    },
-                },
-            ],
-        );
-    }, [refresh, showToast, c]);
-
-    const handleInvite = useCallback(() => {
-        void shareInvite(myUsername, myNickname, 'friends');
-    }, [myUsername, myNickname]);
+        showToast(accept ? c.screen.nowFriendsWith(shortName(row)) : c.screen.requestDeclined);
+        await refreshAll();
+    }, [refresh, refreshAll, showToast, c]);
 
     const handleConfirmRemove = useCallback(async () => {
         const target = pendingRemoval;
@@ -257,9 +215,8 @@ export default function FriendsScreen() {
         }
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => { });
         showToast(c.screen.removedFriend(shortName(target)));
-        await refresh();
-        void refreshSharedGoals();
-    }, [pendingRemoval, refresh, refreshSharedGoals, showToast, c]);
+        await refreshAll();
+    }, [pendingRemoval, refreshAll, showToast, c]);
 
     const handleSplitBill = useCallback((friend: FriendRowData) => {
         router.push({
@@ -271,8 +228,14 @@ export default function FriendsScreen() {
         });
     }, []);
 
-    const openMenu = useCallback((friend: FriendRowData) => {
+    const openPerson = useCallback((friend: FriendRowData) => {
+        setSheetFriend(friend);
         actionSheet.current?.open(friend);
+    }, []);
+
+    const openAddFriend = useCallback(() => {
+        void Haptics.selectionAsync().catch(() => { });
+        router.push('/add-friend' as never);
     }, []);
 
     // ── Rows ────────────────────────────────────────────────────────────────
@@ -281,125 +244,21 @@ export default function FriendsScreen() {
         return (
             <FriendRow
                 row={item}
-                sharedGoals={count}
+                balance={balances[item.user_id] ?? null}
+                balanceLabel={balanceLabelFor(item.user_id)}
                 contextLabel={count > 0 ? c.screen.sharedGoals(count) : null}
-                onOpenMenu={openMenu}
-                menuAccessibilityLabel={c.screen.moreOptionsFor(item.username)}
+                onPress={openPerson}
+                accessibilityLabel={c.screen.openPerson(item.username)}
+                // The row is one button, which hides its children from
+                // VoiceOver — without this the balance, the whole point of the
+                // row, is never announced. Already-translated, so it needs no
+                // key of its own.
+                accessibilityValue={balanceLabelFor(item.user_id)}
             />
         );
-    }, [sharedGoals, openMenu, c]);
+    }, [sharedGoals, balances, balanceLabelFor, openPerson, c]);
 
     const removeCopy = friendsRemoveDialogCopy(pendingRemoval ? shortName(pendingRemoval) : '');
-
-    const searchBody = (
-        <View style={styles.searchBody}>
-            {searching ? (
-                <>
-                    <Text style={styles.eyebrow}>Searching…</Text>
-                    <FriendsListSkeleton rows={2} variant="search" />
-                </>
-            ) : searchFailed ? (
-                <FriendsEmptyState
-                    icon={<Search size={28} color={EMPTY_STATE_ICON_COLOR.danger} strokeWidth={1.75} />}
-                    tone="danger"
-                    tileSize={60}
-                    title={c.screen.searchFailedTitle}
-                    body={c.screen.searchFailedBody}
-                    action={{
-                        label: c.screen.tryAgain,
-                        onPress: retrySearch,
-                        variant: 'neutral',
-                        height: 44,
-                    }}
-                />
-            ) : visibleHits.length > 0 ? (
-                <>
-                    <Text style={styles.eyebrow}>Results</Text>
-                    {visibleHits.map((hit) => (
-                        <SearchResultRow
-                            key={hit.user_id}
-                            hit={hit}
-                            sending={sendingFor === hit.username}
-                            onAdd={handleSendRequest}
-                            copy={c.search}
-                        />
-                    ))}
-                </>
-            ) : (
-                <FriendsEmptyState
-                    icon={<Search size={30} color={EMPTY_STATE_ICON_COLOR.neutral} strokeWidth={1.75} />}
-                    tileSize={64}
-                    title={c.screen.noMatchTitle(trimmedQuery)}
-                    body={c.screen.noMatchBody}
-                    action={{
-                        label: c.screen.sendInvite,
-                        onPress: handleInvite,
-                        variant: 'outline',
-                        height: 46,
-                        icon: <UserPlus size={17} color={F.textPrimary} strokeWidth={1.9} />,
-                    }}
-                />
-            )}
-        </View>
-    );
-
-    const defaultBody = (
-        <View style={styles.defaultBody}>
-            {/* Group challenges live here as well as in their own hub: the
-                feature only works with people you already know, and this is the
-                screen where those people are.
-
-                Hidden outright until the challenges migration is applied —
-                this is the feature's main discovery path, and an entry point
-                that leads to a hub where nothing can be created reads as a
-                broken feature rather than a dormant one. `null` (still
-                resolving) renders nothing, so the row never flashes in and
-                then disappears. */}
-            {challengesAvailable === true ? (
-                <Pressable
-                    onPress={() => {
-                        void Haptics.selectionAsync().catch(() => { });
-                        router.push('/challenges');
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel={c.screen.groupChallenges}
-                    style={styles.challengeRow}
-                >
-                    <View style={styles.challengeIcon}>
-                        <Trophy size={18} color={F.accent} strokeWidth={2.2} />
-                    </View>
-                    <View style={styles.challengeText}>
-                        <Text style={styles.challengeTitle}>{c.screen.groupChallenges}</Text>
-                        <Text style={styles.challengeDesc}>{c.screen.groupChallengesDesc}</Text>
-                    </View>
-                    <ChevronRight size={18} color={F.textTertiary} strokeWidth={2.2} />
-                </Pressable>
-            ) : null}
-
-            <RequestsSection
-                incoming={data.incoming_pending}
-                outgoing={data.outgoing_pending}
-                open={requestsOpen}
-                onToggle={() => {
-                    void Haptics.selectionAsync().catch(() => { });
-                    setRequestsOpen((v) => !v);
-                }}
-                busyId={busyId}
-                onRespond={handleRespond}
-                onCancel={handleCancel}
-                copy={c.requests}
-            />
-
-            {data.friends.length > 0 ? (
-                <View style={styles.sectionHead}>
-                    <Text style={styles.sectionLabel}>Your friends</Text>
-                    <Text style={styles.sectionCount} translate={false}>
-                        {String(data.friends.length)}
-                    </Text>
-                </View>
-            ) : null}
-        </View>
-    );
 
     return (
         <View style={styles.root}>
@@ -410,14 +269,12 @@ export default function FriendsScreen() {
                 refreshControl={
                     <RefreshControl
                         refreshing={loading}
-                        onRefresh={refresh}
+                        onRefresh={refreshAll}
                         tintColor={F.accent}
                         colors={[F.accent]}
                     />
                 }
-                // In search mode the friends list is replaced by results, so the
-                // list renders nothing and everything lives in the header.
-                data={isSearchMode ? [] : data.friends}
+                data={visibleFriends}
                 keyExtractor={(row) => row.request_id}
                 renderItem={renderFriend}
                 removeClippedSubviews
@@ -427,38 +284,58 @@ export default function FriendsScreen() {
                 ItemSeparatorComponent={Separator}
                 ListHeaderComponent={
                     <View style={styles.header}>
-                        <View style={styles.titleBlock}>
+                        <View style={styles.titleRow}>
                             <Text style={styles.title}>Friends</Text>
-                            <Text style={styles.subtitle}>
-                                Share goals and split bills with the people you save alongside.
-                            </Text>
+                            <Pressable
+                                onPress={openAddFriend}
+                                accessibilityRole="button"
+                                accessibilityLabel={c.screen.addFriend}
+                                style={styles.addBtn}
+                            >
+                                <UserPlus size={21} color={F.accent} strokeWidth={2} />
+                            </Pressable>
                         </View>
 
-                        <FriendsSearchField
-                            value={query}
-                            onChangeText={setQuery}
-                            onClear={() => setQuery('')}
-                            searching={searching}
-                            focused={focused}
-                            onFocus={() => setFocused(true)}
-                            onBlur={() => setFocused(false)}
-                            placeholder={c.screen.searchPlaceholder}
-                            accessibilityLabel={c.screen.searchAccessibilityLabel}
-                            clearAccessibilityLabel={c.screen.clearSearch}
+                        <PendingRequests
+                            incoming={data.incoming_pending}
+                            busyId={busyId}
+                            onRespond={handleRespond}
+                            copy={c.requests}
                         />
 
-                        {isSearchMode ? searchBody : defaultBody}
+                        {showFilter ? (
+                            <FriendsSearchField
+                                value={filter}
+                                onChangeText={setFilter}
+                                onClear={() => setFilter('')}
+                                searching={false}
+                                focused={filterFocused}
+                                onFocus={() => setFilterFocused(true)}
+                                onBlur={() => setFilterFocused(false)}
+                                placeholder={c.screen.filterPlaceholder}
+                                accessibilityLabel={c.screen.filterAccessibilityLabel}
+                                clearAccessibilityLabel={c.screen.clearFilter}
+                            />
+                        ) : null}
                     </View>
                 }
                 ListEmptyComponent={
-                    isSearchMode ? null : showEmptyListSkeleton ? (
+                    showEmptyListSkeleton ? (
                         <FriendsListSkeleton testID="friends-loading-skeleton" />
                     ) : showOffline ? (
                         <FriendsEmptyState
                             icon={<WifiOff size={32} color={EMPTY_STATE_ICON_COLOR.neutral} strokeWidth={1.6} />}
                             title={c.screen.offlineTitle}
                             body={c.screen.offlineBody}
-                            action={{ label: c.screen.retry, onPress: refresh, variant: 'outline' }}
+                            action={{ label: c.screen.retry, onPress: refreshAll, variant: 'outline' }}
+                        />
+                    ) : hasFriends ? (
+                        // The list is non-empty but the filter matched nothing.
+                        <FriendsEmptyState
+                            icon={<Users size={30} color={EMPTY_STATE_ICON_COLOR.neutral} strokeWidth={1.75} />}
+                            tileSize={64}
+                            title={c.screen.noFilterMatchTitle(filter.trim())}
+                            body={c.screen.noFilterMatchBody}
                         />
                     ) : (
                         <FriendsEmptyState
@@ -467,17 +344,16 @@ export default function FriendsScreen() {
                             title={c.screen.emptyTitle}
                             body={c.screen.emptyBody}
                             action={{
-                                label: c.screen.inviteFriend,
-                                onPress: handleInvite,
+                                label: c.screen.addFriend,
+                                onPress: openAddFriend,
                                 height: 50,
-                                icon: <Share2 size={18} color={F.onAccent} strokeWidth={2.2} />,
-                                accessibilityLabel: c.screen.inviteFriendAccessibility,
+                                icon: <UserPlus size={18} color={F.onAccent} strokeWidth={2.2} />,
                             }}
                         />
                     )
                 }
                 ListFooterComponent={
-                    error && !isSearchMode ? (
+                    error ? (
                         <Text style={styles.error} translate={false}>
                             {error}
                         </Text>
@@ -488,6 +364,8 @@ export default function FriendsScreen() {
             <FriendActionSheet
                 ref={actionSheet}
                 copy={c.actions}
+                balance={sheetBalance}
+                onBalanceAction={sheetBalance ? handleBalanceAction : null}
                 onShareGoal={(friend) => shareGoalSheet.current?.open(friend)}
                 onSplitBill={isFeatureInNav('splitBill') ? handleSplitBill : null}
                 onAddFamily={isFeatureInNav('family') ? (friend) => addFamilySheet.current?.open(friend) : null}
@@ -527,82 +405,30 @@ const styles = StyleSheet.create({
         // Clears the tab bar; matches the other tab screens.
         paddingBottom: 100,
     },
-    header: { gap: 20, marginBottom: 20 },
-    titleBlock: { gap: 6 },
+    header: { gap: 20, marginBottom: 12 },
+    titleRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        height: 44,
+    },
     title: {
         color: F.textPrimary,
         fontFamily: 'Inter_700Bold',
-        fontSize: 34,
-        letterSpacing: -0.8,
+        fontSize: 28,
+        letterSpacing: -0.6,
     },
-    subtitle: {
-        color: F.textSecondary,
-        fontFamily: 'Inter_400Regular',
-        fontSize: 15,
-        lineHeight: 22,
-    },
-    searchBody: { gap: 10 },
-    defaultBody: { gap: SPACING.sectionGap },
-    eyebrow: {
-        color: F.textTertiary,
-        fontFamily: 'Inter_700Bold',
-        fontSize: 12,
-        letterSpacing: 1.4,
-        textTransform: 'uppercase',
-    },
-    challengeRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 12,
+    addBtn: {
+        width: 44,
+        height: 44,
+        borderRadius: 22,
         backgroundColor: F.surface,
-        borderRadius: 14,
         borderWidth: 1,
         borderColor: F.borderSubtle,
-        paddingHorizontal: 14,
-        paddingVertical: 12,
-    },
-    challengeIcon: {
-        width: 36,
-        height: 36,
-        borderRadius: 11,
-        backgroundColor: F.accentSoft,
         alignItems: 'center',
         justifyContent: 'center',
     },
-    challengeText: {
-        flex: 1,
-        gap: 2,
-    },
-    challengeTitle: {
-        color: F.textPrimary,
-        fontFamily: 'Inter_700Bold',
-        fontSize: 14,
-    },
-    challengeDesc: {
-        color: F.textTertiary,
-        fontFamily: 'Inter_400Regular',
-        fontSize: 12,
-    },
-    sectionHead: {
-        flexDirection: 'row',
-        alignItems: 'baseline',
-        justifyContent: 'space-between',
-        paddingHorizontal: 2,
-        marginBottom: -12,
-    },
-    sectionLabel: {
-        color: F.textPrimary,
-        fontFamily: 'Inter_700Bold',
-        fontSize: 13,
-        letterSpacing: 1.4,
-        textTransform: 'uppercase',
-    },
-    sectionCount: {
-        color: F.textTertiary,
-        fontFamily: 'Inter_600SemiBold',
-        fontSize: 13,
-    },
-    separator: { height: 10 },
+    separator: { height: 1, backgroundColor: F.borderSubtle, marginLeft: 63 },
     error: {
         color: F.danger,
         fontFamily: 'Inter_400Regular',

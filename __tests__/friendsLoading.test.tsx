@@ -35,8 +35,20 @@ jest.mock('../hooks/useFriends', () => ({
     removeFriend: jest.fn(),
 }));
 
+const mockSharedGoals = { current: {} as Record<string, number> };
 jest.mock('../hooks/useSharedGoalCounts', () => ({
-    useSharedGoalCounts: () => ({ counts: {}, refresh: jest.fn() }),
+    useSharedGoalCounts: () => ({ counts: mockSharedGoals.current, refresh: jest.fn() }),
+}));
+
+const mockBalances = { current: {} as Record<string, any> };
+jest.mock('../hooks/useFriendBalances', () => ({
+    useFriendBalances: () => ({ balances: mockBalances.current, refresh: jest.fn() }),
+}));
+
+// The screen only needs the formatter; the real module drags supabase in.
+jest.mock('../lib/splitBill', () => ({
+    formatSplitAmountIsolated: (amount: number, currency: string) =>
+        `${currency === 'GBP' ? '\u00a3' : ''}${amount.toFixed(2)}`,
 }));
 
 jest.mock('../context/AuthContext', () => ({
@@ -57,7 +69,15 @@ jest.mock('../lib/avatarColor', () => ({
 jest.mock('../lib/supabase', () => ({ supabase: { from: jest.fn(), rpc: jest.fn(), functions: { invoke: jest.fn() } } }));
 jest.mock('../components/ProBadge', () => ({ ProBadge: () => null }));
 jest.mock('../components/VerifiedBadge', () => ({ VerifiedBadge: () => null }));
-jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
+jest.mock('expo-router', () => {
+    const ReactModule = require('react');
+    return {
+        router: { push: jest.fn() },
+        // The screen refreshes balances on focus so a settled bill stops
+        // showing as owed; in tests a plain effect is the right stand-in.
+        useFocusEffect: (cb: () => void) => ReactModule.useEffect(cb, [cb]),
+    };
+});
 jest.mock('expo-haptics', () => ({
     selectionAsync: jest.fn().mockResolvedValue(undefined),
     impactAsync: jest.fn().mockResolvedValue(undefined),
@@ -137,6 +157,16 @@ describe('FriendsScreen redesigned states', () => {
         mockFriendsState.data = { friends: [], incoming_pending: [], outgoing_pending: [] };
         mockFriendsState.error = null;
         mockNetworkState.isOnline = true;
+        mockBalances.current = {};
+        mockSharedGoals.current = {};
+    });
+
+    const friend = (id: string, username: string, name: string) => ({
+        request_id: `r-${id}`, user_id: id, username, full_name: name,
+    });
+    const request = (id: string, username: string, name: string) => ({
+        request_id: `r-${id}`, user_id: id, username, full_name: name,
+        created_at: new Date().toISOString(),
     });
 
     it('shows the offline state instead of the empty state when disconnected', () => {
@@ -146,39 +176,125 @@ describe('FriendsScreen redesigned states', () => {
         expect(queryByText('No friends yet')).toBeNull();
     });
 
-    it('summarises requests as None when there are none', () => {
-        const { getByText } = render(<FriendsScreen />);
-        expect(getByText('Requests')).toBeTruthy();
-        expect(getByText('None')).toBeTruthy();
+    // The accordion is gone. With nothing pending, requests must cost zero
+    // pixels rather than render an empty shell saying "None".
+    it('renders no requests chrome at all when there are none', () => {
+        const { queryByText } = render(<FriendsScreen />);
+        expect(queryByText('Requests')).toBeNull();
+        expect(queryByText('None')).toBeNull();
+        expect(queryByText('Wants to be friends')).toBeNull();
     });
 
-    it('summarises incoming and outgoing request counts', () => {
+    // The whole point of the redesign: an incoming request is actionable on
+    // sight, with no disclosure step in the way.
+    it('shows incoming requests inline, already open, with both actions', () => {
         mockFriendsState.data = {
             friends: [],
-            incoming_pending: [
-                { request_id: 'r1', user_id: 'u1', username: 'ava', full_name: 'Ava', created_at: new Date().toISOString() },
-                { request_id: 'r2', user_id: 'u2', username: 'leo', full_name: 'Leo', created_at: new Date().toISOString() },
-            ],
-            outgoing_pending: [
-                { request_id: 'r3', user_id: 'u3', username: 'grace', full_name: 'Grace', created_at: new Date().toISOString() },
-            ],
+            incoming_pending: [request('u1', 'ava', 'Ava')],
+            outgoing_pending: [],
         };
         const { getByText } = render(<FriendsScreen />);
-        expect(getByText('2 in · 1 out')).toBeTruthy();
+        expect(getByText('Wants to be friends')).toBeTruthy();
+        expect(getByText('Accept')).toBeTruthy();
+        expect(getByText('Ignore')).toBeTruthy();
     });
 
-    it('renders the friends heading with a count once friends load', () => {
+    // Outgoing requests moved to /add-friend, where they were sent from.
+    it('does not show outgoing requests on the friends tab', () => {
         mockFriendsState.data = {
-            friends: [
-                { request_id: 'r1', user_id: 'u1', username: 'ava', full_name: 'Ava' },
-                { request_id: 'r2', user_id: 'u2', username: 'leo', full_name: 'Leo' },
-            ],
+            friends: [],
+            incoming_pending: [],
+            outgoing_pending: [request('u3', 'grace', 'Grace')],
+        };
+        const { queryByText } = render(<FriendsScreen />);
+        expect(queryByText('grace')).toBeNull();
+        expect(queryByText('@grace')).toBeNull();
+    });
+
+    it('renders friends with no section heading and no count above them', () => {
+        mockFriendsState.data = {
+            friends: [friend('u1', 'ava', 'Ava'), friend('u2', 'leo', 'Leo')],
             incoming_pending: [],
             outgoing_pending: [],
         };
-        const { getByText, queryByText } = render(<FriendsScreen />);
-        expect(getByText('Your friends')).toBeTruthy();
-        expect(getByText('2')).toBeTruthy();
+        const { queryByText } = render(<FriendsScreen />);
+        expect(queryByText('Your friends')).toBeNull();
+        expect(queryByText('YOUR FRIENDS')).toBeNull();
         expect(queryByText('No friends yet')).toBeNull();
+    });
+
+    // A search box over a list you can already see is furniture — rule 5.
+    it('hides the filter field until the list is long enough to need one', () => {
+        mockFriendsState.data = {
+            friends: Array.from({ length: 7 }, (_, i) => friend(`u${i}`, `friend${i}`, `Friend ${i}`)),
+            incoming_pending: [],
+            outgoing_pending: [],
+        };
+        const { queryByPlaceholderText } = render(<FriendsScreen />);
+        expect(queryByPlaceholderText('Filter your friends')).toBeNull();
+    });
+
+    it('shows the filter field once the list passes the threshold', () => {
+        mockFriendsState.data = {
+            friends: Array.from({ length: 8 }, (_, i) => friend(`u${i}`, `friend${i}`, `Friend ${i}`)),
+            incoming_pending: [],
+            outgoing_pending: [],
+        };
+        const { getByPlaceholderText } = render(<FriendsScreen />);
+        expect(getByPlaceholderText('Filter your friends')).toBeTruthy();
+    });
+
+    it('renders the money line, and lets it beat the shared-goal line', () => {
+        mockFriendsState.data = {
+            friends: [friend('u1', 'ava', 'Ava')],
+            incoming_pending: [],
+            outgoing_pending: [],
+        };
+        mockBalances.current = {
+            u1: { netMinor: 1250, currencyCode: 'GBP', owesYou: true, soleLeg: null },
+        };
+        // This friend has BOTH. Money wins — it is the thing that changes what
+        // you do next.
+        mockSharedGoals.current = { u1: 3 };
+        const { getByText, queryByText } = render(<FriendsScreen />);
+        expect(getByText('Owes you \u00a312.50')).toBeTruthy();
+        expect(queryByText('3 shared goals')).toBeNull();
+    });
+
+    it('falls back to the shared-goal line when there is no money', () => {
+        mockFriendsState.data = {
+            friends: [friend('u1', 'ava', 'Ava')],
+            incoming_pending: [],
+            outgoing_pending: [],
+        };
+        mockSharedGoals.current = { u1: 3 };
+        const { getByText } = render(<FriendsScreen />);
+        expect(getByText('3 shared goals')).toBeTruthy();
+    });
+
+    it('words the money line by direction', () => {
+        mockFriendsState.data = {
+            friends: [friend('u1', 'ava', 'Ava')],
+            incoming_pending: [],
+            outgoing_pending: [],
+        };
+        mockBalances.current = {
+            u1: { netMinor: -800, currencyCode: 'GBP', owesYou: false, soleLeg: null },
+        };
+        const { getByText } = render(<FriendsScreen />);
+        expect(getByText('You owe \u00a38.00')).toBeTruthy();
+    });
+
+    // A friend the balances hook omitted (all square, or an FX rate we could
+    // not fetch) must show no money line rather than a placeholder.
+    it('shows no money line for a friend with no balance', () => {
+        mockFriendsState.data = {
+            friends: [friend('u1', 'ava', 'Ava')],
+            incoming_pending: [],
+            outgoing_pending: [],
+        };
+        const { queryByText } = render(<FriendsScreen />);
+        expect(queryByText('\u2014')).toBeNull();
+        expect(queryByText('Owes you')).toBeNull();
     });
 });
