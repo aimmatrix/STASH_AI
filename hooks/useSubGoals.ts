@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { DeviceEventEmitter } from 'react-native';
 import { supabase } from '../lib/supabase';
 import { emitGoalsChanged, GOALS_CHANGED_EVENT } from '../lib/goals';
@@ -61,10 +61,17 @@ export function useSubGoals(parentGoalId: string | null | undefined): UseSubGoal
         fetchAll();
     }, [fetchAll]);
 
-    // Cross-instance event sync — when ANY useSubGoals (or any other hook) fires
-    // `emitGoalsChanged({ reason: 'sub_goal_changed', goalId: <parent> })`,
-    // every instance pointing at the same parent refetches immediately. This is
-    // the instant-update path; the realtime backstop below covers cross-device.
+    // Invalidation from OUTSIDE this hook — a contribution earmarked against a
+    // sub-goal, a sub-goal edited from somewhere else — arrives as a
+    // `GOALS_CHANGED_EVENT` and refetches immediately. This is the instant path;
+    // the realtime effect below is the cross-device backstop.
+    //
+    // It used to double as fan-out BETWEEN instances of this hook, because the
+    // goal detail screen mounted three of them. It no longer does: SubGoalList
+    // and SubGoalBottomSheet are presentational now, so the screen owns the one
+    // instance and hands the values down. The listener still earns its place
+    // for the external emitters (`contribution_changed`, and broad
+    // invalidations that carry no goalId at all).
     useEffect(() => {
         if (!parentGoalId) return;
         const sub = DeviceEventEmitter.addListener(GOALS_CHANGED_EVENT, (payload: { reason?: string; goalId?: string }) => {
@@ -77,11 +84,32 @@ export function useSubGoals(parentGoalId: string | null | undefined): UseSubGoal
         return () => sub.remove();
     }, [parentGoalId, fetchAll]);
 
+    /**
+     * Distinct per mounted instance, so two instances can never collide on one
+     * topic — see the channel below.
+     */
+    const instanceId = useId();
+
     // Realtime backstop — any change to a sub-goal of this parent triggers a refetch.
+    //
+    // The topic carries `instanceId` because supabase-js DEDUPES `channel()` BY
+    // TOPIC: a second caller is handed the FIRST caller's RealtimeChannel, its
+    // `.on()` bindings are appended to that shared object, and its `.subscribe()`
+    // silently no-ops because the channel is no longer `closed`. The server then
+    // ACKs the join with fewer bindings than the client holds and realtime-js
+    // errors the whole channel ("mismatch between server and client bindings"),
+    // so TWO instances meant NO realtime rather than two — and the first to
+    // unmount called `removeChannel` on the shared object, killing it for the
+    // other. The goal detail screen used to mount three instances; that is fixed
+    // at the source (the two child components no longer call this hook), but the
+    // suffix keeps the collision unreachable even so, because nothing stops the
+    // same goal being pushed twice — `app/(tabs)/goals/index.tsx` pushes
+    // `/(tabs)/goals/[id]` on a plain tap, and a double tap mounts two screens
+    // for one id.
     useEffect(() => {
         if (!parentGoalId) return;
         const channel = supabase
-            .channel(`sub-goals-${parentGoalId}`)
+            .channel(`sub-goals-${parentGoalId}-${instanceId}`)
             .on(
                 'postgres_changes',
                 {
@@ -108,11 +136,18 @@ export function useSubGoals(parentGoalId: string | null | undefined): UseSubGoal
                     fetchAll();
                 },
             )
-            .subscribe();
+            // Without a status callback the failure above is completely
+            // invisible: nothing throws, nothing logs, the rows just stop
+            // updating. Cheap insurance against the next version of this bug.
+            .subscribe((status) => {
+                if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+                    console.warn(`[useSubGoals] realtime ${status} for parent ${parentGoalId}`);
+                }
+            });
         return () => {
             supabase.removeChannel(channel);
         };
-    }, [parentGoalId, fetchAll]);
+    }, [parentGoalId, fetchAll, instanceId]);
 
     const create = useCallback(
         async (name: string, targetAmount?: number | null): Promise<string> => {

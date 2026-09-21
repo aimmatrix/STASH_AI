@@ -4,17 +4,25 @@ import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { useProStatus } from '../context/ProStatusContext';
-import { useSubGoals } from '../hooks/useSubGoals';
+import type { SubGoal } from '../hooks/useSubGoals';
 import { canCreateSubGoal } from '../lib/subscription';
 
+/**
+ * Presentational. This used to call `useSubGoals(parentGoalId)` itself, which
+ * meant the goal detail screen — which calls the hook already and renders this
+ * component in its own JSX, zero levels of prop drilling away — held two
+ * instances for one goal. Instances collide on the hook's realtime topic and
+ * kill it outright (see hooks/useSubGoals.ts), and each one paid its own
+ * `get_sub_goal_progress` round trip. The screen owns the data; this renders it.
+ */
 interface SubGoalListProps {
-    parentGoalId: string;
+    subGoals: SubGoal[];
+    loading: boolean;
     currencySymbol?: string;
     onAddPress?: () => void;
 }
 
-export function SubGoalList({ parentGoalId, currencySymbol = '£', onAddPress }: SubGoalListProps) {
-    const { subGoals, loading } = useSubGoals(parentGoalId);
+export function SubGoalList({ subGoals, loading, currencySymbol = '£', onAddPress }: SubGoalListProps) {
     const { openPaywall } = useProStatus();
     const [canCreate, setCanCreate] = useState(false);
 

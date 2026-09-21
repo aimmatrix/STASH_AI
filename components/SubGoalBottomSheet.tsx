@@ -5,14 +5,22 @@ import { forwardRef, useImperativeHandle, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Keyboard, StyleSheet } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
-import { useSubGoals } from '../hooks/useSubGoals';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 
+/**
+ * Presentational. This used to call `useSubGoals(parentGoalId)` purely to reach
+ * `create` — paying a `get_sub_goal_progress` round trip, a DeviceEventEmitter
+ * listener and a realtime subscription for a write function it invoked at most
+ * once per open. Worse, that third instance collided with the screen's own on
+ * the hook's realtime topic, which kills realtime outright (see
+ * hooks/useSubGoals.ts). The screen owns the hook and passes the one thing this
+ * sheet actually needs.
+ */
 interface SubGoalBottomSheetProps {
-    parentGoalId: string;
+    /** Resolves to the new sub-goal's id. Throws are handled below. */
+    onCreate: (name: string, targetAmount: number | null) => Promise<string>;
     currencySymbol?: string;
-    onCreated?: (subGoalId: string) => void;
 }
 
 export interface SubGoalBottomSheetRef {
@@ -21,9 +29,8 @@ export interface SubGoalBottomSheetRef {
 }
 
 export const SubGoalBottomSheet = forwardRef<SubGoalBottomSheetRef, SubGoalBottomSheetProps>(
-    function SubGoalBottomSheet({ parentGoalId, currencySymbol = '£', onCreated }, ref) {
+    function SubGoalBottomSheet({ onCreate, currencySymbol = '£' }, ref) {
         const sheetRef = useRef<BottomSheet>(null);
-        const { create } = useSubGoals(parentGoalId);
 
         const [name, setName] = useState('');
         const [targetAmount, setTargetAmount] = useState('');
@@ -61,11 +68,10 @@ export const SubGoalBottomSheet = forwardRef<SubGoalBottomSheetRef, SubGoalBotto
 
             setLoading(true);
             try {
-                const newId = await create(trimmed, parsedTarget);
+                await onCreate(trimmed, parsedTarget);
                 Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
                 Keyboard.dismiss();
                 sheetRef.current?.close();
-                onCreated?.(newId);
             } catch (err) {
                 const msg = err instanceof Error ? err.message : 'sub_goal_create_failed';
                 if (msg === 'pro_required') {
