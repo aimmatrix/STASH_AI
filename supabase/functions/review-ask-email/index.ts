@@ -34,14 +34,16 @@ const BROADCAST_LOG_ID = 'email_review_ask_app_store_v1';
 // fallback prompt. Keep the two in sync if the App Store ID ever changes.
 const IOS_REVIEW_URL = 'https://apps.apple.com/app/id6760971684?action=write-review';
 
-// Resend's hard cap is 10 requests/second. A Promise.all batch of 10 fires
+// Resend's default cap is 2 requests/second. A Promise.all batch of 10 fires
 // all 10 in the same instant — measured 2026-09-14: the first real broadcast
-// (56 recipients) hit 25× 429 rate_limit_exceeded because a burst that size
-// lands right on the boundary of the per-second window, with no margin for
-// jitter or overlap with the tail of the previous batch. Sequential sends
-// with a fixed delay make the request rate a hard ceiling by construction
-// instead of a probabilistic one.
-const SEND_DELAY_MS = 150; // ≈6.7 req/s, comfortably under the 10/s cap
+// (56 recipients) hit 25× 429 rate_limit_exceeded. That was read at the time as
+// a 10/s burst landing on a window boundary, so this went sequential at 150ms;
+// the real cause is that the cap is 2/s and 6.7 req/s was still over it.
+// Sequential sends with a fixed delay make the request rate a hard ceiling by
+// construction instead of a probabilistic one — but the delay has to match the
+// real limit. A retry is safe: _shared/email.ts only writes the
+// lifecycle_messages row after a 2xx, so delivered recipients are deduped out.
+const SEND_DELAY_MS = 550; // <2 req/s even before each send's own round trip
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function buildCopy(firstName: string | null) {

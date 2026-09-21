@@ -42,7 +42,15 @@ const BROADCAST_LOG_ID = 'email_promo_sep2026_giveaway_teaser';
 const STASH_INSTAGRAM_URL = 'https://www.instagram.com/stashai.app/';
 const FOUNDER_INSTAGRAM_URL = 'https://www.instagram.com/ammad.mt/';
 
-const BATCH_SIZE = 10; // stay well under Resend's per-second rate limit
+// Resend's default limit is 2 requests/second, not 10 — an earlier comment
+// here claimed 10 was "well under" it and that number was then copied into
+// finish-signup-email, whose first broadcast lost 11 of 48 sends to 429s
+// (2026-09-21). Two per batch with a pause between them keeps the whole run
+// inside the documented budget. A retry is safe: _shared/email.ts only writes
+// the lifecycle_messages row after a 2xx, so anyone already delivered is
+// skipped by the per-user dedupe.
+const BATCH_SIZE = 2;
+const BATCH_PAUSE_MS = 1100;
 
 function buildCopy() {
     return {
@@ -166,6 +174,11 @@ Deno.serve(async (req) => {
             });
         }));
         for (const outcome of outcomes) tally(outcome);
+        // Pace the next batch. Skipped after the final one so a run does not
+        // idle for a second before returning.
+        if (i + BATCH_SIZE < recipients.length) {
+            await new Promise((resolve) => setTimeout(resolve, BATCH_PAUSE_MS));
+        }
     }
 
     if (!payload.only_user_id) {
