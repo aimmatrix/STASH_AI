@@ -1,14 +1,42 @@
 /**
- * hooks/useFamily.ts
+ * hooks/useFamily.tsx
  *
  * Single chokepoint for Family Chores data: active family links + chores
- * across them. Fetch-hook style mirrors hooks/useGoalInvites.ts; realtime
- * subscription mirrors hooks/useGoalChat.ts's channel-per-id idiom, except
- * the channel here is keyed by the viewer's own user id (RLS makes
- * server-side filtering by link membership impossible for postgres_changes,
- * so any INSERT/UPDATE on family_chores just triggers a debounced refetch).
+ * across them.
+ *
+ * SHARED, NOT PER-SCREEN. `FamilyProvider` mounts the one instance in
+ * app/family/_layout.tsx and every screen in the family stack reads it through
+ * context. This used to be a plain per-screen hook, which was fine only while
+ * the hub was the sole consumer: pushing `chore/[id]` or `monitor/[linkId]`
+ * does NOT unmount the hub, so opening either one put two instances on the
+ * same realtime topic — and that does not give you two subscriptions, it
+ * gives you none.
+ *
+ *   supabase-js dedupes `channel()` by topic, so the second instance received
+ *   the SAME RealtimeChannel object, appended its four bindings to it, and its
+ *   `subscribe()` was a no-op (the channel was no longer `closed`). The join
+ *   payload had already been snapshotted with only the first instance's
+ *   bindings, so the server ACKed four while the client now held eight; the
+ *   reconciliation loop in realtime-js's join callback hits `undefined`,
+ *   unsubscribes, and errors the channel with "mismatch between server and
+ *   client bindings for postgres changes". Nothing here passes a status
+ *   callback to `.subscribe()`, so it failed completely silently: open a chore
+ *   and live chore updates were dead, not doubled. Separately, whichever
+ *   screen closed first called `removeChannel` on the shared object and tore
+ *   realtime down for the screen still mounted.
+ *
+ * The provider is scoped to the family stack rather than the root layout:
+ * nothing outside app/family/ reads this hook, and the stack is a root-level
+ * route (not a tab), so mounting it here keeps the fetch off the launch path
+ * and lets the whole store unmount when the user leaves Family.
+ *
+ * The channel is keyed on the viewer's own user id (RLS makes server-side
+ * filtering by link membership impossible for postgres_changes, so any
+ * INSERT/UPDATE on family_chores just triggers a debounced refetch). That id
+ * comes from AuthContext state, not an async getUser() inside the effect, so
+ * teardown is deterministic.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
 import { countActionable, fetchFamilyChores, fetchFamilyLinks, type FamilyChore, type FamilyLink, type FamilyRole } from '../lib/family';
@@ -30,8 +58,19 @@ interface UseFamilyReturn {
     error: boolean;
 }
 
-export function useFamily(): UseFamilyReturn {
+/**
+ * The whole family data layer: fetch + realtime.
+ *
+ * `enabled` exists so the fallback instance inside `useFamily()` can sit inert
+ * when a provider is present. Hooks cannot be called conditionally, so the
+ * fallback is always constructed; this flag stops it doing any work — no
+ * fetch, no channel.
+ */
+function useFamilyStore(enabled: boolean): UseFamilyReturn {
     const { user } = useAuth();
+    // Key everything on the id STRING, never the `user` object: AuthContext
+    // re-issues that object on every TOKEN_REFRESHED, which would restart the
+    // fetch and re-open the channel on a timer.
     const userId = user?.id ?? null;
 
     const [links, setLinks] = useState<FamilyLink[]>([]);
@@ -59,6 +98,7 @@ export function useFamily(): UseFamilyReturn {
     const generationRef = useRef(0);
 
     const refresh = useCallback(async () => {
+        if (!enabled) return;
         if (!userId) {
             setLinks([]);
             setChores([]);
@@ -93,7 +133,7 @@ export function useFamily(): UseFamilyReturn {
             if (inFlightRef.current === userId) inFlightRef.current = null;
             if (isCurrent()) setLoading(false);
         }
-    }, [userId]);
+    }, [enabled, userId]);
 
     // Initial load (and reload on account switch).
     useEffect(() => {
@@ -112,7 +152,7 @@ export function useFamily(): UseFamilyReturn {
     // pull-to-refresh.
     const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     useEffect(() => {
-        if (!userId) return;
+        if (!enabled || !userId) return;
         const debouncedRefresh = () => {
             if (debounceRef.current) clearTimeout(debounceRef.current);
             debounceRef.current = setTimeout(() => {
@@ -146,7 +186,7 @@ export function useFamily(): UseFamilyReturn {
             if (debounceRef.current) clearTimeout(debounceRef.current);
             supabase.removeChannel(channel);
         };
-    }, [userId, refresh]);
+    }, [enabled, userId, refresh]);
 
     const myRole = useMemo<FamilyRole | null>(() => {
         if (links.some((l) => l.myRole === 'parent')) return 'parent';
@@ -158,4 +198,32 @@ export function useFamily(): UseFamilyReturn {
         () => ({ links, chores, loading, refresh, myRole, error }),
         [links, chores, loading, refresh, myRole, error],
     );
+}
+
+export type FamilyApi = ReturnType<typeof useFamilyStore>;
+
+const FamilyContext = createContext<FamilyApi | null>(null);
+
+/**
+ * Owns the single shared family instance. Mounted in app/family/_layout.tsx,
+ * wrapping the <Stack> — so the hub and anything pushed on top of it (a chore,
+ * a monitor screen) read the same store and share the one realtime channel.
+ */
+export function FamilyProvider({ children }: { children: React.ReactNode }) {
+    const value = useFamilyStore(true);
+    return <FamilyContext.Provider value={value}>{children}</FamilyContext.Provider>;
+}
+
+/**
+ * Reads the shared family instance.
+ *
+ * Falls back to a private instance when no provider is mounted, so components
+ * rendered in isolation (unit tests, storybook-style harnesses) keep working
+ * exactly as they did before. Inside the family stack the provider is always
+ * present, so the fallback stays inert and costs nothing.
+ */
+export function useFamily(): FamilyApi {
+    const shared = useContext(FamilyContext);
+    const fallback = useFamilyStore(shared === null);
+    return shared ?? fallback;
 }
