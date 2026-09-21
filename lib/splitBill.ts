@@ -90,7 +90,7 @@ export interface SplitBillParticipant {
      * creditor's confirmation. NULL when there's no outstanding declaration —
      * confirming then settles the whole remainder, as it always did.
      *
-     * OPTIONAL because hooks/useSplitBills.ts uses an explicit column list; it
+     * OPTIONAL because hooks/useSplitBills.tsx uses an explicit column list; it
      * is `undefined` until `pending_amount, pending_amount_local` are added to
      * that select. Every read site guards with `Number(x || 0)`.
      */
@@ -102,7 +102,7 @@ export interface SplitBillParticipant {
      * times. Written by `recordReminderSent`.
      *
      * OPTIONAL for two compounding reasons: the migration that adds these two
-     * columns is NOT on production yet, AND hooks/useSplitBills.ts selects
+     * columns is NOT on production yet, AND hooks/useSplitBills.tsx selects
      * participants with an explicit column list that does not name them. Both
      * are therefore `undefined` on every row the app currently loads. Every
      * read site must treat undefined/null as "never reminded, count 0" — see

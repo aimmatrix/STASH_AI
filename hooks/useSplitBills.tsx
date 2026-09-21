@@ -1,9 +1,18 @@
-// hooks/useSplitBills.ts
+// hooks/useSplitBills.tsx
 //
 // Lists split bills the user is creator of OR participant in. Supabase
 // realtime keeps it fresh as participants accept/decline/pay.
+//
+// SHARED, NOT PER-SCREEN. `SplitBillsProvider` mounts the single instance from
+// the root layout and `useSplitBills()` reads it. Six surfaces consume it (the
+// dashboard tile, the Friends tab's balance line, the split-bill list, a bill's
+// detail screen, the per-person screen and the debts screen) and several are
+// mounted at the same time — Expo Router tabs never unmount, so the dashboard
+// tile is live while any of the others is open. As a per-screen hook that meant
+// N copies of the same two queries AND a broken realtime channel; see the
+// channel effect below for why "two subscriptions" was really "none".
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { SplitBill, SplitBillParticipant } from '../lib/splitBill';
 import { convertMinorAcrossCurrencies } from '../lib/splitBillConversion';
@@ -57,7 +66,24 @@ async function fetchFriendNames(): Promise<Record<string, string>> {
     return out;
 }
 
-export function useSplitBills() {
+/**
+ * Who asked for a refetch — decides which spinner (if any) it may drive.
+ * 'initial' owns `loading`, 'refresh' owns `refreshing` (the split-bill and
+ * debts screens' RefreshControl), 'background' owns nothing and stays
+ * invisible. Realtime must never drive a RefreshControl: flipping `refreshing`
+ * while the inset is still animating is what wedged the dashboard and the
+ * Goals tab (see hooks/useDashboardData.ts, hooks/useGoals.tsx).
+ */
+type SplitBillsFetchMode = 'initial' | 'refresh' | 'background';
+
+/**
+ * The one split-bill instance. Mounted once by `SplitBillsProvider`; every
+ * screen reads it through `useSplitBills` below.
+ *
+ * `enabled` is for the no-provider fallback only — an inert instance fetches
+ * nothing and opens no channel.
+ */
+function useSplitBillsStore(enabled: boolean) {
     const [state, setState] = useState<State>({
         bills: [],
         participantsByBill: {},
@@ -67,26 +93,67 @@ export function useSplitBills() {
         error: null,
     });
 
-    const fetchAll = useCallback(async (isRefresh = false) => {
+    /**
+     * The account `state` belongs to. Also keys the realtime channel, so
+     * clearing it tears the previous account's subscription down.
+     */
+    const [viewerUserId, setViewerUserId] = useState<string | null>(null);
+
+    /**
+     * `undefined` = not resolved yet, which is distinct from `null` = signed
+     * out. Lets the auth listener tell a first resolution from a real account
+     * change.
+     */
+    const authUserIdRef = useRef<string | null | undefined>(undefined);
+
+    /**
+     * Bumped whenever the account changes. A pass that was already in flight
+     * resolved `getUser()` under the PREVIOUS account, so without this its late
+     * reply would write that account's bills back over the cleared state — for
+     * a beat, the new user would be looking at someone else's debts.
+     */
+    const fetchGenerationRef = useRef(0);
+
+    // Single-flight coordination — see `fetchAll` below.
+    const inFlightRef = useRef<Promise<void> | null>(null);
+    const rerunRef = useRef(false);
+    const userRefreshRef = useRef(false);
+
+    const runFetchAll = useCallback(async (mode: SplitBillsFetchMode) => {
+        if (!enabled) return; // Inert fallback — a provider owns the real instance.
+
+        // Everything below writes state only while this pass is still the
+        // current account's pass. See fetchGenerationRef.
+        const generation = fetchGenerationRef.current;
+        const isStale = () => fetchGenerationRef.current !== generation;
+
+        // `refreshing` is owned by fetchAll for the whole coalesced chain, so
+        // nothing in here touches it.
         setState((s) => ({
             ...s,
-            loading: !isRefresh && s.bills.length === 0,
-            refreshing: isRefresh,
+            loading: mode === 'initial' ? s.bills.length === 0 : s.loading,
             error: null,
         }));
 
         const { data: { user } } = await supabase.auth.getUser();
+        if (isStale()) return;
         if (!user) {
-            setState({
+            // Seeds authUserIdRef so the listener below can tell this first
+            // resolution from a later account change.
+            authUserIdRef.current = null;
+            setViewerUserId(null);
+            setState((s) => ({
+                ...s,
                 bills: [],
                 participantsByBill: {},
                 namesByUserId: {},
                 loading: false,
-                refreshing: false,
                 error: null,
-            });
+            }));
             return;
         }
+        authUserIdRef.current = user.id;
+        setViewerUserId(user.id);
 
         // Bills: creator OR participant. RLS handles the OR via two policies,
         // so a single SELECT * pulls both.
@@ -95,8 +162,9 @@ export function useSplitBills() {
             .select('id, creator_id, title, total_amount, currency, status, direction, payee_contact_name, invite_code, payee_bank_account_id, created_at, completed_at, claim_mode, finalized_at')
             .order('created_at', { ascending: false });
 
+        if (isStale()) return;
         if (billsErr) {
-            setState((s) => ({ ...s, loading: false, refreshing: false, error: billsErr.message }));
+            setState((s) => ({ ...s, loading: false, error: billsErr.message }));
             return;
         }
 
@@ -158,8 +226,10 @@ export function useSplitBills() {
             (b) => b.creator_id !== user.id && !(grouped[b.id] ?? []).some((p) => p.is_self),
         );
         const namesByUserId = needsCreatorNames ? await fetchFriendNames() : {};
+        if (isStale()) return;
 
-        setState({
+        setState((s) => ({
+            ...s,
             // claim_mode may be absent on rows created before the self-claim
             // migration; default to 'creator' so legacy bills behave unchanged.
             bills: (bills ?? []).map((b) => ({
@@ -170,12 +240,87 @@ export function useSplitBills() {
             participantsByBill: grouped,
             namesByUserId,
             loading: false,
-            refreshing: false,
             error: null,
-        });
-    }, []);
+        }));
+    }, [enabled]);
 
-    useEffect(() => { fetchAll(); }, [fetchAll]);
+    /**
+     * Serialised entry point for every refetch — mirrors hooks/useGoals.tsx.
+     * At most one pass in flight (overlapping callers join it), one queued
+     * follow-up, and the user's spinner raised and lowered exactly once for the
+     * whole chain. Now that a single instance serves the dashboard tile, the
+     * Friends tab and every split-bill screen at once, an un-serialised fetch
+     * would let one screen's pull and another's realtime wakeup interleave.
+     */
+    const fetchAll = useCallback((mode: SplitBillsFetchMode = 'background'): Promise<void> => {
+        if (!enabled) return Promise.resolve();
+
+        if (mode === 'refresh' && !userRefreshRef.current) {
+            userRefreshRef.current = true;
+            setState((s) => ({ ...s, refreshing: true }));
+        }
+
+        if (inFlightRef.current) {
+            rerunRef.current = true;
+            return inFlightRef.current;
+        }
+
+        const chain = (async () => {
+            await runFetchAll(mode);
+            for (let extra = 0; extra < 2; extra += 1) {
+                if (!rerunRef.current) break;
+                rerunRef.current = false;
+                await runFetchAll('background');
+            }
+            rerunRef.current = false;
+        })().finally(() => {
+            inFlightRef.current = null;
+            if (userRefreshRef.current) {
+                userRefreshRef.current = false;
+                setState((s) => ({ ...s, refreshing: false }));
+            }
+        });
+
+        inFlightRef.current = chain;
+        return chain;
+    }, [enabled, runFetchAll]);
+
+    useEffect(() => { void fetchAll('initial'); }, [fetchAll]);
+
+    /**
+     * The provider is mounted at the ROOT and never unmounts, so — unlike the
+     * old per-screen hook, whose state died with the screen — nothing else
+     * would drop the previous account's rows on sign-out. These are other
+     * people's debts, so they must not survive an account change.
+     */
+    useEffect(() => {
+        if (!enabled) return;
+        const { data } = supabase.auth.onAuthStateChange((_event, session) => {
+            const nextUserId = session?.user?.id ?? null;
+            const prevUserId = authUserIdRef.current;
+            authUserIdRef.current = nextUserId;
+
+            // Not resolved yet — the mount fetch above is already handling it.
+            if (prevUserId === undefined) return;
+            // A token refresh is not an account change. AuthContext re-issues
+            // the user object constantly; only an id change counts.
+            if (prevUserId === nextUserId) return;
+
+            // Invalidate anything already in flight for the old account.
+            fetchGenerationRef.current += 1;
+            setViewerUserId(null);
+            setState({
+                bills: [],
+                participantsByBill: {},
+                namesByUserId: {},
+                loading: nextUserId !== null,
+                refreshing: false,
+                error: null,
+            });
+            if (nextUserId) void fetchAll('initial');
+        });
+        return () => { data.subscription.unsubscribe(); };
+    }, [enabled, fetchAll]);
 
     // Realtime: refresh on any change to bills/participants. Debounced so a
     // bill create (1 split_bills INSERT + N split_bill_participants INSERTs in
@@ -185,37 +330,72 @@ export function useSplitBills() {
         if (refetchTimerRef.current) clearTimeout(refetchTimerRef.current);
         refetchTimerRef.current = setTimeout(() => {
             refetchTimerRef.current = null;
-            fetchAll(true);
+            void fetchAll('background');
         }, 400);
     }, [fetchAll]);
 
+    /**
+     * Exactly ONE channel for the whole app, because this store is mounted
+     * once. It used to be per-consumer, and supabase-js dedupes `channel()` by
+     * topic: a second consumer got the SAME RealtimeChannel object, appended
+     * its own bindings to it, and its `subscribe()` was a no-op because the
+     * channel was no longer `closed`. The server then acknowledged the join
+     * with fewer bindings than the client held, which realtime-js treats as a
+     * fatal "mismatch between server and client bindings" and errors the
+     * channel — silently, since nothing passed a status callback. Two mounted
+     * consumers meant NO realtime at all, not two subscriptions. Keyed on
+     * `viewerUserId` (not an async getUser() inside the effect) so teardown is
+     * deterministic and an account change closes the old account's channel.
+     */
     useEffect(() => {
-        let cancelled = false;
-        let channel: ReturnType<typeof supabase.channel> | null = null;
+        if (!enabled || !viewerUserId) return;
 
-        (async () => {
-            const { data: { user } } = await supabase.auth.getUser();
-            if (!user || cancelled) return;
-
-            channel = supabase
-                .channel(`split_bills_${user.id}`)
-                .on('postgres_changes', { event: '*', schema: 'public', table: 'split_bills' }, scheduleRefetch)
-                .on('postgres_changes', { event: '*', schema: 'public', table: 'split_bill_participants' }, scheduleRefetch)
-                .subscribe();
-        })();
+        const channel = supabase
+            .channel(`split_bills_${viewerUserId}`)
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'split_bills' }, scheduleRefetch)
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'split_bill_participants' }, scheduleRefetch)
+            .subscribe();
 
         return () => {
-            cancelled = true;
             if (refetchTimerRef.current) {
                 clearTimeout(refetchTimerRef.current);
                 refetchTimerRef.current = null;
             }
-            if (channel) supabase.removeChannel(channel);
+            supabase.removeChannel(channel);
         };
-    }, [scheduleRefetch]);
+    }, [enabled, viewerUserId, scheduleRefetch]);
 
-    const refresh = useCallback(() => fetchAll(true), [fetchAll]);
-    return { ...state, refresh };
+    const refresh = useCallback(() => fetchAll('refresh'), [fetchAll]);
+
+    return useMemo(() => ({ ...state, refresh }), [state, refresh]);
+}
+
+export type SplitBillsApi = ReturnType<typeof useSplitBillsStore>;
+
+const SplitBillsContext = createContext<SplitBillsApi | null>(null);
+
+/**
+ * Owns the single shared split-bill instance. Mount once, above anything that
+ * reads split bills — the dashboard tile and the Friends tab both read it at
+ * app start, and every split-bill screen reads it on open.
+ */
+export function SplitBillsProvider({ children }: { children: React.ReactNode }) {
+    const value = useSplitBillsStore(true);
+    return <SplitBillsContext.Provider value={value}>{children}</SplitBillsContext.Provider>;
+}
+
+/**
+ * Reads the shared split-bill instance.
+ *
+ * Falls back to a private instance when no provider is mounted, so components
+ * rendered in isolation (unit tests, storybook-style harnesses) keep working
+ * exactly as they did before. In the app the provider is always present, so the
+ * fallback stays inert and costs nothing.
+ */
+export function useSplitBills(): SplitBillsApi {
+    const shared = useContext(SplitBillsContext);
+    const fallback = useSplitBillsStore(shared === null);
+    return shared ?? fallback;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -869,10 +1049,30 @@ export function useSplitBillClaims(billId: string | undefined, enabled: boolean)
         }, 350);
     }, [fetchClaims]);
 
+    /**
+     * Unlike the bill list above, this hook is LEGITIMATELY mounted more than
+     * once for the same bill: app/split-bill/[id].tsx pushes both
+     * assign/[id].tsx and person/[participantId].tsx with its own bill id, and
+     * pushing a screen does not unmount its parent. A provider is the wrong
+     * shape here (the data is per-bill, not global), so each instance gets its
+     * OWN topic instead.
+     *
+     * Without the suffix all of those instances asked supabase-js for the same
+     * topic, and it dedupes by topic: the second caller got the FIRST one's
+     * channel object, appended bindings to it, and its `subscribe()` no-opped
+     * because the channel was no longer `closed`. The server then ACKed the
+     * join with fewer bindings than the client held and realtime-js errored the
+     * whole channel ("mismatch between server and client bindings") — silently,
+     * with no status callback. Backing out of the child then called
+     * `removeChannel` on the shared object and killed claims realtime for the
+     * detail screen still on screen.
+     */
+    const instanceId = useId();
+
     useEffect(() => {
         if (!billId || !enabled) return;
         const channel = supabase
-            .channel(`split_claims_${billId}`)
+            .channel(`split_claims_${billId}_${instanceId}`)
             .on(
                 'postgres_changes',
                 { event: '*', schema: 'public', table: 'split_line_items', filter: `split_bill_id=eq.${billId}` },
@@ -895,7 +1095,7 @@ export function useSplitBillClaims(billId: string | undefined, enabled: boolean)
             }
             supabase.removeChannel(channel);
         };
-    }, [billId, enabled, scheduleRefetch]);
+    }, [billId, enabled, instanceId, scheduleRefetch]);
 
     return { ...state, refresh: fetchClaims };
 }

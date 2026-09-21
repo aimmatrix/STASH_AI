@@ -4,7 +4,7 @@ import * as Haptics from 'expo-haptics';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useFocusEffect } from '@react-navigation/native';
 import { ArrowDownToLine, ChevronLeft, ChevronRight, Coins, Crown, History, LogOut, MessageSquare, NotebookPen, UserMinus, Users } from 'lucide-react-native';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, DeviceEventEmitter, Image, Keyboard, Platform, RefreshControl, ScrollView, Share, StyleSheet, View } from 'react-native';
 import { Pressable } from '../../../components/Pressable';
 import { Text } from '../../../components/Text';
@@ -332,7 +332,7 @@ function SharedGoalDetailScreen() {
     } = useGoalWithdrawals(id);
 
     // Sub-goal earmark (Phase 02 D-18) — non-Pro-gated picker for all members.
-    const { subGoals } = useSubGoals(id ?? null);
+    const { subGoals, loading: subGoalsLoading, create: createSubGoal } = useSubGoals(id ?? null);
     const [selectedSubGoalId, setSelectedSubGoalId] = useState<string | null>(null);
 
     // Retention (auto-archive when complete). The `get_shared_goal_detail` RPC
@@ -493,10 +493,21 @@ function SharedGoalDetailScreen() {
         }, 500);
     }, [loadDetail]);
 
+    /**
+     * Same per-instance suffix as the sub-goals channel, for the same reason:
+     * supabase-js dedupes `channel()` by topic, so two screens on one topic get
+     * ONE channel, the second one's `subscribe()` no-ops, the join ACK fails
+     * binding reconciliation and realtime dies silently for both — and the
+     * first to unmount removes it for the other. A double tap on a goal card
+     * pushes this route twice for one id (app/(tabs)/goals/index.tsx pushes it
+     * with no dedupe), so that is reachable here too.
+     */
+    const detailChannelInstanceId = useId();
+
     useEffect(() => {
         if (!id) return;
         const channel = supabase
-            .channel(`goal-detail-${id}`)
+            .channel(`goal-detail-${id}-${detailChannelInstanceId}`)
             .on(
                 'postgres_changes',
                 { event: '*', schema: 'public', table: 'goal_contributions', filter: `goal_id=eq.${id}` },
@@ -516,7 +527,7 @@ function SharedGoalDetailScreen() {
             }
             supabase.removeChannel(channel);
         };
-    }, [id, scheduleSilentDetailRefetch]);
+    }, [id, detailChannelInstanceId, scheduleSilentDetailRefetch]);
 
     // Retention metadata sidecar fetch — kept separate from the RPC so the
     // banner updates without server changes. Refetched whenever the goal id
@@ -1074,7 +1085,7 @@ function SharedGoalDetailScreen() {
                         </View>
                     </View>
 
-                    <SubGoalList parentGoalId={goal.id} currencySymbol={goalCurrency ?? '£'} onAddPress={() => subGoalSheetRef.current?.open()} />
+                    <SubGoalList subGoals={subGoals} loading={subGoalsLoading} currencySymbol={goalCurrency ?? '£'} onAddPress={() => subGoalSheetRef.current?.open()} />
 
                     {/* Priority — YOUR read of this shared goal. Every member
                         gets their own, so this row is not owner-gated. */}
@@ -1485,7 +1496,7 @@ function SharedGoalDetailScreen() {
 
                 {/* Sub-goal create sheet — lifted to root so its absolute */}
                 {/* positioning overlays the screen, not the SubGoalList container. */}
-                <SubGoalBottomSheet ref={subGoalSheetRef} parentGoalId={goal.id} currencySymbol={goalCurrency ?? '£'} />
+                <SubGoalBottomSheet ref={subGoalSheetRef} onCreate={createSubGoal} currencySymbol={goalCurrency ?? '£'} />
 
                 {/* Done bar lives outside <BottomSheet> so its absolute */}
                 {/* positioning pins to the screen root, not the sheet portal. */}
@@ -1566,7 +1577,7 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
 
     // Sub-goal earmark (Phase 02 D-18) — applies to personal goals too if they
     // have sub-goals. The hook returns an empty array if there are none.
-    const { subGoals: personalSubGoals } = useSubGoals(goalId ?? null);
+    const { subGoals: personalSubGoals, loading: personalSubGoalsLoading, create: createPersonalSubGoal } = useSubGoals(goalId ?? null);
     const [selectedSubGoalId, setSelectedSubGoalId] = useState<string | null>(null);
 
     // Retention picker state. Personal goals are always single-owner so the
@@ -1976,7 +1987,7 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                         </View>
                     </View>
 
-                    <SubGoalList parentGoalId={goalRow.id} currencySymbol={personalGoalCurrencyMeta.symbol} onAddPress={() => subGoalSheetRef.current?.open()} />
+                    <SubGoalList subGoals={personalSubGoals} loading={personalSubGoalsLoading} currencySymbol={personalGoalCurrencyMeta.symbol} onAddPress={() => subGoalSheetRef.current?.open()} />
 
                     {/* Goal journal entry point — also reachable from the header
                         icon, but a labelled row makes the feature discoverable. */}
@@ -2260,7 +2271,7 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                 </BottomSheet>
 
                 {/* Sub-goal create sheet — lifted to root so it overlays the screen. */}
-                <SubGoalBottomSheet ref={subGoalSheetRef} parentGoalId={goalRow.id} currencySymbol={personalGoalCurrencyMeta.symbol} />
+                <SubGoalBottomSheet ref={subGoalSheetRef} onCreate={createPersonalSubGoal} currencySymbol={personalGoalCurrencyMeta.symbol} />
 
                 {/* Shared goals are Pro — "Make shared" above opens this. */}
                 <ProPaywallModal visible={paywallVisible} onClose={() => setPaywallVisible(false)} />

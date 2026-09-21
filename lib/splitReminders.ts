@@ -16,7 +16,7 @@
 // `amount_owed` on its own is the WRONG number and is never used here.
 //
 // SCHEMA CAVEAT: `last_reminded_at` / `reminder_count` are not in production
-// yet, and `hooks/useSplitBills.ts` selects participants with an explicit
+// yet, and `hooks/useSplitBills.tsx` selects participants with an explicit
 // column list, so today both arrive as `undefined`. Every read below treats
 // undefined/null as "never reminded, count 0", which degrades to: the chase
 // clock is measured from the bill's `created_at` and the cap never engages.
