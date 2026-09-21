@@ -13,7 +13,7 @@
 // `collectDebtCurrencies` and `netMinorInUserCurrency` (FX into the viewer's
 // currency exactly once, with live rates). A friend row can therefore never
 // disagree with app/split-bill/debts.tsx or the dashboard exposure tile: if the
-// numbers ever diverge, the bug is upstream in hooks/useSplitBills.ts, and
+// numbers ever diverge, the bug is upstream in hooks/useSplitBills.tsx, and
 // fixing it there fixes all three at once. Do not add arithmetic here.
 //
 // Degraded state is an OMISSION, not a placeholder. When rates are unavailable
@@ -21,11 +21,12 @@
 // is simply absent from the map and the row shows no money line. A dash would
 // read as "£0-ish" on a row that is mostly a name and an avatar.
 //
-// NOTE on `enabled`: `useSplitBills()` owns its own fetch and must be called
-// unconditionally (rules of hooks), so `enabled = false` cannot cancel that
-// underlying read — it short-circuits everything this hook adds on top (the
-// per-person aggregation and the FX request) and returns EMPTY. Callers that
-// want the split-bill read itself skipped must not mount this hook.
+// NOTE on `enabled`: `useSplitBills()` no longer owns a fetch — it reads the
+// shared instance that `SplitBillsProvider` mounts once at the root — so there
+// is nothing here for `enabled` to cancel and nothing it needs to. It simply
+// short-circuits what THIS hook adds on top (the per-person aggregation and the
+// FX request) and returns EMPTY, which is the only work a friendless Friends
+// tab can skip.
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../context/AuthContext';

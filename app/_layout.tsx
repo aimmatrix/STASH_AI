@@ -58,6 +58,7 @@ import { NetworkProvider } from '../context/NetworkContext';
 import { openGlobalPaywall, ProStatusProvider } from '../context/ProStatusContext';
 import { RegionProvider } from '../context/RegionProvider';
 import { GoalsProvider } from '../hooks/useGoals';
+import { SplitBillsProvider } from '../hooks/useSplitBills';
 import { startShakeDetector, stopShakeDetector, onShake } from '../lib/shakeDetector';
 import { getShakeEnabled, onShakeEnabledChange } from '../lib/shakePrefs';
 import { restoreDeadLetterOnNewBuild, startAutoSync } from '../lib/offlineQueue';
@@ -1130,6 +1131,11 @@ export default function RootLayout() {
                   <IncomeModeProvider>
                   <ProStatusProvider>
                     <GoalsProvider>
+                    {/* One split-bill instance for the whole app. The dashboard
+                        tile and the Friends tab both read it at launch and tabs
+                        never unmount, so a per-screen hook meant duplicate
+                        queries and a realtime channel that errored itself out. */}
+                    <SplitBillsProvider>
                     <RootLayoutNav splashFinished={!showSplash} />
                     <NewBadgeModal />
                     {/* Full-screen Pro welcome. Mounted at the root (not on the
@@ -1149,6 +1155,7 @@ export default function RootLayout() {
                     <GoalInviteCard />
                     <StatusBar style="light" />
                     {splashVisible && <AnimatedSplashScreen onFinish={handleSplashFinish} />}
+                    </SplitBillsProvider>
                     </GoalsProvider>
                   </ProStatusProvider>
                   </IncomeModeProvider>
