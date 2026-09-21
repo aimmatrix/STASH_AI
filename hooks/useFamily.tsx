@@ -1,5 +1,5 @@
 /**
- * hooks/useFamily.ts
+ * hooks/useFamily.tsx
  *
  * Single chokepoint for Family Chores data: active family links + chores
  * across them. Fetch-hook style mirrors hooks/useGoalInvites.ts; realtime
@@ -7,8 +7,25 @@
  * the channel here is keyed by the viewer's own user id (RLS makes
  * server-side filtering by link membership impossible for postgres_changes,
  * so any INSERT/UPDATE on family_chores just triggers a debounced refetch).
+ *
+ * "Single chokepoint" was the intent but not the behaviour: this was a
+ * per-screen hook, so each of the three family screens owned a private copy,
+ * and a push does not unmount the parent — opening a chore or a monitor from
+ * app/family/index.tsx left two live at once on the default path. Because the
+ * topic is keyed on the viewer's own id rather than a route param, that is a
+ * collision for ANY two concurrent mounts.
+ *
+ * supabase-js dedupes channel() BY TOPIC, so the second copy was handed the
+ * FIRST one's RealtimeChannel, appended its bindings to that shared object, and
+ * its subscribe() no-opped because the channel was no longer 'closed'. The
+ * server then ACKed the join with fewer bindings than the client held, which
+ * realtime-js treats as fatal ("mismatch between server and client bindings for
+ * postgres changes"), and it errored the channel. Two mounted screens therefore
+ * meant NO chore realtime at all, not two refetches — and whichever screen
+ * unmounted first called removeChannel on the shared object, killing it for the
+ * one still on display. It is now instantiated once by `FamilyProvider`.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
 import { countActionable, fetchFamilyChores, fetchFamilyLinks, type FamilyChore, type FamilyLink, type FamilyRole } from '../lib/family';
@@ -30,7 +47,15 @@ interface UseFamilyReturn {
     error: boolean;
 }
 
-export function useFamily(): UseFamilyReturn {
+/**
+ * The full family data layer. Instantiated exactly once by `FamilyProvider`
+ * and shared through context.
+ *
+ * `enabled` exists so the fallback instance inside `useFamily()` can sit inert
+ * when a provider is present. Hooks cannot be called conditionally, so the
+ * fallback is always constructed; this flag stops it doing any work.
+ */
+function useFamilyStore(enabled: boolean): UseFamilyReturn {
     const { user } = useAuth();
     const userId = user?.id ?? null;
 
@@ -59,6 +84,7 @@ export function useFamily(): UseFamilyReturn {
     const generationRef = useRef(0);
 
     const refresh = useCallback(async () => {
+        if (!enabled) return; // Inert fallback instance — a provider is supplying the real one.
         if (!userId) {
             setLinks([]);
             setChores([]);
@@ -93,7 +119,7 @@ export function useFamily(): UseFamilyReturn {
             if (inFlightRef.current === userId) inFlightRef.current = null;
             if (isCurrent()) setLoading(false);
         }
-    }, [userId]);
+    }, [enabled, userId]);
 
     // Initial load (and reload on account switch).
     useEffect(() => {
@@ -112,7 +138,7 @@ export function useFamily(): UseFamilyReturn {
     // pull-to-refresh.
     const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     useEffect(() => {
-        if (!userId) return;
+        if (!enabled || !userId) return;
         const debouncedRefresh = () => {
             if (debounceRef.current) clearTimeout(debounceRef.current);
             debounceRef.current = setTimeout(() => {
@@ -141,12 +167,19 @@ export function useFamily(): UseFamilyReturn {
                 { event: '*', schema: 'public', table: 'family_links', filter: `member_id=eq.${userId}` },
                 debouncedRefresh,
             )
-            .subscribe();
+            // A status callback is what makes the failure above visible at all:
+            // without one nothing throws and nothing logs, the chore list just
+            // stops updating.
+            .subscribe((status) => {
+                if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+                    console.warn(`[useFamily] realtime ${status}`);
+                }
+            });
         return () => {
             if (debounceRef.current) clearTimeout(debounceRef.current);
             supabase.removeChannel(channel);
         };
-    }, [userId, refresh]);
+    }, [enabled, userId, refresh]);
 
     const myRole = useMemo<FamilyRole | null>(() => {
         if (links.some((l) => l.myRole === 'parent')) return 'parent';
@@ -158,4 +191,37 @@ export function useFamily(): UseFamilyReturn {
         () => ({ links, chores, loading, refresh, myRole, error }),
         [links, chores, loading, refresh, myRole, error],
     );
+}
+
+const FamilyContext = createContext<UseFamilyReturn | null>(null);
+
+/**
+ * Owns the single shared family instance. Mount once, above anything that reads
+ * family links or chores.
+ *
+ * A root-mounted provider never unmounts, so unlike the old per-screen
+ * instances its state does not die with the screen on sign-out. It does not
+ * need its own auth listener for that: every piece of work here is keyed on
+ * `userId` from AuthContext, which already nulls on SIGNED_OUT and changes on
+ * an account switch, so the next account cannot be shown the previous one's
+ * family. Keyed on the id, not the `user` object — AuthContext re-issues that
+ * object on every TOKEN_REFRESHED.
+ */
+export function FamilyProvider({ children }: { children: React.ReactNode }) {
+    const value = useFamilyStore(true);
+    return <FamilyContext.Provider value={value}>{children}</FamilyContext.Provider>;
+}
+
+/**
+ * Reads the shared family instance.
+ *
+ * Falls back to a private instance when no provider is mounted, so components
+ * rendered in isolation (unit tests, storybook-style harnesses) keep working
+ * exactly as they did before. In the app the provider is always present, so the
+ * fallback stays inert and costs nothing.
+ */
+export function useFamily(): UseFamilyReturn {
+    const shared = useContext(FamilyContext);
+    const fallback = useFamilyStore(shared === null);
+    return shared ?? fallback;
 }
