@@ -33,7 +33,12 @@ import { createServiceClient, sendRawProductEmail, type SendResult } from '../_s
 const TOUCH_KEY = 'finish_signup:2026-09';
 const BROADCAST_LOG_ID = 'email_finish_signup_2026_09';
 const APP_URL = 'https://stashai.co.uk';
-const BATCH_SIZE = 10; // stay well under Resend's per-second rate limit
+// Resend's default limit is 2 requests/second. The first run of this send used
+// 10 (copied from promo-announce-email, whose comment claims it is "well under"
+// the limit — it is not) and 11 of 48 came back send_failed. Two per batch with
+// a pause between them keeps the whole run inside the documented budget.
+const BATCH_SIZE = 2;
+const BATCH_PAUSE_MS = 1100;
 
 // Seeded QA/internal accounts. They sit in the same stuck state as real users,
 // so the cohort query cannot tell them apart — match them by address instead.
@@ -174,6 +179,11 @@ Deno.serve(async (req) => {
             });
         }));
         for (const outcome of outcomes) tally(outcome);
+        // Pace the next batch. Skipped after the final one so a run does not
+        // idle for a second before returning.
+        if (i + BATCH_SIZE < recipients.length) {
+            await new Promise((resolve) => setTimeout(resolve, BATCH_PAUSE_MS));
+        }
     }
 
     if (!payload.only_user_id) {
