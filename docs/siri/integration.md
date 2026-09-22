@@ -89,9 +89,12 @@ cancel a live recording.
 
 ## Release
 
-1. **Database:** apply `supabase/migrations/20260922210000_log_siri_expense_currency_code.sql`
-   (stamps the wallet currency on each row and refuses a third decimal). The
-   client works before and after it. Never `supabase db push` here.
+1. **Database:** done. `supabase/migrations/20260922210000_log_siri_expense_currency_code.sql`
+   (stamps the wallet currency on each row, refuses a third decimal) was applied
+   on 2026-09-22 and is recorded remotely as `20260922221557 log_siri_expense_currency_code`.
+   A live call that was rolled back produced an NGN-stamped row with one wallet
+   debit, and refused OMR 1.234. Rollback: re-run
+   `20260921010000_fix_siri_expense_legacy_wallet_sync.sql`. Never `supabase db push` here.
 2. **Native build:** App Intents and `modules/expense-dictation` are native. They need
    an EAS build, not an OTA. The last candidates were 2.2.7 (133) and 2.2.8 (135),
    both built from `codex/siri-voice-entry-2026-09-21`, whose TestFlight upload
