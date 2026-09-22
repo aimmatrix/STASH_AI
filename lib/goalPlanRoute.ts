@@ -13,6 +13,24 @@
  * Pure so both cards share one source of truth and the routing is testable.
  */
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
+import { parseLocalDate } from '../utils/paydayLogic';
+
+/**
+ * "1 Dec 2026" — never the raw column value.
+ *
+ * `goals.target_date` is a timestamptz, so a real goal hands us a full ISO
+ * string ("2026-12-01T00:00:00+00:00"). Interpolating that straight into the
+ * ask put a machine timestamp in front of every member of the group chat
+ * (caught on a live device, not by tests — the fixtures used a bare
+ * "2026-12-20", which reads fine and hid the bug). parseLocalDate keeps a bare
+ * YYYY-MM-DD on its own calendar day instead of shifting it over the UTC line.
+ */
+function formatDue(targetDate: string | null | undefined): string | null {
+    if (!targetDate) return null;
+    const parsed = parseLocalDate(String(targetDate));
+    if (Number.isNaN(parsed.getTime())) return null;
+    return parsed.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+}
 
 export interface GoalPlanSeed {
     goal: {
@@ -45,7 +63,8 @@ export function personalGoalPlanAsk(seed: GoalPlanSeed): string {
     const { goal, currency } = seed;
     const saved = formatMoney(goal.current_amount, currency);
     const target = formatMoney(goal.target_amount, currency);
-    const due = goal.target_date ? `, with target date ${goal.target_date}` : '';
+    const dueLabel = formatDue(goal.target_date);
+    const due = dueLabel ? `, with target date ${dueLabel}` : '';
     const pace = seed.passed
         ? 'The date has passed; help me choose a new date or retire the goal without losing my savings.'
         : `It needs ${formatMoney(seed.perWeek, currency)} per week now.`;
@@ -65,7 +84,8 @@ export function sharedGoalPlanAsk(seed: GoalPlanSeed): string {
     const { goal, currency } = seed;
     const saved = formatMoney(goal.current_amount, currency);
     const target = formatMoney(goal.target_amount, currency);
-    const due = goal.target_date ? `, due ${goal.target_date}` : '';
+    const dueLabel = formatDue(goal.target_date);
+    const due = dueLabel ? `, due ${dueLabel}` : '';
     const pace = seed.passed
         ? 'The date has passed — help us pick a new date without losing what we have saved.'
         : `It needs ${formatMoney(seed.perWeek, currency)} per week from here.`;

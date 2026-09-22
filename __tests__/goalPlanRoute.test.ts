@@ -5,6 +5,12 @@
  * so Atlas planned against one member's solo finances and nobody else saw it.
  * A shared goal must land in its group chat as an @atlas summon, in "we".
  */
+jest.mock('expo-calendar', () => ({
+    requestCalendarPermissionsAsync: jest.fn(),
+    getCalendarsAsync: jest.fn(),
+    getEventsAsync: jest.fn(),
+}));
+
 import { goalPlanRoute, personalGoalPlanAsk, sharedGoalPlanAsk } from '../lib/goalPlanRoute';
 
 const base = {
@@ -51,5 +57,42 @@ describe('goalPlanRoute', () => {
         const personal = personalGoalPlanAsk({ goal: base, currency: 'GBP', perWeek: 0, passed: true, shortfallPerWeek: 40 });
         expect(personal).toContain('The date has passed');
         expect(personal).not.toContain('short by');
+    });
+
+    // Caught on a live device, not here: goals.target_date is a timestamptz, so
+    // a real goal hands over a full ISO string. The old fixtures used a bare
+    // '2026-12-20', which reads fine, so the raw interpolation looked correct
+    // in tests while posting "due 2026-12-01T00:00:00+00:00" into a group chat
+    // every member reads.
+    const isoGoal = { ...base, target_date: '2026-12-01T00:00:00+00:00', is_shared: true };
+
+    it('renders a real timestamptz target_date as a human date, not an ISO string', () => {
+        const ask = sharedGoalPlanAsk({ goal: isoGoal, currency: 'GBP', perWeek: 20 });
+        expect(ask).toContain('due 1 Dec 2026');
+        expect(ask).not.toContain('T00:00:00');
+        expect(ask).not.toMatch(/\d{4}-\d{2}-\d{2}/);
+    });
+
+    it('formats the same way on the personal 1:1 path', () => {
+        const ask = personalGoalPlanAsk({ goal: { ...isoGoal, is_shared: false }, currency: 'GBP', perWeek: 20 });
+        expect(ask).toContain('with target date 1 Dec 2026');
+        expect(ask).not.toContain('T00:00:00');
+    });
+
+    it('keeps a bare YYYY-MM-DD on its own calendar day', () => {
+        // Parsed as local midnight, so it can't slide to 19 Dec in a
+        // behind-UTC timezone.
+        const ask = sharedGoalPlanAsk({ goal: { ...base, target_date: '2026-12-20', is_shared: true }, currency: 'GBP', perWeek: 20 });
+        expect(ask).toContain('due 20 Dec 2026');
+    });
+
+    it('omits the date clause entirely when there is no target date or it is unparseable', () => {
+        const none = sharedGoalPlanAsk({ goal: { ...base, target_date: null, is_shared: true }, currency: 'GBP', perWeek: 20 });
+        expect(none).not.toContain('due');
+        expect(none).toContain('We have saved £1,200.00 of £3,000.00.');
+
+        const junk = sharedGoalPlanAsk({ goal: { ...base, target_date: 'not-a-date', is_shared: true }, currency: 'GBP', perWeek: 20 });
+        expect(junk).not.toContain('not-a-date');
+        expect(junk).not.toContain('Invalid Date');
     });
 });
