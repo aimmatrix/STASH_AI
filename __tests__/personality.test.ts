@@ -3,6 +3,7 @@ import {
     computeBaselines,
     computeIncome,
     computeMoneyForm,
+    filterLearningTransactions,
     deriveArchetype,
     detectTriggers,
     isCountableIncomeTxn,
@@ -12,6 +13,16 @@ import {
 
 // Fixed "now" — complete months for a 3-month window are Mar/Apr/May 2026.
 const NOW = '2026-06-22T12:00:00Z';
+
+it('keeps foreign linked currency amounts out of home-currency learning', () => {
+    const rows: RawTxn[] = [
+        { amount: -30, category: 'Food', created_at: '2026-05-10', currency_code: 'GBP', bank_account_id: 'gbp' },
+        { amount: -900, category: 'Food', created_at: '2026-05-10', currency_code: 'USD', bank_account_id: 'usd' },
+        { amount: -20, category: 'Food', created_at: '2026-05-10', currency_code: 'USD' },
+    ];
+    expect(filterLearningTransactions(rows, NOW, 'gbp')).toEqual([rows[0], rows[2]]);
+    expect(buildPersonality({ transactions: rows, now: NOW, currencyCode: 'GBP' }).top_category_monthly).toBe(50);
+});
 
 function tx(amount: number, category: string, dateIso: string, merchant?: string): RawTxn {
     return { amount, category, created_at: dateIso, merchant: merchant ?? category };
@@ -48,6 +59,39 @@ describe('transaction classification', () => {
 });
 
 describe('computeBaselines', () => {
+    it('does not learn spending from excluded purchases, card settlements or explicit transfers', () => {
+        const result = computeBaselines([
+            tx(-100, 'Food', '2026-05-10'),
+            { ...tx(-900, 'Food', '2026-05-11'), exclude_from_budget: true },
+            { ...tx(-800, 'Bills', '2026-05-12', 'Credit card repayment'), bank_account_id: 'bank' },
+            { ...tx(-700, 'Other', '2026-05-13'), type: 'transfer' },
+        ], NOW);
+        expect(result.totalMeanMonthlySpend).toBe(100);
+        expect(result.dataPoints).toBe(1);
+    });
+
+    it('does not turn a marked one-off purchase into a recurring monthly budget', () => {
+        const result = computeBaselines([
+            ...steadyMonths(),
+            { ...tx(-6000, 'Shopping', '2026-05-15'), is_one_off: true },
+        ], NOW);
+        expect(result.baselines.some(b => b.category === 'Shopping')).toBe(false);
+        expect(result.totalMeanMonthlySpend).toBe(1500);
+    });
+
+    it('does not use future transactions to unlock a provisional baseline', () => {
+        const future = Array.from({ length: 12 }, () => tx(-100, 'Food', '2026-06-25'));
+        expect(computeBaselines(future, NOW).baselines).toEqual([]);
+    });
+
+    it('does not invent a downward trend when the latest calendar month is unobserved', () => {
+        const result = computeBaselines([
+            tx(-300, 'Food', '2026-03-10'),
+            tx(-300, 'Food', '2026-04-10'),
+        ], NOW);
+        expect(result.baselines[0].trend).toBe('flat');
+        expect(result.baselines[0].trend_pct).toBe(0);
+    });
     it('learns per-category means over complete months and ranks by spend', () => {
         const b = computeBaselines(steadyMonths(), NOW, 3);
         expect(b.monthsObserved).toBe(3);
@@ -84,6 +128,118 @@ describe('computeBaselines', () => {
         const b = computeBaselines([tx(-10, 'Food', '2026-05-01T10:00:00Z')], NOW, 3);
         expect(b.baselines.length).toBeGreaterThanOrEqual(0);
         expect(b.dataPoints).toBeLessThan(8);
+    });
+});
+
+describe('forward forecasts alongside rolling personality baselines', () => {
+    it('keeps a current provisional estimate when the only complete spending history is stale', () => {
+        const result = buildPersonality({
+            transactions: [
+                tx(-100, 'Food', '2025-01-10'),
+                ...Array.from({ length: 12 }, () => tx(-20, 'Food', '2026-06-10')),
+            ],
+            now: NOW,
+        });
+        const food = result.baselines.find(item => item.category === 'Food')!;
+        expect(food.sample_count).toBe(0);
+        expect(food.mean_monthly).toBeGreaterThan(300);
+        expect(food.forecast).toBeUndefined();
+    });
+
+    it('does not restore an old dormant category through a stale level forecast', () => {
+        const result = buildPersonality({ transactions: [tx(-100, 'Shopping', '2025-01-10')], now: NOW });
+        expect(result.baselines).toEqual([]);
+    });
+
+    it('restores an evidenced seasonal category when recent months contain only income', () => {
+        const transactions: RawTxn[] = [];
+        for (let index = 0; index < 36; index++) {
+            const date = new Date(Date.UTC(2023, 11 + index, 15)).toISOString();
+            transactions.push(tx(3000, 'Income', date));
+            if (new Date(date).getUTCMonth() === 11) transactions.push(tx(-600, 'Shopping', date));
+        }
+        const result = buildPersonality({ transactions, now: '2026-12-20' });
+        expect(result.baselines.find(item => item.category === 'Shopping')).toMatchObject({
+            mean_monthly: 0, sample_count: 0,
+            forecast: { target_month: '2026-12', expected_amount: 600, method: 'seasonal', confidence: 'high', sample_months: 36 },
+        });
+    });
+
+    it('predicts the current month from complete past months without changing the historic mean', () => {
+        const transactions = [
+            tx(-300, 'Food', '2026-06-10'),
+            tx(-450, 'Food', '2026-07-10'),
+            tx(-600, 'Food', '2026-08-10'),
+            tx(-9999, 'Food', '2026-09-10'),
+            { ...tx(-5000, 'Food', '2026-08-11'), is_one_off: true },
+            { ...tx(-5000, 'Food', '2026-08-12'), exclude_from_budget: true },
+        ];
+        const result = buildPersonality({ transactions, now: '2026-09-20', monthlyIncome: 3000 });
+        const food = result.baselines.find(item => item.category === 'Food')!;
+        expect(food.mean_monthly).toBe(450);
+        expect(result.traits.monthly_spend_baseline).toBe(450);
+        expect(food.forecast).toMatchObject({ target_month: '2026-09', expected_amount: 750, method: 'trend', sample_months: 3 });
+    });
+
+    it('does not manufacture observations for globally unobserved months', () => {
+        const result = buildPersonality({
+            transactions: [tx(-100, 'Food', '2026-06-10'), tx(-100, 'Food', '2026-08-10')],
+            now: '2026-09-20',
+        });
+        expect(result.baselines[0].forecast).toMatchObject({ sample_months: 2, expected_amount: 100, confidence: 'low' });
+    });
+
+    it('counts zero category spending only when another category proves that month was observed', () => {
+        const result = buildPersonality({
+            transactions: [tx(-100, 'Food', '2026-06-10'), tx(-100, 'Bills', '2026-07-10'), tx(-100, 'Food', '2026-08-10')],
+            now: '2026-09-20',
+        });
+        expect(result.baselines.find(item => item.category === 'Food')?.forecast?.sample_months).toBe(3);
+    });
+
+    it('uses an income-only month as observed zero spending rather than a missing month', () => {
+        const result = buildPersonality({
+            transactions: [tx(-100, 'Food', '2026-06-10'), tx(2000, 'Income', '2026-07-10'), tx(-100, 'Food', '2026-08-10')],
+            now: '2026-09-20',
+        });
+        expect(result.baselines.find(item => item.category === 'Food')?.forecast?.sample_months).toBe(3);
+        expect(result.baselines.some(item => item.category === 'Income')).toBe(false);
+    });
+
+    it('does not resurrect an old category with a zero forecast when recent months contain only income', () => {
+        const result = buildPersonality({
+            transactions: [tx(-100, 'Shopping', '2026-03-10'), ...['06', '07', '08'].map(month => tx(2000, 'Income', `2026-${month}-10`))],
+            now: '2026-09-20',
+        });
+        expect(result.baselines).toEqual([]);
+        expect(result.traits.monthly_spend_baseline).toBe(0);
+    });
+
+    it('retains a seasonal category absent from the recent three-month baseline', () => {
+        const transactions: RawTxn[] = [];
+        for (let index = 0; index < 36; index++) {
+            const date = new Date(Date.UTC(2023, 11 + index, 15)).toISOString();
+            transactions.push(tx(-100, 'Food', date));
+            if (new Date(date).getUTCMonth() === 11) transactions.push(tx(-600, 'Shopping', date));
+        }
+        // Outside the learning window, this cannot inflate the seasonal model.
+        transactions.push(tx(-99999, 'Shopping', '2022-12-15'));
+        const result = buildPersonality({ transactions, now: '2026-12-20', monthlyIncome: 3000 });
+        expect(result.top_category).toBe('Food');
+        expect(result.traits.monthly_spend_baseline).toBe(100);
+        expect(result.baselines.find(item => item.category === 'Shopping')).toMatchObject({
+            mean_monthly: 0, sample_count: 3,
+            forecast: { target_month: '2026-12', expected_amount: 600, method: 'seasonal', sample_months: 36 },
+        });
+    });
+
+    it('does not manufacture a forecast from provisional current-month purchases', () => {
+        const result = buildPersonality({
+            transactions: Array.from({ length: 12 }, () => tx(-20, 'Food', '2026-09-10')),
+            now: '2026-09-20',
+        });
+        expect(result.baselines[0].sample_count).toBe(0);
+        expect(result.baselines[0].forecast).toBeUndefined();
     });
 });
 

@@ -7,7 +7,8 @@
 // proposal. Nothing is written until they approve. Renders nothing for free
 // users or when no rebalance is warranted.
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
 import { StyleSheet, View } from 'react-native';
 import { Scale, X } from 'lucide-react-native';
 import { Pressable } from './Pressable';
@@ -16,12 +17,14 @@ import { useAuth } from '../context/AuthContext';
 import { useProStatus } from '../context/ProStatusContext';
 import { supabase } from '../lib/supabase';
 import { useCurrency } from '../context/CurrencyContext';
+import { formatMoneyAnyCurrency } from '../constants/Currencies';
 import { convertMajorDebt } from '../lib/splitBillConversion';
 import { Analytics } from '../lib/analytics';
 import { fetchFinancialPersonality, fetchPersonalityDrift } from '../lib/financialPersonality';
 import {
     buildRestructureProposal,
     computeMonthlyGoalContribution,
+    obligationBudgetCategory,
     type GoalLite,
     type RestructureProposal,
 } from '../lib/budgetRestructure';
@@ -47,16 +50,30 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
     const { viewerIsPro } = useProStatus();
     const [proposal, setProposal] = useState<RestructureProposal | null>(null);
     const [dismissed, setDismissed] = useState(false);
+    const localSnooze = useRef<{ userId: string; until: number } | null>(null);
 
     // Stable signal that changes whenever the budget itself changes (e.g. right
     // after the user applies a rebalance) so the effect re-evaluates and the
     // card clears itself once the budget fits.
     const budgetKey = JSON.stringify(Object.entries(currentBudgets ?? {}).sort(([a], [b]) => a.localeCompare(b)));
     const goalKey = JSON.stringify(goals);
+    // Everything a proposal is computed from. When it changes, the proposal on
+    // screen no longer describes this budget and is hidden at once.
+    const inputsKey = JSON.stringify([user?.id ?? null, viewerIsPro, monthlyIncome, budgetKey, goalKey, currencyCode, currencySymbol]);
+    const lastInputsKey = useRef<string | null>(null);
+    // Whether the card is on screen right now (synced after each commit).
+    const visibleRef = useRef(false);
 
-    useEffect(() => {
+    // The dashboard stays mounted across tabs. Refresh on returning to it so
+    // newly learned forecasts become visible without interrupting each purchase.
+    // Only a first load or new inputs hide the card; a focus refresh keeps the
+    // last settled proposal on screen until the new one lands.
+    useFocusEffect(useCallback(() => {
         let active = true;
-        setProposal(null);
+        if (lastInputsKey.current !== inputsKey) {
+            lastInputsKey.current = inputsKey;
+            setProposal(null);
+        }
         if (!viewerIsPro || !user) return () => { active = false; };
         (async () => {
             try {
@@ -69,17 +86,25 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
                 // cooldown (a calm, spaced cadence, not a per-visit interrupt).
                 const snoozeUntil = await getRebalanceSnoozeUntil(user.id);
                 if (!active) return;
-                if (isRebalanceSnoozed(snoozeUntil, Date.now())) { setProposal(null); return; }
+                const localUntil = localSnooze.current?.userId === user.id ? localSnooze.current.until : 0;
+                if (isRebalanceSnoozed(Math.max(snoozeUntil, localUntil), Date.now())) { setProposal(null); return; }
+                localSnooze.current = null;
 
+                // From here a read that fails returns without touching the card: a
+                // proposal already on screen was built from data that did load, so it
+                // stays until a refresh settles. A first load simply stays hidden.
                 const bundle = await fetchFinancialPersonality();
-                const baselines = (bundle?.baselines ?? []).map((b) => ({ category: b.category, mean_monthly: b.mean_monthly }));
-                if (baselines.length === 0) return;
+                // null = error OR not entitled server-side; viewerIsPro gates the card.
+                if (!active || !bundle) return;
+                const baselines = bundle.baselines;
+                if (baselines.length === 0) { setProposal(null); return; } // nothing left to propose from
 
                 let monthlyBillsNeed = 0;
+                const monthlyObligationFloors: Partial<Record<'Housing' | 'Bills', number>> = {};
                 try {
                     const { data, error } = await supabase.rpc('calculate_monthly_obligation_need', { p_user_id: user.id });
                     if (error || !data) return; // Never advertise bill coverage when obligations could not load.
-                    const obligations = (data as { obligations?: { monthly_needed?: number; currency_code?: string }[] }).obligations;
+                    const obligations = (data as { obligations?: { name?: string; monthly_needed?: number; currency_code?: string }[] }).obligations;
                     // Mixed-currency totals are not additive; convert each bill.
                     if (!Array.isArray(obligations)) return;
                     const needs = await Promise.all(obligations.map(async row => {
@@ -90,7 +115,11 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
                         if (!converted) throw new Error('Obligation conversion unavailable');
                         return converted.converted;
                     }));
-                    monthlyBillsNeed = needs.reduce((sum, amount) => sum + amount, 0);
+                    needs.forEach((amount, index) => {
+                        const category = obligationBudgetCategory(obligations[index].name);
+                        monthlyObligationFloors[category] = (monthlyObligationFloors[category] ?? 0) + amount;
+                    });
+                    monthlyBillsNeed = monthlyObligationFloors.Bills ?? 0;
                 } catch { return; }
 
                 const now = new Date().toISOString();
@@ -115,15 +144,24 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
                     currentBudgets: currentBudgets ?? {},
                     monthlyIncome,
                     monthlyBillsNeed,
+                    monthlyObligationFloors,
                     monthlyGoalsNeed,
                     currencySymbol,
+                    currencyCode,
                     now,
                     driftDetected,
                 });
                 if (!active) return;
                 if (!p.warranted) { setProposal(null); return; } // budget now fits → hide the card
+                // The card stays up while a refresh runs, so a dismiss or apply tapped
+                // meanwhile wins over this result. Un-dismiss only with a fresh proposal.
+                if (localSnooze.current) return;
+                // One impression per appearance: a refresh that updates a card
+                // already on screen is not a new "shown".
+                const appearing = !visibleRef.current;
+                setDismissed(false);
                 setProposal(p);
-                Analytics.budgetRebalanceShown({
+                if (appearing) Analytics.budgetRebalanceShown({
                     change_count: p.proposals.length,
                     bills_covered: p.billsCovered,
                     goals_covered: p.goalsCovered,
@@ -131,28 +169,37 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
             } catch { /* never crash the dashboard */ }
         })();
         return () => { active = false; };
-    // currentBudgets/goals identities change per render; depend on stable primitives.
-    // budgetKey re-runs this when the budget changes (e.g. after applying).
+    // currentBudgets/goals identities change per render; inputsKey carries their
+    // stable primitives, so budgetKey re-runs this after applying a rebalance.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [viewerIsPro, user?.id, monthlyIncome, budgetKey, goalKey, currencyCode]);
+    }, [inputsKey]));
 
-    if (!viewerIsPro || dismissed || !proposal) return null;
+    const visible = viewerIsPro && !dismissed && !!proposal;
+    useEffect(() => { visibleRef.current = visible; }, [visible]);
 
-    const m = (n: number) => `${currencySymbol}${Math.round(n).toLocaleString('en-US')}`;
+    if (!visible) return null;
+
+    const m = (n: number) => formatMoneyAnyCurrency(n, currencyCode);
     const topChanges = proposal.proposals.filter((p) => p.delta !== 0).slice(0, 3);
 
     const handleApply = () => {
         Analytics.budgetRebalanceReviewed({ change_count: proposal.proposals.length });
         // They acted on it — snooze for a long rest so it doesn't immediately
         // re-nag from a residual rounding delta after the budget is saved.
-        if (user) void snoozeRebalance(user.id, APPLY_SNOOZE_MS);
+        if (user) {
+            localSnooze.current = { userId: user.id, until: Date.now() + APPLY_SNOOZE_MS };
+            void snoozeRebalance(user.id, APPLY_SNOOZE_MS);
+        }
         setDismissed(true);
         onApply(proposal.proposedLimits, proposal.reason);
     };
     const handleDismiss = () => {
         Analytics.budgetRebalanceDismissed({ change_count: proposal.proposals.length });
         // Persist the dismiss so it doesn't return on the next dashboard mount.
-        if (user) void snoozeRebalance(user.id, DISMISS_SNOOZE_MS);
+        if (user) {
+            localSnooze.current = { userId: user.id, until: Date.now() + DISMISS_SNOOZE_MS };
+            void snoozeRebalance(user.id, DISMISS_SNOOZE_MS);
+        }
         setDismissed(true);
     };
 
@@ -241,7 +288,7 @@ const styles = StyleSheet.create({
         marginTop: 12,
         gap: 6,
     },
-    changeRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+    changeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, justifyContent: 'space-between', alignItems: 'center' },
     changeCat: { fontSize: 13, color: '#E5E7EB', fontFamily: 'Inter_500Medium' },
     changeDelta: { fontSize: 13, fontFamily: 'Inter_600SemiBold', fontWeight: '600' },
     protects: {

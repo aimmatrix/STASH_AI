@@ -44,6 +44,41 @@ export interface SpendingBaseline {
     sample_count: number;
     trend: TrendDirection;
     trend_pct: number;
+    forecast?: SpendingForecast;
+}
+
+export interface SpendingForecast {
+    target_month: string;
+    expected_amount: number;
+    lower_amount: number;
+    upper_amount: number;
+    method: 'level' | 'trend' | 'seasonal';
+    confidence: 'low' | 'medium' | 'high';
+    sample_months: number;
+    backtest_mae: number | null;
+}
+
+/** Reject corrupt forecast metadata; the historical baseline remains usable. */
+export function coerceSpendingForecast(raw: unknown): SpendingForecast | undefined {
+    if (!raw || typeof raw !== 'object') return undefined;
+    const value = raw as Record<string, unknown>;
+    const amount = (candidate: unknown): candidate is number => typeof candidate === 'number' && Number.isFinite(candidate) && candidate >= 0;
+    if (typeof value.target_month !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(value.target_month)) return undefined;
+    if (!amount(value.expected_amount) || !amount(value.lower_amount) || !amount(value.upper_amount)) return undefined;
+    if (value.lower_amount > value.expected_amount || value.upper_amount < value.expected_amount) return undefined;
+    if (!['level', 'trend', 'seasonal'].includes(String(value.method)) || !['low', 'medium', 'high'].includes(String(value.confidence))) return undefined;
+    if (!amount(value.sample_months) || !Number.isInteger(value.sample_months) || value.sample_months < 1 || value.sample_months > 36) return undefined;
+    if (value.backtest_mae !== null && !amount(value.backtest_mae)) return undefined;
+    return {
+        target_month: value.target_month,
+        expected_amount: value.expected_amount,
+        lower_amount: value.lower_amount,
+        upper_amount: value.upper_amount,
+        method: value.method as SpendingForecast['method'],
+        confidence: value.confidence as SpendingForecast['confidence'],
+        sample_months: value.sample_months,
+        backtest_mae: value.backtest_mae,
+    };
 }
 
 export interface MoneyFormComponents {
@@ -188,6 +223,7 @@ function coerceBaselines(raw: unknown): SpendingBaseline[] {
                 sample_count: Number(r.sample_count ?? 0),
                 trend: (r.trend as TrendDirection) ?? 'flat',
                 trend_pct: Number(r.trend_pct ?? 0),
+                forecast: coerceSpendingForecast(r.forecast),
             };
         })
         .filter((x): x is SpendingBaseline => x !== null);

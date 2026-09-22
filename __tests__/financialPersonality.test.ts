@@ -1,10 +1,13 @@
 import {
     coerceFinancialPersonality,
+    coerceSpendingForecast,
+    fetchFinancialPersonality,
     moneyFormBand,
     moneyFormConfidenceLabel,
 } from '../lib/financialPersonality';
+import { supabase } from '../lib/supabase';
 
-jest.mock('../lib/supabase', () => ({ supabase: {} }));
+jest.mock('../lib/supabase', () => ({ supabase: { rpc: jest.fn() } }));
 jest.mock('../lib/functionsErrorInfo', () => ({ isProRequiredError: jest.fn() }));
 
 const basePayload = {
@@ -25,6 +28,34 @@ const basePayload = {
 };
 
 describe('financial personality client parsing', () => {
+    const forecast = {
+        target_month: '2026-09', expected_amount: 750, lower_amount: 600, upper_amount: 900,
+        method: 'trend', confidence: 'medium', sample_months: 3, backtest_mae: 0,
+    };
+
+    it('preserves forecast metadata from the Pro-gated baseline RPC', async () => {
+        (supabase.rpc as jest.Mock).mockResolvedValueOnce({ data: {
+            personality: basePayload,
+            baselines: [{ category: 'Food', mean_monthly: 450, sample_count: 3, forecast }],
+        }, error: null });
+        const bundle = await fetchFinancialPersonality();
+        expect(bundle?.baselines[0].mean_monthly).toBe(450);
+        expect(bundle?.baselines[0].forecast).toEqual(forecast);
+    });
+
+    it.each([
+        { target_month: '2026-13' }, { expected_amount: Infinity }, { expected_amount: null },
+        { lower_amount: 800 }, { upper_amount: 700 }, { method: 'unknown' },
+        { confidence: 'certain' }, { sample_months: 0 }, { sample_months: 37 }, { backtest_mae: -1 },
+    ])('falls back to historical baselines for invalid forecast metadata %j', (overrides) => {
+        expect(coerceSpendingForecast({ ...forecast, ...overrides })).toBeUndefined();
+    });
+
+    it('accepts missing forecasts and unknown backtest error for legacy or early data', () => {
+        expect(coerceSpendingForecast(undefined)).toBeUndefined();
+        expect(coerceSpendingForecast(null)).toBeUndefined();
+        expect(coerceSpendingForecast({ ...forecast, backtest_mae: null })?.backtest_mae).toBeNull();
+    });
     it('coerces Money Form fields from the current RPC payload', () => {
         const parsed = coerceFinancialPersonality({
             ...basePayload,

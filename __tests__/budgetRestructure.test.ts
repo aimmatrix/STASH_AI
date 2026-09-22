@@ -1,12 +1,21 @@
 import {
     buildRestructureProposal,
     computeMonthlyGoalContribution,
+    obligationBudgetCategory,
     sumMonthlyGoalsNeed,
     type BaselineLite,
     type RestructureInput,
 } from '../lib/budgetRestructure';
 
 const NOW = '2026-06-22T12:00:00Z';
+
+it('assigns clearly named rent and mortgage obligations to Housing', () => {
+    expect(obligationBudgetCategory('Monthly rent')).toBe('Housing');
+    expect(obligationBudgetCategory('Mortgage payment')).toBe('Housing');
+    expect(obligationBudgetCategory('Electricity')).toBe('Bills');
+    expect(obligationBudgetCategory('Unknown recurring payment')).toBe('Bills');
+    expect(obligationBudgetCategory(null)).toBe('Bills');
+});
 
 const baselines: BaselineLite[] = [
     { category: 'Housing', mean_monthly: 1000 },
@@ -57,6 +66,72 @@ describe('computeMonthlyGoalContribution', () => {
 });
 
 describe('buildRestructureProposal', () => {
+    it('keeps three-decimal currency amounts consistent across limits, totals and change rows', () => {
+        const r = buildRestructureProposal(input({
+            baselines: [{ category: 'Housing', mean_monthly: 100.001, sample_count: 3 }],
+            currencyCode: 'OMR',
+            monthlyIncome: 500.007,
+        }));
+        expect(r.proposedLimits.Housing).toBe(100.001);
+        expect(r.spendableTotal).toBe(100.001);
+        expect(r.proposals.find(p => p.category === 'Housing')?.proposed).toBe(100.001);
+        expect(r.proposedSavings).toBe(r.proposedLimits.Savings);
+    });
+    it('reserves rent in Housing instead of adding the same commitment again under Bills', () => {
+        const r = buildRestructureProposal(input({
+            baselines: [
+                { category: 'Housing', mean_monthly: 1000, sample_count: 3 },
+                { category: 'Bills', mean_monthly: 200, sample_count: 3 },
+                { category: 'Food', mean_monthly: 300, sample_count: 3 },
+            ],
+            monthlyBillsNeed: 200,
+            monthlyObligationFloors: { Housing: 1000, Bills: 200 },
+        }));
+        expect(r.proposedLimits.Housing).toBe(1000);
+        expect(r.proposedLimits.Bills).toBe(200);
+        expect(r.spendableTotal).toBe(1500);
+        expect(r.proposedSavings).toBe(450);
+        expect(r.billsCovered).toBe(true);
+    });
+
+    it('preserves a named rent obligation with no housing transactions and exposes an unaffordable total', () => {
+        const r = buildRestructureProposal(input({
+            baselines: [{ category: 'Food', mean_monthly: 200, sample_count: 3 }],
+            monthlyIncome: 1000,
+            monthlyBillsNeed: 100,
+            monthlyObligationFloors: { Housing: 1100, Bills: 100 },
+        }));
+        expect(r.proposedLimits.Housing).toBe(1100);
+        expect(r.proposedLimits.Bills).toBe(100);
+        expect(r.billsCovered).toBe(false);
+        expect(r.reason).toContain('exceed your income');
+    });
+    it('preserves existing categories while learning from a provisional partial month', () => {
+        const r = buildRestructureProposal(input({
+            baselines: [{ category: 'Food', mean_monthly: 200, sample_count: 0 }],
+            currentBudgets: { Food: 400, Transport: 150, Shopping: 100 },
+        }));
+        expect(r.proposedLimits.Food).toBe(350);
+        expect(r.proposedLimits.Transport).toBe(150);
+        expect(r.proposedLimits.Shopping).toBe(100);
+    });
+
+    it('lets established history replace an obsolete discretionary allocation', () => {
+        const r = buildRestructureProposal(input({
+            baselines: [{ category: 'Food', mean_monthly: 200, sample_count: 3 }],
+            currentBudgets: { Food: 400, Shopping: 100 },
+        }));
+        expect(r.proposedLimits.Food).toBe(200);
+        expect(r.proposedLimits.Shopping ?? 0).toBe(0);
+    });
+
+    it('does not blend a newly observed fixed rent below its actual cost in an early estimate', () => {
+        const r = buildRestructureProposal(input({
+            baselines: [{ category: 'Housing', mean_monthly: 1500, sample_count: 1 }],
+            currentBudgets: { Housing: 1000 },
+        }));
+        expect(r.proposedLimits.Housing).toBe(1500);
+    });
     it('does not propose anything without learned baselines', () => {
         const r = buildRestructureProposal(input({ baselines: [] }));
         expect(r.warranted).toBe(false);
@@ -156,4 +231,110 @@ it('explains goal shortfalls instead of claiming that every goal is covered', ()
     const result = buildRestructureProposal(input({ monthlyGoalsNeed: 5000 }));
     expect(result.goalsCovered).toBe(false);
     expect(result.reason).toContain('Adjust the deadlines');
+});
+
+describe('forecast-based budget proposals', () => {
+    const now = '2026-09-19T12:00:00Z';
+    const forecast = { target_month: '2026-09', expected_amount: 750, lower_amount: 650, upper_amount: 850,
+        method: 'trend' as const, confidence: 'medium' as const, sample_months: 3, backtest_mae: null };
+    const foodBaseline: BaselineLite = { category: 'Food', mean_monthly: 450, sample_count: 3, forecast };
+
+    it('uses the current forecast rather than the backward-looking rolling mean', () => {
+        const result = buildRestructureProposal(input({ now, baselines: [foodBaseline] }));
+        expect(result.proposedLimits.Food).toBe(750);
+        expect(result.reason).toContain('September 2026');
+        expect(result.reason).toContain('Food: £750');
+        expect(result.reason).toContain('£650–£850');
+        expect(result.reason).toContain('recent trend');
+        expect(foodBaseline.mean_monthly).toBe(450);
+    });
+
+    it('keeps seasonal categories whose recent rolling mean is zero', () => {
+        const result = buildRestructureProposal(input({ now, baselines: [{ category: 'Shopping', mean_monthly: 0, sample_count: 3,
+            forecast: { ...forecast, method: 'seasonal', expected_amount: 600, lower_amount: 500, upper_amount: 700, sample_months: 24 } }] }));
+        expect(result.proposedLimits.Shopping).toBe(600);
+        expect(result.reason).toContain('seasonal pattern');
+    });
+
+    it.each([
+        { target_month: '2026-08' }, { target_month: '2026-10' }, { target_month: '2026-9' },
+        { expected_amount: NaN }, { expected_amount: Infinity }, { expected_amount: -1 },
+        { lower_amount: -1 }, { lower_amount: 800 }, { upper_amount: 700 }, { upper_amount: Infinity },
+        { method: 'unknown' }, { confidence: 'certain' }, { sample_months: -1 }, { sample_months: 0 }, { sample_months: 1.5 },
+        { backtest_mae: -1 }, { backtest_mae: NaN },
+    ])('falls back to the rolling mean for an invalid or stale forecast: %p', patch => {
+        const result = buildRestructureProposal(input({ now, baselines: [{ ...foodBaseline, forecast: { ...forecast, ...patch } as typeof forecast }] }));
+        expect(result.proposedLimits.Food).toBe(450);
+        expect(result.reason).not.toContain('expected tracked spending');
+    });
+
+    it('keeps legacy baselines usable and ignores predictions when the reference date is invalid', () => {
+        const result = buildRestructureProposal(input({ now: 'not-a-date', baselines: [foodBaseline] }));
+        expect(result.proposedLimits.Food).toBe(450);
+    });
+
+    it('keeps provisional-history blending even when a forecast payload is present', () => {
+        const result = buildRestructureProposal(input({ now,
+            baselines: [{ ...foodBaseline, sample_count: 0, forecast: { ...forecast, sample_months: 1, confidence: 'low' } }],
+            currentBudgets: { Food: 400, Transport: 150, Shopping: 100 },
+        }));
+        expect(result.proposedLimits.Food).toBe(487.5);
+        expect(result.proposedLimits.Transport).toBe(150);
+        expect(result.proposedLimits.Shopping).toBe(100);
+    });
+
+    it('uses forecast sample months when a legacy-compatible caller omits the baseline count', () => {
+        const result = buildRestructureProposal(input({ now,
+            baselines: [{ ...foodBaseline, sample_count: undefined, forecast: { ...forecast, sample_months: 1 } }],
+            currentBudgets: { Food: 400, Transport: 150 },
+        }));
+        expect(result.proposedLimits.Food).toBe(487.5);
+        expect(result.proposedLimits.Transport).toBe(150);
+    });
+
+    it('keeps fixed rent and caps discretionary forecast allocations to affordable limits', () => {
+        const result = buildRestructureProposal(input({ now, monthlyIncome: 2000,
+            currentBudgets: { Housing: 1000 }, monthlyBillsNeed: 200,
+            baselines: [
+                { category: 'Housing', mean_monthly: 1000, sample_count: 3,
+                    forecast: { ...forecast, method: 'level', expected_amount: 800, lower_amount: 700, upper_amount: 900 } },
+                { category: 'Shopping', mean_monthly: 450, sample_count: 3,
+                    forecast: { ...forecast, expected_amount: 900, lower_amount: 800, upper_amount: 1000 } },
+            ],
+        }));
+        expect(result.proposedLimits.Housing).toBe(1000);
+        expect(result.proposedLimits.Bills).toBe(200);
+        expect(result.proposedLimits.Shopping).toBeLessThan(900);
+        expect(result.spendableTotal + result.proposedSavings).toBeLessThanOrEqual(2000);
+        expect(result.reason).toContain('expected tracked spending');
+        expect(result.reason).toContain('below expected spending');
+        expect(result.reason).toContain('require spending less');
+    });
+});
+
+it('adapts existing variable limits gradually when forecast confidence is low despite several observations', () => {
+    const result = buildRestructureProposal(input({ now: '2026-09-19T12:00:00Z',
+        baselines: [{ category: 'Food', mean_monthly: 450, sample_count: 3, forecast: {
+            target_month: '2026-09', expected_amount: 750, lower_amount: 100, upper_amount: 1400,
+            confidence: 'low', method: 'level', sample_months: 3, backtest_mae: 300,
+        } }],
+        currentBudgets: { Food: 400, Transport: 150, Shopping: 100 },
+    }));
+    expect(result.proposedLimits.Food).toBe(487.5);
+    expect(result.proposedLimits.Transport).toBe(150);
+    expect(result.proposedLimits.Shopping).toBe(100);
+    expect(result.reason).toContain('Forecast confidence is low');
+});
+
+it('uses established seasonal evidence even when recent rolling observations are empty', () => {
+    const result = buildRestructureProposal(input({ now: '2026-12-01T12:00:00Z',
+        baselines: [{ category: 'Shopping', mean_monthly: 0, sample_count: 0, forecast: {
+            target_month: '2026-12', expected_amount: 600, lower_amount: 540, upper_amount: 660,
+            confidence: 'high', method: 'seasonal', sample_months: 36, backtest_mae: 0,
+        } }],
+        currentBudgets: { Shopping: 100 },
+    }));
+    expect(result.proposedLimits.Shopping).toBe(600);
+    expect(result.reason).toContain('seasonal pattern');
+    expect(result.reason).not.toContain('Forecast confidence is low');
 });

@@ -13,12 +13,18 @@
 // Pure given its inputs → unit-tested in __tests__/budgetRestructure.test.ts.
 
 import { auditFromCategoryAverages, buildBudgetFromAudit } from './spendingAudit';
-import { foldBudgetLinesToCanonical } from './budgetCategories';
+import { canonicalizeBudgetCategory, foldBudgetLinesToCanonical } from './budgetCategories';
+import { roundMoney } from '../constants/Currencies';
+import type { SpendingForecast } from '../supabase/functions/_shared/spendingForecast';
 
 
 export interface BaselineLite {
     category: string;
     mean_monthly: number;
+    /** Complete observed months; zero identifies a provisional partial month. */
+    sample_count?: number;
+    /** Predicted category spending for the current target month, before budget constraints. */
+    forecast?: SpendingForecast | null;
 }
 
 export interface GoalLite {
@@ -35,12 +41,15 @@ export interface RestructureInput {
     /** Current per-category monthly limits (canonical), 0/absent if unset. */
     currentBudgets: Record<string, number>;
     monthlyIncome: number;
-    /** obligations: total_monthly_needed (sinking funds + recurring bills). */
+    /** Bills-category obligations (legacy callers supply their total). */
     monthlyBillsNeed: number;
+    /** Keep known rent in Housing rather than also reserving it under Bills. */
+    monthlyObligationFloors?: Partial<Record<'Housing' | 'Bills', number>>;
     /** Sum of monthly contributions needed to hit deadline goals on time. */
     monthlyGoalsNeed: number;
     currencySymbol?: string;
-    /** ISO 'now' — only used by callers that also compute goal contributions. */
+    currencyCode?: string;
+    /** ISO 'now' — validates the forecast month and computes goal contributions. */
     now?: string;
     /** True when the engine has flagged a habit drift this month — colours the
      *  proposal's reason ("your habits changed…"). */
@@ -65,8 +74,9 @@ export interface RestructureProposal {
     goalsCovered: boolean;
 }
 
-function round(n: number): number {
-    return Number.isFinite(n) ? Math.max(0, Math.round(n * 100) / 100) : 0;
+/** Obligation rows have no category; classify only clearly named housing. */
+export function obligationBudgetCategory(name: string | null | undefined): 'Housing' | 'Bills' {
+    return /\b(rent|mortgage)\b/i.test(name ?? '') ? 'Housing' : 'Bills';
 }
 
 /** Monthly amount needed to hit a goal by its target_date (0 if no deadline / overdue). */
@@ -109,34 +119,73 @@ function emptyProposal(): RestructureProposal {
     };
 }
 
+/** Cached/server forecast payloads must not turn stale or malformed predictions into limits. */
+function currentForecast(baseline: BaselineLite, targetMonth: string | null): SpendingForecast | null {
+    const value = baseline.forecast;
+    if (!value || !targetMonth || value.target_month !== targetMonth) return null;
+    if (![value.expected_amount, value.lower_amount, value.upper_amount].every(amount => Number.isFinite(amount) && amount >= 0)) return null;
+    if (value.lower_amount > value.expected_amount || value.expected_amount > value.upper_amount) return null;
+    if (!['level', 'trend', 'seasonal'].includes(value.method) || !['low', 'medium', 'high'].includes(value.confidence)) return null;
+    if (!Number.isInteger(value.sample_months) || value.sample_months < 1) return null;
+    if (value.backtest_mae !== null && (!Number.isFinite(value.backtest_mae) || value.backtest_mae < 0)) return null;
+    return value;
+}
+
 export function buildRestructureProposal(input: RestructureInput): RestructureProposal {
     const cs = input.currencySymbol || '$';
+    const currencyCode = input.currencyCode || 'GBP';
+    const round = (n: number): number => Number.isFinite(n) ? Math.max(0, roundMoney(n, currencyCode)) : 0;
     const income = Math.max(0, input.monthlyIncome || 0);
     const billsNeed = Math.max(0, input.monthlyBillsNeed || 0);
     const goalsNeed = Math.max(0, input.monthlyGoalsNeed || 0);
 
-    const baselineTotal = input.baselines.reduce((s, b) => s + Math.max(0, b.mean_monthly || 0), 0);
+    const now = new Date(input.now ?? Date.now());
+    const targetMonth = Number.isFinite(now.getTime()) ? now.toISOString().slice(0, 7) : null;
+    const learned = input.baselines.map(baseline => {
+        const forecast = currentForecast(baseline, targetMonth);
+        const expected = forecast?.expected_amount ?? baseline.mean_monthly;
+        return { baseline, forecast, expected: Number.isFinite(expected) ? Math.max(0, expected) : 0 };
+    });
+    const baselineTotal = learned.reduce((sum, row) => sum + row.expected, 0);
     // Not enough learned spending to ground a proposal on.
     if (baselineTotal <= 0) return emptyProposal();
 
-    // Ground a budget in how the user ACTUALLY spends (real baselines), with the
-    // audit engine's income-scaling + 15% savings floor.
-    const averages = input.baselines
-        .filter((b) => b.mean_monthly > 0)
-        .map((b) => ({ category: b.category, monthly_average: b.mean_monthly }));
+    // Predict spending first, then apply affordability and commitment floors.
+    // Older payloads still use their rolling averages until a forecast arrives.
+    const averages = learned
+        .filter(row => row.expected > 0)
+        .map(row => ({ category: row.baseline.category, monthly_average: row.expected }));
     // Use the same needs-first engine as Edit Budget and statement import.
     // Fixed bills are real commitments: never invent cheaper rent to make a
     // recommendation appear affordable. Surface the shortfall below instead.
-    const audit = auditFromCategoryAverages(averages, { income, monthsCovered: 3, currencySymbol: cs });
+    // A week of provisional spending must not overwrite an established plan
+    // as though we had three complete months of evidence. Legacy callers that
+    // only provide averages retain their established-history interpretation.
+    const sampleCounts = learned
+        .filter(row => row.expected > 0)
+        // A seasonal model may have years of evidence even when the recent
+        // rolling window is empty. Its validated history count is authoritative.
+        .map(row => row.forecast && row.forecast.confidence !== 'low'
+            ? row.forecast.sample_months : row.baseline.sample_count ?? row.forecast?.sample_months)
+        .filter((count): count is number => typeof count === 'number' && Number.isFinite(count))
+        .map(count => Math.max(0, count));
+    const monthsCovered = sampleCounts.length > 0 ? Math.min(...sampleCounts) : 3;
+    const audit = auditFromCategoryAverages(averages, { income, monthsCovered, currencySymbol: cs });
+    if (monthsCovered < 2 || learned.some(row => row.forecast?.confidence === 'low')) {
+        audit.confidence = 'low';
+        audit.hasSufficientData = false;
+    }
     const budget = buildBudgetFromAudit(audit, {
         currencySymbol: cs,
+        currencyCode,
         currentBudgets: input.currentBudgets,
         monthlyBillsNeed: billsNeed,
+        monthlyObligationFloors: input.monthlyObligationFloors,
         monthlyGoalsNeed: Math.min(goalsNeed, income * 0.25),
     });
     const proposed = foldBudgetLinesToCanonical(
         [...budget.needs.breakdown, ...budget.wants.breakdown, ...budget.savings.breakdown],
-        { excludeSavings: false },
+        { excludeSavings: false, currencyCode },
     );
 
     // Per-category before/after.
@@ -167,7 +216,12 @@ export function buildRestructureProposal(input: RestructureInput): RestructurePr
     const materialChange = totalAbsDelta >= Math.max(income * 0.12, 60);
 
     const affordable = income > 0 && spendableTotal + proposedSavings <= income + 0.01;
-    const billsCovered = affordable && (proposed.Bills ?? 0) + 0.01 >= billsNeed;
+    const obligationFloors = {
+        Housing: Math.max(0, input.monthlyObligationFloors?.Housing || 0),
+        Bills: Math.max(billsNeed, input.monthlyObligationFloors?.Bills || 0),
+    };
+    const billsCovered = affordable && Object.entries(obligationFloors)
+        .every(([category, amount]) => (proposed[category] ?? 0) + 0.01 >= amount);
     const goalsCovered = affordable && proposedSavings + 0.01 >= goalsNeed;
 
     // Only worth surfacing if we can actually offer a BETTER budget. An
@@ -187,12 +241,41 @@ export function buildRestructureProposal(input: RestructureInput): RestructurePr
         reason = "Your spending's shifted from your budget — here's a rebalance that fits your new pattern and still protects your bills and goals.";
     }
 
+    const forecasts = learned.filter((row): row is typeof row & { forecast: SpendingForecast } => row.forecast !== null);
+    let forecastReason = '';
+    if (forecasts.length > 0) {
+        const monthName = now.toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+        const money = (amount: number) => `${cs}${round(amount).toLocaleString('en-GB', { maximumFractionDigits: 3 })}`;
+        const changing = forecasts.filter(row => row.forecast.method !== 'level')
+            .sort((a, b) => Math.abs(b.expected - b.baseline.mean_monthly) - Math.abs(a.expected - a.baseline.mean_monthly))[0];
+        forecastReason = `For ${monthName}, expected tracked spending is about ${money(baselineTotal)}.`;
+        if (changing) {
+            const forecast = changing.forecast;
+            forecastReason += ` ${changing.baseline.category}: ${money(forecast.expected_amount)} (estimated range ${money(forecast.lower_amount)}–${money(forecast.upper_amount)}; ${forecast.method === 'seasonal' ? 'seasonal pattern' : 'recent trend'}).`;
+        }
+        if (forecasts.some(row => row.forecast.confidence === 'low')) {
+            forecastReason += ' Forecast confidence is low; changes to existing flexible limits are gradual.';
+        }
+        reason = `${forecastReason} Suggested limits account for your income, existing commitments and savings.`;
+        const expectedByCategory = new Map<string, number>();
+        for (const row of forecasts) {
+            const category = canonicalizeBudgetCategory(row.baseline.category);
+            expectedByCategory.set(category, (expectedByCategory.get(category) ?? 0) + row.expected);
+        }
+        if (affordable && [...expectedByCategory].some(([category, expected]) => expected > (proposed[category] ?? 0) + 0.01)) {
+            reason += ' Some limits are below expected spending, so staying within them will require spending less.';
+        }
+    }
+
     if (income <= 0) {
         reason = 'Add your monthly income to check whether this spending plan is affordable. These amounts reflect your spending and existing commitments.';
+        if (forecastReason) reason += ` ${forecastReason}`;
     } else if (!affordable) {
         reason = `Your essential commitments exceed your income by ${cs}${round(spendableTotal + proposedSavings - income).toLocaleString()} a month. Review those costs before applying this plan; there is no spare money for savings yet.`;
+        if (forecastReason) reason += ` ${forecastReason}`;
     } else if (!goalsCovered) {
         reason = `This plan keeps room for your bills, but your goal deadlines need ${cs}${round(Math.max(0, goalsNeed - proposedSavings)).toLocaleString()} more a month. Adjust the deadlines or targets before relying on them.`;
+        if (forecastReason) reason += ` ${forecastReason}`;
     }
 
     return {
