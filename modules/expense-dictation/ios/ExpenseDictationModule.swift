@@ -107,7 +107,10 @@ private final class ExpenseSpeechCapture {
       fail("Keep Stash open while speaking. Nothing was saved.")
       return
     }
-    guard let recognizer = SFSpeechRecognizer(locale: Locale.current), recognizer.isAvailable else {
+    // Expenses are parsed as English. Some English regions (en-NG, for one)
+    // have no recogniser, so fall back to UK and then US English.
+    let candidates = [Locale.current, Locale(identifier: "en-GB"), Locale(identifier: "en-US")]
+    guard let recognizer = candidates.lazy.compactMap({ SFSpeechRecognizer(locale: $0) }).first(where: { $0.isAvailable }) else {
       fail("Speech recognition is unavailable. Try again or type your expense.")
       return
     }
@@ -116,7 +119,12 @@ private final class ExpenseSpeechCapture {
     request.shouldReportPartialResults = true
     request.taskHint = .dictation
     request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
-    request.contextualStrings = ["Stash", "Tesco", "Sainsbury's", "Aldi", "Lidl", "pounds", "pence"]
+    // Words dictation tends to mishear in a purchase: shops and money slang.
+    request.contextualStrings = [
+      "Stash", "Tesco", "Sainsbury's", "Aldi", "Lidl", "Asda", "Morrisons", "Waitrose", "Co-op", "Iceland",
+      "M&S", "Greggs", "Pret", "Costa", "Starbucks", "Nando's", "Deliveroo", "Uber", "TfL", "Boots", "Primark",
+      "pounds", "pence", "quid", "tenner", "fiver", "naira", "euros"
+    ]
     self.request = request
     do {
       let session = AVAudioSession.sharedInstance()

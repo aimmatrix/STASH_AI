@@ -38,9 +38,11 @@ enum StashSiriRequest {
     let requestKey = "siri_request_" + id
     let resultKey = "siri_result_" + id
     let deadline = Date().addingTimeInterval(55)
+    // protocol 2: this build writes the one-use acknowledgement below. Older
+    // builds omit it, and the JavaScript keeps their handoff working.
     let payload: [String: Any] = [
       "id": id, "action": action, "text": text,
-      "expiresAt": deadline.timeIntervalSince1970 * 1000
+      "expiresAt": deadline.timeIntervalSince1970 * 1000, "protocol": 2
     ]
     let data = try JSONSerialization.data(withJSONObject: payload)
     store.set(String(decoding: data, as: UTF8.self), forKey: requestKey)
@@ -72,10 +74,13 @@ enum StashSiriRequest {
   }
 }
 
+// For Shortcuts automations that already have the words, e.g. Dictate Text.
+// It has no Siri phrase: Siri's follow-up question for a free-text value was
+// the path that asked "which one?" and re-asked the amount on real devices.
 @available(iOS 16.0, *)
 struct LogSpokenExpenseAppIntent: AppIntent {
   static var title: LocalizedStringResource = "Log Spoken Expense"
-  static var description = IntentDescription("Log a purchase from a sentence such as I just spent £15 at Sainsbury's. Uses your manual wallet.")
+  static var description = IntentDescription("Log a purchase from text such as “£15 at Tesco”, for example the output of Dictate Text. Uses your manual wallet.")
   static var openAppWhenRun: Bool = true
   static var authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
@@ -91,10 +96,12 @@ struct LogSpokenExpenseAppIntent: AppIntent {
   }
 }
 
+// Every spoken-expense phrase lands here: Siri only has to recognise the short
+// trigger, then Stash itself listens for "£15 at Tesco" and saves it.
 @available(iOS 16.0, *)
 struct SpeakExpenseAppIntent: AppIntent {
   static var title: LocalizedStringResource = "Speak an Expense"
-  static var description = IntentDescription("Start listening in Stash. Say one purchase naturally; it saves to your manual wallet when you finish. Use this from the Action button or a Home Screen shortcut.")
+  static var description = IntentDescription("Stash opens listening. Say one purchase, like “£15 at Tesco”, and it is saved to your manual wallet when you pause. Works from Siri, the Action button or a Home Screen shortcut.")
   static var openAppWhenRun: Bool = true
   static var authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
@@ -152,9 +159,12 @@ struct QuickExpenseAppIntent: AppIntent {
   static var title: LocalizedStringResource = "Quick Expense"
   static var description = IntentDescription("Open Stash AI's quick expense form.")
   static var openAppWhenRun: Bool = true
+  static var authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
   @MainActor
   func perform() async throws -> some IntentResult & ProvidesDialog {
-    if let url = URL(string: "stashai://quick-expense") { await UIApplication.shared.open(url) }
+    guard let url = URL(string: "stashai://quick-expense"), await UIApplication.shared.open(url) else {
+      return .result(dialog: "I couldn't open Stash AI. Please try again.")
+    }
     return .result(dialog: "Opening Quick Expense")
   }
 }
@@ -164,9 +174,12 @@ struct QuickSubscriptionAppIntent: AppIntent {
   static var title: LocalizedStringResource = "Quick Subscription"
   static var description = IntentDescription("Open Stash AI's quick subscription form to track a recurring charge or free trial.")
   static var openAppWhenRun: Bool = true
+  static var authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
   @MainActor
   func perform() async throws -> some IntentResult & ProvidesDialog {
-    if let url = URL(string: "stashai://quick-subscription") { await UIApplication.shared.open(url) }
+    guard let url = URL(string: "stashai://quick-subscription"), await UIApplication.shared.open(url) else {
+      return .result(dialog: "I couldn't open Stash AI. Please try again.")
+    }
     return .result(dialog: "Opening Quick Subscription")
   }
 }
@@ -175,16 +188,24 @@ struct QuickSubscriptionAppIntent: AppIntent {
 struct StashAIAppShortcuts: AppShortcutsProvider {
   static var shortcutTileColor: ShortcutTileColor = .teal
   static var appShortcuts: [AppShortcut] {
-    AppShortcut(intent: LogSpokenExpenseAppIntent(), phrases: [
-      "Log expense in \(.applicationName)", "I spent money in \(.applicationName)",
-      "Log a purchase in \(.applicationName)", "Record spending in \(.applicationName)",
-      "\(.applicationName) it", "\(.applicationName) this expense",
-      "Log an expense with \(.applicationName)", "Log expenses using \(.applicationName)",
-      "Add expense in \(.applicationName)"
-    ], shortTitle: "Log Spoken Expense", systemImageName: "mic.fill")
+    // "Stash" is a registered app-name synonym, so this is "Hey Siri, Stash it".
+    // Siri cannot hear a purchase before it has chosen an app, so the
+    // trigger stays short and Stash takes the purchase itself.
     AppShortcut(intent: SpeakExpenseAppIntent(), phrases: [
+      "\(.applicationName) it", "\(.applicationName) this", "\(.applicationName) this expense",
+      "\(.applicationName) an expense", "\(.applicationName) a purchase",
+      "Tell \(.applicationName) I spent", "Tell \(.applicationName) I just spent",
+      "Tell \(.applicationName) I spent money", "Tell \(.applicationName) what I spent",
+      "Log it in \(.applicationName)", "Log it with \(.applicationName)",
+      "Log expense in \(.applicationName)", "Log an expense in \(.applicationName)",
+      "Log an expense with \(.applicationName)", "Log expenses using \(.applicationName)",
+      "Log a purchase in \(.applicationName)", "Log spending in \(.applicationName)",
+      "Add expense in \(.applicationName)", "Add an expense in \(.applicationName)",
+      "Record spending in \(.applicationName)", "Track spending in \(.applicationName)",
+      "I spent money in \(.applicationName)", "I just spent money in \(.applicationName)",
+      "New expense in \(.applicationName)",
       "Speak an expense in \(.applicationName)", "Start voice logging in \(.applicationName)"
-    ], shortTitle: "Speak an Expense", systemImageName: "waveform")
+    ], shortTitle: "Log an Expense", systemImageName: "mic.fill")
     AppShortcut(intent: NextSubscriptionAppIntent(), phrases: [
       "When is my next subscription in \(.applicationName)",
       "What's my next subscription in \(.applicationName)",

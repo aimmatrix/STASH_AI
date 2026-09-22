@@ -1,5 +1,6 @@
 import { parseSiriExpense, SiriInputError } from '../lib/siriExpense';
 
+
 describe('spoken expenses', () => {
     test.each([
         ["I just spent £15 at Sainsbury's", 15, "Sainsbury's", 'Food'],
@@ -30,8 +31,69 @@ describe('spoken expenses', () => {
         ['Tesco for fifteen pounds', 15, 'Tesco', 'Food'],
         ['I paid at Tesco £15', 15, 'Tesco', 'Food'],
         ['Sainsbury’s £15', 15, 'Sainsbury’s', 'Food'],
+        // Everyday phrasings a real transcript produces.
+        ['I spent £15 on groceries at Tesco', 15, 'Tesco', 'Food'],
+        ['£15 on groceries at Tesco', 15, 'Tesco', 'Food'],
+        ['I spent £15 on groceries', 15, 'Groceries', 'Food'],
+        ['£4.20 on coffee', 4.2, 'Coffee', 'Food'],
+        ['£4.20 on a coffee at Pret', 4.2, 'Pret', 'Food'],
+        ['£2.80 on the bus', 2.8, 'Bus', 'Transport'],
+        ['£60 on petrol at Shell', 60, 'Shell', 'Transport'],
+        ['I got £20 of petrol at Shell', 20, 'Shell', 'Transport'],
+        ['I bought a coffee for £3', 3, 'Coffee', 'Food'],
+        ['bought lunch for £8 at Pret', 8, 'Pret', 'Food'],
+        ['I had lunch at Pret for £8', 8, 'Pret', 'Food'],
+        ['got groceries at Tesco for £15', 15, 'Tesco', 'Food'],
+        ['£15 for Uber', 15, 'Uber', 'Transport'],
+        ['I just paid £3 for parking', 3, 'Parking', 'Transport'],
+        ['£9.99 for Netflix', 9.99, 'Netflix', 'Subscriptions'],
+        ['£3.50 for a meal deal', 3.5, 'Meal deal', 'Food'],
+        ['Tesco 15 pounds', 15, 'Tesco', 'Food'],
+        ['Tesco twenty one pounds', 21, 'Tesco', 'Food'],
+        ['Five Guys twenty one pounds', 21, 'Five Guys', 'Food'],
+        ['lunch cost me £8', 8, 'Lunch', 'Food'],
+        ['Tesco cost £15', 15, 'Tesco', 'Food'],
+        ['twelve ninety nine at Amazon', 12.99, 'Amazon', 'Shopping'],
+        ['four fifty at Greggs', 4.5, 'Greggs', 'Food'],
+        ['a fiver at Greggs', 5, 'Greggs', 'Food'],
+        ['spent a tenner at Tesco', 10, 'Tesco', 'Food'],
+        ["I've just spent £15 at Tesco", 15, 'Tesco', 'Food'],
+        ['I’ve just spent £15 at Tesco', 15, 'Tesco', 'Food'],
+        ['Just spent £15 at Tesco', 15, 'Tesco', 'Food'],
+        ['I Just Spent £15 At Tesco', 15, 'Tesco', 'Food'],
+        ['I spend £15 at Tesco', 15, 'Tesco', 'Food'],
+        ['I spent £15 in Tesco', 15, 'Tesco', 'Food'],
+        ['15 quid at Tesco', 15, 'Tesco', 'Food'],
+        ['I just spent 15 pound at Tesco', 15, 'Tesco', 'Food'],
+        ['£15 and 50p at Tesco', 15.5, 'Tesco', 'Food'],
+        ['15 pounds 50p at Tesco', 15.5, 'Tesco', 'Food'],
+        ['80p at Greggs', 0.8, 'Greggs', 'Food'],
+        ['fifty pence at the shop', 0.5, 'Shop', 'Other'],
+        ['15£ at Tesco', 15, 'Tesco', 'Food'],
+        ['£ 15 at Tesco', 15, 'Tesco', 'Food'],
+        ['GBP 15 at Tesco', 15, 'Tesco', 'Food'],
+        ['Stash £15 at Tesco', 15, 'Tesco', 'Food'],
+        ['Stash it, £15 at Tesco', 15, 'Tesco', 'Food'],
+        ['Hey Stash, I just spent £15 at Tesco', 15, 'Tesco', 'Food'],
+        ['I spent £15 at Tesco on my card', 15, 'Tesco', 'Food'],
+        ['£15 in cash at the market', 15, 'Market', 'Other'],
+        ['£15 at Tesco for groceries', 15, 'Tesco', 'Food'],
+        ['£20 at Fish for Thought', 20, 'Fish for Thought', 'Other'],
+        ['£20 at the pub', 20, 'Pub', 'Entertainment'],
+        ['£50 at The Ivy', 50, 'The Ivy', 'Other'],
+        ['£15 at M&S', 15, 'M&S', 'Food'],
+        ['£15 at Tesco just now, thanks', 15, 'Tesco', 'Food'],
+        ['£15 at Tesco earlier', 15, 'Tesco', 'Food'],
+        ['£30 at TGI Friday’s', 30, 'TGI Friday’s', 'Other'],
+        ['£20 to Tom', 20, 'Tom', 'Other'],
+        ['£1,200 at Currys', 1200, 'Currys', 'Shopping'],
+        ['a grand at Currys', 1000, 'Currys', 'Shopping'],
+        ['£15.5 at Pret', 15.5, 'Pret', 'Food'],
+        ['15 at Studio 54', 15, 'Studio 54', 'Other'],
+        ['Studio 54 £20', 20, 'Studio 54', 'Other'],
+        ['£3 at Try Thai', 3, 'Try Thai', 'Other'],
     ])('parses %s', (text, amount, merchant, category) => {
-        expect(parseSiriExpense(text as string, 'GBP')).toEqual({ amount, merchant, currency: 'GBP', category });
+        expect(parseSiriExpense(text as string, 'GBP')).toMatchObject({ amount, merchant, currency: 'GBP', category });
     });
     it('preserves every whole-unit amount across deterministic spoken-number boundaries', () => {
         const underOneHundred = (n: number): string => {
@@ -63,18 +125,45 @@ describe('spoken expenses', () => {
         '10 at Tesco and eleven', '10 at Tesco and 20', '10 at Tesco plus GBP 20 at Lidl',
         '10 at Tesco two days ago', '10 at Tesco on 1 January', '10 at Tesco last Friday',
         'Did I spend £15 at Tesco?', "I didn't spend £15 at Tesco", 'Please log £15 at Tesco and £20 at Lidl',
-        'I spent £15 on groceries at Tesco',
+        // A range or a second amount is never guessed at.
+        'I spent 20 to 25 pounds at Tesco', 'I spent 5 pounds at Tesco 10 pounds at Boots',
+        'I spent 5 pounds at Tesco also 10 at Boots', '£15 at Tesco and another five at Lidl',
+        '£15 on groceries and £3 on coffee', 'Tesco £15 and Lidl £3', '1.500 at Tesco',
+        // Not purchases.
+        'I got paid £500 at work', 'I received £20 from Tom', 'Tom owes me £20', 'I lent Tom £20',
+        'I spent £15 at Tesco on Monday', '£15 at Tesco a couple of days ago', 'I paid £15',
     ])('rejects ambiguous or invalid input: %s', text => {
         expect(() => parseSiriExpense(text, 'GBP')).toThrow(SiriInputError);
     });
+    it('says whether the name is the shop or the thing bought', () => {
+        expect(parseSiriExpense('£15 at Tesco', 'GBP').via).toBe('place');
+        expect(parseSiriExpense('£3 for parking', 'GBP').via).toBe('item');
+        expect(parseSiriExpense('£4.20 on a coffee at Pret', 'GBP')).toMatchObject({ merchant: 'Pret', via: 'place' });
+    });
+    it('asks for the shop when only an amount was heard', () => {
+        expect(() => parseSiriExpense('I spent £15', 'GBP')).toThrow('Where was that?');
+        expect(() => parseSiriExpense('blah', 'GBP')).toThrow('Say the amount and where');
+    });
     it('does not relabel foreign currency', () => {
         expect(() => parseSiriExpense('€10 at Lidl', 'GBP')).toThrow('manual wallet uses GBP');
+        expect(() => parseSiriExpense('Lidl €10', 'GBP')).toThrow('manual wallet uses GBP');
+        expect(() => parseSiriExpense('15 bucks at Starbucks', 'GBP')).toThrow('currency code');
+        expect(parseSiriExpense('I spent 15 bucks at Starbucks', 'USD')).toEqual({ amount: 15, merchant: 'Starbucks', currency: 'USD', category: 'Food', via: 'place' });
+        expect(parseSiriExpense('50 cents at the kiosk', 'EUR')).toMatchObject({ amount: 0.5, currency: 'EUR' });
+        expect(parseSiriExpense('€15 at Lidl', 'EUR')).toMatchObject({ amount: 15, currency: 'EUR' });
+        expect(parseSiriExpense('5000 naira at Shoprite', 'NGN')).toMatchObject({ amount: 5000, merchant: 'Shoprite', currency: 'NGN' });
+        expect(parseSiriExpense('₦5,000 at Shoprite', 'NGN')).toMatchObject({ amount: 5000, currency: 'NGN' });
+        expect(parseSiriExpense('50 pounds at the market', 'EGP')).toMatchObject({ amount: 50, currency: 'EGP' });
+        expect(parseSiriExpense('20 dirhams at Carrefour', 'AED')).toMatchObject({ amount: 20, currency: 'AED' });
         expect(() => parseSiriExpense('$10 at Target', 'GBP')).toThrow('currency code');
         expect(parseSiriExpense('$10 at Target', 'USD').currency).toBe('USD');
     });
-    it('rejects unsupported wallet currencies and preserves three decimal currencies', () => {
+    it('rejects unsupported wallet currencies and keeps the ledger to two decimals', () => {
         expect(() => parseSiriExpense('10.50 at Shop', 'JPY')).toThrow(SiriInputError);
-        expect(parseSiriExpense('10.125 at Shop', 'OMR').amount).toBe(10.125);
+        // transactions.amount is numeric(12,2): a third decimal would split the
+        // row from the wallet debit, so it is refused rather than rounded.
+        expect(() => parseSiriExpense('10.125 at Shop', 'OMR')).toThrow(SiriInputError);
+        expect(parseSiriExpense('10.12 at Shop', 'OMR').amount).toBe(10.12);
     });
     it('does not classify an expense as income from merchant text', () => {
         expect(parseSiriExpense('10 at Payroll', 'GBP').category).toBe('Other');
@@ -84,7 +173,7 @@ describe('spoken expenses', () => {
         expect(parseSiriExpense('10 at 7-Eleven', 'GBP')).toMatchObject({ amount: 10, merchant: '7-Eleven' });
         expect(parseSiriExpense('10 at Marks and Spencer', 'GBP')).toMatchObject({ amount: 10, merchant: 'Marks and Spencer' });
     });
-    it.each([['USD', 100, 2], ['GBP', 100, 2], ['OMR', 1000, 3]] as const)(
+    it.each([['USD', 100, 2], ['GBP', 100, 2], ['OMR', 100, 2]] as const)(
         'preserves 2,000 minor-unit amounts in %s', (currency, factor, digits) => {
             for (let minor = 1; minor <= 2000; minor++) {
                 const amount = minor / factor;

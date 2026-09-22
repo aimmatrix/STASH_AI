@@ -1,21 +1,42 @@
 import { randomUUID } from 'expo-crypto';
+import * as Haptics from 'expo-haptics';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, Linking, ScrollView, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, AppState, Linking, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useVaultUnlocked } from '../components/BiometricVault';
 import { Pressable } from '../components/Pressable';
 import { Text } from '../components/Text';
+import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import { useAuth } from '../context/AuthContext';
-import { performSiriAction, SiriSaveUnconfirmedError } from '../lib/siriActions';
-import { SiriInputError } from '../lib/siriExpense';
+import { useCurrency } from '../context/CurrencyContext';
+import { emitDashboardInvalidate } from '../lib/offlineEvents';
+import { performSiriAction, SiriSaveUnconfirmedError, type SavedVoiceExpense } from '../lib/siriActions';
+import { previewSpokenExpense, SiriInputError, type SpokenExpense } from '../lib/siriExpense';
+import { deleteTransaction } from '../lib/transactionEdit';
 import { consumeVoiceExpenseLaunch } from '../lib/voiceExpenseLaunch';
 import { ExpenseDictation } from '../modules/expense-dictation';
 import { assertExpenseAudioAvailable } from '../lib/voice/expenseAudioGuard';
 import { useIsFocused } from '@react-navigation/native';
 
 type Phase = 'ready' | 'preparing' | 'listening' | 'saving' | 'saved' | 'error' | 'uncertain';
-type Operation = { id: string; userId: string; generation: number; saving: boolean };
+type Operation = { id: string; userId: string; generation: number; saving: boolean; heard?: boolean };
+
+const SAVE_DEADLINE_MS = 55_000;
+const UNDO_FAILED = 'Could not undo that. Open Activity to remove it.';
+// Once the words already read as one complete purchase, a short pause ends the
+// recording; otherwise the native three-second silence timer still applies.
+const COMPLETE_PAUSE_MS = 1200;
+const EXAMPLES: Record<string, string> = { GBP: '£15 at Tesco', EUR: '€15 at Lidl', USD: '$15 at Target', NGN: '5,000 naira at Shoprite' };
+
+const haptic = (kind: 'start' | 'success' | 'warning') => {
+    const run = kind === 'start'
+        ? () => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
+        : () => Haptics.notificationAsync(kind === 'success' ? Haptics.NotificationFeedbackType.Success : Haptics.NotificationFeedbackType.Warning);
+    try { void run().catch(() => {}); } catch { /* haptics are optional */ }
+};
+// accessibilityLiveRegion is Android-only; iOS needs an explicit announcement.
+const announce = (text: string) => { try { AccessibilityInfo.announceForAccessibility(text); } catch { /* optional */ } };
 
 export default function VoiceExpenseRoute() {
     const { requestId } = useLocalSearchParams<{ requestId?: string }>();
@@ -27,28 +48,45 @@ function VoiceExpense({ requestId }: { requestId?: string }) {
     const router = useRouter();
     const focused = useIsFocused();
     const { user, isLoading, hasCompletedOnboarding } = useAuth();
+    const { currencyCode } = useCurrency();
     const unlocked = useVaultUnlocked();
     const insets = useSafeAreaInsets();
     const [phase, setPhase] = useState<Phase>('ready');
     const [transcript, setTranscript] = useState('');
+    const [preview, setPreview] = useState<SpokenExpense | null>(null);
+    const [saved, setSaved] = useState<SavedVoiceExpense | null>(null);
+    const [undoing, setUndoing] = useState(false);
+    const [undoFailed, setUndoFailed] = useState(false);
     const [message, setMessage] = useState('');
     const operation = useRef<Operation | null>(null);
     const autoAttempted = useRef(false);
     const contentOwner = useRef(user?.id);
-    const ready = focused && !isLoading && !!user && !user.is_anonymous && hasCompletedOnboarding === true && unlocked;
+    const pauseTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+    // Every token refresh re-runs AuthContext.applySession, which blanks
+    // hasCompletedOnboarding to null while it re-reads the profile. For the
+    // same, already-onboarded user that is not a reason to drop a recording.
+    const onboardedUser = useRef<string | null>(null);
+    if (hasCompletedOnboarding === true && user?.id) onboardedUser.current = user.id;
+    else if (hasCompletedOnboarding === false || !user) onboardedUser.current = null;
+    const onboarded = hasCompletedOnboarding === true || (hasCompletedOnboarding === null && !!user && onboardedUser.current === user.id);
+    const ready = focused && !isLoading && !!user && !user.is_anonymous && onboarded && unlocked;
     const live = useRef({ mounted: true, ready, userId: user?.id, generation: 0 });
     if (live.current.ready !== ready || live.current.userId !== user?.id) live.current.generation++;
     live.current.ready = ready;
     live.current.userId = user?.id;
     const current = useCallback((op: Operation) => live.current.mounted && live.current.ready
         && live.current.userId === op.userId && live.current.generation === op.generation, []);
+    const currencyRef = useRef(currencyCode);
+    currencyRef.current = currencyCode;
 
     const cancel = useCallback(() => {
         live.current.generation++;
+        clearTimeout(pauseTimer.current);
         const op = operation.current;
         if (op) void ExpenseDictation?.cancel(op.id).catch(() => {});
         if (live.current.mounted) {
             setPhase(op?.saving ? 'uncertain' : 'ready');
+            setPreview(null);
             setMessage(op?.saving
                 ? 'The save may have completed. Check Activity before recording this purchase again.'
                 : 'Recording cancelled. Nothing was saved.');
@@ -59,9 +97,19 @@ function VoiceExpense({ requestId }: { requestId?: string }) {
         live.current.mounted = true;
         const listener = ExpenseDictation?.addListener('transcript', event => {
             const op = operation.current;
-            if (op && event.id === op.id && current(op) && !op.saving) {
-                setTranscript(event.text);
-                setPhase('listening');
+            if (!op || event.id !== op.id || !current(op) || op.saving) return;
+            // Native sends an empty transcript the moment the microphone is live.
+            if (!op.heard) { op.heard = true; haptic('start'); announce('Listening'); }
+            setTranscript(event.text);
+            setPhase('listening');
+            const understood = event.text ? previewSpokenExpense(event.text, currencyRef.current) : null;
+            setPreview(understood);
+            clearTimeout(pauseTimer.current);
+            if (understood) {
+                pauseTimer.current = setTimeout(() => {
+                    const still = operation.current;
+                    if (still === op && current(op) && !op.saving) void ExpenseDictation?.finish(op.id).catch(() => {});
+                }, COMPLETE_PAUSE_MS);
             }
         });
         const appState = AppState.addEventListener('change', state => {
@@ -71,6 +119,7 @@ function VoiceExpense({ requestId }: { requestId?: string }) {
         return () => {
             state.mounted = false;
             state.generation++;
+            clearTimeout(pauseTimer.current);
             const op = operation.current;
             if (op) void ExpenseDictation?.cancel(op.id).catch(() => {});
             listener?.remove(); appState.remove();
@@ -82,6 +131,8 @@ function VoiceExpense({ requestId }: { requestId?: string }) {
         if (contentOwner.current !== user?.id) {
             contentOwner.current = user?.id;
             setTranscript('');
+            setPreview(null);
+            setSaved(null);
             setMessage('');
             setPhase('ready');
         }
@@ -91,29 +142,39 @@ function VoiceExpense({ requestId }: { requestId?: string }) {
         if (!live.current.ready || !live.current.userId || operation.current || !ExpenseDictation) return;
         const op: Operation = { id: randomUUID(), userId: live.current.userId, generation: live.current.generation, saving: false };
         operation.current = op;
-        setTranscript(''); setMessage(''); setPhase('preparing');
+        setTranscript(''); setPreview(null); setSaved(null); setUndoFailed(false); setMessage(''); setPhase('preparing');
         try {
             assertExpenseAudioAvailable();
             const text = await ExpenseDictation.start(op.id);
+            clearTimeout(pauseTimer.current);
             if (!current(op)) return;
             setTranscript(text); setPhase('saving'); op.saving = true;
             let timeout: ReturnType<typeof setTimeout> | undefined;
             const deadline = new Promise<never>((_, reject) => {
-                timeout = setTimeout(() => reject(new SiriSaveUnconfirmedError('The save could not be confirmed. Check Activity before recording this purchase again.')), 55_000);
+                timeout = setTimeout(() => reject(new SiriSaveUnconfirmedError('The save could not be confirmed. Check Activity before recording this purchase again.')), SAVE_DEADLINE_MS);
             });
             let result;
             try {
                 result = await Promise.race([
-                    performSiriAction({ id: op.id, action: 'expense', text, expiresAt: Date.now() + 55_000 }, op.userId, () => current(op)),
+                    performSiriAction({ id: op.id, action: 'expense', text, expiresAt: Date.now() + SAVE_DEADLINE_MS }, op.userId, () => current(op), 'dictation'),
                     deadline,
                 ]);
             } finally { clearTimeout(timeout); }
-            if (current(op)) { setMessage(result.reply); setPhase('saved'); }
+            if (current(op)) {
+                setMessage(result.reply);
+                setSaved(result.saved ?? null);
+                setPhase('saved');
+                haptic('success');
+                announce(result.reply);
+            }
         } catch (error) {
             if (current(op)) {
+                const text = error instanceof SiriInputError || error instanceof Error
+                    ? error.message : 'Could not hear that expense. Please try again or type it.';
                 setPhase(error instanceof SiriSaveUnconfirmedError ? 'uncertain' : 'error');
-                setMessage(error instanceof SiriInputError || error instanceof Error
-                    ? error.message : 'Could not hear that expense. Please try again or type it.');
+                setMessage(text);
+                haptic('warning');
+                announce(text);
                 // Stop a late profile/RPC completion from reusing this screen
                 // after an unconfirmed timeout. The RPC may already have saved.
                 if (error instanceof SiriSaveUnconfirmedError) live.current.generation++;
@@ -123,6 +184,25 @@ function VoiceExpense({ requestId }: { requestId?: string }) {
         }
     }, [current]);
 
+    const undo = useCallback(async () => {
+        const expense = saved;
+        const userId = live.current.userId;
+        if (!expense || !userId || undoing) return;
+        setUndoing(true);
+        const { error } = await deleteTransaction({ userId, id: expense.id }).catch((e: unknown) => ({ error: e }));
+        if (!live.current.mounted) return;
+        setUndoing(false);
+        if (error) {
+            setUndoFailed(true);
+            announce(UNDO_FAILED);
+            return;
+        }
+        emitDashboardInvalidate('siri-expense');
+        const undone = `Removed ${formatMoney(expense.amount, expense.currency as CurrencyCode)} ${expense.via === 'place' ? 'at' : 'for'} ${expense.merchant}.`;
+        setSaved(null); setTranscript(''); setPreview(null); setPhase('ready'); setMessage(undone);
+        announce(undone);
+    }, [saved, undoing]);
+
     useEffect(() => {
         if (!ready || autoAttempted.current) return;
         autoAttempted.current = true;
@@ -131,11 +211,13 @@ function VoiceExpense({ requestId }: { requestId?: string }) {
 
     const busy = phase === 'preparing' || phase === 'listening' || phase === 'saving';
     const permissionBlocked = phase === 'error' && /Allow (?:Microphone|Speech Recognition)/i.test(message);
-    const title = phase === 'listening' ? 'Listening…' : phase === 'saving' ? 'Saving expense…'
-        : phase === 'saved' ? 'Expense saved' : phase === 'uncertain' ? 'Check your Activity' : 'Speak an expense';
+    const title = phase === 'listening' ? 'Listening…' : phase === 'saving' ? 'Saving…'
+        : phase === 'saved' ? 'Saved' : phase === 'uncertain' ? 'Check your Activity' : 'Speak an expense';
     const primary = phase === 'saved' ? 'Done' : phase === 'uncertain' ? 'Open Stash'
         : phase === 'listening' ? 'Finish speaking' : permissionBlocked ? 'Open iPhone Settings' : phase === 'error' ? 'Try speaking again' : 'Speak and save';
+    const example = `“${EXAMPLES[currencyCode] ?? '15 at the shop'}”`;
     const goHome = () => router.replace('/(tabs)');
+    const receipt = saved ?? (phase === 'listening' ? preview : null);
 
     return <ScrollView style={styles.page} contentContainerStyle={[styles.content, { paddingTop: insets.top + 28, paddingBottom: insets.bottom + 28 }]}>
         <Pressable accessibilityRole="button" accessibilityLabel="Close voice expense" onPress={goHome} style={styles.close}><Text style={styles.secondaryText}>Close</Text></Pressable>
@@ -149,11 +231,14 @@ function VoiceExpense({ requestId }: { requestId?: string }) {
             <Text style={styles.body}>Voice logging needs the latest iPhone build of Stash. You can still type an expense.</Text>
             <Pressable accessibilityRole="button" style={styles.primary} onPress={() => router.replace('/quick-expense')}><Text style={styles.primaryText}>Type an expense</Text></Pressable>
         </> : <>
-            <Text style={styles.body}>Say one purchase in your own words, such as “I just spent £15 at Tesco.”</Text>
-            <Text style={styles.notice}>Saves one expense for today and deducts it from your manual wallet when you finish. A connection is needed to save.</Text>
-            <View style={styles.transcript}><Text style={styles.transcriptText}>{transcript || (phase === 'preparing' ? 'Preparing microphone…' : phase === 'listening' ? 'Say the amount and shop…' : 'Your words will appear here.')}</Text></View>
-            {phase === 'listening' && <Text style={styles.body}>Stop speaking for three seconds to finish, or tap below.</Text>}
-            {!!message && <Text accessibilityRole={phase === 'error' || phase === 'uncertain' ? 'alert' : undefined} accessibilityLiveRegion="polite" style={styles.body}>{message}</Text>}
+            {phase === 'ready' && !message && <Text style={styles.body}>Say what you spent, like {example}. It’s saved for today and taken from your manual wallet.</Text>}
+            {phase !== 'saved' && <View style={styles.transcript}><Text style={styles.transcriptText}>{transcript || (phase === 'preparing' ? 'Getting the microphone ready…' : phase === 'listening' ? 'Say the amount and the shop…' : 'Your words will appear here.')}</Text></View>}
+            {receipt && <View style={styles.receipt} accessible accessibilityLabel={`${formatMoney(receipt.amount, receipt.currency as CurrencyCode)} ${receipt.via === 'place' ? 'at' : 'for'} ${receipt.merchant}, ${receipt.category}`}>
+                <Text style={styles.receiptAmount}>{formatMoney(receipt.amount, receipt.currency as CurrencyCode)}</Text>
+                <Text style={styles.receiptDetail}>{receipt.via === 'place' ? 'at ' : ''}{receipt.merchant} · {receipt.category}</Text>
+            </View>}
+            {phase === 'listening' && <Text style={styles.notice}>{preview ? 'Got it. Pause to save, or keep talking to change it.' : 'Pause when you’re done.'}</Text>}
+            {!!message && (phase !== 'saved' || !saved) && <Text accessibilityRole={phase === 'error' || phase === 'uncertain' ? 'alert' : undefined} style={styles.body}>{message}</Text>}
             {(phase === 'preparing' || phase === 'saving') && <ActivityIndicator color="#10B981" />}
             {phase !== 'preparing' && phase !== 'saving' && <Pressable accessibilityRole="button" style={styles.primary} onPress={() => {
                 if (phase === 'saved') goHome();
@@ -162,6 +247,8 @@ function VoiceExpense({ requestId }: { requestId?: string }) {
                 else if (phase === 'listening' && operation.current) void ExpenseDictation?.finish(operation.current.id).catch(cancel);
                 else void start();
             }}><Text style={styles.primaryText}>{primary}</Text></Pressable>}
+            {phase === 'saved' && undoFailed && <Text accessibilityRole="alert" style={styles.body}>{UNDO_FAILED}</Text>}
+            {phase === 'saved' && !!saved && <Pressable accessibilityRole="button" accessibilityState={{ disabled: undoing }} disabled={undoing} style={styles.secondary} onPress={() => void undo()}><Text style={styles.secondaryText}>{undoing ? 'Undoing…' : 'Undo'}</Text></Pressable>}
             {(phase === 'preparing' || phase === 'listening') && <Pressable accessibilityRole="button" style={styles.secondary} onPress={cancel}><Text style={styles.secondaryText}>Cancel recording</Text></Pressable>}
             {!busy && phase !== 'saved' && phase !== 'uncertain' && <Pressable accessibilityRole="button" style={styles.secondary} onPress={() => router.replace('/quick-expense')}><Text style={styles.secondaryText}>Type an expense instead</Text></Pressable>}
         </>}
@@ -177,6 +264,9 @@ const styles = StyleSheet.create({
     notice: { color: '#CBD5E1', fontSize: 14, lineHeight: 21 },
     transcript: { padding: 20, borderRadius: 16, backgroundColor: '#1F2937', minHeight: 100 },
     transcriptText: { color: '#FFFFFF', fontSize: 21, lineHeight: 30 },
+    receipt: { padding: 20, borderRadius: 16, backgroundColor: '#064E3B', gap: 4 },
+    receiptAmount: { color: '#FFFFFF', fontSize: 34, fontWeight: '700' },
+    receiptDetail: { color: '#D1FAE5', fontSize: 17, lineHeight: 24 },
     primary: { backgroundColor: '#10B981', borderRadius: 14, padding: 16, alignItems: 'center', minHeight: 50 },
     primaryText: { color: '#052E25', fontSize: 17, fontWeight: '700' },
     secondary: { padding: 14, alignItems: 'center', minHeight: 48 },

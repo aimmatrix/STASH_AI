@@ -84,7 +84,9 @@ function withQuickExpenseXcodeProject(config) {
 module.exports = function withQuickExpenseAppIntent(config) {
   config = withInfoPlist(config, modConfig => {
     modConfig.modResults.NSSpeechRecognitionUsageDescription = 'Stash turns your spoken purchase into an expense. Audio may be processed by Apple when on-device recognition is unavailable.';
-    modConfig.modResults.NSMicrophoneUsageDescription = 'Stash uses your microphone when you speak an expense or talk to Solon.';
+    // NSMicrophoneUsageDescription is NOT set here: expo-camera and
+    // expo-image-picker run later (mods apply in reverse order) and overwrite it,
+    // so its wording lives in their microphonePermission options in app.json.
     // A real app-name synonym lets the applicationName token match "Stash it".
     const names = modConfig.modResults.INAlternativeAppNames ?? [];
     if (!names.some(item => item.INAlternativeAppName === 'Stash')) {

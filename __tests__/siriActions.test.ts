@@ -3,12 +3,18 @@ import { supabase } from '../lib/supabase';
 import { canUseSolonCall } from '../lib/subscription';
 import { emitDashboardInvalidate } from '../lib/offlineEvents';
 import { loadSolonCharacter } from '../hooks/useSolonCharacter';
+import { fetchRecentMerchants } from '../lib/recentMerchants';
+import { getCachedCategory } from '../lib/merchantCategoryCache';
+import { afterVoiceExpenseLogged } from '../lib/voiceExpenseEffects';
 import type { SiriRequest } from '../lib/siriMailbox';
 
 jest.mock('../lib/supabase', () => ({ supabase: { auth: { getSession: jest.fn() }, from: jest.fn(), rpc: jest.fn() } }));
 jest.mock('../lib/subscription', () => ({ canUseSolonCall: jest.fn() }));
 jest.mock('../lib/offlineEvents', () => ({ emitDashboardInvalidate: jest.fn() }));
 jest.mock('../hooks/useSolonCharacter', () => ({ loadSolonCharacter: jest.fn() }));
+jest.mock('../lib/recentMerchants', () => ({ fetchRecentMerchants: jest.fn() }));
+jest.mock('../lib/merchantCategoryCache', () => ({ getCachedCategory: jest.fn() }));
+jest.mock('../lib/voiceExpenseEffects', () => ({ afterVoiceExpenseLogged: jest.fn() }));
 const request = (action: SiriRequest['action'] = 'expense'): SiriRequest => ({ id: '12345678-1234-1234-1234-123456789012', action, text: "I just spent £15 at Sainsbury's", expiresAt: Date.now() + 50000 });
 
 beforeEach(() => {
@@ -17,6 +23,8 @@ beforeEach(() => {
     (supabase.from as jest.Mock).mockReturnValue({ select: () => ({ eq: () => ({ single: async () => ({ data: { currency_code: 'GBP' } }) }) }) });
     (supabase.rpc as jest.Mock).mockResolvedValue({ data: 'transaction-id', error: null });
     (loadSolonCharacter as jest.Mock).mockResolvedValue(undefined);
+    (fetchRecentMerchants as jest.Mock).mockResolvedValue([]);
+    (getCachedCategory as jest.Mock).mockResolvedValue(null);
 });
 
 it('hands dictation off without fetching money, starting a call, or writing an expense', async () => {
@@ -34,9 +42,66 @@ it('saves through one atomic RPC with a stable request ID, then announces succes
         p_request_id: req.id, p_expected_user_id: 'user-1', p_amount: 15,
         p_merchant: "Sainsbury's", p_category: 'Food', p_currency: 'GBP',
     });
-    expect(result.reply).toContain("Logged 15.00 British pounds at Sainsbury's");
+    expect(result.reply).toBe("Logged £15 at Sainsbury's, under Food.");
+    expect(result.saved).toMatchObject({ id: 'transaction-id', amount: 15, merchant: "Sainsbury's", category: 'Food' });
     expect(emitDashboardInvalidate).toHaveBeenCalledTimes(1);
+    expect(afterVoiceExpenseLogged).toHaveBeenCalledWith('user-1', expect.objectContaining({ id: 'transaction-id', amount: 15 }), 'siri');
 });
+
+it('files the expense where this user files that shop, not where a keyword rule would', async () => {
+    (fetchRecentMerchants as jest.Mock).mockResolvedValue([{ merchant: "Sainsbury's", category: 'Shopping', amount: 40 }]);
+    const result = await performSiriAction(request(), 'user-1', () => true, 'dictation');
+    expect(supabase.rpc).toHaveBeenCalledWith('log_siri_expense', expect.objectContaining({ p_category: 'Shopping' }));
+    expect(result.reply).toBe("Logged £15 at Sainsbury's, under Shopping.");
+    expect(afterVoiceExpenseLogged).toHaveBeenCalledWith('user-1', expect.anything(), 'dictation');
+});
+
+it('uses a learned category but never a transfer-only one', async () => {
+    (getCachedCategory as jest.Mock).mockResolvedValue('Savings');
+    await performSiriAction(request(), 'user-1', () => true);
+    expect(supabase.rpc).toHaveBeenCalledWith('log_siri_expense', expect.objectContaining({ p_category: 'Food' }));
+    (getCachedCategory as jest.Mock).mockResolvedValue('Entertainment');
+    await performSiriAction(request(), 'user-1', () => true);
+    expect(supabase.rpc).toHaveBeenLastCalledWith('log_siri_expense', expect.objectContaining({ p_category: 'Entertainment' }));
+});
+
+it('does not hold the save hostage to a slow history lookup', async () => {
+    jest.useFakeTimers();
+    try {
+        (fetchRecentMerchants as jest.Mock).mockReturnValue(new Promise(() => {}));
+        const operation = performSiriAction(request(), 'user-1', () => true);
+        await jest.advanceTimersByTimeAsync(1600);
+        await expect(operation).resolves.toMatchObject({ reply: "Logged £15 at Sainsbury's, under Food." });
+    } finally {
+        jest.useRealTimers();
+    }
+});
+
+it('names the thing bought when there is no shop', async () => {
+    const req = { ...request(), text: 'I just paid £3.50 for parking' };
+    expect((await performSiriAction(req, 'user-1', () => true)).reply).toBe('Logged £3.50 for Parking, under Transport.');
+});
+
+it.each([
+    [{ code: 'P0001', message: 'Invalid expense' }, 'nothing was saved'],
+    [{ code: 'P0001', message: 'Wallet currency changed' }, 'wallet currency changed'],
+    [{ code: '42501', message: 'Authentication required' }, 'sign in'],
+    [{ code: 'PGRST301', message: 'JWT expired' }, 'sign in'],
+])('tells the user plainly when the database refused the expense: %j', async (error, text) => {
+    (supabase.rpc as jest.Mock).mockResolvedValue({ data: null, error });
+    const failure = performSiriAction(request(), 'user-1', () => true);
+    await expect(failure).rejects.toThrow(new RegExp(text, 'i'));
+    await expect(failure).rejects.not.toThrow('could not confirm');
+    expect(afterVoiceExpenseLogged).not.toHaveBeenCalled();
+});
+
+it.each([{ message: 'Failed to fetch' }, { code: '', message: 'upstream timeout' }, { code: '08006', message: 'connection failure' }])(
+    'keeps an ambiguous failure unconfirmed: %j', async error => {
+        (supabase.rpc as jest.Mock).mockResolvedValue({ data: null, error });
+        await expect(performSiriAction(request(), 'user-1', () => true)).rejects.toThrow('could not confirm');
+        expect(afterVoiceExpenseLogged).not.toHaveBeenCalled();
+    },
+);
 
 it.each(['expired', 'locked', 'signed-out', 'switched'])('does not write for a %s request', async reason => {
     const req = request();
@@ -89,6 +154,7 @@ it.each(['session change', 'request expiry'])('reports an expense as unconfirmed
     await expect(performSiriAction(req, 'user-1', () => current)).rejects.toThrow('could not confirm whether that expense was saved');
     expect(supabase.rpc).toHaveBeenCalledTimes(1);
     expect(emitDashboardInvalidate).toHaveBeenCalledTimes(1);
+    expect(afterVoiceExpenseLogged).not.toHaveBeenCalled();
 });
 
 it('reads the next eligible subscription only after a current identity check', async () => {

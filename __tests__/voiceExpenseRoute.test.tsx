@@ -33,6 +33,17 @@ jest.mock('../modules/expense-dictation', () => ({ ExpenseDictation: {
     finish: (...args: unknown[]) => mockFinish(...args),
     addListener: (_event: string, listener: typeof mockTranscript) => { mockTranscript = listener; return { remove: mockRemove }; },
 } }));
+const mockHaptic = jest.fn().mockResolvedValue(undefined);
+jest.mock('expo-haptics', () => ({
+    impactAsync: (...args: unknown[]) => mockHaptic('impact', ...args),
+    notificationAsync: (...args: unknown[]) => mockHaptic('notification', ...args),
+    ImpactFeedbackStyle: { Light: 'light' }, NotificationFeedbackType: { Success: 'success', Warning: 'warning' },
+}));
+jest.mock('../context/CurrencyContext', () => ({ useCurrency: () => ({ currencyCode: 'GBP' }) }));
+const mockDelete = jest.fn();
+jest.mock('../lib/transactionEdit', () => ({ deleteTransaction: (...args: unknown[]) => mockDelete(...args) }));
+const mockInvalidate = jest.fn();
+jest.mock('../lib/offlineEvents', () => ({ emitDashboardInvalidate: (...args: unknown[]) => mockInvalidate(...args) }));
 jest.mock('../lib/siriActions', () => {
     const { SiriInputError } = jest.requireActual('../lib/siriExpense');
     return { SiriSaveUnconfirmedError: class extends SiriInputError {}, performSiriAction: (...args: unknown[]) => mockSave(...args) };
@@ -44,7 +55,11 @@ beforeEach(() => {
     mockUser = { id: 'user-1' }; mockUnlocked = true; mockFocused = true; mockOnboarded = true; mockRequestId = undefined;
     setExpenseAudioActivity('solon-call', false); setExpenseAudioActivity('whisper-recording', false);
     mockStart.mockImplementation(() => new Promise<string>(resolve => { resolveSpeech = resolve; }));
-    mockSave.mockResolvedValue({ reply: 'Logged 15.00 British pounds at Tesco from your manual wallet.' });
+    mockSave.mockResolvedValue({
+        reply: 'Logged £15 at Tesco, under Food.',
+        saved: { id: 'txn-1', amount: 15, currency: 'GBP', merchant: 'Tesco', category: 'Food', via: 'place' },
+    });
+    mockDelete.mockResolvedValue({});
 });
 
 async function startCapture() {
@@ -111,8 +126,73 @@ it('shows partial words but saves only the final transcript, once', async () => 
     expect(screen.getByText('£15 at Tes')).toBeTruthy(); expect(mockSave).not.toHaveBeenCalled();
     await act(async () => resolveSpeech('I just spent £15 at Tesco. Log that'));
     expect(mockSave).toHaveBeenCalledTimes(1);
-    expect(mockSave).toHaveBeenCalledWith(expect.objectContaining({ id, action: 'expense', text: 'I just spent £15 at Tesco. Log that' }), 'user-1', expect.any(Function));
-    expect(screen.getByText('Expense saved')).toBeTruthy();
+    expect(mockSave).toHaveBeenCalledWith(expect.objectContaining({ id, action: 'expense', text: 'I just spent £15 at Tesco. Log that' }), 'user-1', expect.any(Function), 'dictation');
+    expect(screen.getByText('Saved')).toBeTruthy();
+    expect(screen.getByText('£15.00')).toBeTruthy();
+    expect(screen.getByText('at Tesco · Food')).toBeTruthy();
+    expect(mockHaptic).toHaveBeenCalledWith('notification', 'success');
+});
+
+it('keeps recording through a token refresh that briefly blanks the onboarding flag', async () => {
+    const screen = await startCapture();
+    const id = mockStart.mock.calls[0][0];
+    mockOnboarded = null; mockUser = { id: 'user-1' };
+    screen.rerender(<VoiceExpenseRoute />);
+    mockOnboarded = true;
+    screen.rerender(<VoiceExpenseRoute />);
+    expect(mockCancel).not.toHaveBeenCalled();
+    await act(async () => resolveSpeech('£15 at Tesco'));
+    expect(mockSave).toHaveBeenCalledWith(expect.objectContaining({ id }), 'user-1', expect.any(Function), 'dictation');
+});
+
+it('still cancels when a different or un-onboarded account appears', async () => {
+    const screen = await startCapture();
+    mockOnboarded = null; mockUser = { id: 'user-2' };
+    screen.rerender(<VoiceExpenseRoute />);
+    await act(async () => resolveSpeech('£15 at Tesco'));
+    expect(mockCancel).toHaveBeenCalled(); expect(mockSave).not.toHaveBeenCalled();
+});
+
+it('shows what it understood while listening and finishes on a short pause once the purchase is complete', async () => {
+    jest.useFakeTimers();
+    try {
+        const screen = await startCapture();
+        const id = mockStart.mock.calls[0][0];
+        act(() => mockTranscript({ id, text: '' }));
+        expect(mockHaptic).toHaveBeenCalledWith('impact', 'light');
+        act(() => mockTranscript({ id, text: 'I just spent £15 at' }));
+        act(() => jest.advanceTimersByTime(2000));
+        expect(mockFinish).not.toHaveBeenCalled();
+        act(() => mockTranscript({ id, text: 'I just spent £15 at Tesco' }));
+        expect(screen.getByText('£15.00')).toBeTruthy();
+        expect(screen.getByText('at Tesco · Food')).toBeTruthy();
+        act(() => jest.advanceTimersByTime(1000));
+        act(() => mockTranscript({ id, text: 'I just spent £15 at Tesco Express' }));
+        act(() => jest.advanceTimersByTime(1000));
+        expect(mockFinish).not.toHaveBeenCalled();
+        act(() => jest.advanceTimersByTime(300));
+        expect(mockFinish).toHaveBeenCalledWith(id);
+        screen.unmount();
+    } finally { jest.useRealTimers(); }
+});
+
+it('undoes a saved expense and says what was removed', async () => {
+    const screen = await startCapture();
+    await act(async () => resolveSpeech('£15 at Tesco'));
+    await act(async () => { fireEvent.press(screen.getByText('Undo')); });
+    expect(mockDelete).toHaveBeenCalledWith({ userId: 'user-1', id: 'txn-1' });
+    expect(mockInvalidate).toHaveBeenCalledWith('siri-expense');
+    expect(screen.getByText('Removed £15.00 at Tesco.')).toBeTruthy();
+    expect(screen.getByText('Speak and save')).toBeTruthy();
+});
+
+it('keeps the saved expense and points to Activity when undo fails', async () => {
+    mockDelete.mockResolvedValue({ error: new Error('offline') });
+    const screen = await startCapture();
+    await act(async () => resolveSpeech('£15 at Tesco'));
+    await act(async () => { fireEvent.press(screen.getByText('Undo')); });
+    expect(screen.getByText('Could not undo that. Open Activity to remove it.')).toBeTruthy();
+    expect(screen.getByText('Saved')).toBeTruthy();
 });
 
 it('rejects late transcripts and final results after cancellation', async () => {

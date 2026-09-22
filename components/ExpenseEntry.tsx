@@ -13,7 +13,7 @@
 import { type ComponentProps, type ComponentType, type ReactNode, type Ref, useEffect, useState } from 'react';
 import { ActivityIndicator, Keyboard, StyleSheet, View, type LayoutChangeEvent, type TextInput as RNTextInput } from 'react-native';
 import Animated, { Easing, Extrapolation, FadeInDown, interpolate, useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withSpring, withTiming } from 'react-native-reanimated';
-import { Check, ChevronRight, Receipt, Smartphone, Wallet, WifiOff } from 'lucide-react-native';
+import { Check, ChevronRight, Mic, Receipt, Smartphone, Wallet, WifiOff } from 'lucide-react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { TextInput } from './TextInput';
@@ -121,8 +121,10 @@ export function ExpenseEntry({
                 </View>
                 {!isOnline && <Text style={styles.scanHint}>Scanning needs internet.</Text>}
                 {ExpenseDictation && onSpeakExpense && !amount.trim() && !merchant.trim() && !loading && <Pressable
-                    accessibilityRole="button" onPress={onSpeakExpense} style={{ paddingVertical: 12, minHeight: 44 }}>
-                    <Text style={{ color: text.secondary, fontSize: 14 }}>Speak an expense instead</Text>
+                    accessibilityRole="button" onPress={onSpeakExpense}
+                    style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 12, minHeight: 44 }}>
+                    <Mic size={16} color={accent.light} />
+                    <Text style={{ color: accent.light, fontSize: 14, fontWeight: '600' }}>Speak an expense instead</Text>
                 </Pressable>}
             </View>}
 

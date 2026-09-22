@@ -52,6 +52,9 @@ function SiriAction({ id }: { id: string }) {
     const unlocked = useVaultUnlocked();
     const [request] = useState(() => readSiriRequest(id));
     const [reply, setReply] = useState('');
+    // While Siri still owns the audio, "Continue to Stash" would abandon the
+    // call or voice-logging handoff Siri just promised.
+    const [handoffPending, setHandoffPending] = useState(false);
     const done = useRef(false);
     const current = useRef({ userId: user?.id, unlocked, mounted: true, generation: 0 });
     if (current.current.userId !== user?.id || current.current.unlocked !== unlocked) {
@@ -76,22 +79,29 @@ function SiriAction({ id }: { id: string }) {
         if (delivered && result.route) {
             // Let the App Intent consume its result and release Siri's audio
             // session before the call screen starts its greeting/microphone.
+            // Protocol 2 native code also proves it consumed the reply (rather
+            // than being cancelled); older builds only remove the request.
+            const acknowledged = (request?.protocol ?? 1) >= 2;
             const userId = current.current.userId;
             const generation = current.current.generation;
             const handoffDeadline = Date.now() + 10_000;
+            setHandoffPending(true);
             const timer = setInterval(() => {
                 if (!current.current.mounted || !current.current.unlocked || current.current.userId !== userId
                     || current.current.generation !== generation) {
-                    clearInterval(timer); return;
+                    clearInterval(timer);
+                    if (current.current.mounted) setHandoffPending(false);
+                    return;
                 }
                 if (Date.now() >= handoffDeadline) {
                     clearInterval(timer);
+                    setHandoffPending(false);
                     setReply(result.route === '/voice-expense'
                         ? 'Voice logging could not start while Siri was open. Open Stash and tap Speak an expense.'
                         : 'The call could not start while Siri was open. Please try calling Solon again.');
                     return;
                 }
-                if (!readSiriRequest(id) && AppState.currentState === 'active' && consumeSiriAcknowledgement(id)) {
+                if (!readSiriRequest(id) && AppState.currentState === 'active' && (!acknowledged || consumeSiriAcknowledgement(id))) {
                     clearInterval(timer);
                     if (result.route === '/voice-expense' && userId) {
                         authorizeVoiceExpenseLaunch(id, userId);
@@ -100,7 +110,7 @@ function SiriAction({ id }: { id: string }) {
                 }
             }, 300);
         }
-    }, [id, router]);
+    }, [id, request, router]);
 
     useEffect(() => {
         if (isLoading || done.current) return;
@@ -149,9 +159,9 @@ function SiriAction({ id }: { id: string }) {
 
     return <View style={styles.page}>
         <Text style={styles.title}>Stash with Siri</Text>
-        {!reply && <ActivityIndicator color="#10B981" />}
+        {(!reply || handoffPending) && <ActivityIndicator color="#10B981" />}
         <Text style={styles.message}>{reply || (unlocked ? 'Working on your request…' : 'Unlock Stash to continue.')}</Text>
-        {!!reply && <Pressable style={styles.button} onPress={() => router.replace(user && !user.is_anonymous && hasCompletedOnboarding ? '/(tabs)' : '/(auth)/login')}>
+        {!!reply && !handoffPending && <Pressable style={styles.button} onPress={() => router.replace(user && !user.is_anonymous && hasCompletedOnboarding ? '/(tabs)' : '/(auth)/login')}>
             <Text style={styles.buttonText}>Continue to Stash</Text>
         </Pressable>}
         {request?.action === 'safe-to-spend' && !reply && unlocked && user && !user.is_anonymous && hasCompletedOnboarding === true

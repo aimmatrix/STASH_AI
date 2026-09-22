@@ -286,7 +286,7 @@
         "expo-image-picker",
         {
           "photosPermission": "Stash AI needs access to your photos so you can add a profile picture and attach receipts, tickets, and documents to your goals.",
-          "microphonePermission": "Stash AI uses your microphone only when you start a voice call with Solon or dictate a message, so your speech can be turned into text.",
+          "microphonePermission": "Stash AI uses your microphone only when you speak an expense, start a voice call with Solon, or dictate a message, so your speech can be turned into text.",
           "cameraPermission": "Stash AI uses your camera to take a profile picture, snap documents, and capture Summer Challenge photo proofs. Challenge proofs must be shot live — gallery uploads are not part of challenges."
         }
       ],
@@ -301,7 +301,7 @@
         "expo-camera",
         {
           "cameraPermission": "Stash AI uses your camera to take a profile picture, snap documents, and capture Summer Challenge photo proofs. Challenge proofs must be shot live — gallery uploads are not part of challenges.",
-          "microphonePermission": "Stash AI uses your microphone only when you start a voice call with Solon or dictate a message, so your speech can be turned into text."
+          "microphonePermission": "Stash AI uses your microphone only when you speak an expense, start a voice call with Solon, or dictate a message, so your speech can be turned into text."
         }
       ]
     ],

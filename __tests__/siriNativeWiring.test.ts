@@ -27,11 +27,42 @@ describe('Siri native intent wiring', () => {
     });
 
     it('requires device authentication for spoken financial actions and cleans a late orphan result', () => {
-        for (const intent of ['LogSpokenExpenseAppIntent', 'SpeakExpenseAppIntent', 'NextSubscriptionAppIntent', 'DailySafeToSpendAppIntent', 'CallSolonAppIntent']) {
+        for (const intent of ['LogSpokenExpenseAppIntent', 'SpeakExpenseAppIntent', 'NextSubscriptionAppIntent', 'DailySafeToSpendAppIntent', 'CallSolonAppIntent', 'QuickExpenseAppIntent', 'QuickSubscriptionAppIntent']) {
             const body = source.slice(source.indexOf(`struct ${intent}`), source.indexOf('\n}', source.indexOf(`struct ${intent}`)));
             expect(body).toContain('authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication');
         }
         expect(source).toContain('key.hasPrefix("siri_result_")');
         expect(source).toContain('if store.string(forKey: requestKey) == nil');
+    });
+
+    // AppShortcut(intent: X(), phrases: [ ... ]) → intent name and its phrase literals.
+    const shortcuts = [...source.matchAll(/AppShortcut\(intent: (\w+)\(\), phrases: \[([\s\S]*?)\]/g)]
+        .map(([, intent, body]) => ({ intent, phrases: [...body.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map(m => m[1]) }));
+
+    it('gives every Siri phrase the app name and exactly one owner, so Siri never asks "which one?"', () => {
+        expect(shortcuts.length).toBeGreaterThanOrEqual(6);
+        const owners = new Map<string, string>();
+        for (const { intent, phrases } of shortcuts) {
+            for (const phrase of phrases) {
+                expect(phrase).toContain('\\(.applicationName)');
+                const key = phrase.toLowerCase();
+                expect(owners.get(key) ?? intent).toBe(intent);
+                owners.set(key, intent);
+            }
+        }
+    });
+
+    it('sends every spoken-expense phrase to in-app listening, not to a Siri follow-up question', () => {
+        const speak = shortcuts.find(s => s.intent === 'SpeakExpenseAppIntent')!;
+        for (const phrase of ['\\(.applicationName) it', 'Tell \\(.applicationName) I spent', 'Log it with \\(.applicationName)', 'Log expense in \\(.applicationName)']) {
+            expect(speak.phrases).toContain(phrase);
+        }
+        expect(shortcuts.some(s => s.intent === 'LogSpokenExpenseAppIntent')).toBe(false);
+        // "Stash" must stay a registered app-name synonym for "Stash it" to exist.
+        expect(plugin).toContain("INAlternativeAppName: 'Stash'");
+    });
+
+    it('marks its requests with the acknowledgement protocol the JavaScript checks', () => {
+        expect(source).toContain('"protocol": 2');
     });
 });

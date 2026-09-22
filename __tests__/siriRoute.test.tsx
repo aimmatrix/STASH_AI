@@ -4,7 +4,7 @@ import { act, render } from '@testing-library/react-native';
 import SiriActionRoute from '../app/siri-action';
 import { consumeVoiceExpenseLaunch } from '../lib/voiceExpenseLaunch';
 
-const mockRequest = { id: '12345678-1234-1234-1234-123456789012', action: 'safe-to-spend', text: '', expiresAt: Date.now() + 55000 };
+const mockRequest: { id: string; action: string; text: string; expiresAt: number; protocol?: number } = { id: '12345678-1234-1234-1234-123456789012', action: 'safe-to-spend', text: '', expiresAt: Date.now() + 55000, protocol: 2 };
 const mockComplete = jest.fn().mockReturnValue(true);
 const mockReplace = jest.fn();
 const mockRouter = { replace: mockReplace };
@@ -34,7 +34,7 @@ beforeEach(() => {
     jest.useFakeTimers();
     mockConsumeAcknowledgement.mockReturnValue(true);
     mockRequest.id = `12345678-1234-1234-1234-${String(++requestNumber).padStart(12, '0')}`;
-    mockRequest.action = 'safe-to-spend'; mockMailboxOpen = true;
+    mockRequest.action = 'safe-to-spend'; mockMailboxOpen = true; mockRequest.protocol = 2;
     mockUnlocked = true; mockUser = { id: 'user-1' };
     mockRequest.expiresAt = Date.now() + 55000;
     mockDashboard = { data: { safeToSpend: 12.5, dailyAllowance: 30, todaySpending: 17.5, currencyCode: 'GBP' }, loading: false, error: null, lastFetchedAtRef: { current: Date.now() } };
@@ -61,6 +61,40 @@ it('authorizes direct dictation only after native acknowledgement and foreground
         expect(mockReplace).toHaveBeenCalledWith({ pathname: '/voice-expense', params: { requestId: mockRequest.id } });
         expect(consumeVoiceExpenseLaunch(mockRequest.id, 'user-1')).toBe(true);
         expect(consumeVoiceExpenseLaunch(mockRequest.id, 'user-1')).toBe(false);
+    } finally { AppState.currentState = previousState; }
+});
+
+it('keeps the handoff working for native builds that predate the acknowledgement', async () => {
+    const previousState = AppState.currentState;
+    try {
+        AppState.currentState = 'active';
+        mockRequest.action = 'dictate-expense';
+        delete mockRequest.protocol;
+        mockAction.mockResolvedValue({ reply: 'Opening voice logging.', route: '/voice-expense' });
+        mockConsumeAcknowledgement.mockReturnValue(false);
+        render(<SiriActionRoute />); await act(async () => {});
+        act(() => jest.advanceTimersByTime(300));
+        expect(mockReplace).not.toHaveBeenCalled();
+        mockMailboxOpen = false;
+        act(() => jest.advanceTimersByTime(300));
+        expect(mockReplace).toHaveBeenCalledWith({ pathname: '/voice-expense', params: { requestId: mockRequest.id } });
+        expect(mockConsumeAcknowledgement).not.toHaveBeenCalled();
+    } finally { AppState.currentState = previousState; }
+});
+
+it('does not offer Continue to Stash while Siri is still handing off', async () => {
+    const previousState = AppState.currentState;
+    try {
+        AppState.currentState = 'active';
+        mockRequest.action = 'dictate-expense';
+        mockAction.mockResolvedValue({ reply: 'Opening voice logging.', route: '/voice-expense' });
+        mockConsumeAcknowledgement.mockReturnValue(false);
+        const screen = render(<SiriActionRoute />); await act(async () => {});
+        expect(screen.getByText('Opening voice logging.')).toBeTruthy();
+        expect(screen.queryByText('Continue to Stash')).toBeNull();
+        act(() => jest.advanceTimersByTime(10_300));
+        expect(screen.getByText('Continue to Stash')).toBeTruthy();
+        expect(mockReplace).not.toHaveBeenCalled();
     } finally { AppState.currentState = previousState; }
 });
 

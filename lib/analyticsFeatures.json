@@ -90,6 +90,7 @@
     "aha_cta_shown": "dashboard",
     "aha_cta_tapped": "dashboard",
     "transaction_logged": "transactions",
+    "voice_expense_logged": "transactions",
     "shake_to_log_toggled": "transactions",
     "shake_to_log_triggered": "transactions",
     "quick_expense_recent_chip_tapped": "transactions",

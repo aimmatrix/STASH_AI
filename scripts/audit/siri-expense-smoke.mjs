@@ -14,7 +14,7 @@ try {
         create schema auth;
         create function auth.uid() returns uuid language sql as 'select nullif(current_setting(''request.jwt.claim.sub'',true),'''')::uuid';
         create table profiles(id uuid primary key,manual_wallet_balance numeric,wallet_balance numeric,currency_code text);
-        create table transactions(id uuid primary key default gen_random_uuid(),user_id uuid,amount numeric,merchant text,category text,type text,created_at timestamptz,external_id text);
+        create table transactions(id uuid primary key default gen_random_uuid(),user_id uuid,amount numeric,merchant text,category text,type text,created_at timestamptz,external_id text,currency_code text default 'GBP');
         create unique index idx_transactions_user_external_id on transactions(user_id,external_id) where external_id is not null;
         insert into profiles values ('${user}',100,100,'GBP'),('${other}',200,200,'GBP');
     `);
@@ -22,6 +22,7 @@ try {
     // as an existing deployment does. New databases run both migrations too.
     await db.exec(await readFile(new URL('../../supabase/migrations/20260914020000_log_siri_expense.sql', import.meta.url), 'utf8'));
     await db.exec(await readFile(new URL('../../supabase/migrations/20260921010000_fix_siri_expense_legacy_wallet_sync.sql', import.meta.url), 'utf8'));
+    await db.exec(await readFile(new URL('../../supabase/migrations/20260922210000_log_siri_expense_currency_code.sql', import.meta.url), 'utf8'));
     await db.exec(`set request.jwt.claim.sub='${user}'; set role authenticated;`);
     const first = await save();
     const again = await save();
@@ -85,9 +86,24 @@ try {
     await assert.rejects(save('00000000-0000-4000-8000-000000000011', 100), /test_wallet_limit/);
     await db.exec('reset role');
     assert.equal((await db.query('select count(*)::int as n from transactions')).rows[0].n, 35);
+    // Every row carries its wallet's currency, not the column's GBP default,
+    // and never more decimals than the two the ledger keeps.
+    assert.equal((await db.query(`select count(*)::int as n from transactions where currency_code <> 'GBP'`)).rows[0].n, 0);
+    const naira = '00000000-0000-4000-8000-000000000006';
+    const rial = '00000000-0000-4000-8000-000000000007';
+    await db.exec(`insert into profiles values ('${naira}', 50000, 50000, 'NGN'), ('${rial}', 100, 100, 'OMR');
+      set request.jwt.claim.sub='${naira}'; set role authenticated;`);
+    const nairaRow = await db.query('select log_siri_expense($1,$2,$3,$4,$5,$6) as id', [
+        '00000000-0000-4000-8000-000000000014', naira, 5000, 'Shoprite', 'Food', 'NGN']);
+    await db.exec(`reset role; set request.jwt.claim.sub='${rial}'; set role authenticated;`);
+    await assert.rejects(db.query('select log_siri_expense($1,$2,$3,$4,$5,$6)', [
+        '00000000-0000-4000-8000-000000000015', rial, 1.234, 'Lulu', 'Food', 'OMR']), /precision/);
+    await db.exec('reset role');
+    assert.equal((await db.query('select currency_code from transactions where id=$1', [nairaRow.rows[0].id])).rows[0].currency_code, 'NGN');
+    assert.equal((await db.query('select manual_wallet_balance::float as n from profiles where id=$1', [rial])).rows[0].n, 100);
     await db.exec(`set role anon;`);
     await assert.rejects(save(), /permission denied/);
     await db.exec(`reset role; set request.jwt.claim.sub=''; set role authenticated;`);
     await assert.rejects(save(), /Authentication required/);
-    console.log('PASS: Siri expense atomicity, replay deduplication, currency precision, identity checks, legacy-wallet sync, and role permissions.');
+    console.log('PASS: Siri expense atomicity, replay deduplication, currency precision, wallet currency on the row, identity checks, legacy-wallet sync, and role permissions.');
 } finally { await db.close(); }
