@@ -5,6 +5,7 @@ import { enqueue as enqueueOfflineTransaction } from '../lib/offlineQueue';
 import { computeSharedRefundCredit } from '../lib/sharedGoalWithdraw';
 import { supabase } from '../lib/supabase';
 import { isDuplicateTxnInsertError, mintTxnExternalId } from '../lib/txnIdempotency';
+import { currencyCodeField, resolveWalletCurrency } from '../lib/walletCurrency';
 
 function amountBucket(amount: number): string {
     if (amount < 10) return 'under_10';
@@ -351,6 +352,7 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
                 category: 'Goal',
                 created_at: new Date().toISOString(),
                 external_id: txExternalId,
+                ...currencyCodeField(conv.profileCurrency), // the typed amount's currency
             };
 
             let { error: txError } = await supabase.from('transactions').insert(txPayload);
@@ -388,6 +390,7 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
                         created_at: txPayload.created_at,
                         queued_at: new Date().toISOString(),
                         type: txPayload.type,
+                        currency_code: txPayload.currency_code,
                         // Replay only re-inserts the audit transactions row: the
                         // online path already fired adjust_wallet_balance above
                         // (independent of this mirror row), so the flush must NOT
@@ -433,6 +436,8 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
 
             const { data: { user } } = await supabase.auth.getUser();
             if (!user) return { success: false, error: 'not_authenticated' };
+            // Before any money moves, so a slow lookup never sits between them.
+            const walletCurrency = await resolveWalletCurrency(supabase, user.id);
 
             const { data, error } = await supabase.rpc('withdraw_personal_goal', {
                 p_goal_id: goalIdArg,
@@ -482,6 +487,8 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
                 // still reach the server twice — the unique index makes
                 // the second one a no-op instead of a second refund row.
                 external_id: mintTxnExternalId(),
+                // walletCredit is in the wallet currency (resolveSharedRefundCredit).
+                ...currencyCodeField(walletCurrency),
             });
 
             // A 23505 here is success, not failure: the row is already there.
@@ -517,6 +524,8 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
 
             const { data: { user } } = await supabase.auth.getUser();
             if (!user) return { success: false, error: 'not_authenticated' };
+            // Before any money moves, so a slow lookup never sits between them.
+            const walletCurrency = await resolveWalletCurrency(supabase, user.id);
 
             const { data, error } = await supabase.rpc('withdraw_personal_goal', {
                 p_goal_id: goalIdArg,
@@ -562,6 +571,8 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
                     // still reach the server twice — the unique index makes
                     // the second one a no-op instead of a second refund row.
                     external_id: mintTxnExternalId(),
+                    // walletCredit is in the wallet currency (resolveSharedRefundCredit).
+                    ...currencyCodeField(walletCurrency),
                 });
 
                 // A 23505 here is success, not failure: the row is already there.
@@ -594,6 +605,8 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
 
             const { data: { user } } = await supabase.auth.getUser();
             if (!user) return { success: false, error: 'not_authenticated' };
+            // Before any money moves, so a slow lookup never sits between them.
+            const walletCurrency = await resolveWalletCurrency(supabase, user.id);
 
             const { data, error } = await supabase.rpc('withdraw_shared_goal_contribution', {
                 p_goal_id: goalIdArg,
@@ -642,6 +655,8 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
                 // still reach the server twice — the unique index makes
                 // the second one a no-op instead of a second refund row.
                 external_id: mintTxnExternalId(),
+                // walletCredit is in the wallet currency (resolveSharedRefundCredit).
+                ...currencyCodeField(walletCurrency),
             });
 
             // A 23505 here is success, not failure: the row is already there.
@@ -675,6 +690,8 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
 
             const { data: { user } } = await supabase.auth.getUser();
             if (!user) return { success: false, error: 'not_authenticated' };
+            // Before any money moves, so a slow lookup never sits between them.
+            const walletCurrency = await resolveWalletCurrency(supabase, user.id);
 
             const { data, error } = await supabase.rpc('withdraw_shared_goal_contribution', {
                 p_goal_id: goalIdArg,
@@ -724,6 +741,8 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
                     // still reach the server twice — the unique index makes
                     // the second one a no-op instead of a second refund row.
                     external_id: mintTxnExternalId(),
+                    // walletCredit is in the wallet currency (resolveSharedRefundCredit).
+                    ...currencyCodeField(walletCurrency),
                 });
 
                 // A 23505 here is success, not failure: the row is already there.

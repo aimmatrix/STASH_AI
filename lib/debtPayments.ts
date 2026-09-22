@@ -1,5 +1,6 @@
 import { supabase } from './supabase';
 import { Analytics } from './analytics';
+import { currencyCodeField, resolveWalletCurrency } from './walletCurrency';
 
 export interface DebtPaymentResult {
     success: boolean;
@@ -47,6 +48,9 @@ export async function payDebt(opts: {
         return { success: false, error: 'Payment amount must be greater than zero.' };
     }
 
+    // Before the payment moves money, so a slow lookup never sits between them.
+    const walletCurrency = await resolveWalletCurrency(supabase, userId);
+
     const { data, error } = await supabase.rpc('pay_debt_from_source', {
         p_user_id: userId,
         p_pot_id: potId,
@@ -79,6 +83,7 @@ export async function payDebt(opts: {
         is_one_off: true,
         bank_account_id: sourceAccountId,
         created_at: new Date().toISOString(),
+        ...currencyCodeField(walletCurrency),
     });
 
     if (txError) {

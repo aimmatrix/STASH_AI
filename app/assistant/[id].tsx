@@ -75,6 +75,7 @@ import { formatIsolatedAmount } from '../../lib/currencyBidi';
 import { maybeSweepRoundup } from '../../lib/roundupSweep';
 import { makeKeyedSingleFlight } from '../../lib/singleFlight';
 import { isDuplicateTxnInsertError, txnExternalIdForLocalId } from '../../lib/txnIdempotency';
+import { currencyCodeField, resolveWalletCurrency } from '../../lib/walletCurrency';
 import { requestBudgetModalOpen } from '../../lib/dashboardEvents';
 import { getPayCycle } from '../../utils/payCycle';
 import { hasIncomeEstimate, isIrregularFrequency } from '../../utils/paydayLogic';
@@ -1665,6 +1666,7 @@ export default function Chat() {
         const label = itemLabel ? itemLabel.replace(/^an?\s+/i, '').trim() : translateUiString('Planned purchase');
         const externalId = txnExternalIdForLocalId(cardId);
         try {
+            const walletCurrency = await resolveWalletCurrency(supabase, user.id);
             const { error } = await supabase.from('transactions').insert({
                 user_id: user.id,
                 amount: -Math.abs(result.price),
@@ -1674,6 +1676,7 @@ export default function Chat() {
                 is_one_off: true,
                 created_at: new Date().toISOString(),
                 external_id: externalId,
+                ...currencyCodeField(walletCurrency),
             });
             // 23505 on the dedup index = this card was already added (earlier
             // tap, possibly last week — the key derives from the persisted

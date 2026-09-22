@@ -34,6 +34,9 @@ function mockMakeBuilder(table: string) {
         select: jest.fn(() => builder),
         eq: jest.fn(() => builder),
         is: jest.fn(() => builder),
+        gt: jest.fn(() => builder),
+        order: jest.fn(() => builder),
+        limit: jest.fn(() => builder),
         single: jest.fn(async () => ({
             data: table === 'profiles' ? profileRow : null,
             error: null,

@@ -22,6 +22,7 @@ import { shortAccountName } from '../lib/accountOptions';
 import { getWalletDisplayName, useWalletDisplayName } from '../lib/walletName';
 import { MAIN_ACCOUNT_ID, statementAccountSourcePatch, uniformImportAccountId } from '../lib/statementAccountSelection';
 import { supabase } from '../lib/supabase';
+import { currencyCodeField, resolveWalletCurrency } from '../lib/walletCurrency';
 import { uint8ArrayToBase64 } from '../lib/base64';
 import { MAX_SCAN_SCREENSHOTS, pickTransactionScreenshots, type PickedScreenshot } from '../lib/scanTransactions';
 import { track } from '../lib/analytics';
@@ -980,6 +981,8 @@ export function BankImportScreen() {
         const amount = Math.abs(Number(sub.amount) || 0);
         if (amount <= 0) return;
         try {
+            // Before the duplicate check, so no lookup widens check-then-insert.
+            const walletCurrency = await resolveWalletCurrency(supabase, user.id);
             const monthStart = new Date(`${isoDate.slice(0, 7)}-01T00:00:00`);
             const monthEnd = new Date(monthStart.getFullYear(), monthStart.getMonth() + 1, 1);
             const { data: existingTx } = await supabase
@@ -1002,6 +1005,7 @@ export function BankImportScreen() {
                 description: `${sub.name} – subscription`,
                 is_verified: true,
                 created_at: new Date(`${isoDate}T12:00:00`).toISOString(),
+                ...currencyCodeField(walletCurrency),
             });
             if (txError) {
                 if (__DEV__) console.warn('[Import] logPassedCharge insert failed:', txError.message);
@@ -1054,6 +1058,9 @@ export function BankImportScreen() {
         if (!user || itemizedLines.length === 0) return;
         setBackfillStatus('saving');
         try {
+            // Statement lines are read in the wallet currency, like the rest of
+            // this screen. Resolved before the duplicate check below.
+            const walletCurrency = await resolveWalletCurrency(supabase, user.id);
             // Only the incoming span needs checking for duplicates, but ALL of
             // the user's rows in that span do — a manually-logged transaction is
             // just as much a duplicate as a previously-imported one.
@@ -1103,6 +1110,7 @@ export function BankImportScreen() {
                     // Already-happened history: nothing for the review queue to
                     // verify, so it never nags the user about imported rows.
                     is_verified: true,
+                    ...currencyCodeField(walletCurrency),
                 });
             }
 

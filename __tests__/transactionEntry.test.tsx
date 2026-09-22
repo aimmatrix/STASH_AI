@@ -1,4 +1,5 @@
 import React from 'react';
+import { rememberWalletCurrency } from '../lib/walletCurrency';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 
 const mockEnqueue = jest.fn().mockResolvedValue(undefined);
@@ -121,6 +122,21 @@ describe('expense entry', () => {
         // Save holds its tick for SAVED_HOLD_MS before the sheet reports and closes.
         expect(screen.getByRole('button', { name: 'Saved' })).toBeTruthy();
         await waitFor(() => expect(added).toHaveBeenCalledTimes(1), { timeout: 3000 });
+    });
+
+    // 2026-09-22: the insert never set currency_code, so the column default
+    // tagged an NGN wallet's expense GBP and Atlas's spending review dropped it.
+    it('tags an online expense with the wallet currency', async () => {
+        mockOnline = true;
+        rememberWalletCurrency('user-1', 'NGN');
+        const screen = render(<TransactionBottomSheet onTransactionAdded={jest.fn()} />);
+        await act(async () => {});
+        // Under the mocked wallet balance (100), so no over-balance prompt.
+        fireEvent.changeText(screen.getByLabelText('Expense amount'), '50');
+        fireEvent.changeText(screen.getByLabelText('Expense name'), 'Shoprite');
+        await act(async () => { fireEvent.press(screen.getByRole('button', { name: 'Save expense' })); });
+        expect(mockInsert).toHaveBeenCalledWith(expect.objectContaining({ amount: -50, currency_code: 'NGN' }));
+        rememberWalletCurrency('someone-else', 'USD');
     });
 
     it('saves offline without a network auth call, even if haptics fail', async () => {

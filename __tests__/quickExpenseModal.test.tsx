@@ -6,6 +6,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-
 import { QuickExpenseModal } from '../components/QuickExpenseModal';
 import { Analytics } from '../lib/analytics';
 import { fetchRecentMerchants } from '../lib/recentMerchants';
+import { rememberWalletCurrency } from '../lib/walletCurrency';
 
 const mockPush = jest.fn();
 
@@ -148,6 +149,30 @@ describe('QuickExpenseModal', () => {
         expect(save().props.accessibilityState.disabled).toBe(true);
         fireEvent.changeText(nameInput(), 'Tea');
         expect(save().props.accessibilityState.disabled).toBe(false);
+    });
+
+    // 2026-09-22: the insert never set currency_code, so the column default
+    // tagged an NGN wallet's expense GBP and Atlas's spending review dropped it.
+    it('tags the saved expense with the wallet currency', async () => {
+        const { supabase } = jest.requireMock('../lib/supabase');
+        const insert = jest.fn(() => ({ select: () => ({ single: async () => ({ data: { id: 'row-1' }, error: null }) }) }));
+        supabase.from = jest.fn(() => ({ insert }));
+        supabase.rpc = jest.fn(async () => ({ error: null }));
+        rememberWalletCurrency('u1', 'NGN');
+        try {
+            await open();
+            fireEvent.changeText(amountInput(), '1500');
+            fireEvent.changeText(nameInput(), 'Shoprite');
+            await act(async () => { fireEvent.press(screen.getByRole('button', { name: 'Save expense' })); });
+            await act(async () => { jest.advanceTimersByTime(5000); });
+            await waitFor(() => expect(insert).toHaveBeenCalledWith(
+                expect.objectContaining({ amount: -1500, merchant: 'Shoprite', currency_code: 'NGN' }),
+            ));
+        } finally {
+            delete supabase.from;
+            delete supabase.rpc;
+            rememberWalletCurrency('someone-else', 'USD');
+        }
     });
 
     it('puts Amount before Name', async () => {

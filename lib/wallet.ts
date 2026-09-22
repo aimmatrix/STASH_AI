@@ -6,6 +6,7 @@ import { enqueue } from './offlineQueue';
 // re-exported — this module uses it below.)
 import { manualWalletFromProfile } from './walletMath';
 import { isDuplicateTxnInsertError, mintTxnExternalId } from './txnIdempotency';
+import { currencyCodeField, resolveWalletCurrency } from './walletCurrency';
 export { manualWalletFromProfile };
 
 // ---------------------------------------------------------------------------
@@ -72,6 +73,8 @@ interface AuditTransactionInsert {
     is_one_off: boolean;
     created_at: string;
     type: 'income' | 'expense' | 'transfer';
+    /** Wallet currency, resolved by the caller BEFORE the balance moved. */
+    currency_code: string | null;
 }
 
 /**
@@ -96,7 +99,8 @@ interface AuditTransactionInsert {
  */
 async function insertAuditTransactionWithFallback(payload: AuditTransactionInsert): Promise<void> {
     const externalId = mintTxnExternalId();
-    const row = { ...payload, external_id: externalId };
+    const { currency_code: walletCurrency, ...fields } = payload;
+    const row = { ...fields, external_id: externalId, ...currencyCodeField(walletCurrency) };
     const attempt = () => supabase.from('transactions').insert(row);
 
     let { error } = await attempt();
@@ -123,6 +127,7 @@ async function insertAuditTransactionWithFallback(payload: AuditTransactionInser
             created_at: payload.created_at,
             queued_at: new Date().toISOString(),
             type: payload.type,
+            currency_code: row.currency_code,
             skipWalletAdjust: true,
         });
         console.warn(
@@ -171,6 +176,9 @@ export async function moveMoneyToPot(
         if (amount <= 0) {
             return { success: false, error: 'Amount must be greater than zero' };
         }
+        // Before the transfer, so a slow lookup never sits between the balance
+        // move and its audit row.
+        const walletCurrency = await resolveWalletCurrency(supabase, userId);
 
         // ── 1-3. Atomic balance check + transfer via RPC ─────────────
         // The SQL function locks both rows, checks funds, and updates
@@ -209,6 +217,7 @@ export async function moveMoneyToPot(
             // 'transfer': pot moves are not spending/income — the balance
             // already moved via the RPC and analytics must exclude them.
             type: 'transfer',
+            currency_code: walletCurrency,
         });
 
         return {
@@ -267,6 +276,10 @@ export async function withdrawFromPot(
             }
         }
 
+        // Before the transfer, so a slow lookup never sits between the balance
+        // move and its audit row.
+        const walletCurrency = await resolveWalletCurrency(supabase, userId);
+
         // ── 1-5. Atomic clamp + transfer via RPC ─────────────────────
         // The SQL function locks the pot row, clamps the withdrawal to
         // what's available, and updates both the pot and wallet columns
@@ -321,6 +334,7 @@ export async function withdrawFromPot(
             is_one_off: false,
             created_at: new Date().toISOString(),
             type: 'transfer',
+            currency_code: walletCurrency,
         });
 
         return {
@@ -349,6 +363,10 @@ export async function returnPotFundsToWallet(
             return { success: true, newWalletBalance: await getManualWalletBalance(userId) };
         }
 
+        // Before the wallet moves, so a slow lookup never sits between the
+        // balance write and its audit row.
+        const walletCurrency = await resolveWalletCurrency(supabase, userId);
+
         // Known gap: read-then-write (not the atomic RPC the other pot paths
         // use) — a concurrent wallet write can race this. Pot deletion is a
         // rare, user-initiated action; migrate to a row-locked RPC when next
@@ -375,6 +393,7 @@ export async function returnPotFundsToWallet(
             category: 'Manual Stash',
             is_one_off: false,
             created_at: new Date().toISOString(),
+            ...currencyCodeField(walletCurrency),
         });
 
         return { success: true, newWalletBalance };

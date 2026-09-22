@@ -21,6 +21,7 @@ import {
 import { maybeSweepRoundup } from './roundupSweep';
 import type { TransactionSource } from './transactionSource';
 import { isDuplicateTxnInsertError, txnExternalIdForLocalId } from './txnIdempotency';
+import { knownWalletCurrency, normalizeCurrencyCode, resolveWalletCurrency } from './walletCurrency';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -55,6 +56,12 @@ export interface OfflineTransaction {
      * 'statement_scan' so the flushed row is tagged exactly as a live save.
      */
     source?: TransactionSource;
+    /**
+     * transactions.currency_code: the wallet currency the amount was typed in,
+     * captured at enqueue time (see lib/walletCurrency.ts). Rows queued before
+     * 2026-09-22 lack it; the flush stamps the current wallet currency on them.
+     */
+    currency_code?: string | null;
     /**
      * True once a bank-account row's balance RPC has succeeded during a flush.
      * Persisted BEFORE the row leaves the queue so a retry after a crash (or a
@@ -118,10 +125,14 @@ export async function getQueue(): Promise<OfflineTransaction[]> {
     }
 }
 
-/** Add a transaction to the offline queue */
+/**
+ * Add a transaction to the offline queue. A row without a currency_code takes
+ * the remembered wallet currency now, while it still matches what was typed.
+ */
 export async function enqueue(txn: OfflineTransaction): Promise<void> {
     const queue = await getQueue();
-    queue.push(txn);
+    const currency = normalizeCurrencyCode(txn.currency_code) ?? knownWalletCurrency(txn.user_id);
+    queue.push(currency ? { ...txn, currency_code: currency } : txn);
     await AsyncStorage.setItem(QUEUE_KEY, JSON.stringify(queue));
     emitOfflineQueueChanged();
 }
@@ -445,6 +456,13 @@ export async function flushQueue(
         failed++;
     };
 
+    // Rows queued before enqueue captured currency_code take the current wallet
+    // currency: resolved at most once per flush, and only when one needs it.
+    const needsWalletCurrency = queue.some(
+        (t) => t.user_id === user.id && !normalizeCurrencyCode(t.currency_code),
+    );
+    const walletCurrency = needsWalletCurrency ? await resolveWalletCurrency(supabase, user.id) : null;
+
     for (const txn of queue) {
         // Skip transactions that don't belong to the current user (e.g. account switch while offline).
         // Leave them queued for the correct user — not a sync failure for this session.
@@ -480,6 +498,8 @@ export async function flushQueue(
             if (txn.bank_account_id) insertPayload.bank_account_id = txn.bank_account_id;
             if (txn.description) insertPayload.description = txn.description;
             if (txn.source) insertPayload.source = txn.source;
+            const currency = normalizeCurrencyCode(txn.currency_code) ?? walletCurrency;
+            if (currency) insertPayload.currency_code = currency;
 
             const { error } = await supabase.from('transactions').insert(insertPayload);
 

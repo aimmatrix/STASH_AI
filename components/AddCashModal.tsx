@@ -11,6 +11,7 @@ import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { supabase } from '../lib/supabase';
 import { useSingleFlight } from '../lib/singleFlight';
 import { isDuplicateTxnInsertError, mintTxnExternalId } from '../lib/txnIdempotency';
+import { currencyCodeField, resolveWalletCurrency } from '../lib/walletCurrency';
 import { getManualWalletBalance } from '../lib/wallet';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { getWalletDisplayName, useWalletDisplayName } from '../lib/walletName';
@@ -181,6 +182,7 @@ export function AddCashModal({ visible, onClose, currencySymbol, onSuccess, wall
                 ? `Added to Pot: ${selectedPot?.name} (${sourceLabel})`
                 : sourceLabel;
 
+            const walletCurrency = await resolveWalletCurrency(supabase, user.id);
             const { data: inserted, error: txError } = await supabase
                 .from('transactions')
                 .insert({
@@ -192,6 +194,7 @@ export function AddCashModal({ visible, onClose, currencySymbol, onSuccess, wall
                     is_one_off: !(moveToPot && !toAccount),
                     created_at: new Date().toISOString(),
                     external_id: externalId,
+                    ...currencyCodeField(walletCurrency),
                     ...(toAccount ? { bank_account_id: selectedAccountId } : {}),
                 })
                 .select('id')

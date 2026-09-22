@@ -141,7 +141,9 @@ describe('moveMoneyToPot', () => {
 
     expect(result.success).toBe(false);
     expect(result.error).toContain('Transfer failed');
-    expect(supabase.from).not.toHaveBeenCalled(); // no audit log on transfer failure
+    // No audit log on transfer failure. (The wallet-currency lookup that
+    // precedes the transfer may read profiles; it writes nothing.)
+    expect(supabase.from).not.toHaveBeenCalledWith('transactions');
   });
 
   it('still succeeds even if the audit-log transaction insert fails', async () => {

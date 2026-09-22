@@ -61,6 +61,7 @@ import { fetchBankAccountOptions, type BankAccountOption } from '../lib/accountO
 import { supabase } from '../lib/supabase';
 import { cancelDailyCheckInReminder } from '../lib/notificationService';
 import { enqueue, OfflineTransaction } from '../lib/offlineQueue';
+import { currencyCodeField, resolveWalletCurrency } from '../lib/walletCurrency';
 import { evaluateTransactionForSolon } from '../lib/solonTrigger';
 import { invalidate, buildKey } from '../lib/cache/persistentCache';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
@@ -358,6 +359,7 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
         };
 
         try {
+            const walletCurrency = await resolveWalletCurrency(supabase, user.id);
             const { data: inserted, error } = await supabase.from('transactions').insert({
                 user_id: user.id,
                 amount: -Math.abs(amountValue),
@@ -365,6 +367,7 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
                 category: expenseSnapshot.category,
                 created_at: new Date().toISOString(),
                 external_id: externalId,
+                ...currencyCodeField(walletCurrency),
                 ...(expenseSnapshot.bankAccountId ? { bank_account_id: expenseSnapshot.bankAccountId } : {}),
             }).select('id').single();
 

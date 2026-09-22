@@ -38,6 +38,7 @@ import { supabase } from '../../lib/supabase';
 import { canCreatePot, canCreateGoal } from '../../lib/subscription';
 import { useGoalWithdrawals } from '../../hooks/useGoalWithdrawals';
 import { isDuplicateTxnInsertError, txnExternalIdForLocalId } from '../../lib/txnIdempotency';
+import { currencyCodeField, resolveWalletCurrency } from '../../lib/walletCurrency';
 import { maybeSweepRoundup } from '../../lib/roundupSweep';
 import { emitDashboardInvalidate } from '../../lib/offlineEvents';
 import { emitGoalsChanged } from '../../lib/goals';
@@ -128,6 +129,7 @@ function MoneyActionProposalCard({
         // contract addPlannedExpense uses. A second confirm (or a re-entry to
         // the thread next week) hits the dedup index rather than logging twice.
         const externalId = txnExternalIdForLocalId(proposalRef);
+        const walletCurrency = await resolveWalletCurrency(supabase, userId);
         const { error } = await supabase.from('transactions').insert({
             user_id: userId,
             amount: signed,
@@ -139,6 +141,7 @@ function MoneyActionProposalCard({
             is_one_off: true,
             created_at: new Date().toISOString(),
             external_id: externalId,
+            ...currencyCodeField(walletCurrency),
         });
         if (error && isDuplicateTxnInsertError(error, { sentExternalId: true })) {
             return { state: 'error', message: translateUiString('Already logged.') };

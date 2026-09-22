@@ -51,6 +51,7 @@ import { parseMoneyInput } from '../../../lib/parseMoneyInput';
 import { contributionAmountLabel, sharedWithdrawAvailable } from '../../../lib/sharedGoalWithdraw';
 import { Analytics } from '../../../lib/analytics';
 import { supabase } from '../../../lib/supabase';
+import { currencyCodeField } from '../../../lib/walletCurrency';
 
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -802,6 +803,8 @@ function SharedGoalDetailScreen() {
                 merchant: `Contributed to ${goal.name}`,
                 category: 'Goal',
                 created_at: new Date().toISOString(),
+                // walletDebitAmount was converted into viewerCurrency above.
+                ...currencyCodeField(viewerCurrency),
             });
 
             await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);

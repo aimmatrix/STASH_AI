@@ -26,6 +26,7 @@ import { advanceSubscriptionIfMatch } from '../lib/subscriptionBilling';
 import { supabase } from '../lib/supabase';
 import { getManualWalletBalance } from '../lib/wallet';
 import { enqueue, OfflineTransaction } from '../lib/offlineQueue';
+import { currencyCodeField, resolveWalletCurrency } from '../lib/walletCurrency';
 import { evaluateTransactionForSolon } from '../lib/solonTrigger';
 import { Analytics, markActivatedOnce } from '../lib/analytics';
 import { bumpLoggingStreak } from '../lib/loggingStreak';
@@ -231,6 +232,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                         category: selectedCategory,
                         created_at: new Date().toISOString(),
                         external_id: externalId,
+                        ...currencyCodeField(await resolveWalletCurrency(supabase, user.id)),
                         ...(selectedAccountId ? { bank_account_id: selectedAccountId } : {}),
                     };
 

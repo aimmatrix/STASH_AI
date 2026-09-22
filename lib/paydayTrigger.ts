@@ -6,6 +6,7 @@ import {
     schedulePaydayNotification,
 } from './notificationService';
 import { supabase } from './supabase';
+import { currencyCodeField } from './walletCurrency';
 
 export type PaydayResult =
     | { status: 'success'; amount: number; currencySymbol: string }
@@ -102,7 +103,7 @@ export async function checkAndProcessPayday(): Promise<PaydayResult> {
         // Fetch profile with payday settings
         const { data: profile, error: profileError } = await supabase
             .from('profiles')
-            .select('next_payday, monthly_income, income_amount, currency_symbol, last_income_processed_at, pay_day, working_days_only, pay_frequency, income_pay_type, hourly_rate, average_weekly_hours, hours_prompt_enabled, hours_prompt_lead_days, pending_payday_hours, pending_payday_date')
+            .select('next_payday, monthly_income, income_amount, currency_code, currency_symbol, last_income_processed_at, pay_day, working_days_only, pay_frequency, income_pay_type, hourly_rate, average_weekly_hours, hours_prompt_enabled, hours_prompt_lead_days, pending_payday_hours, pending_payday_date')
             .eq('id', user.id)
             .single();
 
@@ -317,6 +318,8 @@ export async function checkAndProcessPayday(): Promise<PaydayResult> {
                     type: 'income',
                     is_one_off: false,
                     created_at: cycleDate.toISOString(),
+                    // Pay is credited in the wallet currency read above.
+                    ...currencyCodeField(profile.currency_code),
                 })),
             );
 

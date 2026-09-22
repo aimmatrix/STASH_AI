@@ -13,6 +13,7 @@
 import { moneyKeptAside, parsePlanBudget } from './planBudget';
 import { parseMoneyInput } from '../parseMoneyInput';
 import { supabase } from '../supabase';
+import { currencyCodeField, rememberWalletCurrency } from '../walletCurrency';
 import type { PlanDraft } from '../../components/onboarding/plan/types';
 import { categoryBudgetTotal, categoryTrackingLimits, isStarterAmounts, suggestCategoryBudget } from './planBudgetBuilder';
 import { computePlan, daysBetweenIso } from './planMath';
@@ -86,6 +87,8 @@ export async function savePlan(
             type: balance < 0 ? 'expense' : 'income',
             category: 'Initial Setup',
             is_verified: true,
+            // The balance was typed in the currency this plan saves to the profile.
+            ...currencyCodeField(draft.currencyCode),
         };
         if (existingTx?.[0]) {
             // An edited balance on retry must agree with the ledger as well
@@ -174,6 +177,9 @@ export async function savePlan(
             })
             .eq('id', userId);
         if (profileError) throw profileError;
+        // CurrencyProvider read the profile before this plan set its currency;
+        // later transaction inserts must stamp the new one.
+        rememberWalletCurrency(userId, draft.currencyCode);
 
         return true;
     } catch (err) {

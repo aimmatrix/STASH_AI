@@ -5,6 +5,7 @@ import { CurrencyCode, SUPPORTED_CURRENCIES, currencyFractionDigits, formatMoney
 import { getExchangeRate } from '../lib/exchangeRates';
 import { resolveRegion } from '../lib/regionService';
 import { supabase } from '../lib/supabase';
+import { isWalletCurrencyTxn, rememberWalletCurrency } from '../lib/walletCurrency';
 
 /**
  * Cross-platform Yes/No confirm that returns a Promise.
@@ -51,6 +52,41 @@ const roundTo = (n: number, code: CurrencyCode) => {
 // Round an integer minor-unit amount (BIGINT).
 const roundMinor = (n: number) => Math.round(n);
 
+const TXN_PAGE = 1000; // PostgREST caps a read (1000 by default): page past it, never truncate.
+
+/**
+ * The user's transactions whose amounts are in `walletCode` (see
+ * isWalletCurrencyTxn): the rows a Convert must re-denominate. Linked-account
+ * rows and deliberately foreign rows are left out.
+ */
+async function loadWalletCurrencyTransactions(userId: string, walletCode: CurrencyCode) {
+    const { data: linked, error: linkedErr } = await supabase
+        .from('bank_accounts')
+        .select('id')
+        .eq('user_id', userId)
+        .eq('is_manual', false);
+    if (linkedErr) throw linkedErr;
+    const linkedIds = new Set<string>((linked ?? []).map((a: { id: string }) => a.id));
+
+    type Row = { id: string; amount: number | null; currency_code: string | null; bank_account_id: string | null; external_id: string | null };
+    const rows: Row[] = [];
+    // Keyset pages until one comes back empty: correct under any server cap,
+    // and a row deleted mid-read can't shift the next page past another.
+    for (let after: string | null = null; ;) {
+        let page = supabase
+            .from('transactions')
+            .select('id, amount, currency_code, bank_account_id, external_id')
+            .eq('user_id', userId);
+        if (after) page = page.gt('id', after);
+        const { data, error } = await page.order('id').limit(TXN_PAGE);
+        if (error) throw error;
+        if (!data || data.length === 0) break;
+        rows.push(...(data as Row[]));
+        after = (data[data.length - 1] as Row).id;
+    }
+    return rows.filter((t) => isWalletCurrencyTxn(t, walletCode, linkedIds));
+}
+
 interface CurrencyContextType {
     currencyCode: CurrencyCode;
     currencySymbol: string;
@@ -94,6 +130,9 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 .select('currency_code, currency_symbol')
                 .eq('id', user.id)
                 .single();
+
+            // Transaction inserts stamp this (lib/walletCurrency.ts).
+            rememberWalletCurrency(user.id, profile?.currency_code);
 
             if (profile?.currency_code && SUPPORTED_CURRENCIES[profile.currency_code as CurrencyCode]) {
                 setCurrencyCodeState(profile.currency_code as CurrencyCode);
@@ -183,6 +222,10 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                         }
                     }
                 }
+                // Declined (or no rate to offer): transactions keep their
+                // amounts AND their currency_code, like goals and the runway
+                // keep their own currency. The tag keeps saying what the
+                // amount is in; new rows are stamped with the new currency.
             }
 
             // Optimistic local update
@@ -213,6 +256,8 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
             if (error) {
                 console.error('Error updating currency in Supabase:', error);
+            } else {
+                rememberWalletCurrency(user.id, code);
             }
 
             // Re-resolve the region so RegionProvider → useUserRegion → useRegionTax
@@ -236,6 +281,8 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
      *
      * What's intentionally NOT converted:
      *  - Linked bank_accounts (is_manual=false): re-synced from the provider in their own currency.
+     *    Their transactions likewise, and any transaction tagged with a third currency
+     *    (see isWalletCurrencyTxn in lib/walletCurrency.ts).
      *  - Shared goals (goals.currency_code != oldCode): they carry their own snapshot currency.
      *  - Split bills: each bill has its own per-bill `currency` field, settlement is currency-aware.
      *  - goal_contributions / goal_withdrawals: exchange_rate is frozen at the time of the transfer.
@@ -361,19 +408,21 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         };
 
         // transactions — historic txns re-denominated so dashboard totals
-        // (spending, cashflow) stay consistent with the new currency.
+        // (spending, cashflow) stay consistent with the new currency. Only rows
+        // whose amount IS in oldCode convert, and each one's currency_code moves
+        // in the same write: linked-account rows keep the provider's currency
+        // (like the accounts below), and a retry after a partial failure skips
+        // rows already re-tagged instead of converting them twice.
         const convertTransactions = async () => {
-            const { data: txs, error: selErr } = await supabase
-                .from('transactions')
-                .select('id, amount')
-                .eq('user_id', userId);
-            if (selErr) throw selErr;
-            if (!txs || txs.length === 0) return;
+            const txs = await loadWalletCurrencyTransactions(userId, oldCode);
             await Promise.all(
-                txs.map(async (t: any) => {
+                txs.map(async (t) => {
                     const { error } = await supabase
                         .from('transactions')
-                        .update({ amount: roundTo(Number(t.amount || 0) * rate, newCode) })
+                        .update({
+                            amount: roundTo(Number(t.amount || 0) * rate, newCode),
+                            currency_code: newCode,
+                        })
                         .eq('id', t.id);
                     if (error) throw error;
                 }),

@@ -22,6 +22,7 @@ import { maybeSweepRoundupBatch } from './roundupSweep';
 import { supabase } from './supabase';
 import { STATEMENT_SCAN_SOURCE } from './transactionSource';
 import { isDuplicateTxnInsertError, mintTxnExternalId, txnExternalIdForLocalId } from './txnIdempotency';
+import { currencyCodeField, knownWalletCurrency, resolveWalletCurrency } from './walletCurrency';
 import { getManualWalletBalance } from './wallet';
 
 export const MAX_SCAN_SCREENSHOTS = 6;
@@ -268,6 +269,11 @@ export async function applyScannedTransactions(
     const advancedRows: { merchant: string; dateISO: string }[] = [];
     // Expense rows that persisted — fed to the round-up sweep below.
     const sweptExpenses: { amount: number; category: string }[] = [];
+    // The statement is the user's own money: tag it with the wallet currency.
+    // Offline, only a remembered value — no network read to wait on.
+    const walletCurrency = offline
+        ? knownWalletCurrency(userId)
+        : await resolveWalletCurrency(supabase, userId);
 
     // One idempotency key per row, minted BEFORE the first network attempt and
     // reused by the offline-queue fallback (lib/txnIdempotency.ts contract): if
@@ -286,6 +292,7 @@ export async function applyScannedTransactions(
             created_at: createdAt,
             queued_at: new Date().toISOString(),
             source: STATEMENT_SCAN_SOURCE,
+            ...currencyCodeField(walletCurrency),
             ...(row.bankAccountId ? { bank_account_id: row.bankAccountId } : {}),
             ...(failure ? { lastError: failure.message } : {}),
         };
@@ -335,6 +342,7 @@ export async function applyScannedTransactions(
                     // statement" quest counts it (giveaway_quests_sync).
                     source: STATEMENT_SCAN_SOURCE,
                     external_id: txnExternalIdForLocalId(localId),
+                    ...currencyCodeField(walletCurrency),
                     ...(accountId ? { bank_account_id: accountId } : {}),
                 })
                 .select('id')

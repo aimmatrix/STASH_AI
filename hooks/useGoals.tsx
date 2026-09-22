@@ -20,6 +20,7 @@ import { coerceGoalKind, type GoalKind } from '../lib/goalEvents';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { scheduleGoalReachedNotification } from '../lib/notificationService';
 import { supabase } from '../lib/supabase';
+import { currencyCodeField } from '../lib/walletCurrency';
 
 export interface Goal {
     id: string;
@@ -490,6 +491,7 @@ function useGoalsStore(enabled: boolean) {
                     merchant: goal.is_shared ? `Contributed to ${goalName}` : `Saved to ${goalName}`,
                     category: 'Goal',
                     created_at: new Date().toISOString(),
+                    ...currencyCodeField(sourceCurrency),
                 });
 
             if (transactionError) {

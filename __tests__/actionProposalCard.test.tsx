@@ -9,6 +9,7 @@ jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
  * onCompleted. Dismiss never writes anything and unmounts the card.
  */
 import React from 'react';
+import { rememberWalletCurrency } from '../lib/walletCurrency';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 
 const mockInsert = jest.fn();
@@ -140,6 +141,20 @@ describe('ActionProposalCard — log_transaction', () => {
             }),
         );
         expect(onCompleted).toHaveBeenCalled();
+    });
+
+    // 2026-09-22: the row took the 'GBP' column default, so an NGN wallet's
+    // logged amount dropped out of Atlas's spending review as foreign money.
+    it('tags the logged row with the wallet currency', async () => {
+        rememberWalletCurrency('user-1', 'NGN');
+        mockInsert.mockResolvedValue({ error: null });
+        const { getByLabelText, getByText } = setup(proposal);
+
+        fireEvent.press(getByLabelText('Confirm'));
+
+        await waitFor(() => expect(getByText('Logged to your spending.')).toBeTruthy());
+        expect(mockInsert).toHaveBeenCalledWith(expect.objectContaining({ currency_code: 'NGN', amount: 200 }));
+        rememberWalletCurrency('someone-else', 'USD');
     });
 
     it('dismiss calls onDismiss and unmounts the card without writing', () => {
