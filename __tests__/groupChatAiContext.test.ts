@@ -116,4 +116,68 @@ describe('group chat AI context', () => {
         });
         expect(lines.some((l) => l.startsWith('PLAN:'))).toBe(false);
     });
+
+    it('drops the redundant per-member breakdown when only one member is in the goal', async () => {
+        const due = new Date();
+        due.setDate(due.getDate() + 7 * 4);
+        const lines = await buildGroupChatAiContextLines({
+            goal: { name: 'Solo Fund', target_amount: 1000, current_amount: 200, target_date: due.toISOString().slice(0, 10), currency_code: 'GBP' },
+            goalNameFallback: 'Goal',
+            profile: { currency_code: 'GBP' },
+            contributions: [],
+            subGoals: [],
+            memberNames: [],
+            memberCount: 1, // a shared goal nobody else has joined yet
+        });
+        const plan = lines.find((l) => l.startsWith('PLAN:'));
+        expect(plan).toContain('per week for the group');
+        expect(plan).not.toContain('each across');
+        expect(plan).not.toContain('members'); // no plural dangling off a lone member
+    });
+
+    it('pluralizes "member" correctly in the passed-deadline branch', async () => {
+        const lines = await buildGroupChatAiContextLines({
+            goal: { name: 'Trip', target_amount: 3000, current_amount: 1000, target_date: '2020-01-01', currency_code: 'GBP' },
+            goalNameFallback: 'Goal',
+            profile: { currency_code: 'GBP' },
+            contributions: [],
+            subGoals: [],
+            memberNames: [],
+            memberCount: 1,
+        });
+        const plan = lines.find((l) => l.startsWith('PLAN:'));
+        expect(plan).toContain('across 1 member.');
+        expect(plan).not.toContain('1 members');
+    });
+
+    it('tells Atlas the PLAN line outranks a stale number in the member\'s own message', async () => {
+        const due = new Date();
+        due.setDate(due.getDate() + 7 * 4);
+        const ongoing = await buildGroupChatAiContextLines({
+            goal: { name: 'Trip', target_amount: 3000, current_amount: 1000, target_date: due.toISOString().slice(0, 10), currency_code: 'GBP' },
+            goalNameFallback: 'Goal',
+            profile: { currency_code: 'GBP' },
+            contributions: [], subGoals: [], memberNames: [], memberCount: 2,
+        });
+        expect(ongoing.some((l) => l.startsWith('PLAN NOTE:'))).toBe(true);
+
+        // No numeric weekly figure is ever asserted in the human ask once the
+        // date has passed or the goal is funded, so there's nothing to
+        // contradict — the note would just be noise there.
+        const passed = await buildGroupChatAiContextLines({
+            goal: { name: 'Trip', target_amount: 3000, current_amount: 1000, target_date: '2020-01-01', currency_code: 'GBP' },
+            goalNameFallback: 'Goal',
+            profile: { currency_code: 'GBP' },
+            contributions: [], subGoals: [], memberNames: [], memberCount: 2,
+        });
+        expect(passed.some((l) => l.startsWith('PLAN NOTE:'))).toBe(false);
+
+        const funded = await buildGroupChatAiContextLines({
+            goal: { name: 'Trip', target_amount: 1000, current_amount: 1000, target_date: due.toISOString().slice(0, 10), currency_code: 'GBP' },
+            goalNameFallback: 'Goal',
+            profile: { currency_code: 'GBP' },
+            contributions: [], subGoals: [], memberNames: [], memberCount: 2,
+        });
+        expect(funded.some((l) => l.startsWith('PLAN NOTE:'))).toBe(false);
+    });
 });

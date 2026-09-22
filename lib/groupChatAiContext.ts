@@ -115,13 +115,24 @@ export async function buildGroupChatAiContextLines(opts: {
             lines.push('PLAN: the goal is fully funded — nothing more is needed.');
         } else if (pace.passed) {
             lines.push(
-                `PLAN: the deadline has passed with ${fmt(pace.remaining, goalCurrency)} still to find${members ? ` across ${members} members` : ''}. Suggest a new date and what each member would need per week to hit it.`,
+                `PLAN: the deadline has passed with ${fmt(pace.remaining, goalCurrency)} still to find${members ? ` across ${members} member${members === 1 ? '' : 's'}` : ''}. Suggest a new date and what each member would need per week to hit it.`,
             );
         } else if (pace.weeksLeft > 0) {
             // (weeksLeft 0 while not passed = unparseable date; say nothing.)
-            const each = members ? ` — that is ${fmt(pace.perWeek / members, goalCurrency)} per week each across ${members} members` : '';
+            // Below 2 members the per-head split is just the group figure
+            // restated ("each across 1 members" also reads wrong), so say it once.
+            const each = members && members >= 2
+                ? ` — that is ${fmt(pace.perWeek / members, goalCurrency)} per week each across ${members} members`
+                : '';
             lines.push(
                 `PLAN: ${fmt(pace.remaining, goalCurrency)} still to find over ${pace.weeksLeft} week${pace.weeksLeft === 1 ? '' : 's'} = ${fmt(pace.perWeek, goalCurrency)} per week for the group${each}. Say this plainly: if everyone puts in that much each week, the goal is reached by the deadline. Offer a later date if that is more realistic.`,
+            );
+            // The human's own message may restate a slightly stale number (it
+            // was computed when the card last rendered, not at send time) —
+            // tell Atlas this freshly-fetched line wins so it never surfaces
+            // the mismatch as if something were wrong.
+            lines.push(
+                "PLAN NOTE: the PLAN line above is computed fresh, just now, from the live goal totals — it is the authoritative figure. If the member's own message restates a slightly different weekly amount, use the PLAN figure and don't flag the mismatch.",
             );
         }
     }

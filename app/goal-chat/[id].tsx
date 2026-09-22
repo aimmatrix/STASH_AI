@@ -699,7 +699,12 @@ export default function GoalChatScreen() {
                 // get_shared_goal_detail's roster is the real headcount (senderIds
                 // only covers members who have actually spoken), so "£50 between
                 // us" splits across the whole group, not just the talkative half.
-                const memberCount = contributors.length > 0 ? contributors.length : null;
+                // Deduped by user_id: the RPC UNIONs the creator with
+                // goal_contributors with no DISTINCT, so if the creator ever also
+                // picked up their own contributor row, a raw .length would double
+                // -count them and understate everyone's per-week share.
+                const uniqueMemberIds = new Set(contributors.map((c) => c.user_id));
+                const memberCount = uniqueMemberIds.size > 0 ? uniqueMemberIds.size : null;
 
                 const reply = await getGroupChatAdvice(
                     persona,
