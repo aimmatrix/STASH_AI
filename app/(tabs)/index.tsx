@@ -418,7 +418,7 @@ export default function DashboardScreen() {
   const { isOnline } = useNetwork();
   const bottomSheetRef = useRef<BottomSheet>(null);
   const debtSheetRef = useRef<BottomSheet>(null);
-  const [runwaySnapshot, setRunwaySnapshot] = useState<{ userId: string; state: RunwayState | null; error: string | null } | null>(null);
+  const [runwaySnapshot, setRunwaySnapshot] = useState<{ userId: string; state: RunwayState | null; error: string | null; loading: boolean } | null>(null);
   // True once PlanHomeSection is drawing its own headline number, so the
   // runway hero can stand down instead of showing a second one.
   const [planHomeReady, setPlanHomeReady] = useState(false);
@@ -2253,6 +2253,9 @@ export default function DashboardScreen() {
 
   const activeRunwayState = runwaySnapshot?.userId === user?.id ? runwaySnapshot?.state : null;
   const runwayUnavailable = runwaySnapshot?.userId === user?.id && !!runwaySnapshot?.error;
+  // The runway card draws nothing until its first read settles; the widget tip
+  // stacked under it waits for that too (see HomeWidgetNudge `ready`).
+  const runwaySettled = runwaySnapshot?.userId === user?.id && runwaySnapshot?.loading === false;
   const safeToSpendPages = useMemo(() => activeRunwayState || runwayUnavailable ? undefined : data?.safeToSpendPages, [activeRunwayState, runwayUnavailable, data?.safeToSpendPages]);
   const heroSafeToSpend = useMemo(
     () => (activeRunwayState ? activeRunwayState.todaySafeToSpend : runwayUnavailable ? 0 : safeToSpendPages?.length ? data?.safeToSpendDisplayTotal ?? 0 : data?.safeToSpend ?? 0),
@@ -3087,7 +3090,7 @@ export default function DashboardScreen() {
 
             {/* Retention: the same number, on the Home Screen. Dismissable,
                 iOS 17+ only (the widget extension's floor), self-gating. */}
-            <HomeWidgetNudge onOpenHowTo={() => setWidgetHowToOpen(true)} />
+            <HomeWidgetNudge ready={runwaySettled} onOpenHowTo={() => setWidgetHowToOpen(true)} />
 
             {/* Compact shortcuts keep the dashboard's money overview in view. */}
             <ScrollView

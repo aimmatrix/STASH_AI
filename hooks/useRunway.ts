@@ -73,6 +73,8 @@ export interface UseRunway {
      * strip that disagrees with the headline.
      */
     transactions: RunwayTxn[];
+    /** True until this user's first load settles. A refresh never raises it:
+     *  the last settled result stays on screen until the new one lands. */
     loading: boolean;
     error: string | null;
     /** Income that landed mid-stretch and hasn't been offered as a top-up yet. */
@@ -104,6 +106,12 @@ export function useRunway(userId: string | null | undefined, currencyCode: strin
     // The finale is a once-per-runway moment; this stops a refresh re-showing it.
     const finaleShownRef = useRef<string | null>(null);
 
+    // `loading` is raised only for a user's FIRST load (initial state, and the
+    // reset effect below on a user switch) — never by a refresh. Every surface
+    // gates on `loading && !state`, which for a user with no runway is true for
+    // the whole fetch, so a refresh that raised it unmounted the dashboard's
+    // "start a runway" card on every pull, focus and data change, and the card
+    // under it jumped into its slot until the fetch landed.
     const load = useCallback(async () => {
         const gen = ++genRef.current;
         if (!userId) {
@@ -112,7 +120,6 @@ export function useRunway(userId: string | null | undefined, currencyCode: strin
             setLoading(false);
             return;
         }
-        setLoading(true);
         try {
             // Every read below is a supabase-js call with no timeout of its own;
             // a hung request would otherwise pin `loading` forever (the dashboard
@@ -198,7 +205,7 @@ export function useRunway(userId: string | null | undefined, currencyCode: strin
     }, [userId]);
 
     useEffect(() => {
-        setRunway(null); setTransactions(EMPTY_TXNS); setSchedule(null); setError(null);
+        setRunway(null); setTransactions(EMPTY_TXNS); setSchedule(null); setError(null); setLoading(true);
         void load();
     }, [load]);
 

@@ -52,7 +52,9 @@ interface Props {
     compact?: boolean;
     refreshToken?: unknown;
     refreshing?: boolean;
-    onStateChange?: (value: { userId: string; state: RunwayState | null; error: string | null }) => void;
+    /** `loading` is true until the first read settles (useRunway) — the host
+     *  holds back anything stacked under this card until then. */
+    onStateChange?: (value: { userId: string; state: RunwayState | null; error: string | null; loading: boolean }) => void;
 }
 
 /** Bar colour tracks pace, not progress — green while the plan is holding. */
@@ -72,7 +74,7 @@ export default function RunwayWidget({ userId, onStateChange, compact = false, r
 
     const { state, loading, pendingTopup, finale } = runway;
 
-    useEffect(() => { onStateChange?.({ userId, state, error: runway.error }); }, [onStateChange, userId, state, runway.error]);
+    useEffect(() => { onStateChange?.({ userId, state, error: runway.error, loading }); }, [onStateChange, userId, state, runway.error, loading]);
 
     // The dashboard stays mounted while the user starts, tops up or abandons a
     // runway on app/runway.tsx or from the spending tab, so a mount-only fetch
@@ -147,8 +149,17 @@ export default function RunwayWidget({ userId, onStateChange, compact = false, r
         setSetupOpen(true);
     }, []);
 
-    // Nothing at all while the first load runs — an empty-state flash followed by
-    // a populated card reads as a bug.
+    // A retry leaves the error card up until the new read lands, so the button
+    // itself has to show the attempt is running — otherwise the tap looks dead.
+    const [retrying, setRetrying] = useState(false);
+    const retry = useCallback(() => {
+        setRetrying(true);
+        void refresh().finally(() => setRetrying(false));
+    }, [refresh]);
+
+    // Nothing at all while the FIRST load runs — an empty-state flash followed by
+    // a populated card reads as a bug. Refreshes never land here: useRunway only
+    // raises `loading` for a first load, so the card on screen stays put.
     if (loading && !state) return null;
     // ─── Error state ─────────────────────────────────────────────────────────
     // The load failed (bills, planned cashflows or transactions), so no number
@@ -159,9 +170,11 @@ export default function RunwayWidget({ userId, onStateChange, compact = false, r
                 <Text style={styles.title}>{compact ? translateUiString('Your daily allowance uses this plan') : t('runway_hero_title')}</Text>
                 <Text style={styles.body}>{t('runway_error_body')}</Text>
                 <Pressable
-                    style={styles.cta}
-                    onPress={() => void runway.refresh()}
+                    style={[styles.cta, retrying && styles.ctaBusy]}
+                    onPress={retry}
+                    disabled={retrying}
                     accessibilityRole="button"
+                    accessibilityState={{ busy: retrying, disabled: retrying }}
                     testID="runway-error-retry"
                 >
                     <Text style={styles.ctaText}>{t('runway_error_retry')}</Text>
@@ -336,6 +349,7 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
         backgroundColor: COLORS.emerald,
     },
+    ctaBusy: { opacity: 0.5 },
     ctaText: {
         color: accent.onAccent,
         fontSize: 16,

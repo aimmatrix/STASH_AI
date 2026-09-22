@@ -13,7 +13,7 @@
 import fs from 'fs';
 import path from 'path';
 import React from 'react';
-import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import HomeWidgetNudge, {
     HomeWidgetHowToSheet,
@@ -105,6 +105,26 @@ describe('HomeWidgetNudge', () => {
         const { queryByTestId } = render(<HomeWidgetNudge supported onOpenHowTo={jest.fn()} />);
         expect(getItem).toHaveBeenCalledWith(HOME_WIDGET_NUDGE_DISMISSED_KEY);
         expect(queryByTestId('home-widget-nudge')).toBeNull();
+    });
+
+    // Shown before the runway card above it settles, the tip sits in the runway
+    // card's slot and is then shoved down when that card lands — on every open.
+    it('waits for the card above to settle (ready) but reads its flag straight away', async () => {
+        const { queryByTestId, findByTestId, rerender } = render(
+            <HomeWidgetNudge supported ready={false} onOpenHowTo={jest.fn()} />,
+        );
+        await waitFor(() => expect(getItem).toHaveBeenCalledWith(HOME_WIDGET_NUDGE_DISMISSED_KEY));
+        await act(async () => { await Promise.resolve(); });
+        expect(queryByTestId('home-widget-nudge')).toBeNull();
+
+        rerender(<HomeWidgetNudge supported ready onOpenHowTo={jest.fn()} />);
+        expect(await findByTestId('home-widget-nudge')).toBeTruthy();
+        expect(getItem).toHaveBeenCalledTimes(1);
+    });
+
+    it('is gated on the runway card on the dashboard', () => {
+        const src = fs.readFileSync(path.join(__dirname, '..', 'app', '(tabs)', 'index.tsx'), 'utf8');
+        expect(src).toMatch(/<HomeWidgetNudge[^>]*\bready=\{runwaySettled\}/);
     });
 
     it('stays hidden once dismissed', async () => {

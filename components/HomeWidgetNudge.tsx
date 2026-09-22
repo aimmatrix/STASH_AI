@@ -17,6 +17,8 @@
 //     pointer stays until they say they're done with it.
 //   · renders nothing until the dismissal flag has been read — a card that
 //     flashes in and disappears reads as a bug.
+//   · renders nothing until the runway card above it has settled (`ready`),
+//     or it briefly takes that card's slot on every dashboard open.
 //
 // Shares the surface/border language of the runway card directly above it
 // (components/RunwayWidget.tsx) so the two read as one stack.
@@ -233,6 +235,14 @@ interface Props {
     /** Test seam only — production callers leave this to the platform check. */
     supported?: boolean;
     /**
+     * False until the card stacked ABOVE this one has settled. The runway card
+     * renders nothing during its first read, while this card's one storage read
+     * finishes almost at once — shown early, it sits in the runway card's slot
+     * and is then shoved down when that card lands. The flag read still starts
+     * on mount, so waiting costs nothing once the runway card is up.
+     */
+    ready?: boolean;
+    /**
      * Raised when the user taps the card. The sheet is deliberately NOT
      * rendered here — the dashboard owns it so it can mount it at the screen
      * root, outside the ScrollView this card lives in.
@@ -240,7 +250,7 @@ interface Props {
     onOpenHowTo: () => void;
 }
 
-export default function HomeWidgetNudge({ supported = homeWidgetNudgeSupported(), onOpenHowTo }: Props) {
+export default function HomeWidgetNudge({ supported = homeWidgetNudgeSupported(), ready = true, onOpenHowTo }: Props) {
     // null = flag not read yet → render nothing (no flash).
     const [dismissed, setDismissed] = useState<boolean | null>(null);
 
@@ -266,7 +276,7 @@ export default function HomeWidgetNudge({ supported = homeWidgetNudgeSupported()
         try { track('home_widget_nudge_dismissed'); } catch { /* best-effort */ }
     }, []);
 
-    if (!supported || dismissed !== false) return null;
+    if (!supported || !ready || dismissed !== false) return null;
 
     return (
         <>
