@@ -61,9 +61,11 @@ let mockGoalRow: Record<string, unknown> = {
 };
 
 // ---------- expo-router ----------
+// Route params are read per render so a test can hand the screen an `ask`.
+const mockParams: { current: Record<string, string> } = { current: { id: 'goal-1' } };
 jest.mock('expo-router', () => ({
-    useLocalSearchParams: () => ({ id: 'goal-1' }),
-    useRouter: () => ({ back: jest.fn() }),
+    useLocalSearchParams: () => mockParams.current,
+    useRouter: () => ({ back: jest.fn(), setParams: jest.fn() }),
 }));
 
 // The screen gates read-receipt marking on useIsFocused()/useFocusEffect;
@@ -299,6 +301,7 @@ beforeEach(async () => {
     mockContributions = [];
     mockGoalRow = { name: 'Trip to Tokyo', currency_code: 'GBP', currency_symbol: '£' };
     mockAuth.current = { id: 'me' };
+    mockParams.current = { id: 'goal-1' };
     mockCanScrollFull = false;
     mockProStatus.viewerIsPro = false;
     mockProStatus.proStatusLoading = false;
@@ -1002,5 +1005,70 @@ describe('GoalChatScreen — map mode banner', () => {
         const pin = await findByTestId('chat-nearby-button');
         await act(async () => { fireEvent.press(pin); });
         expect(queryByTestId('map-mode-banner')).toBeNull();
+    });
+});
+
+describe('GoalChatScreen — card-handed ask ("Let\'s plan" on a shared goal)', () => {
+    const ASK = "@atlas Let's make a plan for Trip to Tokyo. We have saved £1,200.00 of £3,000.00.";
+
+    function rosterOf(n: number) {
+        const ids = ['me', 'them', 'third', 'fourth'].slice(0, n);
+        return ids.map((user_id, i) => ({ user_id, display_name: user_id, is_creator: i === 0 }));
+    }
+
+    it('posts the ask as the member\'s own message and summons Atlas with the real headcount', async () => {
+        mockParams.current = { id: 'goal-1', ask: ASK };
+        const supabaseMock = require('../lib/supabase').supabase;
+        (supabaseMock.rpc as jest.Mock).mockImplementation((fn: string) => Promise.resolve({
+            data: fn === 'get_shared_goal_detail'
+                ? { contributors: rosterOf(3) }
+                : fn === 'get_member_profiles'
+                  ? [{ id: 'them', username: 'sarahj', avatar_url: null }]
+                  : null,
+            error: null,
+        }));
+        const { getGroupChatAdvice } = require('../lib/gemini_v2');
+        (getGroupChatAdvice as jest.Mock).mockResolvedValue({ text: 'Put in £50 each a week.', places_data: null });
+
+        render(<GoalChatScreen />);
+
+        // The question goes into the thread for everyone — not into the composer.
+        await waitFor(() => expect(mockGoalChat.send).toHaveBeenCalledTimes(1));
+        expect(mockGoalChat.send.mock.calls[0][0]).toBe(ASK);
+
+        // …and summons Atlas exactly like a typed @atlas, with the roster's headcount.
+        await waitFor(() => expect(getGroupChatAdvice).toHaveBeenCalledTimes(1));
+        const [persona, , prompt, , opts] = (getGroupChatAdvice as jest.Mock).mock.calls[0];
+        expect(persona).toBe('atlas');
+        expect(prompt).toContain("Let's make a plan for Trip to Tokyo");
+        expect(opts.memberCount).toBe(3);
+
+        // Atlas's answer is posted to the group, not shown on this device only.
+        await waitFor(() => expect(mockGoalChat.sendAiReply).toHaveBeenCalledTimes(1));
+        expect(mockGoalChat.sendAiReply.mock.calls[0][0]).toBe('Put in £50 each a week.');
+    });
+
+    it('fires the ask once, not again on re-render', async () => {
+        mockParams.current = { id: 'goal-1', ask: ASK };
+        const supabaseMock = require('../lib/supabase').supabase;
+        (supabaseMock.rpc as jest.Mock).mockImplementation((fn: string) => Promise.resolve({
+            data: fn === 'get_shared_goal_detail' ? { contributors: rosterOf(2) } : null,
+            error: null,
+        }));
+        const screen = render(<GoalChatScreen />);
+        await waitFor(() => expect(mockGoalChat.send).toHaveBeenCalledTimes(1));
+        await act(async () => { screen.rerender(<GoalChatScreen />); });
+        expect(mockGoalChat.send).toHaveBeenCalledTimes(1);
+    });
+
+    it('sends nothing on a plain open', async () => {
+        const supabaseMock = require('../lib/supabase').supabase;
+        (supabaseMock.rpc as jest.Mock).mockImplementation((fn: string) => Promise.resolve({
+            data: fn === 'get_shared_goal_detail' ? { contributors: rosterOf(2) } : null,
+            error: null,
+        }));
+        render(<GoalChatScreen />);
+        await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+        expect(mockGoalChat.send).not.toHaveBeenCalled();
     });
 });

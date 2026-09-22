@@ -23,6 +23,7 @@ import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import { translateUiString } from '../lib/i18n/translationStore';
 import type { Goal } from '../hooks/useGoals';
 import { assessGoalPace, shouldNudgeGoal, type GoalPaceRisk } from '../lib/goalPriority';
+import { goalPlanRoute } from '../lib/goalPlanRoute';
 import { getLastGoalNudgeAt, markGoalNudged } from '../lib/goalNudgeStore';
 
 const MS_PER_WEEK = 1000 * 60 * 60 * 24 * 7;
@@ -131,7 +132,16 @@ export function GoalPaceRiskCard({ goals, currencyCode }: Props) {
                 {translateUiString('/week to land on time — or push the date.')}
             </Text>
 
-            <Pressable accessibilityRole="button" onPress={() => router.push({ pathname: '/assistant/atlas', params: { ask: `Help me get ${goal.name} back on track. My target is ${formatMoney(goal.target_amount, currency)}, saved ${formatMoney(goal.current_amount, currency)}, due ${goal.target_date}. The current pace is short by ${formatMoney(risk.shortfallPerWeek, currency)} per week. Suggest an affordable weekly contribution after bills, explain the impact on my daily allowance and offer a later date if that is more realistic.` } } as never)}>
+            <Pressable accessibilityRole="button" onPress={() => router.navigate(goalPlanRoute({
+                // Shared goal → its group chat, so the plan is for everyone;
+                // personal goal → the 1:1 Atlas chat. See lib/goalPlanRoute.ts.
+                // navigate dedupes a double tap onto one screen (push would
+                // post the shared ask twice).
+                goal,
+                currency,
+                perWeek: risk.requiredPerWeek,
+                shortfallPerWeek: risk.shortfallPerWeek,
+            }) as never)}>
                 <Text style={styles.body}>Work out a plan with Atlas →</Text>
             </Pressable>
             <View style={styles.actions}>

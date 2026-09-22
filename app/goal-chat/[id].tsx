@@ -153,7 +153,10 @@ function detectMention(body: string): AssistantPersona | null {
 const GROUP_NEARBY_ENABLED_KEY = 'groupChatNearbyEnabled';
 
 export default function GoalChatScreen() {
-    const params = useLocalSearchParams<{ id: string }>();
+    // `ask` — a question handed in by a goal card ("Let's plan" on a SHARED
+    // goal). It is posted as the tapper's own message, so every member sees
+    // it, and it summons Atlas the same way a typed @atlas would.
+    const params = useLocalSearchParams<{ id: string; ask?: string }>();
     const goalId = (params?.id as string) || '';
     const router = useRouter();
     const { user, nickname: authNickname, username: authUsername } = useAuth();
@@ -194,6 +197,9 @@ export default function GoalChatScreen() {
     const [goalName, setGoalName] = useState<string>('');
     const [goalMeta, setGoalMeta] = useState<GoalMeta | null>(null);
     const [contributors, setContributors] = useState<Contributor[]>([]);
+    // True once get_shared_goal_detail has answered (or failed) — the auto-ask
+    // below waits for it so Atlas's per-member split uses the real headcount.
+    const [rosterReady, setRosterReady] = useState(false);
     const [membersOpen, setMembersOpen] = useState(false);
     // Caller's friend graph, loaded lazily when the members sheet opens, so each
     // member row can show an "Add" button if they're not a friend yet.
@@ -334,12 +340,20 @@ export default function GoalChatScreen() {
                 setContributors(rows.filter((c) => c && c.user_id));
             } catch {
                 // Non-fatal: header just shows no member stack.
+            } finally {
+                if (alive) setRosterReady(true);
             }
         })();
         return () => {
             alive = false;
         };
     }, [goalId]);
+    // A roster RPC that never settles must not swallow a card-handed ask;
+    // after this long the auto-ask fires with whatever headcount we have.
+    useEffect(() => {
+        const t = setTimeout(() => setRosterReady(true), 4000);
+        return () => clearTimeout(t);
+    }, []);
 
     // Bump goal_chat_views.last_viewed_at on mount AND whenever a brand-new
     // message arrives via realtime while we're on this screen. Keeps the
@@ -641,6 +655,7 @@ export default function GoalChatScreen() {
                     contributions: groupCtx.contributions,
                     subGoals: groupCtx.subGoals,
                     memberNames,
+                    memberCount: contributors.length > 0 ? contributors.length : null,
                 });
 
                 const userContext = [
@@ -873,14 +888,14 @@ export default function GoalChatScreen() {
         pendingRef.current.forEach((a) => void deleteChatAttachment(a.path));
     }, []);
 
-    const handleSend = useCallback(async () => {
-        const v = input.trim();
-        const atts = pendingAttachments;
+    // The send itself, independent of the composer: the composer's send button
+    // and the card-handed `ask` both go through here.
+    const submitText = useCallback(async (
+        v: string,
+        replyContext: ReplyState | null,
+        atts: ChatAttachment[],
+    ) => {
         if ((!v && atts.length === 0) || sending) return;
-        const replyContext = replyTo;
-        setInput('');
-        setReplyTo(null);
-        setPendingAttachments([]);
 
         const myLabel = (() => {
             const me = profiles[user?.id ?? ''];
@@ -942,7 +957,52 @@ export default function GoalChatScreen() {
             if (replyContext) setReplyTo(replyContext);
             if (atts.length) setPendingAttachments(atts);
         }
-    }, [input, pendingAttachments, send, sending, handleAiMention, viewerIsPro, replyTo, profiles, user?.id]);
+    }, [send, sending, handleAiMention, viewerIsPro, profiles, user?.id]);
+
+    const handleSend = useCallback(async () => {
+        const v = input.trim();
+        const atts = pendingAttachments;
+        if ((!v && atts.length === 0) || sending) return;
+        const replyContext = replyTo;
+        setInput('');
+        setReplyTo(null);
+        setPendingAttachments([]);
+        await submitText(v, replyContext, atts);
+    }, [input, pendingAttachments, sending, replyTo, submitText]);
+
+    // Card-handed auto-ask (mirror of /assistant/[id].tsx's `ask` param).
+    // Captured once and cleared from the URL so navigating back doesn't
+    // re-post it; fired once the thread, the roster and the signed-in user
+    // are all ready, so the message lands in the right place with the right
+    // headcount. The composer stays empty throughout.
+    const autoAskRef = useRef<string | null>(null);
+    const autoAskArmedRef = useRef(false);
+    useEffect(() => {
+        const ask = typeof params.ask === 'string' ? params.ask.trim() : '';
+        if (ask && !autoAskArmedRef.current) {
+            autoAskArmedRef.current = true;
+            autoAskRef.current = ask;
+            try { router.setParams({ ask: '' } as never); } catch { /* non-fatal */ }
+        }
+    }, [params.ask, router]);
+    useEffect(() => {
+        if (!autoAskRef.current || loading || !rosterReady || sending || !user?.id) return;
+        const firing = autoAskRef.current;
+        autoAskRef.current = null;
+        void (async () => {
+            // Gate BEFORE posting (as the 1:1 chat does): out of quota, the
+            // group must not see an @atlas question that never gets answered.
+            const quota = await canUseAtlas();
+            if (!quota.allowed) {
+                setAiSummonerBanner(
+                    translateUiString('Daily coach message limit reached. Upgrade to Pro for unlimited replies.'),
+                );
+                openPaywall('atlasUnlimited');
+                return;
+            }
+            await submitText(firing, null, []);
+        })();
+    }, [loading, rosterReady, sending, user?.id, submitText, openPaywall]);
 
     // D5 — remembers a jump target that wasn't in the loaded page yet, so the
     // effect below can retry once loadOlder() brings more history in. Capped

@@ -36,6 +36,7 @@ import { Text } from './Text';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import { Goal } from '../hooks/useGoals';
 import { computeEventPace } from '../lib/goalDeadlines';
+import { goalPlanRoute } from '../lib/goalPlanRoute';
 import { eventCountdownParts, isDatedGoal } from '../lib/goalEvents';
 import { translateUiString } from '../lib/i18n/translationStore';
 
@@ -114,14 +115,18 @@ export function GoalProgressCard({
             : `${formatMoney(eventPace.perWeek, goalCurrency)}/${translateUiString('week keeps you on track')}`;
     }, [completed, eventPace, goalCurrency]);
 
+    // A shared goal's plan is posted into the group chat for every member;
+    // a personal goal opens the 1:1 chat. lib/goalPlanRoute.ts decides.
+    // navigate, not push: a double tap must land on ONE chat screen, or the
+    // shared ask would be posted to the group twice.
     const openAtlas = () => {
         if (!eventPace) return;
-        router.push({
-            pathname: '/assistant/atlas',
-            params: {
-                ask: `Help me make a realistic plan for my goal ${goal.name}. I have saved ${formatMoney(goal.current_amount, goalCurrency)} of ${formatMoney(goal.target_amount, goalCurrency)}, with target date ${goal.target_date}. ${eventPace.passed ? 'The date has passed; help me choose a new date or retire the goal without losing my savings.' : `It needs ${formatMoney(eventPace.perWeek, goalCurrency)} per week now.`} Compare that with what I can afford after bills and other goals. Suggest a specific weekly amount and an alternative date if needed; explain the trade-off and ask before changing anything.`,
-            },
-        } as never);
+        router.navigate(goalPlanRoute({
+            goal,
+            currency: goalCurrency,
+            perWeek: eventPace.perWeek,
+            passed: eventPace.passed,
+        }) as never);
     };
 
     const countdown = !completed && isDated && eventPace && goal.target_date

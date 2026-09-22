@@ -1,5 +1,6 @@
 import { formatMoney, SUPPORTED_CURRENCIES, type CurrencyCode } from '../constants/Currencies';
 import { convertAmount } from './exchangeRates';
+import { computeEventPace } from './goalDeadlines';
 
 export interface GroupChatGoalRow {
     name: string;
@@ -47,6 +48,12 @@ export async function buildGroupChatAiContextLines(opts: {
     contributions: Array<{ amount: number }>;
     subGoals: Array<{ name: string; target_amount: number | null; current_amount: number | null }>;
     memberNames: string[];
+    /**
+     * Real headcount from get_shared_goal_detail (memberNames only covers
+     * members who have spoken). Drives the per-member split below so "each of
+     * you puts in X a week" is arithmetic, not a guess.
+     */
+    memberCount?: number | null;
 }): Promise<string[]> {
     const viewerCurrency = resolveCurrencyCode(opts.profile?.currency_code, 'GBP');
     const goalCurrency = resolveCurrencyCode(opts.goal?.currency_code, viewerCurrency);
@@ -90,6 +97,33 @@ export async function buildGroupChatAiContextLines(opts: {
         lines.push(goalLine);
     } else {
         lines.push(`GROUP GOAL: ${opts.goalNameFallback}`);
+    }
+
+    // The plan, pre-computed: what the group as a whole and each member must
+    // put in per week to land on the date. Atlas is asked to plan for the
+    // group in "Let's plan" flows (lib/goalPlanRoute.ts), and without this it
+    // divides by whoever happens to be in the transcript.
+    if (opts.goal && opts.goal.target_date && Number(opts.goal.target_amount ?? 0) > 0) {
+        const pace = computeEventPace({
+            target_amount: Number(opts.goal.target_amount ?? 0),
+            current_amount: Number(opts.goal.current_amount ?? 0),
+            target_date: opts.goal.target_date,
+            currency_code: goalCurrency,
+        });
+        const members = opts.memberCount && opts.memberCount > 0 ? Math.floor(opts.memberCount) : null;
+        if (pace.funded) {
+            lines.push('PLAN: the goal is fully funded — nothing more is needed.');
+        } else if (pace.passed) {
+            lines.push(
+                `PLAN: the deadline has passed with ${fmt(pace.remaining, goalCurrency)} still to find${members ? ` across ${members} members` : ''}. Suggest a new date and what each member would need per week to hit it.`,
+            );
+        } else if (pace.weeksLeft > 0) {
+            // (weeksLeft 0 while not passed = unparseable date; say nothing.)
+            const each = members ? ` — that is ${fmt(pace.perWeek / members, goalCurrency)} per week each across ${members} members` : '';
+            lines.push(
+                `PLAN: ${fmt(pace.remaining, goalCurrency)} still to find over ${pace.weeksLeft} week${pace.weeksLeft === 1 ? '' : 's'} = ${fmt(pace.perWeek, goalCurrency)} per week for the group${each}. Say this plainly: if everyone puts in that much each week, the goal is reached by the deadline. Offer a later date if that is more realistic.`,
+            );
+        }
     }
 
     if (opts.subGoals.length > 0) {
