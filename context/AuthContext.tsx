@@ -156,12 +156,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setRetryTick((n) => n + 1);
     }, []);
 
-    // Returns boolean when known, null when unknown (timeout/network error with no
-    // cached fallback). The caller MUST NOT flip the state to false on null —
-    // otherwise a flaky-network user with completed onboarding gets looped back
-    // into the onboarding flow. Successful reads are cached so a future timeout
-    // can resolve against the last-known truth instead of defaulting to false.
-    const fetchProfileStatus = useCallback(async (userId: string): Promise<boolean | null> => {
+    // `completed` is boolean when known, null when unknown (timeout/network error
+    // with no cached fallback). The caller MUST NOT flip the state to false on
+    // null — otherwise a flaky-network user with completed onboarding gets looped
+    // back into the onboarding flow. Successful reads are cached so a future
+    // timeout can resolve against the last-known truth instead of defaulting to
+    // false; that cached answer comes back with `fromServer: false`, and the
+    // profile fields (username, avatar, ...) stay unread.
+    const fetchProfileStatus = useCallback(async (userId: string): Promise<{ completed: boolean | null; fromServer: boolean }> => {
         const readCache = async (): Promise<boolean | null> => {
             try {
                 const cached = await AsyncStorage.getItem(LAST_KNOWN_ONBOARDING_KEY(userId));
@@ -182,13 +184,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             if (result === AUTH_BOOTSTRAP_TIMEOUT) {
                 const cached = await readCache();
                 console.warn(`[Auth] Profile status check timed out (${PROFILE_STATUS_TIMEOUT_MS} ms). Cache fallback: ${cached === null ? 'unknown' : cached}.`);
-                return cached;
+                return { completed: cached, fromServer: false };
             }
 
             if (result.error) {
                 const cached = await readCache();
                 console.warn('[Auth] Profile status check failed:', result.error.message, '— cache fallback:', cached === null ? 'unknown' : cached);
-                return cached;
+                return { completed: cached, fromServer: false };
             }
 
             setUsername(result.data?.username ?? null);
@@ -199,11 +201,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             setIsVerified(!!result.data?.is_verified);
             const completed = !!result.data?.has_completed_onboarding;
             AsyncStorage.setItem(LAST_KNOWN_ONBOARDING_KEY(userId), completed ? '1' : '0').catch(() => {});
-            return completed;
+            return { completed, fromServer: true };
         } catch (err) {
             const cached = await readCache();
             console.warn('[Auth] Profile status check threw:', err, '— cache fallback:', cached === null ? 'unknown' : cached);
-            return cached;
+            return { completed: cached, fromServer: false };
         }
     }, []);
 
@@ -211,6 +213,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         let active = true;
         let authApplyVersion = 0;
         let authEventSeen = false;
+        // The user id whose onboarding status came from the server and is
+        // applied. Supabase re-delivers the same user on every token refresh
+        // (hourly, and when the app returns after an hour or more away);
+        // resetting the status to null and re-reading it then dropped every
+        // `=== true` gate for up to PROFILE_STATUS_TIMEOUT_MS — it cancelled live
+        // voice recordings (2026-09-22). Keyed by id: the user OBJECT is new on
+        // every refresh.
+        let onboardingKnownFor: string | null = null;
 
         // Check current session — with a timeout guard so the spinner never
         // hangs indefinitely if Supabase is slow to respond. On cold start,
@@ -274,6 +284,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             setSessionCheckTimedOut(!!options.timedOut);
 
             if (!nextUser) {
+                onboardingKnownFor = null;
                 setHasCompletedOnboarding(null);
                 setUsername(null);
                 setUsernameLastChangedAt(null);
@@ -285,20 +296,35 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 return;
             }
 
-            setHasCompletedOnboarding(null);
             warmAuthenticatedServices(nextUser);
+
+            // Same user, status already answered by the server: a token
+            // refresh, a foreground session recovery, a re-auth in a settings
+            // sheet. Onboarding did not change, so keep the status and skip
+            // the re-read.
+            if (nextUser.id === onboardingKnownFor) {
+                setIsLoading(false);
+                return;
+            }
+
+            onboardingKnownFor = null;
+            setHasCompletedOnboarding(null);
 
             if (!options.waitForProfile) {
                 setIsLoading(false);
             }
 
-            const completed = await fetchProfileStatus(nextUser.id);
+            const { completed, fromServer } = await fetchProfileStatus(nextUser.id);
             if (!active || version !== authApplyVersion) return;
 
             // null = unknown (timeout/network error with no cache). Leave the
             // state at null so the protected-route hook waits instead of routing
             // the user back through onboarding on a flaky network.
             if (completed !== null) {
+                // Only a server answer settles it. A cached one (slow or
+                // offline launch) may be stale and left the profile fields
+                // unread, so the next auth event must read again.
+                if (fromServer) onboardingKnownFor = nextUser.id;
                 setHasCompletedOnboarding(completed);
                 // Onboarding draft handoff — the ONLY place that knows
                 // (userId, completed) atomically. A returning user's device

@@ -1,0 +1,326 @@
+/**
+ * __tests__/authContextTokenRefresh.test.tsx
+ *
+ * Regression coverage for the onboarding status in context/AuthContext.tsx.
+ *
+ * applySession runs for EVERY onAuthStateChange event. It used to reset
+ * hasCompletedOnboarding to null and re-read the profile each time, so the
+ * hourly TOKEN_REFRESHED — and the refresh that fires when the app returns
+ * from an hour or more in the background — blanked the flag for up to
+ * PROFILE_STATUS_TIMEOUT_MS. Every gate on `=== true` read that as "not
+ * ready": app/voice-expense.tsx cancelled a live recording (2026-09-22) and
+ * UsernameGateMount unmounted its modal mid-typing.
+ *
+ * These tests pin:
+ *   - a token refresh for the same user keeps a known status, with no
+ *     re-read, and still adopts the refreshed session
+ *   - a user switch resets the status and re-reads it for the new user
+ *   - switching away and back does not reuse the first user's status
+ *   - signing out and back in as the same user re-reads the status
+ *   - an unknown status (read failed, nothing cached) is still re-read
+ *   - a status answered from the cache (slow or offline launch) is re-read
+ *     on the next event, which fills in the profile fields it left empty
+ *   - the password-recovery guard still ignores recovery sessions
+ */
+
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { act, renderHook, waitFor } from '@testing-library/react-native';
+import { AuthProvider, useAuth } from '../context/AuthContext';
+import { claimDraft } from '../lib/onboardingDraft';
+import { isPasswordRecoveryInProgress } from '../lib/recoveryFlow';
+
+type TestSession = {
+    access_token: string;
+    user: { id: string; is_anonymous: boolean; created_at: string };
+};
+type AuthHandler = (event: string, session: TestSession | null) => void;
+type ProfileReply = {
+    data: { has_completed_onboarding: boolean; username: string } | null;
+    error: { message: string } | null;
+};
+
+const mockAuthHandlers: AuthHandler[] = [];
+/** The session supabase.auth.getSession() restores on mount. */
+const mockBoot: { session: TestSession | null } = { session: null };
+/** User id of every profiles read, in order. */
+const mockProfileReads: string[] = [];
+/** has_completed_onboarding per user. A user missing here gets a read error. */
+const mockOnboarded: Record<string, boolean> = {};
+/** While `on`, profile reads stay pending until the test answers them. */
+const mockHold: { on: boolean; waiting: (() => void)[] } = { on: false, waiting: [] };
+const mockRouter = { replace: jest.fn() };
+
+function mockReadProfile(userId: string): Promise<ProfileReply> {
+    mockProfileReads.push(userId);
+    const reply = (): ProfileReply =>
+        userId in mockOnboarded
+            ? { data: { has_completed_onboarding: mockOnboarded[userId], username: `${userId}-name` }, error: null }
+            : { data: null, error: { message: 'network down' } };
+    if (!mockHold.on) return Promise.resolve(reply());
+    return new Promise((resolve) => {
+        mockHold.waiting.push(() => resolve(reply()));
+    });
+}
+
+jest.mock('../lib/supabase', () => ({
+    supabase: {
+        auth: {
+            getSession: jest.fn(async () => ({ data: { session: mockBoot.session } })),
+            onAuthStateChange: jest.fn((handler: AuthHandler) => {
+                mockAuthHandlers.push(handler);
+                return { data: { subscription: { unsubscribe: jest.fn() } } };
+            }),
+            signOut: jest.fn(async () => ({ error: null })),
+        },
+        from: jest.fn(() => {
+            let userId = '';
+            const builder = {
+                select: () => builder,
+                eq: (_column: string, value: string) => {
+                    userId = value;
+                    return builder;
+                },
+                single: () => mockReadProfile(userId),
+            };
+            return builder;
+        }),
+    },
+}));
+
+// Native-backed modules the provider imports; none are under test here.
+jest.mock('expo-router', () => ({
+    useSegments: () => ['(tabs)'],
+    useRouter: () => mockRouter,
+    useRootNavigationState: () => ({ key: 'root' }),
+}));
+jest.mock('expo-web-browser', () => ({
+    maybeCompleteAuthSession: jest.fn(),
+    openAuthSessionAsync: jest.fn(),
+}));
+jest.mock('expo-auth-session', () => ({ makeRedirectUri: jest.fn(() => 'stashai://auth-callback') }));
+jest.mock('expo-apple-authentication', () => ({
+    signInAsync: jest.fn(),
+    AppleAuthenticationScope: { FULL_NAME: 0, EMAIL: 1 },
+}));
+jest.mock('expo-notifications', () => ({
+    cancelAllScheduledNotificationsAsync: jest.fn(async () => undefined),
+}));
+jest.mock('../lib/referral', () => ({ resetReferralSessionState: jest.fn() }));
+jest.mock('../lib/recoveryFlow', () => ({
+    isPasswordRecoveryInProgress: jest.fn(() => false),
+    consumeRecoveryPendingMarker: jest.fn(async () => false),
+}));
+jest.mock('../lib/subscription', () => ({
+    initRevenueCat: jest.fn(async () => undefined),
+    logOutRevenueCat: jest.fn(async () => undefined),
+    resetProSyncState: jest.fn(),
+}));
+jest.mock('../lib/notificationService', () => ({
+    registerPushToken: jest.fn(async () => undefined),
+    refreshPushTokenIfGranted: jest.fn(async () => undefined),
+}));
+jest.mock('../lib/lastActive', () => ({ touchLastActive: jest.fn(async () => undefined) }));
+jest.mock('../lib/posthog', () => ({ posthog: { identify: jest.fn(), reset: jest.fn() } }));
+jest.mock('../lib/analytics', () => ({
+    Analytics: new Proxy({}, { get: () => jest.fn() }),
+    trackSignUpIfNew: jest.fn(async () => undefined),
+}));
+jest.mock('../hooks/useSolonCharacter', () => ({ resetSolonCharacterStore: jest.fn() }));
+jest.mock('../lib/cache/persistentCache', () => ({ invalidate: jest.fn(async () => undefined) }));
+jest.mock('../lib/widgetSnapshot', () => ({ clearWidgetSnapshot: jest.fn() }));
+jest.mock('../lib/deviceHistory', () => ({
+    hasSignedInBefore: jest.fn(async () => true),
+    markSignedIn: jest.fn(async () => undefined),
+}));
+jest.mock('../lib/onboardingDraft', () => ({
+    clearDraft: jest.fn(async () => undefined),
+    claimDraft: jest.fn(async () => undefined),
+}));
+jest.mock('../lib/plan/planDraft', () => ({ clearPlanDraft: jest.fn(async () => undefined) }));
+jest.mock('../lib/plan/planHome', () => ({ clearPlanHome: jest.fn(async () => undefined) }));
+
+/**
+ * A NEW session and user object on every call: supabase-js re-issues both on
+ * each refresh, and reusing one object would hide reference-keyed bugs.
+ */
+function sessionFor(userId: string, accessToken: string): TestSession {
+    return {
+        access_token: accessToken,
+        user: { id: userId, is_anonymous: false, created_at: '2026-01-01T00:00:00Z' },
+    };
+}
+
+/** Deliver an auth event to the provider's listener, as supabase-js does. */
+const emit = (event: string, session: TestSession | null) =>
+    act(async () => {
+        mockAuthHandlers[mockAuthHandlers.length - 1](event, session);
+    });
+
+/** Answer every held profile read. */
+const answerHeldReads = () =>
+    act(async () => {
+        mockHold.on = false;
+        for (const answer of mockHold.waiting.splice(0)) answer();
+    });
+
+/**
+ * Mount the provider with `userId`'s session restored from storage, then wait
+ * for the listener to register and the cold-start profile read to settle.
+ * `statuses` records hasCompletedOnboarding on every render.
+ */
+async function renderSignedIn(userId: string) {
+    mockBoot.session = sessionFor(userId, 'token-1');
+    const statuses: (boolean | null)[] = [];
+    const { result } = renderHook(
+        () => {
+            const auth = useAuth();
+            statuses.push(auth.hasCompletedOnboarding);
+            return auth;
+        },
+        { wrapper: AuthProvider },
+    );
+    await waitFor(() => {
+        expect(mockAuthHandlers).toHaveLength(1);
+        expect(result.current.isLoading).toBe(false);
+    });
+    return { result, statuses };
+}
+
+beforeEach(async () => {
+    jest.clearAllMocks();
+    jest.mocked(isPasswordRecoveryInProgress).mockReturnValue(false);
+    mockAuthHandlers.length = 0;
+    mockProfileReads.length = 0;
+    for (const id of Object.keys(mockOnboarded)) delete mockOnboarded[id];
+    mockHold.on = false;
+    mockHold.waiting.length = 0;
+    await AsyncStorage.clear();
+});
+
+afterEach(async () => {
+    // Nothing held may outlive its test (each read carries a 6 s timeout).
+    await answerHeldReads();
+});
+
+describe('AuthContext onboarding status across auth events', () => {
+    it('keeps a known status through a token refresh, without re-reading the profile', async () => {
+        mockOnboarded['user-a'] = true;
+        const { result, statuses } = await renderSignedIn('user-a');
+        expect(result.current.hasCompletedOnboarding).toBe(true);
+        expect(mockProfileReads).toEqual(['user-a']);
+
+        // Hold any re-read open, so a reset to null would still show afterwards.
+        mockHold.on = true;
+        const rendersBefore = statuses.length;
+        await emit('TOKEN_REFRESHED', sessionFor('user-a', 'token-2'));
+
+        expect(statuses.slice(rendersBefore)).not.toContain(null);
+        expect(result.current.hasCompletedOnboarding).toBe(true);
+        expect(mockProfileReads).toEqual(['user-a']);
+        // The refreshed session itself is still adopted.
+        expect(result.current.session?.access_token).toBe('token-2');
+        expect(result.current.isLoading).toBe(false);
+    });
+
+    it('resets the status and re-reads it when a different user signs in', async () => {
+        mockOnboarded['user-a'] = true;
+        mockOnboarded['user-b'] = false;
+        const { result } = await renderSignedIn('user-a');
+
+        mockHold.on = true;
+        await emit('SIGNED_IN', sessionFor('user-b', 'token-b'));
+
+        // A's answer must never stand in for B's while B's profile loads.
+        expect(result.current.user?.id).toBe('user-b');
+        expect(result.current.hasCompletedOnboarding).toBeNull();
+        expect(mockProfileReads).toEqual(['user-a', 'user-b']);
+
+        await answerHeldReads();
+        await waitFor(() => expect(result.current.hasCompletedOnboarding).toBe(false));
+        expect(claimDraft).toHaveBeenCalledWith('user-b');
+    });
+
+    it('re-reads the first user after switching away and back', async () => {
+        mockOnboarded['user-a'] = true;
+        mockOnboarded['user-b'] = false;
+        const { result } = await renderSignedIn('user-a');
+
+        mockHold.on = true;
+        await emit('SIGNED_IN', sessionFor('user-b', 'token-b'));
+        await emit('SIGNED_IN', sessionFor('user-a', 'token-a2'));
+
+        // The switch to B reset the flag, so A's earlier answer is gone and
+        // must be read again rather than skipped as "already known".
+        expect(result.current.hasCompletedOnboarding).toBeNull();
+        expect(mockProfileReads).toEqual(['user-a', 'user-b', 'user-a']);
+
+        await answerHeldReads();
+        await waitFor(() => expect(result.current.hasCompletedOnboarding).toBe(true));
+    });
+
+    it('re-reads the status when the same user signs back in after signing out', async () => {
+        mockOnboarded['user-a'] = true;
+        const { result } = await renderSignedIn('user-a');
+
+        await emit('SIGNED_OUT', null);
+        expect(result.current.user).toBeNull();
+        expect(result.current.hasCompletedOnboarding).toBeNull();
+
+        mockHold.on = true;
+        await emit('SIGNED_IN', sessionFor('user-a', 'token-a2'));
+        expect(result.current.hasCompletedOnboarding).toBeNull();
+        expect(mockProfileReads).toEqual(['user-a', 'user-a']);
+
+        await answerHeldReads();
+        await waitFor(() => expect(result.current.hasCompletedOnboarding).toBe(true));
+    });
+
+    it('still re-reads on a token refresh while the status is unknown', async () => {
+        const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+        // The cold-start read fails and nothing is cached: status unknown.
+        const { result } = await renderSignedIn('user-c');
+        expect(result.current.hasCompletedOnboarding).toBeNull();
+
+        mockOnboarded['user-c'] = true; // the network is back
+        await emit('TOKEN_REFRESHED', sessionFor('user-c', 'token-2'));
+
+        expect(mockProfileReads).toEqual(['user-c', 'user-c']);
+        await waitFor(() => expect(result.current.hasCompletedOnboarding).toBe(true));
+        warn.mockRestore();
+    });
+
+    it('re-reads on the next event when the status only came from the cache', async () => {
+        const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+        // A slow or offline launch: the read fails, so the last-known answer is used.
+        await AsyncStorage.setItem('@stashai:last_known_onboarding:user-a', '1');
+        const { result } = await renderSignedIn('user-a');
+        expect(result.current.hasCompletedOnboarding).toBe(true);
+        expect(result.current.username).toBeNull();
+
+        mockOnboarded['user-a'] = true; // the network is back
+        await emit('TOKEN_REFRESHED', sessionFor('user-a', 'token-2'));
+
+        // A cached answer never settles the status: the profile is read again,
+        // which fills in the fields the failed read left empty.
+        expect(mockProfileReads).toEqual(['user-a', 'user-a']);
+        await waitFor(() => expect(result.current.username).toBe('user-a-name'));
+
+        // Once the server has answered, the next refresh is skipped.
+        await emit('TOKEN_REFRESHED', sessionFor('user-a', 'token-3'));
+        expect(mockProfileReads).toEqual(['user-a', 'user-a']);
+        warn.mockRestore();
+    });
+
+    it('still ignores a password-recovery session, even for the signed-in user', async () => {
+        mockOnboarded['user-a'] = true;
+        const { result } = await renderSignedIn('user-a');
+
+        jest.mocked(isPasswordRecoveryInProgress).mockReturnValue(true);
+        await emit('SIGNED_IN', sessionFor('user-a', 'recovery-token'));
+
+        // The guard runs before the same-user shortcut: a recovery session
+        // lives only on the supabase client and is never adopted by the app.
+        expect(result.current.session?.access_token).toBe('token-1');
+        expect(result.current.hasCompletedOnboarding).toBe(true);
+    });
+});
