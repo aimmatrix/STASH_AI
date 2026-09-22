@@ -10,11 +10,13 @@ import { supabase } from '../supabase';
 import { getFunctionAuthHeaders } from '../functionAuth';
 import { getCachedLanguage } from '../languageService';
 import type { WhisperConfidenceMeta } from '../voiceTurnLogic';
+import { setExpenseAudioActivity } from './expenseAudioGuard';
 
 import {
   checkVoiceSttBudget,
   commitVoiceSttUsage,
   VOICE_MAX_CLIP_MS,
+  sttTimeoutMs,
 } from './types';
 
 const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL!;
@@ -24,10 +26,19 @@ const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY!;
  * Overall deadline for one voice HTTP round trip, body read included. React
  * Native's fetch has no timeout of its own.
  */
-const VOICE_HTTP_TIMEOUT_MS = 30_000;
 
 let activeRecording: Audio.Recording | null = null;
 let maxDurationTimer: ReturnType<typeof setTimeout> | null = null;
+// Permission, audio-session setup, and createAsync can all outlive a cancel.
+// Count attempts rather than clearing a boolean on cancel, so an old attempt
+// holds the expense-dictation guard until it has disposed any late recorder.
+let pendingRecordingStarts = 0;
+let recordingStopInFlight = false;
+let recordingGeneration = 0;
+
+function syncExpenseAudioActivity(): void {
+  setExpenseAudioActivity('whisper-recording', !!activeRecording || pendingRecordingStarts > 0 || recordingStopInFlight);
+}
 
 export async function ensureMicrophonePermission(): Promise<boolean> {
   const { status } = await Audio.requestPermissionsAsync();
@@ -49,30 +60,44 @@ export async function prepareVoiceAudioSession(): Promise<void> {
  * `onMaxDuration` fires when `maxDurationMs` elapses (recording still running — caller should stop).
  */
 export async function startVoiceRecording(maxDurationMs: number, onMaxDuration?: () => void): Promise<void> {
-  if (activeRecording) {
+  if (activeRecording || pendingRecordingStarts > 0 || recordingStopInFlight) {
     throw new Error('Recording already in progress');
   }
-  const ok = await ensureMicrophonePermission();
-  if (!ok) throw new Error('Microphone permission is required to record voice.');
+  const generation = ++recordingGeneration;
+  pendingRecordingStarts += 1;
+  syncExpenseAudioActivity();
+  try {
+    const ok = await ensureMicrophonePermission();
+    if (!ok) throw new Error('Microphone permission is required to record voice.');
+    if (generation !== recordingGeneration) throw new Error('Recording cancelled');
 
-  await prepareVoiceAudioSession();
+    await prepareVoiceAudioSession();
+    if (generation !== recordingGeneration) throw new Error('Recording cancelled');
 
-  const { recording } = await Audio.Recording.createAsync(
-    Audio.RecordingOptionsPresets.HIGH_QUALITY,
-    (status) => {
-      if (!status.isRecording) return;
-      if (status.durationMillis >= maxDurationMs) {
-        onMaxDuration?.();
-      }
-    },
-    250,
-  );
-  activeRecording = recording;
+    const { recording } = await Audio.Recording.createAsync(
+      Audio.RecordingOptionsPresets.HIGH_QUALITY,
+      (status) => {
+        if (!status.isRecording) return;
+        if (status.durationMillis >= maxDurationMs) {
+          onMaxDuration?.();
+        }
+      },
+      250,
+    );
+    if (generation !== recordingGeneration) {
+      try { await recording.stopAndUnloadAsync(); } catch { /* cancelled while starting */ }
+      throw new Error('Recording cancelled');
+    }
+    activeRecording = recording;
 
-  if (maxDurationTimer) clearTimeout(maxDurationTimer);
-  maxDurationTimer = setTimeout(() => {
-    onMaxDuration?.();
-  }, maxDurationMs);
+    if (maxDurationTimer) clearTimeout(maxDurationTimer);
+    maxDurationTimer = setTimeout(() => {
+      onMaxDuration?.();
+    }, maxDurationMs);
+  } finally {
+    pendingRecordingStarts -= 1;
+    syncExpenseAudioActivity();
+  }
 }
 
 /** Stop and return URI + duration; resets internal ref. Empty clip if duration < 300ms yields no transcript upstream. */
@@ -85,20 +110,29 @@ export async function stopVoiceRecording(): Promise<{ uri: string; durationMs: n
   const rec = activeRecording;
   activeRecording = null;
   if (!rec) {
+    syncExpenseAudioActivity();
     return { uri: '', durationMs: 0 };
   }
-
-  const uri = rec.getURI() ?? '';
-  const status = await rec.stopAndUnloadAsync();
-  const durationMs = status.durationMillis ?? 0;
-  await Audio.setAudioModeAsync({
-    allowsRecordingIOS: false,
-    playsInSilentModeIOS: true,
-  });
-  return { uri, durationMs };
+  recordingStopInFlight = true;
+  syncExpenseAudioActivity();
+  try {
+    const uri = rec.getURI() ?? '';
+    const status = await rec.stopAndUnloadAsync();
+    const durationMs = status.durationMillis ?? 0;
+    await Audio.setAudioModeAsync({
+      allowsRecordingIOS: false,
+      playsInSilentModeIOS: true,
+    });
+    return { uri, durationMs };
+  } finally {
+    recordingStopInFlight = false;
+    syncExpenseAudioActivity();
+  }
 }
 
 export async function cancelVoiceRecording(): Promise<void> {
+  recordingGeneration += 1;
+  syncExpenseAudioActivity();
   try {
     await stopVoiceRecording();
   } catch {
@@ -219,7 +253,7 @@ export async function transcribeAudioDetailed(
   // call waiting on a transcription that never arrives. 'timed out' in the
   // message is what classifyVoiceError reads to retry instead of hanging up.
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), VOICE_HTTP_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), sttTimeoutMs(ms));
   let res: Response;
   let raw: string;
   try {

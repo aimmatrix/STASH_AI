@@ -25,6 +25,7 @@ import {
     type WhisperTranscription,
 } from './voice/whisper';
 import { stopVoicePlayback } from './voice/tts';
+import { acquireExpenseAudio } from './voice/expenseAudioGuard';
 import {
     appendTurn,
     createSpeechGate,
@@ -54,12 +55,12 @@ export type { TranscribeOptions, WhisperTranscription } from './voice/whisper';
 // createSpeechGate's adaptive ambient floor (+10 dB margin) and ~300ms sustain
 // instead of a tighter absolute number. The trailing-silence hold + min-recording
 // floor live in shouldEndpoint (lib/voiceTurnLogic.ts) so endpointing is adaptive
-// (short utterances keep the full hold; longer ones endpoint sooner).
+// (longer explanations receive extra thinking time).
 const SPEECH_THRESHOLD_DB = -50;       // absolute floor for the speech gate
 // A 12-second cap chopped ordinary explanations in half. Keep a defensive cap,
 // but make it long enough for a complete voice turn; users can still tap Send
 // to finish earlier and silence endpointing closes normal turns automatically.
-const MAX_RECORDING_MS = 45_000;
+const MAX_RECORDING_MS = 180_000;
 const NO_SPEECH_TIMEOUT_MS = 10_000;   // give up listening after 10s of no detected speech
 
 // Metering tick cadence (ms). Used both as the recorder's update interval and to
@@ -224,7 +225,8 @@ export async function startListening(opts: {
             (status) => {
                 if (!status.isRecording || resolved || myGen !== listenGeneration) return;
                 const m = typeof status.metering === 'number' ? status.metering : -160;
-                opts.onLevel?.(m);
+                // The gate skips non-finite ticks itself; the orb must never see NaN/-inf.
+                opts.onLevel?.(Number.isFinite(m) ? m : -160);
 
                 const tick = gate.feed(m);
                 if (tick.onset) {
@@ -245,13 +247,13 @@ export async function startListening(opts: {
                 const now = Date.now();
                 const elapsed = now - startedAt;
 
-                // Adaptive trailing-silence endpoint after speech (shaves dead air
-                // off most turns vs the old fixed 900ms; see shouldEndpoint).
+                // Wait through natural thinking pauses; silence itself must not
+                // make a short answer count as a long utterance.
                 if (hasSpoken && shouldEndpoint({
                     elapsedMs: elapsed,
                     msSinceLastSpeech: now - lastSpeechAt,
                     hadSpeech: hasSpoken,
-                    utteranceLenMs: now - firstSpeechAt,
+                    utteranceLenMs: lastSpeechAt - firstSpeechAt,
                     recentPeakDb: peakDb,
                 })) {
                     void finalize('silence');
@@ -291,8 +293,14 @@ export async function startListening(opts: {
         // finalize even if metering stalls. (stopHandle was previously declared
         // and cleared but NEVER set — this is the fix.)
         stopHandle = setTimeout(() => {
-            void finalize(hasSpoken ? 'silence' : 'noSpeech');
-        }, MAX_RECORDING_MS + 1000);
+            if (!hasSpoken) {
+                void finalize('noSpeech');
+                return;
+            }
+            stopHandle = setTimeout(() => {
+                void finalize('silence');
+            }, Math.max(1, MAX_RECORDING_MS + 1000 - (Date.now() - startedAt)));
+        }, NO_SPEECH_TIMEOUT_MS + 1000);
     } catch (err) {
         if (recording === myRec) recording = null;
         opts.onError(err instanceof Error ? err : new Error(String(err)));
@@ -479,4 +487,14 @@ export async function endCallTeardown(): Promise<void> {
     await cancelListening();
     await stopVoicePlayback();
     await prepareCallAudioSession(false);
+}
+
+/**
+ * Hold the dictation guard for one call screen's lifetime (greeting and async
+ * setup included). Returns the release; the screen calls it from its unmount
+ * cleanup and after any teardown. Reference-counted so a double-pushed screen
+ * can't unlock dictation while its twin still owns the mic.
+ */
+export function beginSolonCallAudioActivity(): () => void {
+    return acquireExpenseAudio('solon-call');
 }

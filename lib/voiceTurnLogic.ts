@@ -499,18 +499,15 @@ export function shouldResumeListeningOnUnmute(
 /** Floor below which we never auto-endpoint, mirroring MIN_RECORDING_MS. */
 export const ENDPOINT_MIN_MS = 800;
 /** Trailing-silence hold for a short utterance (Whisper benefits from context). */
-export const ENDPOINT_HOLD_SHORT_MS = 1500;
+export const ENDPOINT_HOLD_SHORT_MS = 2200;
 /** Trailing-silence hold once the utterance already has heft. */
-export const ENDPOINT_HOLD_LONG_MS = 1200;
-/** An utterance at/over this length is "long" and can endpoint on a shorter hold. */
+export const ENDPOINT_HOLD_LONG_MS = 3000;
+/** An utterance at/over this length is "long" and receives more thinking time. */
 export const ENDPOINT_LONG_UTTERANCE_MS = 1500;
 
 /**
- * Adaptive endpointing: should we stop recording now? Natural mid-sentence
- * pauses regularly exceed half a second, so the old 480ms long-turn hold could
- * cut a thought in two. Longer speech now gets 1.2s and short answers 1.5s,
- * which still feels conversational while preserving normal pauses and giving
- * Whisper useful trailing context. Never endpoints before the MIN floor.
+ * Allow thinking pauses: 2.2 seconds for short answers and 3 seconds for
+ * longer explanations. Loudness never shortens the user's turn.
  */
 export function shouldEndpoint(args: {
     elapsedMs: number;
@@ -523,11 +520,8 @@ export function shouldEndpoint(args: {
     if (args.elapsedMs < ENDPOINT_MIN_MS) return false;
 
     const isLong = args.utteranceLenMs >= ENDPOINT_LONG_UTTERANCE_MS;
-    // A clearly-voiced utterance (loud peak) that has now gone quiet is a strong
-    // falling edge — safe to endpoint a touch sooner even if not yet "long".
-    const strongFallingEdge = (args.recentPeakDb ?? -160) > -35 && args.elapsedMs >= 1100;
-
-    const hold = isLong || strongFallingEdge ? ENDPOINT_HOLD_LONG_MS : ENDPOINT_HOLD_SHORT_MS;
+    // Longer explanations need MORE thinking time, even after a loud syllable.
+    const hold = isLong ? ENDPOINT_HOLD_LONG_MS : ENDPOINT_HOLD_SHORT_MS;
     return args.msSinceLastSpeech >= hold;
 }
 
@@ -594,9 +588,16 @@ export function createSpeechGate(opts: {
 
     return {
         feed(db: number): SpeechGateTick {
+            // A non-finite tick (iOS can hand back -inf from averagePowerForChannel
+            // on a route change or interruption) carries no information. Skip it
+            // entirely: it must not refresh the speech clock, reset the run, or
+            // drag the floor. Returning `latched` here once held the mic open to
+            // the 3-minute cap because `latched` is a lifetime flag, not "speaking now".
+            if (!Number.isFinite(db)) return { isSpeech: false, onset: false, latched };
             if (floor == null) floor = Math.min(db, opts.thresholdDb);
 
-            const isSpeech = db > opts.thresholdDb && db >= floor + margin;
+            const continuationMargin = latched ? Math.min(margin, 6) : margin;
+            const isSpeech = db > opts.thresholdDb && db >= floor + continuationMargin;
 
             if (isSpeech) {
                 run += 1;
@@ -612,7 +613,7 @@ export function createSpeechGate(opts: {
                 onset = true;
             }
 
-            return { isSpeech, onset, latched };
+            return { isSpeech: isSpeech && (!latched || run >= latchTicks), onset, latched };
         },
         noiseFloorDb(): number {
             return floor ?? -160;

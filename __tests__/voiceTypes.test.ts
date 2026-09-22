@@ -46,3 +46,20 @@ describe('voice quotas', () => {
     expect(VOICE_PRO_TTS_CHARS_PER_DAY).toBe(25_000);
   });
 });
+
+describe('sttTimeoutMs — transcription deadline scales with the clip', () => {
+  const { sttTimeoutMs, VOICE_STT_TIMEOUT_BASE_MS, VOICE_STT_TIMEOUT_MAX_MS } = jest.requireActual('../lib/voice/types');
+  it('keeps the historic 30s floor for tiny clips', () => {
+    expect(sttTimeoutMs(0)).toBe(VOICE_STT_TIMEOUT_BASE_MS);
+    expect(sttTimeoutMs(2_000)).toBe(VOICE_STT_TIMEOUT_BASE_MS + 1_000);
+  });
+  it('REGRESSION: a 3-minute clip (the recording cap) gets far more than 30s', () => {
+    expect(sttTimeoutMs(180_000)).toBe(VOICE_STT_TIMEOUT_MAX_MS);
+    expect(sttTimeoutMs(45_000)).toBe(52_500);
+  });
+  it('is bounded and tolerant of garbage', () => {
+    expect(sttTimeoutMs(60 * 60 * 1000)).toBe(VOICE_STT_TIMEOUT_MAX_MS);
+    expect(sttTimeoutMs(-5)).toBe(VOICE_STT_TIMEOUT_BASE_MS);
+    expect(sttTimeoutMs(Number.NaN)).toBe(VOICE_STT_TIMEOUT_BASE_MS);
+  });
+});

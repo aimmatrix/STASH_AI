@@ -15,6 +15,8 @@
  * fires exactly once per utterance (natural end OR stop).
  */
 
+import { cachedGreetingAudio } from './greetingCache';
+import { registerExpensePlaybackProbe } from './expenseAudioGuard';
 import * as FileSystem from 'expo-file-system/legacy';
 import { Audio } from 'expo-av';
 
@@ -224,7 +226,8 @@ async function pruneOldTtsTempFiles(): Promise<void> {
     const entries = await FileSystem.readDirectoryAsync(dir);
     await Promise.all(
       entries
-        .filter((n) => n.startsWith('stash-tts-') && n.endsWith('.mp3'))
+        .filter((n) => (n.startsWith('stash-tts-') && n.endsWith('.mp3'))
+          || (n.startsWith('solon-greeting-') && n.endsWith('.tmp')))
         .map((n) => FileSystem.deleteAsync(`${dir}${n}`, { idempotent: true }).catch(() => {})),
     );
   } catch {
@@ -237,7 +240,17 @@ async function pruneOldTtsTempFiles(): Promise<void> {
  * end-signal exactly once if anything was actually playing/pending. Bumping the
  * chunk session makes any running chunked pipeline abort at its next checkpoint.
  */
+let pendingPlaybackStarts = 0;
+let pendingPlaybackStops = 0;
+registerExpensePlaybackProbe(() => pendingPlaybackStarts > 0 || pendingPlaybackStops > 0 || isVoicePlaybackActive());
+
 export async function stopVoicePlayback(): Promise<void> {
+  pendingPlaybackStops++;
+  try { await stopVoicePlaybackInternal(); }
+  finally { pendingPlaybackStops--; }
+}
+
+async function stopVoicePlaybackInternal(): Promise<void> {
   // Abort any chunked pipeline first so it stops scheduling more chunks.
   chunkSession += 1;
   let hadAny = false;
@@ -328,6 +341,12 @@ async function setPlaybackOnlyMode(): Promise<void> {
  * (VoicePlaybackButton) depends on it.
  */
 export async function playVoiceTts(text: string, options: PlayVoiceTtsOptions = {}): Promise<void> {
+  pendingPlaybackStarts++;
+  try { await playVoiceTtsInternal(text, options); }
+  finally { pendingPlaybackStarts--; }
+}
+
+async function playVoiceTtsInternal(text: string, options: PlayVoiceTtsOptions): Promise<void> {
   const trimmed = text.trim();
   if (!trimmed) return;
 
@@ -387,6 +406,7 @@ export async function playVoiceTts(text: string, options: PlayVoiceTtsOptions = 
 
 export type PlayVoiceTtsChunkedOptions = PlayVoiceTtsOptions & {
   /** Fires when chunk `index` BEGINS audible playback (drives captions + orb). */
+  cacheGreeting?: boolean;
   onChunkStart?: (index: number, sentence: string) => void;
   /** Fires when chunk `index` finishes playing. */
   onChunkEnd?: (index: number) => void;
@@ -439,6 +459,12 @@ export async function playVoiceTtsChunked(
   text: string,
   options: PlayVoiceTtsChunkedOptions = {},
 ): Promise<void> {
+  pendingPlaybackStarts++;
+  try { await playVoiceTtsChunkedInternal(text, options); }
+  finally { pendingPlaybackStarts--; }
+}
+
+async function playVoiceTtsChunkedInternal(text: string, options: PlayVoiceTtsChunkedOptions): Promise<void> {
   const trimmed = text.trim();
   const chunks = splitIntoSpeakableChunks(trimmed, {
     maxChars: CHUNK_MAX_CHARS,
@@ -465,7 +491,7 @@ export async function playVoiceTtsChunked(
   }
 
   await stopVoicePlayback();
-  void pruneOldTtsTempFiles();
+  await pruneOldTtsTempFiles();
 
   if (!options.keepRecordingMode) {
     await setPlaybackOnlyMode();
@@ -490,7 +516,11 @@ export async function playVoiceTtsChunked(
     preload: async (_index, sentence) => {
       const budget = await checkVoiceTtsBudget(user.id, sentence.length);
       if (!budget.allowed) throw new Error(budget.reason);
-      const path = await synthesizeToFile(sentence, auth, voice, model, voiceCall, options.character);
+      const synthesize = () => synthesizeToFile(sentence, auth, voice, model, voiceCall, options.character);
+      const path = options.cacheGreeting
+        ? await cachedGreetingAudio({ text: sentence, voice, model, character: options.character ?? 'solon' }, synthesize)
+        : await synthesize();
+      pendingPaths.add(path);
 
       try {
         let settle: () => void = () => {};

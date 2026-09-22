@@ -8,6 +8,7 @@ import { JetBrainsMono_500Medium, JetBrainsMono_700Bold } from '@expo-google-fon
 import { DarkTheme, ThemeProvider } from '@react-navigation/native';
 import * as Notifications from 'expo-notifications';
 import { Stack, router, useGlobalSearchParams, usePathname, type Href } from 'expo-router';
+import { isSolonCallMounted } from '@/lib/solonCallRoute';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -224,6 +225,8 @@ function pushRoute(path: Href, deepLink: string): void {
  */
 async function routeLifecycleTarget(target: string): Promise<void> {
   if (target === 'solon') {
+    // A push tapped mid-call must not stack a second call screen on the first.
+    if (isSolonCallMounted()) return;
     try {
       const access = await canUseSolonCall();
       if (access.allowed) {

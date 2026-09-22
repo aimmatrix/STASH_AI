@@ -8,6 +8,7 @@ import BottomSheet, { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
 import { useRouter, type Href } from 'expo-router';
+import { pushSolonCall } from '@/lib/solonCallRoute';
 import { AlertCircle, AlertTriangle, ChevronRight, Coins, CreditCard, FileText, Info, Lock, Minus, Pencil, Plus, ScanLine, SlidersHorizontal, Star, Target, Timer, TrendingUp, Upload, Wallet, WifiOff, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Alert, AppState, Dimensions, InteractionManager, Modal, RefreshControl, ScrollView, StyleSheet, type GestureResponderEvent, View } from 'react-native';
@@ -2284,7 +2285,7 @@ export default function DashboardScreen() {
       try { Analytics.solonFreeCallTaken(); } catch { /* best-effort */ }
     }
     await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    router.push(access.isFreeCall ? '/solon-call?freeCall=1' : '/solon-call');
+    pushSolonCall((path) => router.push(path), access.isFreeCall);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -2410,40 +2411,19 @@ export default function DashboardScreen() {
                 {message}
               </Text>
               <Text style={{ color: '#9CA3AF', fontSize: 14, textAlign: 'center', paddingHorizontal: 32, lineHeight: 20 }}>
-                Tap the + button to log an expense — it'll sync the moment you reconnect.
+                Tap Add expense to log a purchase. It will sync when you reconnect.
               </Text>
               <Pressable
-                style={{ backgroundColor: '#10B981', paddingVertical: 12, paddingHorizontal: 28, borderRadius: 10, marginTop: 12 }}
+                style={{ paddingVertical: 12, paddingHorizontal: 28, marginTop: 12 }}
                 onPress={() => refetch()}
                 accessible
                 accessibilityRole="button"
                 accessibilityLabel={translateUiString('Retry loading dashboard')}
               >
-                <Text style={{ color: '#000000', fontSize: 14, fontWeight: '700' }}>Retry</Text>
+                <Text style={{ color: '#9CA3AF', fontSize: 14, fontWeight: '600' }}>Retry</Text>
               </Pressable>
             </View>
           </ScrollView>
-          <Pressable
-            style={styles.fabTertiary}
-            onPress={() => {
-              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-              setSolonImpulseVisible(true);
-            }}
-            accessible
-            accessibilityRole="button"
-            accessibilityLabel="Ask Solon about an impulsive purchase"
-          >
-            <Text style={styles.fabTertiaryText}>⚖ Impulse?</Text>
-          </Pressable>
-          <Pressable
-            style={styles.fabSecondary}
-            onPress={handleOpenDebtSheet}
-            accessible
-            accessibilityRole="button"
-            accessibilityLabel="Add a debt to track"
-          >
-            <Text style={styles.fabSecondaryText}>+ Debt</Text>
-          </Pressable>
           <Pressable
             style={styles.fab}
             onPress={() => {
@@ -2452,9 +2432,10 @@ export default function DashboardScreen() {
             }}
             accessible
             accessibilityRole="button"
-            accessibilityLabel="Log a transaction"
+            accessibilityLabel="Add expense"
           >
-            <Plus color="#000000" size={28} strokeWidth={2.5} />
+            <Plus color="#000000" size={22} strokeWidth={2.5} />
+            <Text style={styles.fabLabel}>Add expense</Text>
           </Pressable>
           <TransactionBottomSheet ref={bottomSheetRef} onTransactionAdded={handleTransactionAdded} currencySymbol={currencySymbol} />
           <DebtBottomSheet ref={debtSheetRef} onDebtAdded={handleDebtAdded} currencySymbol={currencySymbol} />
@@ -2974,6 +2955,7 @@ export default function DashboardScreen() {
               />
             }
           >
+            <PromoBanner />
             {user ? <PlanHomeSection userId={user.id} onAddSpend={handleOpenBottomSheet} refreshToken={data} onReadyChange={setPlanHomeReady} /> : null}
             {cardAlertsFetchFailed && cardAlerts.length === 0 ? (
               <CardAlertsErrorBanner onRetry={retryCardAlerts} />
@@ -2988,25 +2970,6 @@ export default function DashboardScreen() {
             {cardAlertsFetchFailed && cardAlerts.length > 0 ? (
               <ProTileRefreshBanner onRetry={retryCardAlerts} />
             ) : null}
-
-            {isGiveawayEnabled() && giveawayStatus?.active ? (
-              <GiveawayHomeCard
-                status={giveawayStatus}
-                onPress={handleGiveawayOpenHub}
-                onPickColour={() => {
-                  giveawayCardVisibleRef.current = true;
-                  setGiveawayCardVisible(true);
-                }}
-                onInvite={handleGiveawayInvite}
-              />
-            ) : null}
-
-            <PromoBanner />
-            <StudentDiscountBanner />
-            {/* Stranded-on-old-version nag: OTA can't reach a device that's already
-                behind (runtimeVersion policy = appVersion), so this in-app check
-                against the App Store is the only path back for those users. */}
-            <UpdateAvailableBanner />
 
             {/* "Make it yours" — sits directly above the sliders button it
                 points at, so the sign is next to the door. */}
@@ -3126,9 +3089,7 @@ export default function DashboardScreen() {
                 iOS 17+ only (the widget extension's floor), self-gating. */}
             <HomeWidgetNudge onOpenHowTo={() => setWidgetHowToOpen(true)} />
 
-            {/* Quick links under the runway — the three student-spine
-                destinations. One horizontal strip of chips so they never
-                wrap into a ragged second line on narrow phones. */}
+            {/* Compact shortcuts keep the dashboard's money overview in view. */}
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
@@ -3140,14 +3101,14 @@ export default function DashboardScreen() {
                 ['/(tabs)/audit', 'Spending review & swaps'],
                 ['/money-plan', 'Money dates'],
                 ['/split-bill', 'Split with housemates'],
-                ['/student-support', 'Student support'],
+                ...(incomeMode === 'student' ? [['/student-support', 'Student support']] as const : []),
               ] as const).map(([href, label]) => (
                 <Pressable
                   key={href}
                   accessibilityRole="button"
                   accessibilityLabel={translateUiString(label)}
                   onPress={() => {
-                    try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); } catch {}
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
                     router.push(href as Href);
                   }}
                   style={({ pressed }) => [styles.heroLinkChip, pressed && styles.heroLinkChipPressed]}
@@ -3288,8 +3249,6 @@ export default function DashboardScreen() {
                 the Activity card inside the grid). */}
             <View style={styles.sectionHeaderRow}>
               <Text style={styles.sectionHeaderTitle}>Your money</Text>
-              {/* Actions scroll horizontally so the pills never overlap / clip on
-                  narrow screens — swipe to reach Scan / Import History. */}
               <ScrollView
                 horizontal
                 directionalLockEnabled
@@ -3298,25 +3257,25 @@ export default function DashboardScreen() {
                 style={styles.sectionHeaderActionsScroll}
                 contentContainerStyle={styles.sectionHeaderActions}
               >
-                {/* Add money — first in row (most prominent) */}
-                <Pressable style={styles.importPillBtn} onPress={() => setAddCashVisible(true)} accessible={true} accessibilityRole="button" accessibilityLabel="Add money to your account">
+                <Pressable style={styles.importPillBtn} onPress={() => setAddCashVisible(true)} accessibilityRole="button" accessibilityLabel="Add money to your account">
                   <Wallet size={13} color="#10B981" />
                   <Text style={[styles.importBtnText, { color: '#10B981' }]}>Add money</Text>
                 </Pressable>
-                {/* Make it last — always reachable from here regardless of
-                    widget layout, income mode, or pot count (the Pots-tab row
-                    only renders when the user has at least one pot). */}
-                <Pressable style={styles.importPillBtn} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/runway' as Href); }} accessible={true} accessibilityRole="button" accessibilityLabel={t('runway_spending_row_title')} testID="dashboard-runway-pill">
+                <Pressable style={styles.importPillBtn} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/runway' as Href); }} accessibilityRole="button" accessibilityLabel={t('runway_spending_row_title')} testID="dashboard-runway-pill">
                   <Timer size={13} color="#10B981" />
                   <Text style={[styles.importBtnText, { color: '#10B981' }]}>{t('runway_widget_title')}</Text>
                 </Pressable>
-                <Pressable style={styles.importPillBtn} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/scan-expenses' as Href); }} accessible={true} accessibilityRole="button" accessibilityLabel="Scan today's transaction screenshots">
+                <Pressable style={styles.importPillBtn} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/scan-expenses' as Href); }} accessibilityRole="button" accessibilityLabel="Scan today's transaction screenshots">
                   <ScanLine size={13} color="#10B981" />
                   <Text style={[styles.importBtnText, { color: '#10B981' }]}>Daily Scan</Text>
                 </Pressable>
-                <Pressable style={styles.importPillBtn} onPress={handleOpenImportSheet} accessible={true} accessibilityRole="button" accessibilityLabel="Scan bank statement screenshots for a budget and subscriptions">
+                <Pressable style={styles.importPillBtn} onPress={handleOpenImportSheet} accessibilityRole="button" accessibilityLabel="Scan bank statement screenshots for a budget and subscriptions">
                   <Upload size={13} color="#9CA3AF" />
                   <Text style={styles.importBtnText}>Scan Statement</Text>
+                </Pressable>
+                <Pressable style={styles.importPillBtn} onPress={handleOpenDebtSheet} accessibilityRole="button" accessibilityLabel="Add a debt to track">
+                  <Plus size={13} color="#9CA3AF" />
+                  <Text style={styles.importBtnText}>Debt</Text>
                 </Pressable>
               </ScrollView>
             </View>
@@ -3567,26 +3526,27 @@ export default function DashboardScreen() {
               ) : null}
             </View>
 
+            {isGiveawayEnabled() && giveawayStatus?.active ? (
+              <GiveawayHomeCard
+                status={giveawayStatus}
+                onPress={handleGiveawayOpenHub}
+                onPickColour={() => {
+                  giveawayCardVisibleRef.current = true;
+                  setGiveawayCardVisible(true);
+                }}
+                onInvite={handleGiveawayInvite}
+              />
+            ) : null}
+
+            <StudentDiscountBanner />
+            {/* Stranded-on-old-version nag: OTA can't reach a device that's already
+                behind (runtimeVersion policy = appVersion), so this in-app check
+                against the App Store is the only path back for those users. */}
+            <UpdateAvailableBanner />
 
           </ScrollView>
 
-          {/* Secondary FAB — Add Debt. Sits above the primary FAB so users
-              have a parallel entry point for "track a debt" alongside
-              "log an expense". Hidden in edit mode — it shares the same
-              bottom-center/right FAB tray as the Done/Add widgets chrome. */}
-          {!editMode && (
-            <Pressable
-              style={styles.fabSecondary}
-              onPress={handleOpenDebtSheet}
-              accessible={true}
-              accessibilityRole="button"
-              accessibilityLabel="Add a debt to track"
-            >
-              <Text style={styles.fabSecondaryText}>+ Debt</Text>
-            </Pressable>
-          )}
-
-          {/* Floating Action Button */}
+          {/* One persistent, labelled action for daily logging. */}
           {!editMode && (
             <Pressable
               ref={fabRef}
@@ -3603,9 +3563,11 @@ export default function DashboardScreen() {
               delayLongPress={400}
               accessible={true}
               accessibilityRole="button"
-              accessibilityLabel="Log a transaction. Hold to open review queue."
+              accessibilityLabel="Add expense"
+              accessibilityHint="Hold to open the review queue"
             >
-              <Plus color="#000000" size={28} strokeWidth={2.5} />
+              <Plus color="#000000" size={22} strokeWidth={2.5} />
+              <Text style={styles.fabLabel}>Add expense</Text>
             </Pressable>
           )}
 
@@ -4651,9 +4613,13 @@ const styles = StyleSheet.create({
     position: 'absolute',
     bottom: 30,
     right: 20,
-    width: 60,
-    height: 60,
-    borderRadius: 30,
+    minHeight: 56,
+    maxWidth: '90%',
+    paddingHorizontal: 22,
+    paddingVertical: 14,
+    flexDirection: 'row',
+    gap: 8,
+    borderRadius: 28,
     backgroundColor: '#10B981',
     alignItems: 'center',
     justifyContent: 'center',
@@ -4663,56 +4629,7 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.3,
     shadowRadius: 8,
   },
-  fabSecondary: {
-    position: 'absolute',
-    bottom: 102,
-    right: 20,
-    minHeight: 40,
-    paddingHorizontal: 16,
-    borderRadius: 22,
-    backgroundColor: '#1F2937',
-    borderWidth: 1,
-    borderColor: '#374151',
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexDirection: 'row',
-    elevation: 6,
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.3,
-    shadowRadius: 6,
-  },
-  fabSecondaryText: {
-    color: '#10B981',
-    fontSize: 13,
-    fontWeight: '700',
-    fontFamily: 'Inter_700Bold',
-  },
-  fabTertiary: {
-    position: 'absolute',
-    bottom: 152,
-    right: 20,
-    minHeight: 40,
-    paddingHorizontal: 16,
-    borderRadius: 22,
-    backgroundColor: '#1F2937',
-    borderWidth: 1,
-    borderColor: '#374151',
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexDirection: 'row',
-    elevation: 6,
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.3,
-    shadowRadius: 6,
-  },
-  fabTertiaryText: {
-    color: '#F59E0B',
-    fontSize: 13,
-    fontWeight: '700',
-    fontFamily: 'Inter_700Bold',
-  },
+  fabLabel: { color: '#04140E', fontSize: 16, fontWeight: '700', flexShrink: 1 },
   // Edit-mode floating chrome — replaces the FAB tray while editing (U2).
   editModeChrome: {
     position: 'absolute',

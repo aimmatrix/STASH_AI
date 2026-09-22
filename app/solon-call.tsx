@@ -43,7 +43,9 @@ import { translateUiString } from '../lib/i18n/translationStore';
 import { buildAtlasContext } from '../lib/atlasContext';
 import type { AtlasFinancialContext } from '../lib/gemini_v2';
 import { supabase } from '../lib/supabase';
-import { currentSolonCharacter, useSolonCharacter } from '../hooks/useSolonCharacter';
+import { currentSolonCharacter, loadSolonCharacter, useSolonCharacter } from '../hooks/useSolonCharacter';
+import { CALL_CHARACTER_DEADLINE_MS, CALL_GREETING_IDENTITY_DEADLINE_MS, awaitWithDeadline, resolveCallIdentity } from '../lib/solonCallIdentity';
+import { markSolonCallMounted } from '../lib/solonCallRoute';
 import { SOLON_CHARACTER_CHIP_A11Y, type SolonCharacter } from '../lib/solonCharacter';
 import {
     type CallState,
@@ -52,6 +54,7 @@ import {
     type WhisperTranscription,
     brainTurn,
     cancelListening,
+    beginSolonCallAudioActivity,
     classifyVoiceError,
     endCallTeardown,
     forceSendListening,
@@ -145,6 +148,7 @@ export default function SolonCall() {
     const activeRef = useRef(true);                       // false once the user ends the call
     const allowExitRef = useRef(false);                   // true once teardown + paywall handled
     const endingRef = useRef(false);                       // prevents double end-call from swipe + button
+    const audioHoldRef = useRef<(() => void) | null>(null); // dictation-guard hold for this screen's lifetime
     const mutedRef = useRef(false);                       // mirror of `muted` for callbacks
     const speakerRef = useRef(true);                      // mirror of `speakerOn` for callbacks
     const stateRef = useRef<CallState>('connecting');
@@ -408,6 +412,7 @@ export default function SolonCall() {
         clearPlaybackEndSub();
         clearRetryTimer();
         await endCallTeardown().catch(() => {});
+        audioHoldRef.current?.();
     }, [clearPlaybackEndSub, clearRetryTimer, isFreeCall]);
 
     const handleRecoveryClose = useCallback(() => {
@@ -637,6 +642,7 @@ export default function SolonCall() {
                     keepRecordingMode: true,
                     persona: 'solon',
                     character: characterRef.current,
+                    cacheGreeting: isGreeting,
                     onChunkStart: onChunkStartTracked,
                     onChunkProgress: isPrompt ? undefined : onSolonChunkProgress,
                     onChunkEnd: isPrompt ? undefined : onSolonChunkEnd,
@@ -820,7 +826,7 @@ export default function SolonCall() {
     useEffect(() => { beginListeningRef.current = beginListening; }, [beginListening]);
     useEffect(() => { processTurnRef.current = processTurn; }, [processTurn]);
     useEffect(() => { stateRef.current = state; }, [state]);
-    useEffect(() => { characterRef.current = character; }, [character]);
+    useEffect(() => { if (userId) characterRef.current = currentSolonCharacter(userId); }, [character, userId]);
 
     const pauseForBackground = useCallback(async () => {
         bgPausedRef.current = true;
@@ -836,6 +842,8 @@ export default function SolonCall() {
     // ── Mount: start listening NOW, build the finance context in parallel ────
     useEffect(() => {
         activeRef.current = true;
+        audioHoldRef.current = beginSolonCallAudioActivity();
+        const unmarkMounted = markSolonCallMounted();
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
 
         // Solon was completely dark in analytics. Mark the call attempt and treat
@@ -852,13 +860,29 @@ export default function SolonCall() {
         // promise before the brain phase, so the first turn still sees the real
         // finances — the build just overlaps the user's first utterance instead
         // of holding the call in "connecting" first.
+        // Never rejects. getUser() was a network round-trip whose fetch blip read
+        // as "signed out" and hung the call up on arrival; the local session is
+        // enough here. getSession() can still refresh a near-expiry token, so the
+        // GREETING waits on identity only behind a deadline (below) — the right
+        // voice when it can be, on time regardless. The first turn's context
+        // awaits the real answer.
+        const identityPromise = resolveCallIdentity({
+            getSessionUserId: async () => (await supabase.auth.getSession()).data.session?.user?.id ?? null,
+            loadCharacter: loadSolonCharacter,
+            characterDeadlineMs: CALL_CHARACTER_DEADLINE_MS,
+            onUserId: (id) => { if (activeRef.current) setUserId(id); },
+        }).then((identity) => {
+            if (activeRef.current && identity.userId) {
+                characterRef.current = currentSolonCharacter(identity.userId);
+            }
+            return identity;
+        });
         ctxPromiseRef.current = (async () => {
             try {
-                const { data: { user } } = await supabase.auth.getUser();
-                setUserId(user?.id ?? null);
+                const { userId: id } = await identityPromise;
                 // buildAtlasContext never throws — degrades to a minimal valid
                 // context on failure, so the call still works with partial data.
-                ctxRef.current = await buildAtlasContext(user?.id ?? '');
+                ctxRef.current = await buildAtlasContext(id ?? '');
             } catch {
                 // Even getUser failing shouldn't block the call; fall back to a
                 // built (minimal) context so Solon can still chat.
@@ -875,6 +899,7 @@ export default function SolonCall() {
             } catch {
                 languageRef.current = DEFAULT_LANGUAGE;
             }
+            await awaitWithDeadline(identityPromise, CALL_GREETING_IDENTITY_DEADLINE_MS, null);
             if (!activeRef.current) return;
             await speakTextRef.current(
                 // characterRef, not the hook value: this runs inside a mount
@@ -900,6 +925,8 @@ export default function SolonCall() {
                 playbackEndUnsubRef.current = null;
             }
             endCallTeardown().catch(() => {});
+            audioHoldRef.current?.();
+            unmarkMounted();
             // Every exit (hang-up button, fatal error, back-gesture) unmounts the
             // screen, so this []-cleanup is the one place that always runs once.
             // persistTranscript is idempotent — a user hang-up already saved in
@@ -1043,6 +1070,7 @@ export default function SolonCall() {
         clearPlaybackEndSub();
         await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
         await endCallTeardown();
+        audioHoldRef.current?.();
         // Save the transcript now, AWAITED so the history screen never reads
         // storage before the write lands ([]-cleanup is the backstop for
         // non-hang-up exits).

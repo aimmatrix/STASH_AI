@@ -10,6 +10,7 @@ import * as WebBrowser from 'expo-web-browser';
 import { ArrowRight, ArrowUp, Check, ChevronDown, ChevronLeft, Flame, Lock, MapPin, Menu, Phone, Plus, RefreshCw, ScanLine, Share2, ShoppingBasket, Sparkles, Target, X } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
+import { pushSolonCall } from '@/lib/solonCallRoute';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ActivityIndicator, Alert, FlatList, Keyboard, KeyboardAvoidingView, Platform, StyleSheet, View, type View as RNView } from 'react-native';
 import { Pressable } from '../../components/Pressable';
@@ -1738,7 +1739,7 @@ export default function Chat() {
         await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
         // Flag the FREE call so the call screen can fire the warm value-moment
         // paywall when it ends (growth plan #8).
-        router.push(access.isFreeCall ? '/solon-call?freeCall=1' : '/solon-call');
+        pushSolonCall((path) => router.push(path), access.isFreeCall);
     }, []);
 
     // Growth #8 — after a few genuinely useful Atlas answers, warmly ask free

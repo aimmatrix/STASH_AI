@@ -1,4 +1,5 @@
 import { router, useLocalSearchParams } from 'expo-router';
+import { pushSolonCall } from '@/lib/solonCallRoute';
 import * as Haptics from 'expo-haptics';
 import { Check, CheckCheck, ChevronRight, MessageCircle, Phone } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -373,7 +374,7 @@ export default function ChatList() {
             try { Analytics.solonFreeCallTaken(); } catch { /* best-effort */ }
         }
         await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-        router.push(access.isFreeCall ? '/solon-call?freeCall=1' : '/solon-call');
+        pushSolonCall((path) => router.push(path), access.isFreeCall);
     }, []);
 
     const openSimulator = useCallback(() => {

@@ -49,6 +49,34 @@ describe('detectSwallowedBrainError — exact match (no false hang-ups)', () => 
   });
 });
 
+describe('createSpeechGate — non-finite ticks carry no information', () => {
+  const g = () => createSpeechGate({ thresholdDb: -50 });
+  const latch = (gate: ReturnType<typeof g>) => { gate.feed(-60); gate.feed(-20); return gate.feed(-20); };
+
+  it('REGRESSION: after latching, -Infinity / NaN are never reported as speech', () => {
+    const gate = g();
+    expect(latch(gate).latched).toBe(true);
+    for (const bad of [Number.NEGATIVE_INFINITY, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(gate.feed(bad).isSpeech).toBe(false);
+    }
+  });
+
+  it('a non-finite tick neither resets the speech run nor moves the ambient floor', () => {
+    const gate = g();
+    gate.feed(-60);
+    const floor = gate.noiseFloorDb();
+    gate.feed(-20);                       // run = 1
+    gate.feed(Number.NaN);                // skipped
+    expect(gate.noiseFloorDb()).toBe(floor);
+    expect(gate.feed(-20).onset).toBe(true); // run = 2 → latches: the NaN did not reset it
+  });
+
+  it('before any speech, non-finite ticks do not latch', () => {
+    const gate = g();
+    for (let i = 0; i < 10; i++) expect(gate.feed(Number.NEGATIVE_INFINITY).latched).toBe(false);
+  });
+});
+
 describe('createSpeechGate — sustained latch + adaptive ambient floor', () => {
   const THRESHOLD = -50;
   const gate = () => createSpeechGate({ thresholdDb: THRESHOLD });
@@ -109,6 +137,21 @@ describe('createSpeechGate — sustained latch + adaptive ambient floor', () => 
     for (let i = 0; i < 80; i++) lastTick = g.feed(-35);
     expect(lastTick.isSpeech).toBe(true);          // still counting as speech at the end
     expect(g.noiseFloorDb()).toBe(-60);            // floor never chased the voice
+  });
+
+  it('ignores isolated background knocks after speech has started', () => {
+    const g = gate();
+    g.feed(-60); g.feed(-30); g.feed(-30);
+    g.feed(-60);
+    expect(g.feed(-20).isSpeech).toBe(false);
+    g.feed(-60);
+    expect(g.feed(-20).isSpeech).toBe(false);
+  });
+
+  it('keeps quieter syllables after onset without chasing the voice', () => {
+    const g = gate();
+    g.feed(-48); g.feed(-30); g.feed(-30);
+    expect(g.feed(-42).isSpeech).toBe(true);
   });
 
   it('hot start (user already talking at tick 0) still detects speech', () => {
@@ -290,13 +333,13 @@ describe('shouldEndpoint — adaptive endpointing', () => {
     expect(shouldEndpoint({ ...base, msSinceLastSpeech: ENDPOINT_HOLD_SHORT_MS })).toBe(true);
   });
 
-  it('uses a SHORTER hold once the utterance is long', () => {
+  it('allows MORE thinking time once the utterance is long', () => {
     const base = { elapsedMs: 4000, hadSpeech: true, utteranceLenMs: 4000 };
-    // Would not yet endpoint on the short-hold rule, but the long-hold lets it.
+    // Longer thoughts get a full thinking pause.
     expect(shouldEndpoint({ ...base, msSinceLastSpeech: ENDPOINT_HOLD_LONG_MS })).toBe(true);
     expect(shouldEndpoint({ ...base, msSinceLastSpeech: ENDPOINT_HOLD_LONG_MS - 50 })).toBe(false);
-    // And the long hold is strictly shorter than the short hold (real time saved).
-    expect(ENDPOINT_HOLD_LONG_MS).toBeLessThan(ENDPOINT_HOLD_SHORT_MS);
+    // Long turns must not be rushed.
+    expect(ENDPOINT_HOLD_LONG_MS).toBeGreaterThan(ENDPOINT_HOLD_SHORT_MS);
   });
 
   it('does not cut a normal one-second pause in a longer thought', () => {
@@ -317,15 +360,15 @@ describe('shouldEndpoint — adaptive endpointing', () => {
     })).toBe(false);
   });
 
-  it('endpoints sooner on a strong falling edge even mid-length', () => {
+  it('does not shorten pauses because of a loud peak', () => {
     const v = shouldEndpoint({
       elapsedMs: 1300,
-      msSinceLastSpeech: ENDPOINT_HOLD_LONG_MS,
+      msSinceLastSpeech: ENDPOINT_HOLD_SHORT_MS - 1,
       hadSpeech: true,
       utteranceLenMs: 1200,
       recentPeakDb: -20,
     });
-    expect(v).toBe(true);
+    expect(v).toBe(false);
   });
 });
 

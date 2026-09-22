@@ -16,6 +16,22 @@ export const VOICE_PRO_TTS_CHARS_PER_DAY = 25_000;
 /** OpenAI speech input hard cap we forward from the client hint (edge also clamps). */
 export const VOICE_MAX_CLIP_MS = 60 * 60 * 1000;
 
+/** Base deadline for one transcription round-trip (request + body read). */
+export const VOICE_STT_TIMEOUT_BASE_MS = 30_000;
+/** Never wait longer than this on a single transcription, whatever the clip length. */
+export const VOICE_STT_TIMEOUT_MAX_MS = 120_000;
+
+/**
+ * Transcription deadline scaled to the clip. A fixed 30s was sized for the old
+ * 45s recording cap; a 3-minute clip is ~4MB of base64 on the wire plus the
+ * server's own Groq→OpenAI fallback (up to 45s), so it needs headroom that
+ * grows with what was recorded. Half a second per recorded second, capped.
+ */
+export function sttTimeoutMs(durationMs: number): number {
+  const ms = Number.isFinite(durationMs) ? Math.max(0, durationMs) : 0;
+  return Math.min(VOICE_STT_TIMEOUT_MAX_MS, VOICE_STT_TIMEOUT_BASE_MS + Math.ceil(ms / 2));
+}
+
 export type VoiceBudgetCheck =
   | {
       allowed: true;

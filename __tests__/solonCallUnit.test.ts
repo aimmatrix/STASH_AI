@@ -99,13 +99,27 @@ describe('P4 — wall-clock finalize backstop', () => {
   beforeEach(() => jest.useFakeTimers());
   afterEach(() => { jest.runOnlyPendingTimers(); jest.useRealTimers(); });
 
+  it('keeps recording a continuous explanation beyond the old 45-second cap', async () => {
+    const onSilence = jest.fn();
+    const onNoSpeech = jest.fn();
+    await startListening({ onSilence, onNoSpeech, onError: jest.fn() });
+    for (let i = 0; i < 400; i++) {
+      jest.advanceTimersByTime(150);
+      recorders[0].cb({ isRecording: true, metering: -30 });
+    }
+    await flush();
+    expect(onSilence).not.toHaveBeenCalled();
+    expect(onNoSpeech).not.toHaveBeenCalled();
+    await cancelListening();
+  });
+
   it('finalizes (no-speech) even when no metering tick ever arrives', async () => {
     const onSilence = jest.fn();
     const onNoSpeech = jest.fn();
     await startListening({ onSilence, onNoSpeech, onError: jest.fn() });
 
     // No ticks delivered at all. Pre-fix this hung in "listening" forever.
-    jest.advanceTimersByTime(46_001); // MAX_RECORDING_MS (45s) + 1s backstop margin
+    jest.advanceTimersByTime(11_001); // no-speech timeout + 1s backstop margin
     await flush();
 
     expect(onNoSpeech).toHaveBeenCalledTimes(1);
