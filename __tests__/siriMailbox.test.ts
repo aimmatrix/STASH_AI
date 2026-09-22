@@ -1,8 +1,9 @@
-import { readSiriRequest, completeSiriRequest } from '../lib/siriMailbox';
+import { readSiriRequest, completeSiriRequest, consumeSiriAcknowledgement } from '../lib/siriMailbox';
 const mockStore = new Map<string, string>();
 jest.mock('@bacons/apple-targets', () => ({ ExtensionStorage: class {
     get(key: string) { return mockStore.get(key) ?? null; }
     set(key: string, value: string) { mockStore.set(key, value); }
+    remove(key: string) { mockStore.delete(key); }
 } }));
 const id = '12345678-1234-1234-1234-123456789012';
 const key = `siri_request_${id}`;
@@ -19,6 +20,12 @@ it('accepts a live request and returns its spoken result', () => {
     expect(completeSiriRequest(id, 'Logged')).toBe(true);
     expect(mockStore.get(`siri_result_${id}`)).toBe('Logged');
 });
+it('returns false when the result mailbox cannot be written', () => {
+    mockStore.set(key, JSON.stringify(request()));
+    const write = jest.spyOn(mockStore, 'set').mockImplementation(() => { throw new Error('disk full'); });
+    expect(completeSiriRequest(id, 'Logged')).toBe(false);
+    write.mockRestore();
+});
 it.each([
     { expiresAt: Date.now() - 1 }, { expiresAt: Date.now() + 1000000 },
     { action: 'delete-account' }, { id: 'wrong' }, { text: 1 }, { text: 'a'.repeat(501) },
@@ -29,4 +36,15 @@ it.each([
 it('rejects invalid JSON without breaking navigation', () => {
     mockStore.set(key, '{');
     expect(readSiriRequest(id)).toBeNull();
+});
+
+it('requires an explicit native acknowledgement and consumes it only once', () => {
+    expect(consumeSiriAcknowledgement(id)).toBe(false);
+    mockStore.set(`siri_ack_${id}`, String(Date.now() + 55000));
+    expect(consumeSiriAcknowledgement(id)).toBe(true);
+    expect(consumeSiriAcknowledgement(id)).toBe(false);
+});
+it.each(['invalid', 'Infinity', '', String(Date.now() - 1000), String(Date.now() + 1000000)])('rejects invalid acknowledgement expiry %s', value => {
+    mockStore.set(`siri_ack_${id}`, value);
+    expect(consumeSiriAcknowledgement(id)).toBe(false);
 });

@@ -10,14 +10,28 @@ enum StashSiriRequest {
     guard let store = UserDefaults(suiteName: "group.com.ammadd04.stashai") else {
       return "Please open Stash AI and try again."
     }
-    // A force-quit can bypass defer. Prune expired mailboxes on the next use.
-    for key in store.dictionaryRepresentation().keys where key.hasPrefix("siri_request_") {
-      let raw = store.string(forKey: key)?.data(using: .utf8)
-      let value = raw.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-      let expiry = value?["expiresAt"] as? Double ?? 0
-      if expiry <= Date().timeIntervalSince1970 * 1000 {
-        store.removeObject(forKey: key)
-        store.removeObject(forKey: key.replacingOccurrences(of: "siri_request_", with: "siri_result_"))
+    // A force-quit can bypass defer. A late JS completion may also race after
+    // native cleanup. Prune expired requests and orphaned results on the next
+    // use so a result without its request never accumulates forever.
+    let now = Date().timeIntervalSince1970 * 1000
+    for key in store.dictionaryRepresentation().keys {
+      if key.hasPrefix("siri_request_") {
+        let raw = store.string(forKey: key)?.data(using: .utf8)
+        let value = raw.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        let expiry = value?["expiresAt"] as? Double ?? 0
+        if expiry <= now {
+          store.removeObject(forKey: key)
+          store.removeObject(forKey: key.replacingOccurrences(of: "siri_request_", with: "siri_result_"))
+        }
+      } else if key.hasPrefix("siri_result_") {
+        let requestKey = key.replacingOccurrences(of: "siri_result_", with: "siri_request_")
+        if store.string(forKey: requestKey) == nil {
+          store.removeObject(forKey: key)
+        }
+      } else if key.hasPrefix("siri_ack_") {
+        if (Double(store.string(forKey: key) ?? "") ?? 0) <= now {
+          store.removeObject(forKey: key)
+        }
       }
     }
     let id = UUID().uuidString.lowercased()
@@ -40,7 +54,16 @@ enum StashSiriRequest {
     }
     while Date() < deadline {
       try Task.checkCancellation()
-      if let reply = store.string(forKey: resultKey) { return reply }
+      if let reply = store.string(forKey: resultKey) {
+        // Cleanup also runs on cancellation: removing a request alone must
+        // never authorize JS to start a microphone call.
+        if action == "call-solon" || action == "dictate-expense" {
+          // Give a result consumed near the request deadline its full handoff
+          // window; request expiry and audio handoff have separate lifetimes.
+          store.set(String(Date().addingTimeInterval(10).timeIntervalSince1970 * 1000), forKey: "siri_ack_" + id)
+        }
+        return reply
+      }
       try await Task.sleep(nanoseconds: 150_000_000)
     }
     return action == "expense"
@@ -56,7 +79,7 @@ struct LogSpokenExpenseAppIntent: AppIntent {
   static var openAppWhenRun: Bool = true
   static var authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
-  @Parameter(title: "Expense", requestValueDialog: "What did you spend? For example, I just spent fifteen pounds at Sainsbury's.")
+  @Parameter(title: "Expense", requestValueDialog: "What did you spend?")
   var expense: String
 
   static var parameterSummary: some ParameterSummary { Summary("Log \(\.$expense)") }
@@ -65,6 +88,22 @@ struct LogSpokenExpenseAppIntent: AppIntent {
   func perform() async throws -> some IntentResult & ProvidesDialog {
     let reply = try await StashSiriRequest.run("expense", text: expense)
     return .result(dialog: "\(reply)")
+  }
+}
+
+@available(iOS 16.0, *)
+struct SpeakExpenseAppIntent: AppIntent {
+  static var title: LocalizedStringResource = "Speak an Expense"
+  static var description = IntentDescription("Start listening in Stash. Say one purchase naturally; it saves to your manual wallet when you finish. Use this from the Action button or a Home Screen shortcut.")
+  static var openAppWhenRun: Bool = true
+  static var authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
+
+  @MainActor
+  func perform() async throws -> some IntentResult {
+    // No spoken completion: the listening screen is the next interaction.
+    // A Siri dialog here would compete with the microphone handoff.
+    _ = try await StashSiriRequest.run("dictate-expense")
+    return .result()
   }
 }
 
@@ -138,8 +177,14 @@ struct StashAIAppShortcuts: AppShortcutsProvider {
   static var appShortcuts: [AppShortcut] {
     AppShortcut(intent: LogSpokenExpenseAppIntent(), phrases: [
       "Log expense in \(.applicationName)", "I spent money in \(.applicationName)",
-      "Log a purchase in \(.applicationName)", "Record spending in \(.applicationName)"
+      "Log a purchase in \(.applicationName)", "Record spending in \(.applicationName)",
+      "\(.applicationName) it", "\(.applicationName) this expense",
+      "Log an expense with \(.applicationName)", "Log expenses using \(.applicationName)",
+      "Add expense in \(.applicationName)"
     ], shortTitle: "Log Spoken Expense", systemImageName: "mic.fill")
+    AppShortcut(intent: SpeakExpenseAppIntent(), phrases: [
+      "Speak an expense in \(.applicationName)", "Start voice logging in \(.applicationName)"
+    ], shortTitle: "Speak an Expense", systemImageName: "waveform")
     AppShortcut(intent: NextSubscriptionAppIntent(), phrases: [
       "When is my next subscription in \(.applicationName)",
       "What's my next subscription in \(.applicationName)",
@@ -161,7 +206,7 @@ struct StashAIAppShortcuts: AppShortcutsProvider {
       "How much can I spend today in \(.applicationName)"
     ], shortTitle: "Daily Safe to Spend", systemImageName: "sterlingsign.circle")
     AppShortcut(intent: QuickExpenseAppIntent(), phrases: [
-      "Quick expense in \(.applicationName)", "Add expense in \(.applicationName)",
+      "Quick expense in \(.applicationName)",
       "Open quick expense in \(.applicationName)"
     ], shortTitle: "Quick Expense", systemImageName: "bolt.fill")
     AppShortcut(intent: QuickSubscriptionAppIntent(), phrases: [

@@ -48,7 +48,7 @@ const PRE_ONBOARDING_AUTH_ROUTES = new Set([
  * - siri-action answers a pending native request before leaving, and gates
  *   every action itself.
  */
-const SELF_MANAGED_ROUTES = new Set(['student-support', 'siri-action']);
+const SELF_MANAGED_ROUTES = new Set(['student-support', 'siri-action', 'voice-expense']);
 const SELF_MANAGED_AUTH_ROUTES = new Set(['reset-password', 'forgot-password']);
 
 export type AnonLanding = '/(auth)/login' | '/(auth)/onboarding';

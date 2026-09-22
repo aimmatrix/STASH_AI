@@ -19,6 +19,14 @@ beforeEach(() => {
     (loadSolonCharacter as jest.Mock).mockResolvedValue(undefined);
 });
 
+it('hands dictation off without fetching money, starting a call, or writing an expense', async () => {
+    const result = await performSiriAction(request('dictate-expense'), 'user-1', () => true);
+    expect(result.route).toBe('/voice-expense');
+    expect(supabase.from).not.toHaveBeenCalled();
+    expect(supabase.rpc).not.toHaveBeenCalled();
+    expect(canUseSolonCall).not.toHaveBeenCalled();
+});
+
 it('saves through one atomic RPC with a stable request ID, then announces success', async () => {
     const req = request();
     const result = await performSiriAction(req, 'user-1', () => true);
@@ -51,6 +59,59 @@ it('never reports a failed or lost write response as saved', async () => {
     (supabase.rpc as jest.Mock).mockResolvedValue({ data: null, error: { message: 'network failure' } });
     await expect(performSiriAction(request(), 'user-1', () => true)).rejects.toThrow('could not confirm');
     expect(emitDashboardInvalidate).not.toHaveBeenCalled();
+});
+
+it('treats a thrown RPC transport failure as an unconfirmed expense', async () => {
+    (supabase.rpc as jest.Mock).mockRejectedValue(new Error('connection reset'));
+    await expect(performSiriAction(request(), 'user-1', () => true)).rejects.toThrow('could not confirm whether that expense was saved');
+    expect(emitDashboardInvalidate).not.toHaveBeenCalled();
+});
+
+it('treats a post-commit dashboard notification failure as an unconfirmed expense', async () => {
+    (emitDashboardInvalidate as jest.Mock).mockImplementation(() => { throw new Error('listener failed'); });
+    await expect(performSiriAction(request(), 'user-1', () => true)).rejects.toThrow('could not confirm whether that expense was saved');
+    expect(supabase.rpc).toHaveBeenCalledTimes(1);
+});
+
+it.each(['session change', 'request expiry'])('reports an expense as unconfirmed when %s happens after the RPC commits', async failure => {
+    const req = request();
+    let current = true;
+    (supabase.rpc as jest.Mock).mockImplementation(async () => {
+        if (failure === 'session change') {
+            (supabase.auth.getSession as jest.Mock).mockResolvedValue({ data: { session: { user: { id: 'user-2' } } } });
+        } else {
+            req.expiresAt = Date.now() - 1;
+        }
+        current = false;
+        return { data: 'transaction-id', error: null };
+    });
+
+    await expect(performSiriAction(req, 'user-1', () => current)).rejects.toThrow('could not confirm whether that expense was saved');
+    expect(supabase.rpc).toHaveBeenCalledTimes(1);
+    expect(emitDashboardInvalidate).toHaveBeenCalledTimes(1);
+});
+
+it('reads the next eligible subscription only after a current identity check', async () => {
+    const rows = [{ merchant: 'Netflix', amount: 12.99, currency_code: 'GBP', next_billing_date: '2099-01-02', is_active: true }];
+    (supabase.from as jest.Mock).mockImplementation((table: string) => table === 'profiles'
+        ? { select: () => ({ eq: () => ({ single: async () => ({ data: { currency_code: 'GBP' }, error: null }) }) }) }
+        : { select: () => ({ eq: () => ({ eq: async () => ({ data: rows, error: null }) }) }) });
+
+    const result = await performSiriAction(request('subscription'), 'user-1', () => true);
+    expect(result.reply).toContain('Netflix');
+    expect(result.reply).toContain('12.99 British pounds');
+});
+
+it('does not read subscriptions after an account change during their lookup', async () => {
+    let release!: () => void;
+    const pending = new Promise<{ data: any[]; error: null }>(resolve => { release = () => resolve({ data: [], error: null }); });
+    (supabase.from as jest.Mock).mockImplementation((table: string) => table === 'profiles'
+        ? { select: () => ({ eq: () => ({ single: async () => ({ data: { currency_code: 'GBP' }, error: null }) }) }) }
+        : { select: () => ({ eq: () => ({ eq: () => pending }) }) });
+    const operation = performSiriAction(request('subscription'), 'user-1', () => true);
+    (supabase.auth.getSession as jest.Mock).mockResolvedValue({ data: { session: { user: { id: 'user-2' } } } });
+    release();
+    await expect(operation).rejects.toThrow('unlock');
 });
 
 it('keeps call entitlement and free-call routing', async () => {

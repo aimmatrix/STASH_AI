@@ -258,3 +258,4 @@ describe('QuickExpenseModal presentation', () => {
         expect(src).not.toMatch(/<KeyboardAvoidingView\b/);
     });
 });
+jest.mock('../modules/expense-dictation', () => ({ ExpenseDictation: null }));

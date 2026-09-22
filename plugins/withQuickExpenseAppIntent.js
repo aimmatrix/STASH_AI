@@ -5,6 +5,7 @@ const {
   withAppDelegate,
   withDangerousMod,
   withXcodeProject,
+  withInfoPlist,
 } = require('@expo/config-plugins');
 
 const SWIFT_FILE_NAME = 'QuickExpenseAppIntent.swift';
@@ -81,6 +82,16 @@ function withQuickExpenseXcodeProject(config) {
 }
 
 module.exports = function withQuickExpenseAppIntent(config) {
+  config = withInfoPlist(config, modConfig => {
+    modConfig.modResults.NSSpeechRecognitionUsageDescription = 'Stash turns your spoken purchase into an expense. Audio may be processed by Apple when on-device recognition is unavailable.';
+    modConfig.modResults.NSMicrophoneUsageDescription = 'Stash uses your microphone when you speak an expense or talk to Solon.';
+    // A real app-name synonym lets the applicationName token match "Stash it".
+    const names = modConfig.modResults.INAlternativeAppNames ?? [];
+    if (!names.some(item => item.INAlternativeAppName === 'Stash')) {
+      modConfig.modResults.INAlternativeAppNames = [...names, { INAlternativeAppName: 'Stash', INAlternativeAppNamePronunciationHint: 'stash' }];
+    }
+    return modConfig;
+  });
   config = withQuickExpenseSwiftFile(config);
   config = withQuickExpenseAppDelegate(config);
   config = withQuickExpenseXcodeProject(config);

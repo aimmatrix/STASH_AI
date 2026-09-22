@@ -43,3 +43,4 @@ describe('ExpenseEntry', () => {
         expect(screen.getByText('From your receipt')).toBeTruthy();
     });
 });
+jest.mock('../modules/expense-dictation', () => ({ ExpenseDictation: null }));

@@ -496,6 +496,7 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
                         loading={loading}
                         canSave={canSave}
                         onSave={handleSave}
+                        onSpeakExpense={() => { handleClose(); router.push('/voice-expense'); }}
                         saveOnNameSubmit
                         onScanBankApp={() => {
                             try { Analytics.logSheetScanTapped(); } catch { /* best-effort */ }

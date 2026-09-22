@@ -10,8 +10,9 @@ import { loadActiveRunwayState } from '../lib/runwayStore';
 import { supabase } from '../lib/supabase';
 import { performSiriAction, type SiriActionResult } from '../lib/siriActions';
 import { SiriInputError } from '../lib/siriExpense';
-import { completeSiriRequest, readSiriRequest, type SiriRequest } from '../lib/siriMailbox';
+import { completeSiriRequest, consumeSiriAcknowledgement, readSiriRequest, type SiriRequest } from '../lib/siriMailbox';
 import { spokenMoney } from '../lib/siriSubscriptions';
+import { authorizeVoiceExpenseLaunch } from '../lib/voiceExpenseLaunch';
 
 // Warm links may replace just the ID without remounting the route.
 export default function SiriActionRoute() {
@@ -21,7 +22,29 @@ export default function SiriActionRoute() {
 
 // A repeated URL in the same process joins the original operation. The database
 // also deduplicates by request UUID across process restarts.
-const operations = new Map<string, Promise<SiriActionResult>>();
+interface SiriOperation {
+    promise: Promise<SiriActionResult>;
+    userId: string;
+    isCurrent: () => boolean;
+}
+
+const operations = new Map<string, SiriOperation>();
+// The mailbox does not carry credentials. Once a live route has claimed a
+// request, keep that account binding for the request lifetime so a deep-link
+// replay after sign-out cannot apply the same UUID to another wallet.
+const requestOwners = new Map<string, string>();
+
+function claimRequestOwner(id: string, userId: string, expiresAt: number): boolean {
+    const claimedUserId = requestOwners.get(id);
+    if (claimedUserId && claimedUserId !== userId) return false;
+    if (!claimedUserId) {
+        requestOwners.set(id, userId);
+        setTimeout(() => {
+            if (requestOwners.get(id) === userId) requestOwners.delete(id);
+        }, Math.max(0, expiresAt - Date.now()) + 1000);
+    }
+    return true;
+}
 
 function SiriAction({ id }: { id: string }) {
     const router = useRouter();
@@ -30,9 +53,16 @@ function SiriAction({ id }: { id: string }) {
     const [request] = useState(() => readSiriRequest(id));
     const [reply, setReply] = useState('');
     const done = useRef(false);
-    const current = useRef({ userId: user?.id, unlocked, mounted: true });
+    const current = useRef({ userId: user?.id, unlocked, mounted: true, generation: 0 });
+    if (current.current.userId !== user?.id || current.current.unlocked !== unlocked) {
+        // An operation captures this value. A brief lock or account transition
+        // must invalidate it even if the screen changes back before its next
+        // network await resolves.
+        current.current.generation += 1;
+    }
     current.current.userId = user?.id;
     current.current.unlocked = unlocked;
+    const requestOwner = useRef<string | null>(null);
     useEffect(() => {
         const state = current.current;
         state.mounted = true;
@@ -47,19 +77,26 @@ function SiriAction({ id }: { id: string }) {
             // Let the App Intent consume its result and release Siri's audio
             // session before the call screen starts its greeting/microphone.
             const userId = current.current.userId;
+            const generation = current.current.generation;
             const handoffDeadline = Date.now() + 10_000;
             const timer = setInterval(() => {
-                if (!current.current.mounted || !current.current.unlocked || current.current.userId !== userId) {
+                if (!current.current.mounted || !current.current.unlocked || current.current.userId !== userId
+                    || current.current.generation !== generation) {
                     clearInterval(timer); return;
                 }
                 if (Date.now() >= handoffDeadline) {
                     clearInterval(timer);
-                    setReply('The call could not start while Siri was open. Please try calling Solon again.');
+                    setReply(result.route === '/voice-expense'
+                        ? 'Voice logging could not start while Siri was open. Open Stash and tap Speak an expense.'
+                        : 'The call could not start while Siri was open. Please try calling Solon again.');
                     return;
                 }
-                if (!readSiriRequest(id) && AppState.currentState === 'active') {
+                if (!readSiriRequest(id) && AppState.currentState === 'active' && consumeSiriAcknowledgement(id)) {
                     clearInterval(timer);
-                    router.replace(result.route!);
+                    if (result.route === '/voice-expense' && userId) {
+                        authorizeVoiceExpenseLaunch(id, userId);
+                        router.replace({ pathname: '/voice-expense', params: { requestId: id } });
+                    } else router.replace(result.route!);
                 }
             }, 300);
         }
@@ -71,17 +108,32 @@ function SiriAction({ id }: { id: string }) {
         if (!user || user.is_anonymous) { finish({ reply: 'Please sign in to Stash AI, then ask Siri again.' }); return; }
         if (hasCompletedOnboarding === null) return;
         if (!hasCompletedOnboarding) { finish({ reply: 'Please finish setting up Stash AI, then ask Siri again.' }); return; }
-        if (!unlocked || request.action === 'safe-to-spend') return;
         const userId = user.id;
+        if ((requestOwner.current && requestOwner.current !== userId) || !claimRequestOwner(id, userId, request.expiresAt)) {
+            finish({ reply: 'The signed-in account changed. Please ask Siri again.' }); return;
+        }
+        requestOwner.current = userId;
+        if (!unlocked || request.action === 'safe-to-spend') return;
+        const generation = current.current.generation;
+        const isCurrent = () => current.current.mounted
+            && current.current.generation === generation
+            && current.current.unlocked
+            && current.current.userId === userId
+            && !!readSiriRequest(id);
         let operation = operations.get(id);
-        if (!operation) {
-            operation = performSiriAction(request, userId, () => current.current.mounted && current.current.unlocked && current.current.userId === userId && !!readSiriRequest(id));
+        // The old route can unmount while I/O is pending. Its captured
+        // liveness check is then permanently false, so a later deep link must
+        // start a new (database-idempotent) operation rather than join it.
+        if (!operation || operation.userId !== userId || !operation.isCurrent()) {
+            operation = { userId, isCurrent, promise: performSiriAction(request, userId, isCurrent) };
             operations.set(id, operation);
             // Retain settled promises for the native request's whole lifetime.
-            setTimeout(() => operations.delete(id), Math.max(0, request.expiresAt - Date.now()) + 1000);
+            setTimeout(() => {
+                if (operations.get(id) === operation) operations.delete(id);
+            }, Math.max(0, request.expiresAt - Date.now()) + 1000);
         }
         let active = true;
-        operation.then(result => { if (active) finish(result); }).catch(error => {
+        operation.promise.then(result => { if (active) finish(result); }).catch(error => {
             if (active) finish({ reply: error instanceof SiriInputError ? error.message : 'I could not complete that request. Please check Stash AI and try again.' });
         });
         return () => { active = false; };
@@ -102,7 +154,8 @@ function SiriAction({ id }: { id: string }) {
         {!!reply && <Pressable style={styles.button} onPress={() => router.replace(user && !user.is_anonymous && hasCompletedOnboarding ? '/(tabs)' : '/(auth)/login')}>
             <Text style={styles.buttonText}>Continue to Stash</Text>
         </Pressable>}
-        {request?.action === 'safe-to-spend' && !reply && unlocked && user && !user.is_anonymous && hasCompletedOnboarding === true &&
+        {request?.action === 'safe-to-spend' && !reply && unlocked && user && !user.is_anonymous && hasCompletedOnboarding === true
+            && (!requestOwners.has(request.id) || requestOwners.get(request.id) === user.id) &&
             <SafeToSpendAnswer key={user.id} request={request} userId={user.id} finish={finish} />}
     </View>;
 }
@@ -127,8 +180,12 @@ function SafeToSpendAnswer({ request, userId, finish }: { request: SiriRequest; 
                 if (!active || session?.user.id !== userId || !readSiriRequest(request.id)) return;
                 const fresh = liveData.current;
                 if (!fresh || new Date().toDateString() !== startedDay.current) throw new Error('unavailable');
-                const remaining = runway?.todaySafeToSpend ?? fresh.safeToSpend;
-                const currency = runway?.currency ?? fresh.currencyCode;
+                // An expired runway reports zero by design while its completion
+                // is waiting for the dashboard UI. It is not an active spending
+                // constraint and must not replace the live dashboard figure.
+                const activeRunway = runway && !runway.isExpired && runway.daysLeft > 0 ? runway : null;
+                const remaining = activeRunway?.todaySafeToSpend ?? fresh.safeToSpend;
+                const currency = activeRunway?.currency ?? fresh.currencyCode;
                 if (!Number.isFinite(remaining)) throw new Error('unavailable');
                 finish({ reply: remaining > 0
                     ? `You have ${spokenMoney(remaining, currency)} left in your daily safe to spend today.`

@@ -18,7 +18,10 @@ export function getNextCycleDate(from: Date, cycle: SubscriptionCycle, billingDa
     } else if (cycle === 'biweekly') {
         next.setDate(next.getDate() + 14);
     } else if (cycle === 'yearly') {
-        next.setFullYear(next.getFullYear() + 1);
+        const nextYear = next.getFullYear() + 1;
+        const month = next.getMonth();
+        const lastDayOfMonth = new Date(nextYear, month + 1, 0).getDate();
+        next.setFullYear(nextYear, month, Math.min(billingDay, lastDayOfMonth));
     } else {
         const nextMonth = next.getMonth() + 1;
         const nextYear = nextMonth > 11 ? next.getFullYear() + 1 : next.getFullYear();

@@ -552,6 +552,11 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                         loading={loading}
                         canSave={canSave}
                         onSave={handleSubmit}
+                        onSpeakExpense={() => {
+                            Keyboard.dismiss();
+                            if (ref && typeof ref !== 'function' && ref.current) ref.current.close();
+                            router.push('/voice-expense');
+                        }}
                         onScanBankApp={() => {
                             try { Analytics.logSheetScanTapped(); } catch { /* best-effort */ }
                             Keyboard.dismiss();
@@ -628,7 +633,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                         {siriNudge.visible && (
                             <FeatureNudgeCard
                                 emoji="💡"
-                                body="Say 'Hey Siri, log expense' from anywhere — set it up in 30 seconds"
+                                body="Say a purchase once with voice logging, or set up a short Siri phrase."
                                 ctaLabel="Set up Siri Shortcut"
                                 onPressCta={() => {
                                     siriNudge.markActed();

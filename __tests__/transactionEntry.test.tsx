@@ -142,3 +142,4 @@ describe('expense entry', () => {
         expect(screen.getByLabelText('Expense amount').props.value).toBe('');
     });
 });
+jest.mock('../modules/expense-dictation', () => ({ ExpenseDictation: null }));

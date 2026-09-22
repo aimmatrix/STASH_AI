@@ -6,7 +6,8 @@ identities remain available, so installed shortcuts keep working.
 
 | Action | Built-in phrase | Result |
 | --- | --- | --- |
-| Log Spoken Expense | “Log expense in Stash AI” | Siri asks what you spent. Say “I just spent £15 at Sainsbury’s”; Stash records a £15 Food expense and debits the manual wallet once, then Siri reads the confirmation. |
+| Log Spoken Expense | “Stash it” or “Log expense in Stash AI” | Siri asks what you spent. Say “I just spent £15 at Sainsbury’s”; Stash records a £15 Food expense and debits the manual wallet once, then Siri reads the confirmation. Phrase recognition still needs physical-device verification. |
+| Speak an Expense | Action button, Home Screen shortcut, or “Speak an expense in Stash AI” | Opens native dictation. Say one purchase once; after three seconds without changed transcription, or Finish speaking, the finalized transcript is validated and saved to the manual wallet. |
 | Next Subscription | “When is my next subscription in Stash AI?” | Reads the merchant, original-currency amount and next billing date. |
 | Call Solon | “Call Solon in Stash AI”, “Call an African mom in Stash AI”, or “Call an African mum in Stash AI” | Checks the normal call entitlement, then enters the voice call with the user's selected voice, preserving free-call eligibility. All phrases invoke the same action. |
 | Daily Safe to Spend | “What’s my daily safe to spend in Stash AI?” or “How much do I have left in my daily safe to spend in Stash AI?” | Reads today’s remaining allowance using the dashboard calculation and active-runway override. |
@@ -27,12 +28,46 @@ or another shortcut's output into Log Spoken Expense. A custom shortcut named
 The setup sheet in Profile → App & security → Siri Shortcuts includes instructions
 and an **Open Shortcuts** button. For an expense shortcut, set **Expense** to
 **Ask Each Time**, or pass the output of **Dictate Text** into **Log Spoken Expense**.
-Bare arbitrary sentences cannot be
-promised to dispatch to this app on every Siri version: the reliable built-in path
-is the registered app phrase followed by Siri's expense prompt. The setup sheet
-explains both built-in and named shortcuts. Apple's documentation covers
+Bare arbitrary sentences cannot be routed to Stash by adding a free-form String
+to an App Shortcut trigger. Apple documents trigger parameters as predefined
+enum/entity values, and requires the app name or an app-name synonym. A String
+input is collected after invocation; it is not a global catch-all. The user's
+device reported merchant routing and repeated disambiguation even with a pause.
+Do not describe that conversational path as verified merely because metadata
+extraction or parser tests pass. The new direct-dictation path avoids Siri's
+parameter conversation. “Stash” is registered as an actual app-name synonym;
+the spoken and manual-form shortcuts no longer share “Add expense” wording.
+See [Apple's trigger guidance](https://developer.apple.com/videos/play/wwdc2023/10102/).
+The setup sheet explains built-in and named shortcuts. Apple's documentation covers
 [App Shortcuts](https://developer.apple.com/documentation/appintents/appshortcut)
 and [intent parameters](https://developer.apple.com/documentation/appintents/adding-parameters-to-an-app-intent).
+
+## Direct expense dictation
+
+The `expense-dictation` local Expo module uses Apple's Speech framework. It
+requests microphone/speech permissions and uses on-device recognition where
+supported; Apple may process recognition otherwise. There is no paid Solon/STT
+budget requirement. Current expense grammar remains English and deliberately
+rejects ambiguous amounts, multiple purchases, negation, and unsupported dates.
+
+The expense form exposes **Speak an expense instead** while the draft is empty.
+The setup sheet exposes the same screen and optional Action button/Home Screen
+instructions. Direct app entry requires **Speak and save**. A private, one-use,
+account-bound handoff allows the **Speak an Expense** App Shortcut to start
+automatically after authentication; a public URL cannot authorize recording.
+
+Only a finalized recognition result can start the existing idempotent save RPC.
+Partial words appear on screen but never save. Cancellation, backgrounding,
+account/vault transitions, or an audio interruption invalidate capture. A lost
+save response/time limit offers Activity recovery rather than an automatic retry.
+Native teardown removes its tap and restores the previous audio configuration
+unless another audio owner has changed it. Acknowledgement proves native read
+the mailbox, not that Siri released audio: the dictation intent omits a spoken
+completion, and activation retries briefly when iOS has not transferred audio.
+
+These additions require a new native build. They must not be sent to 2.2.7 as an
+OTA. Device Siri recognition, real speech accuracy, and audio handoff are still
+release gates; see [voice entry verification](voice-entry-2026-09-21.md).
 
 ## Request and save lifecycle
 
@@ -41,7 +76,8 @@ mailbox, then opens `/siri-action?id=...`. URLs alone cannot specify a purchase.
 The route waits for session/onboarding/vault gates, reads the request, and sends a
 spoken result through the mailbox. The native intent deletes request and reply
 when it finishes or is cancelled. No auth tokens are copied into the App Group.
-The call screen is opened after native code consumes the result and Stash becomes active, to avoid starting
+The call screen is opened after native code consumes the result, writes a one-use
+acknowledgement, and Stash becomes active, to avoid starting
 the microphone while the intent is still waiting. The Siri action loads the signed-in
 user's selected Solon voice before navigation so a cold launch has it ready for the
 first greeting, and rechecks authentication and vault unlock after that load.
@@ -55,7 +91,8 @@ and represents a new purchase.
 
 ## Release and verification
 
-1. Apply `supabase/migrations/20260914020000_log_siri_expense.sql` before releasing
+1. Apply `supabase/migrations/20260914020000_log_siri_expense.sql` and
+   `supabase/migrations/20260921010000_fix_siri_expense_legacy_wallet_sync.sql` before releasing
    the client. It relies on the existing partial unique index on
    `transactions(user_id, external_id)`. This implementation does not deploy it.
 2. Run the normal Expo iOS prebuild/native release process. App Intents are native
@@ -68,11 +105,16 @@ and represents a new purchase.
    Solon callers; microphone denial and Siri-to-call audio handoff.
 4. Phrase recognition and microphone handoff require device testing. A simulator
    compile cannot certify Siri recognition or on-device audio behavior.
+5. Ship the native acknowledgement change together with the updated JavaScript.
+   Older native builds cannot acknowledge a Solon handoff; the updated client
+   intentionally refuses to start a call without that acknowledgement.
 
 Automated checks:
 
 - `npx jest --runInBand __tests__/siriExpense.test.ts __tests__/siriSubscriptions.test.ts __tests__/siriActions.test.ts __tests__/siriMailbox.test.ts __tests__/siriRoute.test.tsx`
 - `node scripts/audit/siri-expense-smoke.mjs` (uses a local PGlite engine, no server)
+- `node scripts/audit/siri-mailbox-smoke.mjs` (compiles the real mailbox logic with
+  an isolated test opener and UserDefaults suite; requires macOS Swift)
 - `npx tsc --noEmit`
 
 Verified locally on 2026-09-14: Siri parsing, subscription, mailbox, action and

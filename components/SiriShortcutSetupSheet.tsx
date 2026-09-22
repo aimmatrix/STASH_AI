@@ -3,6 +3,8 @@ import React, { useEffect, useState } from 'react';
 import { Linking, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
+import { useRouter } from 'expo-router';
+import { Disclosure } from './ui/Disclosure';
 
 type Shortcut = 'expense' | 'subscription' | 'next-subscription' | 'call-solon' | 'safe-to-spend';
 
@@ -14,9 +16,9 @@ type Props = {
 
 const COPY: Record<Shortcut, { label: string; intentName: string; suggestedName: string; phrase: string; detail: string }> = {
     expense: {
-        label: 'Log spending', intentName: 'Log Spoken Expense', suggestedName: 'Log expense',
-        phrase: 'Hey Siri, log expense in Stash AI',
-        detail: 'When Siri asks what you spent, say “I just spent £15 at Sainsbury’s.” Stash automatically saves the purchase and deducts £15 from your manual wallet. Start with the phrase above so Siri knows to use Stash.',
+        label: 'Log spending', intentName: 'Log Spoken Expense', suggestedName: 'Log that',
+        phrase: '“Hey Siri, Stash it.”',
+        detail: 'Wait for “What did you spend?”, then say it naturally: “I just spent £15 at Tesco.” Stash saves one purchase for today and deducts it from your manual wallet.',
     },
     subscription: {
         label: 'Add subscription', intentName: 'Quick Subscription', suggestedName: 'Add subscription',
@@ -41,11 +43,13 @@ const COPY: Record<Shortcut, { label: string; intentName: string; suggestedName:
 };
 
 export function SiriShortcutSetupSheet({ visible, onClose, initialShortcut = 'expense' }: Props) {
+    const router = useRouter();
     const [active, setActive] = useState<Shortcut>(initialShortcut);
     const [shortcutsError, setShortcutsError] = useState(false);
+    const [expanded, setExpanded] = useState(false);
 
     useEffect(() => {
-        if (visible) { setActive(initialShortcut); setShortcutsError(false); }
+        if (visible) { setActive(initialShortcut); setShortcutsError(false); setExpanded(false); }
     }, [visible, initialShortcut]);
 
     if (Platform.OS !== 'ios') return null;
@@ -72,7 +76,7 @@ export function SiriShortcutSetupSheet({ visible, onClose, initialShortcut = 'ex
 
                     <View style={styles.tabRow}>
                         {(Object.keys(COPY) as Shortcut[]).map(shortcut => (
-                            <Pressable key={shortcut} onPress={() => setActive(shortcut)}
+                            <Pressable key={shortcut} onPress={() => { setActive(shortcut); setExpanded(false); setShortcutsError(false); }}
                                 style={[styles.tab, active === shortcut && styles.tabActive]}
                                 accessibilityRole="button" accessibilityState={{ selected: active === shortcut }}>
                                 <Text style={[styles.tabText, active === shortcut && styles.tabTextActive]}>{COPY[shortcut].label}</Text>
@@ -83,14 +87,24 @@ export function SiriShortcutSetupSheet({ visible, onClose, initialShortcut = 'ex
                     <ScrollView style={styles.body} contentContainerStyle={{ paddingBottom: 16 }}>
                         <Text style={styles.phrase}>{copy.phrase}</Text>
                         <Text style={styles.detail}>{copy.detail}</Text>
+                        {active === 'expense' && <>
+                            <Text style={styles.detail}>No command to remember: tap Speak an expense below, then say the amount and shop. Or put “Speak an Expense” on your Action button or Home Screen.</Text>
+                            <Text style={styles.tipBody}>Siri needs to choose Stash before hearing the purchase. Saying “£15 at Tesco” to Siri first can send it to the wrong app. If “Stash it” is not recognised, try “Log expense in Stash AI” and wait for the question.</Text>
+                        </>}
                         <Text style={styles.detail}>Stash opens to handle your request. Sign in and unlock it if asked. A connection is needed to save or refresh your figures.</Text>
-                        <View style={styles.tipBox}>
-                            <Text style={styles.tipTitle}>Use your own phrase</Text>
+                        <Disclosure title={active === 'expense' ? 'Action button, Home Screen, or your own Siri phrase' : 'Use your own Siri phrase'} expanded={expanded} onExpandedChange={setExpanded}>
+                            {active === 'expense' && <>
+                                <Text style={styles.tipTitle}>Action button</Text>
+                                <Text style={styles.detail}>In iPhone Settings → Action Button, choose Shortcut → Stash AI → Speak an Expense. Hold the Action button, wait for Listening, then say your purchase. Your iPhone must support the Action button.</Text>
+                                <Text style={styles.tipTitle}>Home Screen</Text>
+                                <Text style={styles.detail}>In Shortcuts, create a shortcut with Stash AI → Speak an Expense. Open its details and choose Add to Home Screen.</Text>
+                                <Text style={styles.tipTitle}>A personal Siri phrase</Text>
+                            </>}
                             <Step n={1} text={'Open Shortcuts, tap +, and search for Stash AI.'} />
                             <Step n={2} text={`Add “${copy.intentName}”${active === 'expense' ? ' and set Expense to Ask Each Time' : ''}.`} />
                             <Step n={3} text={`Name the shortcut “${copy.suggestedName}”. Then say “Hey Siri, ${copy.suggestedName.toLowerCase()}”.`} />
                             {active === 'call-solon' && <Text style={styles.tipBody}>For “Hey Siri, call an African mom”, create another shortcut with the same “Call Solon” action and name it “Call an African mom”. You can use “mum” in the name instead.</Text>}
-                            {active === 'expense' && <Text style={styles.tipBody}>For a dictation shortcut, add “Dictate Text” before “Log Spoken Expense” and use its result as Expense. Each run logs a new purchase; check Activity before repeating an unconfirmed request.</Text>}
+                            {active === 'expense' && <Text style={styles.tipBody}>Say “Log that”, wait for Siri’s question, then describe the purchase. Each completed run logs a new purchase; check Activity before repeating an unconfirmed request.</Text>}
                             <Text style={styles.tipBody}>Siri recognises phrases differently across iOS versions and languages. A named shortcut gives you a short phrase without saying the app name.</Text>
                             <Pressable accessibilityRole="button" style={styles.shortcutsBtn} onPress={async () => {
                                 setShortcutsError(false);
@@ -100,11 +114,11 @@ export function SiriShortcutSetupSheet({ visible, onClose, initialShortcut = 'ex
                                 <Text style={styles.shortcutsBtnText}>Open Shortcuts</Text>
                             </Pressable>
                             {shortcutsError && <Text style={styles.tipBody} accessibilityRole="alert">Could not open Shortcuts. Open the Shortcuts app from your Home Screen, or install it from the App Store.</Text>}
-                        </View>
+                        </Disclosure>
                     </ScrollView>
 
-                    <Pressable onPress={onClose} style={styles.doneBtn} accessibilityRole="button">
-                        <Text style={styles.doneBtnText}>Got it</Text>
+                    <Pressable onPress={() => { onClose(); if (active === 'expense') router.push('/voice-expense'); }} style={styles.doneBtn} accessibilityRole="button">
+                        <Text style={styles.doneBtnText}>{active === 'expense' ? 'Speak an expense' : 'Got it'}</Text>
                     </Pressable>
                 </View>
             </View>

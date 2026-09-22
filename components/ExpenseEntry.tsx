@@ -23,6 +23,7 @@ import { accountDisplayLabel, type BankAccountOption } from '../lib/accountOptio
 import { translateUiString } from '../lib/i18n/translationStore';
 import { SPRING } from '../lib/motion';
 import { ReceiptScanBeam } from './animations/ReceiptScanBeam';
+import { ExpenseDictation } from '../modules/expense-dictation';
 
 export type ExpenseEntryProps = {
     currencySymbol: string;
@@ -52,6 +53,7 @@ export type ExpenseEntryProps = {
     onScanBankApp: () => void;
     /** Receipt scanning has no backend mode yet; the card renders only once a handler exists. */
     onScanReceipt?: () => void;
+    onSpeakExpense?: () => void;
     /** Rendered under the name field (Quick Expense's recent-merchant chips). */
     recents?: ReactNode;
     /** Rendered between the choice rows and Save (the split-with-others toggle). */
@@ -76,7 +78,7 @@ const WALLET_ID = null;
 export function ExpenseEntry({
     currencySymbol, amount, onAmountChange, merchant, onMerchantChange, category, onCategoryChange,
     accounts, walletLabel, selectedAccountId, onAccountChange, isOnline, loading, canSave, onSave,
-    onScanBankApp, onScanReceipt, recents, children, Input = TextInput, amountRef, saveOnNameSubmit = false,
+    onScanBankApp, onScanReceipt, onSpeakExpense, recents, children, Input = TextInput, amountRef, saveOnNameSubmit = false,
     openPicker, onOpenPickerChange, saved = false, receiptStatus = 'idle', receiptRunId = 0,
 }: ExpenseEntryProps) {
     const reduceMotion = useReducedMotion();
@@ -118,6 +120,10 @@ export function ExpenseEntry({
                     ) : null}
                 </View>
                 {!isOnline && <Text style={styles.scanHint}>Scanning needs internet.</Text>}
+                {ExpenseDictation && onSpeakExpense && !amount.trim() && !merchant.trim() && !loading && <Pressable
+                    accessibilityRole="button" onPress={onSpeakExpense} style={{ paddingVertical: 12, minHeight: 44 }}>
+                    <Text style={{ color: text.secondary, fontSize: 14 }}>Speak an expense instead</Text>
+                </Pressable>}
             </View>}
 
             {receiptStatus === 'reading' ? (
