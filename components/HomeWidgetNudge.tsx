@@ -20,8 +20,8 @@
 //   · renders nothing until the runway card above it has settled (`ready`),
 //     or it briefly takes that card's slot on every dashboard open.
 //
-// Shares the surface/border language of the runway card directly above it
-// (components/RunwayWidget.tsx) so the two read as one stack.
+// The card is a QuietNotice (components/dashboard/QuietCard.tsx): the runway
+// card's surface and full width, so the two read as one stack.
 //
 // The how-to sheet presents through components/ScreenOverlay, never a
 // transparent native RN modal — and the reason is this sheet specifically, not
@@ -81,10 +81,11 @@
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
-import { ChevronRight, LayoutGrid, X } from 'lucide-react-native';
+import { LayoutGrid, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useState } from 'react';
 import { Platform, ScrollView, StyleSheet, View } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
+import { QuietNotice } from './dashboard/QuietCard';
 import { Pressable } from './Pressable';
 import { ScreenOverlay, useScreenOverlaySafeInsets } from './ScreenOverlay';
 import { Text } from './Text';
@@ -278,93 +279,24 @@ export default function HomeWidgetNudge({ supported = homeWidgetNudgeSupported()
 
     if (!supported || !ready || dismissed !== false) return null;
 
+    // The title already says what the widget is for, so the card carries no
+    // second sentence, just the one thing a tap does.
     return (
-        <>
-            <View style={styles.card} testID="home-widget-nudge">
-                <Pressable
-                    style={styles.row}
-                    onPress={open}
-                    accessibilityRole="button"
-                    accessibilityLabel={translateUiString('Put today\'s number on your Home Screen')}
-                    testID="home-widget-nudge-open"
-                >
-                    <View style={styles.iconWrap}>
-                        <LayoutGrid size={18} color={COLORS.emerald} strokeWidth={2} />
-                    </View>
-                    <View style={styles.textWrap}>
-                        <Text style={styles.title} numberOfLines={2}>Put today's number on your Home Screen</Text>
-                        {/* "it" = the title's "today's number" right above; the
-                            sheet, which has no such antecedent, spells it out. */}
-                        <Text style={styles.body} numberOfLines={2}>
-                            Add the Stash widget and see it without opening the app.
-                        </Text>
-                    </View>
-                    <ChevronRight size={18} color={COLORS.textDim} />
-                </Pressable>
-                <Pressable
-                    onPress={dismiss}
-                    hitSlop={10}
-                    style={styles.dismiss}
-                    accessibilityRole="button"
-                    accessibilityLabel={translateUiString('Dismiss widget tip')}
-                    testID="home-widget-nudge-dismiss"
-                >
-                    <X size={14} color={COLORS.textDim} />
-                </Pressable>
-            </View>
-        </>
+        <QuietNotice
+            icon={LayoutGrid}
+            title="Put today's number on your Home Screen"
+            action={translateUiString('Show me how')}
+            onPress={open}
+            onDismiss={dismiss}
+            dismissLabel={translateUiString('Dismiss widget tip')}
+            testID="home-widget-nudge"
+            pressTestID="home-widget-nudge-open"
+            dismissTestID="home-widget-nudge-dismiss"
+        />
     );
 }
 
 const styles = StyleSheet.create({
-    card: {
-        marginHorizontal: 20,
-        marginBottom: 20,
-        borderRadius: 16,
-        backgroundColor: COLORS.surface,
-        borderWidth: 1,
-        borderColor: COLORS.border,
-        position: 'relative',
-    },
-    row: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 12,
-        padding: 14,
-        paddingRight: 36,
-    },
-    iconWrap: {
-        width: 36,
-        height: 36,
-        borderRadius: 18,
-        backgroundColor: COLORS.emeraldSoft,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    textWrap: {
-        flex: 1,
-    },
-    title: {
-        color: COLORS.text,
-        fontSize: 14,
-        fontFamily: 'Inter_700Bold',
-    },
-    body: {
-        color: COLORS.textMuted,
-        fontSize: 12,
-        lineHeight: 17,
-        fontFamily: 'Inter_400Regular',
-        marginTop: 2,
-    },
-    dismiss: {
-        position: 'absolute',
-        top: 8,
-        right: 8,
-        width: 24,
-        height: 24,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
     // Sheet
     overlay: {
         justifyContent: 'flex-end',

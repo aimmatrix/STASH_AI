@@ -149,6 +149,7 @@ export const CategoryBudgetProgress = React.memo(function CategoryBudgetProgress
                 horizontal
                 directionalLockEnabled
                 showsHorizontalScrollIndicator={false}
+                style={styles.scroll}
                 contentContainerStyle={styles.scrollContent}
             >
                 {budgets.map((budget) => {
@@ -200,11 +201,13 @@ const styles = StyleSheet.create({
     container: {
         marginBottom: 20,
     },
+    // No side inset anywhere in this section: the dashboard's scroll content
+    // already pads by 20, so an extra 20 left it narrower than every card
+    // above and below it.
     headerRow: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
-        paddingHorizontal: 20,
         marginBottom: 12,
     },
     headerLeft: {
@@ -237,7 +240,6 @@ const styles = StyleSheet.create({
 
     // Empty state
     emptyCard: {
-        marginHorizontal: 20,
         backgroundColor: '#1F2937',
         borderRadius: 16,
         borderWidth: 1,
@@ -279,7 +281,6 @@ const styles = StyleSheet.create({
 
     // Summary card
     summaryCard: {
-        marginHorizontal: 20,
         marginBottom: 14,
         backgroundColor: '#1F2937',
         borderRadius: 16,
@@ -363,7 +364,11 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_400Regular',
     },
 
-    // Per-category chips
+    // Per-category chips: the strip bleeds to the screen edges so it scrolls
+    // edge to edge, and its padding puts the first chip on the card edge.
+    scroll: {
+        marginHorizontal: -20,
+    },
     scrollContent: {
         paddingHorizontal: 20,
         gap: 10,

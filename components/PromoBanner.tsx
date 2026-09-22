@@ -245,7 +245,6 @@ const styles = StyleSheet.create({
         borderRadius: 14,
         paddingHorizontal: 14,
         paddingVertical: 12,
-        marginHorizontal: 16,
         marginBottom: 12,
     },
     green: {

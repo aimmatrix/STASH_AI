@@ -522,7 +522,6 @@ function WinRow({
 
 const styles = StyleSheet.create({
     card: {
-        marginHorizontal: 20,
         marginBottom: 20,
         padding: 14,
         borderRadius: 16,

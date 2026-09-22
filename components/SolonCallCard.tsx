@@ -72,7 +72,6 @@ export function SolonCallCard({ onCall, freeCallAvailable = false }: Props) {
 
 const styles = StyleSheet.create({
   card: {
-    marginHorizontal: 20,
     marginBottom: 20,
     minHeight: 76,
     paddingVertical: 14,

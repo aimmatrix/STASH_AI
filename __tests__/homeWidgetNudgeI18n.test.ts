@@ -4,7 +4,7 @@ import { SUPPLEMENTAL_TRANSLATIONS } from '../constants/i18n/supplementalStrings
 // key or a dropped language would otherwise ship silently as English.
 const KEYS = [
     "Put today's number on your Home Screen",
-    'Add the Stash widget and see it without opening the app.',
+    'Show me how',
     "Add the Stash widget and see today's number without opening the app.",
     'Add a Home Screen widget',
     'Touch and hold an empty spot on your Home Screen until the apps wiggle.',

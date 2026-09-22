@@ -9,12 +9,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { useAuth } from '../context/AuthContext';
-import { formatMoneyAnyCurrency } from '../constants/Currencies';
+import { formatMoneyAnyCurrency, formatMoneyWholeAnyCurrency } from '../constants/Currencies';
 import React, { useCallback, useState } from 'react';
-import { Alert, StyleSheet, View } from 'react-native';
-import { TrendingUp, X } from 'lucide-react-native';
-import { Pressable } from './Pressable';
-import { Text } from './Text';
+import { Alert } from 'react-native';
+import { TrendingUp } from 'lucide-react-native';
+import { QUIET, QuietNotice } from './dashboard/QuietCard';
 import { useProStatus } from '../context/ProStatusContext';
 import { Analytics } from '../lib/analytics';
 import { fetchPersonalityDrift, setDriftStatus, type DriftEvent } from '../lib/financialPersonality';
@@ -83,11 +82,16 @@ export const HabitChangeCard = React.memo(function HabitChangeCard({ onOpenDetai
 
     if (!viewerIsPro || !drift) return null;
 
-    const accent = drift.severity === 'high' ? '#F59E0B' : '#6EE7B7';
-    const tint = '#111827';
-    const border = '#1F2937';
-    const kicker = fill('{category} is up', { '{category}': drift.category });
-    const hint = translateUiString('Review my budget');
+    // The icon carries the tone (amber for a real spike, mint for a 'watch'
+    // wobble) so the card itself stays as quiet as its neighbours. One number
+    // in the detail line: the engine's own message stacks four of them.
+    // The category is a translation key too ("Food" is "Essen"), or a German
+    // card would read "Food ist gestiegen" beside chips that say "Essen".
+    const category = translateUiString(drift.category);
+    const extra = Number(drift.projected_monthly) - Number(drift.baseline_monthly);
+    const detail = Number.isFinite(extra) && extra >= 1
+        ? fill('On pace to spend {amount} more than usual this month.', { '{amount}': formatMoneyWholeAnyCurrency(Math.round(extra), currencyCode) })
+        : fill('Your {category} spending is running above your usual this month.', { '{category}': category });
 
     const handlePress = () => {
         Analytics.habitChangeExplored({ category: drift.category, severity: drift.severity });
@@ -101,78 +105,18 @@ export const HabitChangeCard = React.memo(function HabitChangeCard({ onOpenDetai
     };
 
     return (
-        <Pressable
+        <QuietNotice
+            icon={TrendingUp}
+            iconColor={drift.severity === 'high' ? QUIET.warn : '#6EE7B7'}
+            title={fill('{category} is up', { '{category}': category })}
+            detail={detail}
+            action={translateUiString('Review my budget')}
             onPress={handlePress}
-            style={({ pressed }) => [styles.card, { backgroundColor: tint, borderColor: border }, pressed && styles.pressed]}
-            accessibilityRole="button"
-            accessibilityLabel={fill('{category} spending is up. Tap to review.', { '{category}': drift.category })}
-        >
-            <View style={[styles.iconBadge, { backgroundColor: `${accent}1A` }]}>
-                <TrendingUp size={18} color={accent} />
-            </View>
-            <View style={styles.body}>
-                <Text style={[styles.kicker, { color: accent }]}>{kicker}</Text>
-                <Text style={styles.message}>
-                    {drift.message ?? fill('Your {category} spending is running above your usual this month.', { '{category}': drift.category })}
-                </Text>
-                <Text style={styles.hint}>{hint}</Text>
-            </View>
-            <Pressable
-                onPress={handleDismiss}
-                style={styles.close}
-                hitSlop={10}
-                accessibilityRole="button"
-                accessibilityLabel={translateUiString('Dismiss')}
-            >
-                <X size={16} color="#6B7280" />
-            </Pressable>
-        </Pressable>
+            onDismiss={handleDismiss}
+            dismissLabel={translateUiString('Dismiss')}
+            testID="habit-change-card"
+            pressTestID="habit-change-open"
+            dismissTestID="habit-change-dismiss"
+        />
     );
-});
-
-const styles = StyleSheet.create({
-    card: {
-        flexDirection: 'row',
-        alignItems: 'flex-start',
-        gap: 12,
-        borderRadius: 14,
-        borderWidth: StyleSheet.hairlineWidth,
-        padding: 16,
-        paddingRight: 36,
-        marginBottom: 16,
-    },
-    pressed: { opacity: 0.92 },
-    iconBadge: {
-        width: 36,
-        height: 36,
-        borderRadius: 10,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    body: { flex: 1 },
-    kicker: {
-        fontSize: 13,
-        fontFamily: 'Inter_600SemiBold',
-        fontWeight: '600',
-        letterSpacing: -0.1,
-        marginBottom: 4,
-    },
-    message: {
-        fontSize: 14,
-        lineHeight: 20,
-        color: '#E5E7EB',
-        fontFamily: 'Inter_400Regular',
-    },
-    hint: {
-        marginTop: 8,
-        fontSize: 12,
-        color: '#9CA3AF',
-        fontFamily: 'Inter_500Medium',
-    },
-    close: {
-        position: 'absolute',
-        top: 10,
-        right: 10,
-        padding: 4,
-    },
 });

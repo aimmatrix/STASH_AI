@@ -4494,9 +4494,12 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     fontFamily: 'Inter_400Regular',
   },
+  // Bleeds to the screen edges (like alertCarousel) so the chips scroll edge to
+  // edge while heroLinkRow's padding lines the first one up with the cards.
   heroLinkStrip: {
     marginTop: -4,
     marginBottom: 20,
+    marginHorizontal: -20,
   },
   heroLinkRow: {
     paddingHorizontal: 20,
