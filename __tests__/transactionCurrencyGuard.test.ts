@@ -17,7 +17,7 @@
  * in-scope declaration, and through `.push(...)` / `.currency_code =` on the way.
  * Not covered: `.from(variable)`, a query builder split across statements,
  * RPC inserts and edge functions — server writers are what
- * scripts/proposed_transactions_currency_stamp_trigger_2026-09-22.sql is for.
+ * supabase/migrations/20260922234020_transactions_currency_stamp_trigger.sql covers.
  */
 import fs from 'fs';
 import path from 'path';

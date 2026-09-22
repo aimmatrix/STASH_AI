@@ -1,7 +1,7 @@
--- PROPOSED MIGRATION — NOT APPLIED. Kept out of supabase/migrations/ on
--- purpose: a /deploy sweep applies whatever it finds there, and this changes a
--- column default on the busiest table. Move it there (and apply) only on an
--- explicit go.
+-- APPLIED to live 2026-09-23 on the user's go, as migration 20260922234020
+-- transactions_currency_stamp_trigger. Verified afterwards: default is NULL,
+-- trigger enabled, authenticated cannot EXECUTE the function, and a
+-- rolled-back probe insert for an NGN profile was stamped NGN.
 --
 -- Why: the client fix (lib/walletCurrency.ts) only reaches users with a new
 -- bundle, never reaches binaries that can't take an OTA, and doesn't touch the
@@ -22,8 +22,9 @@
 -- (and fires first: triggers run in name order); no function in public has
 -- "currency" in its name.
 --
--- Order: apply this, then run scripts/backfill_transactions_currency_code_
--- 2026-09-22.sql (so nothing re-creates mis-tagged rows behind it).
+-- Order: this first, then scripts/backfill_transactions_currency_code_
+-- 2026-09-22.sql (run 2026-09-23: 592 rows re-tagged), so nothing re-creates
+-- mis-tagged rows behind it.
 --
 -- Rollback:
 --   ALTER TABLE public.transactions ALTER COLUMN currency_code SET DEFAULT 'GBP';

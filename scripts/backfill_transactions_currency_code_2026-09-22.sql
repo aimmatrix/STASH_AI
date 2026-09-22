@@ -1,7 +1,10 @@
 -- One-off backfill: transactions.currency_code on manual rows that took the
 -- 'GBP' column default while their owner's wallet is another currency.
--- STAGED, NOT RUN. Review, then execute yourself in the Supabase SQL editor
--- (project inilmwnucqhxdnznlidt). Never via `supabase db push`.
+-- RUN on live 2026-09-23 on the user's go, after migration 20260922234020
+-- (the stamping trigger): 592 rows re-tagged, backed up in
+-- backfill_20260922.transactions_currency_code; verify queries both 0.
+-- Safe to re-run from the Supabase SQL editor (project inilmwnucqhxdnznlidt).
+-- Never via `supabase db push`.
 --
 -- Background: public.transactions.currency_code is `text DEFAULT 'GBP'`, and
 -- until 2026-09-22 no client insert set it (the fix: lib/walletCurrency.ts +
@@ -47,8 +50,8 @@
 -- Re-runnable: each run backs up and updates only the rows that are
 -- candidates at that moment, judged against today's wallets — a later
 -- currency switch is never undone. Re-run it to sweep rows that old app
--- binaries and the server writers still create until they're fixed (see
--- scripts/proposed_transactions_currency_stamp_trigger_2026-09-22.sql).
+-- binaries and the server writers created before the stamping trigger went
+-- live (supabase/migrations/20260922234020_transactions_currency_stamp_trigger.sql).
 
 
 -- ===========================================================================
