@@ -28,6 +28,67 @@ export async function saveLoggingReminder(userId: string, value: LoggingReminder
     await AsyncStorage.setItem(key(userId), JSON.stringify(value));
 }
 
+/**
+ * Notification `data.action` value that means "go log your spending":
+ * 'scan_expenses', used by this opt-in reminder and by the 8:30pm check-in
+ * (lib/notificationService.ts). The name is historical; OS-scheduled
+ * notifications keep their data, so it stays.
+ */
+export type LogReminderAction = 'scan_expenses';
+export type LogReminderDestination = 'scan_expenses' | 'quick_expense';
+
+export function isLogReminderAction(action: unknown): action is LogReminderAction {
+    return action === 'scan_expenses';
+}
+
+/**
+ * Where a logging-reminder tap lands. The screenshot scanner is Pro-gated, so
+ * only someone known to have it goes there; everyone else lands on Quick
+ * Expense instead of a lock screen. `canScan` is read at TAP time (a reminder
+ * scheduled during a Pro promo still fires after it ends); null means the
+ * entitlement read failed or was slow, and counts as no access.
+ */
+export function logReminderDestination(action: LogReminderAction, canScan: boolean | null): LogReminderDestination {
+    return action === 'scan_expenses' && canScan === true ? 'scan_expenses' : 'quick_expense';
+}
+
+// Longest a reminder tap waits on the entitlement read before it gives up and
+// opens Quick Expense (which works for everyone).
+export const REMINDER_ENTITLEMENT_TIMEOUT_MS = 2500;
+
+/**
+ * Handle a logging-reminder tap (app/_layout.tsx). A free user used to be
+ * deep-linked into the Pro-gated scanner and met a lock screen; now only a
+ * user who can scan goes there, everyone else gets Quick Expense. A failed or
+ * slow entitlement read counts as "can't scan".
+ */
+export async function routeLogReminderTap(
+    action: LogReminderAction,
+    deps: {
+        canScan: () => Promise<boolean>;
+        openScanner: () => void;
+        openQuickExpense: () => void;
+        timeoutMs?: number;
+    },
+): Promise<LogReminderDestination> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let canScan: boolean | null = null;
+    try {
+        canScan = await Promise.race([
+            Promise.resolve().then(deps.canScan).catch(() => null),
+            new Promise<null>((resolve) => {
+                timer = setTimeout(() => resolve(null), deps.timeoutMs ?? REMINDER_ENTITLEMENT_TIMEOUT_MS);
+            }),
+        ]);
+    } finally {
+        if (timer) clearTimeout(timer);
+    }
+    const destination = logReminderDestination(action, canScan);
+    if (destination === 'scan_expenses') deps.openScanner();
+    else deps.openQuickExpense();
+    return destination;
+}
+
 /** Restore after sign-in (sign-out clears OS schedules), without permission prompts. */
 export async function restoreLoggingReminder(userId: string): Promise<void> {
     const value = await loadLoggingReminder(userId);

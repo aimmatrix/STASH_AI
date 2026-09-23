@@ -66,7 +66,8 @@ import { maybeRequestReview, openReviewFlow } from '../lib/reviewPrompt';
 import { redeemPendingReferral, captureReferralFromDeepLink } from '../lib/referral';
 import { syncProfileTimezone } from '../lib/timezoneSync';
 import { supabase } from '../lib/supabase';
-import { canUseSolonCall } from '../lib/subscription';
+import { canUseSolonCall, isProUser } from '../lib/subscription';
+import { isLogReminderAction, routeLogReminderTap } from '../lib/loggingReminder';
 import { Analytics, screen as trackScreen } from '../lib/analytics';
 import { emitHourlyHoursPrompt } from '../lib/hourlyPayPromptEvents';
 import "../global.css";
@@ -489,7 +490,11 @@ function handleTypedNotificationTap(data: unknown): void {
   }
 }
 
-/** Deep-link target for the daily check-in reminder (`action: 'scan_expenses'`). */
+/**
+ * The screenshot scanner (Pro-gated by its own ProGate). Reminder taps reach it
+ * only through routeLogReminderTap (lib/loggingReminder.ts), which sends
+ * anyone who can't scan to Quick Expense instead.
+ */
 function navigateToScanExpenses(): void {
   try {
     router.push('/scan-expenses' as Href);
@@ -781,8 +786,12 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
         const data = response.notification.request.content.data;
         if (data?.action === 'quick_expense' && !quickExpenseVisibleRef.current) {
           openQuickExpense();
-        } else if (data?.action === 'scan_expenses') {
-          navigateToScanExpenses();
+        } else if (isLogReminderAction(data?.action)) {
+          void routeLogReminderTap(data.action, {
+            canScan: isProUser,
+            openScanner: navigateToScanExpenses,
+            openQuickExpense,
+          });
         } else if (data?.action === 'rate_app') {
           void openReviewFlow();
         } else if (data?.action === 'hourly_hours_prompt') {
@@ -801,8 +810,12 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
         const data = response.notification.request.content.data;
         if (data?.action === 'quick_expense' && !quickExpenseVisibleRef.current) {
           openQuickExpense();
-        } else if (data?.action === 'scan_expenses') {
-          navigateToScanExpenses();
+        } else if (isLogReminderAction(data?.action)) {
+          void routeLogReminderTap(data.action, {
+            canScan: isProUser,
+            openScanner: navigateToScanExpenses,
+            openQuickExpense,
+          });
         } else if (data?.action === 'weekly_summary') {
           // Signal the dashboard to open the weekly recap modal
           AsyncStorage.setItem('pending_weekly_recap_open', '1').catch(() => {});

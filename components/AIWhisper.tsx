@@ -391,7 +391,8 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
                         setInsight('Come back tomorrow for your next insight 🌙');
                     }
                     setFetchFailed(false);
-                    // That's today's read — surface the Pro upsell line + button.
+                    // That's today's read. It stays on screen; a quiet upgrade
+                    // line sits under it (never in its place).
                     setShowUpgradePrompt(true);
                     setLoading(false);
                     setBackgroundLoading(false);
@@ -618,10 +619,6 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
                     <Animated.View style={[styles.skeleton, { opacity: pulseAnim }]} />
                     <Animated.View style={[styles.skeleton, styles.skeletonShort, { opacity: pulseAnim }]} />
                 </View>
-            ) : showUpgradePrompt ? (
-                <Text style={styles.insightText}>
-                    {translateUiString("That's today's read — Pro gets you a fresh one whenever your numbers move.")}
-                </Text>
             ) : (
                 <Animated.Text
                     style={[
@@ -653,9 +650,11 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
 
     return (
         <View style={styles.container}>
-            {/* One card, three sibling press targets — never nested. The recap
-                target covers the header + insight; the upgrade and Ask-Atlas
-                buttons sit beside it inside the same card surface. */}
+            {/* One card, sibling press targets — never nested. The recap target
+                covers the header + insight; under it sit the Ask-Atlas CTA or,
+                for a free user who has had today's read, one quiet upgrade
+                line (the insight stays; the line only opens the paywall when
+                tapped). */}
             <View style={styles.card}>
                 {onPress ? (
                     <Pressable
@@ -672,14 +671,17 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
 
                 {showUpgradePrompt ? (
                     <Pressable
-                        style={styles.upgradeBtn}
+                        style={styles.upgradeLine}
                         onPress={() => setPaywallVisible(true)}
+                        hitSlop={6}
                         accessible
                         accessibilityRole="button"
-                        accessibilityLabel="Upgrade to Pro"
+                        accessibilityLabel={translateUiString('Upgrade to Pro')}
                     >
-                        <Text style={styles.upgradeBtnText}>{translateUiString('Upgrade to Pro')}</Text>
-                        <ArrowRight size={14} color="#34D399" strokeWidth={2.5} />
+                        <Text style={styles.upgradeLineText}>
+                            {translateUiString("That's today's read — Pro gets you a fresh one whenever your numbers move.")}{' '}
+                            <Text style={styles.upgradeLineLink}>{translateUiString('Upgrade to Pro')}</Text>
+                        </Text>
                     </Pressable>
                 ) : null}
 
@@ -826,25 +828,25 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_600SemiBold',
         paddingHorizontal: 3,
     },
-    upgradeBtn: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 8,
+    // Quiet by design: a free user's insight stays the headline, and this
+    // hairline-separated line under it is the only upsell.
+    upgradeLine: {
         marginTop: 14,
-        minHeight: 44,
-        backgroundColor: 'rgba(16,185,129,0.10)',
-        borderWidth: 1,
-        borderColor: 'rgba(16,185,129,0.28)',
-        borderRadius: 12,
-        paddingVertical: 12,
-        paddingHorizontal: 16,
+        paddingTop: 12,
+        borderTopWidth: 1,
+        borderTopColor: 'rgba(148,163,184,0.09)',
     },
-    upgradeBtnText: {
-        fontSize: 14,
-        fontWeight: '700',
+    upgradeLineText: {
+        fontSize: 12,
+        lineHeight: 18,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_500Medium',
+        fontWeight: '500',
+    },
+    upgradeLineLink: {
         color: '#34D399',
-        fontFamily: 'Inter_700Bold',
+        fontFamily: 'Inter_600SemiBold',
+        fontWeight: '600',
     },
     askCta: {
         flexDirection: 'row',

@@ -2034,11 +2034,14 @@ export default function DashboardScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data?.todaySpending, data?.dailyAllowance, user]);
 
-  // Realtime AI Whisper Updates — piggyback on the shared transactions channel
+  // Realtime AI Whisper Updates — piggyback on the shared transactions channel.
+  // silent: this fires on the user's OWN saves, so a free user must never get
+  // the paywall for logging an expense (Pro still gets a fresh read). The
+  // guard test __tests__/aiWhisperCard.test.tsx pins it.
   useEffect(() => {
     return subscribeTransactionChanges((payload) => {
       if (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') {
-        aiWhisperRef.current?.fetchAIWhisper(true);
+        aiWhisperRef.current?.fetchAIWhisper(true, { silent: true });
       }
     });
   }, [subscribeTransactionChanges]);
