@@ -9,13 +9,15 @@
  * effects, so these guards are pinned at the source, the same way
  * homeWidgetNudge.test.tsx pins its wiring.
  *
- * Also pinned here, from the W5 review:
- *   - the coach walkthrough, armed by the day-0 hero, is owed through a
- *     per-user flag and armed after 72h, once per session;
+ * Also pinned here, from the W5 reviews:
+ *   - the coach walkthrough keeps the spec's guard: only the hero arms it and
+ *     never inside the first days (so a new account doesn't get it), and
+ *     arming consumes the trigger so closing the tour can't re-arm it;
  *   - the dashboard hints wait out the first days without being marked seen;
  *   - a refresh (realtime transaction, pull-to-refresh) never opens a paywall;
- *   - a plan account sees one number: no runway "Start a stretch" card and no
- *     widget tip under the plan card.
+ *   - the notification pre-prompt asks whoever the OS can still ask
+ *     (readNotificationAsk), which includes Android 13+'s never-asked
+ *     'denied' shape that the reminders-off banner leaves to it.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -89,37 +91,36 @@ describe('Home quiet first days (D5): each guard sits before its stamp', () => {
     });
 });
 
-describe('coach walkthrough: owed through the first days, not retired', () => {
-    it('the hero stores it as owed inside the first days and arms it directly otherwise', () => {
-        expect(HOME).toMatch(
-            /if \(inFirstDays\) AsyncStorage\.setItem\(walkthroughOwedKey\(user\.id\), '1'\)\.catch\(\(\) => \{\}\);\s*else setWalkthroughDueFor\(user\.id\);/,
-        );
-        // The old session-only boolean could never survive to day 3.
-        expect(HOME).not.toContain('heroJustCompleted');
-    });
-
-    it('the first focused Home after the first days arms it from the owed flag', () => {
-        const e = effectFrom('if (!user?.id || inFirstDays || !isFocused) return;');
-        expect(e.body).toContain('if (walkthroughArmedForRef.current === userId) return;');
-        expect(e.body).toContain('AsyncStorage.getItem(walkthroughOwedKey(userId))');
-        expect(e.body).toMatch(/owed === '1'\) setWalkthroughDueFor\(userId\)/);
+describe('coach walkthrough: the spec guard, one shot', () => {
+    it('only the hero arms it, and never in the first days', () => {
+        const e = effectFrom('if (!heroJustCompleted || !user?.id || inFirstDays) return;');
+        expect(e.deps).toContain('heroJustCompleted');
         expect(e.deps).toContain('inFirstDays');
+        expect(HOME).toMatch(/setFirstRunReadyUserId\(user\.id\);[\s\S]{0,700}?if \(!inFirstDays\) setHeroJustCompleted\(true\);/);
     });
 
-    it('opens once per session and spends the owed flag as it opens', () => {
-        const e = effectFrom('if (!user?.id || walkthroughDueFor !== user.id || inFirstDays) return;');
-        expect(e.body).toContain('walkthroughArmedForRef.current === userId || walkthroughActiveRef.current');
-        const armed = e.body.indexOf('walkthroughArmedForRef.current = userId;');
-        const spent = e.body.indexOf('AsyncStorage.removeItem(walkthroughOwedKey(userId))');
-        const opened = e.body.indexOf('setWalkthroughActive(true)');
-        expect(armed).toBeGreaterThan(-1);
-        expect(spent).toBeGreaterThan(armed);
-        expect(opened).toBeGreaterThan(spent);
-        expect(e.deps).toContain('inFirstDays');
+    it('arming consumes the trigger before the tour opens', () => {
+        const e = effectFrom('if (!heroJustCompleted || !user?.id || inFirstDays) return;');
+        const consumed = e.body.indexOf('setHeroJustCompleted(false);');
+        const opened = e.body.indexOf('setWalkthroughActive(true);');
+        expect(consumed).toBeGreaterThan(-1);
+        expect(opened).toBeGreaterThan(consumed);
     });
 
-    it('the owed key is per user', () => {
-        expect(HOME).toMatch(/function walkthroughOwedKey\(userId: string\): string \{\s*return `coach-walkthrough-owed:v1:\$\{userId\}`;/);
+    it('no day-3 re-arm: nothing stores an owed walkthrough', () => {
+        expect(HOME).not.toContain('walkthroughOwedKey');
+        expect(HOME).not.toContain('coach-walkthrough-owed');
+    });
+});
+
+describe('notification pre-prompt eligibility', () => {
+    it('asks whoever the OS can still ask, after the snooze check', () => {
+        const e = effectFrom("if (!user?.id) { setNotifPromptPending(false); return; }");
+        const due = e.body.indexOf('if (!isPrepromptDue(state)) return;');
+        const ask = e.body.indexOf("if ((await readNotificationAsk()) !== 'ask') return;");
+        expect(due).toBeGreaterThan(-1);
+        expect(ask).toBeGreaterThan(due);
+        expect(e.body.indexOf('setNotifPromptPending(true)')).toBeGreaterThan(ask);
     });
 });
 
@@ -137,15 +138,5 @@ describe('a refresh is never a paywall', () => {
         expect(WHISPER.slice(at, end)).not.toContain('setPaywallVisible');
         // The silent option existed only to dodge that paywall; no caller needs it.
         expect(HOME).not.toContain('silent: true');
-    });
-});
-
-describe('a plan account sees one number', () => {
-    it('the runway card (and its "Start a stretch" empty state) is off while the plan card is up', () => {
-        expect(HOME).toContain('{user && !planHomeReady ? <RunwayWidget userId={user.id}');
-    });
-
-    it('so is the widget tip that repeats the runway number', () => {
-        expect(HOME).toMatch(/\{planHomeReady \? null : <HomeWidgetNudge ready=\{runwaySettled\}/);
     });
 });

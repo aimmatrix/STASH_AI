@@ -171,6 +171,9 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
     // In-flight dedup: focus effects, realtime-driven refetches and manual
     // refreshes can fire in bursts — only one fetchInsight runs at a time.
     const inFlightRef = useRef(false);
+    // Quiet first days (D5): no Atlas redirect under the insight, and no Pro
+    // upsell in place of it, in the first 72h.
+    const inFirstDays = useInFirstDays();
 
     // Latest props/state snapshot. The focus effect's deps are deliberately
     // length-based (jitter fix — see the comment on useFocusEffect below), so
@@ -180,12 +183,12 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
     const latestRef = useRef({
         safeToSpend, totalLocked, recentTransactions, currencySymbol,
         currencyCode, monthlyBudget, weeklySpending, categoryBudgets, goals,
-        primaryIntent, userId, language, insight,
+        primaryIntent, userId, language, insight, inFirstDays,
     });
     latestRef.current = {
         safeToSpend, totalLocked, recentTransactions, currencySymbol,
         currencyCode, monthlyBudget, weeklySpending, categoryBudgets, goals,
-        primaryIntent, userId, language, insight,
+        primaryIntent, userId, language, insight, inFirstDays,
     };
 
     useEffect(() => {
@@ -202,8 +205,6 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
     // shown until the user taps it (nudge-gated), then retires.
     const [askCtaEligible, setAskCtaEligible] = useState(false);
     const ctaShownFiredRef = useRef(false);
-    // Quiet first days (D5): no Atlas redirect under the insight in the first 72h.
-    const inFirstDays = useInFirstDays();
 
     // ── Daily-insight streak (growth plan #5) ────────────────────────────────
     const [streakDays, setStreakDays] = useState(0);
@@ -334,7 +335,7 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
         const {
             safeToSpend, totalLocked, recentTransactions, currencySymbol,
             currencyCode, monthlyBudget, weeklySpending, categoryBudgets, goals,
-            primaryIntent, userId, language, insight: currentInsight,
+            primaryIntent, userId, language, insight: currentInsight, inFirstDays: quietFirstDays,
         } = latestRef.current;
 
         // No signed-in user → nothing to fetch and no valid cache/marker key.
@@ -398,7 +399,12 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
                     }
                     setFetchFailed(false);
                     // That's today's read — surface the Pro upsell line + button.
-                    setShowUpgradePrompt(true);
+                    // Not in the quiet first days (D5): this branch runs on every
+                    // Home focus and every logged spend, so a day-0 student's
+                    // first "Add a spend" would swap the insight they just read
+                    // for a sales line one tap from the paywall. They keep the
+                    // insight instead.
+                    setShowUpgradePrompt(!quietFirstDays);
                     setLoading(false);
                     setBackgroundLoading(false);
                     return;

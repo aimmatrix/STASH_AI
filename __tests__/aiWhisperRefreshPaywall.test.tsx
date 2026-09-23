@@ -9,20 +9,36 @@
  *
  * Contract: a forced refresh regenerates the insight for Pro and returns
  * quietly for everyone else. Only the "Upgrade to Pro" tap opens the paywall.
+ *
+ * Quiet first days (D5): the focus effect re-runs on every Home focus and
+ * every logged spend. Once a free account has had today's insight, that run
+ * used to swap the insight for the "That's today's read" upsell and an
+ * "Upgrade to Pro" button, so a day-0 student's first "Add a spend" turned into
+ * a sales prompt. In the first 72h they keep the insight.
  */
 import React from 'react';
 import { act, render } from '@testing-library/react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const mockGetStatus = jest.fn();
 const mockAdvice = jest.fn();
+// The focus effect only runs in the tests that ask for it; the refresh tests
+// count status reads and want the imperative handle alone.
+const mockFocus = { run: false };
+const mockFirstDays = { value: false };
 
-jest.mock('@react-navigation/native', () => ({ useFocusEffect: () => undefined }));
+jest.mock('@react-navigation/native', () => {
+    const { useEffect } = jest.requireActual('react');
+    return {
+        useFocusEffect: (cb: () => void) => useEffect(() => { if (mockFocus.run) cb(); }, [cb]),
+    };
+});
 jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
 jest.mock('lucide-react-native', () => new Proxy({}, { get: () => () => null }));
 jest.mock('../components/Text', () => ({ Text: jest.requireActual('react-native').Text }));
 jest.mock('../components/Pressable', () => ({ Pressable: jest.requireActual('react-native').Pressable }));
 jest.mock('../components/chat/ReplyFeedback', () => ({ ReplyFeedback: () => null }));
-jest.mock('../hooks/useInFirstDays', () => ({ useInFirstDays: () => false }));
+jest.mock('../hooks/useInFirstDays', () => ({ useInFirstDays: () => mockFirstDays.value }));
 jest.mock('../lib/analytics', () => ({ Analytics: new Proxy({}, { get: () => jest.fn() }) }));
 jest.mock('../lib/demoData', () => ({ DEMO_AI_INSIGHT: '', USE_DEMO_DATA: false }));
 jest.mock('../lib/featureNudges', () => ({
@@ -70,8 +86,11 @@ async function renderWhisper() {
     return { screen, ref };
 }
 
-beforeEach(() => {
+beforeEach(async () => {
     jest.clearAllMocks();
+    await AsyncStorage.clear();
+    mockFocus.run = false;
+    mockFirstDays.value = false;
     mockAdvice.mockResolvedValue('Keep it up.');
 });
 
@@ -115,5 +134,70 @@ describe('AIWhisper forced refresh (realtime INSERT/UPDATE, pull-to-refresh)', (
             jest.clearAllTimers();
             jest.useRealTimers();
         }
+    });
+});
+
+describe('AIWhisper free daily cap on focus (logging a spend, coming back to Home)', () => {
+    const UPSELL = "That's today's read — Pro gets you a fresh one whenever your numbers move.";
+    const FIRST_READ = 'Coffee is your biggest spend this week.';
+
+    async function seedTodaysFreeRead() {
+        const today = new Date().toDateString();
+        await AsyncStorage.setItem(`@stashai:whisper_free_lastFetch:user-1:en:${today}`, '1');
+        await AsyncStorage.setItem(`budget_insight_cache_v2_user-1_en_GBP_free_${today}`, FIRST_READ);
+    }
+
+    function whisper(txCount: number) {
+        const txs = Array.from({ length: txCount }, (_, i) => ({ description: `Spend ${i}`, amount: -3 }));
+        return (
+            <AIWhisper
+                safeToSpend={12}
+                totalLocked={0}
+                recentTransactions={txs}
+                currencySymbol="£"
+                currencyCode="GBP"
+                monthlyBudget={400}
+                weeklySpending={3}
+                categoryBudgets={[]}
+                userId="user-1"
+            />
+        );
+    }
+
+    async function flush() {
+        for (let i = 0; i < 8; i += 1) await act(async () => { await Promise.resolve(); });
+    }
+
+    beforeEach(async () => {
+        mockFocus.run = true;
+        mockGetStatus.mockResolvedValue({ isPro: false });
+        await seedTodaysFreeRead();
+    });
+
+    it('keeps the insight, with no upsell, when a day-0 student logs a spend', async () => {
+        mockFirstDays.value = true;
+        const screen = render(whisper(1));
+        await flush();
+        expect(screen.getByText(FIRST_READ)).toBeTruthy();
+
+        // "Add a spend": one more transaction re-runs the focus effect.
+        screen.rerender(whisper(2));
+        await flush();
+        expect(screen.getByText(FIRST_READ)).toBeTruthy();
+        expect(screen.queryByText(UPSELL)).toBeNull();
+        expect(screen.queryByText('Upgrade to Pro')).toBeNull();
+        expect(screen.queryByTestId('whisper-paywall')).toBeNull();
+        expect(mockAdvice).not.toHaveBeenCalled();
+    });
+
+    it('after the first days the capped card offers Pro, still without opening the paywall', async () => {
+        const screen = render(whisper(1));
+        await flush();
+        screen.rerender(whisper(2));
+        await flush();
+        expect(screen.getByText(UPSELL)).toBeTruthy();
+        expect(screen.getByText('Upgrade to Pro')).toBeTruthy();
+        expect(screen.queryByTestId('whisper-paywall')).toBeNull();
+        expect(mockAdvice).not.toHaveBeenCalled();
     });
 });

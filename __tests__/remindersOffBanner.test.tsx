@@ -7,6 +7,8 @@
  * not hiding it (pre-prompt up, or the account's quiet first days). "Denied"
  * means only Settings can undo it: Android 13+ reports a never-asked app as
  * denied with canAskAgain true, and that user must not be sent to Settings.
+ * The same rule (readNotificationAsk) makes Home's pre-prompt ask that user
+ * in the app instead, so a fresh Android install is not left with neither.
  */
 import React from 'react';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
@@ -47,6 +49,8 @@ import {
     REMINDERS_OFF_SNOOZE_MS,
     RemindersOffBanner,
     isRemindersOffBannerDue,
+    notificationAskOf,
+    readNotificationAsk,
     remindersOffHiddenUntilKey,
 } from '../components/dashboard/RemindersOffBanner';
 
@@ -112,15 +116,15 @@ describe('RemindersOffBanner', () => {
         expect(mockShown).not.toHaveBeenCalled();
     });
 
-    it('stays hidden when the OS permission read fails or has no canAskAgain', async () => {
+    it('counts a denial whose canAskAgain is missing or unreadable as Settings-only', async () => {
         mockOsPermissions.mockResolvedValue({ status: 'denied', granted: false });
         const first = await renderBanner();
-        expect(first.queryByText(TITLE)).toBeNull();
+        expect(first.getByText(TITLE)).toBeTruthy();
         first.unmount();
 
         mockOsPermissions.mockRejectedValue(new Error('native module missing'));
         const second = await renderBanner();
-        expect(second.queryByText(TITLE)).toBeNull();
+        expect(second.getByText(TITLE)).toBeTruthy();
     });
 
     it('stays hidden when the user switched the reminder off themselves', async () => {
@@ -198,5 +202,39 @@ describe('isRemindersOffBannerDue', () => {
     it('treats an unreadable snooze value as no snooze', async () => {
         await AsyncStorage.setItem(remindersOffHiddenUntilKey(USER), 'not-a-number');
         await expect(isRemindersOffBannerDue(USER)).resolves.toBe(true);
+    });
+});
+
+describe('notificationAskOf / readNotificationAsk (shared with Home\'s pre-prompt)', () => {
+    it.each([
+        ['none', undefined, 'ask'],
+        ['quiet', undefined, 'ask'],
+        ['full', undefined, 'on'],
+        // Android 13+: never asked, or denied once — the OS can still ask.
+        ['denied', true, 'ask'],
+        // iOS "Don't Allow", Android "don't ask again" / pre-13 switched off.
+        ['denied', false, 'settings'],
+        ['denied', undefined, 'settings'],
+        ['denied', null, 'settings'],
+    ] as const)('%s with canAskAgain %s → %s', (state, canAskAgain, expected) => {
+        expect(notificationAskOf(state, canAskAgain)).toBe(expected);
+    });
+
+    it("gives the pre-prompt a fresh Android 13+ install ('denied', canAskAgain true)", async () => {
+        mockOsPermissions.mockResolvedValue({ status: 'denied', granted: false, canAskAgain: true });
+        await expect(readNotificationAsk()).resolves.toBe('ask');
+    });
+
+    it('gives the banner an iOS denial', async () => {
+        await expect(readNotificationAsk()).resolves.toBe('settings');
+    });
+
+    it('reads canAskAgain only for a denial, and never throws', async () => {
+        mockGetState.mockResolvedValue('none');
+        await expect(readNotificationAsk()).resolves.toBe('ask');
+        expect(mockOsPermissions).not.toHaveBeenCalled();
+
+        mockGetState.mockRejectedValue(new Error('boom'));
+        await expect(readNotificationAsk()).resolves.toBe('ask');
     });
 });

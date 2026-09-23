@@ -113,7 +113,7 @@ import { readPlanHome } from '../../lib/plan/planHome';
 import { coachStylePromptSeenKey, type CoachIntensity } from '../../lib/coachIntensity';
 import { WeeklyRecapModal } from '../../components/WeeklyRecapModal';
 import { NotificationPrePrompt } from '../../components/NotificationPrePrompt';
-import { RemindersOffBanner } from '../../components/dashboard/RemindersOffBanner';
+import { readNotificationAsk, RemindersOffBanner } from '../../components/dashboard/RemindersOffBanner';
 import { getPrepromptState, isPrepromptDue, recordPrepromptShown } from '../../lib/notificationPrePromptState';
 import { canDeliver, getNotificationPermissionState, syncNotificationStateToProfile } from '../../lib/notificationPermission';
 import { useInFirstDays } from '../../hooks/useInFirstDays';
@@ -302,14 +302,6 @@ const TILE_HYDRATE_TTL_MS = 24 * 60 * 60 * 1000;
 // Back-to-school giveaway entry card: 24h snooze, keyed per user.
 const GIVEAWAY_SNOOZE_PREFIX = 'giveaway.entry_snooze_until.';
 const GIVEAWAY_SNOOZE_MS = 24 * 60 * 60 * 1000;
-
-/**
- * Set by the day-0 hero when the coach walkthrough has to wait out the quiet
- * first days (D5); cleared when the walkthrough opens.
- */
-function walkthroughOwedKey(userId: string): string {
-  return `coach-walkthrough-owed:v1:${userId}`;
-}
 
 /** Calendar-day delta from today (local midnight) to due date ISO (date portion). */
 function daysUntilDue(iso: string): number {
@@ -627,9 +619,8 @@ export default function DashboardScreen() {
   // Quiet first days (D5): accounts under 72h get no tours, walkthrough, roast,
   // coach-style, auto weekly recap, bank-name sheet, shake prompt or dashboard
   // hints. Each guard below sits BEFORE its latch or seen-stamp, so the prompt
-  // is deferred to day 3, not burned. The walkthrough is armed by the day-0
-  // hero, so it can't simply wait: the hero leaves a per-user "owed" flag
-  // (walkthroughOwedKey) that arms it on the first Home focus after 72h.
+  // is deferred to day 3, not burned. The walkthrough is the exception: only
+  // the day-0 hero arms it, so a new account never gets it (spec guard).
   // __tests__/homeFirstDaysGuards.test.ts pins every guard.
   const inFirstDays = useInFirstDays();
   // incomeMode only changes the DEFAULT layout — non-salary users lead with the
@@ -1055,52 +1046,36 @@ export default function DashboardScreen() {
   //
   //   1. NEW USERS ONLY — armed by FirstRunTutorial's onDone, which fires only
   //      when the hero actually plays. Existing users are never retro-toured.
-  //      The hero plays on day 0, inside the quiet first days (D5), so onDone
-  //      leaves a per-user "owed" flag instead and the first focused Home
-  //      after 72h arms it from that flag.
+  //      Never in the quiet first days (D5). The hero plays on day 0, so for
+  //      a new account the tour does not run at all.
   //   2. FOCUSED ONLY — if we've already navigated to Atlas, isFocused is false
   //      and the tour never opens; losing focus later tears it down.
   //   3. NO STACKING — the same hasBlockingDashboardModal() gate every other
   //      secondary prompt uses, re-checked after the delay, not just before it.
-  //   4. ONCE PER SESSION — closing it changes the modal state, which re-runs
-  //      the arming effect; walkthroughArmedForRef stops that re-arming it
-  //      (CoachMarks would not restart, and a stuck `walkthroughActive` would
-  //      block every other prompt for the rest of the session).
+  //   4. ONE SHOT — arming consumes heroJustCompleted. Closing the tour changes
+  //      the modal state and re-runs this effect; re-arming would leave
+  //      `walkthroughActive` stuck true (CoachMarks never restarts), which
+  //      blocks every other prompt for the rest of the session.
   //
   // CoachMarks stamps its seen-state the moment it opens, so even a wedged
   // overlay can never replay on the next launch.
   const isFocused = useIsFocused();
   const isFocusedRef = useRef(isFocused);
   isFocusedRef.current = isFocused;
-  const [walkthroughDueFor, setWalkthroughDueFor] = useState<string | null>(null);
-  const walkthroughArmedForRef = useRef<string | null>(null);
+  const [heroJustCompleted, setHeroJustCompleted] = useState(false);
   useEffect(() => {
-    if (!user?.id || inFirstDays || !isFocused) return;
-    const userId = user.id;
-    if (walkthroughArmedForRef.current === userId) return;
-    let cancelled = false;
-    AsyncStorage.getItem(walkthroughOwedKey(userId))
-      .then((owed) => {
-        if (!cancelled && owed === '1') setWalkthroughDueFor(userId);
-      })
-      .catch(() => {});
-    return () => { cancelled = true; };
-  }, [user?.id, inFirstDays, isFocused]);
-  useEffect(() => {
-    if (!user?.id || walkthroughDueFor !== user.id || inFirstDays) return;
-    const userId = user.id;
-    if (walkthroughArmedForRef.current === userId || walkthroughActiveRef.current) return;
+    if (!heroJustCompleted || !user?.id || inFirstDays) return;
+    if (walkthroughActiveRef.current) return;
     if (!isFocused || hasBlockingDashboardModal()) return;
     const timer = setTimeout(() => {
       // Re-check: the redirect may have fired during the delay.
       if (!isFocusedRef.current || hasBlockingDashboardModal()) return;
-      walkthroughArmedForRef.current = userId;
-      AsyncStorage.removeItem(walkthroughOwedKey(userId)).catch(() => {});
+      setHeroJustCompleted(false);
       walkthroughActiveRef.current = true;
       setWalkthroughActive(true);
     }, 600);
     return () => clearTimeout(timer);
-  }, [walkthroughDueFor, user?.id, isFocused, hasBlockingDashboardModal, inFirstDays]);
+  }, [heroJustCompleted, user?.id, isFocused, hasBlockingDashboardModal, inFirstDays]);
 
   // Navigating away mid-tour must unmount the Modal, not leave it over another
   // screen. CoachMarks already handles backgrounding; this covers navigation.
@@ -1487,7 +1462,7 @@ export default function DashboardScreen() {
   // 2 shows it at the first free moment and re-evaluates on every modal-state
   // change instead of a one-shot timer. The snooze state lives in
   // lib/notificationPrePromptState (shared with the sign-up reminder step), and
-  // it asks while permission is 'none' or 'quiet' (lib/notificationPermission).
+  // it asks while the OS can still show its dialog (readNotificationAsk: 'ask').
   useEffect(() => {
     if (!user?.id) { setNotifPromptPending(false); return; }
     let cancelled = false;
@@ -1495,10 +1470,12 @@ export default function DashboardScreen() {
       try {
         const state = await getPrepromptState();
         if (!isPrepromptDue(state)) return;
-        // 'quiet' (iOS provisional, from the sign-up step) still gets the ask:
-        // the reminder lands in Notification Centre only until they allow.
-        const permission = await getNotificationPermissionState();
-        if (permission !== 'none' && permission !== 'quiet') return;
+        // 'ask' = permission 'none' or 'quiet' (iOS provisional, from the
+        // sign-up step: the reminder lands in Notification Centre only until
+        // they allow), or Android 13+'s 'denied' with canAskAgain (never asked,
+        // or denied once). The reminders-off banner leaves exactly those
+        // Android users to this ask.
+        if ((await readNotificationAsk()) !== 'ask') return;
         if (!cancelled) setNotifPromptPending(true);
       } catch {
         // ignore — no ask this session
@@ -1555,8 +1532,9 @@ export default function DashboardScreen() {
   }, []);
 
   // Auto-show the Weekly Recap popup once per week on Sun/Mon. Not in the
-  // first days (D5): the guard runs before the week stamp, so the first Sun/Mon
-  // after day 3 still gets it.
+  // first days (D5): the guard runs before the week stamp, so the first days
+  // never burn a week. (As before, a week whose recap finds another prompt up
+  // is skipped, not retried.)
   const recapUserId = user?.id;
   useEffect(() => {
     if (!recapUserId || !data || inFirstDays) return;
@@ -3088,16 +3066,11 @@ export default function DashboardScreen() {
                 which is what keeps it out of the order/hidden sets and drops it
                 from already-saved layouts.) The widget self-gates its own body:
                 no runway yet => the empty-state card that starts one. */}
-            {/* A plan student already has their one number on the plan card
-                above (D3/D5). The runway's empty state would ask them to set
-                up a second, different plan ("Start a stretch"), so neither
-                the runway nor the widget tip that repeats its number shows
-                while the plan card is up. */}
-            {user && !planHomeReady ? <RunwayWidget userId={user.id} onStateChange={setRunwaySnapshot} refreshToken={data} refreshing={refreshing} compact /> : null}
+            {user ? <RunwayWidget userId={user.id} onStateChange={setRunwaySnapshot} refreshToken={data} refreshing={refreshing} compact /> : null}
 
             {/* Retention: the same number, on the Home Screen. Dismissable,
                 iOS 17+ only (the widget extension's floor), self-gating. */}
-            {planHomeReady ? null : <HomeWidgetNudge ready={runwaySettled} onOpenHowTo={() => setWidgetHowToOpen(true)} />}
+            <HomeWidgetNudge ready={runwaySettled} onOpenHowTo={() => setWidgetHowToOpen(true)} />
 
             {/* Compact shortcuts keep the dashboard's money overview in view. */}
             <ScrollView
@@ -3971,18 +3944,17 @@ export default function DashboardScreen() {
                 // Arms the coach-mark tour. FirstRunTutorial fires onDone ONLY
                 // when the hero actually plays, so this is a genuinely new user
                 // — the already-seen path sets firstRunReadyUserId directly and
-                // never arms it. In the quiet first days (D5) the tour is owed
-                // instead: stored per user and armed after 72h.
-                if (inFirstDays) AsyncStorage.setItem(walkthroughOwedKey(user.id), '1').catch(() => {});
-                else setWalkthroughDueFor(user.id);
+                // leaves this false. No tour in the quiet first days (D5): the
+                // trigger isn't set at all, so a session that outlives the 72h
+                // mark can't pop it later either.
+                if (!inFirstDays) setHeroJustCompleted(true);
               }}
             />
           )}
 
-          {/* Guided coach-mark walkthrough — the "show me how" tour. New users
-              only: after the hero, or on day 3 when the hero played in the
-              quiet first days. Spotlights the real Safe-to-Spend ring, AI
-              Whisper, and + button. */}
+          {/* Guided coach-mark walkthrough — the "show me how" tour. Runs after
+              the hero for a new user past the quiet first days (D5).
+              Spotlights the real Safe-to-Spend ring, AI Whisper, and + button. */}
           {user && (
             <CoachMarks
               userId={user.id}

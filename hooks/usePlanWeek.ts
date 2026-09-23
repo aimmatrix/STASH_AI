@@ -56,7 +56,7 @@ export interface UsePlanWeek {
     nextPayment: PlanWeekNextPayment | null;
     /** The one sentence under the number, as a template + vars for tf(). */
     supportLine: { template: string; vars: Record<string, string> };
-    /** 'estimate' | 'shortfall' | 'missing' — the card renders "short by" on shortfall. */
+    /** 'estimate' | 'shortfall' | 'missing' — the card renders "Short by" on shortfall. */
     kind: PlanResult['kind'];
     /** How much the period is short, when `kind` is 'shortfall'. */
     shortBy: number;

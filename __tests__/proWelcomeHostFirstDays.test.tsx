@@ -5,12 +5,13 @@
  * through a promo or gift, so the "Welcome to Pro" backfill is retired for it
  * (marked seen) instead of landing as a surprise on day 3. A real purchase
  * still celebrates. The retire must:
- *   - write at most once per session, and only while the celebration is still
- *     unseen, so it never overwrites an 'acted' row from a real purchase and
- *     costs no DB write per launch;
- *   - never show the backfill;
- *   - leave the live purchase trigger alone.
- * After the first days the backfill path runs as before.
+ *   - be unconditional: no seen-read first, because that read fails closed
+ *     offline and would skip the retire (markProWelcomeSeen writes the local
+ *     flag before the DB row, so the retire holds offline);
+ *   - run once per session PER ACCOUNT: the host outlives sign-out, so a
+ *     second account signing in without a cold start is retired too;
+ *   - never show the backfill, and leave the live purchase trigger alone.
+ * After the first days the backfill path runs as before, also per account.
  */
 import React from 'react';
 import { act, render } from '@testing-library/react-native';
@@ -88,16 +89,16 @@ beforeEach(() => {
 });
 
 describe('ProWelcomeHost in the first days (D5)', () => {
-    it('retires an unseen celebration once and never shows the backfill', async () => {
+    it('retires the backfill without reading the seen state, and never shows it', async () => {
         const screen = await renderHost();
-        expect(mockShouldBackfill).toHaveBeenCalledWith('user-1');
+        expect(mockShouldBackfill).not.toHaveBeenCalled();
         expect(mockMarkSeen).toHaveBeenCalledTimes(1);
         expect(mockMarkSeen).toHaveBeenCalledWith('user-1', 'dismissed');
         expect(screen.queryByTestId('pro-welcome-modal')).toBeNull();
         expect(mockShown).not.toHaveBeenCalled();
     });
 
-    it('does not write again when the effect re-runs in the same session', async () => {
+    it('writes once per session when the effect re-runs for the same account', async () => {
         const screen = await renderHost();
         screen.rerender(<ProWelcomeHost enabled={false} />);
         await flush();
@@ -109,20 +110,27 @@ describe('ProWelcomeHost in the first days (D5)', () => {
         mockPro.viewerIsPro = true;
         screen.rerender(<ProWelcomeHost enabled />);
         await flush();
-        expect(mockShouldBackfill).toHaveBeenCalledTimes(1);
         expect(mockMarkSeen).toHaveBeenCalledTimes(1);
     });
 
-    it("never overwrites a seen row (e.g. 'acted' from a day-1 purchase)", async () => {
-        mockShouldBackfill.mockResolvedValue(false);
-        await renderHost();
-        expect(mockMarkSeen).not.toHaveBeenCalled();
+    it('retires a second account that signs in without a cold start', async () => {
+        const screen = await renderHost();
+        mockAuth.user = null;
+        screen.rerender(<ProWelcomeHost enabled />);
+        await flush();
+        mockAuth.user = { id: 'user-2' };
+        screen.rerender(<ProWelcomeHost enabled />);
+        await flush();
+        expect(mockMarkSeen).toHaveBeenCalledTimes(2);
+        expect(mockMarkSeen).toHaveBeenLastCalledWith('user-2', 'dismissed');
+        expect(screen.queryByTestId('pro-welcome-modal')).toBeNull();
     });
 
-    it('swallows a failed seen check without writing', async () => {
-        mockShouldBackfill.mockRejectedValue(new Error('offline'));
-        await renderHost();
-        expect(mockMarkSeen).not.toHaveBeenCalled();
+    it('swallows a failed write', async () => {
+        mockMarkSeen.mockRejectedValue(new Error('offline'));
+        const screen = await renderHost();
+        expect(mockMarkSeen).toHaveBeenCalledTimes(1);
+        expect(screen.queryByTestId('pro-welcome-modal')).toBeNull();
     });
 
     it('still celebrates a live purchase', async () => {
@@ -132,6 +140,19 @@ describe('ProWelcomeHost in the first days (D5)', () => {
         await flush();
         expect(screen.getByTestId('pro-welcome-modal')).toBeTruthy();
         expect(mockShown).toHaveBeenCalledWith({ trigger: 'purchase', arm: 'default' });
+    });
+
+    it("leaves a celebration shown this session to record its own reason", async () => {
+        mockPro.viewerIsPro = false;
+        const screen = await renderHost();
+        await act(async () => { mockDue?.({ trigger: 'purchase', arm: 'default' }); });
+        await flush();
+        expect(screen.getByTestId('pro-welcome-modal')).toBeTruthy();
+        // The purchase lands and Pro status catches up.
+        mockPro.viewerIsPro = true;
+        screen.rerender(<ProWelcomeHost enabled />);
+        await flush();
+        expect(mockMarkSeen).not.toHaveBeenCalled();
     });
 
     it('does nothing for a free account', async () => {
@@ -157,5 +178,15 @@ describe('ProWelcomeHost after the first days', () => {
         const screen = await renderHost();
         expect(screen.queryByTestId('pro-welcome-modal')).toBeNull();
         expect(mockMarkSeen).not.toHaveBeenCalled();
+    });
+
+    it('checks a second account that signs in without a cold start', async () => {
+        mockShouldBackfill.mockResolvedValue(false);
+        const screen = await renderHost();
+        mockAuth.user = { id: 'user-2' };
+        screen.rerender(<ProWelcomeHost enabled />);
+        await flush();
+        expect(mockShouldBackfill).toHaveBeenCalledTimes(2);
+        expect(mockShouldBackfill).toHaveBeenLastCalledWith('user-2');
     });
 });

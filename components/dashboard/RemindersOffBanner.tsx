@@ -1,16 +1,18 @@
 // components/dashboard/RemindersOffBanner.tsx
 //
 // The way back for someone who said "Don't Allow" to notifications: their
-// daily reminder can't reach them, and only iOS Settings can undo that. One
+// daily reminder can't reach them, and only Settings can undo that. One
 // quiet card on Home, one action (Open Settings), and an X that hides it for
 // 14 days. Inline in the stack, never an overlay.
 //
 // Shows only when ALL hold:
-//   - notification permission is 'denied' (lib/notificationPermission) AND the
-//     OS won't let the app ask again. Android 13+ reports a never-asked app as
-//     denied (notifications stay off until POST_NOTIFICATIONS is granted) with
-//     canAskAgain true; that user should be asked in the app, not sent to
-//     Settings. iOS reports canAskAgain false for every real denial;
+//   - only Settings can turn notifications on: readNotificationAsk() says
+//     'settings' (permission 'denied' and the OS won't ask again). Android 13+
+//     reports a never-asked app, and one denied once, as 'denied' with
+//     canAskAgain true. That is 'ask', and Home's notification pre-prompt
+//     (same readNotificationAsk) asks them in the app instead, like a
+//     never-asked iOS user. iOS reports canAskAgain false for every real
+//     denial;
 //   - the caller isn't hiding it (`hidden`: the pre-prompt is up, or the
 //     account is in its quiet first days);
 //   - the user hasn't turned the reminder off themselves (a stored
@@ -29,7 +31,10 @@ import { QUIET, QuietNotice } from './QuietCard';
 import { Analytics } from '../../lib/analytics';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { loadLoggingReminder } from '../../lib/loggingReminder';
-import { getNotificationPermissionState } from '../../lib/notificationPermission';
+import {
+    getNotificationPermissionState,
+    type NotificationPermissionState,
+} from '../../lib/notificationPermission';
 
 export const REMINDERS_OFF_SNOOZE_MS = 14 * 24 * 60 * 60 * 1000;
 
@@ -48,15 +53,56 @@ async function readHiddenUntil(userId: string): Promise<number> {
 }
 
 /**
+ * What the app can do about notifications right now:
+ *   'ask'      the OS dialog can still appear: 'none', 'quiet' (iOS
+ *              provisional), or 'denied' while the OS says it can ask again
+ *              (Android 13+ before the first answer, or after one "Don't allow");
+ *   'settings' only Settings can turn them on ('denied', can't ask again);
+ *   'on'       full permission, nothing to do.
+ * Home's pre-prompt runs on 'ask' and this banner on 'settings'.
+ */
+export type NotificationAsk = 'ask' | 'settings' | 'on';
+
+export function notificationAskOf(
+    state: NotificationPermissionState,
+    canAskAgain?: boolean | null,
+): NotificationAsk {
+    if (state === 'full') return 'on';
+    if (state === 'denied') return canAskAgain === true ? 'ask' : 'settings';
+    return 'ask';
+}
+
+/**
+ * readNotificationAsk: the state from lib/notificationPermission, plus the OS's
+ * canAskAgain when that state is 'denied'. An unreadable canAskAgain counts as
+ * "can't ask" (what iOS reports for every denial). Never throws.
+ */
+export async function readNotificationAsk(): Promise<NotificationAsk> {
+    let state: NotificationPermissionState = 'none';
+    try {
+        state = await getNotificationPermissionState();
+    } catch {
+        state = 'none';
+    }
+    if (state !== 'denied') return notificationAskOf(state);
+    let canAskAgain: boolean | undefined;
+    try {
+        canAskAgain = (await Notifications.getPermissionsAsync())?.canAskAgain;
+    } catch {
+        canAskAgain = undefined;
+    }
+    return notificationAskOf(state, canAskAgain);
+}
+
+/**
  * Whether the banner is due for this user, ignoring the caller's `hidden`.
  * Never throws: any failure keeps the banner hidden.
  */
 export async function isRemindersOffBannerDue(userId: string, now: number = Date.now()): Promise<boolean> {
     try {
         if (!userId) return false;
-        if ((await getNotificationPermissionState()) !== 'denied') return false;
         // Only a denial that Settings alone can undo (see the header).
-        if ((await Notifications.getPermissionsAsync())?.canAskAgain !== false) return false;
+        if ((await readNotificationAsk()) !== 'settings') return false;
         const reminder = await loadLoggingReminder(userId);
         if (reminder?.enabled === false) return false;
         return now >= (await readHiddenUntil(userId));

@@ -57,7 +57,10 @@ export function ProWelcomeHost({ enabled }: { enabled: boolean }) {
     const userId = user?.id ?? null;
     // One celebration per app session, whatever combination of triggers fires.
     const shownRef = React.useRef(false);
-    const backfillCheckedRef = React.useRef(false);
+    // The account whose backfill was already handled this session. Per user:
+    // the host outlives sign-out, so a second account signing in without a
+    // cold start gets its own check (and its own first-days retire).
+    const backfillCheckedForRef = React.useRef<string | null>(null);
 
     /* --- live + deferred triggers -------------------------------------- */
 
@@ -82,25 +85,25 @@ export function ProWelcomeHost({ enabled }: { enabled: boolean }) {
 
     React.useEffect(() => {
         if (!enabled || !userId || !viewerIsPro) return;
+        if (backfillCheckedForRef.current === userId) return;
         // Quiet first days (D5): an account under 72h is Pro through a promo or
         // gift, not a purchase, so "Welcome to Pro" would land as a surprise on
         // day 3. Retire the backfill for good; a real purchase still celebrates
-        // through the live/deferred triggers above. Latched once per session and
-        // written only while the celebration is still unseen, so it never
-        // overwrites an 'acted' row from a real purchase, and costs at most one
-        // DB write per account rather than one per launch.
+        // through the live/deferred triggers above. Unconditional (no seen-read
+        // first): markProWelcomeSeen writes the device-local flag before the DB
+        // row, so the retire holds even offline, where the DB read fails closed
+        // and would have skipped it. Costs one upsert per cold start in the
+        // first 72h, and can relabel an earlier 'acted' row as 'dismissed'
+        // (nothing reads the reason). Skipped when a celebration already
+        // showed this session: its own dismiss records the real reason.
         if (inFirstDays) {
-            if (backfillCheckedRef.current) return;
-            backfillCheckedRef.current = true;
-            void shouldBackfillProWelcome(userId)
-                .then((due) => {
-                    if (due) void markProWelcomeSeen(userId, 'dismissed').catch(() => {});
-                })
-                .catch(() => {});
+            backfillCheckedForRef.current = userId;
+            if (shownRef.current) return;
+            void markProWelcomeSeen(userId, 'dismissed').catch(() => {});
             return;
         }
-        if (backfillCheckedRef.current || shownRef.current) return;
-        backfillCheckedRef.current = true;
+        if (shownRef.current) return;
+        backfillCheckedForRef.current = userId;
 
         let alive = true;
         void shouldBackfillProWelcome(userId).then((due) => {
