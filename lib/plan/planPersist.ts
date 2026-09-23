@@ -30,6 +30,13 @@ import { STATEMENT_SCAN_SOURCE } from '../transactionSource';
 import { TXN_EXTERNAL_ID_PREFIX, isDuplicateTxnInsertError } from '../txnIdempotency';
 
 const STARTING_BALANCE_MERCHANT = 'Starting Balance';
+/**
+ * One per user: the (user_id, external_id) dedup index refuses a second copy
+ * when two saves race past the check-before-insert read. Deliberately outside
+ * the `local:` namespace, so no spend id (isValidPlanSpend) and no
+ * spendIdsSent cleanup below can ever match it.
+ */
+export const STARTING_BALANCE_EXTERNAL_ID = 'plan:starting-balance';
 
 export async function savePlan(
     userId: string,
@@ -92,7 +99,9 @@ export async function savePlan(
         // MUST run before the profile update (the insert trigger sets the
         // balance, the profile seed trigger then reaffirms the same value
         // rather than doubling it) and MUST set `type` or the balance trigger
-        // no-ops. Check-before-insert keeps a retry from doubling the wallet.
+        // no-ops. Check-before-insert keeps a retry from doubling the wallet;
+        // the external_id keeps two concurrent saves (autoSaveOnSignIn
+        // re-firing after a navigator remount) from doing it.
         const { data: existingTx, error: balanceReadError } = await supabase
             .from('transactions').select('id').eq('user_id', userId)
             .eq('merchant', STARTING_BALANCE_MERCHANT).limit(1);
@@ -121,8 +130,16 @@ export async function savePlan(
         } else if (startingAmount !== 0) {
             const { error } = await supabase.from('transactions').insert({
                 ...startingRow, user_id: userId, merchant: STARTING_BALANCE_MERCHANT,
+                external_id: STARTING_BALANCE_EXTERNAL_ID,
             });
-            if (error) throw error;
+            if (error) {
+                // Another save inserted it after our read. Bring that row up
+                // to this draft's amount and date rather than add a second.
+                if (!isDuplicateTxnInsertError(error, { sentExternalId: true })) throw error;
+                const { error: updateError } = await supabase.from('transactions').update(startingRow)
+                    .eq('user_id', userId).eq('external_id', STARTING_BALANCE_EXTERNAL_ID);
+                if (updateError) throw updateError;
+            }
         }
 
         // ── Spends from the spend step ────────────────────────────────────

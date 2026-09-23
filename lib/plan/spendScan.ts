@@ -7,20 +7,24 @@
  *   - never opens a paywall: every failure is a code the screen maps to
  *     "Type it instead" copy;
  *   - never keeps images: picker copies in the cache directory are deleted
- *     after the scan, whether it worked or not;
- *   - returns only yesterday's and today's expenses for review.
+ *     after the scan, whether it worked or not (and by the picker itself when
+ *     a selection can't be read);
+ *   - returns only expenses dated yesterday or today. A row the model could
+ *     not date is left out: the parser dates it today, but it could be from
+ *     any day.
  *
  * Order matters for the free scan (one per auth user id): the anonymous
  * session is minted by prepareSpendScan BEFORE the picker opens, so a student
  * never picks screenshots only to hit a session failure.
  */
 
-import * as FileSystem from 'expo-file-system/legacy';
 import { StatementScanError } from '../../components/onboarding/plan/types';
 import type { ScannedTransaction } from '../scanParsing';
+import { refreshScanAllowance } from '../scanAllowance';
 import {
+    deletePickerCacheCopies,
     pickTransactionScreenshotsWithStatus,
-    scanTransactionScreenshots,
+    scanTransactionScreenshotsDetailed,
     type PickedScreenshot,
 } from '../scanTransactions';
 import { supabase } from '../supabase';
@@ -52,15 +56,20 @@ export async function pickSpendScreenshots(): Promise<PickSpendResult> {
         }
         return res.status === 'unavailable' ? { kind: 'unavailable' } : { kind: 'cancelled' };
     } catch {
-        // A screenshot that can't be read or is over the size ceiling.
+        // A screenshot that can't be read or is over the size ceiling. The
+        // picker has already deleted its cache copies.
         return { kind: 'error', code: 'unreadable' };
     }
 }
 
 export type SpendScanResult =
-    /** spendRowsForReview(all rows, today); never empty. */
+    /** spendRowsForReview(dated rows, today); never empty. */
     | { kind: 'rows'; rows: ScannedTransaction[] }
-    /** consumed = the server returned at least one row of any kind, so it kept the free scan. */
+    /**
+     * consumed = the server kept the free scan: get_free_scan_allowance, read
+     * after the scan, says none are left. When that read fails, whether the
+     * scan read any rows at all (the server keeps a scan that read usable rows).
+     */
     | { kind: 'empty'; consumed: boolean }
     | { kind: 'error'; code: 'pro_required' | 'busy' | 'auth' | 'unreadable' };
 
@@ -76,19 +85,6 @@ export function mapScanError(err: unknown): 'pro_required' | 'busy' | 'auth' | '
     return 'unreadable';
 }
 
-async function deleteCachedImages(images: readonly PickedScreenshot[]): Promise<void> {
-    const cacheDir = FileSystem.cacheDirectory;
-    if (!cacheDir) return;
-    await Promise.all(images.map(async (img) => {
-        if (typeof img?.uri !== 'string' || !img.uri.startsWith(cacheDir)) return;
-        try {
-            await FileSystem.deleteAsync(img.uri, { idempotent: true });
-        } catch {
-            /* best-effort: the OS clears the cache directory eventually */
-        }
-    }));
-}
-
 async function sessionUserId(): Promise<string | null> {
     try {
         const { data } = await supabase.auth.getSession();
@@ -98,7 +94,25 @@ async function sessionUserId(): Promise<string | null> {
     }
 }
 
-/** Scan, keep yesterday's and today's expenses, then delete the picked files. Never throws. */
+/**
+ * Did the server keep the free scan? Asked, not guessed: the server refunds a
+ * scan whose rows the app would drop, and its reading of a reply can differ
+ * from ours at the edges. A cached allowance from before the scan is not an
+ * answer, so only a read made now counts; without one, `readRows` is the
+ * best guess.
+ */
+async function serverKeptScan(userId: string, readRows: boolean): Promise<boolean> {
+    const askedAt = Date.now();
+    try {
+        const allowance = await refreshScanAllowance(userId);
+        if (allowance && Date.parse(allowance.fetchedAt) >= askedAt) return allowance.remaining <= 0;
+    } catch {
+        /* refreshScanAllowance never throws; the fallback covers it anyway */
+    }
+    return readRows;
+}
+
+/** Scan, keep yesterday's and today's dated expenses, then delete the picked files. Never throws. */
 export async function scanSpendScreenshots(
     images: PickedScreenshot[],
     currencyCode: string,
@@ -107,13 +121,17 @@ export async function scanSpendScreenshots(
     try {
         const userId = await sessionUserId();
         if (!userId) return { kind: 'error', code: 'auth' };
-        const all = await scanTransactionScreenshots(userId, images, currencyCode);
-        const rows = spendRowsForReview(all, today);
+        // The same `today` for the model, the parser and the review window, so
+        // a scan just after midnight can't read "Today" as a day the window
+        // hasn't reached.
+        const scan = await scanTransactionScreenshotsDetailed(userId, images, currencyCode, today);
+        const dated = scan.rows.filter(row => !scan.undatedIds.has(row.id));
+        const rows = spendRowsForReview(dated, today);
         if (rows.length) return { kind: 'rows', rows };
-        return { kind: 'empty', consumed: all.length > 0 };
+        return { kind: 'empty', consumed: await serverKeptScan(userId, scan.rows.length > 0) };
     } catch (err) {
         return { kind: 'error', code: mapScanError(err) };
     } finally {
-        await deleteCachedImages(images);
+        await deletePickerCacheCopies(images.map(img => img?.uri));
     }
 }

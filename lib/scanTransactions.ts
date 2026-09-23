@@ -52,6 +52,24 @@ async function readBase64(uri: string): Promise<string> {
     return FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 });
 }
 
+/**
+ * Best-effort delete of the copies the image picker made in the app's cache
+ * directory. Anything outside it (a camera-roll original, a document) is never
+ * touched. Never throws: the OS clears the cache directory eventually.
+ */
+export async function deletePickerCacheCopies(uris: readonly (string | null | undefined)[]): Promise<void> {
+    const cacheDir = FileSystem.cacheDirectory;
+    if (!cacheDir) return;
+    await Promise.all(uris.map(async (uri) => {
+        if (typeof uri !== 'string' || !uri.startsWith(cacheDir)) return;
+        try {
+            await FileSystem.deleteAsync(uri, { idempotent: true });
+        } catch {
+            /* best-effort */
+        }
+    }));
+}
+
 export type PickScreenshotsStatus =
     | { status: 'picked'; images: PickedScreenshot[] }
     | { status: 'cancelled' }
@@ -63,7 +81,9 @@ export type PickScreenshotsStatus =
  * (PHPicker on iOS 11+, the Android photo picker) runs out of process and
  * needs no library permission, so there is no Photos prompt. A missing native
  * module is 'unavailable'. Still throws when an image can't be read or is too
- * large.
+ * large; by then the picker has copied every selection into the cache
+ * directory and no caller will ever see those uris, so the copies are deleted
+ * before the throw. The same goes for any selection past the limit.
  */
 export async function pickTransactionScreenshotsWithStatus(): Promise<PickScreenshotsStatus> {
     const ImagePicker = loadImagePicker();
@@ -78,18 +98,27 @@ export async function pickTransactionScreenshotsWithStatus(): Promise<PickScreen
     });
     if (result.canceled || !result.assets?.length) return { status: 'cancelled' };
 
+    const assets = result.assets;
     const picked: PickedScreenshot[] = [];
-    for (const asset of result.assets.slice(0, MAX_SCAN_SCREENSHOTS)) {
-        const base64 = asset.base64 ?? await readBase64(asset.uri);
-        if (!base64) throw new Error('Could not read a selected screenshot.');
-        if (base64.length > MAX_IMAGE_B64_CHARS) {
-            throw new Error('One of the screenshots is too large (max ~5MB each).');
+    try {
+        for (const asset of assets.slice(0, MAX_SCAN_SCREENSHOTS)) {
+            const base64 = asset.base64 ?? await readBase64(asset.uri);
+            if (!base64) throw new Error('Could not read a selected screenshot.');
+            if (base64.length > MAX_IMAGE_B64_CHARS) {
+                throw new Error('One of the screenshots is too large (max ~5MB each).');
+            }
+            picked.push({
+                uri: asset.uri,
+                base64,
+                mimeType: asset.mimeType ?? 'image/jpeg',
+            });
         }
-        picked.push({
-            uri: asset.uri,
-            base64,
-            mimeType: asset.mimeType ?? 'image/jpeg',
-        });
+    } catch (err) {
+        await deletePickerCacheCopies(assets.map((a) => a.uri));
+        throw err;
+    }
+    if (assets.length > MAX_SCAN_SCREENSHOTS) {
+        await deletePickerCacheCopies(assets.slice(MAX_SCAN_SCREENSHOTS).map((a) => a.uri));
     }
     return { status: 'picked', images: picked };
 }
@@ -132,27 +161,60 @@ function localTodayISO(): string {
     return `${y}-${m}-${d}`;
 }
 
+/** The day after a YYYY-MM-DD, in UTC arithmetic so a DST change never skips one. */
+function nextDayISO(iso: string): string {
+    const d = new Date(`${iso}T00:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + 1);
+    return d.toISOString().slice(0, 10);
+}
+
 /**
- * Send the screenshots through gemini-proxy and return validated rows with
- * duplicate flags against transactions since DUPLICATE_WINDOW_DAYS before the
- * earliest scanned charge (not a fixed lookback — see duplicateFetchSinceISO).
- * Throws gemini_v2 sentinel errors (PRO_REQUIRED / RATE_LIMIT / AUTH_ERROR…)
- * for the screen to map to copy.
+ * Ids of parsed rows whose date parseScanResult filled in with todayISO
+ * because the model gave none it could use (null, malformed, in the future or
+ * over a year old). Parsing the same response against the next day moves
+ * exactly those rows: a real date from the last year reads the same both
+ * times, and which rows survive parsing never depends on the day, so the two
+ * lists line up index by index.
  */
-export async function scanTransactionScreenshots(
+function undatedRowIds(raw: string, todayISO: string, rows: readonly ScannedTransaction[]): Set<string> {
+    const shifted = parseScanResult(raw, nextDayISO(todayISO));
+    const ids = new Set<string>();
+    rows.forEach((row, i) => {
+        if (shifted[i]?.dateISO !== row.dateISO) ids.add(row.id);
+    });
+    return ids;
+}
+
+export interface ScreenshotScan {
+    /** What scanTransactionScreenshots returns. */
+    rows: ScannedTransaction[];
+    /** Rows the model gave no usable date for; parsing dated them todayISO. */
+    undatedIds: ReadonlySet<string>;
+}
+
+/**
+ * scanTransactionScreenshots, plus which rows carry a date the parser made up.
+ * `todayISO` (YYYY-MM-DD) is the day "Today" means to the model and the
+ * parser; it defaults to the device's local date at call time. A caller that
+ * filters the rows against its own "today" passes it, so both sides agree
+ * across midnight.
+ */
+export async function scanTransactionScreenshotsDetailed(
     userId: string,
     images: PickedScreenshot[],
     currencyCode: string,
-): Promise<ScannedTransaction[]> {
-    const todayISO = localTodayISO();
+    todayISO?: string,
+): Promise<ScreenshotScan> {
+    const today = todayISO && /^\d{4}-\d{2}-\d{2}$/.test(todayISO) ? todayISO : localTodayISO();
     const raw = await invokeGeminiProxy('scan_transactions', {
         images: images.map((img) => ({ data: img.base64, mimeType: img.mimeType })),
         currencyCode,
-        todayISO,
+        todayISO: today,
     });
 
-    const rows = parseScanResult(raw, todayISO);
-    if (rows.length === 0) return rows;
+    const rows = parseScanResult(raw, today);
+    if (rows.length === 0) return { rows, undatedIds: new Set() };
+    const undatedIds = undatedRowIds(raw, today, rows);
 
     // Best-effort duplicate check against recent history — a fetch failure
     // should never block the scan, it just means no history flags.
@@ -165,10 +227,26 @@ export async function scanTransactionScreenshots(
             .gte('created_at', since)
             .order('created_at', { ascending: false })
             .limit(200);
-        return flagDuplicates(rows, data ?? []);
+        return { rows: flagDuplicates(rows, data ?? []), undatedIds };
     } catch {
-        return rows;
+        return { rows, undatedIds };
     }
+}
+
+/**
+ * Send the screenshots through gemini-proxy and return validated rows with
+ * duplicate flags against transactions since DUPLICATE_WINDOW_DAYS before the
+ * earliest scanned charge (not a fixed lookback — see duplicateFetchSinceISO).
+ * Throws gemini_v2 sentinel errors (PRO_REQUIRED / RATE_LIMIT / AUTH_ERROR…)
+ * for the screen to map to copy.
+ */
+export async function scanTransactionScreenshots(
+    userId: string,
+    images: PickedScreenshot[],
+    currencyCode: string,
+    todayISO?: string,
+): Promise<ScannedTransaction[]> {
+    return (await scanTransactionScreenshotsDetailed(userId, images, currencyCode, todayISO)).rows;
 }
 export interface ApplyRow extends ScannedTransaction {
     /** bank_accounts.id, or null for the manual wallet. */

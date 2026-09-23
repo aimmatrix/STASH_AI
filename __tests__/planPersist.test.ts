@@ -22,6 +22,8 @@ const mockState = {
     hiddenFromRead: new Set<string>(),
     spendInsertFailure: false,
     insertCalls: 0,
+    /** Inserts the dedup index refused, by merchant. */
+    dupHits: [] as string[],
 };
 
 const DUP = { code: '23505', message: 'duplicate key value violates unique constraint "idx_transactions_user_external_id"' };
@@ -77,12 +79,15 @@ jest.mock('../lib/supabase', () => {
                 mockState.insertCalls += 1;
                 const rows = Array.isArray(payload) ? payload : [payload];
                 if (table === 'transactions') {
-                    const isSpend = rows.some(r => typeof r.external_id === 'string');
+                    const isSpend = rows.some(r => typeof r.external_id === 'string' && r.merchant !== 'Starting Balance');
                     if (isSpend && mockState.spendInsertFailure) return { error: new Error('insert failed') };
                     const clash = rows.some(r => typeof r.external_id === 'string' && mockState.transactions.some(t =>
                         t.user_id === r.user_id && t.external_id === r.external_id));
                     // The batch is one statement: a single clash inserts nothing.
-                    if (clash) return { error: DUP };
+                    if (clash) {
+                        mockState.dupHits.push(...rows.map(r => String(r.merchant)));
+                        return { error: DUP };
+                    }
                     rows.forEach((r, i) => mockState.transactions.push({ id: `txn-${mockState.transactions.length + i}`, ...r }));
                 }
                 rows.forEach(r => inserted.push({ table, ...r }));
@@ -104,7 +109,7 @@ jest.mock('../lib/supabase', () => {
 });
 
 import { suggestCategoryBudget } from '../lib/plan/planBudgetBuilder';
-import { savePlan } from '../lib/plan/planPersist';
+import { STARTING_BALANCE_EXTERNAL_ID, savePlan } from '../lib/plan/planPersist';
 import type { PlanDraft } from '../components/onboarding/plan/types';
 
 const TODAY = '2026-09-07';
@@ -136,6 +141,7 @@ beforeEach(() => {
     mockState.hiddenFromRead = new Set();
     mockState.spendInsertFailure = false;
     mockState.insertCalls = 0;
+    mockState.dupHits = [];
     mockState.paymentFailure = false;
     mockState.categoryFailure = false;
     mockState.savedCategories = [];
@@ -286,7 +292,8 @@ const spendDraft = (over: Partial<PlanDraft> = {}): PlanDraft => ({
     ...over,
 });
 
-const spendRowsIn = (rows: Record<string, unknown>[]) => rows.filter(r => typeof r.external_id === 'string');
+const spendRowsIn = (rows: Record<string, unknown>[]) =>
+    rows.filter(r => typeof r.external_id === 'string' && r.merchant !== 'Starting Balance');
 const startingRowIn = (rows: Record<string, unknown>[]) => rows.find(r => r.merchant === 'Starting Balance');
 const ledgerTotal = () => mockState.transactions.reduce((sum, r) => sum + Math.round(Number(r.amount) * 100), 0) / 100;
 
@@ -376,7 +383,7 @@ describe('savePlan spends', () => {
     });
 
     it('never deletes ids this draft did not mint, and nothing on a completed account', async () => {
-        await savePlan('user-1', spendDraft({ spends: [], spendIdsSent: ['split:abc', 'tl_123', `${SCAN_ID}`] }), { today: TODAY });
+        await savePlan('user-1', spendDraft({ spends: [], spendIdsSent: ['split:abc', 'tl_123', STARTING_BALANCE_EXTERNAL_ID, `${SCAN_ID}`] }), { today: TODAY });
         expect(deleted).toEqual([{ table: 'transactions', filters: { user_id: 'user-1', external_id: [SCAN_ID] } }]);
 
         deleted.length = 0;
@@ -418,5 +425,67 @@ describe('savePlan spends', () => {
         expect(start).not.toHaveProperty('created_at');
         expect(spendRowsIn(inserted)).toHaveLength(0);
         expect(deleted).toHaveLength(0);
+    });
+});
+
+// ── Starting Balance idempotency ──────────────────────────────────────────
+const startingRows = () => mockState.transactions.filter(r => r.merchant === 'Starting Balance');
+
+describe('savePlan Starting Balance under concurrent saves', () => {
+    it('carries one fixed idempotency key per user, outside the spend namespace', async () => {
+        await savePlan('user-1', spendDraft(), { today: TODAY });
+        expect(STARTING_BALANCE_EXTERNAL_ID.startsWith('local:')).toBe(false);
+        expect(startingRowIn(inserted)).toMatchObject({ external_id: STARTING_BALANCE_EXTERNAL_ID, amount: 112 });
+    });
+
+    it('a copy that landed after the read is updated, never doubled', async () => {
+        // Another save inserted the row between this save's read and insert.
+        mockState.transactions.push({ id: 'txn-other', user_id: 'user-1', merchant: 'Starting Balance',
+            external_id: STARTING_BALANCE_EXTERNAL_ID, amount: 100, type: 'income', category: 'Initial Setup' });
+        mockState.hiddenFromRead.add(STARTING_BALANCE_EXTERNAL_ID);
+
+        expect(await savePlan('user-1', spendDraft(), { today: TODAY })).toBe(true);
+        expect(startingRows()).toHaveLength(1);
+        expect(startingRows()[0]).toMatchObject({ id: 'txn-other', amount: 112,
+            created_at: new Date('2026-09-06T00:00:00').toISOString() });
+        expect(ledgerTotal()).toBe(100);
+        expect(mockState.completed).toBe(true);
+    });
+
+    it('two interleaved saves leave one Starting Balance and one of each spend', async () => {
+        const results = await Promise.all([
+            savePlan('user-1', spendDraft(), { today: TODAY }),
+            savePlan('user-1', spendDraft(), { today: TODAY }),
+        ]);
+        expect(results).toEqual([true, true]);
+        // Both read "no Starting Balance" before either inserted: the second
+        // insert hit the dedup index and became an update.
+        expect(mockState.dupHits.filter(m => m === 'Starting Balance')).toHaveLength(1);
+        expect(inserted.filter(r => r.merchant === 'Starting Balance')).toHaveLength(1);
+        expect(updated.filter(u => u.table === 'transactions')).toHaveLength(1);
+        expect(startingRows()).toHaveLength(1);
+        expect(spendRowsIn(mockState.transactions).map(r => r.external_id)).toEqual([SCAN_ID, TYPED_ID]);
+        expect(ledgerTotal()).toBe(100);
+    });
+
+    it('any other insert error still fails the save', async () => {
+        const insertError = { code: '23502', message: 'null value in column "type"' };
+        const { supabase } = jest.requireMock('../lib/supabase') as { supabase: { from: (t: string) => Record<string, unknown> } };
+        const realFrom = supabase.from;
+        supabase.from = (table: string) => {
+            const b = realFrom(table);
+            if (table === 'transactions') {
+                const realInsert = b.insert as (p: unknown) => Promise<unknown>;
+                b.insert = async (p: Record<string, unknown>) =>
+                    (p && !Array.isArray(p) && p.merchant === 'Starting Balance') ? { error: insertError } : realInsert(p);
+            }
+            return b;
+        };
+        try {
+            await expect(savePlan('user-1', spendDraft(), { today: TODAY })).rejects.toThrow('plan_save_failed');
+            expect(mockState.completed).toBe(false);
+        } finally {
+            supabase.from = realFrom;
+        }
     });
 });
