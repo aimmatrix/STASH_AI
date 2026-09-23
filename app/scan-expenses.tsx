@@ -100,9 +100,16 @@ export default function ScanExpensesScreen() {
     const { isPro: accessIsPro, refresh: refreshAccess } = access;
     const { from } = useLocalSearchParams<{ from?: string }>();
     const fromLog = from === 'log';
-    // Set when a scan is actually sent (a free scan may be spent from here on).
-    const [scanStarted, setScanStarted] = useState(false);
     const leavingRef = useRef(false);
+    // The most free scans this visit can have left, from what the server told
+    // the scan itself: one spent (rows came back) or none (PRO_REQUIRED). The
+    // allowance re-read can fail and fall back to the pre-scan cache, so this
+    // keeps a spent scan from coming back as "1 free scan left".
+    const [freeLeftCeiling, setFreeLeftCeiling] = useState<number | null>(null);
+    const freeLeft = freeLeftCeiling === null
+        ? access.freeLeft
+        : Math.min(access.freeLeft ?? freeLeftCeiling, freeLeftCeiling);
+    const canScan = access.isPro || (freeLeft ?? 0) > 0;
 
     const [step, setStep] = useState<Step>('pick');
     const [screenshots, setScreenshots] = useState<PickedScreenshot[]>([]);
@@ -119,12 +126,12 @@ export default function ScanExpensesScreen() {
     /** Ids of prepared rows already inserted — survives failed save retries. */
     const [insertedIds, setInsertedIds] = useState<Set<string>>(new Set());
 
-    // A "log today" arrival without access hands over to quick add. It stays
-    // armed until a scan is sent, not just until access first settles: that
-    // first read can be the cached allowance (or a Pro status) that the live
-    // read then takes away. Once a scan is sent, spending the free scan never
-    // bounces the user out of their review.
-    const handOffToQuickAdd = fromLog && !scanStarted && step === 'pick' && !access.loading && !access.canScan;
+    // A "log today" arrival without access hands over to quick add, whenever
+    // the pick step is on screen: on arrival, when a later read takes away
+    // what the first (cached) read allowed, and when an attempt ends back on
+    // pick with nothing left (PRO_REQUIRED, or an empty scan the server failed
+    // to refund). The review and done steps are never interrupted.
+    const handOffToQuickAdd = fromLog && step === 'pick' && !access.loading && !canScan;
     useEffect(() => {
         if (!handOffToQuickAdd || leavingRef.current) return;
         leavingRef.current = true;
@@ -161,6 +168,7 @@ export default function ScanExpensesScreen() {
             return;
         }
         const isPro = accessIsPro;
+        const freeLeftBefore = freeLeft;
         let attempted = false;
         try {
             // Camera path is for a paper statement or another phone's screen;
@@ -185,10 +193,12 @@ export default function ScanExpensesScreen() {
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
 
             attempted = true;
-            setScanStarted(true);
             const scanned = await scanTransactionScreenshots(user.id, picked, currencyCode);
             // A free scan was spent, or refunded when nothing was found.
-            if (!isPro) void refreshAccess();
+            if (!isPro) {
+                if (scanned.length > 0) setFreeLeftCeiling(Math.max(0, (freeLeftBefore ?? 1) - 1));
+                void refreshAccess();
+            }
             if (scanned.length === 0) {
                 setStep('pick');
                 setScreenshots([]);
@@ -211,7 +221,10 @@ export default function ScanExpensesScreen() {
             setScreenshots([]);
             if (!isPro && err instanceof Error && err.message === 'PRO_REQUIRED') {
                 // The free scan is used up. They asked to scan, so the paywall is
-                // the intended answer; the lock card sits behind it.
+                // the intended answer. Behind it: the lock card, or on a "log
+                // today" arrival the hand-off to quick add (the paywall is a
+                // root modal, so it stays on top while this screen pops).
+                setFreeLeftCeiling(0);
                 await refreshAccess();
                 openPaywall('scanReceipts');
                 return;
@@ -220,7 +233,7 @@ export default function ScanExpensesScreen() {
             if (attempted && !isPro) void refreshAccess();
             Alert.alert('Scan failed', scanErrorMessage(err));
         }
-    }, [user, isOnline, currencyCode, openCamera, accessIsPro, refreshAccess, openPaywall]);
+    }, [user, isOnline, currencyCode, openCamera, accessIsPro, freeLeft, refreshAccess, openPaywall]);
 
     const updateRow = useCallback((id: string, patch: Partial<ReviewRow>) => {
         setRows((prev) => prev.map((row) => (row.id === id ? { ...row, ...patch } : row)));
@@ -384,8 +397,8 @@ export default function ScanExpensesScreen() {
     const accessPending = step === 'pick' && (access.loading || handOffToQuickAdd);
     // Once a scan has started the gate stays open, so spending the free scan
     // never swaps the review for the lock card.
-    const scanOpen = access.canScan || step !== 'pick';
-    const freeLeftLabel = access.isPro ? null : freeScansLeftLabel(access.freeLeft);
+    const scanOpen = canScan || step !== 'pick';
+    const freeLeftLabel = access.isPro ? null : freeScansLeftLabel(freeLeft);
 
     return (
         <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
@@ -713,11 +726,11 @@ export default function ScanExpensesScreen() {
                         )}
 
                         <Pressable style={styles.primaryBtn} onPress={() => router.back()} accessibilityRole="button">
-                            <Text style={styles.primaryBtnText}>Done</Text>
+                            <Text style={styles.primaryBtnText}>Close</Text>
                         </Pressable>
                         {/* Only while another scan is possible: a spent free scan
                             would turn this into a lock card. */}
-                        {access.canScan && (
+                        {canScan && (
                             <Pressable style={styles.secondaryBtn} onPress={resetForAnotherScan} accessibilityRole="button">
                                 <Text style={styles.secondaryBtnText}>Scan more screenshots</Text>
                             </Pressable>
@@ -903,7 +916,8 @@ const styles = StyleSheet.create({
     tipRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
     tipText: { flex: 1, fontSize: 13, color: COLORS.textMuted, fontFamily: 'Inter_400Regular', lineHeight: 19 },
     offlineHint: { fontSize: 13, color: COLORS.amber, fontFamily: 'Inter_400Regular' },
-    freeLeft: { fontSize: 14, color: COLORS.emerald, fontFamily: 'Inter_600SemiBold', fontWeight: '600', textAlign: 'center' },
+    // Information, not a link: muted body text, never the emerald of the tappable text.
+    freeLeft: { fontSize: 13, color: COLORS.textMuted, fontFamily: 'Inter_400Regular', textAlign: 'center' },
 
     primaryBtn: {
         alignSelf: 'stretch',

@@ -1,6 +1,7 @@
-import { ExpenseEntry, SAVED_HOLD_MS } from './ExpenseEntry';
+import { ExpenseEntry, SAVED_HOLD_MS, entryScanRow } from './ExpenseEntry';
 import { useReceiptExpense } from '../hooks/useReceiptExpense';
 import { useScanAccess } from '../hooks/useScanAccess';
+import { readCachedScanAllowance } from '../lib/scanAllowance';
 // components/QuickExpenseModal.tsx
 //
 // The one-tap expense logger. Root-mounted in app/_layout.tsx (inside
@@ -97,20 +98,32 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
     const { isOnline, refreshPendingCount } = useNetwork();
     const router = useRouter();
     // Free accounts get one screenshot scan; once it's used the scan cards give
-    // way to a quiet Pro link. Unknown (still loading) keeps today's cards.
+    // way to a quiet Pro link (entryScanRow).
     const scanAccess = useScanAccess();
-    const scanLocked = !scanAccess.loading && !scanAccess.canScan;
-    // Receipt scanning is Pro only (the free scan covers bank-app screenshots),
-    // so a free account never gets a card that opens straight to the paywall.
-    // Unknown (still loading) keeps today's card.
-    const offerReceiptScan = scanAccess.loading || scanAccess.isPro;
-    // This sheet stays mounted all session, so re-read the allowance on each
-    // open: a scan used (or refunded) since launch must show up here.
+    const scanUserId = user?.id && user.is_anonymous !== true ? user.id : null;
+    // This overlay stays mounted all session while the scanner spends (or the
+    // server refunds) the free scan, so each open re-reads the allowance: the
+    // cached count first, which the scanner's re-read has already written,
+    // then the live one. Until the live read lands the cached count wins over
+    // this copy of useScanAccess, so a spent scan never shows as a card here.
+    const [cachedFreeLeft, setCachedFreeLeft] = useState<number | null>(null);
     const scanAccessRef = useRef(scanAccess);
     scanAccessRef.current = scanAccess;
     useEffect(() => {
-        if (visible && !scanAccessRef.current.isPro) void scanAccessRef.current.refresh();
-    }, [visible]);
+        if (!visible || !scanUserId || scanAccessRef.current.isPro) return;
+        let alive = true;
+        void (async () => {
+            const cached = await readCachedScanAllowance(scanUserId);
+            if (alive && cached) setCachedFreeLeft(cached.remaining);
+            await scanAccessRef.current.refresh();
+            if (alive) setCachedFreeLeft(null);
+        })();
+        return () => {
+            alive = false;
+            setCachedFreeLeft(null);
+        };
+    }, [visible, scanUserId]);
+    const { scanLocked, scanPending } = entryScanRow(scanAccess, cachedFreeLeft);
 
     const [merchant, setMerchant] = useState('');
     const [amount, setAmount] = useState('');
@@ -519,6 +532,7 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
                         onSpeakExpense={() => { handleClose(); router.push('/voice-expense'); }}
                         saveOnNameSubmit
                         scanLocked={scanLocked}
+                        scanPending={scanPending}
                         onScanBankApp={() => {
                             if (scanLocked) {
                                 // The paywall presents over this sheet, so a
@@ -537,7 +551,7 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
                         }}
                         amountRef={amountRef}
                         saved={saved}
-                        onScanReceipt={offerReceiptScan ? receipt.run : undefined}
+                        onScanReceipt={receipt.run}
                         receiptStatus={receipt.status}
                         receiptRunId={receipt.runId}
                         recents={visibleRecents.length > 0 ? (

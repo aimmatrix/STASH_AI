@@ -1,7 +1,7 @@
 import React from 'react';
 import { TextInput as RNTextInput } from 'react-native';
 import { fireEvent, render, screen } from '@testing-library/react-native';
-import { ExpenseEntry } from '../components/ExpenseEntry';
+import { ExpenseEntry, entryScanRow } from '../components/ExpenseEntry';
 
 jest.mock('../components/Pressable', () => ({ Pressable: jest.requireActual('react-native').Pressable }));
 jest.mock('../components/Text', () => ({ Text: jest.requireActual('react-native').Text }));
@@ -76,6 +76,40 @@ describe('ExpenseEntry', () => {
         expect(screen.getByRole('button', { name: 'Scan bank app' })).toBeTruthy();
         expect(screen.getByRole('button', { name: 'Scan receipt' })).toBeTruthy();
         expect(screen.queryByText('Tired of typing? Screenshot it with Pro')).toBeNull();
+    });
+
+    it('pending: both cards keep their place but take no tap, with no offline line and no Pro link', () => {
+        const onScanBankApp = jest.fn();
+        render(<ExpenseEntry {...base} scanPending onScanBankApp={onScanBankApp} onScanReceipt={jest.fn()} />);
+        const bank = screen.getByRole('button', { name: 'Scan bank app' });
+        expect(bank.props.accessibilityState.disabled).toBe(true);
+        expect(screen.getByRole('button', { name: 'Scan receipt' }).props.accessibilityState.disabled).toBe(true);
+        expect(screen.queryByText('Scanning needs internet.')).toBeNull();
+        expect(screen.queryByText('Tired of typing? Screenshot it with Pro')).toBeNull();
+        fireEvent.press(bank);
+        expect(onScanBankApp).not.toHaveBeenCalled();
+    });
+});
+
+describe('entryScanRow', () => {
+    const access = (loading: boolean, isPro: boolean, freeLeft: number | null) => ({ loading, isPro, freeLeft });
+    const CARDS = { scanLocked: false, scanPending: false };
+    const INERT = { scanLocked: false, scanPending: true };
+    const LINK = { scanLocked: true, scanPending: false };
+
+    it.each([
+        ['Pro', access(false, true, 0), null, CARDS],
+        ['a free scan left', access(false, false, 1), null, CARDS],
+        ['none left', access(false, false, 0), null, LINK],
+        ['unknown and settled (offline, no cache)', access(false, false, null), null, LINK],
+        ['Pro status loading, none known', access(true, false, null), null, INERT],
+        ['Pro status loading, a free scan known', access(true, false, 1), null, CARDS],
+        ['Pro status loading, the cache says none', access(true, false, 1), 0, INERT],
+        ['this copy says 1, the cache says 0 (spent in the scanner)', access(false, false, 1), 0, LINK],
+        ['this copy says 0, the cache says 1 (refunded)', access(false, false, 0), 1, CARDS],
+        ['Pro, whatever the cache says', access(false, true, 1), 0, CARDS],
+    ])('%s', (_label, a, cached, expected) => {
+        expect(entryScanRow(a, cached)).toEqual(expected);
     });
 });
 jest.mock('../modules/expense-dictation', () => ({ ExpenseDictation: null }));

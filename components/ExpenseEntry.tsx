@@ -56,6 +56,8 @@ export type ExpenseEntryProps = {
      * onScanBankApp instead, which the parent points at the paywall.
      */
     scanLocked?: boolean;
+    /** Scan access isn't known yet (see entryScanRow): the cards stay, inert. */
+    scanPending?: boolean;
     onScanBankApp: () => void;
     /** Receipt scanning has no backend mode yet; the card renders only once a handler exists. */
     onScanReceipt?: () => void;
@@ -79,6 +81,28 @@ export const SAVED_HOLD_MS = 650;
 
 export type ExpenseInputComponent = ComponentType<ComponentProps<typeof TextInput>>;
 
+/**
+ * What an entry sheet's scan row does. Both entry sheets stay mounted all
+ * session while the scanner spends (or the server refunds) the free scan, so
+ * each open re-reads the cached allowance, which the scanner's own re-read
+ * writes as soon as it knows. `cachedFreeLeft` is that read (null: none yet,
+ * or the sheet's live re-read has landed and useScanAccess is current again).
+ *   - Pro, or a free scan left: the cards.
+ *   - None known while Pro status is still loading: the cards, inert, so no
+ *     tap made before access is known can reach the lock card.
+ *   - None left: no cards, the Pro link.
+ */
+export function entryScanRow(
+    access: { loading: boolean; isPro: boolean; freeLeft: number | null },
+    cachedFreeLeft: number | null,
+): { scanLocked: boolean; scanPending: boolean } {
+    if (access.isPro) return { scanLocked: false, scanPending: false };
+    const freeLeft = cachedFreeLeft ?? access.freeLeft;
+    if ((freeLeft ?? 0) > 0) return { scanLocked: false, scanPending: false };
+    if (access.loading) return { scanLocked: false, scanPending: true };
+    return { scanLocked: true, scanPending: false };
+}
+
 const WALLET_ID = null;
 /** English source key (constants/i18n/scanAccessStrings.ts). */
 const SCAN_WITH_PRO = 'Tired of typing? Screenshot it with Pro';
@@ -88,6 +112,7 @@ export function ExpenseEntry({
     accounts, walletLabel, selectedAccountId, onAccountChange, isOnline, loading, canSave, onSave,
     onScanBankApp, onScanReceipt, onSpeakExpense, recents, children, Input = TextInput, amountRef, saveOnNameSubmit = false,
     openPicker, onOpenPickerChange, saved = false, receiptStatus = 'idle', receiptRunId = 0, scanLocked = false,
+    scanPending = false,
 }: ExpenseEntryProps) {
     const reduceMotion = useReducedMotion();
     // After a receipt read, the filled fields land in a stagger. Keyed on the
@@ -121,13 +146,13 @@ export function ExpenseEntry({
             {/* Scan cards — the fast path. Offline they stay visible but inert,
                 with one line saying why, so the layout never jumps. Locked
                 (no free scan left) they go entirely; the Pro link under Save
-                takes their place. */}
+                takes their place. While access is unknown they stay, inert. */}
             {receiptStatus !== 'reading' && <View>
                 {!scanLocked && <>
                     <View style={styles.scanRow}>
-                        <ScanCard icon={<Smartphone size={18} color={accent.light} />} label="Scan bank app" onPress={onScanBankApp} disabled={!isOnline} />
+                        <ScanCard icon={<Smartphone size={18} color={accent.light} />} label="Scan bank app" onPress={onScanBankApp} disabled={!isOnline || scanPending} />
                         {onScanReceipt ? (
-                            <ScanCard icon={<Receipt size={18} color={accent.light} />} label="Scan receipt" onPress={onScanReceipt} disabled={!isOnline} />
+                            <ScanCard icon={<Receipt size={18} color={accent.light} />} label="Scan receipt" onPress={onScanReceipt} disabled={!isOnline || scanPending} />
                         ) : null}
                     </View>
                     {!isOnline && <Text style={styles.scanHint}>Scanning needs internet.</Text>}

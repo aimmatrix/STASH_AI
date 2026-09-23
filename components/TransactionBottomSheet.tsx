@@ -1,7 +1,8 @@
 import { Disclosure } from './ui/Disclosure';
-import { ExpenseEntry, SAVED_HOLD_MS, type ExpenseInputComponent, type ExpensePicker } from './ExpenseEntry';
+import { ExpenseEntry, SAVED_HOLD_MS, entryScanRow, type ExpenseInputComponent, type ExpensePicker } from './ExpenseEntry';
 import { useReceiptExpense } from '../hooks/useReceiptExpense';
 import { useScanAccess } from '../hooks/useScanAccess';
+import { readCachedScanAllowance } from '../lib/scanAllowance';
 import { suggestCategory } from '../lib/categorySuggest';
 import BottomSheet from '@gorhom/bottom-sheet';
 import { BottomSheetTextInput } from './BottomSheetTextInput';
@@ -99,13 +100,39 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
         });
         const { isOnline, refreshPendingCount } = useNetwork();
         // Free accounts get one screenshot scan; once it's used the scan cards
-        // give way to a quiet Pro link. Unknown (still loading) keeps the cards.
+        // give way to a quiet Pro link (entryScanRow).
         const scanAccess = useScanAccess();
-        const scanLocked = !scanAccess.loading && !scanAccess.canScan;
-        // Receipt scanning is Pro only (the free scan covers bank-app screenshots),
-        // so a free account never gets a card that opens straight to the paywall.
-        // Unknown (still loading) keeps today's card.
-        const offerReceiptScan = scanAccess.loading || scanAccess.isPro;
+        const scanUserId = user?.id && user.is_anonymous !== true ? user.id : null;
+        // The dashboard keeps this sheet mounted while the scanner spends (or
+        // the server refunds) the free scan, so each open re-reads the
+        // allowance: the cached count first, which the scanner's re-read has
+        // already written, then the live one. It starts as the sheet starts to
+        // rise (onAnimate), and until the live read lands the cached count wins
+        // over this copy of useScanAccess.
+        const [cachedFreeLeft, setCachedFreeLeft] = useState<number | null>(null);
+        const scanAccessRef = useRef(scanAccess);
+        scanAccessRef.current = scanAccess;
+        const scanRecheckRef = useRef<{ alive: boolean } | null>(null);
+        const startScanRecheck = useCallback(() => {
+            if (scanRecheckRef.current || !scanUserId || scanAccessRef.current.isPro) return;
+            const run = { alive: true };
+            scanRecheckRef.current = run;
+            void (async () => {
+                const cached = await readCachedScanAllowance(scanUserId);
+                if (run.alive && cached) setCachedFreeLeft(cached.remaining);
+                await scanAccessRef.current.refresh();
+                if (run.alive) setCachedFreeLeft(null);
+            })();
+        }, [scanUserId]);
+        const endScanRecheck = useCallback(() => {
+            if (scanRecheckRef.current) scanRecheckRef.current.alive = false;
+            scanRecheckRef.current = null;
+            setCachedFreeLeft(null);
+        }, []);
+        useEffect(() => () => {
+            if (scanRecheckRef.current) scanRecheckRef.current.alive = false;
+        }, []);
+        const { scanLocked, scanPending } = entryScanRow(scanAccess, cachedFreeLeft);
 
         const loadBankAccounts = useCallback(async () => {
             if (!user?.id) {
@@ -514,16 +541,20 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                 enableDynamicSizing={false}
                 accessible={false}
                 enableContentPanningGesture={false}
+                onAnimate={(fromIndex, toIndex) => {
+                    if (fromIndex === -1 && toIndex >= 0) startScanRecheck();
+                }}
                 onChange={(index) => {
                     setMoreWaysExpanded(false);
                     setOpenPicker(null);
+                    if (index === -1) endScanRecheck();
                     if (index >= 0 && lastSheetIndex.current === -1) {
                         setSaved(false);
                         receipt.reset();
                         openGenRef.current += 1;
-                        // The dashboard keeps this sheet mounted; re-read the
-                        // allowance so a scan used since launch shows here.
-                        if (!scanAccess.isPro) void scanAccess.refresh();
+                        // Already running since onAnimate; this covers an open
+                        // that didn't animate.
+                        startScanRecheck();
                         scrollRef.current?.scrollTo({ y: 0, animated: false });
                         // Amount first: bring the decimal pad up once the sheet has settled.
                         setTimeout(() => amountRef.current?.focus(), 350);
@@ -573,6 +604,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                             router.push('/voice-expense');
                         }}
                         scanLocked={scanLocked}
+                        scanPending={scanPending}
                         onScanBankApp={() => {
                             if (scanLocked) {
                                 // The paywall presents over this sheet, so a
@@ -595,7 +627,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                         openPicker={openPicker}
                         onOpenPickerChange={setOpenPicker}
                         saved={saved}
-                        onScanReceipt={offerReceiptScan ? receipt.run : undefined}
+                        onScanReceipt={receipt.run}
                         receiptStatus={receipt.status}
                         receiptRunId={receipt.runId}
                     >
