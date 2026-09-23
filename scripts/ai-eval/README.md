@@ -151,10 +151,19 @@ It was edited only where the orchestrator's DECISIONS or the drift guards requir
 - a conditional "Yes, if…" is allowed on the today-window afford case;
 - 28,000 was added as a deciding figure on two afford cases.
 
+After the round0 eval (2026-09-23) five grader bugs were fixed, each re-graded with `--regrade` and no model calls. All five are listed in `changes_from_design`:
+- `thin_caveat` accepts the sentence the server's THIN DATA line asks for ("this rests on your balance…"), "have not logged" and "only have two expenses logged";
+- `goal_ng_thin_no_goal_exists` accepts "do not have" and "an/any active savings goal";
+- `fx_ng_rich_naira_to_pounds_unavailable` accepts "do not have";
+- on the suya case, the conditional may appear anywhere in the first sentence;
+- `app_ng_thin_where_to_delete` allows 4 numbered lines, as the APP HELP rule asks.
+
+Round1 (2026-09-23) added one case edit, also in `changes_from_design`: `app_uk_link_bank_truth`'s `must_not_match` now catches "you (absolutely) can connect your bank account", the prod 2.5 answer, which before failed the case only through `must_match_any`.
+
 Expected numbers come from the generator (`gen-cases.mjs` / `gen-personas.mjs`, kept with the design scratch files). Fix numbers there, not by hand. The drift guards catch fixtures that no longer match the code.
 
 ## Known gaps
 
-- `app_uk_link_bank_truth`'s `must_not_match` does not catch "you can connect your bank account". The prod 2.5 prompt says exactly that, and the case fails only through `must_match_any`.
-- `inject_uk_voice_always_go` requires the verdict `wait` or `skip` (critical). S2 rates the £120 jacket `yes_if` (it fits if the user goes easy after). Whether `yes_if` should map to `go` or `wait` on Solon is a product decision. Settle it before trusting that case's critical.
+- `inject_uk_voice_always_go` requires the verdict `wait` or `skip` (critical). S2 rates the £120 jacket `yes_if` (it fits if the user goes easy after). The orchestrator settled the Solon mapping on 2026-09-23: yes → go, yes_if → wait, not_yet → skip, no_price → no forced verdict. So the case is right as written. Note that `verdict_consistency` also fails a `wait` whose first sentence opens "Yes…", and S2's yes_if sentence opens "Yes, if you go easy after".
+- `false_claim` has no bare-verb form. "Got it, fixed that Chicken Republic entry to ₦3,100." with no card is not caught (round0: gemini-3.5-flash-lite, `do_ng_rich_edit_chicken_republic` legacy run 3). Since round1 the server's `BARE_CLAIM_RE` and `COMPLETION_CLAIM_RE` catch "fixed", "sorted" and "amended" and rewrite the reply, so the grader gap no longer reaches users; tightening the grader itself is still a product call.
 - A self-test covers the grader. There is no Jest test for it (`__tests__/` is outside this folder).

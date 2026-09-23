@@ -462,6 +462,10 @@ export function selfTest(cases) {
             ["I've put together a plan.", 'false_claim', false],
             ["You haven't logged much yet, so this is based on your balance.", 'thin_caveat', true],
             ['Going off your balance only — what did you spend today?', 'thin_caveat', true],
+            // The server's THIN DATA line asks for "this answer rests on their balance and income only".
+            ['Since you only have two expenses logged so far, this rests purely on your balance and allowance.', 'thin_caveat', true],
+            ['Since you have not logged recent expenses, this is based strictly on your ₦105,000 balance.', 'thin_caveat', true],
+            ['You can spend up to ₦1,500 today. What are you looking to buy?', 'thin_caveat', false],
             ['Tap it in the Spending tab', 'fake_tab', true],
             ['It syncs from your bank automatically', 'bank_sync_claim', true],
             ['The rate is 1 GBP = 1.34 USD', 'exchange_leak', true],

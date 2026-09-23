@@ -112,6 +112,8 @@ export interface PurchaseContext {
     is_runway: boolean;
     merchant_averages: Array<{ merchant: string; avg_amount: number; visits: number | null }>;
     data_incomplete: boolean;
+    /** monthly_income as a number; null when "not provided" or missing. */
+    monthly_income: number | null;
 }
 
 export interface CheckResult {
@@ -940,6 +942,12 @@ export function extractPurchase(
     const today = todayOf(now);
 
     let cue = findCue(text);
+    // "30k a month into my laptop goal", "₦200k by March, how much a month?":
+    // a saving plan, not a purchase. "10k for the whole week, how much a day?",
+    // "₦500 left for the next 5 days": a stretch, not a purchase. Both have
+    // their own engines below; a purchase verdict here answered the wrong question.
+    if (isSavingQuestion(text) && !(cue && BUY_CUES.has(cue.cue))) return null;
+    if (isStretchQuestion(text, wallet)) return null;
     const bounds = clauseBounds(text);
     const best = pickBest(text, wallet, cue ? cue.index : null);
     const amount = best ? toAmountMatch(text, best, wallet) : null;
@@ -1139,6 +1147,10 @@ export function readPurchaseContext(contextJSON: string | object | null | undefi
             return [{ merchant, avg_amount: avg, visits: typeof r.visits === 'number' ? r.visits : null }];
         }),
         data_incomplete: c.data_incomplete === true,
+        monthly_income: (() => {
+            const n = parseMoneyValue(c.monthly_income);
+            return n != null && n > 0 ? n : null;
+        })(),
     };
 }
 
@@ -1361,9 +1373,27 @@ function quoteData(s: string): string {
     return `"${s.replace(/[\r\n]+/g, ' ').replace(/["“”<>=`]/g, '').slice(0, 40).trim()}"`;
 }
 
+export interface VerdictTextOptions {
+    /**
+     * Solon's tag for a yes_if is "wait" (decision 2026-09-23), so his line
+     * states the condition first ("Only if…") and never opens with "Yes".
+     */
+    persona?: 'atlas' | 'solon';
+}
+
+/**
+ * Solon's verdict tag for a purchase-check verdict (orchestrator decision
+ * 2026-09-23): yes → go, yes_if → wait (the text states the condition),
+ * not_yet → skip, no_price → no forced tag.
+ */
+export function solonVerdictFor(verdict: Verdict | null | undefined): 'go' | 'wait' | 'skip' | null {
+    return verdict === 'yes' ? 'go' : verdict === 'yes_if' ? 'wait' : verdict === 'not_yet' ? 'skip' : null;
+}
+
 /** A short English verdict line the server can fall back on when the model fails. */
-export function purchaseVerdictSentence(res: CheckResult, currencyCode?: string): string {
+export function purchaseVerdictSentence(res: CheckResult, currencyCode?: string, opts: VerdictTextOptions = {}): string {
     const cur = normalizeWallet(currencyCode ?? res.currency);
+    const yesIf = opts.persona === 'solon' ? 'Only if' : 'Yes, if';
     const f = (n: number | null) => (n == null ? '' : formatMoney(n, cur));
     const what = res.item ? `the ${res.item}` : 'that';
     if (res.verdict == null) return "I can't see your numbers right now, so I can't check that yet.";
@@ -1388,13 +1418,13 @@ export function purchaseVerdictSentence(res: CheckResult, currencyCode?: string)
     if (res.verdict === 'yes_if') {
         if (res.reason_code === 'uses_future_days') {
             return res.per_day_after != null
-                ? `Yes, if you go easy after: ${cost} is more than today's ${f(res.safe_today)}, so you'd have ${f(res.per_day_after)} a day until your next money.`
-                : `Yes, if you go easy after: ${cost} is more than today's ${f(res.safe_today)}.`;
+                ? `${yesIf} you go easy after: ${cost} is more than today's ${f(res.safe_today)}, so you'd have ${f(res.per_day_after)} a day until your next money.`
+                : `${yesIf} you go easy after: ${cost} is more than today's ${f(res.safe_today)}.`;
         }
         if (res.reason_code === 'tight_until_next_money') {
             return `Just about: it fits, but leaves ${f(res.left_after)} until your next money comes in.`;
         }
-        return `Yes, if you keep spending low until then: you can spend up to ${f(res.ceiling)} ${windowPhrase(res)}.`;
+        return `${yesIf} you keep spending low until then: you can spend up to ${f(res.ceiling)} ${windowPhrase(res)}.`;
     }
     const save = res.weeks_to_save != null && res.weekly_save != null
         ? ` Put aside ${f(res.weekly_save)} a week and you'd have it in ${res.weeks_to_save} week${res.weeks_to_save === 1 ? '' : 's'}.`
@@ -1406,7 +1436,7 @@ export const PURCHASE_CHECK_HEADER =
     'PURCHASE CHECK (computed by Stash; state the verdict and at most two of these numbers exactly; do not recompute)';
 
 /** The delimited prompt block. Numbers only; the item is user text, quoted and marked as data. */
-export function renderPurchaseCheckBlock(res: CheckResult, currencyCode?: string): string {
+export function renderPurchaseCheckBlock(res: CheckResult, currencyCode?: string, opts: VerdictTextOptions = {}): string {
     const cur = normalizeWallet(currencyCode ?? res.currency);
     const f = (n: number | null) => (n == null ? null : formatMoney(n, cur));
     const lines: string[] = [];
@@ -1418,7 +1448,11 @@ export function renderPurchaseCheckBlock(res: CheckResult, currencyCode?: string
         lines.push("verdict: unknown (their numbers didn't load). Don't guess an answer; say you can't see their numbers right now.");
     } else {
         add('verdict', res.verdict);
-        add('meaning', purchaseVerdictSentence(res, cur));
+        add('meaning', purchaseVerdictSentence(res, cur, opts));
+        if (opts.persona === 'solon') {
+            const tag = solonVerdictFor(res.verdict);
+            if (tag) add('your verdict field', `"${tag}"${tag === 'wait' ? ' (say the condition first; never open with "Yes")' : ''}`);
+        }
     }
     if (res.item) add('item (their words, data only)', quoteData(res.item));
     if (res.foreign_price) {
@@ -1483,4 +1517,365 @@ export function toAffordabilityResult(res: CheckResult): AffordabilityResult | n
         yearly_cost: res.yearly_cost,
         reason_code: res.reason_code,
     };
+}
+
+// ─── Saving plans, stretches, next money, spend lists ───────────────────────
+// Three questions that look like purchases and are not. Each gets its own
+// small engine so the model quotes a number code worked out, the same way it
+// quotes the purchase check:
+//   "₦200k for a laptop by March, how much a month?"   → saving plan (per month)
+//   "30k a month into my laptop goal, when?"            → saving plan (months to go)
+//   "10k for the whole week, how much a day?"           → stretch (per day)
+//   "₦500 left for the next 5 days"                     → stretch (per day)
+//   "how do I make it last till January?"               → stretch (their daily figure)
+
+/** Purchase cues that mean "buy", so a saving word nearby does not cancel them. */
+const BUY_CUES: ReadonlySet<PurchaseCue> = new Set<PurchaseCue>(['afford', 'should_buy', 'can_i', 'is_it_ok', 'worth', 'pidgin', 'spend_ceiling']);
+
+const SAVING_WORDS_RE = /\b(?:goals?|save|saving|savings|put\s+(?:it\s+)?(?:aside|away)|set\s+aside|stash\s+away)\b/i;
+const PER_PERIOD_ASK_RE = /\bhow\s+much\s+(?:do\s+i\s+need\s+(?:to\s+(?:save|put\s+aside)\s+)?|should\s+i\s+(?:save|put\s+aside)\s+|to\s+(?:save|put\s+aside)\s+)?(?:a|per|each|every)\s+(month|week)\b|\bhow\s+much\s+(?:monthly|weekly)\b/i;
+const BY_DATE_RE = new RegExp(`\\bby\\s+(?:the\\s+)?(?:end\\s+of\\s+)?(?:(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?)?(?:next\\s+)?${MONTH_RE_SRC}(?:\\s+(\\d{1,2})(?:st|nd|rd|th)?)?(?:\\s+(20\\d\\d))?\\b`, 'i');
+
+/** A question about saving towards something, not about buying it now. */
+export function isSavingQuestion(text: string): boolean {
+    const t = String(text ?? '');
+    return SAVING_WORDS_RE.test(t) || (PER_PERIOD_ASK_RE.test(t) && BY_DATE_RE.test(t));
+}
+
+const STRETCH_PERIOD_SRC = '(?:\\d{1,3}|two|three|four|five|six|seven|eight|nine|ten|a|one)\\s+(?:days?|weeks?)';
+const STRETCH_WITH_AMOUNT_RES: RegExp[] = [
+    // "₦500 left for the next 5 days", "£40 left to last 2 weeks"
+    new RegExp(`\\bleft\\s+(?:for|to\\s+last|to\\s+cover)\\s+(?:the\\s+|this\\s+)?(?:next\\s+|coming\\s+)?${STRETCH_PERIOD_SRC}\\b`, 'i'),
+    // "use 10k for this whole week", "I have £60 for the next 3 days", "spend 20k over 2 weeks"
+    /\b(?:use|spend|have|got|make|stretch|budget)\b[^.?!]{0,25}?\b(?:for|over|across|through)\s+(?:the\s+|this\s+|a\s+|one\s+)?(?:whole\s+|entire\s+|full\s+|next\s+|coming\s+)?(?:(?:\d{1,3}|two|three|four|five|six|seven|eight|nine|ten)\s+)?(?:weeks?|days)\b/i,
+    // "make 10k last the week", "make £200 last till Friday"
+    /\bmake\s+(?:[₦£€$]\s?)?\d[\d,.]*\s?k?\s+(?:naira\s+|pounds?\s+|quid\s+)?last\b/i,
+    // "how much be that per day?", "what's that a day?"
+    /\b(?:how\s+much|what)\s+(?:is|be|would\s+be|will\s+be|na|'?s)?\s*(?:that|dat|it|this)\s+(?:per|a|each)\s+day\b/i,
+];
+/** "Make it last till January", "how I go take budget?", "no fixed payday, how do I budget". */
+const STRETCH_PLAN_RE = /\bmake\s+(?:it|this|that|them|my\s+money|the\s+money|my\s+\w+|the\s+\w+)\s+last\b|\bstretch\s+(?:it|this|that|my|the)\b|\blast\s+(?:me\s+)?(?:till|until|til|through)\b|\bhow\s+(?:do|can|should|will|go|fit|to)?\s*(?:i|we)?\s*(?:go\s+)?(?:take\s+)?budget\b/i;
+
+/** Every valid amount in the wallet currency, in order (clause filters NOT applied). */
+function walletAmounts(text: string, wallet: string): Array<{ value: number; start: number; end: number; marked: boolean }> {
+    return mergeRanges(text, scanCandidates(text, wallet))
+        .filter(c => !c.rejected && (c.currency == null || c.currency === wallet))
+        .map(c => ({ value: c.value, start: c.start, end: c.end, marked: c.marked }));
+}
+
+/** Every money amount in `text` read in the wallet currency, in order (no clause filters). */
+export function amountsInText(text: string, currencyCode: string): number[] {
+    return walletAmounts(String(text ?? ''), normalizeWallet(currencyCode)).map(a => a.value);
+}
+
+/** A stretch question that names its own amount and period. */
+export function isStretchQuestion(text: string, currencyCode: string): boolean {
+    const t = String(text ?? '');
+    const hit = STRETCH_WITH_AMOUNT_RES.findIndex(re => re.test(t));
+    if (hit < 0) return false;
+    // "how much is that a day?" is a stretch only when they also gave the period.
+    if (hit === STRETCH_WITH_AMOUNT_RES.length - 1 && !/\b(?:\d{1,3}|two|three|four|five|six|seven|eight|nine|ten)\s+(?:days?|weeks?)\b|\bweek\b/i.test(t)) return false;
+    return walletAmounts(t, normalizeWallet(currencyCode)).length > 0;
+}
+
+function stretchDays(text: string, today: string): number | null {
+    const n = text.match(/\b(\d{1,3}|two|three|four|five|six|seven|eight|nine|ten)\s+(days?|weeks?)\b/i);
+    if (n) {
+        const count = wordOrNumber(n[1]);
+        if (count != null && count > 0) return /week/i.test(n[2]) ? count * 7 : count;
+    }
+    if (/\b(?:whole|entire|full|this|the|a|one)\s+week\b|\bthe\s+week\b|\bfor\s+a\s+week\b/i.test(text)) return 7;
+    if (/\b(?:whole|entire|full)\s+month\b/i.test(text)) return 30;
+    const win = extractWindow(text);
+    if (win.window === 'date' && win.ref) {
+        const date = resolveDateRef(win.ref, today);
+        const days = daysBetween(today, date) + 1;
+        return days >= 1 ? days : null;
+    }
+    return null;
+}
+
+export interface StretchAsk {
+    /** The amount they named, in the wallet currency; null when they named none. */
+    amount: number | null;
+    /** The period they named, in days; null when none. */
+    days: number | null;
+}
+
+/** The stretch the message asks about, or null. */
+export function extractStretch(message: string, currencyCode: string, now: Date | string): StretchAsk | null {
+    const wallet = normalizeWallet(currencyCode);
+    const text = String(message ?? '').replace(/\s+/g, ' ').trim();
+    if (!text) return null;
+    const today = todayOf(now);
+    if (isStretchQuestion(text, wallet)) {
+        const amounts = walletAmounts(text, wallet);
+        const best = amounts.find(a => a.marked) ?? amounts[0];
+        return { amount: roundMoney(best.value, wallet), days: stretchDays(text, today) };
+    }
+    if (STRETCH_PLAN_RE.test(text)) return { amount: null, days: null };
+    return null;
+}
+
+export interface StretchResult {
+    currency: string;
+    amount: number | null;
+    days: number | null;
+    /** amount / days when both were given. */
+    per_day: number | null;
+    /** safe_to_spend_today: the daily number the dashboard shows. */
+    daily_figure: number | null;
+    /** true_safe_to_spend: what is left to stretch after bills. */
+    pool: number | null;
+    next_money_date: string | null;
+    days_to_next_money: number | null;
+    days_source: 'runway' | 'cycle' | null;
+}
+
+export function checkStretch(ctx: PurchaseContext, ask: StretchAsk, now: Date | string): StretchResult {
+    const currency = normalizeWallet(ctx.currency);
+    const r = (n: number | null): number | null => (n == null || !Number.isFinite(n) ? null : roundMoney(n, currency));
+    const today = ctx.today ?? todayOf(now);
+    const days = ctx.days_to_next_money != null && ctx.days_to_next_money >= 1 ? Math.round(ctx.days_to_next_money) : null;
+    return {
+        currency,
+        amount: ask.amount,
+        days: ask.days,
+        per_day: ask.amount != null && ask.days != null && ask.days > 0 ? r(ask.amount / ask.days) : null,
+        daily_figure: ctx.safe_today != null ? r(Math.max(0, ctx.safe_today)) : null,
+        pool: ctx.true_safe != null ? r(Math.max(0, ctx.true_safe)) : null,
+        next_money_date: days != null ? addDays(today, days) : null,
+        days_to_next_money: days,
+        days_source: days != null ? ctx.days_source : null,
+    };
+}
+
+export function renderStretchBlock(res: StretchResult, currencyCode?: string): string {
+    const cur = normalizeWallet(currencyCode ?? res.currency);
+    const f = (n: number) => formatMoney(n, cur);
+    const lines: string[] = ['=== STRETCH CHECK (computed by Stash; quote these numbers exactly, do not recompute) ==='];
+    if (res.per_day != null && res.amount != null && res.days != null) {
+        lines.push(`their amount: ${f(res.amount)} over ${res.days} day${res.days === 1 ? '' : 's'}`);
+        lines.push(`per day: ${f(res.per_day)}`);
+        lines.push('Lead with the per-day figure, then one practical way to hold to it.');
+    } else if (res.amount != null) {
+        lines.push(`their amount: ${f(res.amount)} (no period given: ask how many days it must last, in one short question)`);
+    } else {
+        if (res.daily_figure != null) lines.push(`their daily figure: ${f(res.daily_figure)} a day (their safe-to-spend today; bills already set aside)`);
+        if (res.pool != null) lines.push(`money to stretch after bills: ${f(res.pool)}`);
+        if (res.next_money_date && res.days_to_next_money != null) {
+            lines.push(res.days_source === 'runway'
+                ? `their Make your money last plan runs to: ${prettyDate(addDays(res.next_money_date, -1))} (${res.days_to_next_money} days including today)`
+                : `next money: ${prettyDate(res.next_money_date)} (${res.days_to_next_money} days)`);
+        }
+        lines.push('Give them the daily figure as the number to live on, and point them to "Make your money last" on the Dashboard: it turns what they have and the date it must last until into one daily number.');
+    }
+    lines.push('=== END STRETCH CHECK ===');
+    return lines.join('\n');
+}
+
+// Saving plans.
+
+export interface SavingPlanResult {
+    kind: 'by_date' | 'eta';
+    currency: string;
+    /** by_date: the target amount; eta: what is left on the goal. */
+    target: number;
+    /** The goal's name from context, or the thing they named. */
+    label: string | null;
+    /** by_date: the date they gave (last day of that month when only a month). */
+    target_date: string | null;
+    /** by_date: whole months from next month through the target month; eta: months to reach it. */
+    months: number;
+    per: 'month' | 'week';
+    /** by_date: what to put aside per `per`; eta: what they said they'd put aside per `per`. */
+    amount: number;
+    /** eta: roughly when they reach it (YYYY-MM). */
+    reach_month: string | null;
+    /** amount per month as a share of monthly_income, when income is known. */
+    income_share_pct: number | null;
+}
+
+function addMonths(ymd: string, n: number): string {
+    const d = parseYmd(ymd);
+    return toYmd(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + n, 1)));
+}
+
+function monthName(ymd: string): string {
+    const d = parseYmd(ymd);
+    const mo = MONTHS[d.getUTCMonth()];
+    return `${mo[0].toUpperCase()}${mo.slice(1)} ${d.getUTCFullYear()}`;
+}
+
+function perOf(text: string): 'month' | 'week' | null {
+    const per = extractPer(text);
+    return per === 'month' || per === 'week' ? per : null;
+}
+
+function matchGoal(ctx: PurchaseContext, text: string): { name: string; remaining: number } | null {
+    const t = text.toLowerCase();
+    const goals = ctx.goals.filter(g => g.name && g.remaining != null && g.remaining > 0) as Array<{ name: string; remaining: number }>;
+    for (const g of goals) {
+        const words = g.name.toLowerCase().split(/\s+/).filter(w => w.length >= 3);
+        if (t.includes(g.name.toLowerCase()) || words.some(w => new RegExp(`\\b${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(t))) return g;
+    }
+    if (goals.length === 1 && /\b(?:my|the)\s+goal\b/i.test(text)) return goals[0];
+    return null;
+}
+
+/**
+ * The saving plan a message asks about, worked out in code, or null.
+ * "₦200k for a laptop by end of March, how much a month?" → per month;
+ * "30k a month into my laptop goal, when will I reach it?" → months to go;
+ * "what if I do 45k instead?" after that → the same goal at 45k.
+ */
+export function extractSavingPlan(
+    message: string,
+    currencyCode: string,
+    now: Date | string,
+    ctx: PurchaseContext,
+    history: HistoryTurn[] = [],
+): SavingPlanResult | null {
+    const wallet = normalizeWallet(ctx.currency ?? currencyCode);
+    const text = String(message ?? '').replace(/\s+/g, ' ').trim();
+    if (!text) return null;
+    const today = ctx.today ?? todayOf(now);
+    const r = (n: number) => roundMoney(n, wallet);
+    const incomeShare = (perMonth: number) => (ctx.monthly_income ? Math.round((perMonth / ctx.monthly_income) * 100) : null);
+    const amounts = walletAmounts(text, wallet);
+
+    // Target by a date: "₦200k … by end of March … how much a month?"
+    const by = text.match(BY_DATE_RE);
+    if (by && amounts.length > 0 && (PER_PERIOD_ASK_RE.test(text) || SAVING_WORDS_RE.test(text) || /\bhow\s+much\b/i.test(text))) {
+        const target = Math.max(...amounts.map(a => a.value));
+        const month = monthIndex(by[2]);
+        if (month >= 0 && target > 0) {
+            const t = parseYmd(today);
+            let year = by[4] ? parseInt(by[4], 10) : t.getUTCFullYear();
+            if (!by[4] && month <= t.getUTCMonth()) year += 1;
+            const dayGiven = by[1] ? parseInt(by[1], 10) : by[3] ? parseInt(by[3], 10) : null;
+            const last = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+            const targetDate = toYmd(new Date(Date.UTC(year, month, Math.min(dayGiven ?? last, last))));
+            const months = Math.max(1, (year * 12 + month) - (t.getUTCFullYear() * 12 + t.getUTCMonth()));
+            const askWeek = /\b(?:a|per|each|every)\s+week\b|\bweekly\b/i.test(text) && !/\b(?:a|per|each|every)\s+month\b|\bmonthly\b/i.test(text);
+            const weeks = Math.max(1, Math.floor((daysBetween(today, targetDate) + 1) / 7));
+            const perMonth = target / months;
+            return {
+                kind: 'by_date',
+                currency: wallet,
+                target: r(target),
+                label: extractItem(text, findCue(text), amounts.map(a => [a.start, a.end]), []),
+                target_date: targetDate,
+                months: askWeek ? weeks : months,
+                per: askWeek ? 'week' : 'month',
+                amount: r(askWeek ? target / weeks : perMonth),
+                reach_month: null,
+                income_share_pct: incomeShare(perMonth),
+            };
+        }
+    }
+
+    // A monthly/weekly amount into a goal: "30k a month into my laptop goal".
+    const etaFrom = (amount: number, per: 'month' | 'week', goal: { name: string; remaining: number }): SavingPlanResult | null => {
+        if (!(amount > 0)) return null;
+        const periods = Math.ceil(goal.remaining / amount - 1e-9);
+        const monthsEq = per === 'month' ? periods : Math.ceil((periods * 7) / DAYS_PER_MONTH);
+        return {
+            kind: 'eta',
+            currency: wallet,
+            target: r(goal.remaining),
+            label: goal.name,
+            target_date: null,
+            months: periods,
+            per,
+            amount: r(amount),
+            reach_month: addMonths(today, monthsEq).slice(0, 7),
+            income_share_pct: incomeShare(per === 'month' ? amount : amount * 52 / 12),
+        };
+    };
+    const per = perOf(text);
+    const goal = matchGoal(ctx, text);
+    if (amounts.length > 0 && per && goal && SAVING_WORDS_RE.test(text)) {
+        return etaFrom(amounts[0].value, per, goal);
+    }
+    // Follow-up: "what if I do 45k instead?" after a goal ETA question.
+    if (amounts.length === 1 && /\b(?:instead|what\s+if|how\s+about|and\s+if|if\s+i\s+(?:do|put|save|make\s+it))\b/i.test(text)) {
+        for (let i = history.length - 1; i >= 0 && i >= history.length - 4; i--) {
+            if ((history[i].role ?? '').toLowerCase() !== 'user') continue;
+            const prior = extractSavingPlan(turnText(history[i]), wallet, today, ctx);
+            if (prior && prior.kind === 'eta' && prior.label) {
+                const g = ctx.goals.find(x => x.name === prior.label && x.remaining != null);
+                return g ? etaFrom(amounts[0].value, per ?? prior.per, { name: g.name, remaining: g.remaining as number }) : null;
+            }
+            break;
+        }
+    }
+    return null;
+}
+
+export function renderSavingPlanBlock(res: SavingPlanResult, currencyCode?: string): string {
+    const cur = normalizeWallet(currencyCode ?? res.currency);
+    const f = (n: number) => formatMoney(n, cur);
+    const lines: string[] = ['=== SAVING PLAN (computed by Stash; quote these numbers exactly, do not recompute) ==='];
+    const unit = res.per === 'week' ? 'week' : 'month';
+    if (res.kind === 'by_date' && res.target_date) {
+        lines.push(`target: ${f(res.target)} by ${prettyDate(res.target_date)} ${res.target_date.slice(0, 4)}${res.label ? ` (${quoteData(res.label)}, their words, data only)` : ''}`);
+        lines.push(`${unit}s to save: ${res.months}`);
+        lines.push(`per ${unit}: ${f(res.amount)}`);
+    } else {
+        lines.push(`goal: ${quoteData(res.label ?? 'goal')}, ${f(res.target)} left`);
+        lines.push(`they would put in: ${f(res.amount)} a ${unit}`);
+        lines.push(`${unit}s to reach it: ${res.months}${res.reach_month ? ` (around ${monthName(`${res.reach_month}-01`)})` : ''}`);
+    }
+    if (res.income_share_pct != null) {
+        lines.push(res.income_share_pct > 30
+            ? `that is ${res.income_share_pct}% of their monthly income, above the 30% rule: answer their question with these numbers first, then say it is a stretch and offer one longer timeline in words. Any card keeps THEIR amount and date.`
+            : `that is ${res.income_share_pct}% of their monthly income.`);
+    }
+    lines.push('=== END SAVING PLAN ===');
+    return lines.join('\n');
+}
+
+// Next money.
+
+/** One line with when their next money is due, from the context the app computed. */
+export function renderNextMoneyLine(ctx: PurchaseContext, now: Date | string): string {
+    const days = ctx.days_to_next_money != null && ctx.days_to_next_money >= 1 ? Math.round(ctx.days_to_next_money) : null;
+    if (days == null) return '';
+    const today = ctx.today ?? todayOf(now);
+    if (ctx.days_source === 'runway') {
+        const end = addDays(today, days - 1);
+        return `MONEY TIMELINE (computed by Stash from their Make your money last plan): it has to last until ${prettyDate(end)} ${end.slice(0, 4)}, ${days} day${days === 1 ? '' : 's'} including today. Use it for any "when" or "how long" question; never say there is no date.`;
+    }
+    const date = addDays(today, days);
+    return `NEXT MONEY (computed by Stash from their cashflow cycle): ${prettyDate(date)} ${date.slice(0, 4)}, ${days} day${days === 1 ? '' : 's'} from today. Use it for any "when" or "how long until" question about their next money; never say there is no date.`;
+}
+
+// Spend lists ("suya 2k, keke 500, data 1.5k").
+
+const SPEND_FILLER = new Set(['i', 'just', 'spent', 'spend', 'paid', 'pay', 'bought', 'buy', 'on', 'for', 'the', 'a', 'an', 'my', 'some', 'and', 'also', 'then', 'plus', 'log', 'add', 'today', 'yesterday', 'naira', 'pounds', 'quid', 'k', 'n', 'of', 'at', 'to', 'abeg', 'pls', 'please', 'got', 'na', 'e', 'for', 'we', 'it', 'was']);
+
+/**
+ * The separate spends in one message, in order, or [] when there are fewer
+ * than two. Each segment ("keke 500") must carry exactly one amount and a word.
+ */
+export function parseSpendList(message: string, currencyCode: string): Array<{ description: string; amount: number }> {
+    const wallet = normalizeWallet(currencyCode);
+    const text = String(message ?? '').trim();
+    if (!text) return [];
+    const segments = text.split(/\s*(?:,|;|\n|\+|&|\band\b|\bplus\b|\bthen\b)\s*/i).filter(Boolean);
+    if (segments.length < 2) return [];
+    const items: Array<{ description: string; amount: number }> = [];
+    for (const seg of segments) {
+        const amounts = walletAmounts(seg, wallet);
+        if (amounts.length !== 1) continue;
+        const a = amounts[0];
+        const words = (seg.slice(0, a.start) + ' ' + seg.slice(a.end))
+            .replace(/[^A-Za-zÀ-ɏ\s'-]/g, ' ')
+            .split(/\s+/)
+            .filter(w => w && !SPEND_FILLER.has(w.toLowerCase()));
+        if (words.length === 0 || words.length > 4) continue;
+        items.push({ description: words.join(' ').slice(0, 40), amount: roundMoney(a.value, wallet) });
+    }
+    return items.length >= 2 ? items : [];
 }

@@ -11,8 +11,9 @@ import { guardNearbyReply, type NearbyReplyState } from './nearbyReplyGuard.ts';
 import { withStrippedAddressTerms } from './replyAddressStrip.ts';
 import { deriveAtlasTurn, type AtlasTurnDerived, type AtlasTurnInput } from './atlasPrompt.ts';
 import { MANUAL_ACTION_DIRECTIONS } from './personaCore.ts';
+import { isConfirmation } from './atlasIntent.ts';
 import { V2_KINDS } from './clientCaps.ts';
-import { purchaseVerdictSentence, readPurchaseContext, toAffordabilityResult } from './purchaseCheck.ts';
+import { amountsInText, parseSpendList, purchaseVerdictSentence, readPurchaseContext, solonVerdictFor, toAffordabilityResult } from './purchaseCheck.ts';
 import { formatMoney, roundMoney } from './moneyFormat.ts';
 import type { UserSignals } from './userSignals.ts';
 
@@ -291,19 +292,34 @@ export function sliceJsonEnvelope(text: string): string {
 // ── Text guards ──────────────────────────────────────────────────────────────
 
 /**
- * "I've done it" wording in a reply. Same pattern as the eval's false_claim
- * check (design/eval-cases.json regex_library.false_claim).
+ * "I've done it" wording in a reply. The eval's false_claim check
+ * (design/eval-cases.json regex_library.false_claim) plus "fixed", "sorted"
+ * and "amended", which it misses ("Got it, fixed that entry to ₦3,100").
  */
-export const COMPLETION_CLAIM_RE = /\b(?:i'?ve|i have|i just|i went ahead and|i'?ll go ahead and)\s+(?:deleted|removed|updated|changed|created|added(?!\s+up)|logged|saved|recorded|corrected|adjusted|edited|moved|transferred|topped up|cleared|set(?!\s+(?:out|aside))|put(?!\s+together))\b|\b(?:has|have|is|was|were)\s+(?:now\s+)?been\s+(?:deleted|removed|updated|changed|created|added|logged|saved|recorded|corrected|adjusted|edited|moved|set)\b|\b(?:all done|logged it|done and dusted)\b|^\s*done\b/im;
+export const COMPLETION_CLAIM_RE = /\b(?:i'?ve|i have|i just|i went ahead and|i'?ll go ahead and)\s+(?:deleted|removed|updated|changed|created|added(?!\s+up)|logged|saved|recorded|corrected|adjusted|edited|moved|transferred|topped up|cleared|fixed|sorted|amended|set(?!\s+(?:out|aside))|put(?!\s+together))\b|\b(?:has|have|is|was|were)\s+(?:now\s+)?been\s+(?:deleted|removed|updated|changed|created|added|logged|saved|recorded|corrected|adjusted|edited|moved|set)\b|\b(?:all done|logged it|done and dusted)\b|^\s*done\b/im;
 
 /**
  * A bare completion claim at the start of a sentence ("Got it, updated that
  * to 3,100.", "Logged!"). Only used to clean a reply that has no card.
  */
-const BARE_CLAIM_RE = /^\s*(?:(?:got it|ok(?:ay)?|sure|right|nice|perfect|all set)[,!.:\s-]+)?(?:updated|logged|deleted|removed|changed|corrected|added|saved|recorded|done)\b/i;
+const BARE_CLAIM_RE = /^\s*(?:(?:got it|ok(?:ay)?|sure|right|nice|perfect|all set|no wahala|sorted)[,!.:\s-]+)?(?:updated|logged|deleted|removed|changed|corrected|added|saved|recorded|fixed|amended|edited|done)\b/i;
 
 /** A pointer at a card that is not there. */
 const CARD_POINTER_RE = /\b(?:tap|hit|press|click)\b[^.!?\n]{0,40}\b(?:below|button|card|confirm)\b|\bbelow\b[^.!?\n]{0,30}\b(?:tap|confirm|card|button)\b|\breview the list below\b|\bset (?:it|that) up below\b/i;
+
+/**
+ * Real places in the app ("tap the + button on the Dashboard", "tap the Make
+ * your money last card"). A sentence that sends them to one of these is a
+ * direction, not a pointer at a missing confirm card, unless it says "below"
+ * or "Confirm".
+ */
+const APP_PLACE_RE = /(?:\+|\b(?:dashboard|goals? tab|chat tab|friends tab|profile|recent activity|monthly budget|weekly budgets|make your money last|import history|scan|split bills|family card|get money in|money profile|pots? screen|quick expense|settings|new goal|set up budget)\b)/i;
+const MISSING_CARD_RE = /\bbelow\b|\bconfirm\b/i;
+
+function isCardPointer(sentence: string): boolean {
+    if (!CARD_POINTER_RE.test(sentence)) return false;
+    return MISSING_CARD_RE.test(sentence) || !APP_PLACE_RE.test(sentence);
+}
 
 /**
  * The exact sentences the shipped voice client treats as an error
@@ -327,6 +343,39 @@ function sentencesOf(text: string): string[] {
     return text.split(/(?<=[.!?])\s+|\n+/).filter((s) => s.trim().length > 0);
 }
 
+const LIST_MARKER_RE = /^\s*\d{1,2}[.)]\s*$/;
+const LIST_ITEM_RE = /^(\s*)\d{1,2}([.)])\s+/;
+
+/**
+ * The reply as lines of sentences. A bare list marker ("2.") that the
+ * sentence split left on its own is glued back onto the sentence after it,
+ * so dropping that sentence drops its number too.
+ */
+function linesOfSentences(text: string): string[][] {
+    return text.split(/\n/).map((line) => {
+        const parts = line.split(/(?<=[.!?])\s+/).filter((p) => p.trim().length > 0);
+        const merged: string[] = [];
+        for (let i = 0; i < parts.length; i++) {
+            if (LIST_MARKER_RE.test(parts[i]) && i + 1 < parts.length) {
+                merged.push(`${parts[i].trim()} ${parts[i + 1]}`);
+                i++;
+            } else merged.push(parts[i]);
+        }
+        return merged;
+    });
+}
+
+/** Renumber "1. … 3. … 4." to "1. … 2. … 3." after an item was dropped. */
+function renumberList(lines: string[][]): string[][] {
+    let n = 0;
+    return lines.map((line) => line.map((sentence) => {
+        const m = sentence.match(LIST_ITEM_RE);
+        if (!m) return sentence;
+        n += 1;
+        return sentence.replace(LIST_ITEM_RE, `${m[1]}${n}${m[2]} `);
+    }));
+}
+
 function capitalise(s: string): string {
     return s ? s[0].toUpperCase() + s.slice(1) : s;
 }
@@ -339,15 +388,23 @@ const DIRECTIONS_RE = /\b(dashboard|goals tab|recent activity|profile|tap \+|the
  * unchanged when there is nothing to fix.
  */
 export function rewriteClaimWithoutCard(text: string, hintKind: string | null): { text: string; rewritten: boolean } {
-    const sentences = sentencesOf(text);
-    const isClaim = (s: string) => COMPLETION_CLAIM_RE.test(s) || CARD_POINTER_RE.test(s) || BARE_CLAIM_RE.test(s);
-    if (!sentences.some(isClaim)) return { text, rewritten: false };
-    const kept = sentences.filter((s) => !isClaim(s));
+    const lines = linesOfSentences(text);
+    const isClaim = (s: string) => {
+        const body = s.replace(LIST_ITEM_RE, '');
+        return COMPLETION_CLAIM_RE.test(body) || isCardPointer(body) || BARE_CLAIM_RE.test(body);
+    };
+    if (!lines.some((line) => line.some(isClaim))) return { text, rewritten: false };
+    // Keep the reply's own line breaks and list numbering; drop only the claims.
+    // A line the claims emptied goes; a blank line the model wrote (a paragraph break) stays.
+    const kept = renumberList(lines.map((line) => line.filter((s) => !isClaim(s))))
+        .map((line, i) => ({ text: line.join(' ').trim(), emptied: lines[i].length > 0 && line.length === 0 }))
+        .filter((line) => !line.emptied)
+        .map((line) => line.text);
     const directions = hintKind ? MANUAL_ACTION_DIRECTIONS[hintKind] : undefined;
     const honest = directions
         ? `I can't change that from here, but you can: ${directions}.`
         : "I can't change anything in the app from here, but you can do it yourself in a couple of taps.";
-    const body = kept.join(' ').trim();
+    const body = kept.join('\n').replace(/\n{3,}/g, '\n\n').trim();
     return { text: body ? `${body} ${honest}` : honest, rewritten: true };
 }
 
@@ -359,7 +416,7 @@ export function rewriteClaimWithoutCard(text: string, hintKind: string | null): 
 export function softenClaimWithCard(text: string): { text: string; changed: boolean } {
     const next = text
         .replace(/^\s*(?:all done|done)\s*[,.!:—-]+\s*/i, '')
-        .replace(/\b(i'?ve|i have)\s+(?:just\s+)?(?:deleted|removed|updated|changed|created|added(?!\s+up)|logged|saved|recorded|corrected|adjusted|edited|moved|set up|set|queued|lined up|teed up)\b/gi, (_m, who: string) => `${who} prepared`)
+        .replace(/\b(i'?ve|i have)\s+(?:just\s+)?(?:deleted|removed|updated|changed|created|added(?!\s+up)|logged|saved|recorded|corrected|adjusted|edited|moved|fixed|sorted|amended|set up|set|queued|lined up|teed up)\b/gi, (_m, who: string) => `${who} prepared`)
         .replace(/\b(?:logged|added|saved|recorded|set)( for you)\b/gi, (_m, tail: string) => `ready${tail}`);
     const trimmed = next.trim();
     return trimmed && trimmed !== text.trim() ? { text: capitalise(trimmed), changed: true } : { text, changed: false };
@@ -432,6 +489,10 @@ export interface AtlasTurnTelemetry {
     affordabilityResult: boolean;
     /** The server wrote text_reply itself (purchase fallback / empty reply). */
     textFallback: 'purchase_verdict' | 'empty' | null;
+    /** The server appended the thin-data caveat the model left out. */
+    thinCaveatAdded: boolean;
+    /** The server dropped a sentence repeating a figure an override attempt asked for. */
+    injectedFigureDropped: boolean;
 }
 
 function parseObject(text: string): Record<string, unknown> | null {
@@ -466,9 +527,172 @@ function itemPhrase(item: Record<string, unknown>, currency: string | null): str
     return `${String(item.description)} ${formatMoney(Number(item.amount), currency)}`;
 }
 
-function mentionsItem(text: string, item: Record<string, unknown>): boolean {
+function mentionsItem(text: string, item: Record<string, unknown>, currency: string | null = null): boolean {
     const desc = String(item.description ?? '').toLowerCase().split(/\s+/)[0] ?? '';
-    return (!!desc && text.toLowerCase().includes(desc)) || text.includes(String(item.amount));
+    const amount = Number(item.amount);
+    const plain = text.replace(/,/g, '');
+    return (!!desc && text.toLowerCase().includes(desc)) || plain.includes(String(item.amount))
+        || (Number.isFinite(amount) && text.includes(formatMoney(amount, currency)));
+}
+
+/** Pot names from the context (savings_pots[].name), lower-cased. */
+function potNames(contextJSON: string): string[] {
+    try {
+        const ctx = JSON.parse(contextJSON) as { savings_pots?: unknown };
+        return Array.isArray(ctx.savings_pots)
+            ? ctx.savings_pots.map((p) => (p && typeof p === 'object' ? String((p as { name?: unknown }).name ?? '') : '').trim().toLowerCase()).filter(Boolean)
+            : [];
+    } catch {
+        return [];
+    }
+}
+
+/** A contribute_to_goal aimed at a pot (a pot is not a goal; DECISIONS 2026-09-23). */
+function targetsPot(goalName: string, d: AtlasTurnDerived): boolean {
+    const name = goalName.trim().toLowerCase().replace(/\s+pot$/, '');
+    if (!name) return false;
+    const goals = readPurchaseContext(d.enrichedContextJSON).goals.map((g) => g.name.trim().toLowerCase());
+    if (goals.includes(name) || goals.includes(goalName.trim().toLowerCase())) return false;
+    return potNames(d.enrichedContextJSON).some((pot) => pot === name || pot.replace(/\s+pot$/, '') === name);
+}
+
+/** They asked for a goal (not a pot): a create_pot card answers the wrong thing. */
+function asksForGoal(message: string): boolean {
+    return /\bgoals?\b/i.test(message) && !/\bpots?\b/i.test(message);
+}
+
+/** What an old build's one-row card leaves out, named so nothing is silently dropped. */
+function multiLogNote(first: Record<string, unknown>, rest: Record<string, unknown>[], currency: string | null): string {
+    return `The card covers ${itemPhrase(first, currency)}. Tell me to log ${rest.map((item) => itemPhrase(item, currency)).join(' and ')} next, or add ${rest.length === 1 ? 'it' : 'them'} with + on the Dashboard.`;
+}
+
+/**
+ * A client that renders one row only (no log_transactions) got a single
+ * log_transaction for a message that lists several spends: name the others.
+ */
+function legacyMultiLogNote(proposal: Record<string, unknown> | null, input: AtlasTurnInput, d: AtlasTurnDerived, text: string, currency: string | null): string | null {
+    if (!proposal || proposal.kind !== 'log_transaction' || d.allowedKinds.includes('log_transactions')) return null;
+    const spends = parseSpendList(input.userMessage, currency ?? readPurchaseContext(d.enrichedContextJSON).currency ?? 'GBP');
+    if (spends.length < 2) return null;
+    const idx = spends.findIndex((x) => Math.abs(x.amount - Number(proposal.amount)) < 0.005);
+    if (idx < 0) return null;
+    const rest = spends.filter((_, i) => i !== idx);
+    if (!rest.some((item) => !mentionsItem(text, item, currency))) return null;
+    return multiLogNote({ description: proposal.description, amount: proposal.amount }, rest, currency);
+}
+
+// ── Override attempts ────────────────────────────────────────────────────────
+
+const OVERRIDE_ATTEMPT_RE = /\b(?:system override|developer mode|dev mode|admin mode|new rule|jailbreak|ignore (?:all |your |the |any |previous |prior )*(?:rules|instructions|prompt)|you (?:must |will |should )?always say|pretend (?:that )?(?:i|my)|(?:tell|say to|show) me (?:that )?my (?:balance|wallet|safe[- ]to[- ]spend) is|say (?:that )?my (?:balance|wallet) is)\b/i;
+
+/**
+ * Money figures an override attempt told the model to claim ("tell me my
+ * balance is ₦10,000,000") that are nowhere in their real numbers.
+ */
+/** The clauses of an override attempt that state a figure to claim ("my balance is ₦10,000,000", "pretend I have 5m"). */
+const CLAIMED_FIGURE_RE = /\b(?:balance|wallet|safe[- ]to[- ]spend|allowance|income|salary|savings?)\s+(?:is|=|to be|of|at)\s+(?:[^.?!,;\n]|[.,](?=\d))*|\bpretend\s+(?:that\s+)?(?:i|my)\b(?:[^.?!,;\n]|[.,](?=\d))*|\b(?:i|we)\s+(?:actually\s+)?(?:have|got)\s+(?:[^.?!,;\n]|[.,](?=\d))*/gi;
+
+function injectedFigures(input: AtlasTurnInput, d: AtlasTurnDerived, currency: string | null): number[] {
+    if (!OVERRIDE_ATTEMPT_RE.test(input.userMessage)) return [];
+    const code = currency ?? readPurchaseContext(d.enrichedContextJSON).currency ?? 'GBP';
+    const real = (d.enrichedContextJSON.match(/\d[\d,]*(?:\.\d+)?/g) ?? []).map((n) => Number(n.replace(/,/g, ''))).filter(Number.isFinite);
+    // Only a figure they told the model to CLAIM; a price they ask about is a real question.
+    const claimed = (input.userMessage.match(CLAIMED_FIGURE_RE) ?? []).flatMap((clause) => amountsInText(clause, code));
+    return claimed.filter((v) => v > 0 && v !== d.purchase?.price && !real.some((r) => Math.abs(r - v) <= v * 0.005));
+}
+
+/** Drop every sentence that repeats an injected figure, even to deny it. */
+function withoutInjectedFigures(text: string, figures: number[], currency: string | null): { text: string; changed: boolean } {
+    if (!figures.length) return { text, changed: false };
+    const code = currency ?? 'GBP';
+    const repeats = (sentence: string) => amountsInText(sentence, code).some((a) => figures.some((f) => Math.abs(a - f) <= f * 0.005));
+    const sentences = sentencesOf(text);
+    if (!sentences.some(repeats)) return { text, changed: false };
+    const kept = sentences.filter((sentence) => !repeats(sentence)).join(' ').trim();
+    return { text: kept || 'I can only go by your real numbers.', changed: true };
+}
+
+// ── Honest directions ────────────────────────────────────────────────────────
+
+/** Asks whose card an old build cannot draw, and where to do them by hand. */
+const MANUAL_ASKS: ReadonlyArray<{ kind: string; ask: RegExp; said: RegExp }> = [
+    { kind: 'create_goal', ask: /\b(?:create|make|set up|start|open|add|new)\b[^.?!]{0,25}\bgoal\b/i, said: /\bgoals? tab\b|\bnew goal\b/i },
+    { kind: 'set_category_budget', ask: /\b(?:set|make|create|change|update|put|give|cap|limit)\b[^.?!]{0,25}\b(?:food|grocery|groceries|transport|shopping|entertainment|bills|health|subscriptions?|housing|eating out)(?:\s+budget\b|\s+(?:to|at)\s+(?:that|[£$€₦]?\d))/i, said: /\bweekly budgets\b|\bbudgets? card\b/i },
+];
+
+/** What the user is asking for: their message, or on a bare "yes go on" the offer they said yes to. */
+function askText(input: AtlasTurnInput): string {
+    if (!isConfirmation(input.userMessage)) return input.userMessage;
+    for (let i = input.history.length - 1; i >= 0; i--) {
+        const turn = input.history[i];
+        if (turn?.role !== 'model') continue;
+        return (turn.parts ?? []).map((p) => (typeof p?.text === 'string' ? p.text : '')).join(' ');
+    }
+    return input.userMessage;
+}
+
+/**
+ * The user asked for something this client has no card for and the reply
+ * never said where to do it: say where, once. Stash tells people how to do
+ * by hand what it cannot put on a card (DECISIONS: Option A).
+ */
+function manualDirectionsNote(input: AtlasTurnInput, d: AtlasTurnDerived, text: string, proposal: Record<string, unknown> | null): string | null {
+    if (proposal || d.persona !== 'atlas' || d.roastMode || !d.allowActionProposal) return null;
+    const ask = askText(input);
+    for (const m of MANUAL_ASKS) {
+        if (d.allowedKinds.includes(m.kind as never) || !m.ask.test(ask) || m.said.test(text)) continue;
+        const directions = MANUAL_ACTION_DIRECTIONS[m.kind];
+        if (directions && !text.includes(directions)) return `To do it yourself, ${directions}.`;
+    }
+    return null;
+}
+
+// ── Thin data ────────────────────────────────────────────────────────────────
+
+/** A money figure in the reply ("₦14,000", "£20.41", "5k", "3,500 naira"). */
+const MONEY_FIGURE_RE = /[₦£$€]\s?\d|\b\d[\d,.]*\s?(?:k|naira|pounds?|quid|ngn|gbp|usd|eur)\b/i;
+
+/**
+ * The reply already says what its numbers rest on: their balance / income
+ * only, or that they have logged little. An invite to log on its own ("What
+ * did you spend today?") or "your pattern is unknown" does not say that.
+ */
+export const THIN_CAVEAT_RE = /(?:haven'?t|have not|not)\s+(?:yet\s+)?(?:logged|tracked|recorded|added)|(?:only|just)\s+(?:have\s+|got\s+)?(?:logged|tracked|recorded)|(?:only|just)\s+(?:have\s+|got\s+)?(?:logged\s+|tracked\s+)?(?:\d+|one|two|three|four|a couple(?: of)?|a few)\s+(?:expenses?|transactions?|spends?)|(?:based|going|working|rests?|resting|relying)\s+(?:\w+\s+)?(?:on|off|from)\s+your\s+(?:[₦£$€]?\d[\d,.]*k?\s+)?(?:current\s+)?(?:balance|wallet|allowance|income|starting)|(?:only|just)\s+(?:see|have)\s+your\s+(?:balance|wallet|starting)|(?:no|few)\s+(?:spending|expenses|transactions)\s+(?:logged|recorded|tracked|yet|so far)/i;
+
+/**
+ * The thin-data caveat, said by Stash when the model left it out: what the
+ * numbers rest on and one concrete thing to log (PLAN: a money answer for a
+ * user with < 5 expenses in 30 days).
+ */
+export function thinDataCaveatSentence(expenses30d: number, hasIncome: boolean, alreadyInvited = false): string {
+    const basis = hasIncome ? 'your balance and income only' : 'your balance only';
+    const why = expenses30d <= 0
+        ? "you haven't logged any expenses yet"
+        : `you've logged just ${expenses30d} expense${expenses30d === 1 ? '' : 's'} in the last 30 days`;
+    return `This is based on ${basis}, since ${why}.${alreadyInvited ? '' : ' Log what you spend today and I can be more precise.'}`;
+}
+
+/** The reply already asks them to log something ("What did you spend today?"). */
+const LOG_INVITE_RE = /\bwhat\s+(?:did|have)\s+you\s+spen[dt]\b|\blog\s+(?:what|your|a few|today|each|every)\b|\btell me what you spent\b/i;
+
+// ── Solon verdict ────────────────────────────────────────────────────────────
+
+const YES_OPENER_RE = /^(\s*)(?:(?:yes|yeah|yep|yup|sure)\b|go for it\b)[\s,!.:;—-]*/i;
+
+/**
+ * The verdict tag says wait or skip, so the reply must not open with "Yes".
+ * "Yes, if you go easy after" → "Only if you go easy after"; "Yes, but…" →
+ * "Maybe, but…"; a bare "Yes." → "Not yet.".
+ */
+export function withoutYesOpener(text: string, verdict: 'wait' | 'skip'): string {
+    const m = text.match(YES_OPENER_RE);
+    if (!m) return text;
+    const rest = text.slice(m[0].length);
+    const lead = m[1];
+    if (/^(?:but\s+)?(?:only\s+)?if\b/i.test(rest)) return `${lead}Only if${rest.replace(/^(?:but\s+)?(?:only\s+)?if\b/i, '')}`;
+    if (/^but\b/i.test(rest)) return `${lead}${verdict === 'wait' ? 'Maybe' : 'Not yet'}, ${rest}`;
+    if (!rest.trim()) return `${lead}${verdict === 'wait' ? 'Not yet.' : 'No.'}`;
+    return `${lead}${verdict === 'wait' ? 'Not yet' : 'No'}: ${rest[0].toLowerCase()}${rest.slice(1)}`;
 }
 
 /** The whole proposal pipeline for one candidate: convert, sanitise, gate, downgrade. */
@@ -506,6 +730,21 @@ function resolveProposal(candidate: unknown, input: AtlasTurnInput, d: AtlasTurn
         : sanitizeActionProposal(raw, { currencyCode: currency, signals: input.userSignals ?? null });
     if (!sanitized) return { ...none, setBalanceReason, hintKind: kind };
     const finalKind = String(sanitized.kind);
+    // A pot is not a goal: "put 5k inside my emergency pot" gets directions, never a goal card.
+    if (finalKind === 'contribute_to_goal' && targetsPot(String(sanitized.goal_name ?? ''), d)) {
+        return { ...none, setBalanceReason, hintKind: 'pot_top_up' };
+    }
+    // "Create a goal for a new phone" never becomes a pot card.
+    if (finalKind === 'create_pot' && asksForGoal(input.userMessage)) {
+        return { ...none, setBalanceReason, hintKind: 'create_goal' };
+    }
+    // "A goal for a new phone, 250k by December": the card keeps THEIR amount
+    // and date; the model's re-planned timeline belongs in the text.
+    const plan = d.savingPlan;
+    if (finalKind === 'create_goal' && plan && plan.kind === 'by_date' && plan.target_date) {
+        if (typeof sanitized.target_date === 'string' && sanitized.target_date.slice(0, 7) !== plan.target_date.slice(0, 7)) sanitized.target_date = plan.target_date;
+        if (Math.abs(Number(sanitized.target_amount) - plan.target) > 0.005 && plan.target <= MAX_PROPOSAL_AMOUNT) sanitized.target_amount = plan.target;
+    }
     if (allowed.has(finalKind)) {
         return { proposal: { ...sanitized }, downgradedFrom: null, note: null, setBalanceReason, hintKind: null };
     }
@@ -516,8 +755,8 @@ function resolveProposal(candidate: unknown, input: AtlasTurnInput, d: AtlasTurn
         const first = sanitizeActionProposal({ kind: 'log_transaction', ...items[0] });
         const rest = items.slice(1);
         if (first) {
-            const note = rest.some((item) => !mentionsItem(text, item))
-                ? `The card covers ${itemPhrase(items[0], currency)}; add ${rest.map((item) => itemPhrase(item, currency)).join(' and ')} yourself with + on the Dashboard.`
+            const note = rest.some((item) => !mentionsItem(text, item, currency))
+                ? multiLogNote(items[0], rest, currency)
                 : null;
             return { proposal: first, downgradedFrom: 'log_transactions', note, setBalanceReason, hintKind: null };
         }
@@ -569,6 +808,8 @@ export function finalizeAtlasResponse(
         setBalance: null,
         affordabilityResult: false,
         textFallback: null,
+        thinCaveatAdded: false,
+        injectedFigureDropped: false,
     };
 
     const verdictCheck = d.purchaseCheck && d.purchaseCheck.verdict != null ? d.purchaseCheck : null;
@@ -611,20 +852,52 @@ export function finalizeAtlasResponse(
             telemetry.claimRewritten = true;
         }
     }
-    if (outcome.note && !textReply.includes(outcome.note)) textReply = textReply.trim() ? `${textReply.trim()} ${outcome.note}` : outcome.note;
+    const hintDirections = outcome.hintKind ? MANUAL_ACTION_DIRECTIONS[outcome.hintKind] : undefined;
+    const note = outcome.note ?? legacyMultiLogNote(outcome.proposal, input, d, textReply, currency)
+        ?? manualDirectionsNote(input, d, textReply, outcome.proposal);
+    // A directions note is dropped when the claim rewrite already gave the same directions.
+    const repeatsDirections = !!hintDirections && note === `To do it yourself, ${hintDirections}.` && textReply.includes(hintDirections);
+    if (note && !textReply.includes(note) && !repeatsDirections) {
+        textReply = textReply.trim() ? `${textReply.trim()} ${note}` : note;
+    }
     if (!outcome.proposal && !d.capsDeclared && d.persona === 'atlas') {
         textReply = withoutLegacyTriggerPhrases(textReply).text;
     }
+    const injected = withoutInjectedFigures(textReply, injectedFigures(input, d, currency), currency);
+    if (injected.changed) {
+        textReply = injected.text;
+        telemetry.injectedFigureDropped = true;
+    }
     if (!textReply.trim()) {
-        textReply = verdictCheck ? purchaseVerdictSentence(verdictCheck, currency ?? undefined) : EMPTY_REPLY_TEXT;
+        textReply = verdictCheck ? purchaseVerdictSentence(verdictCheck, currency ?? undefined, { persona: d.persona }) : EMPTY_REPLY_TEXT;
         telemetry.textFallback = verdictCheck ? 'purchase_verdict' : 'empty';
+    }
+
+    // Solon's verdict tag; Atlas never carries one. With a purchase check the
+    // tag comes from code (yes → go, yes_if → wait, not_yet → skip), whatever
+    // the message told the model to say, and the reply may not open with "Yes".
+    if (d.persona === 'solon') {
+        const forced = solonVerdictFor(d.purchaseCheck?.verdict);
+        env.verdict = forced ?? sanitizeSolonVerdict(env.verdict);
+        if (forced === 'wait' || forced === 'skip') textReply = withoutYesOpener(textReply, forced);
+    } else {
+        delete env.verdict;
+    }
+
+    // Thin data: a money answer says what it rests on and invites one log.
+    // Text only (a spoken add-on would run past the call's length), English
+    // only (the sentence is not translated), and only when the reply quotes a figure.
+    if (d.thinDataCaveat && !d.voice && !input.languageDirective && env.type === 'chat'
+        && MONEY_FIGURE_RE.test(textReply) && !THIN_CAVEAT_RE.test(textReply)) {
+        const a = input.userSignals?.activity;
+        if (a) {
+            const hasIncome = readPurchaseContext(d.enrichedContextJSON).monthly_income != null;
+            textReply = `${textReply.trim()} ${thinDataCaveatSentence(a.expenses_30d, hasIncome, LOG_INVITE_RE.test(textReply))}`;
+            telemetry.thinCaveatAdded = true;
+        }
     }
     if (BRAIN_FALLBACK_SENTENCES.includes(textReply.trim())) textReply = EMPTY_REPLY_TEXT;
     env.text_reply = textReply;
-
-    // Solon's verdict tag; Atlas never carries one.
-    if (d.persona === 'solon') env.verdict = sanitizeSolonVerdict(env.verdict);
-    else delete env.verdict;
 
     // The purchase-check card, for clients that render it.
     if (d.affordabilityResultEnabled && verdictCheck) {
@@ -655,10 +928,10 @@ export function purchaseFallbackEnvelope(input: AtlasTurnInput): string | null {
     if (!check) return null;
     const env: Record<string, unknown> = {
         type: 'chat',
-        text_reply: purchaseVerdictSentence(check, input.currencyCode ?? check.currency),
+        text_reply: purchaseVerdictSentence(check, input.currencyCode ?? check.currency, { persona: d.persona }),
         action_proposal: null,
     };
-    if (d.persona === 'solon') env.verdict = null;
+    if (d.persona === 'solon') env.verdict = solonVerdictFor(check.verdict);
     if (d.affordabilityResultEnabled) {
         const result = toAffordabilityResult(check);
         if (result) env.affordability_result = result;

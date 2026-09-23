@@ -106,8 +106,10 @@ describe('conversational AI response style', () => {
         expect(atlasResponseSource).toContain("export const SOLON_VERDICTS = ['go', 'wait', 'skip'] as const;");
         expect(atlasResponseSource).toContain('function sanitizeSolonVerdict(raw: unknown)');
         expect(proxySource).toContain('result = finalizeAtlasResponse(');
-        // The atlas_chat finaliser clamps Solon's verdict and strips Atlas's.
-        expect(atlasResponseSource).toContain("if (d.persona === 'solon') env.verdict = sanitizeSolonVerdict(env.verdict);\n    else delete env.verdict;");
+        // The atlas_chat finaliser clamps Solon's verdict (the purchase check's
+        // tag wins when there is one) and strips Atlas's.
+        expect(atlasResponseSource).toContain("env.verdict = forced ?? sanitizeSolonVerdict(env.verdict);");
+        expect(atlasResponseSource).toContain("    } else {\n        delete env.verdict;\n    }");
         const validator = atlasResponseSource.slice(
             atlasResponseSource.indexOf('function withValidatedProposal('),
             atlasResponseSource.indexOf('function sliceJsonEnvelope('),

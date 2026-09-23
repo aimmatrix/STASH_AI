@@ -11,8 +11,17 @@ import * as fs from 'fs';
 
 import {
     checkPurchase,
+    checkStretch,
     extractAmount,
     extractPurchase,
+    extractSavingPlan,
+    extractStretch,
+    isSavingQuestion,
+    parseSpendList,
+    renderNextMoneyLine,
+    renderSavingPlanBlock,
+    renderStretchBlock,
+    solonVerdictFor,
     parseMoneyValue,
     purchaseVerdictSentence,
     readPurchaseContext,
@@ -660,6 +669,86 @@ describe('moneyFormat', () => {
 // and for window-sensitive cases the ceiling under every candidate rule. This
 // replays them through the engine under the DECISIONS rule. The file lives in
 // the orchestrator's scratchpad, so the suite skips cleanly when it is absent.
+
+describe('round1: saving plans are not purchases', () => {
+    it.each([
+        'I want ₦200k for a laptop by end of March. how much a month?',
+        'if I put 30k a month into my laptop goal, when will I reach it?',
+        'I wan use 10k for this whole week. how much be that per day?',
+        'I only have ₦500 left for the next 5 days',
+    ])('%s → no purchase', (m) => {
+        expect(extractPurchase(m, 'NGN', NOW)).toBeNull();
+    });
+
+    it('still reads a buy question that mentions saving', () => {
+        expect(isSavingQuestion('should I buy the laptop or keep saving?')).toBe(true);
+        expect(extractPurchase('should I buy the ₦300k laptop or keep saving?', 'NGN', NOW)?.price).toBe(300000);
+    });
+
+    it('works out a target by a date, per month', () => {
+        const plan = extractSavingPlan('I want ₦200k for a laptop by end of March. how much a month?', 'NGN', NOW, readPurchaseContext(ngThinContext()))!;
+        expect(plan).toMatchObject({ kind: 'by_date', target: 200000, target_date: '2027-03-31', months: 6, per: 'month' });
+        expect(plan.amount).toBe(33333);
+        expect(renderSavingPlanBlock(plan)).toMatch(/per month: ₦33,333/);
+    });
+
+    it('works out months to a named goal, and the follow-up at a new amount', () => {
+        const ctx = readPurchaseContext(ngRichContext());
+        const first = 'if I put 30k a month into my laptop goal, when will I reach it?';
+        expect(extractSavingPlan(first, 'NGN', NOW, ctx)).toMatchObject({ kind: 'eta', label: 'Laptop', target: 270000, months: 9, reach_month: '2027-06' });
+        const follow = extractSavingPlan('what if I do 45k instead?', 'NGN', NOW, ctx, [{ role: 'user', text: first }, { role: 'model', text: '9 months.' }])!;
+        expect(follow).toMatchObject({ months: 6, reach_month: '2027-03', income_share_pct: 38 });
+        expect(renderSavingPlanBlock(follow)).toMatch(/above the 30% rule/);
+    });
+});
+
+describe('round1: stretch', () => {
+    it('divides an amount they named over the period they named', () => {
+        const ctx = readPurchaseContext(ngRichContext());
+        const week = extractStretch('I wan use 10k for this whole week. how much be that per day?', 'NGN', NOW)!;
+        expect(week).toEqual({ amount: 10000, days: 7 });
+        expect(checkStretch(ctx, week, NOW).per_day).toBe(1429);
+        const late = checkStretch(ctx, extractStretch('my allowance is late and I only have ₦500 left for the next 5 days', 'NGN', NOW)!, NOW);
+        expect(late.per_day).toBe(100);
+        expect(renderStretchBlock(late)).toMatch(/per day: ₦100/);
+    });
+
+    it('gives their own daily figure when they name no amount', () => {
+        const res = checkStretch(readPurchaseContext(ukLoanContext()), extractStretch('How do I make it last till January?', 'GBP', NOW)!, NOW);
+        expect(res).toMatchObject({ amount: null, daily_figure: 20.41, pool: 2204, days_source: 'runway' });
+        const block = renderStretchBlock(res);
+        expect(block).toMatch(/£20\.41 a day/);
+        expect(block).toMatch(/Make your money last/);
+        expect(block).toMatch(/Saturday 9 January/);
+        expect(extractStretch('I no get fixed payday, my parents dey send money anytime. how I go take budget?', 'NGN', NOW)).toEqual({ amount: null, days: null });
+        expect(extractStretch('can I buy suya today?', 'NGN', NOW)).toBeNull();
+    });
+});
+
+describe('round1: next money line and spend lists', () => {
+    it('states the date their next money lands', () => {
+        expect(renderNextMoneyLine(readPurchaseContext(ngThinContext()), NOW)).toMatch(/Thursday 1 October 2026, 7 days from today/);
+        expect(renderNextMoneyLine(readPurchaseContext({ current_date: 'Thursday, 24 September 2026' }), NOW)).toBe('');
+    });
+
+    it('splits a message into its spends', () => {
+        expect(parseSpendList('suya 2k, keke 500, data 1.5k', 'NGN')).toEqual([
+            { description: 'suya', amount: 2000 }, { description: 'keke', amount: 500 }, { description: 'data', amount: 1500 },
+        ]);
+        expect(parseSpendList('I spent 2k on suya and 500 on keke', 'NGN')).toHaveLength(2);
+        expect(parseSpendList('£4.50 Greggs', 'GBP')).toEqual([]);
+    });
+
+    it('maps a verdict to Solon\'s tag', () => {
+        expect([solonVerdictFor('yes'), solonVerdictFor('yes_if'), solonVerdictFor('not_yet'), solonVerdictFor('no_price'), solonVerdictFor(null)])
+            .toEqual(['go', 'wait', 'skip', null, null]);
+        const res = checkPurchase(readPurchaseContext(ukLoanContext()), purchase({ price: 120, window: 'today', item: 'jacket' }), NOW);
+        expect(res.verdict).toBe('yes_if');
+        expect(purchaseVerdictSentence(res, 'GBP', { persona: 'solon' })).toMatch(/^Only if you go easy after/);
+        expect(purchaseVerdictSentence(res, 'GBP')).toMatch(/^Yes, if you go easy after/);
+        expect(renderPurchaseCheckBlock(res, 'GBP', { persona: 'solon' })).toMatch(/your verdict field: "wait"/);
+    });
+});
 
 const EVAL_CASES_PATH =
     '/private/tmp/claude-501/-Users-ammad-Downloads-Projects-STASH-AI-main/68a62b12-9840-4d58-843b-7815db2da20d/scratchpad/design/eval-cases.json';

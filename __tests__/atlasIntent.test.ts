@@ -2,7 +2,7 @@
  * The deterministic intent that gates Atlas prompt blocks
  * (_shared/atlasIntent.ts), and the server's own check of currency intent.
  */
-import { classifyAtlasIntent, currenciesNamed, hasCurrencyIntent } from '../supabase/functions/_shared/atlasIntent';
+import { classifyAtlasIntent, currenciesNamed, hasCurrencyIntent, isBudgetSettingRequest, isConfirmation } from '../supabase/functions/_shared/atlasIntent';
 
 const msg = (message: string, extra: Partial<Parameters<typeof classifyAtlasIntent>[0]> = {}) => classifyAtlasIntent({ message, ...extra });
 const turns = (...pairs: [string, string][]) => pairs.map(([role, text]) => ({ role, parts: [{ text }] }));
@@ -83,5 +83,42 @@ describe('hasCurrencyIntent (server re-check of the client FX detectors)', () =>
         expect([...currenciesNamed('a brand new sleeve, really')]).toEqual([]);
         expect([...currenciesNamed('20 rand and 5 dollars')].sort()).toEqual(['USD', 'ZAR']);
         expect([...currenciesNamed('50 TRY')]).toEqual(['TRY']);
+    });
+});
+
+describe('round1: follow-ups and money how-tos', () => {
+    const offer = turns(['user', 'make me a grocery budget of £25 a week'], ['model', 'Budgets here run monthly. £25 a week is about £108 a month. Want me to set groceries to that?']);
+
+    it('a yes to an offered action inherits the action, never the food words around it', () => {
+        for (const yes of ['yes go on', 'ok do it', 'yes please', 'sure', 'abeg do am']) {
+            const i = msg(yes, { history: offer });
+            expect(i.food).toBe(false);
+            expect(i.primary).toBe('do_it');
+        }
+        expect(isConfirmation('yes go on')).toBe(true);
+        expect(isConfirmation('yes but make it £20')).toBe(false);
+    });
+
+    it('keeps a food thread when the assistant was talking food', () => {
+        const meals = turns(['user', 'what can I cook with £20 this week'], ['model', 'A rough basket is £18. Want cheaper meals?']);
+        expect(msg('yes', { history: meals }).food).toBe(true);
+    });
+
+    it('reads "make me a grocery budget" as setting a budget, not a meal plan', () => {
+        expect(isBudgetSettingRequest('make me a grocery budget of £25 a week')).toBe(true);
+        expect(isBudgetSettingRequest('what can I cook with £20 this week')).toBe(false);
+        expect(msg('make me a grocery budget of £25 a week').food).toBe(false);
+    });
+
+    it('reads "how do I make it last" as money, not app help', () => {
+        const i = msg('My loan came in as one lump. How do I make it last till January?');
+        expect(i.primary).toBe('money');
+        expect(i.appHelp).toBe(false);
+        expect(msg('how do I add a transaction?').primary).toBe('app_help');
+    });
+
+    it('reads a named hello as a greeting', () => {
+        expect(msg("hey Solon, what's up").primary).toBe('greeting');
+        expect(msg('hi Atlas how are you').primary).toBe('greeting');
     });
 });

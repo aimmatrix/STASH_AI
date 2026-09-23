@@ -732,7 +732,15 @@ export function isThinData(signals: UserSignals | null): boolean {
  * Sums are labelled in the currency they were computed in (signals.currency);
  * `currencyCode` is the fallback when that is unknown.
  */
-export function renderUserSignalsBlock(signals: UserSignals | null, currencyCode: string): string {
+export interface SignalsRenderOptions {
+    /**
+     * Carry the THIN DATA rule. Only a money answer needs it: on "Hiii" it made
+     * the model open with the user's balance. Default true.
+     */
+    thinDataRule?: boolean;
+}
+
+export function renderUserSignalsBlock(signals: UserSignals | null, currencyCode: string, opts: SignalsRenderOptions = {}): string {
     if (!signals) return '';
     const code = signals.currency || currencyCode;
     const money = (n: number) => formatMoney(n, code);
@@ -791,8 +799,8 @@ export function renderUserSignalsBlock(signals: UserSignals | null, currencyCode
         USER_DATA_END,
     );
 
-    if (a && isThinData(signals)) {
-        lines.push(`THIN DATA: the user has logged only ${plural(a.expenses_30d, 'expense', 'expenses')} in the last 30 days, so their spending pattern is unknown. Say that this answer rests on their balance and income only, and invite them to log with one concrete question, such as "What did you spend today?"`);
+    if (a && isThinData(signals) && opts.thinDataRule !== false) {
+        lines.push(`THIN DATA: the user has logged only ${plural(a.expenses_30d, 'expense', 'expenses')} in the last 30 days, so their spending pattern is unknown. Say in one short clause that this answer is based on their balance and income only, and invite them to log with one concrete question, such as "What did you spend today?"`);
     }
     return lines.join('\n');
 }

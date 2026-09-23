@@ -445,8 +445,10 @@ describe('THIN DATA rule', () => {
         expect(isThinData(s)).toBe(true);
         const block = renderUserSignalsBlock(s, 'GBP');
         expect(block).toContain('THIN DATA: the user has logged only 4 expenses in the last 30 days');
-        expect(block).toContain('rests on their balance and income only');
+        expect(block).toContain('based on their balance and income only');
         expect(block).toContain('"What did you spend today?"');
+        // Off when the turn is not a money answer (a greeting quoted the balance).
+        expect(renderUserSignalsBlock(s, 'GBP', { thinDataRule: false })).not.toContain('THIN DATA');
     });
 
     it('is left out from 5 expenses up', async () => {

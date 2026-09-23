@@ -164,7 +164,7 @@ describe('coach intensity recency tail', () => {
     });
     it('closes both long chat prompts, roast-gated for Atlas', () => {
         expect(proxySource).toContain("Reply with ONLY the JSON object described in OUTPUT.${roastMode ? '' : coachIntensityTail(coachIntensity)}`;");
-        expect(proxySource).toContain('${enrichedContextJSON}${computedBlocks(input, d)}${solonToneTail}`;');
+        expect(proxySource).toContain('${enrichedContextJSON}${computedBlocks(input, d)}${greetingRule(d)}${solonToneTail}`;');
         // A character now carries the user's dial through into its own register
         // (characterIntensityBlock) rather than discarding it, so the tail takes
         // the level too. Pinned so neither half can silently drop the other.

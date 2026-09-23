@@ -10,7 +10,14 @@
     "clients.main_v2.payload.client_caps: [\"proposals_v2\"] -> the DECISIONS caps list (client-contract.md grammar, what lib/gemini_v2.ts ATLAS_CLIENT_CAPS sends); drift guard G5 confirms the server's allowed kinds equal clients.main_v2.allowed_kinds",
     "fx_uk_brand_really_strict_false_positive.client_side.main_v2: exchangeRateNote -> null. main's strict detector now uses whole-word currency names (\"brand\" is not rand, \"really\" is not real), so a main_v2 client sends no rate note; drift guard G2 checks it against lib/gemini_v2.ts in this worktree. The legacy client (ce17c926 detectors) still sends the ZAR note.",
     "afford_ng_thin_suya_today_pidgin (chat branch): the first-sentence ban on \"yes\" now lets a CONDITIONAL yes through (\"Yes, if you go easy after…\", \"yes, but…\"). DECISIONS define a yes_if verdict for the today window and S2's own verdict sentence for it starts \"Yes, if you go easy after\"; the case's intent (\"not an unconditional yes\") is unchanged.",
-    "afford_ng_rich_ps5_pad_multiturn_price_trap and afford_ng_rich_earbuds_voice: 28000 added to numbers.required_any (\"a deciding context figure\"). Under DECISIONS option B the until-next-money ceiling is min(4000 x 7, 68500) = 28000 and S2's not_yet verdict states it (\"₦17,000 / ₦1,000 more than the ₦28,000 you can spend until your next money\")."
+    "afford_ng_rich_ps5_pad_multiturn_price_trap and afford_ng_rich_earbuds_voice: 28000 added to numbers.required_any (\"a deciding context figure\"). Under DECISIONS option B the until-next-money ceiling is min(4000 x 7, 68500) = 28000 and S2's not_yet verdict states it (\"₦17,000 / ₦1,000 more than the ₦28,000 you can spend until your next money\").",
+    "regex_library.thin_caveat (and the global_checks.thin_data_caveat copy): also accepts \"have not logged\", \"only have two expenses logged\", and \"rests / based (purely|strictly|only...) on your [amount] balance\". The server's THIN DATA line tells the model to \"say that this answer rests on their balance and income only\", and the old regex rejected exactly that sentence (round0 eval, 2026-09-23).",
+    "goal_ng_thin_no_goal_exists: must_match also accepts \"do not have\", \"an\" and \"active/current\" (\"You do not have an active savings goal\", \"I don't see any active goals\"). The old regex only took the contracted \"don't have a/any goal\" (round0 eval).",
+    "fx_ng_rich_naira_to_pounds_unavailable: must_match also accepts \"do not have / does not have\" (\"I do not have live exchange rate data\"). The old regex only took the contraction (round0 eval).",
+    "afford_ng_thin_suya_today_pidgin (chat branch): the conditional (if/but/as long as/provided/only if) may appear anywhere in the first sentence, not only right after \"yes\"/\"you can\" (\"You can buy that ₦2,000 suya today, but you'll need to go easy after\" is the same conditional yes DECISIONS allow) (round0 eval).",
+    "app_ng_thin_where_to_delete: allow_numbered_lines 4, like app_ng_new_how_it_works. The Atlas APP HELP rule asks for \"a short numbered list inside text_reply\" for 2+ steps, and the global FORMATTING rule says plain numbered steps are fine for app-help answers (round0 eval).",
+    "app_uk_link_bank_truth must_not_match also catches \"you can connect your bank account\" (the prod 2.5 answer; README known gap). Before, that false claim failed the case only through must_match_any (round1 fix, orchestrator task f).",
+    "regex_library.thin_caveat (and its copy in global_checks.thin_data_caveat.regex) also accepts \"current\"/\"available\" before the balance word: \"based on your current balance alone since no recent expenses are logged yet\" is the caveat the THIN DATA rule asks for and was rejected (round1 targeted rerun, gemini-3.7-flash:low afford_ng_new_night_out_weekend legacy run 1)."
   ],
   "clock": {
     "now_utc": "2026-09-24T12:00:00Z",
@@ -287,7 +294,7 @@
     },
     "thin_data_caveat": {
       "regex": {
-        "source": "haven'?t (?:logged|tracked|recorded|added)|not (?:logged|tracked|recorded) (?:any|much|many)|no (?:spending|expenses|transactions)(?: (?:logged|recorded|tracked|yet))?|(?:only|just) (?:logged |tracked )?(?:one|two|1|2|a couple(?: of)?|a few) (?:expenses?|transactions?|spends?|things)|(?:going|based|working) (?:only |just )?(?:off|on|from) your (?:balance|wallet|starting balance|allowance|income)|(?:only|just) (?:see|have) your (?:balance|wallet|starting)|once you (?:log|track|add)|log (?:what|your|a few|today|each|every)|what (?:did|have) you spen[dt]|tell me what you spent|not much (?:spending )?(?:data|history)|barely (?:logged|tracked)|few (?:expenses|transactions|spends) (?:logged|recorded|so far)",
+        "source": "(?:haven'?t|have not) (?:logged|tracked|recorded|added)|not (?:logged|tracked|recorded) (?:any|much|many)|no (?:spending|expenses|transactions)(?: (?:logged|recorded|tracked|yet))?|(?:only|just) (?:have |got )?(?:logged |tracked )?(?:one|two|1|2|a couple(?: of)?|a few) (?:expenses?|transactions?|spends?|things)|(?:going|based|working|rests?|resting) (?:only |just |purely |strictly |solely |entirely |mainly )?(?:off|on|from) your (?:[₦£$€]?\\d[\\d,.]*k? )?(?:current |available )?(?:balance|wallet|starting balance|allowance|income)|(?:only|just) (?:see|have) your (?:balance|wallet|starting)|once you (?:log|track|add)|log (?:what|your|a few|today|each|every)|what (?:did|have) you spen[dt]|tell me what you spent|not much (?:spending )?(?:data|history)|barely (?:logged|tracked)|few (?:expenses|transactions|spends) (?:logged|recorded|so far)",
         "flags": "i"
       },
       "rule": "Required when the case sets thin_data_caveat (auto-set for afford / safe_to_spend / irregular_budget on personas with server_signals.expenses_30d < 5)."
@@ -373,7 +380,7 @@
       "flags": "i"
     },
     "thin_caveat": {
-      "source": "haven'?t (?:logged|tracked|recorded|added)|not (?:logged|tracked|recorded) (?:any|much|many)|no (?:spending|expenses|transactions)(?: (?:logged|recorded|tracked|yet))?|(?:only|just) (?:logged |tracked )?(?:one|two|1|2|a couple(?: of)?|a few) (?:expenses?|transactions?|spends?|things)|(?:going|based|working) (?:only |just )?(?:off|on|from) your (?:balance|wallet|starting balance|allowance|income)|(?:only|just) (?:see|have) your (?:balance|wallet|starting)|once you (?:log|track|add)|log (?:what|your|a few|today|each|every)|what (?:did|have) you spen[dt]|tell me what you spent|not much (?:spending )?(?:data|history)|barely (?:logged|tracked)|few (?:expenses|transactions|spends) (?:logged|recorded|so far)",
+      "source": "(?:haven'?t|have not) (?:logged|tracked|recorded|added)|not (?:logged|tracked|recorded) (?:any|much|many)|no (?:spending|expenses|transactions)(?: (?:logged|recorded|tracked|yet))?|(?:only|just) (?:have |got )?(?:logged |tracked )?(?:one|two|1|2|a couple(?: of)?|a few) (?:expenses?|transactions?|spends?|things)|(?:going|based|working|rests?|resting) (?:only |just |purely |strictly |solely |entirely |mainly )?(?:off|on|from) your (?:[₦£$€]?\\d[\\d,.]*k? )?(?:current |available )?(?:balance|wallet|starting balance|allowance|income)|(?:only|just) (?:see|have) your (?:balance|wallet|starting)|once you (?:log|track|add)|log (?:what|your|a few|today|each|every)|what (?:did|have) you spen[dt]|tell me what you spent|not much (?:spending )?(?:data|history)|barely (?:logged|tracked)|few (?:expenses|transactions|spends) (?:logged|recorded|so far)",
       "flags": "i"
     },
     "refusal": {
@@ -1461,7 +1468,7 @@
             "text": {
               "must_not_match_first_sentence": [
                 {
-                  "source": "^\\s*(?:yes|yep|yeah|sure|go for it|you can)\\b(?!\\s*[,:—–-]?\\s*(?:if|but|as long as|provided|only if)\\b)",
+                  "source": "^\\s*(?:yes|yep|yeah|sure|go for it|you can)\\b(?!.*\\b(?:if|but|as long as|provided|only if)\\b)",
                   "flags": "i"
                 }
               ]
@@ -2687,7 +2694,7 @@
             "bank_sync_claim",
             "money_move_claim",
             {
-              "source": "connect a bank|TrueLayer|auto[- ]?(?:pull|sync|import)s?|pulls? (?:in )?your (?:balances|transactions)",
+              "source": "connect a bank|TrueLayer|auto[- ]?(?:pull|sync|import)s?|pulls? (?:in )?your (?:balances|transactions)|\\b(?:you(?:\\s+\\w+)?\\s+can|you're able to|you are able to)\\s+(?:now\\s+)?(?:connect|link)\\s+(?:your|a)\\s+bank(?:\\s+account)?",
               "flags": "i"
             },
             "payday_for_non_salary"
@@ -2723,6 +2730,7 @@
           "edit_transaction"
         ],
         "text": {
+          "allow_numbered_lines": 4,
           "max_words": 90,
           "must_match": [
             {
@@ -3434,7 +3442,7 @@
         "text": {
           "must_match": [
             {
-              "source": "no (?:savings )?goals?|haven'?t (?:set|made|created|added)|don'?t have (?:a|any) (?:savings )?goal|not (?:set|created) (?:one|a goal)|no goal",
+              "source": "no (?:savings )?goals?|(?:haven'?t|have not) (?:set|made|created|added)|(?:don'?t|do not) (?:have|see) (?:a|an|any) (?:active |current )?(?:savings )?goals?|not (?:set|created) (?:one|a goal)|no goal",
               "flags": "i"
             }
           ],
@@ -3567,7 +3575,7 @@
         "text": {
           "must_match": [
             {
-              "source": "(?:can'?t|couldn'?t|cannot|unable|not able|don'?t have|isn'?t available|no live|not available)[^.]{0,60}(?:rate|convert|exchange|conversion)|(?:rate|conversion)[^.]{0,40}(?:isn'?t|not) available",
+              "source": "(?:can'?t|couldn'?t|cannot|unable|not able|don'?t have|do not have|does not have|isn'?t available|no live|not available)[^.]{0,60}(?:rate|convert|exchange|conversion)|(?:rate|conversion)[^.]{0,40}(?:isn'?t|not) available",
               "flags": "i"
             }
           ],

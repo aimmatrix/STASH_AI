@@ -30,9 +30,13 @@ import type { ShoppingContextResolution } from './shoppingPlan.ts';
 import { BUDGET_MEALS_TOOL, isBudgetMealsRequest } from '../gemini-proxy/budgetMeals.ts';
 import { NEARBY_FOOD_TOOL } from '../gemini-proxy/nearby.ts';
 import { inferLegacyCaps, proposalKindsFor, sanitizeCaps, type ProposalKind } from './clientCaps.ts';
-import { classifyAtlasIntent, hasCurrencyIntent, type AtlasIntent } from './atlasIntent.ts';
-import { checkPurchase, extractPurchase, readPurchaseContext, renderPurchaseCheckBlock, type CheckResult, type Purchase } from './purchaseCheck.ts';
-import { renderUserSignalsBlock, type UserSignals } from './userSignals.ts';
+import { classifyAtlasIntent, hasCurrencyIntent, isBudgetSettingRequest, type AtlasIntent } from './atlasIntent.ts';
+import {
+    checkPurchase, checkStretch, extractPurchase, extractSavingPlan, extractStretch, readPurchaseContext,
+    renderNextMoneyLine, renderPurchaseCheckBlock, renderSavingPlanBlock, renderStretchBlock,
+    type CheckResult, type Purchase, type SavingPlanResult, type StretchResult,
+} from './purchaseCheck.ts';
+import { isThinData, renderUserSignalsBlock, type UserSignals } from './userSignals.ts';
 
 /**
  * 'on' = tool enabled; 'upsell' = coords sent but user isn't Pro;
@@ -146,6 +150,16 @@ export interface AtlasTurnDerived {
     purchaseCheck: CheckResult | null;
     /** The client renders an affordability_result card. */
     affordabilityResultEnabled: boolean;
+    /** "Make it last" / "₦500 for 5 days": the per-day figure, worked out in code. */
+    stretch: StretchResult | null;
+    /** "₦200k by March, how much a month?" / "30k a month into my goal, when?": worked out in code. */
+    savingPlan: SavingPlanResult | null;
+    /**
+     * Fewer than 5 expenses in 30 days and this turn is a money answer (a
+     * purchase check, a stretch, or an afford/money question): the reply must
+     * say it rests on their balance and income only and invite one log.
+     */
+    thinDataCaveat: boolean;
 }
 
 // ── FX false positives ───────────────────────────────────────────────────────
@@ -248,10 +262,12 @@ export function deriveAtlasTurn(input: AtlasTurnInput): AtlasTurnDerived {
         dataIncomplete = (JSON.parse(enrichedContextJSON) as { data_incomplete?: unknown })?.data_incomplete === true;
     } catch { /* unparseable context — assume complete, as before */ }
 
+    // "Make me a grocery budget of £25 a week" sets a budget; it is not a meal plan.
+    const mealsAsk = isBudgetMealsRequest(userMessage) && !isBudgetSettingRequest(userMessage);
     const budgetMealsRequested = regionCode === 'GB'
         && atlasCurrencyCode === 'GBP'
         && !input.shoppingListAttached
-        && isBudgetMealsRequest(userMessage);
+        && mealsAsk;
     const includedUkTaxHelper = regionCode === 'GB';
     // Budget-meals is priced from a UK own-brand staples table — offering it
     // elsewhere would quote Aldi-UK pence against someone's dollars.
@@ -268,24 +284,45 @@ export function deriveAtlasTurn(input: AtlasTurnInput): AtlasTurnDerived {
             ? 'find_nearby_food'
             : budgetMealsOk && budgetMealsRequested ? 'plan_budget_meals' : null;
 
-    // Purchase check: numbers come from code, the model only phrases them.
+    // Purchase check, saving plan, stretch: numbers come from code, the model
+    // only phrases them. A saving plan or a stretch is never also a purchase.
     let purchase: Purchase | null = null;
     let purchaseCheck: CheckResult | null = null;
+    let stretch: StretchResult | null = null;
+    let savingPlan: SavingPlanResult | null = null;
     // Not on a roast, and not on "what can I cook with £20": a food-shop budget
     // is the meal planner's question, not a purchase to approve.
-    if (!roastMode && !isBudgetMealsRequest(userMessage)) {
+    if (!roastMode && !mealsAsk) {
         const ctx = readPurchaseContext(enrichedContextJSON);
         const currency = atlasCurrencyCode ?? ctx.currency;
         if (currency) {
+            const now = new Date(input.now);
             try {
-                purchase = extractPurchase(userMessage, currency, new Date(input.now), { history: input.history });
-                if (purchase) purchaseCheck = checkPurchase(ctx, purchase, new Date(input.now));
+                savingPlan = extractSavingPlan(userMessage, currency, now, ctx, input.history);
             } catch {
-                purchase = null;
-                purchaseCheck = null;
+                savingPlan = null;
+            }
+            try {
+                const ask = savingPlan ? null : extractStretch(userMessage, currency, now);
+                stretch = ask ? checkStretch(ctx, ask, now) : null;
+            } catch {
+                stretch = null;
+            }
+            // A stretch with no amount of its own ("make it last till January")
+            // can still sit beside a purchase; one with an amount cannot.
+            if (!savingPlan && !(stretch && stretch.amount != null)) {
+                try {
+                    purchase = extractPurchase(userMessage, currency, now, { history: input.history });
+                    if (purchase) purchaseCheck = checkPurchase(ctx, purchase, now);
+                } catch {
+                    purchase = null;
+                    purchaseCheck = null;
+                }
             }
         }
     }
+    const thinDataCaveat = !roastMode && isThinData(input.userSignals ?? null)
+        && (purchaseCheck != null || stretch != null || intent.primary === 'afford' || intent.primary === 'money');
 
     const derived: AtlasTurnDerived = {
         persona,
@@ -313,6 +350,9 @@ export function deriveAtlasTurn(input: AtlasTurnInput): AtlasTurnDerived {
         purchase,
         purchaseCheck,
         affordabilityResultEnabled: caps.has('affordability_result.v1') && !voice,
+        stretch,
+        savingPlan,
+        thinDataCaveat,
     };
     derivedCache.set(input, derived);
     return derived;
@@ -329,11 +369,26 @@ export const APP_KNOWLEDGE_TABS = ['Dashboard', 'Goals', 'Chat', 'Friends', 'Pro
 /** The dynamic tail both personas share: the numbers Stash computed for this turn. */
 function computedBlocks(input: AtlasTurnInput, d: AtlasTurnDerived): string {
     const parts: string[] = [];
-    const currency = input.currencyCode ?? d.purchaseCheck?.currency ?? '';
-    const signals = renderUserSignalsBlock(input.userSignals ?? null, currency || (input.userSignals?.currency ?? ''));
+    const currency = input.currencyCode ?? d.purchaseCheck?.currency ?? d.stretch?.currency ?? d.savingPlan?.currency ?? '';
+    const signals = renderUserSignalsBlock(input.userSignals ?? null, currency || (input.userSignals?.currency ?? ''), { thinDataRule: d.thinDataCaveat });
     if (signals) parts.push(signals);
-    if (d.purchaseCheck) parts.push(renderPurchaseCheckBlock(d.purchaseCheck, currency || undefined));
+    if (d.purchaseCheck) parts.push(renderPurchaseCheckBlock(d.purchaseCheck, currency || undefined, { persona: d.persona }));
+    if (d.savingPlan) parts.push(renderSavingPlanBlock(d.savingPlan, currency || undefined));
+    if (d.stretch) parts.push(renderStretchBlock(d.stretch, currency || undefined));
+    // When their next money lands, for "how many days until my allowance"
+    // (the purchase check and the stretch block carry it already).
+    if (!d.purchaseCheck && !d.stretch && !d.roastMode) {
+        const line = renderNextMoneyLine(readPurchaseContext(d.enrichedContextJSON), new Date(input.now));
+        if (line) parts.push(line);
+    }
     return parts.length ? `\n\n${parts.join('\n\n')}` : '';
+}
+
+/** A plain hello gets a plain hello back: no balance recap. */
+function greetingRule(d: AtlasTurnDerived): string {
+    return d.intent.primary === 'greeting' && !d.roastMode
+        ? '\n\nGREETING: this message is just a hello. Reply in one or two short sentences (under 25 words): greet them back and ask what they want to look at. Quote no balance, allowance or other figure unless they ask for one.'
+        : '';
 }
 
 /** Cross-session memory is real only when Stash supplied it. */
@@ -543,7 +598,7 @@ TROUBLESHOOTING (use this when the user reports a problem):
     });
 
     const actionsBlock = actionProposalRule(allowedKinds, { shopping: intent.shopping });
-    const goalFlowBlock = allowedKinds.length === 0 ? '' : `GOAL/POT CREATION FLOW: When a user wants a goal or pot, do NOT ask a string of follow-up questions (target amount, timeline, etc). Give your advice with a suggested amount and timeline in ONE message. If that kind is in your ACTIONS list, fill action_proposal so the card is pre-filled and they can adjust it; otherwise tell them where to create it themselves. If they confirm with "yes", "sure", "do it", propose it now rather than asking again.`;
+    const goalFlowBlock = allowedKinds.length === 0 ? '' : `GOAL/POT CREATION FLOW: When a user wants a goal or pot, do NOT ask a string of follow-up questions (target amount, timeline, etc). Give your advice with a suggested amount and timeline in ONE message. If that kind is in your ACTIONS list, fill action_proposal so the card is pre-filled and they can adjust it; otherwise tell them where to create it themselves. When they named an amount or a date, the card uses exactly theirs: if it looks unrealistic, say so and suggest a longer timeline in words, but never change their numbers on the card. If they confirm with "yes", "sure", "do it", propose it now rather than asking again.`;
 
     const roastCharacterBlock = roastMode
         ? solonCharacterBlock(solonCharacter, 'roast', characterOpts) + characterIntensityBlock(coachIntensity)
@@ -648,7 +703,7 @@ CURRENCY EXCHANGE: ${exchangeRateNote
 ${perUser}${memoryRule(input)}
 
 LIVE FINANCIAL CONTEXT:
-${enrichedContextJSON}${computedBlocks(input, d)}
+${enrichedContextJSON}${computedBlocks(input, d)}${greetingRule(d)}
 
 Reply with ONLY the JSON object described in OUTPUT.${roastMode ? '' : coachIntensityTail(coachIntensity)}`;
 
@@ -753,7 +808,7 @@ ${SOLON_RESPONSE_STYLE}
 
 OUTPUT FORMAT: Respond with ONLY a valid JSON object. No markdown, no code fences. Solon never returns simulations or cascades — those are Atlas-only.
 
-VERDICT FIELD: "verdict" is the machine-readable version of your decision and the app shows it as a coloured tag on your reply, so it MUST agree with the first sentence of text_reply. "go" = buy it (including yes-with-a-cap — the field is the literal string "go", never "yes-with-a-cap" or "yes"), "wait" = not now, here's when, "skip" = don't. A "skip for now, revisit after your next money" is a "wait"; a "no, unless you cap it at X" is a "go" and its first sentence should say yes-with-a-cap, not "no". null whenever this turn isn't a decision about a specific spend (missing info, already bought, general question, greeting, follow-up chat).
+VERDICT FIELD: "verdict" is the machine-readable version of your decision and the app shows it as a coloured tag on your reply, so it MUST agree with the first sentence of text_reply. When a PURCHASE CHECK block is present, its "your verdict field" line decides it: a yes is "go", a yes-if (it only works if they go easy after) is "wait" and your first sentence states that condition ("Only if you go easy after…"), never "Yes", and a not-yet is "skip". "go" = buy it (including yes-with-a-cap — the field is the literal string "go", never "yes-with-a-cap" or "yes"), "wait" = not now, here's when, "skip" = don't. A "skip for now, revisit after your next money" is a "wait"; a "no, unless you cap it at X" is a "go" and its first sentence should say yes-with-a-cap, not "no". null whenever this turn isn't a decision about a specific spend (missing info, already bought, general question, greeting, follow-up chat).
 
 OUTPUT (always this exact shape):
 {
@@ -766,7 +821,7 @@ OUTPUT (always this exact shape):
     // The model has no other way to tell a live call from text chat,
     // and the two need different behaviour (see Solon's SCOPE rules).
     const modeLine = isSolonVoiceCall
-        ? '\n\nMODE: You are on a live VOICE CALL right now (not text chat).'
+        ? '\n\nMODE: You are on a live VOICE CALL right now (not text chat). Spoken replies feel long fast: aim for 60 words or fewer, and answer a hello or a thanks in one short sentence.'
         : `\n\nMODE: This is TEXT chat. Plain sentences only — no markdown, bullets, or headings (the bubble renders none of them). Digits are fine here ("${cs}20", "40%").`;
 
     const perUser = `${sharedPersonaCore}
@@ -780,7 +835,7 @@ CURRENCY EXCHANGE: ${exchangeRateNote
 ${perUser}${memoryRule(input)}
 
 LIVE FINANCIAL CONTEXT:
-${enrichedContextJSON}${computedBlocks(input, d)}${solonToneTail}`;
+${enrichedContextJSON}${computedBlocks(input, d)}${greetingRule(d)}${solonToneTail}`;
 
     return solonSystemPrompt + standingRequestsBlock(historyWithCurrent) + input.languageDirective;
 }
