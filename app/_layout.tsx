@@ -39,7 +39,7 @@ import {
 import { NewBadgeModal } from '../components/achievements/NewBadgeModal';
 import { ProWelcomeHost } from '../components/pro/ProWelcomeHost';
 import { AnimatedSplashScreen, SPLASH_TOTAL_MS } from '../components/AnimatedSplashScreen';
-import { BiometricVault } from '../components/BiometricVault';
+import { BiometricVault, useVaultUnlocked } from '../components/BiometricVault';
 import { QuickExpenseModal } from '../components/QuickExpenseModal';
 import { QuickSubscriptionModal } from '../components/QuickSubscriptionModal';
 import { RoundupToast } from '../components/RoundupToast';
@@ -78,7 +78,7 @@ import {
   type ResponseHandler,
   type TapDeps,
 } from '../lib/notificationTap';
-import { isUsernameGateCandidate, shouldShowUsernameGate } from '../lib/usernameGate';
+import { shouldShowUsernameGate } from '../lib/usernameGate';
 import { refreshScanAllowance } from '../lib/scanAllowance';
 import { syncAnalyticsTraits } from '../lib/analyticsTraits';
 import "../global.css";
@@ -559,7 +559,8 @@ try {
 }
 
 /**
- * The account's username as the server has it, read once per candidate user.
+ * The account's username as the server has it, read once for a user the
+ * username gate would show for (a handful of legacy accounts).
  * null until a read succeeds; a failed or offline read never answers, so the
  * gate stays down.
  */
@@ -589,20 +590,14 @@ function UsernameGateMount() {
   // Only the LEGACY cohort is gated: accounts created before the username step
   // existed (2026-05-18). The plan flow never asks for a username, so new
   // sign-ups must never see this form (D17).
-  const candidate = !isLoading && !!userId
-    && isUsernameGateCandidate({ createdAt: user?.created_at, hasCompletedOnboarding, username });
+  const gated = !isLoading && !!userId
+    && shouldShowUsernameGate({ createdAt: user?.created_at, hasCompletedOnboarding, username });
   // A null `username` from AuthContext is not proof: a slow or offline launch
-  // answers onboarding from cache and never reads the profile fields. So the
-  // form waits for the server to confirm there is no username. It also keeps
-  // the form from flashing while the profile loads.
-  const server = useServerUsername(candidate ? userId : null);
-  if (!candidate || !user) return null;
-  if (!shouldShowUsernameGate({
-    createdAt: user.created_at,
-    hasCompletedOnboarding,
-    username: server ? server.username : username,
-    profileFieldsLoaded: server !== null,
-  })) return null;
+  // answers onboarding from cache and never reads the profile fields (38
+  // legacy accounts DO have a username). So the form waits for the server to
+  // confirm there is none; offline, it stays down for that session.
+  const server = useServerUsername(gated ? userId : null);
+  if (!gated || !server || server.username) return null;
   return (
     <Modal
       visible
@@ -617,8 +612,39 @@ function UsernameGateMount() {
   );
 }
 
+/**
+ * Quick add and quick subscription, drawn only while the biometric vault is
+ * unlocked. Both present through ScreenOverlay (zIndex 10000), which sits ABOVE
+ * the vault's lock card, and the vault re-locks every time the app is
+ * backgrounded. So a request made while locked (a reminder tap, a widget or
+ * Siri link) would put a working expense form over "Vault Locked". The request
+ * stays in RootLayoutNav's state, so the sheet opens as soon as the vault
+ * unlocks (a sheet that was open when the vault re-locked comes back empty:
+ * it resets on open). Must render inside <BiometricVault>, which provides the
+ * flag.
+ */
+export function VaultGatedEntryModals({
+  quickExpenseVisible,
+  quickSubscriptionVisible,
+  onCloseQuickExpense,
+  onCloseQuickSubscription,
+}: {
+  quickExpenseVisible: boolean;
+  quickSubscriptionVisible: boolean;
+  onCloseQuickExpense: () => void;
+  onCloseQuickSubscription: () => void;
+}) {
+  const unlocked = useVaultUnlocked();
+  return (
+    <>
+      <QuickExpenseModal visible={quickExpenseVisible && unlocked} onClose={onCloseQuickExpense} />
+      <QuickSubscriptionModal visible={quickSubscriptionVisible && unlocked} onClose={onCloseQuickSubscription} />
+    </>
+  );
+}
+
 function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
-  const { isLoading, user, sessionCheckTimedOut } = useAuth();
+  const { isLoading, user } = useAuth();
   const { notifyUnlock } = useBiometricUnlock();
   useInAppChatNotifier();
   // Effects key on these, never on the `user` object (re-issued on every token
@@ -630,10 +656,11 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
   // auth loads, this component renders a loading view instead of the Stack, and
   // router.push before the Stack mounts throws.
   const tapReadyUserId = isLoading ? null : realUserId;
-  // Taps are held only while auth is still resolving (including a timed-out
-  // restore behind the retry banner). Settled with no real account, they are
-  // dropped, so another account's notification never lands in the next login.
-  const tapAuthPending = isLoading || sessionCheckTimedOut;
+  // A server push held with no user waits only while this launch restores the
+  // session. Once auth settles with no real account (including a timed-out
+  // restore), it is dropped, so a push carrying another account's ids never
+  // opens in the next login. Reminders and action taps keep waiting.
+  const tapAuthPending = isLoading;
   const [quickExpenseVisible, setQuickExpenseVisible] = useState(false);
   const quickExpenseVisibleRef = useRef(false);
   const [quickSubscriptionVisible, setQuickSubscriptionVisible] = useState(false);
@@ -857,11 +884,12 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
   // Notification taps. One handler per RootLayoutNav (lib/notificationTap.ts):
   // it handles each tap once (a launch tap arrives through both the cold-start
   // pickup and the listener), clears the handled response so it can't be
-  // routed again, and queues taps that land while auth is still resolving (a
-  // cold-start tap lands while auth is still loading). Once auth settles with
-  // no real account, held and new taps are dropped. Its deps are read from a
-  // ref updated every render, so the listener is registered once and a token
-  // refresh never re-registers it. All TurboModule
+  // routed again, and holds taps that land with no real user (a cold-start
+  // tap lands while auth is still loading) until one is signed in. A held
+  // server push is dropped if auth settles signed out; a logging reminder
+  // only opens for its own account. Its deps are read from a ref updated every
+  // render, so the listener is registered once and a token refresh never
+  // re-registers it. All TurboModule
   // and AsyncStorage calls are wrapped: on iOS 26 + new architecture these can
   // throw ObjC exceptions from the native queue at cold start (see crash
   // 72D1C937 on build 1.0.0(1)).
@@ -923,8 +951,8 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
     };
   }, []);
 
-  // Route taps held while auth resolved, or drop them if it settled without a
-  // real account.
+  // Route held taps once a real user is up; when auth settles signed out,
+  // drop held server pushes (the rest keep waiting).
   useEffect(() => {
     if (!tapHandlerRef.current) tapHandlerRef.current = createResponseHandler(forwardTapDeps(tapDepsRef));
     tapHandlerRef.current.flush();
@@ -1032,13 +1060,11 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
 
   const modal = (
     <>
-      <QuickExpenseModal
-        visible={quickExpenseVisible}
-        onClose={() => setQuickExpenseVisible(false)}
-      />
-      <QuickSubscriptionModal
-        visible={quickSubscriptionVisible}
-        onClose={() => setQuickSubscriptionVisible(false)}
+      <VaultGatedEntryModals
+        quickExpenseVisible={quickExpenseVisible}
+        quickSubscriptionVisible={quickSubscriptionVisible}
+        onCloseQuickExpense={() => setQuickExpenseVisible(false)}
+        onCloseQuickSubscription={() => setQuickSubscriptionVisible(false)}
       />
       <RoundupToast />
     </>

@@ -1,4 +1,5 @@
 import {
+    HELD_TAP_TTL_MS,
     createResponseHandler,
     decideNotificationRoute,
     forwardTapDeps,
@@ -246,7 +247,7 @@ describe('createResponseHandler', () => {
         expect(deps.clearLast).toHaveBeenCalledTimes(5);
     });
 
-    it('drops a tap once auth has settled with no real account (signed out or anonymous)', async () => {
+    it('drops a server push once auth has settled with no real account (signed out or anonymous)', async () => {
         const { deps, tracked, setUser } = makeDeps();
         setUser(null); // settled: nothing pending
         const handler = createResponseHandler(deps);
@@ -263,24 +264,123 @@ describe('createResponseHandler', () => {
         expect(tracked).toEqual([]);
     });
 
-    it('drops held taps when auth settles signed out, instead of routing them into the next login', async () => {
+    it('holds action taps while signed out and routes them after sign-in (they carry no account data)', async () => {
+        const { deps, tracked, setUser } = makeDeps();
+        setUser(null); // settled signed out
+        const handler = createResponseHandler(deps);
+        handler.handle(response('daily_checkin', 1, { action: 'scan_expenses' }), true);
+        handler.handle(response('push-2', 2, { action: 'quick_expense' }), false);
+        handler.flush();
+        expect(deps.clearLast).not.toHaveBeenCalled();
+
+        setUser('user-2');
+        handler.flush();
+        await flushPromises();
+        expect(deps.openLog).toHaveBeenCalledTimes(1);
+        expect(deps.openQuickAdd).toHaveBeenCalledTimes(1);
+        // The log tap is tracked once its target resolves, so it lands second.
+        expect(tracked.map((t) => [t.kind, t.destination])).toEqual([
+            ['quick_expense', 'quick_add'],
+            ['checkin', 'scanner'],
+        ]);
+    });
+
+    it('keeps a reminder held when an offline cold start settles signed out, and routes it when its owner comes back', async () => {
+        const { deps, tracked, setUser, setPending } = makeDeps();
+        setUser(null);
+        setPending(true); // cold start: restoring
+        const handler = createResponseHandler(deps);
+        handler.handle(response('daily-log:user-1', 20, { action: 'scan_expenses' }), true);
+
+        // Offline with an expired token: INITIAL_SESSION(null) settles auth signed out.
+        setPending(false);
+        handler.flush();
+        expect(deps.clearLast).not.toHaveBeenCalled();
+        expect(deps.openLog).not.toHaveBeenCalled();
+
+        // The network returns and the token refresh restores the same account.
+        setUser('user-1');
+        handler.flush();
+        await flushPromises();
+        expect(deps.openLog).toHaveBeenCalledTimes(1);
+        expect(tracked).toEqual([
+            { action: 'scan_expenses', kind: 'logging_reminder', cold_start: true, destination: 'scanner' },
+        ]);
+    });
+
+    it('drops a held reminder when a different account signs in', async () => {
+        const { deps, tracked, setUser } = makeDeps();
+        setUser(null);
+        const handler = createResponseHandler(deps);
+        handler.handle(response('daily-log:user-1', 21, { action: 'scan_expenses' }), true);
+        setUser('user-2');
+        handler.flush();
+        await flushPromises();
+        expect(deps.openLog).not.toHaveBeenCalled();
+        expect(deps.clearLast).toHaveBeenCalledTimes(1);
+        expect(tracked).toEqual([]);
+    });
+
+    it('after a timed-out restore, a different account gets only what is safe: no server push, no other reminder', async () => {
+        const { deps, tracked, setUser, setPending } = makeDeps();
+        setUser(null);
+        setPending(true); // cold start: restoring user-1's session
+        const handler = createResponseHandler(deps);
+        handler.handle(response('push-card', 30, { type: 'card_due', accountId: 'acc-of-user-1' }), true);
+        handler.handle(response('daily-log:user-1', 30, { action: 'scan_expenses' }), false);
+        handler.handle(response('push-review', 30, { action: 'rate_app' }), false);
+
+        // Restore timed out: settled with nobody signed in (the retry banner is up).
+        setPending(false);
+        handler.flush();
+        expect(deps.clearLast).toHaveBeenCalledTimes(1); // the server push, dropped
+
+        // Someone signs in to another account.
+        setUser('user-2');
+        handler.flush();
+        await flushPromises();
+        expect(deps.typed).not.toHaveBeenCalled();
+        expect(deps.openLog).not.toHaveBeenCalled();
+        expect(deps.openReview).toHaveBeenCalledTimes(1);
+        expect(tracked.map((t) => t.kind)).toEqual(['rate_app']);
+    });
+
+    it('routes a server push held while the launch restores the session', async () => {
         const { deps, tracked, setUser, setPending } = makeDeps();
         setUser(null);
         setPending(true);
         const handler = createResponseHandler(deps);
-        handler.handle(response('push-1', 1, { action: 'quick_expense' }), true);
-        handler.handle(response('push-2', 2, { action: 'rate_app' }), false);
-
-        setPending(false); // restore finished: no session
-        handler.flush();
-        expect(deps.clearLast).toHaveBeenCalledTimes(2);
-
-        setUser('user-2'); // someone signs in later
+        handler.handle(response('push-card', 31, { type: 'card_due', accountId: 'acc' }), true);
+        handler.flush(); // still restoring: kept
+        setUser('user-1');
+        setPending(false);
         handler.flush();
         await flushPromises();
-        expect(deps.openQuickAdd).not.toHaveBeenCalled();
-        expect(deps.openReview).not.toHaveBeenCalled();
-        expect(tracked).toEqual([]);
+        expect(deps.typed).toHaveBeenCalledWith({ type: 'card_due', accountId: 'acc' });
+        expect(tracked).toEqual([{ action: 'none', kind: 'card_due', cold_start: true, destination: 'typed' }]);
+    });
+
+    it(`drops a held tap older than ${HELD_TAP_TTL_MS / 60000} minutes instead of opening it out of the blue`, async () => {
+        const now = jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
+        try {
+            const { deps, tracked, setUser } = makeDeps();
+            setUser(null);
+            const handler = createResponseHandler(deps);
+            handler.handle(response('old', 1, { action: 'quick_expense' }), true);
+            now.mockReturnValue(1_000_000 + HELD_TAP_TTL_MS - 1);
+            handler.handle(response('fresh', 2, { action: 'rate_app' }), false);
+
+            now.mockReturnValue(1_000_000 + HELD_TAP_TTL_MS + 1);
+            setUser('user-1');
+            handler.flush();
+            await flushPromises();
+            expect(deps.openQuickAdd).not.toHaveBeenCalled();
+            expect(deps.openReview).toHaveBeenCalledTimes(1);
+            expect(deps.clearLast).toHaveBeenCalledTimes(2); // dropped + routed, both cleared
+            expect(tracked.map((t) => t.kind)).toEqual(['rate_app']);
+        } finally {
+            now.mockRestore();
+        }
     });
 
     it("never routes another account's logging reminder", async () => {
@@ -330,10 +430,10 @@ it('forwardTapDeps calls whatever the ref holds at call time', async () => {
     expect(second.deps.openQuickAdd).toHaveBeenCalledTimes(1);
     expect(second.tracked).toHaveLength(1);
 
-    // isAuthPending is forwarded too: with no user, the latest deps decide hold vs drop.
+    // isAuthPending is forwarded too: with no user, the latest deps decide whether a server push is held.
     second.setUser(null);
     second.setPending(true);
-    handler.handle(response('y', 1, { action: 'rate_app' }), false);
+    handler.handle(response('y', 1, { type: 'card_due', accountId: 'acc' }), false);
     expect(second.deps.isAuthPending).toHaveBeenCalled();
     expect(first.deps.isAuthPending).not.toHaveBeenCalled();
     expect(second.deps.clearLast).toHaveBeenCalledTimes(1); // held, not dropped

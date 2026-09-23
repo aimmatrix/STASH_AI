@@ -2,7 +2,9 @@
  * Root layout guards (UK activation W7, 2026-09-23).
  *
  * Source checks on app/_layout.tsx, which is too entangled with native modules
- * to render in jest, plus a behaviour test of the /log-today hand-off route.
+ * to render whole in jest; a render test of its vault-gated sheet host (loaded
+ * with every other import stubbed); and a behaviour test of the /log-today
+ * hand-off route.
  */
 import fs from 'fs';
 import path from 'path';
@@ -10,15 +12,15 @@ import React from 'react';
 import { render, waitFor } from '@testing-library/react-native';
 import LogTodayScreen from '../app/log-today';
 
-// Every navigation call in order, e.g. ['replace', '/(tabs)'], ['push', ...], ['back'], ['quickAdd'].
+// Every navigation call in order, e.g. ['dismissTo', '/(tabs)'], ['push', ...], ['quickAdd'].
 const mockNav: unknown[][] = [];
-let mockCanGoBack = false;
 jest.mock('expo-router', () => ({
     router: {
+        dismissTo: (href: unknown) => { mockNav.push(['dismissTo', href]); },
         replace: (href: unknown) => { mockNav.push(['replace', href]); },
         push: (href: unknown) => { mockNav.push(['push', href]); },
         back: () => { mockNav.push(['back']); },
-        canGoBack: () => mockCanGoBack,
+        canGoBack: () => true,
     },
 }));
 
@@ -66,13 +68,15 @@ describe('app/_layout.tsx guards', () => {
         expect(layout).toContain('createResponseHandler(forwardTapDeps(tapDepsRef))');
     });
 
-    it('holds taps only while auth resolves, and routes them once a real user and the navigator are up', () => {
+    it('routes held taps once a real user and the navigator are up; only the launch restore counts as pending', () => {
         expect(layout).toContain('const realUserId = userId && !userIsAnonymous ? userId : null;');
         expect(layout).toContain('const tapReadyUserId = isLoading ? null : realUserId;');
-        expect(layout).toContain('const tapAuthPending = isLoading || sessionCheckTimedOut;');
+        // A timed-out restore is settled, not pending: held server pushes are dropped then.
+        expect(layout).toContain('const tapAuthPending = isLoading;');
+        expect(layout).not.toContain('sessionCheckTimedOut');
         expect(layout).toContain('getUserId: () => tapReadyUserId,');
         expect(layout).toContain('isAuthPending: () => tapAuthPending,');
-        // The flush effect must also run when auth settles signed out, so it can drop held taps.
+        // The flush effect must also run when auth settles signed out, so it can drop held server pushes.
         expect(layout).not.toMatch(/if \(!tapReadyUserId\) return;\s*if \(!tapHandlerRef\.current\)/);
     });
 
@@ -99,10 +103,22 @@ describe('app/_layout.tsx guards', () => {
     });
 
     it('gates the username form through shouldShowUsernameGate (D17), only after the server confirms the username', () => {
-        expect(layout).toContain('isUsernameGateCandidate({ createdAt: user?.created_at, hasCompletedOnboarding, username })');
-        expect(layout).toContain('const server = useServerUsername(candidate ? userId : null);');
-        expect(layout).toMatch(/shouldShowUsernameGate\(\{[^}]*profileFieldsLoaded: server !== null,/);
+        expect(layout).toContain('shouldShowUsernameGate({ createdAt: user?.created_at, hasCompletedOnboarding, username })');
+        expect(layout).toContain('const server = useServerUsername(gated ? userId : null);');
+        expect(layout).toContain('if (!gated || !server || server.username) return null;');
         expect(layout).toContain(".from('profiles').select('username').eq('id', userId).maybeSingle()");
+    });
+
+    it('draws quick add and quick subscription only while the vault is unlocked', () => {
+        // One mount each, inside the gated host.
+        expect(layout.match(/<QuickExpenseModal\b/g)).toHaveLength(1);
+        expect(layout.match(/<QuickSubscriptionModal\b/g)).toHaveLength(1);
+        expect(layout).toContain('<QuickExpenseModal visible={quickExpenseVisible && unlocked}');
+        expect(layout).toContain('<QuickSubscriptionModal visible={quickSubscriptionVisible && unlocked}');
+        expect(layout).toContain('const unlocked = useVaultUnlocked();');
+        // The host reads the vault's context, so it must render inside <BiometricVault>.
+        expect(layout).toMatch(/const modal = \(\s*<>\s*<VaultGatedEntryModals\b/);
+        expect(layout).toMatch(/<BiometricVault [^>]*>\s*\{content\}\s*\{modal\}\s*<\/BiometricVault>/);
     });
 
     it('registers the log-today screen without a header', () => {
@@ -113,53 +129,40 @@ describe('app/_layout.tsx guards', () => {
 describe('/log-today', () => {
     beforeEach(() => {
         mockNav.length = 0;
-        mockCanGoBack = false;
         mockResolveLogTarget.mockReset();
     });
 
     const settle = () => new Promise((resolve) => setImmediate(resolve));
 
-    it('warm: replaces itself with the scanner (from=log), keeping the screen underneath', async () => {
+    it('goes Home first, then pushes the scanner (from=log) so its back button returns there', async () => {
         mockAuth = { user: { id: 'u1' }, hasCompletedOnboarding: true };
-        mockCanGoBack = true;
-        mockResolveLogTarget.mockResolvedValue('scanner');
-        render(React.createElement(LogTodayScreen));
-        await waitFor(() => expect(mockNav).toEqual([['replace', '/scan-expenses?from=log']]));
-        expect(mockResolveLogTarget).toHaveBeenCalledWith('u1');
-    });
-
-    it('cold deep link: puts Home underneath and pushes the scanner over it, so its back button works', async () => {
-        mockAuth = { user: { id: 'u1' }, hasCompletedOnboarding: true };
-        mockCanGoBack = false;
         mockResolveLogTarget.mockResolvedValue('scanner');
         render(React.createElement(LogTodayScreen));
         await waitFor(() => expect(mockNav).toEqual([
-            ['replace', '/(tabs)'],
+            ['dismissTo', '/(tabs)'],
             ['push', '/scan-expenses?from=log'],
         ]));
+        expect(mockResolveLogTarget).toHaveBeenCalledWith('u1');
     });
 
-    it('warm: pops back to the screen underneath with quick add open (no second copy of the tabs)', async () => {
+    it('goes Home first, then opens quick add', async () => {
         mockAuth = { user: { id: 'u2' }, hasCompletedOnboarding: true };
-        mockCanGoBack = true;
         mockResolveLogTarget.mockResolvedValue('quick_add');
         render(React.createElement(LogTodayScreen));
-        await waitFor(() => expect(mockNav).toEqual([['back'], ['quickAdd']]));
+        await waitFor(() => expect(mockNav).toEqual([['dismissTo', '/(tabs)'], ['quickAdd']]));
     });
 
-    it('cold deep link: lands on Home with quick add open', async () => {
-        mockAuth = { user: { id: 'u2' }, hasCompletedOnboarding: true };
-        mockCanGoBack = false;
-        mockResolveLogTarget.mockResolvedValue('quick_add');
-        render(React.createElement(LogTodayScreen));
-        await waitFor(() => expect(mockNav).toEqual([['replace', '/(tabs)'], ['quickAdd']]));
+    it('never replaces itself with the tabs (a warm link would mount a second copy of them)', () => {
+        const source = fs.readFileSync(path.join(__dirname, '..', 'app', 'log-today.tsx'), 'utf8');
+        expect(source).not.toMatch(/router\.replace\(/);
+        expect(source).toContain('router.dismissTo(HOME);');
     });
 
     it('still routes when the onboarding status stays unknown (profile read failed, nothing cached)', async () => {
         mockAuth = { user: { id: 'u3' }, hasCompletedOnboarding: null };
         mockResolveLogTarget.mockResolvedValue('quick_add');
         render(React.createElement(LogTodayScreen));
-        await waitFor(() => expect(mockNav).toEqual([['replace', '/(tabs)'], ['quickAdd']]));
+        await waitFor(() => expect(mockNav).toEqual([['dismissTo', '/(tabs)'], ['quickAdd']]));
         expect(mockResolveLogTarget).toHaveBeenCalledWith('u3');
     });
 
@@ -194,7 +197,7 @@ describe('/log-today', () => {
         view.rerender(React.createElement(LogTodayScreen));
         await settle();
         expect(mockResolveLogTarget).toHaveBeenCalledTimes(1);
-        expect(mockNav).toEqual([['replace', '/(tabs)'], ['quickAdd']]);
+        expect(mockNav).toEqual([['dismissTo', '/(tabs)'], ['quickAdd']]);
     });
 
     it('shows no text', () => {
@@ -204,5 +207,98 @@ describe('/log-today', () => {
         expect(view.toJSON()).not.toBeNull();
         const source = fs.readFileSync(path.join(__dirname, '..', 'app', 'log-today.tsx'), 'utf8');
         expect(source).not.toMatch(/<Text\b/);
+    });
+});
+
+describe('VaultGatedEntryModals: no quick add over the vault lock card', () => {
+    type HostProps = {
+        quickExpenseVisible: boolean;
+        quickSubscriptionVisible: boolean;
+        onCloseQuickExpense: () => void;
+        onCloseQuickSubscription: () => void;
+    };
+    const mockVault = { unlocked: false };
+    let Host: React.ComponentType<HostProps>;
+
+    beforeAll(() => {
+        // app/_layout.tsx imports ~60 native-heavy modules. Stub every one of
+        // them (module load only: nothing but the host renders), keep react and
+        // react-native real, and control the vault flag and the two sheets.
+        const keep = new Set([
+            'react',
+            'react-native',
+            // Already mocked for the /log-today tests above.
+            'expo-router',
+            '../context/AuthContext',
+            '../lib/quickExpenseEvents',
+            '../lib/logEntryTarget',
+        ]);
+        const controlled = new Set([
+            '../components/BiometricVault',
+            '../components/QuickExpenseModal',
+            '../components/QuickSubscriptionModal',
+        ]);
+        const stubFn = () => null;
+        const stubModule = () => new Proxy({ __esModule: true } as Record<string | symbol, unknown>, {
+            get: (target, key) => (key in target ? target[key] : stubFn),
+        });
+        const specs = new Set(Array.from(layout.matchAll(/(?:from\s+|^import\s+)['"]([^'"]+)['"]/gm), (m) => m[1]));
+        expect(specs.size).toBeGreaterThan(40);
+        for (const spec of specs) {
+            if (keep.has(spec) || controlled.has(spec)) continue;
+            const target = spec.startsWith('@/') ? `../${spec.slice(2)}` : spec.startsWith('./') ? `../app/${spec.slice(2)}` : spec;
+            jest.doMock(target, stubModule);
+        }
+        jest.doMock('../components/BiometricVault', () => ({
+            BiometricVault: () => null,
+            useVaultUnlocked: () => mockVault.unlocked,
+        }));
+        const sheet = (testID: string) => ({ visible }: { visible: boolean }) => {
+            const R = jest.requireActual<typeof import('react')>('react');
+            const { View } = jest.requireActual<typeof import('react-native')>('react-native');
+            return visible ? R.createElement(View, { testID }) : null;
+        };
+        jest.doMock('../components/QuickExpenseModal', () => ({ QuickExpenseModal: sheet('quick-expense-overlay') }));
+        jest.doMock('../components/QuickSubscriptionModal', () => ({ QuickSubscriptionModal: sheet('quick-subscription-overlay') }));
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        Host = require('../app/_layout').VaultGatedEntryModals;
+        expect(typeof Host).toBe('function');
+    });
+
+    const props = (overrides: Partial<HostProps> = {}): HostProps => ({
+        quickExpenseVisible: true,
+        quickSubscriptionVisible: false,
+        onCloseQuickExpense: jest.fn(),
+        onCloseQuickSubscription: jest.fn(),
+        ...overrides,
+    });
+
+    it('holds a quick-add request while locked and opens it as soon as the vault unlocks', () => {
+        mockVault.unlocked = false;
+        const view = render(React.createElement(Host, props()));
+        expect(view.queryByTestId('quick-expense-overlay')).toBeNull();
+
+        mockVault.unlocked = true;
+        view.rerender(React.createElement(Host, props()));
+        expect(view.getByTestId('quick-expense-overlay')).toBeTruthy();
+    });
+
+    it('hides an open sheet again when the vault re-locks (app backgrounded)', () => {
+        mockVault.unlocked = true;
+        const view = render(React.createElement(Host, props({ quickSubscriptionVisible: true })));
+        expect(view.getByTestId('quick-expense-overlay')).toBeTruthy();
+        expect(view.getByTestId('quick-subscription-overlay')).toBeTruthy();
+
+        mockVault.unlocked = false;
+        view.rerender(React.createElement(Host, props({ quickSubscriptionVisible: true })));
+        expect(view.queryByTestId('quick-expense-overlay')).toBeNull();
+        expect(view.queryByTestId('quick-subscription-overlay')).toBeNull();
+    });
+
+    it('shows nothing that was not requested', () => {
+        mockVault.unlocked = true;
+        const view = render(React.createElement(Host, props({ quickExpenseVisible: false })));
+        expect(view.queryByTestId('quick-expense-overlay')).toBeNull();
+        expect(view.queryByTestId('quick-subscription-overlay')).toBeNull();
     });
 });

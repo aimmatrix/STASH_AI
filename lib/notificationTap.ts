@@ -12,12 +12,20 @@
  *   stale response can't be routed twice.
  * - A launch tap arrives through both the cold-start pickup and the listener;
  *   the key once-gate handles it once.
- * - A tap that lands while auth is still restoring is queued and routed on
- *   `flush()`. Once auth has settled with no real account (signed out, or the
- *   anonymous onboarding session), queued and new taps are dropped: a tap on a
- *   notification delivered to an earlier account must never be routed into
- *   whichever account signs in next. A logging reminder (`daily-log:<uid>`)
- *   is only routed for the account it was scheduled for.
+ * - A tap that lands with no real user is held (at most 5, for 30 minutes) and
+ *   routed when a user is signed in, including one restored later (an offline
+ *   cold start with an expired token settles signed out, then the same account
+ *   comes back on the next token refresh).
+ * - Which account a held tap belongs to:
+ *   - A logging reminder (`daily-log:<uid>`) names its owner and is only ever
+ *     routed for that account.
+ *   - A server push (`data.type`: a card, goal, bill, friend...) names nobody
+ *     but carries that account's ids. It is held only while this launch is
+ *     still restoring the session (whose account it is for); once auth settles
+ *     with no real user (signed out, anonymous, or a timed-out restore), it is
+ *     dropped, so it can never open inside whichever account signs in next.
+ *   - An action tap (log today, quick add, weekly recap, rate, hours) carries
+ *     no account data and opens for whoever signs in.
  * - "Log today" taps go to the log-entry target (scanner or quick add), never
  *   a paywall.
  */
@@ -35,9 +43,9 @@ export interface TapDeps {
     /** The signed-in, non-anonymous user id, or null. */
     getUserId(): string | null;
     /**
-     * True while auth is still resolving: the session is being restored, or a
-     * timed-out restore the user can retry. Taps are held only then; with no
-     * user and nothing pending, a tap is dropped.
+     * True while this launch is still restoring the session (or re-checking it
+     * after a retry). A timed-out restore is NOT pending: nobody is known to be
+     * signed in, so a held server push is dropped then.
      */
     isAuthPending(): boolean;
     /** Opens the log-entry target and resolves to where it went. */
@@ -63,6 +71,8 @@ export interface ResponseHandler {
 
 const MAX_QUEUED = 5;
 const MAX_REMEMBERED = 50;
+/** A held tap older than this is dropped instead of opening out of the blue. */
+export const HELD_TAP_TTL_MS = 30 * 60 * 1000;
 const MAX_LABEL = 40;
 const REMINDER_PREFIX = 'daily-log:';
 
@@ -156,11 +166,23 @@ function reminderOwner(identifier: string): string | null {
     return owner.length > 0 ? owner : null;
 }
 
+/** A server push (`data.type`): carries the ids of the account it was sent to. */
+function isServerPush(parsed: ParsedResponse): boolean {
+    return decideNotificationRoute(parsed.data).kind === 'typed';
+}
+
+interface HeldTap {
+    parsed: ParsedResponse;
+    coldStart: boolean;
+    heldAt: number;
+}
+
 /**
- * handle(): a user → process; auth still pending → queue (max 5, deduped by
- * key, oldest dropped); auth settled with no user → drop.
- * flush(): with a user, process the queue; auth still pending, keep it; auth
- * settled with no user, drop it.
+ * handle(): a user → process. No user → queue (max 5, deduped by key, oldest
+ * dropped), except a server push once auth has settled, which is dropped.
+ * flush(): drops held taps older than HELD_TAP_TTL_MS; with a user, processes
+ * the rest; with no user and auth settled, drops held server pushes and keeps
+ * the others.
  * Process: once-gate (remembers the last 50 keys) → deps.clearLast() → drop
  * another account's logging reminder → route → track once the destination is
  * known. A dropped tap is remembered and cleared but neither routed nor
@@ -169,7 +191,7 @@ function reminderOwner(identifier: string): string | null {
 export function createResponseHandler(deps: TapDeps): ResponseHandler {
     const remembered: string[] = [];
     const rememberedSet = new Set<string>();
-    let queue: { parsed: ParsedResponse; coldStart: boolean }[] = [];
+    let queue: HeldTap[] = [];
 
     const attempt = (fn: () => void) => {
         try {
@@ -300,22 +322,29 @@ export function createResponseHandler(deps: TapDeps): ResponseHandler {
                 process({ parsed, coldStart });
                 return;
             }
-            if (!authPending()) {
+            if (isServerPush(parsed) && !authPending()) {
                 drop(parsed);
                 return;
             }
             if (queue.some((item) => item.parsed.key === parsed.key)) return;
-            queue.push({ parsed, coldStart });
+            queue.push({ parsed, coldStart, heldAt: Date.now() });
             if (queue.length > MAX_QUEUED) queue = queue.slice(queue.length - MAX_QUEUED);
         },
         flush() {
             if (queue.length === 0) return;
+            const now = Date.now();
             const hasUser = !!currentUserId();
-            if (!hasUser && authPending()) return;
-            const pending = queue;
+            const settledSignedOut = !hasUser && !authPending();
+            const held = queue;
+            const ready: HeldTap[] = [];
             queue = [];
-            if (hasUser) pending.forEach(process);
-            else pending.forEach((item) => drop(item.parsed));
+            for (const item of held) {
+                if (now - item.heldAt > HELD_TAP_TTL_MS) drop(item.parsed);
+                else if (hasUser) ready.push(item);
+                else if (settledSignedOut && isServerPush(item.parsed)) drop(item.parsed);
+                else queue.push(item);
+            }
+            ready.forEach(process);
         },
     };
 }

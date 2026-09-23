@@ -11,9 +11,12 @@
  * unknown for the whole session and the guard never moves it, which would
  * leave this spinner with no way out.
  *
- * A cold deep link opens this as the only screen on the stack, so the hand-off
- * puts Home underneath whatever it opens: the scanner's back and post-save
- * buttons call router.back(), which does nothing with no screen below.
+ * Both targets go through Home first with `dismissTo`: it pops back to the
+ * tabs already in the stack (a warm link), or replaces this screen with them
+ * (a cold link, where this is the only screen). `replace('/(tabs)')` on a warm
+ * link would mount a SECOND copy of the tabs, and two mounted copies kill
+ * realtime (supabase.channel dedupes by topic). The scanner is then pushed
+ * over Home, because its back and post-save buttons call router.back().
  */
 import { router, type Href } from 'expo-router';
 import { useEffect } from 'react';
@@ -35,25 +38,12 @@ export default function LogTodayScreen() {
         if (!userId || isAnonymous || notOnboarded) return;
         let alive = true;
         void resolveLogTarget(userId).then((target) => {
-            // Unmounted or the session changed: never replace a screen the user moved to.
+            // Unmounted or the session changed: never move a screen the user moved to.
             if (!alive) return;
             try {
-                // Warm: something is underneath (usually Home), so replace this
-                // screen or pop back to it. Replacing with '/(tabs)' there would
-                // mount a second copy of the tabs.
-                const warm = router.canGoBack();
-                if (target === 'scanner') {
-                    if (warm) {
-                        router.replace(SCANNER_FROM_LOG);
-                    } else {
-                        router.replace(HOME);
-                        router.push(SCANNER_FROM_LOG);
-                    }
-                } else {
-                    if (warm) router.back();
-                    else router.replace(HOME);
-                    requestQuickExpenseOpen();
-                }
+                router.dismissTo(HOME);
+                if (target === 'scanner') router.push(SCANNER_FROM_LOG);
+                else requestQuickExpenseOpen();
             } catch {
                 // Navigator not ready: the user is still on a valid screen and can go Home.
             }
