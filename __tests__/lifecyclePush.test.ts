@@ -14,7 +14,9 @@ import {
     EMAIL_TOUCHES,
     INACTIVITY_TOUCHES,
     type CohortUser,
+    type LifecycleTouch,
 } from '../supabase/functions/_shared/lifecycleTouches';
+import { CAP_WINDOW_HOURS, isCapExempt } from '../supabase/functions/_shared/emailPolicy';
 
 const baseUser: CohortUser = {
     user_id: 'u1',
@@ -205,6 +207,150 @@ describe('selectDueTouches — email', () => {
         const win = { account_age_hours: 350 };
         expect(keys(selectDueTouches(at({ ...win, activated: false }), { channel: 'email' }))).toEqual(['email_d14_winback']);
         expect(keys(selectDueTouches(at({ ...win, activated: true }), { channel: 'email' }))).toEqual([]);
+    });
+
+    it('email_d7_invite goes to people who are logging, from day 11 (after the day-3 cap lifts)', () => {
+        const logging = { has_expense: true, activated: true };
+        expect(keys(selectDueTouches(at({ ...logging, account_age_hours: 263.9 }), { channel: 'email' }))).toEqual([]);
+        expect(keys(selectDueTouches(at({ ...logging, account_age_hours: 264 }), { channel: 'email' }))).toEqual(['email_d7_invite']);
+        expect(keys(selectDueTouches(at({ ...logging, account_age_hours: 311.9, is_pro: true }), { channel: 'email' }))).toEqual(['email_d7_invite']);
+        expect(keys(selectDueTouches(at({ ...logging, account_age_hours: 312 }), { channel: 'email' }))).toEqual([]);
+        // Its "nice work this week" copy is not for someone who has logged nothing.
+        expect(keys(selectDueTouches(at({ account_age_hours: 280, has_expense: false }), { channel: 'email' }))).toEqual([]);
+        expect(keys(selectDueTouches(at({ account_age_hours: 280, has_expense: undefined }), { channel: 'email' }))).toEqual([]);
+    });
+});
+
+describe('email touches and the 7-day marketing cap', () => {
+    // lifecycle-push runs hourly and email has no hour gate, so a due touch
+    // goes out on the first run inside its window. After it, _shared/email.ts
+    // refuses every other counted marketing email for CAP_WINDOW_HOURS
+    // ('capped', claim released, retried next hour).
+    const LAST_COHORT_HOUR = 18 * 24; // get_lifecycle_cohort covers the first 18 days
+
+    /**
+     * Can a user who got `a` later satisfy `b`? has_expense only goes false →
+     * true, and has_expense implies activated (migration 20260923100300), so
+     * someone who got a has_expense touch can never later be no_expense or
+     * not_activated. Anything else can change between the two.
+     */
+    function canFollow(a: LifecycleTouch, b: LifecycleTouch): boolean {
+        const earlier = new Set(a.requires ?? []);
+        const later = new Set(b.requires ?? []);
+        if (earlier.has('has_expense') && (later.has('no_expense') || later.has('not_activated'))) return false;
+        return true;
+    }
+
+    it('no email touch sits entirely inside the cap from an earlier touch its audience can get', () => {
+        for (const a of EMAIL_TOUCHES) {
+            for (const b of EMAIL_TOUCHES) {
+                if (a === b || b.minAgeHours <= a.minAgeHours || !canFollow(a, b)) continue;
+                // Worst case: `a` went out on the last hourly run of its window.
+                const latestSendOfA = Math.ceil(a.maxAgeHours) - 1;
+                const lastRunOfB = Math.ceil(b.maxAgeHours) - 1;
+                expect({ a: a.key, b: b.key, reachable: lastRunOfB >= latestSendOfA + CAP_WINDOW_HOURS })
+                    .toEqual({ a: a.key, b: b.key, reachable: true });
+            }
+        }
+    });
+
+    it('every email touch ends inside the lifecycle cohort (first 18 days)', () => {
+        for (const t of EMAIL_TOUCHES) expect(t.maxAgeHours).toBeLessThanOrEqual(LAST_COHORT_HOUR);
+    });
+
+    /**
+     * Replays the hourly cron from sign-up to the end of the cohort for one
+     * user, applying the gate's cap the way email.ts does (another counted
+     * marketing send strictly inside the window, own key and exempt keys
+     * ignored). `prior` = rows already in lifecycle_messages.
+     */
+    function replay(user: Partial<CohortUser>, prior: { key: string; age: number }[] = []) {
+        const sent = [...prior];
+        for (let age = 0; age < LAST_COHORT_HOUR; age++) {
+            const due = selectDueTouches(at({ ...user, account_age_hours: age }), { channel: 'email', sentKeys: sent.map((s) => s.key) });
+            for (const touch of due) {
+                const capped = !isCapExempt(touch.key) && sent.some((s) =>
+                    s.key !== touch.key && !isCapExempt(s.key) && age - s.age < CAP_WINDOW_HOURS);
+                if (!capped) sent.push({ key: touch.key, age });
+            }
+        }
+        return sent.filter((s) => !prior.includes(s)).map((s) => `${s.key}@${s.age}h`);
+    }
+
+    it('someone who never logs gets the day-3 ask, then the day-14 ask, and nothing else', () => {
+        expect(replay({ has_expense: false, activated: false })).toEqual(['email_d3_no_log@68h', 'email_d14_winback@336h']);
+    });
+
+    it('a free user who is logging gets the trial email, then the invite once the cap lifts', () => {
+        // Day-3 email at 68h holds every other marketing email until 236h.
+        expect(replay({ has_expense: true, activated: true })).toEqual(['email_d3_trial@68h', 'email_d7_invite@264h']);
+    });
+
+    it('a Pro user who is logging gets only the invite', () => {
+        expect(replay({ has_expense: true, activated: true, is_pro: true })).toEqual(['email_d7_invite@264h']);
+    });
+
+    it('someone who only chatted to Atlas gets the day-3 ask and no win-back', () => {
+        expect(replay({ has_expense: false, activated: true })).toEqual(['email_d3_no_log@68h']);
+    });
+
+    it('rows the retired drip wrote just before the deploy do not cap the day-3 email', () => {
+        const oldDrip = [{ key: 'email:welcome', age: 0 }, { key: 'email_welcome', age: 1 }, { key: 'email_d1_setup', age: 24 }];
+        expect(replay({ has_expense: false, activated: false }, oldDrip)).toEqual(['email_d3_no_log@68h', 'email_d14_winback@336h']);
+    });
+
+    it('another marketing email just before day 3 costs the day-3 touch, but not the one after it', () => {
+        // e.g. a promo email at 60h holds the cap until 228h, past day-3's 96h
+        // window, so day-3 never goes out; the day-14 ask still does.
+        expect(replay({ has_expense: false, activated: false }, [{ key: 'promo:any', age: 60 }]))
+            .toEqual(['email_d14_winback@336h']);
+    });
+});
+
+describe('copy for people who have logged nothing', () => {
+    // A touch that requires no_expense or not_activated goes to someone with no
+    // real expense (not_activated = no real expense AND no Atlas message), so
+    // its copy must never claim Stash or Atlas has seen their spending.
+    const SPENDING_CLAIM = /your spending|in your spending|Atlas (noticed|looked|flagged|found|spotted)|what Atlas found|see what it found/i;
+    const LOCALES = ['en', 'es', 'fr', 'de', 'it', 'nl', 'tr', 'ar'];
+    const forNonLoggers = [...PUSH_TOUCHES, ...EMAIL_TOUCHES].filter((t) =>
+        (t.requires ?? []).some((r) => r === 'no_expense' || r === 'not_activated'));
+
+    it('covers the touches it should', () => {
+        expect(keys(forNonLoggers).sort()).toEqual(['d1_log', 'email_d14_winback', 'email_d3_no_log']);
+    });
+
+    it('never claims to have seen their spending, in any locale', () => {
+        for (const t of forNonLoggers) {
+            for (const lang of LOCALES) {
+                const text = t.channel === 'push'
+                    ? Object.values(getPushCopy(t.key, lang, baseUser)).join(' ')
+                    : (() => {
+                        const c = getEmailCopy(t.key, lang, baseUser)!;
+                        return [c.subject, c.heading, ...c.body, c.cta].join(' ');
+                    })();
+                expect({ key: t.key, lang, claims: SPENDING_CLAIM.test(text) }).toEqual({ key: t.key, lang, claims: false });
+            }
+        }
+    });
+
+    it('ships them in English only until a translation has been checked against this rule', () => {
+        // The regex above only reads English. Adding a locale entry for one of
+        // these touches fails here on purpose: check it makes no spending claim,
+        // then add the language to this test.
+        for (const t of forNonLoggers) {
+            const en = t.channel === 'push' ? getPushCopy(t.key, 'en', baseUser) : getEmailCopy(t.key, 'en', baseUser);
+            for (const lang of LOCALES) {
+                const loc = t.channel === 'push' ? getPushCopy(t.key, lang, baseUser) : getEmailCopy(t.key, lang, baseUser);
+                expect({ key: t.key, lang, copy: loc }).toEqual({ key: t.key, lang, copy: en });
+            }
+        }
+    });
+
+    it('email_d14_winback asks for a first log', () => {
+        const c = getEmailCopy('email_d14_winback', 'en', baseUser)!;
+        expect(c.cta).toBe("Log today's spending");
+        expect(c.body.join(' ')).toMatch(/Log one thing you spent today/);
     });
 });
 

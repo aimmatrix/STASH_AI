@@ -3,8 +3,11 @@
 // Order is load-bearing: suppression first (never retry a dead address, this
 // is what stops the Supabase bounce warning recurring), then consent, then the
 // marketing-only confirmed-address and frequency-cap checks, then send, then
-// log. Auth emails (password reset, email change, confirmation) do NOT come
-// through here — Supabase Auth sends those over SMTP directly.
+// log. The order and what each lookup's answer (or failure) means live in the
+// pure runPreSendChecks (emailPolicy.ts), which the jest suite pins; this
+// module only supplies the lookups. Auth emails (password reset, email change,
+// confirmation) do NOT come through here — Supabase Auth sends those over SMTP
+// directly.
 //
 // Mirrors the _shared/expoPush.ts pattern: one helper owns the transport so
 // every caller inherits the same guarantees.
@@ -16,8 +19,9 @@ import {
 } from './emailTemplates.ts';
 import { isSendableAddress } from './emailValidation.ts';
 import {
-    CAP_EXEMPT_TOUCH_KEYS, CAP_WINDOW_DAYS, isCapExempt, resendTagValue,
-    type SendResult,
+    SEND_LOG_ON_CONFLICT, capIgnoredTouchKeys, capWindowStartIso, postgrestInList,
+    resendTagValue, runPreSendChecks, sendLogRow,
+    type CheckAnswer, type SendResult,
 } from './emailPolicy.ts';
 
 const RESEND_API_URL = 'https://api.resend.com/emails';
@@ -97,22 +101,27 @@ export function createServiceClient(): SupabaseClient {
     );
 }
 
-async function isSuppressed(supabase: SupabaseClient, email: string): Promise<boolean> {
+// Every lookup below answers true/false, or null when the lookup itself failed.
+// runPreSendChecks turns null into 'send_failed' (fail CLOSED: if we cannot
+// prove a send is safe, do not send; a missed email is recoverable, a bounce
+// against a warned project is not). It must never become 'suppressed' or
+// 'opted_out', which would make lifecycle-push keep its claim and spend the
+// touch over one flaky read.
+
+async function isSuppressed(supabase: SupabaseClient, email: string): Promise<CheckAnswer> {
     const { data, error } = await supabase
         .from('email_suppressions')
         .select('email')
         .eq('email', email.toLowerCase())
         .maybeSingle();
     if (error) {
-        // Fail CLOSED: if we cannot prove an address is safe, do not send.
-        // A missed email is recoverable; a bounce against a warned project is not.
         console.error('[email] suppression check failed, refusing to send:', error.message);
-        return true;
+        return null;
     }
     return data !== null;
 }
 
-async function hasMarketingConsent(supabase: SupabaseClient, userId: string): Promise<boolean> {
+async function hasMarketingConsent(supabase: SupabaseClient, userId: string): Promise<CheckAnswer> {
     const { data, error } = await supabase
         .from('user_notification_prefs')
         .select('notify_lifecycle_email')
@@ -120,17 +129,14 @@ async function hasMarketingConsent(supabase: SupabaseClient, userId: string): Pr
         .maybeSingle();
     if (error) {
         console.error('[email] consent check failed, refusing to send:', error.message);
-        return false;
+        return null;
     }
     // No row means defaults apply, and the column default is true.
     return data === null ? true : data.notify_lifecycle_email === true;
 }
 
-/**
- * Marketing only: has the account ever confirmed this address? Returns null
- * when the lookup itself failed, so the caller can fail closed.
- */
-async function hasConfirmedEmail(supabase: SupabaseClient, userId: string): Promise<boolean | null> {
+/** Marketing only: has the account ever confirmed this address? */
+async function hasConfirmedEmail(supabase: SupabaseClient, userId: string): Promise<CheckAnswer> {
     try {
         const { data, error } = await supabase.auth.admin.getUserById(userId);
         if (error || !data?.user) {
@@ -144,28 +150,38 @@ async function hasConfirmedEmail(supabase: SupabaseClient, userId: string): Prom
     }
 }
 
+/** `once` guard: is there already a row for (user, touchKey, 'email')? */
+async function alreadySent(supabase: SupabaseClient, userId: string, touchKey: string): Promise<CheckAnswer> {
+    const { data, error } = await supabase
+        .from('lifecycle_messages')
+        .select('id')
+        .eq('user_id', userId)
+        .eq('touch_key', touchKey)
+        .eq('channel', 'email')
+        .maybeSingle();
+    if (error) {
+        console.error('[email] once check failed, refusing to send:', error.message);
+        return null;
+    }
+    return data !== null;
+}
+
 /**
  * Marketing only: did this user get another counted marketing email in the
- * last CAP_WINDOW_DAYS? The caller's own touch key is excluded, because a
- * claimed send (lifecycle-push) has already inserted its own row. Returns null
- * when the query failed, so the caller can fail closed.
+ * last CAP_WINDOW_DAYS? capIgnoredTouchKeys leaves out the caller's own touch
+ * key (a claimed lifecycle-push send has already inserted its own row) and
+ * every exempt key.
  */
-async function isMarketingCapped(supabase: SupabaseClient, userId: string, touchKey: string): Promise<boolean | null> {
-    const since = new Date(Date.now() - CAP_WINDOW_DAYS * 24 * 60 * 60 * 1000).toISOString();
-    let query = supabase
+async function isMarketingCapped(supabase: SupabaseClient, userId: string, touchKey: string): Promise<CheckAnswer> {
+    const { data, error } = await supabase
         .from('lifecycle_messages')
         .select('id')
         .eq('user_id', userId)
         .eq('channel', 'email')
         .eq('email_class', 'marketing')
-        .gt('sent_at', since)
-        .neq('touch_key', touchKey);
-    if (CAP_EXEMPT_TOUCH_KEYS.length > 0) {
-        // PostgREST in-list: values are double-quoted because touch keys carry ':'.
-        const list = CAP_EXEMPT_TOUCH_KEYS.map((k) => `"${k.replace(/"/g, '')}"`).join(',');
-        query = query.not('touch_key', 'in', `(${list})`);
-    }
-    const { data, error } = await query.limit(1);
+        .gt('sent_at', capWindowStartIso(Date.now()))
+        .not('touch_key', 'in', postgrestInList(capIgnoredTouchKeys(touchKey)))
+        .limit(1);
     if (error) {
         console.error('[email] frequency-cap check failed, refusing to send:', error.message);
         return null;
@@ -185,22 +201,18 @@ async function logSend(
     touchKey: string,
     providerMessageId: string | null,
 ): Promise<void> {
-    const row = {
-        user_id: userId,
-        touch_key: touchKey,
-        channel: 'email',
-        sent_at: new Date().toISOString(),
-    };
+    const row = sendLogRow(userId, touchKey, providerMessageId, new Date().toISOString());
     const { error } = await supabase
         .from('lifecycle_messages')
-        .upsert({ ...row, provider_message_id: providerMessageId }, { onConflict: 'user_id,touch_key,channel' });
+        .upsert(row, { onConflict: SEND_LOG_ON_CONFLICT });
     if (!error) return;
     // Before migration 100400 the provider_message_id column does not exist.
     // The send log is what the `once` guard reads, so it must still be written.
     console.error('[email] send log failed, retrying without provider_message_id:', error.message);
+    const { provider_message_id: _dropped, ...withoutProviderId } = row;
     const { error: retryError } = await supabase
         .from('lifecycle_messages')
-        .upsert(row, { onConflict: 'user_id,touch_key,channel' });
+        .upsert(withoutProviderId, { onConflict: SEND_LOG_ON_CONFLICT });
     if (retryError) console.error('[email] send log failed (mail was sent):', retryError.message);
 }
 
@@ -248,40 +260,19 @@ export async function sendRawProductEmail(args: {
     }
     const to = args.email!.trim().toLowerCase();
 
-    if (await isSuppressed(args.supabase, to)) return 'suppressed';
-
-    const isMarketing = args.emailClass === 'marketing';
-
-    if (isMarketing && !(await hasMarketingConsent(args.supabase, args.userId))) {
-        return 'opted_out';
-    }
-
-    // Never send marketing to an address its owner has not confirmed. Accounts
-    // auto-confirmed at insert count as confirmed (D13).
-    if (isMarketing) {
-        const confirmed = await hasConfirmedEmail(args.supabase, args.userId);
-        if (confirmed === null) return 'send_failed';
-        if (!confirmed) return 'unconfirmed';
-    }
-
-    if (args.once && !args.claimed) {
-        const { data: prior } = await args.supabase
-            .from('lifecycle_messages')
-            .select('id')
-            .eq('user_id', args.userId)
-            .eq('touch_key', args.touchKey)
-            .eq('channel', 'email')
-            .maybeSingle();
-        if (prior) return 'already_sent';
-    }
-
-    // Frequency cap: at most one counted marketing email per CAP_WINDOW_DAYS.
-    // A failed check refuses the send (fail closed), like suppression.
-    if (isMarketing && !isCapExempt(args.touchKey)) {
-        const capped = await isMarketingCapped(args.supabase, args.userId, args.touchKey);
-        if (capped === null) return 'send_failed';
-        if (capped) return 'capped';
-    }
+    // Suppression, consent, confirmed address, once, frequency cap. Any lookup
+    // that fails refuses with 'send_failed' (see runPreSendChecks).
+    const refusal = await runPreSendChecks(
+        { touchKey: args.touchKey, emailClass: args.emailClass, once: args.once, claimed: args.claimed },
+        {
+            isSuppressed: () => isSuppressed(args.supabase, to),
+            hasMarketingConsent: () => hasMarketingConsent(args.supabase, args.userId),
+            hasConfirmedEmail: () => hasConfirmedEmail(args.supabase, args.userId),
+            alreadySent: () => alreadySent(args.supabase, args.userId, args.touchKey),
+            isMarketingCapped: () => isMarketingCapped(args.supabase, args.userId, args.touchKey),
+        },
+    );
+    if (refusal !== null) return refusal;
 
     const from = optionalEnv('LIFECYCLE_EMAIL_FROM') ?? DEFAULT_EMAIL_FROM;
     // Same precedence lifecycle-push used before it moved onto this gate, so

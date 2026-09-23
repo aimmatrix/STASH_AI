@@ -31,10 +31,23 @@ arm (Resend) is **inert until you provide a key**.
   true and it never stacks with the 8:30pm logging reminder; tap target `log`),
   `d1_audit` (has logged an expense), `d6_checkin`, `d8_winback`. `d0_intro`,
   `d0_solon` and `d2_no_aha` were removed in the UK activation build (D15).
-- Email touches (gated on `RESEND_API_KEY`): `email_d3_no_log` (nothing logged yet;
-  CTA → `https://stashai.co.uk/log-today`), `email_d3_trial` (free users who are
-  logging — the one promo, email channel only), `email_d7_invite`,
-  `email_d14_winback` (not activated). The welcome is send-account-email's
+- Email touches (gated on `RESEND_API_KEY`), one sequence per audience, each email
+  at least 7 days after the last so the marketing cap never starves one:
+
+  | Audience | 68–96h | 264–312h | 336–420h |
+  |---|---|---|---|
+  | Never logged, never asked Atlas (`not_activated`) | `email_d3_no_log` | — | `email_d14_winback` |
+  | Logging, free (`has_expense`, `not_pro`) | `email_d3_trial` (the one promo) | `email_d7_invite` | — |
+  | Logging, Pro (`has_expense`) | — | `email_d7_invite` | — |
+
+  `email_d3_no_log` and `email_d14_winback` ask for a first log (CTA →
+  `https://stashai.co.uk/log-today`); `email_d14_winback`'s old "Atlas noticed a few
+  things in your spending" copy was replaced because its audience has no spending,
+  and it is English-only until a translation is checked against that. `email_d7_invite`
+  keeps its historical key but now starts at day 11 and needs `has_expense`: at
+  168–216h it sat entirely inside the cap from the day-3 email (sent at 68–96h, cap
+  held until 236–264h), so it could never send. `lifecyclePush.test.ts` walks every
+  pair of email touches against the cap. The welcome is send-account-email's
   `email:welcome` only; the drip's `email_welcome` and `email_d1_setup` were
   removed (D8).
 - `no_expense` / `has_expense` read the cohort's `has_expense` column (migration
@@ -42,10 +55,14 @@ arm (Resend) is **inert until you provide a key**.
   needs it stays off (fail closed).
 - Email goes through `../_shared/email.ts` (`sendRawProductEmail`, `claimed: true`):
   suppression, consent, confirmed address, the **7-day marketing cap**
-  (`../_shared/emailPolicy.ts`; `email:welcome` is exempt), signed unsubscribe link,
-  a Resend `touch` tag, and the provider message id that `resend-webhook` matches
-  opens/clicks against. A `capped`, `send_failed`, `disabled` or `no_unsubscribe`
-  result releases the claim so a later hourly run can retry.
+  (`../_shared/emailPolicy.ts`), signed unsubscribe link, a Resend `touch` tag, and
+  the provider message id that `resend-webhook` matches opens/clicks against.
+  `email:welcome` is exempt from the cap, and so are the retired `email_welcome` and
+  `email_d1_setup` rows, so people who got them from the old drip just before the
+  deploy still get their day-3 email. A `capped`, `send_failed`, `disabled` or
+  `no_unsubscribe` result releases the claim so a later hourly run can retry. Any
+  gate lookup that fails (suppression, consent, confirmation, cap) is `send_failed`,
+  never `suppressed`/`opted_out`, so a flaky read never spends a touch.
 - Copy lives in `../_shared/lifecycleTouches.ts`, localized by `profiles.language`
   with an English fallback. English is authoritative; add locales there (the current
   recent cohort is 100% English/null, so this is a low-priority follow-up).
@@ -101,6 +118,17 @@ arm (Resend) is **inert until you provide a key**.
 
 ## UK activation deploy order (2026-09)
 
+0. **`deno check` first. It was NOT run in the build**: the build machine has no
+   `deno` and `tsconfig.json` excludes `supabase/functions/**`, so jest only
+   type-checks the pure `_shared/emailPolicy.ts` and `_shared/lifecycleTouches.ts`.
+   `_shared/email.ts` is the gate for every product email, so before deploying run
+   `for f in lifecycle-push adhoc-email resend-webhook lifecycle-unsubscribe send-account-email; do deno check supabase/functions/$f/index.ts; echo "$f exit=$?"; done`
+   and stop on any non-zero exit. A stand-in check (tsc 5.9 strict with a Deno
+   shim, 2026-09-23) passed every file above except one error that is **already on
+   main**: `resend-webhook` `verifySignature`'s `crypto.subtle.importKey('raw',
+   keyBytes, …)` is TS2769 (`Uint8Array<ArrayBufferLike>` is not a `BufferSource`
+   under TS ≥ 5.7 lib types). If `deno check` reports it too, type `decodeSecret`'s
+   return as `Uint8Array<ArrayBuffer>`.
 1. Apply `20260923100400_lifecycle_messages_email_class` (additive: `email_class`,
    `provider_message_id`, `opened_at`, `clicked_at`, the classify trigger, backfill).
 2. Deploy `lifecycle-push`, `lifecycle-unsubscribe` and `resend-webhook`

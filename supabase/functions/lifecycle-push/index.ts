@@ -52,8 +52,10 @@ const APP_OPEN_URL = 'https://stashai.co.uk';
 
 // Touches whose CTA lands on a specific page of the site rather than its home.
 // /log-today opens the app's log-entry route (marketing-site/log-today.html).
+// Both are "log your first spend" asks to people who have logged nothing.
 const EMAIL_CTA_PATHS: Record<string, string> = {
     email_d3_no_log: '/log-today',
+    email_d14_winback: '/log-today',
 };
 
 function buildEmailCtaUrl(touchKey: string): string {

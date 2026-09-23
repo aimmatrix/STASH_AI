@@ -16,8 +16,9 @@
  * pure claim policy below can switch over it exhaustively under jest's tsc.
  *
  * - 'unsendable'     the ADDRESS is the problem; retrying it is pointless.
- * - 'send_failed'    the transport failed (HTTP error or network), or a
- *                    pre-send check could not be completed; safe to retry.
+ * - 'send_failed'    the transport failed (HTTP error or network), or ANY
+ *                    pre-send lookup could not be completed (suppression,
+ *                    consent, confirmation, once, cap); safe to retry.
  * - 'no_unsubscribe' a MARKETING send was refused because no unsubscribe link
  *                    could be built (configuration fault, fine to retry later).
  * - 'capped'         a marketing send was refused because the user already got
@@ -42,13 +43,22 @@ export type EmailTouchClass = 'marketing' | 'transactional';
 /** At most one counted marketing email per user in this many days. */
 export const CAP_WINDOW_DAYS = 7;
 
+/** CAP_WINDOW_DAYS in hours, for callers that reason in account-age hours. */
+export const CAP_WINDOW_HOURS = CAP_WINDOW_DAYS * 24;
+
 /**
  * Marketing touches that neither count toward the cap nor are blocked by it.
- * The welcome (send-account-email's `email:welcome`) goes out under marketing
- * rules (consent + unsubscribe link) but must never be held back by, or hold
- * back, another email (D8).
+ * - `email:welcome`: send-account-email's trigger welcome goes out under
+ *   marketing rules (consent + unsubscribe link) but must never be held back
+ *   by, or hold back, another email (D8).
+ * - `email_welcome`, `email_d1_setup`: the lifecycle drip's welcome and day-1
+ *   email, RETIRED in this build (D8) and never sent again. They are listed
+ *   only so the rows the old drip wrote in the days before the new
+ *   lifecycle-push is deployed do not count. Without this, everyone who signed
+ *   up in the ~4 days before the deploy would be 'capped' for their whole
+ *   68–96h day-3 window and never get the day-3 email.
  */
-export const CAP_EXEMPT_TOUCH_KEYS: readonly string[] = ['email:welcome'];
+export const CAP_EXEMPT_TOUCH_KEYS: readonly string[] = ['email:welcome', 'email_welcome', 'email_d1_setup'];
 
 /** Exact lifecycle_messages.touch_key values written by transactional senders. */
 export const TRANSACTIONAL_TOUCH_KEYS = [
@@ -76,6 +86,115 @@ export function classifyEmailTouch(touchKey: string): EmailTouchClass {
 
 export function isCapExempt(touchKey: string): boolean {
     return CAP_EXEMPT_TOUCH_KEYS.includes(touchKey);
+}
+
+/**
+ * touch_key values the frequency-cap query must NOT count for a send of
+ * `touchKey`: the caller's own key first (a claimed lifecycle-push send has
+ * already inserted its own row, and counting it would cap every claimed send
+ * against itself), then every exempt key.
+ */
+export function capIgnoredTouchKeys(touchKey: string): string[] {
+    return Array.from(new Set([touchKey, ...CAP_EXEMPT_TOUCH_KEYS]));
+}
+
+/**
+ * A PostgREST `in` list, e.g. `("email:welcome","email_d3_no_log")`. Values
+ * are double-quoted because touch keys carry ':'; `"` and `\` are dropped
+ * (no touch key uses them) so a value can never close the quote early.
+ */
+export function postgrestInList(values: readonly string[]): string {
+    return `(${values.map((v) => `"${v.replace(/["\\]/g, '')}"`).join(',')})`;
+}
+
+/** Start of the cap window: sends strictly after this count. */
+export function capWindowStartIso(nowMs: number): string {
+    return new Date(nowMs - CAP_WINDOW_HOURS * 60 * 60 * 1000).toISOString();
+}
+
+/** lifecycle_messages' unique key; the send log upserts on it. */
+export const SEND_LOG_ON_CONFLICT = 'user_id,touch_key,channel';
+
+/**
+ * The row the gate writes after a send. Upserted on SEND_LOG_ON_CONFLICT, so a
+ * claimed lifecycle-push row (or a repeat of a non-`once` key) gets a fresh
+ * sent_at and the Resend id resend-webhook matches opens and clicks against.
+ * email_class is left to the trg_lifecycle_messages_classify trigger.
+ */
+export function sendLogRow(
+    userId: string,
+    touchKey: string,
+    providerMessageId: string | null,
+    sentAtIso: string,
+): { user_id: string; touch_key: string; channel: 'email'; sent_at: string; provider_message_id: string | null } {
+    return { user_id: userId, touch_key: touchKey, channel: 'email', sent_at: sentAtIso, provider_message_id: providerMessageId };
+}
+
+/** A pre-send lookup's answer; null means the lookup itself failed. */
+export type CheckAnswer = boolean | null;
+
+/** The gate's database lookups, injected so the decision below stays pure. */
+export interface PreSendChecks {
+    /** Is the address on email_suppressions? */
+    isSuppressed(): Promise<CheckAnswer>;
+    /** user_notification_prefs.notify_lifecycle_email (no row = true). */
+    hasMarketingConsent(): Promise<CheckAnswer>;
+    /** Has the auth user ever confirmed their email address? */
+    hasConfirmedEmail(): Promise<CheckAnswer>;
+    /** Is there already a lifecycle_messages row for (user, touchKey, 'email')? */
+    alreadySent(): Promise<CheckAnswer>;
+    /** Another counted marketing email within CAP_WINDOW_DAYS (see capIgnoredTouchKeys). */
+    isMarketingCapped(): Promise<CheckAnswer>;
+}
+
+/**
+ * The gate's decisions before any unsubscribe link is built or mail is sent,
+ * in this order: suppression → consent (marketing) → confirmed address
+ * (marketing) → once (unless claimed) → frequency cap (marketing, not exempt).
+ * Returns the refusal, or null when the send may go ahead.
+ *
+ * A lookup that failed (null) always refuses with 'send_failed'. It never
+ * refuses with the answer a failed lookup happens to resemble: 'suppressed' or
+ * 'opted_out' would make lifecycle-push KEEP its claim (see
+ * lifecycleEmailClaimAction), spending the touch over one flaky read and
+ * leaving a row that looks like a real send and counts toward the cap.
+ * 'send_failed' releases the claim so the next hourly run retries.
+ */
+export async function runPreSendChecks(
+    args: { touchKey: string; emailClass: EmailTouchClass; once?: boolean; claimed?: boolean },
+    checks: PreSendChecks,
+): Promise<SendResult | null> {
+    const suppressed = await checks.isSuppressed();
+    if (suppressed === null) return 'send_failed';
+    if (suppressed) return 'suppressed';
+
+    const isMarketing = args.emailClass === 'marketing';
+    if (isMarketing) {
+        const consent = await checks.hasMarketingConsent();
+        if (consent === null) return 'send_failed';
+        if (!consent) return 'opted_out';
+
+        // Accounts auto-confirmed at insert count as confirmed (D13).
+        const confirmed = await checks.hasConfirmedEmail();
+        if (confirmed === null) return 'send_failed';
+        if (!confirmed) return 'unconfirmed';
+    }
+
+    // A claimed send's own row IS the dedupe, so the once check would always
+    // find it; skip it.
+    if (args.once && !args.claimed) {
+        const prior = await checks.alreadySent();
+        if (prior === null) return 'send_failed';
+        if (prior) return 'already_sent';
+    }
+
+    if (isMarketing && !isCapExempt(args.touchKey)) {
+        const capped = await checks.isMarketingCapped();
+        if (capped === null) return 'send_failed';
+        if (capped) return 'capped';
+    }
+
+    return null;
 }
 
 /** Resend tag values allow only ASCII letters, digits, '_' and '-', up to 256 chars. */
