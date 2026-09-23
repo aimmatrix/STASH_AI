@@ -126,8 +126,10 @@ describe('client inserts into transactions carry currency_code', () => {
         return transactionWrites(src).map((w) => ({ file, src, ...w }));
     });
 
-    it('finds the insert surface (22 sites on 2026-09-22)', () => {
-        expect(writes.length).toBeGreaterThanOrEqual(22);
+    // 22 sites on 2026-09-22; 21 since the Atlas action card logs through the
+    // log_manual_transaction RPC (stamped by the currency trigger) instead.
+    it('finds the insert surface (21 sites on 2026-09-23)', () => {
+        expect(writes.length).toBeGreaterThanOrEqual(21);
     });
 
     it('every insert payload sets currency_code', () => {
