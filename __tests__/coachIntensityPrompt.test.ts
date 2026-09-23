@@ -9,10 +9,12 @@ import {
     normalizeCoachIntensity,
 } from '../supabase/functions/_shared/conversationStyle';
 
-const proxySource = fs.readFileSync(
-    path.join(process.cwd(), 'supabase/functions/gemini-proxy/index.ts'),
-    'utf8',
-);
+// The Atlas/Solon chat prompts are assembled in the pure _shared/atlasPrompt.ts
+// the proxy calls, so the proxy's prompt surface is both files together.
+const proxySource = [
+    'supabase/functions/gemini-proxy/index.ts',
+    'supabase/functions/_shared/atlasPrompt.ts',
+].map((file) => fs.readFileSync(path.join(process.cwd(), file), 'utf8')).join('\n');
 
 const SURFACES: CoachSurface[] = ['atlas', 'solon', 'whisper', 'report', 'checkin'];
 const PRECEDENCE =
@@ -105,7 +107,7 @@ describe('coach intensity — server-side tone block', () => {
 
 describe('standing requests — gemini-proxy wiring', () => {
     it('reads the CURRENT message as well as the history, for both the block and the address ban', () => {
-        expect(proxySource).toContain("const historyWithCurrent = [...history, { role: 'user', parts: [{ text: userMessage }] }];");
+        expect(proxySource).toContain("const historyWithCurrent: AtlasHistoryTurn[] = [...input.history, { role: 'user', parts: [{ text: userMessage }] }];");
         expect(proxySource).toContain('hasAddressBan(extractStandingRequests(historyWithCurrent))');
         expect(proxySource).toContain('standingRequestsBlock(historyWithCurrent)');
         expect(proxySource).not.toContain('standingRequestsBlock(history)');
@@ -131,8 +133,11 @@ describe('coach intensity — gemini-proxy wiring', () => {
         // Solon: the coach block is the default tone and a Solon character
         // replaces it (solonToneBlock, see solonCharacters.ts) — the pair is
         // pinned so neither side can silently drop the other.
-        expect(proxySource).toContain("${SOLON_RESPONSE_STYLE}${solonToneBlock}");
-        expect(proxySource).toContain("? coachIntensityBlock(coachIntensity, 'solon')\n                    : solonCharacterBlock(solonCharacter, isSolonVoiceCall ? 'solon_call' : 'solon', characterOpts)");
+        // Brain v2: the style is static (first), the per-user tone block sits
+        // with the per-user rules — both still reach every Solon prompt.
+        expect(proxySource).toContain('${SOLON_RESPONSE_STYLE}');
+        expect(proxySource).toMatch(/\$\{solonToneBlock\}`;/);
+        expect(proxySource).toContain("? coachIntensityBlock(coachIntensity, 'solon')\n        : solonCharacterBlock(solonCharacter, isSolonVoiceCall ? 'solon_call' : 'solon', characterOpts)");
         expect(proxySource).toContain("${coachIntensityBlock(reportCoachIntensity, 'report')}");
         expect(proxySource).toContain("${coachIntensityBlock(ciCoachIntensity, 'checkin')}");
         for (const surface of SURFACES) {
@@ -158,12 +163,12 @@ describe('coach intensity recency tail', () => {
         expect(coachIntensityTail('direct').trim().split(/\s+/).length).toBeLessThanOrEqual(45);
     });
     it('closes both long chat prompts, roast-gated for Atlas', () => {
-        expect(proxySource).toContain("}${roastMode ? '' : coachIntensityTail(coachIntensity)}`;");
-        expect(proxySource).toContain('"action_proposal": null\n}${solonToneTail}`;');
+        expect(proxySource).toContain("Reply with ONLY the JSON object described in OUTPUT.${roastMode ? '' : coachIntensityTail(coachIntensity)}`;");
+        expect(proxySource).toContain('${enrichedContextJSON}${computedBlocks(input, d)}${greetingRule(d)}${solonToneTail}`;');
         // A character now carries the user's dial through into its own register
         // (characterIntensityBlock) rather than discarding it, so the tail takes
         // the level too. Pinned so neither half can silently drop the other.
-        expect(proxySource).toContain("? coachIntensityTail(coachIntensity)\n                    : solonCharacterTail(solonCharacter, coachIntensity)");
+        expect(proxySource).toContain("? coachIntensityTail(coachIntensity)\n        : solonCharacterTail(solonCharacter, coachIntensity)");
         expect(proxySource).toContain('+ characterIntensityBlock(coachIntensity)');
     });
     it('forbids the warm-up opener in both blocks', () => {

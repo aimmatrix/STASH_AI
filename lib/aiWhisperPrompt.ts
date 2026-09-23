@@ -1,7 +1,8 @@
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 
 /**
- * Pure prompt builders for the AI Whisper card (components/AIWhisper.tsx).
+ * Pure helpers for the AI Whisper card (components/AIWhisper.tsx): the prompt
+ * it sends and the reply it gets back.
  *
  * The server's `chat` system prompt already establishes Atlas's persona and
  * enforces the response style (1-2 sentences, <=45 words, no greeting, no
@@ -9,40 +10,15 @@ import { formatMoney, type CurrencyCode } from '../constants/Currencies';
  * "Role: ...") — that conflicts with the server persona — and must NOT
  * reference "Time of Day", since the card is cached per calendar day and an
  * evening viewer would otherwise see a stale "morning" whisper.
+ *
+ * The server recognises a Whisper call by two literals in the standard prompt
+ * ("Weekly Total Limit:" in the context, "You have the user's weekly spending
+ * and savings goals above." in the message). Keep both word for word.
  */
-
-export interface FirstImpressionPromptInput {
-    primaryIntent: string;
-    weeklyAllowance: number;
-    currencyCode: string;
-}
 
 export interface PromptResult {
     context: string;
     prompt: string;
-}
-
-/**
- * First-impression whisper for brand-new users with a real onboarding goal
- * and no spending yet.
- */
-export function buildFirstImpressionPrompt(input: FirstImpressionPromptInput): PromptResult {
-    const { primaryIntent, weeklyAllowance, currencyCode } = input;
-
-    const context = `User joined with the goal "${primaryIntent}" and a weekly limit of ${formatMoney(weeklyAllowance, currencyCode as CurrencyCode)}.`;
-
-    const prompt = `
-                    The user just joined Stash AI.
-                    Context: ${context}
-
-                    Task: Write a short, natural first-impression whisper.
-                    Guidelines:
-                    1. Reference their specific goal ("${primaryIntent}") and weekly allowance.
-                    2. Sound encouraging but grounded — no hype or generic pep talk.
-                    3. Keep it to one or two short sentences, 35 words max.
-                `;
-
-    return { context, prompt };
 }
 
 export interface StandardPromptInput {
@@ -110,4 +86,108 @@ export function buildStandardPrompt(input: StandardPromptInput): PromptResult {
                 `;
 
     return { context, prompt };
+}
+
+// ── Whisper v2 reply ─────────────────────────────────────────────────────────
+//
+// A client that sends client_caps ["whisper.v2"] may get back a JSON string
+// {"text": "...", "action": {...} | null} instead of plain text. Old servers,
+// and a model that ignores the format, still send plain text, so everything
+// that is not a valid v2 object is read as plain text.
+
+export type WhisperActionKind = 'log_expense' | 'open_atlas' | 'open_budgets';
+
+export interface WhisperPrefill {
+    amount?: number;
+    description?: string;
+    category?: string;
+}
+
+export interface WhisperAction {
+    kind: WhisperActionKind;
+    /** Server label (≤24 chars), or null so the card uses its own default. */
+    label: string | null;
+    /** Only ever set on log_expense. */
+    prefill: WhisperPrefill | null;
+}
+
+export interface WhisperReply {
+    text: string;
+    action: WhisperAction | null;
+}
+
+const WHISPER_ACTION_KINDS: ReadonlySet<string> = new Set<WhisperActionKind>([
+    'log_expense', 'open_atlas', 'open_budgets',
+]);
+const MAX_LABEL_CHARS = 24;
+const MAX_PREFILL_DESCRIPTION_CHARS = 80;
+const MAX_PREFILL_CATEGORY_CHARS = 40;
+// The NGN proposal cap (PLAN: proposals v2). Anything bigger is a bad read.
+const MAX_PREFILL_AMOUNT = 100_000_000;
+
+function boundedString(value: unknown, max: number): string | null {
+    if (typeof value !== 'string') return null;
+    const trimmed = value.trim();
+    return trimmed.length > 0 && trimmed.length <= max ? trimmed : null;
+}
+
+function parseWhisperPrefill(raw: unknown): WhisperPrefill | null {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const r = raw as Record<string, unknown>;
+    const prefill: WhisperPrefill = {};
+    if (typeof r.amount === 'number' && Number.isFinite(r.amount) && r.amount > 0 && r.amount <= MAX_PREFILL_AMOUNT) {
+        prefill.amount = r.amount;
+    }
+    const description = boundedString(r.description, MAX_PREFILL_DESCRIPTION_CHARS);
+    if (description) prefill.description = description;
+    const category = boundedString(r.category, MAX_PREFILL_CATEGORY_CHARS);
+    if (category) prefill.category = category;
+    return Object.keys(prefill).length > 0 ? prefill : null;
+}
+
+/** A malformed action is dropped (no button), never half-rendered. */
+export function parseWhisperAction(raw: unknown): WhisperAction | null {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const r = raw as Record<string, unknown>;
+    if (typeof r.kind !== 'string' || !WHISPER_ACTION_KINDS.has(r.kind)) return null;
+    const kind = r.kind as WhisperActionKind;
+    return {
+        kind,
+        label: boundedString(r.label, MAX_LABEL_CHARS),
+        prefill: kind === 'log_expense' ? parseWhisperPrefill(r.prefill) : null,
+    };
+}
+
+/**
+ * Read a `chat` reply. A v2 JSON object with a non-empty `text` gives text +
+ * action; anything else (plain text, a legacy {"text_reply"} envelope, broken
+ * JSON) comes back unchanged as text with no action, for the caller's usual
+ * scrub. Also reads what serializeWhisperReply cached.
+ */
+export function parseWhisperReply(raw: string): WhisperReply {
+    const trimmed = (raw ?? '').trim();
+    const body = trimmed.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+    if (body.startsWith('{') && body.endsWith('}')) {
+        try {
+            const parsed: unknown = JSON.parse(body);
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                const p = parsed as Record<string, unknown>;
+                if (typeof p.text === 'string' && p.text.trim().length > 0) {
+                    return { text: p.text.trim(), action: parseWhisperAction(p.action) };
+                }
+            }
+        } catch {
+            /* not v2 — fall through to plain text */
+        }
+    }
+    return { text: trimmed, action: null };
+}
+
+/**
+ * What the card caches for the day. A reply without an action is stored as
+ * plain text, which is also what every older cache entry holds, so
+ * parseWhisperReply reads both.
+ */
+export function serializeWhisperReply(reply: WhisperReply): string {
+    return reply.action ? JSON.stringify({ text: reply.text, action: reply.action }) : reply.text;
 }

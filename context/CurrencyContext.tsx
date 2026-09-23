@@ -1,11 +1,16 @@
 
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Platform } from 'react-native';
 import { CurrencyCode, SUPPORTED_CURRENCIES, currencyFractionDigits, formatMoney as formatMoneyHelper, regionCodeForCurrency } from '../constants/Currencies';
 import { getExchangeRate } from '../lib/exchangeRates';
+import { clearPendingCurrencySwitch, readPendingCurrencySwitch, writePendingCurrencySwitch, type PendingCurrencySwitch } from '../lib/pendingCurrencySwitch';
+import { subscribeToProfileChanges } from '../lib/profileEvents';
 import { resolveRegion } from '../lib/regionService';
 import { supabase } from '../lib/supabase';
 import { isWalletCurrencyTxn, rememberWalletCurrency } from '../lib/walletCurrency';
+
+/** Shown with no account, and for an account whose profile has no usable currency. */
+const DEFAULT_CURRENCY: CurrencyCode = 'GBP';
 
 /**
  * Cross-platform Yes/No confirm that returns a Promise.
@@ -87,10 +92,31 @@ async function loadWalletCurrencyTransactions(userId: string, walletCode: Curren
     return rows.filter((t) => isWalletCurrencyTxn(t, walletCode, linkedIds));
 }
 
+/** The re-send in flight, if any. setCurrency waits for it before reading the profile. */
+let finishing: Promise<void> | null = null;
+
+/** Re-send the currency write a converted switch left behind; forget it once it lands. */
+function finishPendingSwitch(userId: string, pending: PendingCurrencySwitch): Promise<void> {
+    if (finishing) return finishing;
+    finishing = (async () => {
+        try {
+            const { error } = await supabase.from('profiles').update(pending.patch).eq('id', userId);
+            // Only this record: a newer switch may have written its own meanwhile.
+            if (!error) await clearPendingCurrencySwitch(userId, pending);
+        } catch {
+            // Sent again on the next read.
+        } finally {
+            finishing = null;
+        }
+    })();
+    return finishing;
+}
+
 interface CurrencyContextType {
     currencyCode: CurrencyCode;
     currencySymbol: string;
-    setCurrency: (code: CurrencyCode, opts?: { regionCode?: string; region?: string }) => Promise<void>;
+    /** Resolves true when the new currency should stay on screen, false when nothing changed. */
+    setCurrency: (code: CurrencyCode, opts?: { regionCode?: string; region?: string }) => Promise<boolean>;
     refreshCurrency: () => Promise<void>;
     formatMoney: (amount: number) => string;
     loading: boolean;
@@ -101,7 +127,7 @@ interface CurrencyContextType {
 const CurrencyContext = createContext<CurrencyContextType>({
     currencyCode: 'GBP',
     currencySymbol: '£',
-    setCurrency: async () => { },
+    setCurrency: async () => false,
     refreshCurrency: async () => { },
     formatMoney: () => '',
     loading: true,
@@ -111,33 +137,61 @@ const CurrencyContext = createContext<CurrencyContextType>({
 export const useCurrency = () => useContext(CurrencyContext);
 
 export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-    const [currencyCode, setCurrencyCodeState] = useState<CurrencyCode>('GBP');
-    const [currencySymbol, setCurrencySymbol] = useState<string>('£');
+    const [currencyCode, setCurrencyCodeState] = useState<CurrencyCode>(DEFAULT_CURRENCY);
+    const [currencySymbol, setCurrencySymbol] = useState<string>(SUPPORTED_CURRENCIES[DEFAULT_CURRENCY].symbol);
     const [loading, setLoading] = useState(true);
     const [conversionVersion, setConversionVersion] = useState(0);
+    // Bumped by every read, by sign-out and by a currency switch. Only the
+    // newest read may show its answer, so a slow one can't bring back an older
+    // currency, a signed-out account's, or undo the user's own switch.
+    const readSeq = useRef(0);
+    // The account whose currency is on screen; null until a read lands.
+    const shownFor = useRef<string | null>(null);
+    // What's on screen, for setCurrency to put back when a switch doesn't save.
+    const shownCode = useRef<CurrencyCode>(DEFAULT_CURRENCY);
+    useEffect(() => { shownCode.current = currencyCode; }, [currencyCode]);
 
     const fetchCurrency = React.useCallback(async () => {
+        const seq = ++readSeq.current;
         try {
             const { data: { session } } = await supabase.auth.getSession();
             const user = session?.user;
-            if (!user) {
-                setLoading(false);
-                return;
-            }
+            if (!user) return;
 
-            const { data: profile } = await supabase
+            const { data: profile, error } = await supabase
                 .from('profiles')
                 .select('currency_code, currency_symbol')
                 .eq('id', user.id)
                 .single();
+            // A failed read keeps what's shown.
+            if (error) return;
 
-            // Transaction inserts stamp this (lib/walletCurrency.ts).
-            rememberWalletCurrency(user.id, profile?.currency_code);
-
-            if (profile?.currency_code && SUPPORTED_CURRENCIES[profile.currency_code as CurrencyCode]) {
-                setCurrencyCodeState(profile.currency_code as CurrencyCode);
-                setCurrencySymbol(SUPPORTED_CURRENCIES[profile.currency_code as CurrencyCode].symbol);
+            // A conversion that finished without its currency write means the
+            // balances are in `to` while the profile still says `from`: show
+            // `to`, and send the write again. Anything else ends the record.
+            let saved = profile?.currency_code as string | null | undefined;
+            const pending = await readPendingCurrencySwitch(user.id);
+            // Before acting on the record: a superseded read must not re-send
+            // an old write or drop a newer record.
+            if (seq !== readSeq.current) return;
+            if (pending && pending.from === saved) {
+                saved = pending.to;
+                void finishPendingSwitch(user.id, pending);
+            } else if (pending) {
+                void clearPendingCurrencySwitch(user.id, pending);
             }
+
+            // Transaction inserts stamp this (lib/walletCurrency.ts). After the
+            // staleness check, so a superseded read can't overwrite it either.
+            rememberWalletCurrency(user.id, saved);
+            shownFor.current = user.id;
+
+            // No usable currency means the default, never the last account's.
+            const code = saved && SUPPORTED_CURRENCIES[saved as CurrencyCode]
+                ? saved as CurrencyCode
+                : DEFAULT_CURRENCY;
+            setCurrencyCodeState(code);
+            setCurrencySymbol(SUPPORTED_CURRENCIES[code].symbol);
         } catch (error) {
             console.error('Error fetching currency:', error);
         } finally {
@@ -150,28 +204,124 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         fetchCurrency();
     }, [fetchCurrency]);
 
+    // This provider is mounted once, at the root, so it has to follow the
+    // account itself: every new user signs in after launch, and a sign-out
+    // then sign-in can be someone else. INITIAL_SESSION repeats what the mount
+    // read covers. TOKEN_REFRESHED fires often, so it only reads when no read
+    // has landed for this account yet (the launch read failed or ran offline).
+    useEffect(() => {
+        const showDefault = () => {
+            readSeq.current += 1;
+            shownFor.current = null;
+            setCurrencyCodeState(DEFAULT_CURRENCY);
+            setCurrencySymbol(SUPPORTED_CURRENCIES[DEFAULT_CURRENCY].symbol);
+        };
+        const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+            const userId = session?.user?.id ?? null;
+            if (event === 'SIGNED_OUT') {
+                showDefault();
+                return;
+            }
+            // Not awaited: supabase-js holds its auth lock while this callback
+            // runs, and getSession() inside fetchCurrency waits for that lock.
+            if (event === 'SIGNED_IN' || event === 'USER_UPDATED') {
+                // Someone else signing in over a live session: never show them
+                // the last account's currency, even if their read then fails.
+                if (shownFor.current && shownFor.current !== userId) showDefault();
+                void fetchCurrency();
+            } else if (event === 'TOKEN_REFRESHED' && userId && shownFor.current !== userId) {
+                void fetchCurrency();
+            }
+        });
+        // The onboarding plan save writes currency_code after sign-in.
+        const unsubscribeProfile = subscribeToProfileChanges(() => { void fetchCurrency(); });
+        return () => {
+            subscription.unsubscribe();
+            unsubscribeProfile();
+        };
+    }, [fetchCurrency]);
+
     // Stable identity: reads only its `code` argument, module-level helpers, and
     // the (stable) state setters — never the currency state — so it never needs
     // to change. Keeping it stable lets the provider value memo below hold.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     const setCurrency = useCallback(async (code: CurrencyCode, opts?: { regionCode?: string; region?: string }) => {
         const newSymbol = SUPPORTED_CURRENCIES[code].symbol;
+        const shownBefore = shownCode.current;
+        let converted = false;
+        let saved = false;
+        // Filled in once known, for recording a converted switch that didn't save.
+        let userIdForPending: string | null = null;
+        let dbCodeForPending: string | undefined;
+        let patchForPending: Record<string, any> | null = null;
+
+        // The new currency didn't reach the profile, and the user must hear
+        // about it. Resolves as setCurrency does: true if it stays on screen.
+        const reportNotSaved = async (savedCode: CurrencyCode | undefined): Promise<boolean> => {
+            if (converted) {
+                // Every balance is already in the new currency, so it stays on
+                // screen and new rows are stamped with it. The device remembers
+                // the write still owed: the next profile read sends it again,
+                // and a re-choice never re-converts.
+                if (userIdForPending && dbCodeForPending && patchForPending) {
+                    rememberWalletCurrency(userIdForPending, code);
+                    await writePendingCurrencySwitch(userIdForPending, { from: dbCodeForPending, to: code, patch: patchForPending });
+                }
+                Alert.alert(
+                    'Currency not saved',
+                    "Your balances were converted, but the new currency didn't save. Stash will finish saving it next time it opens.",
+                );
+                return true;
+            }
+            // Nothing was converted: show what the profile holds.
+            const back = savedCode && SUPPORTED_CURRENCIES[savedCode] ? savedCode : shownBefore;
+            readSeq.current += 1;
+            setCurrencyCodeState(back);
+            setCurrencySymbol(SUPPORTED_CURRENCIES[back].symbol);
+            // A failed response doesn't prove the write failed: ask the profile.
+            void fetchCurrency();
+            Alert.alert(
+                'Currency not changed',
+                "We couldn't save your new currency, so nothing changed. Check your connection and try again.",
+            );
+            return false;
+        };
 
         try {
             const { data: { session } } = await supabase.auth.getSession();
             const user = session?.user;
-            if (!user) return;
+            if (!user) return false;
+
+            // A re-send of an earlier switch's write must land (or fail) before
+            // this reads what the profile holds.
+            if (finishing) await finishing;
 
             // Read the *current* (old) currency before we change anything. This
             // is the source of truth for the conversion offer — must run BEFORE
             // any write that touches profiles.currency_code.
-            const { data: profile } = await supabase
+            const { data: profile, error: readError } = await supabase
                 .from('profiles')
                 .select('currency_code, manual_wallet_balance, monthly_income, income_amount, hourly_rate, monthly_budget, budget_limits')
                 .eq('id', user.id)
                 .single();
+            // Without the current currency there is no telling whether the
+            // balances need converting, and writing blind would relabel them.
+            if (readError || !profile) {
+                Alert.alert(
+                    'Currency not changed',
+                    "We couldn't save your new currency, so nothing changed. Check your connection and try again.",
+                );
+                return false;
+            }
 
-            const oldCode = profile?.currency_code as CurrencyCode | undefined;
+            // What the balances are in. Usually the profile's currency; after a
+            // converted switch whose write never landed, the currency they were
+            // converted to (lib/pendingCurrencySwitch.ts). Converting from the
+            // profile's code then would convert everything a second time.
+            const pending = await readPendingCurrencySwitch(user.id);
+            const oldCode = (pending && pending.from === profile?.currency_code
+                ? pending.to
+                : profile?.currency_code) as CurrencyCode | undefined;
 
             // If currency actually changed, offer to convert every money-bearing
             // record across the account. The previous implementation gated this
@@ -179,13 +329,22 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             // money was in pots / goals / bank cards / transactions.
             if (oldCode && oldCode !== code) {
                 // Time-box the FX lookup so a slow / offline network can't strand
-                // the Save button. On timeout we just skip the conversion offer
-                // and fall through to changing the display currency.
+                // the Save button. Without a rate there is nothing honest to
+                // offer: switching anyway would relabel every balance (£1,000
+                // becoming ₦1,000), so the switch waits for a rate.
+                let rateTimer: ReturnType<typeof setTimeout> | undefined;
                 const rate = await Promise.race<number | null>([
                     getExchangeRate(oldCode, code),
-                    new Promise<null>((r) => setTimeout(() => r(null), 8000)),
-                ]);
-                if (rate && rate !== 1) {
+                    new Promise<null>((r) => { rateTimer = setTimeout(() => r(null), 8000); }),
+                ]).finally(() => clearTimeout(rateTimer));
+                if (!rate) {
+                    Alert.alert(
+                        "Couldn't get today's rate",
+                        'We need the exchange rate to switch your currency, so nothing changed. Please try again in a minute.',
+                    );
+                    return false;
+                }
+                if (rate !== 1) {
                     const walletBalance = Number(profile?.manual_wallet_balance ?? 0);
                     const previewFrom = `${formatMoneyHelper(walletBalance, oldCode)} ${oldCode}`;
                     const previewTo = `${formatMoneyHelper(walletBalance * rate, code)} ${code}`;
@@ -203,6 +362,7 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                     if (wantsConvert) {
                         try {
                             await convertAllBalances(user.id, oldCode, code, rate, profile);
+                            converted = true;
                             setConversionVersion(v => v + 1);
                         } catch (e) {
                             console.error('Currency conversion failed:', e);
@@ -218,17 +378,19 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                             // currency_code, re-selecting the same currency would no
                             // longer re-offer conversion. Returning keeps oldCode intact
                             // so the retry the alert promises actually works.
-                            return;
+                            return false;
                         }
                     }
                 }
-                // Declined (or no rate to offer): transactions keep their
+                // Declined: transactions keep their
                 // amounts AND their currency_code, like goals and the runway
                 // keep their own currency. The tag keeps saying what the
                 // amount is in; new rows are stamped with the new currency.
             }
 
-            // Optimistic local update
+            // Optimistic local update. A read already in flight started before
+            // this switch, so it must not overwrite it.
+            readSeq.current += 1;
             setCurrencyCodeState(code);
             setCurrencySymbol(newSymbol);
 
@@ -249,25 +411,34 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 region_updated_at: new Date().toISOString(),
             };
             if (opts?.region != null) profilePatch.region = opts.region;
-            const { error } = await supabase
-                .from('profiles')
-                .update(profilePatch)
-                .eq('id', user.id);
-
+            // Setting the same values twice is harmless, so one retry before
+            // telling the user; it also covers a write that landed but whose
+            // response was lost.
+            userIdForPending = user.id;
+            dbCodeForPending = profile?.currency_code ?? undefined;
+            patchForPending = profilePatch;
+            const writeCurrency = () => supabase.from('profiles').update(profilePatch).eq('id', user.id);
+            let { error } = await writeCurrency();
+            if (error) ({ error } = await writeCurrency());
             if (error) {
                 console.error('Error updating currency in Supabase:', error);
-            } else {
-                rememberWalletCurrency(user.id, code);
+                return await reportNotSaved(oldCode);
             }
+            saved = true;
+            void clearPendingCurrencySwitch(user.id);
+            // A read that began before the write landed may still hold the old value.
+            readSeq.current += 1;
+            shownFor.current = user.id;
+            rememberWalletCurrency(user.id, code);
 
             // Re-resolve the region so RegionProvider → useUserRegion → useRegionTax
             // recompute and the tax card switches to the new region (or unmounts if
             // the region has no tax data). Best-effort; never block currency change.
             resolveRegion().catch(() => { /* region refresh is best-effort */ });
+            return true;
         } catch (error) {
             console.error('Error setting currency:', error);
-            setCurrencyCodeState(code);
-            setCurrencySymbol(newSymbol);
+            return saved ? true : await reportNotSaved(undefined);
         }
     }, []);
 

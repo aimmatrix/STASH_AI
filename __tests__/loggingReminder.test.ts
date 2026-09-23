@@ -375,3 +375,27 @@ describe('registerPushToken (lib/notificationService)', () => {
         expect(upsert).not.toHaveBeenCalled();
     });
 });
+// origin/main 84655513 + bffff914 ("reminders never land free users on the Pro
+// scanner"; "free users' reminder copy matches where the tap lands") and the UK
+// activation log-entry target solve the same problem; the merge keeps one
+// implementation: the tap goes to lib/logEntryTarget (scanner only for Pro or
+// a free scan left, otherwise quick add; pinned by logEntryTarget.test.ts and
+// notificationTap.test.ts), and the copy promises only what BOTH destinations
+// deliver, so it never has to be rewritten when the plan changes.
+describe('the reminder promises only what every tap delivers', () => {
+    const scheduledContent = () => schedule.mock.calls.at(-1)?.[0].content as { title: string; body: string; data: unknown };
+
+    it('never promises a scan or a screenshot', async () => {
+        await saveLoggingReminder('a', { enabled: true, hour: 21, minute: 0 });
+        const content = scheduledContent();
+        expect(`${content.title} ${content.body}`).not.toMatch(/screenshot|scan|snap/i);
+        expect(content.data).toEqual({ action: 'scan_expenses', v: REMINDER_CONTENT_VERSION });
+    });
+
+    it('never reads the plan to pick its words', async () => {
+        jest.isolateModules(() => {
+            const src = require('fs').readFileSync(require('path').join(__dirname, '../lib/loggingReminder.ts'), 'utf8') as string;
+            expect(src).not.toMatch(/isProUser|\.\/subscription/);
+        });
+    });
+});

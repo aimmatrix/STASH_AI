@@ -69,9 +69,11 @@ import { resolveLanguage } from '../lib/languageService';
 import { DEFAULT_LANGUAGE, type LanguageCode } from '../constants/i18n/languages';
 import {
     buildVoiceAccessibilityAnnouncement,
+    earlyContinuationWindowMs,
     mapStateToHaptic,
     nextNoSpeechAction,
     normalizeVoiceErrorSubtitle,
+    reconcileAuthClassification,
     revealSpokenText,
     shouldOfferVoiceValueMomentPaywall,
     shouldResumeListeningOnUnmute,
@@ -85,6 +87,8 @@ import {
     subscribeVoicePlaybackEnd,
 } from '../lib/voice/tts';
 import { makeSpeakable } from '../lib/voice/speakableText';
+import { probeVoiceSession } from '../lib/voice/voiceSession';
+import { startEarlyTurn, type EarlyTurn } from '../lib/voice/earlyTurn';
 import { getCallGreeting, getVoiceString } from '../lib/voice/voiceStrings';
 import { saveCallTranscript, type SolonTranscriptTurn } from '../lib/solonTranscript';
 
@@ -93,7 +97,21 @@ type TranscriptEntry = { id: string; you: string | null; solon: string; spokenSo
 
 const MAX_CONSECUTIVE_ERRORS = 3;
 const RETRY_BACKOFF_MS = 800;
+// Completion check (lib/voice/earlyTurn.ts): a finished question is sent after
+// 1.2 s of silence instead of the full 2.2 s / 3 s thinking hold; anything else
+// still gets the whole hold. false restores the full hold for every turn.
+const EARLY_ENDPOINT_ENABLED = true;
 const BACKGROUND_END_MS = 3 * 60 * 1000;
+
+/** Merchant names only (see buildVocabularyHint): where they shop first, then subscriptions. */
+function buildMerchantVocabulary(ctx: AtlasFinancialContext | null): string[] {
+    const shops = [...(ctx?.merchant_averages ?? [])]
+        .sort((a, b) => (b.visits ?? 0) - (a.visits ?? 0))
+        .map((m) => m.merchant);
+    const subscriptions = (ctx?.subscriptions ?? []).map((sub) => sub.merchant);
+    return [...shops, ...subscriptions]
+        .filter((m): m is string => typeof m === 'string' && m.trim().length > 0);
+}
 
 export default function SolonCall() {
     const insets = useSafeAreaInsets();
@@ -194,6 +212,11 @@ export default function SolonCall() {
     const fillerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const fillerSpokenThisTurnRef = useRef(false);
     const fillerPromiseRef = useRef<Promise<void> | null>(null);
+    // Set the moment the real reply (or an error) is ready: a filler that has not
+    // started speaking yet must not start at all (see cutThinkingFiller).
+    const fillerCancelledRef = useRef(false);
+    // The in-flight completion check (clip transcribing while the mic is reopened).
+    const earlyTurnRef = useRef<EarlyTurn | null>(null);
     const lastA11yAnnouncementRef = useRef<string | null>(null);
     const a11yPrevStateRef = useRef<CallState | null>(null);
     // Once a fatal Pro/budget recovery has offered its upgrade path, this call
@@ -223,7 +246,10 @@ export default function SolonCall() {
     // leads back to a turn). Hold them in refs so each callback can reference
     // the others without a declaration-order problem.
     const beginListeningRef = useRef<() => void>(() => {});
-    const processTurnRef = useRef<(uri: string, durationMs: number) => Promise<void>>(async () => {});
+    const processTurnRef = useRef<
+        (uri: string, durationMs: number, transcribed?: WhisperTranscription) => Promise<void>
+    >(async () => {});
+    const handleEarlyClipRef = useRef<(uri: string, durationMs: number, utteranceLenMs: number) => void>(() => {});
     const speakTextRef = useRef<(text: string, opts?: SpeakTextOpts) => Promise<void>>(async () => {});
     const handleEndCallRef = useRef<() => Promise<void>>(async () => {});
     const maybeShowSolonValuePaywallRef = useRef<() => Promise<boolean>>(async () => false);
@@ -233,6 +259,8 @@ export default function SolonCall() {
         /** Filler / still-there prompts — no turn tally or caption card. */
         isPrompt?: boolean;
         resumeListeningOnEnd?: boolean;
+        /** Filler only: true once the reply is ready, so a late filler never starts. */
+        skipIf?: () => boolean;
     };
 
     // Tear down whatever playback-end subscription is currently armed.
@@ -241,6 +269,13 @@ export default function SolonCall() {
             playbackEndUnsubRef.current();
             playbackEndUnsubRef.current = null;
         }
+    }, []);
+
+    // Drop an in-flight completion check (mute / background / hang-up): its clip
+    // must not reach the brain after the user has moved on.
+    const abandonEarlyTurn = useCallback(() => {
+        earlyTurnRef.current?.abandon();
+        earlyTurnRef.current = null;
     }, []);
 
     // Cancel a pending retry timer (mute / end / unmount must stop a scheduled
@@ -424,13 +459,25 @@ export default function SolonCall() {
         setGatePaywallVisible(true);
     }, []);
 
+    // classifyVoiceError, plus one check before an AUTH error may hang up: the
+    // error can come from a network blip (the brain's token helper throws
+    // AUTH_ERROR when its session read times out, a stale token gets a 401).
+    // probeVoiceSession forces a refresh — a revoked session is proven signed
+    // out and still hangs up; anything else retries within the error budget.
+    const classifyTurnError = useCallback(async (err: unknown) => {
+        const classified = classifyVoiceError(err);
+        if (classified.kind !== 'auth') return classified;
+        return reconcileAuthClassification(classified, await probeVoiceSession());
+    }, []);
+
     // Map a thrown error to fatal-hangup vs transient-retry. Shared by the
     // recorder, STT and brain phases so all three honour the consecutive-error
     // budget + backoff. (Declared before beginListening, which routes its
     // recorder failures here.)
     const handleTurnError = useCallback(async (err: unknown, onRetry: () => void) => {
         if (!activeRef.current) return;
-        const e = classifyVoiceError(err);
+        const e = await classifyTurnError(err);
+        if (!activeRef.current) return;
         if (e.fatal) {
             await hangUpFatal(e.message, e.kind);
             return;
@@ -451,7 +498,7 @@ export default function SolonCall() {
             retryTimerRef.current = null;
             if (activeRef.current && !mutedRef.current) onRetry();
         }, RETRY_BACKOFF_MS);
-    }, [hangUpFatal, clearRetryTimer]);
+    }, [classifyTurnError, hangUpFatal, clearRetryTimer]);
 
     const playStillTherePrompt = useCallback(async () => {
         if (!activeRef.current || mutedRef.current) return;
@@ -526,6 +573,9 @@ export default function SolonCall() {
                 noSpeechCountRef.current = 0;
                 void processTurnRef.current(uri, durationMs);
             },
+            earlyCheck: EARLY_ENDPOINT_ENABLED
+                ? { onEarly: (uri, durationMs, utteranceLenMs) => handleEarlyClipRef.current(uri, durationMs, utteranceLenMs) }
+                : undefined,
             onNoSpeech: handleNoSpeech,
             onError: (err) => {
                 listenGuardRef.current = false;
@@ -553,6 +603,24 @@ export default function SolonCall() {
             });
         });
     }, []);
+
+    // The reply (or an error) is ready: never make it wait behind the fixed
+    // "give me a second" filler. A filler still setting up never starts
+    // (fillerCancelledRef is read by its skipIf, and stopVoicePlayback cancels
+    // one that already claimed the player — the flag is set first, so every
+    // interleaving is covered); one already speaking is cut. Its speakText is
+    // awaited so it has fully unwound — it must never touch the playback-end
+    // subscription after the reply has armed its own.
+    const cutThinkingFiller = useCallback(async (): Promise<void> => {
+        fillerCancelledRef.current = true;
+        const filler = fillerPromiseRef.current;
+        if (filler) {
+            await stopVoicePlayback().catch(() => {});
+            await filler;
+        }
+        // Normally a no-op; kept so nothing else can still be audible (no AEC).
+        await waitForPlaybackEnd();
+    }, [waitForPlaybackEnd]);
 
     // Speak any TTS text (reply, greeting, filler, still-there). Shared playback
     // path so interrupt handling and audio session setup stay consistent.
@@ -584,11 +652,17 @@ export default function SolonCall() {
         // The greeting has no user side; real user text was already appended as
         // soon as Whisper returned. Fillers/prompts never appear.
         if (isGreeting) appendSolonEntry(rawText);
+        // A filler whose reply already arrived must not touch the call state:
+        // the reply is about to take over.
+        if (opts.skipIf?.()) return;
         chunkPulseRef.current = 0;
         setState('speaking');
 
         await setSpeakingAudioSession(speakerRef.current).catch(() => {});
         if (!activeRef.current) return;
+        // Re-check after the await, BEFORE touching the playback-end
+        // subscription: a late filler must never replace the reply's listener.
+        if (opts.skipIf?.()) return;
 
         clearPlaybackEndSub();
         let ended = false;
@@ -643,6 +717,7 @@ export default function SolonCall() {
                     persona: 'solon',
                     character: characterRef.current,
                     cacheGreeting: isGreeting,
+                    skipIf: opts.skipIf,
                     onChunkStart: onChunkStartTracked,
                     onChunkProgress: isPrompt ? undefined : onSolonChunkProgress,
                     onChunkEnd: isPrompt ? undefined : onSolonChunkEnd,
@@ -672,7 +747,8 @@ export default function SolonCall() {
                 else if (activeRef.current) setState('processing');
                 return;
             }
-            const e = classifyVoiceError(err);
+            const e = await classifyTurnError(err);
+            if (!activeRef.current) return;
             if (e.fatal) {
                 await hangUpFatal(e.message, e.kind);
                 return;
@@ -689,7 +765,7 @@ export default function SolonCall() {
             }
             scheduleReListen(RETRY_BACKOFF_MS);
         }
-    }, [appendSolonEntry, clearPlaybackEndSub, hangUpFatal, onSolonChunkEnd, onSolonChunkProgress, onSolonChunkStart, scheduleReListen]);
+    }, [appendSolonEntry, classifyTurnError, clearPlaybackEndSub, hangUpFatal, onSolonChunkEnd, onSolonChunkProgress, onSolonChunkStart, scheduleReListen]);
 
     useEffect(() => { speakTextRef.current = speakText; }, [speakText]);
 
@@ -721,7 +797,7 @@ export default function SolonCall() {
     // Run one turn: STT (once) → context-aware Solon → reply, then speak it. A
     // transient BRAIN failure retries the brain with the SAME transcript (no
     // re-record, no second STT commit); an STT failure re-listens.
-    const processTurn = useCallback(async (uri: string, durationMs: number) => {
+    const processTurn = useCallback(async (uri: string, durationMs: number, transcribed?: WhisperTranscription) => {
         if (!activeRef.current) return;
         await cancelListening();
         clearPlaybackEndSub();
@@ -748,22 +824,27 @@ export default function SolonCall() {
         }
 
         // ── STT phase ───────────────────────────────────────────────────────
-        // The user's own subscription merchants are the proper nouns Whisper
-        // mangles most ("Pret" → "pray", "Ocado" → "a cardo"), and they are
-        // already in the finance context we just built — no extra query. Only
-        // merchant names are ever sent; nothing else from the context.
+        // The user's own merchants are the proper nouns Whisper mangles most
+        // ("Pret" → "pray", "Ocado" → "a cardo"), and they are already in the
+        // finance context we just built — no extra query. Where they actually
+        // shop (merchant_averages, most visits first) leads, because students on
+        // an allowance rarely have subscriptions in the app; subscriptions fill
+        // the rest. Only merchant names are ever sent; nothing else.
+        // (The completion check hands over a clip it has already transcribed.)
         let stt: WhisperTranscription;
-        try {
-            stt = await transcribeTurnDetailed(uri, durationMs, {
-                language: languageRef.current,
-                vocabularyHints: (ctxRef.current?.subscriptions ?? [])
-                    .map((sub) => sub.merchant)
-                    .filter((m): m is string => typeof m === 'string' && m.trim().length > 0),
-            });
-        } catch (err) {
-            // STT failed → there is nothing to retry with; re-listen.
-            await handleTurnError(err, () => beginListeningRef.current());
-            return;
+        if (transcribed) {
+            stt = transcribed;
+        } else {
+            try {
+                stt = await transcribeTurnDetailed(uri, durationMs, {
+                    language: languageRef.current,
+                    vocabularyHints: buildMerchantVocabulary(ctxRef.current),
+                });
+            } catch (err) {
+                // STT failed → there is nothing to retry with; re-listen.
+                await handleTurnError(err, () => beginListeningRef.current());
+                return;
+            }
         }
         if (!activeRef.current) return;
 
@@ -786,6 +867,7 @@ export default function SolonCall() {
             if (!activeRef.current || !ctxRef.current || cached == null) return;
             setState('processing');
             fillerSpokenThisTurnRef.current = false;
+            fillerCancelledRef.current = false;
             fillerPromiseRef.current = null;
             clearFillerTimer();
             fillerTimerRef.current = setTimeout(() => {
@@ -799,7 +881,7 @@ export default function SolonCall() {
                 // real reply, parking the call in 'speaking').
                 fillerPromiseRef.current = speakTextRef.current(
                     getVoiceString('thinkingFiller', languageRef.current),
-                    { isPrompt: true, resumeListeningOnEnd: false },
+                    { isPrompt: true, resumeListeningOnEnd: false, skipIf: () => fillerCancelledRef.current },
                 ).catch(() => {}).finally(() => { fillerPromiseRef.current = null; });
             }, THINKING_FILLER_DELAY_MS);
             try {
@@ -807,24 +889,103 @@ export default function SolonCall() {
                 clearFillerTimer();
                 if (!activeRef.current) return;
                 pendingTranscriptRef.current = null;
-                if (fillerPromiseRef.current) await fillerPromiseRef.current;
-                await waitForPlaybackEnd();
+                // The answer is ready: cut or skip the filler instead of letting
+                // the reply wait out "Give me a second — I'm looking at your
+                // numbers." (it used to add 2-4 s whenever it fired).
+                await cutThinkingFiller();
+                if (!activeRef.current) return;
                 await speakTurn(turn);
             } catch (err) {
                 clearFillerTimer();
-                // Don't let the error path re-open the mic while the filler is still
-                // audible (no AEC — Solon would hear himself).
-                if (fillerPromiseRef.current) await fillerPromiseRef.current;
-                await waitForPlaybackEnd();
+                // Silence the filler before the error path can re-open the mic
+                // (no AEC — Solon would hear himself).
+                await cutThinkingFiller();
                 await handleTurnError(err, () => { void runBrain(); });
             }
         };
         await runBrain();
-    }, [appendUserEntry, clearFillerTimer, clearPlaybackEndSub, clearRetryTimer, speakTurn, handleTurnError, waitForPlaybackEnd]);
+    }, [appendUserEntry, clearFillerTimer, clearPlaybackEndSub, clearRetryTimer, cutThinkingFiller, speakTurn, handleTurnError]);
+
+    // Completion check: clip A ended after ENDPOINT_EARLY_CHECK_MS of silence.
+    // Transcribe it while the mic reopens for the rest of the original hold
+    // (lib/voice/earlyTurn.ts decides). The screen stays in 'listening' — to the
+    // user nothing changed, except that a finished question is answered sooner.
+    const handleEarlyClip = useCallback((uri: string, durationMs: number, utteranceLenMs: number) => {
+        listenGuardRef.current = false;
+        if (!activeRef.current) return;
+        noSpeechCountRef.current = 0;
+        abandonEarlyTurn();
+        const turn = startEarlyTurn({
+            uri,
+            durationMs,
+            windowMs: earlyContinuationWindowMs(utteranceLenMs),
+            deps: {
+                transcribe: async (clipUri, clipMs) => {
+                    // Same wait as processTurn: the vocabulary hints come from
+                    // the finance context, which may still be building on turn 1.
+                    if (!ctxRef.current && ctxPromiseRef.current) await ctxPromiseRef.current;
+                    return transcribeTurnDetailed(clipUri, clipMs, {
+                        language: languageRef.current,
+                        vocabularyHints: buildMerchantVocabulary(ctxRef.current),
+                    });
+                },
+                startContinuation: (cb, windowMs) => {
+                    listenGuardRef.current = true;
+                    void startListening({
+                        noSpeechTimeoutMs: windowMs,
+                        onLevel: (db) => {
+                            if (!bgPausedRef.current) setLevel(db);
+                        },
+                        onSpeechStart: () => {
+                            if (!bgPausedRef.current) setHeardSpeech(true);
+                            cb.onSpeechStart();
+                        },
+                        onSilence: (clipUri, clipMs) => {
+                            listenGuardRef.current = false;
+                            cb.onClip(clipUri, clipMs);
+                        },
+                        onNoSpeech: () => {
+                            listenGuardRef.current = false;
+                            cb.onNoSpeech();
+                        },
+                        onError: (err) => {
+                            listenGuardRef.current = false;
+                            cb.onError(err);
+                        },
+                    }).catch((err) => {
+                        listenGuardRef.current = false;
+                        cb.onError(err);
+                    });
+                },
+                cancelContinuation: async () => {
+                    await cancelListening();
+                    listenGuardRef.current = false;
+                },
+            },
+        });
+        earlyTurnRef.current = turn;
+        void turn.result.then(async (outcome) => {
+            if (earlyTurnRef.current !== turn) return; // abandoned or superseded
+            earlyTurnRef.current = null;
+            if (!activeRef.current || outcome.kind === 'abandoned') return;
+            if (outcome.kind === 'transcript') {
+                await processTurnRef.current(uri, durationMs, outcome.transcript);
+            } else if (outcome.kind === 'error') {
+                await cancelListening().catch(() => {});
+                listenGuardRef.current = false;
+                await handleTurnError(outcome.error, () => beginListeningRef.current());
+            } else {
+                await cancelListening().catch(() => {});
+                listenGuardRef.current = false;
+                beginListeningRef.current();
+            }
+        });
+    }, [abandonEarlyTurn, handleTurnError]);
 
     // Keep the refs pointed at the latest callbacks.
     useEffect(() => { beginListeningRef.current = beginListening; }, [beginListening]);
     useEffect(() => { processTurnRef.current = processTurn; }, [processTurn]);
+    useEffect(() => { handleEarlyClipRef.current = handleEarlyClip; }, [handleEarlyClip]);
     useEffect(() => { stateRef.current = state; }, [state]);
     useEffect(() => { if (userId) characterRef.current = currentSolonCharacter(userId); }, [character, userId]);
 
@@ -835,9 +996,10 @@ export default function SolonCall() {
             listenGuardRef.current = false;
             clearRetryTimer();
             pendingTranscriptRef.current = null;
+            abandonEarlyTurn();
             await cancelListening().catch(() => {});
         }
-    }, [clearRetryTimer]);
+    }, [abandonEarlyTurn, clearRetryTimer]);
 
     // ── Mount: start listening NOW, build the finance context in parallel ────
     useEffect(() => {
@@ -912,6 +1074,8 @@ export default function SolonCall() {
         return () => {
             activeRef.current = false;
             listenGuardRef.current = false;
+            earlyTurnRef.current?.abandon();
+            earlyTurnRef.current = null;
             if (retryTimerRef.current) {
                 clearTimeout(retryTimerRef.current);
                 retryTimerRef.current = null;
@@ -1050,10 +1214,12 @@ export default function SolonCall() {
             recoveryUpgradeOffered: recoveryUpgradeOfferedRef.current,
         })) return false;
         try {
-            const { data: { user } } = await supabase.auth.getUser();
-            if (!user) return false;
-            if (await hasSeenNudge(user.id, NUDGE_KEYS.valueMomentPaywall)) return false;
-            await markNudgeSeen(user.id, NUDGE_KEYS.valueMomentPaywall, 'acted');
+            // Local session, not a getUser() network call (a blip would just
+            // skip the pitch, but there is no reason to pay the round trip).
+            const sessionUserId = (await supabase.auth.getSession()).data.session?.user?.id;
+            if (!sessionUserId) return false;
+            if (await hasSeenNudge(sessionUserId, NUDGE_KEYS.valueMomentPaywall)) return false;
+            await markNudgeSeen(sessionUserId, NUDGE_KEYS.valueMomentPaywall, 'acted');
             setValuePaywallVisible(true);
             return true;
         } catch {
@@ -1068,6 +1234,7 @@ export default function SolonCall() {
         endReasonRef.current = 'user';
         clearRetryTimer();
         clearPlaybackEndSub();
+        abandonEarlyTurn();
         await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
         await endCallTeardown();
         audioHoldRef.current?.();
@@ -1092,7 +1259,7 @@ export default function SolonCall() {
             return;
         }
         navigateOut();
-    }, [clearPlaybackEndSub, clearRetryTimer, maybeShowSolonValuePaywall, navigateOut, persistTranscript]);
+    }, [abandonEarlyTurn, clearPlaybackEndSub, clearRetryTimer, maybeShowSolonValuePaywall, navigateOut, persistTranscript]);
 
     useEffect(() => { handleEndCallRef.current = handleEndCall; }, [handleEndCall]);
     useEffect(() => { maybeShowSolonValuePaywallRef.current = maybeShowSolonValuePaywall; }, [maybeShowSolonValuePaywall]);
@@ -1134,9 +1301,10 @@ export default function SolonCall() {
             // an in-flight turn so unmute starts fresh (the brain retry, if any,
             // was just cancelled by clearRetryTimer).
             pendingTranscriptRef.current = null;
+            abandonEarlyTurn();
             await cancelListening();
         }
-    }, [state, clearRetryTimer]);
+    }, [state, abandonEarlyTurn, clearRetryTimer]);
 
     // Speakerphone toggle. The session must stay constant for a whole clip —
     // flipping it mid-playback interrupts the clip and it never re-listens — so

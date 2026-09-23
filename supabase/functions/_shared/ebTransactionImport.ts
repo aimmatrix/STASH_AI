@@ -1,19 +1,22 @@
 // supabase/functions/_shared/ebTransactionImport.ts
 //
-// PURE, dependency-free mapping helpers that turn Enable Banking transactions
-// into rows for the money-critical `transactions` table. This module has ZERO
-// imports and ZERO Deno.* references on purpose: it is unit-tested from the RN
-// jest suite (see __tests__/ebTransactionImport.test.ts), which cannot load the
-// Deno edge runtime. The sibling client (_shared/enableBankingClient.ts) reads
-// Deno.env at module top, so it must NOT be imported here.
+// PURE mapping helpers that turn Enable Banking transactions into rows for the
+// money-critical `transactions` table. This module has ZERO Deno.* references
+// and imports only the equally pure merchantCategoryRules.ts, on purpose: it is
+// unit-tested from the RN jest suite (see __tests__/ebTransactionImport.test.ts),
+// which cannot load the Deno edge runtime. The sibling client
+// (_shared/enableBankingClient.ts) reads Deno.env at module top, so it must NOT
+// be imported here.
 //
 // Cross-references kept in sync by hand:
 //   - MINOR_EXPONENT below mirrors enableBankingClient.ts (same map, same intent:
 //     zero-decimal + three-decimal currencies must not silently 100x/1000x).
-//   - guessEbCategory() mirrors lib/transactionEmoji.ts MERCHANT_RULES and the
-//     canonical 10 categories in constants/Categories.ts.
+//   - guessEbCategory() reads the same keyword rules as the app
+//     (merchantCategoryRules.ts), so there is no second copy to drift.
 //   - mapEbTransactionToRow() mirrors truelayer-cron-sync's classifyInternalTransfer
 //     internal-transfer semantics ('Manual Stash' for the user's own accounts).
+
+import { inferMerchantCategory } from './merchantCategoryRules.ts';
 
 // ─── Minimal input type (structurally compatible with EBTransaction) ────────
 // Kept intentionally narrow so the pure module owns no Deno-side dependency.
@@ -137,36 +140,11 @@ export function ebDescription(txn: EbTxnInput): string | null {
     return joined === '' ? null : joined;
 }
 
-// Keyword → canonical category. MIRRORS lib/transactionEmoji.ts MERCHANT_RULES.
-// Keep both in sync. Categories must be one of the 10 in constants/Categories.ts.
+// Keyword → canonical category, shared with the app (merchantCategoryRules.ts).
 // Returns null when nothing matches — the client AI enrichment and the DB
 // apply_transaction_rules trigger handle the long tail.
-const EB_CATEGORY_RULES: ReadonlyArray<{ pattern: RegExp; category: string }> = [
-    { pattern: /starbucks|costa|pret|caffe|coffee|cafe|nero/i, category: 'Food' },
-    { pattern: /mcdonald|kfc|burger|nando|subway|pizza|domino|chipotle|wagamama|five guys|leon|itsu|wasabi/i, category: 'Food' },
-    { pattern: /tesco|sainsbury|asda|aldi|lidl|waitrose|morrisons|co-?op|whole ?foods|trader joe|m&s food|marks.*spencer.*food/i, category: 'Food' },
-    { pattern: /deliveroo|uber ?eats|just ?eat|doordash|grubhub|gopuff|getir/i, category: 'Food' },
-    { pattern: /uber(?!.*eats)|lyft|bolt|free now|taxi|cab/i, category: 'Transport' },
-    // Short tokens are word-bounded: bare `tfl` matched "neTFLix", `bus`
-    // matches "BUSiness". Keep in sync with lib/transactionEmoji.ts.
-    { pattern: /\btfl\b|oyster|trainline|national rail|lner|gwr|amtrak|\bmetro\b|\bbus\b|\btram\b|underground|\btube\b/i, category: 'Transport' },
-    { pattern: /shell|bp|esso|texaco|petrol|gas station|chevron|exxon/i, category: 'Transport' },
-    { pattern: /amazon|ebay|etsy|argos|ikea|john lewis|currys|asos|zara|h&m|next|primark|uniqlo|sport ?direct|nike|adidas/i, category: 'Shopping' },
-    { pattern: /netflix|spotify|apple ?music|disney|prime video|hulu|hbo|paramount|youtube ?premium|tidal|deezer/i, category: 'Subscriptions' },
-    { pattern: /chatgpt|openai|claude|anthropic|gemini|perplexity|copilot|midjourney|cursor|github/i, category: 'Subscriptions' },
-    { pattern: /icloud|google one|dropbox|onedrive|nordvpn|expressvpn|surfshark|proton/i, category: 'Subscriptions' },
-    { pattern: /cinema|odeon|vue|cineworld|theatre|theater|ticket ?master|seetickets|eventbrite|steam|playstation|xbox|nintendo/i, category: 'Entertainment' },
-    { pattern: /pharmacy|boots|cvs|walgreens|nhs|doctor|dental|gp |gym|peloton|classpass|puregym|david lloyd|fitness ?first/i, category: 'Health' },
-    { pattern: /rent|landlord|mortgage|airbnb|booking\.com|expedia|hotels?\.com|hilton|marriott|premier inn|travelodge/i, category: 'Housing' },
-    { pattern: /british gas|edf|octopus energy|eon|ovo|thames water|severn trent|virgin media|sky|bt |vodafone|o2|ee |three|talk ?talk|council tax/i, category: 'Bills' },
-];
-
 export function guessEbCategory(merchant: string, description: string | null): string | null {
-    const haystack = `${merchant ?? ''} ${description ?? ''}`.toLowerCase();
-    for (const rule of EB_CATEGORY_RULES) {
-        if (rule.pattern.test(haystack)) return rule.category;
-    }
-    return null;
+    return inferMerchantCategory(`${merchant ?? ''} ${description ?? ''}`.trim());
 }
 
 // ─── Row shape written to `transactions` ────────────────────────────────────

@@ -35,7 +35,7 @@ describe('Gemini vision timeout budget', () => {
         const call = read('_shared', 'geminiCall.ts');
         expect(call).toMatch(/timeout: boolean \| number = true/);
         expect(call).toMatch(/typeof timeout === 'number' \? timeout : GEMINI_CALL_TIMEOUT_MS/);
-        expect(call).toMatch(/withTimeout\(run\(model\), budgetMs, tel\.action\)/);
+        expect(call).toMatch(/withTimeout\(run\(model, controller\.signal\), budgetMs, tel\.action\)/);
     });
 
     it('every image / document action passes the vision budget', () => {

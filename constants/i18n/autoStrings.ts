@@ -57,6 +57,8 @@ import { SCAN_ACCESS_TRANSLATIONS } from './scanAccessStrings';
 import { REMINDER_TRANSLATIONS } from './reminderStrings';
 import { HOME_ACTIVATION_TRANSLATIONS } from './homeActivationStrings';
 import { OPEN_BANKING_HIDE_TRANSLATIONS } from './openBankingHideStrings';
+import { WHISPER_TRANSLATIONS } from './whisperStrings';
+import { ATLAS_ACTION_TRANSLATIONS } from './atlasActionStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -214,6 +216,10 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     Object.assign(table, CREATOR_PROMO_TRANSLATIONS[code]);
     // Referral loop option A (2026-09-17): referrals screen, granted modal, split-bill banner.
     Object.assign(table, REFERRAL_TRANSLATIONS[code]);
+    // AI brain v2 (2026-09-23): Whisper card action, and Atlas proposals v2 +
+    // affordability card copy.
+    Object.assign(table, WHISPER_TRANSLATIONS[code]);
+    Object.assign(table, ATLAS_ACTION_TRANSLATIONS[code]);
     Object.assign(table, RELEASE_CHECK_TRANSLATIONS[code]);
     // UK student activation (2026-09-23, BUILD_SPEC §5.8). One module per work
     // item; an English source lives in exactly one of them

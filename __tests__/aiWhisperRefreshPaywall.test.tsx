@@ -184,7 +184,7 @@ describe('AIWhisper free daily cap on focus (logging a spend, coming back to Hom
         screen.rerender(whisper(2));
         await flush();
         expect(screen.getByText(FIRST_READ)).toBeTruthy();
-        expect(screen.queryByText(UPSELL)).toBeNull();
+        expect(screen.queryByText(UPSELL, { exact: false })).toBeNull();
         expect(screen.queryByText('Upgrade to Pro')).toBeNull();
         expect(screen.queryByTestId('whisper-paywall')).toBeNull();
         expect(mockAdvice).not.toHaveBeenCalled();
@@ -195,7 +195,10 @@ describe('AIWhisper free daily cap on focus (logging a spend, coming back to Hom
         await flush();
         screen.rerender(whisper(2));
         await flush();
-        expect(screen.getByText(UPSELL)).toBeTruthy();
+        // AI brain v2: the read stays on screen and the upsell is a quiet line
+        // under it ("… move. Upgrade to Pro"), never a replacement.
+        expect(screen.getByText(FIRST_READ)).toBeTruthy();
+        expect(screen.getByText(UPSELL, { exact: false })).toBeTruthy();
         expect(screen.getByText('Upgrade to Pro')).toBeTruthy();
         expect(screen.queryByTestId('whisper-paywall')).toBeNull();
         expect(mockAdvice).not.toHaveBeenCalled();

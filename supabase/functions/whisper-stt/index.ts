@@ -36,7 +36,15 @@ const OPENAI_MODEL = 'whisper-1';
 // it contains, so naming our own proper nouns stops "Solon" → "Solon/Solomon/so
 // long" and "safe to spend" → "safe to spend it". The client may append its own
 // short list of the user's frequent MERCHANT names (no other PII).
-const VOCAB_PREFIX = 'Stash, Solon, Atlas, safe to spend, pot, goal.';
+//
+// The second sentence is for the Nigerian majority of sign-ups: the currency
+// word, the "k" shorthand for thousands (written "5k" so Whisper copies that
+// form instead of "five K"/"5 cay"), and the everyday merchants, rides and
+// phone-credit words a student says out loud. It is one fixed string for every
+// user (the server does not know the region without an extra query on the
+// call's critical path); a prompt only nudges decoding, it never inserts words.
+const VOCAB_PREFIX = 'Stash, Solon, Atlas, safe to spend, pot, goal. '
+  + 'Naira, 5k, 2k, Shoprite, Chicken Republic, Bolt, keke, MTN, Airtel, data, airtime.';
 
 function getCorsHeaders(req?: Request) {
   const origin = req?.headers.get('Origin') ?? '';

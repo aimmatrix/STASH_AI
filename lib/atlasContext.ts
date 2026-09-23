@@ -475,7 +475,7 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
             noteMissing('true_safe_to_spend');
             if (__DEV__) console.warn('buildAtlasContext: runway read failed; spend figures marked incomplete:', error);
         }
-        const safeToSpend = runwayUnavailable ? 0 : (activeRunway?.todaySafeToSpend ?? deriveSafeToSpend({
+        const derivedSafe = runwayUnavailable || activeRunway ? null : deriveSafeToSpend({
             profile: profile as any,
             transactions: transactions ?? [],
             totalLocked,
@@ -492,7 +492,11 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
             // so this surface can never quote a different daily figure.
             goals: goalReserveInputs.goals,
             goalPriorityPrefs: goalReserveInputs.prefs,
-        }).safeToSpend);
+        });
+        const safeToSpend = runwayUnavailable ? 0 : (activeRunway?.todaySafeToSpend ?? derivedSafe?.safeToSpend ?? 0);
+        // The day's whole allowance before today's spending (safeToSpend is
+        // what is LEFT today); null when the runway read failed.
+        const dailyAllowance = runwayUnavailable ? null : (activeRunway?.dailyAllowance ?? derivedSafe?.dailyAllowance ?? null);
 
         // Active lump-sum runway, if any. Best-effort and null-safe: a user
         // without one (or before the migration is applied) is unaffected.
@@ -759,6 +763,7 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
             currency_code: currencyCode,
             region,
             safe_to_spend_today: safeToSpend,
+            daily_allowance: dailyAllowance,
             true_safe_to_spend: trueSafeToSpend,
             spent_this_month: spent,
             total_locked_in_pots: totalLocked,

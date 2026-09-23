@@ -5,8 +5,9 @@ import { TextInput as RNTextInput } from 'react-native';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { QuickExpenseModal } from '../components/QuickExpenseModal';
 import { Analytics } from '../lib/analytics';
-import { fetchRecentMerchants } from '../lib/recentMerchants';
+import { fetchRecentMerchants, rememberRecentMerchant } from '../lib/recentMerchants';
 import { rememberWalletCurrency } from '../lib/walletCurrency';
+import { setQuickExpensePrefill, takeQuickExpensePrefill } from '../lib/quickExpensePrefill';
 
 const mockPush = jest.fn();
 const mockOpenGlobalPaywall = jest.fn((_key?: string) => true);
@@ -39,7 +40,8 @@ jest.mock('../context/ProStatusContext', () => ({ openGlobalPaywall: (key?: stri
 jest.mock('../hooks/useScanAccess', () => ({ useScanAccess: () => ({ ...mockScanAccess, refresh: mockScanRefresh }) }));
 jest.mock('../lib/scanAllowance', () => ({ readCachedScanAllowance: (userId: string) => mockReadCachedAllowance(userId) }));
 jest.mock('../context/CurrencyContext', () => ({ useCurrency: () => ({ currencySymbol: '£' }) }));
-jest.mock('../context/NetworkContext', () => ({ useNetwork: () => ({ isOnline: true, refreshPendingCount: jest.fn() }) }));
+let mockIsOnline = true;
+jest.mock('../context/NetworkContext', () => ({ useNetwork: () => ({ isOnline: mockIsOnline, refreshPendingCount: jest.fn() }) }));
 jest.mock('../hooks/useFeatureNudge', () => ({ useFeatureNudge: () => ({ visible: false, markActed: jest.fn(), dismiss: jest.fn() }) }));
 jest.mock('../lib/accountOptions', () => ({ fetchBankAccountOptions: jest.fn(async () => []), accountDisplayLabel: (a: { name: string }) => a.name }));
 jest.mock('../lib/featureNudges', () => ({ NUDGE_KEYS: { scanScreenshots: 'scan' } }));
@@ -97,6 +99,8 @@ beforeEach(() => {
     mockScanAccess = { loading: false, isPro: true, freeLeft: null, canScan: true };
     mockCachedAllowance = null;
     mockScanRefresh.mockImplementation(async () => {});
+    mockIsOnline = true;
+    setQuickExpensePrefill(null);
     (fetchRecentMerchants as jest.Mock).mockResolvedValue(RECENTS);
 });
 
@@ -383,6 +387,110 @@ describe('QuickExpenseModal', () => {
         fireEvent.changeText(nameInput(), 'ub');
         await settleSuggestion();
         await waitFor(() => expect(Analytics.quickExpenseCategorySuggested).not.toHaveBeenCalled());
+    });
+
+    // "Glo" (a Nigerian network) → Bills, then the name grows into a food
+    // place the rules don't know: the Bills guess must not stick.
+    it('drops a stale suggestion when the name stops pointing anywhere', async () => {
+        await open();
+        fireEvent.changeText(nameInput(), 'Glo');
+        await settleSuggestion();
+        expect(screen.getByText('Bills')).toBeTruthy();
+
+        fireEvent.changeText(nameInput(), "Glory's Kitchen");
+        await settleSuggestion();
+        expect(screen.queryByText('Bills')).toBeNull();
+        expect(screen.getByText('Food')).toBeTruthy();
+    });
+
+    it('a Save before the suggestion settles files the right category, not the stale one', async () => {
+        await open();
+        fireEvent.changeText(amountInput(), '2500');
+        fireEvent.changeText(nameInput(), 'Glo');
+        await settleSuggestion();
+        expect(screen.getByText('Bills')).toBeTruthy();
+
+        mockIsOnline = false;
+        fireEvent.changeText(nameInput(), 'Uber');
+        // No settle: Save lands inside the 250 ms debounce.
+        await act(async () => {
+            fireEvent.press(screen.getByRole('button', { name: 'Save expense offline' }));
+            await Promise.resolve();
+            jest.advanceTimersByTime(2000);
+        });
+        await waitFor(() => expect(rememberRecentMerchant).toHaveBeenCalled());
+        expect(rememberRecentMerchant).toHaveBeenCalledWith('u1', 'Uber', 'Transport', 2500);
+        expect(Analytics.transactionLogged).toHaveBeenCalledWith(
+            expect.objectContaining({ category: 'Transport', surface: 'quick_expense' }),
+        );
+    });
+
+    it('a category the user picked still wins at Save', async () => {
+        await open();
+        mockIsOnline = false;
+        fireEvent.changeText(amountInput(), '4');
+        openCategories();
+        fireEvent.press(screen.getByText('Health'));
+        fireEvent.changeText(nameInput(), 'Uber');
+        await act(async () => {
+            fireEvent.press(screen.getByRole('button', { name: 'Save expense offline' }));
+            await Promise.resolve();
+            jest.advanceTimersByTime(2000);
+        });
+        await waitFor(() => expect(rememberRecentMerchant).toHaveBeenCalled());
+        expect(rememberRecentMerchant).toHaveBeenCalledWith('u1', 'Uber', 'Health', 4);
+    });
+});
+
+/**
+ * The AI Whisper's "Log a spend" button leaves a one-shot prefill
+ * (lib/quickExpensePrefill.ts) and opens this sheet, which takes it on open.
+ */
+describe('QuickExpenseModal prefill', () => {
+    // A prefilled name filters the recent chips, so open() can't wait on one.
+    const openPrefilled = async () => {
+        render(<QuickExpenseModal visible onClose={jest.fn()} />);
+        await act(async () => {});
+    };
+
+    it('fills amount, name and category, and the name never re-guesses the category', async () => {
+        setQuickExpensePrefill({ amount: 3500, description: 'Suya', category: 'Transport' });
+        await openPrefilled();
+        expect(amountInput().props.value).toBe('3500');
+        expect(nameInput().props.value).toBe('Suya');
+        await settleSuggestion();
+        // "Suya" alone would suggest Food; the prefilled choice stands.
+        expect(screen.getByText('Transport')).toBeTruthy();
+        expect(Analytics.quickExpenseCategorySuggested).not.toHaveBeenCalled();
+    });
+
+    it('without a category, the name suggests one as usual', async () => {
+        setQuickExpensePrefill({ amount: 12.5, description: 'Uber' });
+        await openPrefilled();
+        expect(amountInput().props.value).toBe('12.50');
+        await settleSuggestion();
+        expect(screen.getByText('Transport')).toBeTruthy();
+    });
+
+    it('is taken once: it does not leak into a later open', async () => {
+        setQuickExpensePrefill({ description: 'Suya' });
+        await openPrefilled();
+        expect(nameInput().props.value).toBe('Suya');
+        expect(takeQuickExpensePrefill()).toBeNull();
+    });
+
+    it('ignores values the sheet cannot use', async () => {
+        setQuickExpensePrefill({ amount: -5, description: '   ', category: 'Coffee' });
+        await open();
+        expect(amountInput().props.value).toBe('');
+        expect(nameInput().props.value).toBe('');
+        expect(screen.getByText('Food')).toBeTruthy();
+    });
+
+    it('an ordinary open starts empty', async () => {
+        await open();
+        expect(amountInput().props.value).toBe('');
+        expect(nameInput().props.value).toBe('');
     });
 });
 

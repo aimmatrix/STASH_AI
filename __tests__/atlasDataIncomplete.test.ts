@@ -160,3 +160,35 @@ it('replaces a breakdown introduction with the actual category and merchant amou
     expect(reply.text_reply).toContain('Next step:');
     expect(reply.text_reply).not.toMatch(/:\s*$/);
 });
+
+// Review MM-1 / MM-3 / MM-4: what the server needs to count the days ahead.
+describe('getAtlasResponse — allowance, irregular pay and runway fields', () => {
+    beforeEach(() => invokeMock.mockReset());
+
+    it('sends the whole daily allowance next to what is left today', async () => {
+        const parsed = await capturedContext(baseContext({ safe_to_spend_today: 0, daily_allowance: 20 }));
+        expect(parsed.safe_to_spend_today).toBe('£0.00');
+        expect(parsed.daily_allowance).toBe('£20.00');
+    });
+
+    it('leaves salaried users\' context without the new keys', async () => {
+        const parsed = await capturedContext(baseContext());
+        expect(parsed).not.toHaveProperty('daily_allowance');
+        expect(parsed).not.toHaveProperty('pay_frequency');
+        expect(parsed).not.toHaveProperty('stretch_horizon_days');
+    });
+
+    it('marks irregular pay, and the stretch horizon only without an income estimate', async () => {
+        const stretch = await capturedContext(baseContext({ is_irregular_income: true, has_income_estimate: false, stretch_horizon_days: 45 }));
+        expect(stretch.pay_frequency).toBe('irregular');
+        expect(stretch.stretch_horizon_days).toBe(45);
+        const estimate = await capturedContext(baseContext({ is_irregular_income: true, has_income_estimate: true, stretch_horizon_days: 45 }));
+        expect(estimate.pay_frequency).toBe('irregular');
+        expect(estimate).not.toHaveProperty('stretch_horizon_days');
+    });
+
+    it('passes the runway line through as runway_instruction', async () => {
+        const parsed = await capturedContext(baseContext({ runway_note: 'User is on day 10/117 of making GBP 2400.00 last' }));
+        expect(parsed.runway_instruction).toMatch(/day 10\/117/);
+    });
+});

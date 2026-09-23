@@ -5,6 +5,7 @@ import { completeSpendingBreakdown, selectSpendingReview, type SpendingReview } 
 
 import * as Sentry from '@sentry/react-native';
 import { FunctionsHttpError } from '@supabase/supabase-js';
+import { Platform } from 'react-native';
 import type { CurrencyCode } from '../constants/Currencies';
 import { SUPPORTED_CURRENCIES, currencyFractionDigits, currencyMinorUnitFactor } from '../constants/Currencies';
 import { formatBalance } from './banking/trueLayer';
@@ -223,13 +224,83 @@ function mapGeminiClientError(error: unknown, personaLabel = 'Atlas'): string {
     return CLIENT_ERROR_TEXT.network;
 }
 
-export const getFinancialAdvice = async (history: any[], userContext: string, userMessage: string) => {
+export const getFinancialAdvice = async (
+    history: any[],
+    userContext: string,
+    userMessage: string,
+    // The AI Whisper passes WHISPER_CLIENT_CAPS (it can read the v2 JSON reply).
+    // Other callers (the payday line) send none and keep getting plain text.
+    opts?: { clientCaps?: readonly string[] },
+) => {
     try {
-        return await invokeGeminiProxy('chat', { history, userContext, userMessage });
+        return await invokeGeminiProxy('chat', {
+            history,
+            userContext,
+            userMessage,
+            ...(opts?.clientCaps?.length
+                ? { client_caps: [...opts.clientCaps], client_build: currentClientBuild() }
+                : {}),
+        });
     } catch (error: unknown) {
         return mapGeminiClientError(error, 'Atlas');
     }
 };
+
+// ── Capabilities (client-contract.md §CAPABILITY GATING) ─────────────────────
+//
+// payload.client_caps tells the server what this build can render, so it only
+// sends shapes the build understands. Old servers ignore the field. Never
+// change what a name means: a changed shape gets a new name.
+
+/** Sent on every atlas_chat TEXT turn (Atlas and Solon). Voice turns send none. */
+export const ATLAS_CLIENT_CAPS: readonly string[] = [
+    'envelope.v1',
+    'type.chat', 'type.simulation', 'type.cascade', 'type.affordability', 'type.complaint',
+    'places.v1', 'verdict.v1',
+    'proposal.log_transaction', 'proposal.create_pot', 'proposal.contribute_to_goal',
+    'proposal.update_budget', 'proposal.create_goal', 'proposal.shopping_list',
+    'proposal.log_transactions',
+    'proposal.delete_transaction', 'proposal.edit_transaction',
+    'proposal.set_category_budget',
+    'affordability_result.v1',
+];
+
+/** Sent by the AI Whisper on `chat`: it reads a {text, action} JSON reply. */
+export const WHISPER_CLIENT_CAPS: readonly string[] = ['whisper.v2'];
+
+export interface ClientBuild {
+    app_version: string | null;
+    build: string | null;
+    platform: string;
+}
+
+/**
+ * Which binary is asking, for server telemetry only (the server never gates
+ * on it). expo-application is required lazily so a test or a runtime without
+ * the native module still gets a payload instead of a crash.
+ */
+export function currentClientBuild(): ClientBuild {
+    let appVersion: string | null = null;
+    let build: string | null = null;
+    try {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const Application = require('expo-application') as {
+            nativeApplicationVersion?: string | null;
+            nativeBuildVersion?: string | null;
+        };
+        appVersion = Application.nativeApplicationVersion?.trim() || null;
+        build = Application.nativeBuildVersion?.trim() || null;
+    } catch {
+        /* native module unavailable — telemetry only, send what we have */
+    }
+    let platform = 'unknown';
+    try {
+        platform = Platform.OS;
+    } catch {
+        /* mocked react-native without Platform */
+    }
+    return { app_version: appVersion, build, platform };
+}
 
 export { buildGroupChatTranscript } from './groupChatTranscript';
 
@@ -542,7 +613,8 @@ const SYMBOL_TO_CODE: Record<string, string> = {
     'naira': 'NGN', 'ngn': 'NGN',
     'dirham': 'AED', 'dirhams': 'AED', 'aed': 'AED',
     'riyal': 'SAR', 'riyals': 'SAR', 'sar': 'SAR',
-    'lira': 'TRY', 'try': 'TRY',
+    // No lowercase 'try' ("can I try…"); the code TRY still matches.
+    'lira': 'TRY',
     'cedi': 'GHS', 'cedis': 'GHS', 'ghs': 'GHS',
     'shilling': 'KES', 'shillings': 'KES', 'kes': 'KES',
     'peso': 'MXN', 'pesos': 'MXN',
@@ -554,6 +626,37 @@ const SYMBOL_TO_CODE: Record<string, string> = {
     'cad': 'CAD', 'aud': 'AUD', 'nzd': 'NZD', 'sgd': 'SGD', 'hkd': 'HKD',
 };
 
+// Currency words that are also everyday English ("I won", "is that real",
+// "won't"). They count only with their country in front; the ISO code
+// (KRW / BRL) still matches on its own.
+const QUALIFIED_CURRENCY_WORDS: Record<string, RegExp> = {
+    won: /\b(?:south\s+)?korean\s+won\b/,
+    real: /\bbrazilian\s+real\b/,
+};
+
+function escapeRegExp(s: string): string {
+    return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+interface CurrencyMention { code: string; index: number }
+
+/** Whole-word currency names in a lowercased message ("brand" is not "rand"). */
+function currencyWordMentions(lower: string): CurrencyMention[] {
+    const mentions: CurrencyMention[] = [];
+    for (const [word, code] of Object.entries(SYMBOL_TO_CODE)) {
+        if (word.length <= 2) continue;
+        const pattern = QUALIFIED_CURRENCY_WORDS[word] ?? new RegExp(`\\b${escapeRegExp(word)}\\b`);
+        const hit = pattern.exec(lower);
+        if (hit) mentions.push({ code, index: hit.index });
+    }
+    return mentions;
+}
+
+// First amount in the message. Starts on a digit, so a stray comma is never an
+// amount; a comma only counts as a thousands separator ("1,500"). A k suffix
+// means thousands ("5k naira").
+const AMOUNT_PATTERN = /(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(\s?k\b)?/i;
+
 // Three-letter ISO codes we explicitly support
 const KNOWN_CODES = new Set([
     'USD','GBP','EUR','JPY','CAD','AUD','CHF','CNY','INR','PKR','NGN',
@@ -563,45 +666,59 @@ const KNOWN_CODES = new Set([
 ]);
 
 /**
- * Detects whether a message is asking about currency exchange.
- * Returns { from, to, amount } if detected, otherwise null.
+ * Detects whether a message is asking about currency exchange: exchange intent
+ * AND two different currencies named. Returns { from, to, amount } or null.
+ * A message naming one currency is never a rate question here, so "what's my
+ * savings rate?" or "how much is this £40 jacket?" never fetch an FX rate.
+ * Exported for tests.
  */
-function detectCurrencyQuery(msg: string): { from: string; to: string; amount: number } | null {
-    const m = msg.toLowerCase();
-
+export function detectCurrencyQuery(msg: string): { from: string; to: string; amount: number } | null {
     // Must contain exchange/convert intent
     const hasIntent = /(exchange|convert|how much is|worth in|equal|equivalent|in [a-z]+\?|to [a-z]+\?|what.{0,15}rate|what.{0,15}worth|how many|change .{0,20}to|swap .{0,20}to)/i.test(msg);
     if (!hasIntent) return null;
 
-    // Extract all ISO code tokens
-    const codeMatches = [...msg.matchAll(/\b([A-Z]{3})\b/g)]
-        .map(m => m[1])
-        .filter(c => KNOWN_CODES.has(c));
+    const mentions: CurrencyMention[] = [];
 
-    // Extract symbol tokens
-    const symbolMatches: string[] = [];
+    // ISO code tokens
+    for (const m of msg.matchAll(/\b([A-Z]{3})\b/g)) {
+        if (KNOWN_CODES.has(m[1])) mentions.push({ code: m[1], index: m.index ?? 0 });
+    }
+
+    // Symbol tokens
     for (const [sym, code] of Object.entries(SYMBOL_TO_CODE)) {
-        if (msg.includes(sym) && sym.length <= 2 && !symbolMatches.includes(code)) {
-            symbolMatches.push(code);
-        }
+        const at = sym.length <= 2 ? msg.indexOf(sym) : -1;
+        if (at !== -1) mentions.push({ code, index: at });
     }
 
     // Word currencies (e.g. "dollars to euros")
-    const wordMatches: string[] = [];
-    for (const [word, code] of Object.entries(SYMBOL_TO_CODE)) {
-        if (word.length > 2 && m.includes(word) && !wordMatches.includes(code)) {
-            wordMatches.push(code);
-        }
+    mentions.push(...currencyWordMentions(msg.toLowerCase()));
+
+    // One entry per currency at its first mention, in message order.
+    const firstMention = new Map<string, number>();
+    for (const { code, index } of mentions) {
+        const seen = firstMention.get(code);
+        if (seen === undefined || index < seen) firstMention.set(code, index);
     }
+    const ordered = [...firstMention.entries()]
+        .map(([code, index]) => ({ code, index }))
+        .sort((a, b) => a.index - b.index);
+    if (ordered.length < 2) return null;
 
-    const all = [...new Set([...codeMatches, ...symbolMatches, ...wordMatches])];
-    if (all.length < 2) return null;
+    const amtMatch = AMOUNT_PATTERN.exec(msg);
+    let amount = 1;
+    // "from" is the currency the amount is written in: the mention nearest the
+    // amount ("how many naira is £20" converts FROM pounds). No amount → the
+    // first mention.
+    let from = ordered[0];
+    if (amtMatch) {
+        amount = parseFloat(`${amtMatch[1].replace(/,/g, '')}${amtMatch[2] ?? ''}`);
+        if (amtMatch[3]) amount *= 1000;
+        const at = amtMatch.index;
+        from = ordered.reduce((best, m) => (Math.abs(m.index - at) < Math.abs(best.index - at) ? m : best));
+    }
+    const to = ordered.find(m => m.code !== from.code)!;
 
-    // Extract numeric amount (first number in the message)
-    const amtMatch = msg.match(/[\d,]+(?:\.\d+)?/);
-    const amount = amtMatch ? parseFloat(amtMatch[0].replace(/,/g, '')) : 1;
-
-    return { from: all[0], to: all[1], amount: isNaN(amount) || amount <= 0 ? 1 : amount };
+    return { from: from.code, to: to.code, amount: isNaN(amount) || amount <= 0 ? 1 : amount };
 }
 
 /**
@@ -806,6 +923,12 @@ export interface AtlasResponse {
      * already bought). Validated by lib/solon/verdictSignal.ts.
      */
     verdict?: SolonVerdictSignal | null;
+    /**
+     * The server's purchase-check verdict (DECISIONS `affordability_result`,
+     * version 1), exactly as it arrived in the envelope. Opaque here: it is
+     * untrusted until lib/affordabilityResult.ts parses it. null when absent.
+     */
+    affordability_result?: unknown;
 }
 
 export interface AtlasFinancialContext {
@@ -846,6 +969,10 @@ export interface AtlasFinancialContext {
     all_obligations: { name: string; total_amount: number; next_due_date: string; frequency: string }[];
     subscriptions?: { merchant: string; amount: number; cycle: string }[];
     user_name?: string;
+    // The day's whole allowance before today's spending (lib/safeToSpend.ts or
+    // runway dailyAllowance). safe_to_spend_today is what is LEFT today, so the
+    // server needs this to count the days ahead. Omitted when unknown.
+    daily_allowance?: number | null;
     // Irregular-income flags so Atlas adjusts framing
     is_irregular_income?: boolean;
     has_income_estimate?: boolean;
@@ -1013,65 +1140,6 @@ export interface AtlasFinancialContext {
     merchant_averages?: MerchantAverage[];
 }
 
-/**
- * Detect currency query, using the user's configured currency as fallback
- * when fewer than 2 currencies are mentioned in the message.
- */
-function detectCurrencyQueryWithFallback(
-    msg: string,
-    userCurrencyCode: string,
-): { from: string; to: string; amount: number } | null {
-    const result = detectCurrencyQuery(msg);
-    if (result) return result;
-
-    // If the user has exchange intent but didn't specify both currencies,
-    // use their configured currency as base and a common counterpart.
-    const hasIntent = /(exchange|convert|rate|rates|how much is|worth in|currency|how many|what.{0,15}worth|change .{0,15}to|swap)/i.test(msg);
-    if (!hasIntent) return null;
-
-    // Try to find at least one currency in the message
-    const codeMatches = [...msg.matchAll(/\b([A-Z]{3})\b/g)]
-        .map(m => m[1])
-        .filter(c => KNOWN_CODES.has(c));
-
-    const symbolMatches: string[] = [];
-    for (const [sym, code] of Object.entries(SYMBOL_TO_CODE)) {
-        if (msg.includes(sym) && sym.length <= 2 && !symbolMatches.includes(code)) {
-            symbolMatches.push(code);
-        }
-    }
-
-    const wordMatches: string[] = [];
-    const lower = msg.toLowerCase();
-    for (const [word, code] of Object.entries(SYMBOL_TO_CODE)) {
-        if (word.length > 2 && lower.includes(word) && !wordMatches.includes(code)) {
-            wordMatches.push(code);
-        }
-    }
-
-    const found = [...new Set([...codeMatches, ...symbolMatches, ...wordMatches])];
-
-    if (found.length === 1) {
-        // User mentioned one currency — pair with their configured currency
-        const other = found[0];
-        const base = userCurrencyCode.toUpperCase();
-        return {
-            from: base === other ? other : base,
-            to: base === other ? (other === 'USD' ? 'EUR' : 'USD') : other,
-            amount: 1,
-        };
-    }
-
-    if (found.length === 0) {
-        // User just asked about "exchange rates" generically — show their currency vs USD
-        const base = userCurrencyCode.toUpperCase();
-        const target = base === 'USD' ? 'EUR' : 'USD';
-        return { from: base, to: target, amount: 1 };
-    }
-
-    return null;
-}
-
 // Lives in lib/nearbyTypes.ts so the goal-chat hook can validate persisted
 // places_data rows without importing this module's Gemini surface.
 
@@ -1120,6 +1188,9 @@ export const getAtlasResponse = async (
     },
 ): Promise<AtlasReply> => {
     const cs = context.currency_symbol;
+    // Money in contextJSON keeps the currency's own decimals (OMR has 3), so
+    // the server never quotes a rounded baisa figure back (review MM-10).
+    const moneyDp = currencyFractionDigits(context.currency_code);
     const verifiedPurchaseProjection = (() => {
         if (!isHypotheticalSpendQuestion(userMessage)) return null;
         const amount = extractHypotheticalAmount(userMessage, context.currency_symbol, context.currency_code);
@@ -1157,7 +1228,7 @@ export const getAtlasResponse = async (
     // If the user is asking about currency exchange, fetch a live rate and inject it.
     // Resolved BEFORE contextJSON so a failed rate lookup can be declared in
     // data_incomplete_fields rather than silently answered around.
-    const exchangeQuery = detectCurrencyQueryWithFallback(userMessage, context.currency_code);
+    const exchangeQuery = detectCurrencyQuery(userMessage);
     let exchangeRateNote: string | null = null;
     if (exchangeQuery) {
         exchangeRateNote = await fetchLiveExchangeRate(
@@ -1191,9 +1262,9 @@ export const getAtlasResponse = async (
             : null,
         current_date: currentDate,
         current_month: currentMonth,
-        wallet_balance: `${cs}${context.wallet_balance.toFixed(2)}`,
+        wallet_balance: `${cs}${context.wallet_balance.toFixed(moneyDp)}`,
         monthly_income: context.monthly_income > 0
-            ? `${cs}${context.monthly_income.toFixed(2)}`
+            ? `${cs}${context.monthly_income.toFixed(moneyDp)}`
             : 'not provided',
         // How money reaches this user. Omitted entirely for salaried users so the
         // existing prompt is byte-identical for them.
@@ -1201,29 +1272,40 @@ export const getAtlasResponse = async (
             ? { income_mode: context.income_mode, income_mode_instruction: context.income_mode_note }
             : {}),
         ...(context.runway_note ? { runway_instruction: context.runway_note } : {}),
+        // Irregular pay has no payday: the server must not state the cashflow
+        // cycle end as one, and stretch mode spreads cash over its horizon.
+        ...(context.is_irregular_income
+            ? {
+                pay_frequency: 'irregular',
+                ...(context.has_income_estimate ? {} : { stretch_horizon_days: context.stretch_horizon_days ?? 30 }),
+            }
+            : {}),
+        ...(typeof context.daily_allowance === 'number' && Number.isFinite(context.daily_allowance)
+            ? { daily_allowance: `${cs}${Math.max(0, context.daily_allowance).toFixed(moneyDp)}` }
+            : {}),
         currency: context.currency_code,
         region: context.region,
-        safe_to_spend_today: `${cs}${context.safe_to_spend_today.toFixed(2)}`,
-        true_safe_to_spend: `${cs}${context.true_safe_to_spend.toFixed(2)}`,
-        spent_this_month: `${cs}${context.spent_this_month.toFixed(2)}`,
-        total_locked_in_pots: `${cs}${context.total_locked_in_pots.toFixed(2)}`,
+        safe_to_spend_today: `${cs}${context.safe_to_spend_today.toFixed(moneyDp)}`,
+        true_safe_to_spend: `${cs}${context.true_safe_to_spend.toFixed(moneyDp)}`,
+        spent_this_month: `${cs}${context.spent_this_month.toFixed(moneyDp)}`,
+        total_locked_in_pots: `${cs}${context.total_locked_in_pots.toFixed(moneyDp)}`,
         upcoming_obligations_30d: context.upcoming_obligations.map(o => ({
             name: o.name,
-            amount: `${cs}${o.total_amount.toFixed(2)}`,
+            amount: `${cs}${o.total_amount.toFixed(moneyDp)}`,
             due: o.next_due_date,
         })),
-        upcoming_obligations_total: `${cs}${context.upcoming_obligations_total.toFixed(2)}`,
+        upcoming_obligations_total: `${cs}${context.upcoming_obligations_total.toFixed(moneyDp)}`,
         future_obligations: context.all_obligations
             .filter(o => !context.upcoming_obligations.some(u => u.name === o.name))
             .map(o => ({
                 name: o.name,
-                amount: `${cs}${o.total_amount.toFixed(2)}`,
+                amount: `${cs}${o.total_amount.toFixed(moneyDp)}`,
                 frequency: o.frequency,
                 due: o.next_due_date,
             })),
         savings_pots: context.pots.map(p => ({
             name: p.name,
-            saved: `${cs}${p.amount_locked.toFixed(2)}`,
+            saved: `${cs}${p.amount_locked.toFixed(moneyDp)}`,
         })),
         // Sorted HIGH → MEDIUM → LOW so the model reads the goals that matter
         // first; `priority` is stated explicitly so it can say "your HIGH-priority
@@ -1237,9 +1319,9 @@ export const getAtlasResponse = async (
                 name: g.name,
                 priority: coerceGoalPriority(g.priority),
                 ...(g.is_shared ? { type: 'shared' } : {}),
-                target: `${cs}${g.target_amount.toFixed(2)}`,
-                saved: `${cs}${g.current_amount.toFixed(2)}`,
-                remaining: `${cs}${Math.max(0, g.target_amount - g.current_amount).toFixed(2)}`,
+                target: `${cs}${g.target_amount.toFixed(moneyDp)}`,
+                saved: `${cs}${g.current_amount.toFixed(moneyDp)}`,
+                remaining: `${cs}${Math.max(0, g.target_amount - g.current_amount).toFixed(moneyDp)}`,
                 ...(g.target_date ? {
                     deadline: new Date(g.target_date).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }),
                     months_remaining: Math.max(1, Math.ceil((new Date(g.target_date).getTime() - Date.now()) / (1000 * 60 * 60 * 24 * 30))),
@@ -1262,7 +1344,7 @@ export const getAtlasResponse = async (
                     // which is null when daysLeft < 7). Uses the raw daysLeft, not
                     // Math.ceil(weeks), so it reflects the true requirement.
                     const weeklySaveNeeded = pace.daysLeft > 0
-                        ? `${cs}${(Math.max(0, g.target_amount - g.current_amount) / (pace.daysLeft / 7)).toFixed(2)}`
+                        ? `${cs}${(Math.max(0, g.target_amount - g.current_amount) / (pace.daysLeft / 7)).toFixed(moneyDp)}`
                         : null;
                     // days_to_goal_at_current_pace: how many days until the goal is
                     // fully funded at the priority-weighted daily reservation pace.
@@ -1282,7 +1364,7 @@ export const getAtlasResponse = async (
                     return {
                         type: 'event',
                         days_away: pace.daysLeft,
-                        needs_per_week: pace.showWeekly ? `${cs}${pace.perWeek.toFixed(2)}` : null,
+                        needs_per_week: pace.showWeekly ? `${cs}${pace.perWeek.toFixed(moneyDp)}` : null,
                         behind_pace: pace.behind,
                         weekly_save_needed: weeklySaveNeeded,
                         days_to_goal_at_current_pace: daysToGoalAtCurrentPace,
@@ -1291,7 +1373,7 @@ export const getAtlasResponse = async (
             })),
         active_subscriptions: (context.subscriptions ?? []).map(s => ({
             merchant: s.merchant,
-            amount: `${cs}${s.amount.toFixed(2)}/${s.cycle}`,
+            amount: `${cs}${s.amount.toFixed(moneyDp)}/${s.cycle}`,
         })),
         // Credit cards (account_type='CREDIT_CARD' in bank_accounts).
         // balance_minor for cards is DEBT, not cash. All *_minor values are minor units (pence).
@@ -1420,8 +1502,8 @@ export const getAtlasResponse = async (
                 new Set(rows.map(d => d.strategy).filter((v): v is 'avalanche' | 'snowball' => v != null)),
             );
             return {
-                total_debt: `${cs}${totalDebt.toFixed(2)}`,
-                total_minimum_payments: `${cs}${totalMinimums.toFixed(2)}`,
+                total_debt: `${cs}${totalDebt.toFixed(moneyDp)}`,
+                total_minimum_payments: `${cs}${totalMinimums.toFixed(moneyDp)}`,
                 weighted_avg_apr: weightedAvgApr,
                 strategy: strategies.length === 1 ? strategies[0] : null,
                 count: rows.length,
@@ -1435,17 +1517,17 @@ export const getAtlasResponse = async (
                     })
                     .map(d => ({
                         name: d.name,
-                        balance: `${cs}${(Number(d.amount_locked) || 0).toFixed(2)}`,
+                        balance: `${cs}${(Number(d.amount_locked) || 0).toFixed(moneyDp)}`,
                         apr_pct: d.interest_rate ?? null,
                         minimum_payment: d.minimum_payment != null
-                            ? `${cs}${Number(d.minimum_payment).toFixed(2)}`
+                            ? `${cs}${Number(d.minimum_payment).toFixed(moneyDp)}`
                             : null,
                         // Precomputed so Atlas QUOTES interest instead of doing
                         // arithmetic. Simple APR/12 on purpose — it must match
                         // the number DebtPayoffPlan/debtProjection show in-app,
                         // even though overdrafts below use compound EAR.
                         est_monthly_interest: d.interest_rate != null && (Number(d.amount_locked) || 0) > 0
-                            ? `${cs}${((Number(d.amount_locked) * Number(d.interest_rate)) / 100 / 12).toFixed(2)}`
+                            ? `${cs}${((Number(d.amount_locked) * Number(d.interest_rate)) / 100 / 12).toFixed(moneyDp)}`
                             : null,
                     })),
             };
@@ -1593,20 +1675,20 @@ export const getAtlasResponse = async (
                 window: `last ${context.category_spending_history.months} calendar months`,
                 months_covered: context.category_spending_history.months_covered,
                 latest_month_partial: context.category_spending_history.latest_month_partial,
-                total_spend: `${cs}${context.category_spending_history.total.toFixed(2)}`,
+                total_spend: `${cs}${context.category_spending_history.total.toFixed(moneyDp)}`,
                 by_category: context.category_spending_history.by_category
                     .slice(0, 12)
                     .map(c => ({
                         category: c.category,
-                        total: `${cs}${c.total.toFixed(2)}`,
-                        monthly_average: `${cs}${c.monthly_average.toFixed(2)}`,
+                        total: `${cs}${c.total.toFixed(moneyDp)}`,
+                        monthly_average: `${cs}${c.monthly_average.toFixed(moneyDp)}`,
                         share_pct: c.share_pct,
                     })),
                 by_month: context.category_spending_history.by_month.map(m => ({
                     month: m.label,
-                    total: `${cs}${m.total.toFixed(2)}`,
+                    total: `${cs}${m.total.toFixed(moneyDp)}`,
                     by_category: Object.fromEntries(
-                        Object.entries(m.by_category).map(([k, v]) => [k, `${cs}${v.toFixed(2)}`]),
+                        Object.entries(m.by_category).map(([k, v]) => [k, `${cs}${v.toFixed(moneyDp)}`]),
                     ),
                 })),
             }
@@ -1615,8 +1697,8 @@ export const getAtlasResponse = async (
         merchant_averages: (context.merchant_averages ?? []).map(m => ({
             merchant: m.merchant,
             visits: m.visits,
-            avg_amount: `${cs}${m.avg_amount.toFixed(2)}`,
-            total: `${cs}${m.total.toFixed(2)}`,
+            avg_amount: `${cs}${m.avg_amount.toFixed(moneyDp)}`,
+            total: `${cs}${m.total.toFixed(moneyDp)}`,
         })),
     }, null, 2);
 
@@ -1661,6 +1743,12 @@ export const getAtlasResponse = async (
             ...(isAtlasTextTurn && opts?.roastMode === true && opts?.roastLevel !== undefined
                 ? { roast_level: opts.roastLevel }
                 : {}),
+            // What this build renders, on every TEXT turn (Atlas and Solon).
+            // A voice call only speaks text_reply, so it declares nothing and
+            // the server keeps it on plain text.
+            ...(opts?.voiceCall !== true ? { client_caps: [...ATLAS_CLIENT_CAPS] } : {}),
+            // Telemetry only; the server never gates on it.
+            client_build: currentClientBuild(),
         });
 
         // Robustly extract JSON — handles code fences, leading/trailing text, and nested braces
@@ -1776,11 +1864,16 @@ export const getAtlasResponse = async (
             // malformed venue never reaches PlacesCard.
             places_data: normalizeNearbyPlacesData(atlasChatData?.places_data),
             // Re-validated from the raw envelope — a malformed proposal becomes
-            // null (no card) rather than a half-formed write.
-            action_proposal: parseActionProposal(parsed.action_proposal),
+            // null (no card) rather than a half-formed write. The wallet
+            // currency sets the amount cap (NGN allows up to 100,000,000).
+            action_proposal: parseActionProposal(parsed.action_proposal, context.currency_code),
             // Solon's decision tag. Atlas never carries one (the server strips
             // it), and a malformed value renders no tag rather than a wrong one.
             verdict: persona === 'solon' ? parseSolonVerdict(parsed.verdict) : null,
+            // Passed through raw: lib/affordabilityResult.ts validates it at
+            // the render site. Only a client declaring affordability_result.v1
+            // is ever sent one.
+            affordability_result: parsed.affordability_result ?? null,
         };
     } catch (error: any) {
         if (__DEV__) console.warn(`[${persona === 'solon' ? 'Solon' : 'Atlas'}] Error: ${error.message}`);

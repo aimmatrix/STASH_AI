@@ -26,12 +26,14 @@ import {
 } from './voice/whisper';
 import { stopVoicePlayback } from './voice/tts';
 import { acquireExpenseAudio } from './voice/expenseAudioGuard';
+import { createSpeechRecording } from './voice/recordingOptions';
 import {
     appendTurn,
     createSpeechGate,
     detectSwallowedBrainError,
     isBlankTranscript,
     looksLikeSilenceHallucination,
+    shouldCheckEarly,
     shouldEndpoint,
     type ChatTurn,
     type VoiceCallState,
@@ -81,10 +83,6 @@ const ATLAS_TIMEOUT_MS = 20_000;
 /** Delay before speaking a thinking filler during a slow brain turn. */
 export const THINKING_FILLER_DELAY_MS = 2_500;
 
-const METERED_PRESET: Audio.RecordingOptions = {
-    ...Audio.RecordingOptionsPresets.HIGH_QUALITY,
-    isMeteringEnabled: true,
-};
 
 export type CallState = VoiceCallState;
 
@@ -150,6 +148,15 @@ export async function startListening(opts: {
     // Safe for foreground listening feedback; do not use for speaker barge-in.
     onSpeechStart?: () => void;
     thresholdDb?: number;
+    /**
+     * Completion check (lib/voice/earlyTurn.ts). When set, the listen ends as
+     * soon as shouldCheckEarly says so and hands the clip to `onEarly` INSTEAD
+     * of onSilence; the caller transcribes it and reopens the mic for the rest
+     * of the hold. Omit for the full-hold behaviour.
+     */
+    earlyCheck?: { onEarly: (uri: string, durationMs: number, utteranceLenMs: number) => void };
+    /** Give up after this long with no speech (default NO_SPEECH_TIMEOUT_MS). */
+    noSpeechTimeoutMs?: number;
 }): Promise<void> {
     // Claim a new listen generation up-front. Any previous listen's still-firing
     // metering ticks or in-flight createAsync now belong to an OLDER generation
@@ -163,6 +170,9 @@ export async function startListening(opts: {
     if (stopHandle) { clearTimeout(stopHandle); stopHandle = null; }
 
     const speechThreshold = typeof opts.thresholdDb === 'number' ? opts.thresholdDb : SPEECH_THRESHOLD_DB;
+    const noSpeechTimeoutMs = typeof opts.noSpeechTimeoutMs === 'number' && opts.noSpeechTimeoutMs > 0
+        ? opts.noSpeechTimeoutMs
+        : NO_SPEECH_TIMEOUT_MS;
 
     const ok = await ensureMicPermission();
     if (!ok) {
@@ -189,7 +199,7 @@ export async function startListening(opts: {
     // the silence clock (the "listened too long" symptom).
     const gate = createSpeechGate({ thresholdDb: speechThreshold });
 
-    const finalize = async (reason: 'silence' | 'noSpeech') => {
+    const finalize = async (reason: 'silence' | 'noSpeech' | 'early') => {
         if (resolved) return;
         resolved = true;
         currentForceSend = null;
@@ -206,6 +216,8 @@ export async function startListening(opts: {
 
         if (reason === 'noSpeech') {
             opts.onNoSpeech();
+        } else if (reason === 'early' && opts.earlyCheck) {
+            opts.earlyCheck.onEarly(uri, durationMs, Math.max(0, lastSpeechAt - firstSpeechAt));
         } else {
             opts.onSilence(uri, durationMs);
         }
@@ -220,8 +232,9 @@ export async function startListening(opts: {
     };
 
     try {
-        const { recording: rec } = await Audio.Recording.createAsync(
-            METERED_PRESET,
+        // 16 kHz mono speech preset (lib/voice/recordingOptions.ts): Whisper
+        // hears the same thing at a quarter of the upload.
+        const { recording: rec } = await createSpeechRecording(
             (status) => {
                 if (!status.isRecording || resolved || myGen !== listenGeneration) return;
                 const m = typeof status.metering === 'number' ? status.metering : -160;
@@ -247,6 +260,19 @@ export async function startListening(opts: {
                 const now = Date.now();
                 const elapsed = now - startedAt;
 
+                // Completion check: hand the clip over early so a finished
+                // question need not wait out the whole thinking hold (the caller
+                // reopens the mic, so a mid-thought pause still survives).
+                if (opts.earlyCheck && hasSpoken && shouldCheckEarly({
+                    elapsedMs: elapsed,
+                    msSinceLastSpeech: now - lastSpeechAt,
+                    hadSpeech: hasSpoken,
+                    utteranceLenMs: lastSpeechAt - firstSpeechAt,
+                })) {
+                    void finalize('early');
+                    return;
+                }
+
                 // Wait through natural thinking pauses; silence itself must not
                 // make a short answer count as a long utterance.
                 if (hasSpoken && shouldEndpoint({
@@ -268,7 +294,7 @@ export async function startListening(opts: {
                 }
 
                 // Give up if no speech detected at all.
-                if (!hasSpoken && elapsed > NO_SPEECH_TIMEOUT_MS) {
+                if (!hasSpoken && elapsed > noSpeechTimeoutMs) {
                     void finalize('noSpeech');
                 }
             },
@@ -300,7 +326,7 @@ export async function startListening(opts: {
             stopHandle = setTimeout(() => {
                 void finalize('silence');
             }, Math.max(1, MAX_RECORDING_MS + 1000 - (Date.now() - startedAt)));
-        }, NO_SPEECH_TIMEOUT_MS + 1000);
+        }, noSpeechTimeoutMs + 1000);
     } catch (err) {
         if (recording === myRec) recording = null;
         opts.onError(err instanceof Error ? err : new Error(String(err)));

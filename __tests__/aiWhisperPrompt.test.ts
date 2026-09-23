@@ -1,32 +1,11 @@
-import { buildFirstImpressionPrompt, buildStandardPrompt } from '../lib/aiWhisperPrompt';
+import {
+    buildStandardPrompt,
+    parseWhisperAction,
+    parseWhisperReply,
+    serializeWhisperReply,
+} from '../lib/aiWhisperPrompt';
 
 describe('aiWhisperPrompt', () => {
-    describe('buildFirstImpressionPrompt', () => {
-        const result = buildFirstImpressionPrompt({
-            primaryIntent: 'Save for a trip to Japan',
-            weeklyAllowance: 150,
-            currencyCode: 'GBP',
-        });
-
-        it('does not re-declare a role that conflicts with the server persona', () => {
-            expect(result.context).not.toMatch(/Act as/i);
-            expect(result.prompt).not.toMatch(/Act as/i);
-            expect(result.context).not.toMatch(/Role:/i);
-            expect(result.prompt).not.toMatch(/Role:/i);
-        });
-
-        it('does not reference Time of Day', () => {
-            expect(result.context).not.toMatch(/Time of Day/i);
-            expect(result.prompt).not.toMatch(/Time of Day/i);
-        });
-
-        it('includes the currency symbol via formatted allowance and the goal', () => {
-            expect(result.context).toContain('£150');
-            expect(result.context).toContain('Save for a trip to Japan');
-            expect(result.prompt).toContain('Save for a trip to Japan');
-        });
-    });
-
     describe('buildStandardPrompt', () => {
         const manyTransactions = Array.from({ length: 8 }, (_, i) => ({
             description: `Purchase ${i + 1}`,
@@ -88,6 +67,96 @@ describe('aiWhisperPrompt', () => {
                 currencyCode: 'GBP',
             });
             expect(noTxns.context).not.toContain('Recent transactions');
+        });
+
+        it('keeps the two literals the server fingerprints a Whisper call by', () => {
+            // client-contract.md §4: the server tells the Whisper apart from the
+            // payday line by these exact strings. Rewording either silently
+            // drops every Whisper back to the generic chat prompt.
+            expect(result.context).toContain('Weekly Total Limit:');
+            expect(result.prompt).toContain("You have the user's weekly spending and savings goals above.");
+        });
+    });
+
+    describe('parseWhisperReply (whisper.v2)', () => {
+        it('reads a v2 reply with a log_expense action and its prefill', () => {
+            const raw = JSON.stringify({
+                text: 'Nothing logged since Tuesday. Chicken Republic again?',
+                action: {
+                    kind: 'log_expense',
+                    label: 'Log it',
+                    prefill: { amount: 3500, description: 'Chicken Republic', category: 'Food' },
+                },
+            });
+            expect(parseWhisperReply(raw)).toEqual({
+                text: 'Nothing logged since Tuesday. Chicken Republic again?',
+                action: {
+                    kind: 'log_expense',
+                    label: 'Log it',
+                    prefill: { amount: 3500, description: 'Chicken Republic', category: 'Food' },
+                },
+            });
+        });
+
+        it('reads open_atlas and open_budgets, and ignores a prefill on them', () => {
+            expect(parseWhisperReply('{"text":"Food is running hot.","action":{"kind":"open_budgets","label":"Edit budget","prefill":{"amount":5}}}'))
+                .toEqual({ text: 'Food is running hot.', action: { kind: 'open_budgets', label: 'Edit budget', prefill: null } });
+            expect(parseWhisperReply('{"text":"Ask me before the weekend.","action":{"kind":"open_atlas","label":"Ask Atlas","prefill":null}}').action)
+                .toEqual({ kind: 'open_atlas', label: 'Ask Atlas', prefill: null });
+        });
+
+        it('keeps the text and drops the button when action is null or malformed', () => {
+            expect(parseWhisperReply('{"text":"On track today.","action":null}')).toEqual({ text: 'On track today.', action: null });
+            expect(parseWhisperReply('{"text":"On track.","action":{"kind":"delete_everything","label":"Go"}}').action).toBeNull();
+            expect(parseWhisperReply('{"text":"On track.","action":"log_expense"}').action).toBeNull();
+            expect(parseWhisperReply('{"text":"On track.","action":[1]}').action).toBeNull();
+        });
+
+        it('falls back to plain text for a plain reply, broken JSON, or JSON without text', () => {
+            expect(parseWhisperReply('  You have £12 left for today.  ')).toEqual({ text: 'You have £12 left for today.', action: null });
+            expect(parseWhisperReply('{"text":"cut off')).toEqual({ text: '{"text":"cut off', action: null });
+            // A legacy text_reply envelope is left for the caller's scrubAtlasReply.
+            const legacy = '{"type":"chat","text_reply":"Coffee is 40% of your week."}';
+            expect(parseWhisperReply(legacy)).toEqual({ text: legacy, action: null });
+            expect(parseWhisperReply('{"text":"   ","action":{"kind":"open_atlas"}}').action).toBeNull();
+            expect(parseWhisperReply('')).toEqual({ text: '', action: null });
+        });
+
+        it('unwraps a code-fenced v2 reply', () => {
+            const fenced = '```json\n{"text":"Log lunch?","action":{"kind":"log_expense","label":"Log it","prefill":null}}\n```';
+            expect(parseWhisperReply(fenced)).toEqual({
+                text: 'Log lunch?',
+                action: { kind: 'log_expense', label: 'Log it', prefill: null },
+            });
+        });
+
+        it('falls back to the default label when the label is missing, empty or too long', () => {
+            expect(parseWhisperAction({ kind: 'open_atlas' })).toEqual({ kind: 'open_atlas', label: null, prefill: null });
+            expect(parseWhisperAction({ kind: 'open_atlas', label: '   ' })?.label).toBeNull();
+            expect(parseWhisperAction({ kind: 'open_atlas', label: 'x'.repeat(25) })?.label).toBeNull();
+            expect(parseWhisperAction({ kind: 'open_atlas', label: 'x'.repeat(24) })?.label).toBe('x'.repeat(24));
+        });
+
+        it('keeps only valid prefill fields', () => {
+            const action = (prefill: unknown) => parseWhisperAction({ kind: 'log_expense', label: 'Log it', prefill });
+            expect(action({ amount: -5, description: '', category: 7 })?.prefill).toBeNull();
+            expect(action({ amount: '3500' })?.prefill).toBeNull();
+            expect(action({ amount: Number.NaN })?.prefill).toBeNull();
+            expect(action({ amount: 200_000_000 })?.prefill).toBeNull();
+            expect(action({ amount: 4.5, description: 'x'.repeat(81) })?.prefill).toEqual({ amount: 4.5 });
+            expect(action({ description: '  Greggs  ' })?.prefill).toEqual({ description: 'Greggs' });
+            expect(action(null)?.prefill).toBeNull();
+        });
+
+        it('round-trips through the day cache, and old plain-text cache entries still read', () => {
+            const withAction = {
+                text: 'Log lunch?',
+                action: { kind: 'log_expense' as const, label: null, prefill: { amount: 6 } },
+            };
+            expect(parseWhisperReply(serializeWhisperReply(withAction))).toEqual(withAction);
+            // No action → stored as plain text, byte-identical to the old cache format.
+            expect(serializeWhisperReply({ text: 'On track.', action: null })).toBe('On track.');
+            expect(parseWhisperReply('On track.')).toEqual({ text: 'On track.', action: null });
         });
     });
 });

@@ -2639,9 +2639,9 @@ export default function DashboardScreen() {
               weeklySpending={d.weeklySpending}
               categoryBudgets={d.categoryBudgets}
               goals={goals}
-              primaryIntent={d.primaryIntent}
               userId={user?.id}
               onPress={handleWhisperWeeklyRecap}
+              onOpenBudgets={handleOpenBudgetModal}
             />
           </View>
         );

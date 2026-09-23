@@ -169,6 +169,18 @@ export function screen(
  */
 export type ProPlan = 'monthly' | 'annual' | 'student_monthly' | 'student_annual' | 'lifetime';
 
+/**
+ * Where an expense was logged from, stamped on `transaction_logged`.
+ * lib/afterExpenseLogged.ts's ExpenseLogSurface (voice and Atlas) is a subset,
+ * pinned by __tests__/transactionLoggedSurface.test.ts.
+ */
+export type TransactionLogSurface =
+  | 'quick_expense'
+  | 'siri'
+  | 'dictation'
+  | 'atlas_proposal'
+  | 'atlas_affordability';
+
 export const Analytics = {
   // Auth
   signUp: () => track('sign_up'),
@@ -242,11 +254,14 @@ export const Analytics = {
 
   // Core actions
   // Exact amounts intentionally never leave the device — banded via amountBand().
-  transactionLogged: (props: { category: string; amount: number; currency?: string }) =>
+  // `surface` (optional) says where the expense was logged, so logging can be
+  // split by surface; call sites that pass none send no `surface` key at all.
+  transactionLogged: (props: { category: string; amount: number; currency?: string | null; surface?: TransactionLogSurface }) =>
     track('transaction_logged', {
       category: props.category,
       amount_band: amountBand(props.amount),
       currency: props.currency ?? null,
+      ...(props.surface ? { surface: props.surface } : {}),
     }),
   potCreated: () => track('pot_created'),
   // Shake-to-log gesture: opt-in toggles and each recognised shake that opened

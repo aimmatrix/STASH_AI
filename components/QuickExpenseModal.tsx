@@ -55,6 +55,7 @@ import { TextInput } from './TextInput';
 import { Text } from './Text';
 import { border, surface, text } from '../constants/designTokens';
 import { isKnownCategory, suggestCategory } from '../lib/categorySuggest';
+import { takeQuickExpensePrefill } from '../lib/quickExpensePrefill';
 import { cacheCategory } from '../lib/merchantCategoryCache';
 import { useAuth } from '../context/AuthContext';
 import { openGlobalPaywall } from '../context/ProStatusContext';
@@ -96,6 +97,16 @@ interface QuickExpenseModalProps {
     suspended?: boolean;
 }
 
+// Where an expense goes until its name says otherwise (same as TransactionBottomSheet).
+const DEFAULT_CATEGORY = 'Food';
+
+/** The category the name points to (recents → learned → keyword rules), else the default. */
+function suggestedCategory(name: string, recents: RecentMerchant[]): Promise<string> {
+    return suggestCategory(name, recents)
+        .then((suggestion) => suggestion?.category ?? DEFAULT_CATEGORY)
+        .catch(() => DEFAULT_CATEGORY);
+}
+
 export function QuickExpenseModal({ visible, onClose, suspended = false }: QuickExpenseModalProps) {
     const shown = visible && !suspended;
     const { user } = useAuth();
@@ -134,7 +145,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
 
     const [merchant, setMerchant] = useState('');
     const [amount, setAmount] = useState('');
-    const [category, setCategory] = useState('Food');
+    const [category, setCategory] = useState(DEFAULT_CATEGORY);
     const [loading, setLoading] = useState(false);
     const [bankAccounts, setBankAccounts] = useState<BankAccountOption[]>([]);
     const [selectedBankAccountId, setSelectedBankAccountId] = useState<string | null>(null);
@@ -156,23 +167,44 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
     resetReceiptRef.current = receipt.reset;
 
     const amountRef = useRef<TextInput>(null);
+    // True when this open arrived fully prefilled (amount AND name), so the
+    // amount pad stays down and Save is in reach, like a recent chip tap.
+    const prefilledRef = useRef(false);
 
     // Reset the form whenever the sheet opens; the amount pad comes up right away.
+    // A caller that knows what's being logged (the AI Whisper's "Log a spend")
+    // leaves a one-shot prefill (lib/quickExpensePrefill.ts), taken here.
     useEffect(() => {
         if (visible) {
             setMerchant('');
             setAmount('');
-            setCategory('Food');
+            setCategory(DEFAULT_CATEGORY);
             setSelectedBankAccountId(null);
             setCategoryTouched(false);
             setLoading(false);
             setSaved(false);
             resetReceiptRef.current();
+
+            const prefill = takeQuickExpensePrefill();
+            const prefillName = typeof prefill?.description === 'string' ? prefill.description.trim() : '';
+            const prefillAmount = formatRecentAmount(Number(prefill?.amount));
+            if (prefillName) setMerchant(prefillName);
+            if (prefillAmount) setAmount(prefillAmount);
+            // A named category is a choice already made: the name-based
+            // suggestion must not replace it.
+            const prefillCategory = prefill?.category;
+            if (isKnownCategory(prefillCategory)) {
+                setCategory(prefillCategory);
+                setCategoryTouched(true);
+            }
+            prefilledRef.current = !!prefillName && !!prefillAmount;
         }
     }, [visible]);
 
     useEffect(() => {
-        if (!shown) return;
+        // Keyed on `shown`: the pad comes up again when a vault unlock
+        // un-suspends the sheet, unless this open arrived prefilled.
+        if (!shown || prefilledRef.current) return;
         // Give the overlay animation time to finish before focusing.
         const timer = setTimeout(() => amountRef.current?.focus(), 350);
         return () => clearTimeout(timer);
@@ -212,13 +244,20 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
     // Auto-pick a category from the typed name (recent history → what they
     // chose for it before → keyword rules), debounced so it settles after
     // typing stops. Stops the moment the user picks a category themselves.
+    // A name that no longer points anywhere goes back to the default rather
+    // than keeping a stale guess ("Glo" → Bills must not survive into
+    // "Glory's Kitchen").
     const suggestSeq = useRef(0);
     useEffect(() => {
         if (!visible || categoryTouched) return;
         const seq = ++suggestSeq.current;
         const timer = setTimeout(() => {
-            suggestCategory(merchant, recentMerchants).then((suggestion) => {
-                if (!suggestion || seq !== suggestSeq.current) return;
+            suggestCategory(merchant, recentMerchants).catch(() => null).then((suggestion) => {
+                if (seq !== suggestSeq.current) return;
+                if (!suggestion) {
+                    setCategory(DEFAULT_CATEGORY);
+                    return;
+                }
                 setCategory((current) => {
                     if (current !== suggestion.category) {
                         Analytics.quickExpenseCategorySuggested({ source: suggestion.source });
@@ -270,6 +309,12 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
         }
         if (!user) return;
 
+        // The suggestion settles 250 ms after typing stops, so a quick Save
+        // (Return on the name field saves) asks for it directly instead of
+        // filing a stale category. A category they picked always wins.
+        const saveCategory = categoryTouched ? category : await suggestedCategory(merchant.trim(), recentMerchants);
+        setCategory(saveCategory);
+
         // ONE idempotency key per save attempt, minted before the first
         // network call and reused by the offline-queue fallback (localId ===
         // opId, so the flush re-sends this same external_id).
@@ -294,7 +339,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                     user_id: user.id,
                     amount: -Math.abs(amountValue),
                     merchant: merchant.trim(),
-                    category,
+                    category: saveCategory,
                     type: 'expense',
                     created_at: new Date().toISOString(),
                     queued_at: new Date().toISOString(),
@@ -302,9 +347,9 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                 await enqueue(offlineTxn);
                 await refreshPendingCount();
                 await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-                setRecentMerchants(rememberRecentMerchant(user.id, merchant.trim(), category, amountValue));
-                void cacheCategory(merchant.trim(), category);
-                Analytics.transactionLogged({ category, amount: amountValue, currency: currencySymbol });
+                setRecentMerchants(rememberRecentMerchant(user.id, merchant.trim(), saveCategory, amountValue));
+                void cacheCategory(merchant.trim(), saveCategory);
+                Analytics.transactionLogged({ category: saveCategory, amount: amountValue, currency: currencySymbol, surface: 'quick_expense' });
                 markActivatedOnce('transaction_logged').catch(() => {});
                 void bumpLoggingStreak(user?.id ?? '').catch(() => {});
                 void claimReferrerRewardOnce();
@@ -324,13 +369,13 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
         // ── Online path: optimistic — close modal instantly, run insert in
         // background, invalidate caches so the next focus refetches with
         // the new expense included. Failure → alert + restore caches.
-        const expenseSnapshot = { merchant: merchant.trim(), amount, category, bankAccountId: selectedBankAccountId };
+        const expenseSnapshot = { merchant: merchant.trim(), amount, category: saveCategory, bankAccountId: selectedBankAccountId };
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         // Optimistic, like the close: a failed insert alerts the user to
         // retry, and the chip is exactly what they'd retry with.
-        setRecentMerchants(rememberRecentMerchant(user.id, expenseSnapshot.merchant, category, amountValue));
+        setRecentMerchants(rememberRecentMerchant(user.id, expenseSnapshot.merchant, saveCategory, amountValue));
         // Teach the suggester: next time this name is typed, this category wins.
-        void cacheCategory(expenseSnapshot.merchant, category);
+        void cacheCategory(expenseSnapshot.merchant, saveCategory);
         await showSaved();
         handleClose();
 
@@ -385,7 +430,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                 };
                 await enqueue(offlineTxn);
                 await refreshPendingCount();
-                Analytics.transactionLogged({ category: expenseSnapshot.category, amount: amountValue, currency: currencySymbol });
+                Analytics.transactionLogged({ category: expenseSnapshot.category, amount: amountValue, currency: currencySymbol, surface: 'quick_expense' });
                 markActivatedOnce('transaction_logged').catch(() => {});
                 void bumpLoggingStreak(user?.id ?? '').catch(() => {});
                 void claimReferrerRewardOnce();
@@ -458,7 +503,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                 }
             }
 
-            Analytics.transactionLogged({ category: expenseSnapshot.category, amount: amountValue, currency: currencySymbol });
+            Analytics.transactionLogged({ category: expenseSnapshot.category, amount: amountValue, currency: currencySymbol, surface: 'quick_expense' });
             markActivatedOnce('transaction_logged').catch(() => {});
             void bumpLoggingStreak(user?.id ?? '').catch(() => {});
             void claimReferrerRewardOnce();

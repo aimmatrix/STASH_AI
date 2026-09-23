@@ -14,7 +14,7 @@ const deleted: { table: string; filters: Record<string, unknown> }[] = [];
 const calls: string[] = [];
 type TxnRow = Record<string, unknown> & { id: string };
 const mockState = {
-    categoryFailure: false, savedCategories: [] as Record<string, unknown>[], paymentFailure: false, readFailure: false,
+    categoryFailure: false, savedCategories: [] as Record<string, unknown>[], paymentFailure: false, profileFailure: false, readFailure: false,
     completed: false, savedPayments: [] as Record<string, unknown>[],
     /** The live transactions table, for check-before-insert and the dedup index. */
     transactions: [] as TxnRow[],
@@ -90,6 +90,9 @@ jest.mock('../lib/supabase', () => {
             },
             update: (row: Record<string, unknown>) => {
                 calls.push(`${table}:update`);
+                if (table === 'profiles' && mockState.profileFailure) {
+                    return { eq: async () => ({ error: new Error('profile write failed') }) };
+                }
                 updated.push({ table, ...row });
                 op = 'update';
                 patch = row;
@@ -105,6 +108,7 @@ jest.mock('../lib/supabase', () => {
 
 import { suggestCategoryBudget } from '../lib/plan/planBudgetBuilder';
 import { savePlan } from '../lib/plan/planPersist';
+import { subscribeToProfileChanges } from '../lib/profileEvents';
 import type { PlanDraft } from '../components/onboarding/plan/types';
 
 const TODAY = '2026-09-07';
@@ -137,6 +141,7 @@ beforeEach(() => {
     mockState.spendInsertFailure = false;
     mockState.insertCalls = 0;
     mockState.paymentFailure = false;
+    mockState.profileFailure = false;
     mockState.categoryFailure = false;
     mockState.savedCategories = [];
     mockState.readFailure = false;
@@ -454,4 +459,30 @@ describe('savePlan spends', () => {
             now.mockRestore();
         }
     });
+});
+
+test('tells the root providers to re-read once the profile write has landed, never before', async () => {
+    // CurrencyProvider and IncomeModeProvider read the profile at sign-in, before
+    // this save set its currency and income mode (__tests__/currencyProviderRefresh).
+    const heard = jest.fn();
+    const unsubscribe = subscribeToProfileChanges(heard);
+    try {
+        mockState.categoryFailure = true;
+        await expect(savePlan('user-1', draftWith('1000'), { today: TODAY })).rejects.toThrow();
+        mockState.categoryFailure = false;
+        mockState.profileFailure = true;
+        await expect(savePlan('user-1', draftWith('1000'), { today: TODAY })).rejects.toThrow();
+        mockState.profileFailure = false;
+        expect(heard).not.toHaveBeenCalled();
+
+        await savePlan('user-1', draftWith('1000'), { today: TODAY });
+        expect(heard).toHaveBeenCalledTimes(1);
+
+        // A finished account is left untouched, but the providers still re-read:
+        // a retry lands here when the first write committed and its response was lost.
+        await expect(savePlan('user-1', draftWith('1000'), { today: TODAY })).resolves.toBe(false);
+        expect(heard).toHaveBeenCalledTimes(2);
+    } finally {
+        unsubscribe();
+    }
 });

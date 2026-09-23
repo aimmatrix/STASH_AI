@@ -250,27 +250,38 @@ describe('gemini proxy boundary guards', () => {
     });
 
     describe('Atlas app knowledge', () => {
+        // The Atlas prompt moved into _shared/atlasPrompt.ts (AI brain v2); the
+        // proxy only reads the secret and passes it on the turn.
+        const promptSource = fs.readFileSync(
+            path.join(process.cwd(), 'supabase/functions/_shared/atlasPrompt.ts'),
+            'utf8',
+        );
+
         it('only describes bank linking when OPEN_BANKING_ENABLED is set', () => {
             expect(source).toContain("const OPEN_BANKING_ENABLED = Deno.env.get('OPEN_BANKING_ENABLED') === 'true';");
-            expect(source).toContain('${OPEN_BANKING_ENABLED ? OB_LINE : NO_OB_LINE}');
-            expect(source).toContain('- YOUR ACCOUNTS: Stash does not connect to banks right now.');
+            expect(source).toContain('openBankingEnabled: OPEN_BANKING_ENABLED,');
+            expect(promptSource).toContain('${input.openBankingEnabled === true ? OPEN_BANKING_LINE : NO_OPEN_BANKING_LINE}');
+            expect(promptSource).toContain('- BANK LINKING: no bank linking works in Stash right now');
+            expect(promptSource).toContain('"Track a credit card manually" or "Track a debit card manually"');
             // The TrueLayer walkthrough exists only in the gated constant.
-            expect(source.split('Tap "Connect a bank"').length - 1).toBe(1);
+            expect(source).not.toContain('Tap "Connect a bank"');
+            expect(promptSource.split('Tap "Connect a bank"').length - 1).toBe(1);
         });
 
         it('states the free scan and the default reminder unconditionally (BUILD_SPEC §6 W9)', () => {
             const scanFact = 'Every account gets one free screenshot scan (plus one while signing up); after that screenshot scanning is part of Stash Pro. Typing a spend is always free.';
             const reminderFact = 'New accounts get a daily logging reminder at 8:30pm; change it or turn it off in Profile → Notifications → Daily logging reminder.';
             // Appended to the existing SCAN EXPENSES and NOTIFICATIONS lines, once each.
-            expect(source).toContain(`for review before saving. ${scanFact}\n`);
-            expect(source).toContain(`or iOS Settings → Stash AI → Notifications. ${reminderFact}\n`);
-            expect(source.split(scanFact).length - 1).toBe(1);
-            expect(source.split(reminderFact).length - 1).toBe(1);
+            expect(promptSource).toContain(`for review before saving. ${scanFact}\n`);
+            expect(promptSource).toContain(`or iOS Settings → Stash AI → Notifications. ${reminderFact}\n`);
+            expect(promptSource.split(scanFact).length - 1).toBe(1);
+            expect(promptSource.split(reminderFact).length - 1).toBe(1);
             // No deploy-time switch hides them: a switch nobody is told to flip
             // would ship an Atlas that never states either fact.
+            expect(promptSource).not.toContain('UK_ACTIVATION_KNOWLEDGE_ENABLED');
             expect(source).not.toContain('UK_ACTIVATION_KNOWLEDGE_ENABLED');
-            const scanLine = source.split('\n').find((l) => l.startsWith('- SCAN EXPENSES:')) ?? '';
-            const notifLine = source.split('\n').find((l) => l.startsWith('- NOTIFICATIONS:')) ?? '';
+            const scanLine = promptSource.split('\n').find((l) => l.startsWith('- SCAN EXPENSES:')) ?? '';
+            const notifLine = promptSource.split('\n').find((l) => l.startsWith('- NOTIFICATIONS:')) ?? '';
             expect(scanLine).toContain(scanFact);
             expect(notifLine).toContain(reminderFact);
             expect(`${scanLine}${notifLine}`).not.toContain('${');
@@ -286,5 +297,42 @@ describe('gemini proxy boundary guards', () => {
         expect(auditCase).toContain('nextStep');
         expect(auditCase).toContain("cycle === 'yearly'");
         expect(auditCase).toContain('alternatives');
+    });
+
+    it('starts the user-signal queries only after the rate limit, entitlement and quota gates (review SEC-2/R4)', () => {
+        const handler = source.slice(source.indexOf('Deno.serve(async (req: Request)'));
+        const firstSignals = handler.indexOf('fetchUserSignals(');
+        expect(firstSignals).toBeGreaterThan(-1);
+        for (const gate of ['assertUserRateLimit(', 'reconcileProEntitlement(', "rpc('consume_solon_call'", "rpc('consume_atlas_message'", "rpc('consume_free_action'"]) {
+            const at = handler.indexOf(gate);
+            expect(at).toBeGreaterThan(-1);
+            expect(firstSignals).toBeGreaterThan(at);
+        }
+        // Still ahead of the profile and region reads it runs alongside.
+        expect(firstSignals).toBeLessThan(handler.indexOf('const getProfileRegionCode'));
+    });
+
+    it('keeps a usable Atlas reply when the strict turn or its regenerate fails, inside the budget (review R1/R3)', () => {
+        const start = source.indexOf("case 'atlas_chat':");
+        const atlasCase = source.slice(start, source.indexOf("case 'monthly_audit':"));
+        expect(atlasCase).toContain('strictReplyWithSalvage({');
+        expect(atlasCase).toContain('salvage: toolSalvage');
+        expect(atlasCase).toContain('minStrictMs: ATLAS_STRICT_MIN_MS');
+        expect(atlasCase).toContain('regenerateHeadroomMs: ATLAS_RETRY_HEADROOM_MS');
+        expect(atlasCase).not.toMatch(/const again = \(await strictTurn\(\)\)/);
+    });
+
+    it('stops an abandoned tool loop before its next tool call or shared write (review SEC-3/R2)', () => {
+        for (const marker of ['async (model, signal) => {', 'async (toolModel, signal) => {']) {
+            const at = source.indexOf(marker);
+            expect(at).toBeGreaterThan(-1);
+            const loop = source.slice(at, at + 8_000);
+            expect(loop).toContain('!signal.aborted; round++');
+            // After the Places search returns and before nearby state is written.
+            const search = loop.indexOf('executeNearbyFoodSearch(');
+            const check = loop.indexOf('if (signal.aborted) return res;', search);
+            expect(check).toBeGreaterThan(search);
+            expect(check).toBeLessThan(loop.indexOf('nearbyReplyState.attempted = true', search));
+        }
     });
 });

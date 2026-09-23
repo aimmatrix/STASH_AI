@@ -183,9 +183,15 @@ export function useDashboardLayout(
         // Mirror the server layout into the local cache for the next cold start.
         saveDashboardLayout(uid, remote.layout).catch(() => {});
       } else {
-        // Confirmed no server layout yet → seed it from local so other devices inherit it.
+        // Confirmed no server layout yet → seed it from a SAVED local layout so
+        // other devices inherit it. Never seed the defaults: a server copy reads
+        // back as customised forever after, so a default computed from an income
+        // mode that hadn't landed yet (a new student still 'unset' → salary) would
+        // pin that user to the wrong layout. Other devices derive defaults themselves.
         reportModeApplied(gen, !local.customized);
-        saveRemoteLayout(uid, { order: local.order, hidden: local.hidden }).catch(() => {});
+        if (local.customized) {
+          saveRemoteLayout(uid, { order: local.order, hidden: local.hidden }).catch(() => {});
+        }
       }
     } catch {
       // best-effort; local layout already applied
@@ -196,6 +202,22 @@ export function useDashboardLayout(
   useEffect(() => {
     load();
   }, [load, userId]); // re-load when userId changes
+
+  // The income mode can land AFTER the first load — IncomeModeProvider re-reads
+  // it once onboarding's savePlan writes 'irregular' — and until then 'unset'
+  // yields the salary default. A user still on defaults must follow the mode
+  // that settles, so re-load when the mode's default actually changes. Re-loading
+  // (rather than patching state here) also supersedes a load still in flight
+  // that was computed from the old mode. A saved layout is left alone; it is
+  // offered the new default via suggestModeLayout instead.
+  const defaultKey = `${def.order.join(',')}|${def.hidden.join(',')}`;
+  const defaultKeyRef = useRef(defaultKey);
+  useEffect(() => {
+    if (defaultKeyRef.current === defaultKey) return;
+    defaultKeyRef.current = defaultKey;
+    if (customized || dirtyRef.current) return;
+    load();
+  }, [defaultKey, customized, load]);
 
   // Derived Set — cheap to recompute from the small array
   const hidden = useMemo(() => new Set<DashboardWidgetId>(hiddenArr), [hiddenArr]);
