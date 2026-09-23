@@ -63,23 +63,31 @@ export const IncomeModeProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const [incomeSources, setIncomeSourcesState] = useState<IncomeSource[]>([]);
     const [loading, setLoading] = useState(true);
 
+    // Bumped by every read, by sign-out and by a saved selection. Only the newest
+    // read may show its answer, so a slow one can't bring back an older mode, a
+    // signed-out account's, or undo the user's own choice.
+    const readSeq = React.useRef(0);
+    // The account whose mode is on screen; null until a read lands.
+    const shownFor = React.useRef<string | null>(null);
+
     const refresh = useCallback(async () => {
+        const seq = ++readSeq.current;
         try {
+            // No session here is not a sign-out (getSession can come back empty
+            // for a moment): only the SIGNED_OUT event below resets the mode.
             const { data: { session } } = await supabase.auth.getSession();
             const user = session?.user;
-            if (!user) {
-                setIncomeModeState('unset');
-                setIncomeSourcesState([]);
-                setLoading(false);
-                return;
-            }
+            if (!user) return;
 
-            const { data: profile } = await supabase
+            const { data: profile, error } = await supabase
                 .from('profiles')
                 .select('income_mode, income_sources')
                 .eq('id', user.id)
                 .single();
+            // A failed read keeps what's shown.
+            if (error || seq !== readSeq.current) return;
 
+            shownFor.current = user.id;
             const sources = normalizeIncomeSources(profile?.income_sources);
             const mode = isIncomeMode(profile?.income_mode) ? profile.income_mode : 'unset';
             setIncomeSourcesState(sources);
@@ -103,22 +111,37 @@ export const IncomeModeProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }, []);
 
     useEffect(() => {
-        refresh();
+        void refresh();
     }, [refresh]);
 
     // Reset on sign-out / account switch so a root-mounted provider can't leak the
-    // previous account's answer into the next session.
+    // previous account's answer into the next session. TOKEN_REFRESHED fires
+    // often, so it only reads when no read has landed for this account yet (the
+    // launch read failed or ran offline).
     useEffect(() => {
-        const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
+        const showUnset = () => {
+            readSeq.current += 1;
+            shownFor.current = null;
+            copyModeReportedRef.current = null;
+            setIncomeModeState('unset');
+            setIncomeSourcesState([]);
+        };
+        const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+            const userId = session?.user?.id ?? null;
             if (event === 'SIGNED_OUT') {
-                copyModeReportedRef.current = null;
-                setIncomeModeState('unset');
-                setIncomeSourcesState([]);
+                showUnset();
                 setLoading(false);
                 return;
             }
+            // Not awaited: supabase-js holds its auth lock while this callback
+            // runs, and getSession() inside refresh waits for that lock.
             if (event === 'SIGNED_IN' || event === 'USER_UPDATED') {
-                refresh();
+                // Someone else signing in over a live session: never show them
+                // the last account's mode, even if their read then fails.
+                if (shownFor.current && shownFor.current !== userId) showUnset();
+                void refresh();
+            } else if (event === 'TOKEN_REFRESHED' && userId && shownFor.current !== userId) {
+                void refresh();
             }
         });
         return () => subscription.unsubscribe();
@@ -152,6 +175,9 @@ export const IncomeModeProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             if (mode !== incomeMode) {
                 Analytics.incomeModeChanged({ from: incomeMode, to: mode, surface });
             }
+            // A read that began before this save must not put the old mode back.
+            readSeq.current += 1;
+            shownFor.current = user.id;
             setIncomeModeProperty(user.id, mode);
             setIncomeSourcesState(normalized);
             setIncomeModeState(mode);
