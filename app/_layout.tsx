@@ -78,7 +78,7 @@ import {
   type ResponseHandler,
   type TapDeps,
 } from '../lib/notificationTap';
-import { shouldShowUsernameGate } from '../lib/usernameGate';
+import { isUsernameGateCandidate, shouldShowUsernameGate } from '../lib/usernameGate';
 import { refreshScanAllowance } from '../lib/scanAllowance';
 import { syncAnalyticsTraits } from '../lib/analyticsTraits';
 import "../global.css";
@@ -558,18 +558,51 @@ try {
   console.error('[envCheck] Missing required env vars — app may not function correctly:', err);
 }
 
+/**
+ * The account's username as the server has it, read once per candidate user.
+ * null until a read succeeds; a failed or offline read never answers, so the
+ * gate stays down.
+ */
+function useServerUsername(userId: string | null): { userId: string; username: string | null } | null {
+  const [answer, setAnswer] = useState<{ userId: string; username: string | null } | null>(null);
+  useEffect(() => {
+    if (!userId) return;
+    let alive = true;
+    (async () => {
+      try {
+        const { data, error } = await supabase.from('profiles').select('username').eq('id', userId).maybeSingle();
+        if (!alive || error) return;
+        const row = data as { username?: string | null } | null;
+        setAnswer({ userId, username: row?.username ?? null });
+      } catch {
+        // Offline or timed out: no answer, no gate.
+      }
+    })();
+    return () => { alive = false; };
+  }, [userId]);
+  return answer && answer.userId === userId ? answer : null;
+}
+
 function UsernameGateMount() {
   const { user, isLoading, username, hasCompletedOnboarding, signOut } = useAuth();
-  if (isLoading || !user) return null;
-  // Wait until the profile fetch completes before deciding to show the gate.
-  // Without this guard, every cold start flashes the modal for a beat because
-  // applySession() flips isLoading→false before fetchProfileStatus() has
-  // populated `username`. `hasCompletedOnboarding` is set in the same
-  // post-fetch step, so it is the "profile loaded" signal (null = loading).
+  const userId = user?.id ?? null;
   // Only the LEGACY cohort is gated: accounts created before the username step
   // existed (2026-05-18). The plan flow never asks for a username, so new
   // sign-ups must never see this form (D17).
-  if (!shouldShowUsernameGate({ createdAt: user.created_at, hasCompletedOnboarding, username })) return null;
+  const candidate = !isLoading && !!userId
+    && isUsernameGateCandidate({ createdAt: user?.created_at, hasCompletedOnboarding, username });
+  // A null `username` from AuthContext is not proof: a slow or offline launch
+  // answers onboarding from cache and never reads the profile fields. So the
+  // form waits for the server to confirm there is no username. It also keeps
+  // the form from flashing while the profile loads.
+  const server = useServerUsername(candidate ? userId : null);
+  if (!candidate || !user) return null;
+  if (!shouldShowUsernameGate({
+    createdAt: user.created_at,
+    hasCompletedOnboarding,
+    username: server ? server.username : username,
+    profileFieldsLoaded: server !== null,
+  })) return null;
   return (
     <Modal
       visible
@@ -585,7 +618,7 @@ function UsernameGateMount() {
 }
 
 function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
-  const { isLoading, user } = useAuth();
+  const { isLoading, user, sessionCheckTimedOut } = useAuth();
   const { notifyUnlock } = useBiometricUnlock();
   useInAppChatNotifier();
   // Effects key on these, never on the `user` object (re-issued on every token
@@ -597,6 +630,10 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
   // auth loads, this component renders a loading view instead of the Stack, and
   // router.push before the Stack mounts throws.
   const tapReadyUserId = isLoading ? null : realUserId;
+  // Taps are held only while auth is still resolving (including a timed-out
+  // restore behind the retry banner). Settled with no real account, they are
+  // dropped, so another account's notification never lands in the next login.
+  const tapAuthPending = isLoading || sessionCheckTimedOut;
   const [quickExpenseVisible, setQuickExpenseVisible] = useState(false);
   const quickExpenseVisibleRef = useRef(false);
   const [quickSubscriptionVisible, setQuickSubscriptionVisible] = useState(false);
@@ -636,8 +673,8 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
   }, [openQuickSubscription]);
 
   // AppsFlyer: start the SDK once the app is actually interactive, not at
-  // module load. There is no tracking (ATT) prompt any more (D16, 2026-09-23):
-  // it popped over the Welcome screen, and the SDK starts without IDFA. No user
+  // module load, so nothing it does lands on the splash screen (whether it
+  // asks for tracking permission first is lib/appsflyer.ts's call). No user
   // needed: the install is what's being attributed, and sign-in later attaches
   // the customer user id via identifyUser(). No-ops entirely on Android, in
   // Expo Go, and in any build without the AppsFlyer keys.
@@ -820,15 +857,17 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
   // Notification taps. One handler per RootLayoutNav (lib/notificationTap.ts):
   // it handles each tap once (a launch tap arrives through both the cold-start
   // pickup and the listener), clears the handled response so it can't be
-  // routed again, and queues taps that land before a real user is signed in
-  // and the navigator is up (a cold-start tap lands while auth is still
-  // loading). Its deps are read from a ref updated every render, so the listener is
-  // registered once and a token refresh never re-registers it. All TurboModule
+  // routed again, and queues taps that land while auth is still resolving (a
+  // cold-start tap lands while auth is still loading). Once auth settles with
+  // no real account, held and new taps are dropped. Its deps are read from a
+  // ref updated every render, so the listener is registered once and a token
+  // refresh never re-registers it. All TurboModule
   // and AsyncStorage calls are wrapped: on iOS 26 + new architecture these can
   // throw ObjC exceptions from the native queue at cold start (see crash
   // 72D1C937 on build 1.0.0(1)).
   const tapDeps: TapDeps = {
     getUserId: () => tapReadyUserId,
+    isAuthPending: () => tapAuthPending,
     openLog: openLogEntry,
     openQuickAdd: () => {
       if (!quickExpenseVisibleRef.current) openQuickExpense();
@@ -884,12 +923,12 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
     };
   }, []);
 
-  // Route taps that arrived before a real user was signed in and loaded.
+  // Route taps held while auth resolved, or drop them if it settled without a
+  // real account.
   useEffect(() => {
-    if (!tapReadyUserId) return;
     if (!tapHandlerRef.current) tapHandlerRef.current = createResponseHandler(forwardTapDeps(tapDepsRef));
     tapHandlerRef.current.flush();
-  }, [tapReadyUserId]);
+  }, [tapReadyUserId, tapAuthPending]);
 
   // FIX (BUG-26-9): pick up the Siri-Shortcut deep-link flags set by the
   // stashai://quick-expense and stashai://quick-subscription handlers in the

@@ -15,9 +15,11 @@ function response(identifier: string, date: number, data: unknown) {
 
 function makeDeps(overrides: Partial<TapDeps> = {}) {
     let userId: string | null = 'user-1';
+    let pending = false;
     const tracked: TrackCall[] = [];
     const deps = {
         getUserId: jest.fn(() => userId),
+        isAuthPending: jest.fn(() => pending),
         openLog: jest.fn(async () => 'scanner' as const),
         openQuickAdd: jest.fn(),
         markWeeklyRecap: jest.fn(),
@@ -32,6 +34,7 @@ function makeDeps(overrides: Partial<TapDeps> = {}) {
         deps,
         tracked,
         setUser(id: string | null) { userId = id; },
+        setPending(value: boolean) { pending = value; },
     };
 }
 
@@ -198,20 +201,22 @@ describe('createResponseHandler', () => {
         expect(deps.openReview).toHaveBeenCalledTimes(52);
     });
 
-    it('queues taps until a user is signed in, then routes them on flush', async () => {
-        const { deps, tracked, setUser } = makeDeps();
+    it('queues taps while auth resolves, then routes them on flush', async () => {
+        const { deps, tracked, setUser, setPending } = makeDeps();
         setUser(null);
+        setPending(true);
         const handler = createResponseHandler(deps);
         const tap = response('daily-log:user-1', 7, { action: 'scan_expenses' });
         handler.handle(tap, true);
         handler.handle(tap, false); // same tap via the listener: deduped in the queue
-        handler.flush(); // still no user: stays queued
+        handler.flush(); // still resolving: stays queued
 
         expect(deps.openLog).not.toHaveBeenCalled();
         expect(deps.clearLast).not.toHaveBeenCalled();
         expect(tracked).toEqual([]);
 
         setUser('user-1');
+        setPending(false);
         handler.flush();
         await flushPromises();
         expect(deps.openLog).toHaveBeenCalledTimes(1);
@@ -226,15 +231,81 @@ describe('createResponseHandler', () => {
     });
 
     it('keeps at most 5 queued taps, dropping the oldest', () => {
-        const { deps, setUser } = makeDeps();
+        const { deps, tracked, setUser, setPending } = makeDeps();
         setUser(null);
+        setPending(true);
         const handler = createResponseHandler(deps);
-        for (let i = 0; i < 7; i += 1) handler.handle(response(`q${i}`, 1, { action: 'rate_app' }), false);
+        // q0..q6, each with its own type so the tracked kind names the tap.
+        for (let i = 0; i < 7; i += 1) handler.handle(response(`q${i}`, 1, { type: `q${i}` }), false);
         setUser('user-1');
+        setPending(false);
         handler.flush();
-        expect(deps.openReview).toHaveBeenCalledTimes(5);
-        const kinds = (deps.clearLast as jest.Mock).mock.calls.length;
-        expect(kinds).toBe(5);
+        const routed = (deps.typed as jest.Mock).mock.calls.map(([data]) => (data as { type: string }).type);
+        expect(routed).toEqual(['q2', 'q3', 'q4', 'q5', 'q6']);
+        expect(tracked.map((t) => t.kind)).toEqual(['q2', 'q3', 'q4', 'q5', 'q6']);
+        expect(deps.clearLast).toHaveBeenCalledTimes(5);
+    });
+
+    it('drops a tap once auth has settled with no real account (signed out or anonymous)', async () => {
+        const { deps, tracked, setUser } = makeDeps();
+        setUser(null); // settled: nothing pending
+        const handler = createResponseHandler(deps);
+        const tap = response('push-9', 3, { type: 'card_due', accountId: 'acc-of-old-account' });
+        handler.handle(tap, true);
+        expect(deps.clearLast).toHaveBeenCalledTimes(1); // cleared so a later cold start can't replay it
+
+        // The next account to sign in never receives it, even if the listener delivers it again.
+        setUser('user-2');
+        handler.flush();
+        handler.handle(tap, false);
+        await flushPromises();
+        expect(deps.typed).not.toHaveBeenCalled();
+        expect(tracked).toEqual([]);
+    });
+
+    it('drops held taps when auth settles signed out, instead of routing them into the next login', async () => {
+        const { deps, tracked, setUser, setPending } = makeDeps();
+        setUser(null);
+        setPending(true);
+        const handler = createResponseHandler(deps);
+        handler.handle(response('push-1', 1, { action: 'quick_expense' }), true);
+        handler.handle(response('push-2', 2, { action: 'rate_app' }), false);
+
+        setPending(false); // restore finished: no session
+        handler.flush();
+        expect(deps.clearLast).toHaveBeenCalledTimes(2);
+
+        setUser('user-2'); // someone signs in later
+        handler.flush();
+        await flushPromises();
+        expect(deps.openQuickAdd).not.toHaveBeenCalled();
+        expect(deps.openReview).not.toHaveBeenCalled();
+        expect(tracked).toEqual([]);
+    });
+
+    it("never routes another account's logging reminder", async () => {
+        const { deps, tracked, setUser, setPending } = makeDeps();
+        const handler = createResponseHandler(deps);
+
+        // Live: user-1 is signed in and taps a reminder that was scheduled for user-0.
+        handler.handle(response('daily-log:user-0', 10, { action: 'scan_expenses' }), false);
+        await flushPromises();
+        expect(deps.openLog).not.toHaveBeenCalled();
+        expect(deps.clearLast).toHaveBeenCalledTimes(1);
+
+        // Queued while auth resolved, flushed into a different account.
+        setUser(null);
+        setPending(true);
+        handler.handle(response('daily-log:user-0', 11, { action: 'scan_expenses' }), true);
+        handler.handle(response('daily-log:user-1', 11, { action: 'scan_expenses' }), true);
+        setUser('user-1');
+        setPending(false);
+        handler.flush();
+        await flushPromises();
+        expect(deps.openLog).toHaveBeenCalledTimes(1);
+        expect(tracked).toEqual([
+            { action: 'scan_expenses', kind: 'logging_reminder', cold_start: true, destination: 'scanner' },
+        ]);
     });
 
     it('ignores responses without a notification request', () => {
@@ -258,4 +329,12 @@ it('forwardTapDeps calls whatever the ref holds at call time', async () => {
     expect(first.deps.openQuickAdd).not.toHaveBeenCalled();
     expect(second.deps.openQuickAdd).toHaveBeenCalledTimes(1);
     expect(second.tracked).toHaveLength(1);
+
+    // isAuthPending is forwarded too: with no user, the latest deps decide hold vs drop.
+    second.setUser(null);
+    second.setPending(true);
+    handler.handle(response('y', 1, { action: 'rate_app' }), false);
+    expect(second.deps.isAuthPending).toHaveBeenCalled();
+    expect(first.deps.isAuthPending).not.toHaveBeenCalled();
+    expect(second.deps.clearLast).toHaveBeenCalledTimes(1); // held, not dropped
 });

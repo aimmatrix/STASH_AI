@@ -12,7 +12,12 @@
  *   stale response can't be routed twice.
  * - A launch tap arrives through both the cold-start pickup and the listener;
  *   the key once-gate handles it once.
- * - A tap that lands before auth restores is queued and routed on `flush()`.
+ * - A tap that lands while auth is still restoring is queued and routed on
+ *   `flush()`. Once auth has settled with no real account (signed out, or the
+ *   anonymous onboarding session), queued and new taps are dropped: a tap on a
+ *   notification delivered to an earlier account must never be routed into
+ *   whichever account signs in next. A logging reminder (`daily-log:<uid>`)
+ *   is only routed for the account it was scheduled for.
  * - "Log today" taps go to the log-entry target (scanner or quick add), never
  *   a paywall.
  */
@@ -29,6 +34,12 @@ export type NotificationRoute =
 export interface TapDeps {
     /** The signed-in, non-anonymous user id, or null. */
     getUserId(): string | null;
+    /**
+     * True while auth is still resolving: the session is being restored, or a
+     * timed-out restore the user can retry. Taps are held only then; with no
+     * user and nothing pending, a tap is dropped.
+     */
+    isAuthPending(): boolean;
     /** Opens the log-entry target and resolves to where it went. */
     openLog(): Promise<'scanner' | 'quick_add'>;
     openQuickAdd(): void;
@@ -53,6 +64,7 @@ export interface ResponseHandler {
 const MAX_QUEUED = 5;
 const MAX_REMEMBERED = 50;
 const MAX_LABEL = 40;
+const REMINDER_PREFIX = 'daily-log:';
 
 function asRecord(value: unknown): Record<string, unknown> | null {
     return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -107,7 +119,7 @@ export function notificationResponseKey(r: { notification: { date: number; reque
  * Clipped to 40 characters.
  */
 export function notificationKind(identifier: string, data: unknown): string {
-    if (typeof identifier === 'string' && identifier.startsWith('daily-log:')) return 'logging_reminder';
+    if (typeof identifier === 'string' && identifier.startsWith(REMINDER_PREFIX)) return 'logging_reminder';
     if (identifier === 'daily_checkin') return 'checkin';
     const d = asRecord(data);
     if (d?.type === 'lifecycle') return clip(`lifecycle:${nonEmptyString(d.touch) ?? 'unknown'}`);
@@ -137,11 +149,22 @@ function isThenable(value: unknown): value is PromiseLike<unknown> {
     return !!value && typeof (value as { then?: unknown }).then === 'function';
 }
 
+/** The account a logging reminder was scheduled for (`daily-log:<uid>`), or null for any other notification. */
+function reminderOwner(identifier: string): string | null {
+    if (!identifier.startsWith(REMINDER_PREFIX)) return null;
+    const owner = identifier.slice(REMINDER_PREFIX.length);
+    return owner.length > 0 ? owner : null;
+}
+
 /**
- * handle(): no user → queue (max 5, deduped by key); otherwise process.
- * flush(): process the queue once there is a user.
- * Process: once-gate (remembers the last 50 keys) → deps.clearLast() → route →
- * track once the destination is known. Never throws.
+ * handle(): a user → process; auth still pending → queue (max 5, deduped by
+ * key, oldest dropped); auth settled with no user → drop.
+ * flush(): with a user, process the queue; auth still pending, keep it; auth
+ * settled with no user, drop it.
+ * Process: once-gate (remembers the last 50 keys) → deps.clearLast() → drop
+ * another account's logging reminder → route → track once the destination is
+ * known. A dropped tap is remembered and cleared but neither routed nor
+ * tracked. Never throws.
  */
 export function createResponseHandler(deps: TapDeps): ResponseHandler {
     const remembered: string[] = [];
@@ -164,6 +187,14 @@ export function createResponseHandler(deps: TapDeps): ResponseHandler {
         }
     };
 
+    const authPending = (): boolean => {
+        try {
+            return deps.isAuthPending() === true;
+        } catch {
+            return false;
+        }
+    };
+
     const remember = (key: string) => {
         rememberedSet.add(key);
         remembered.push(key);
@@ -173,10 +204,23 @@ export function createResponseHandler(deps: TapDeps): ResponseHandler {
         }
     };
 
+    // Remembered and cleared, so neither the listener nor a later cold-start
+    // pickup can bring it back, but never routed or tracked.
+    const drop = (parsed: ParsedResponse) => {
+        if (rememberedSet.has(parsed.key)) return;
+        remember(parsed.key);
+        attempt(() => deps.clearLast());
+    };
+
     const process = ({ parsed, coldStart }: { parsed: ParsedResponse; coldStart: boolean }) => {
         if (rememberedSet.has(parsed.key)) return;
         remember(parsed.key);
         attempt(() => deps.clearLast());
+
+        // Another account's reminder (delivered before a sign-out) opens the
+        // app and nothing more.
+        const owner = reminderOwner(parsed.identifier);
+        if (owner !== null && owner !== currentUserId()) return;
 
         const data = parsed.data;
         const base = {
@@ -252,19 +296,26 @@ export function createResponseHandler(deps: TapDeps): ResponseHandler {
         handle(response: unknown, coldStart: boolean) {
             const parsed = parseResponse(response);
             if (!parsed || rememberedSet.has(parsed.key)) return;
-            if (!currentUserId()) {
-                if (queue.some((item) => item.parsed.key === parsed.key)) return;
-                queue.push({ parsed, coldStart });
-                if (queue.length > MAX_QUEUED) queue = queue.slice(queue.length - MAX_QUEUED);
+            if (currentUserId()) {
+                process({ parsed, coldStart });
                 return;
             }
-            process({ parsed, coldStart });
+            if (!authPending()) {
+                drop(parsed);
+                return;
+            }
+            if (queue.some((item) => item.parsed.key === parsed.key)) return;
+            queue.push({ parsed, coldStart });
+            if (queue.length > MAX_QUEUED) queue = queue.slice(queue.length - MAX_QUEUED);
         },
         flush() {
-            if (queue.length === 0 || !currentUserId()) return;
+            if (queue.length === 0) return;
+            const hasUser = !!currentUserId();
+            if (!hasUser && authPending()) return;
             const pending = queue;
             queue = [];
-            pending.forEach(process);
+            if (hasUser) pending.forEach(process);
+            else pending.forEach((item) => drop(item.parsed));
         },
     };
 }
@@ -277,6 +328,7 @@ export function createResponseHandler(deps: TapDeps): ResponseHandler {
 export function forwardTapDeps(ref: { readonly current: TapDeps }): TapDeps {
     return {
         getUserId: () => ref.current.getUserId(),
+        isAuthPending: () => ref.current.isAuthPending(),
         openLog: () => ref.current.openLog(),
         openQuickAdd: () => ref.current.openQuickAdd(),
         markWeeklyRecap: () => ref.current.markWeeklyRecap(),

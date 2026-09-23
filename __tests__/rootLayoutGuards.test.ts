@@ -10,12 +10,20 @@ import React from 'react';
 import { render, waitFor } from '@testing-library/react-native';
 import LogTodayScreen from '../app/log-today';
 
-const mockReplace = jest.fn();
-jest.mock('expo-router', () => ({ router: { replace: (...args: unknown[]) => mockReplace(...args) } }));
+// Every navigation call in order, e.g. ['replace', '/(tabs)'], ['push', ...], ['back'], ['quickAdd'].
+const mockNav: unknown[][] = [];
+let mockCanGoBack = false;
+jest.mock('expo-router', () => ({
+    router: {
+        replace: (href: unknown) => { mockNav.push(['replace', href]); },
+        push: (href: unknown) => { mockNav.push(['push', href]); },
+        back: () => { mockNav.push(['back']); },
+        canGoBack: () => mockCanGoBack,
+    },
+}));
 
-const mockRequestQuickExpenseOpen = jest.fn();
 jest.mock('../lib/quickExpenseEvents', () => ({
-    requestQuickExpenseOpen: () => mockRequestQuickExpenseOpen(),
+    requestQuickExpenseOpen: () => { mockNav.push(['quickAdd']); },
 }));
 
 const mockResolveLogTarget = jest.fn();
@@ -54,14 +62,18 @@ describe('app/_layout.tsx guards', () => {
     it('registers the tap listener once ([] deps) and flushes queued taps when a user is ready', () => {
         expect(depsOfEffectContaining('addNotificationResponseReceivedListener(')).toBe('[]');
         expect(depsOfEffectContaining('getLastNotificationResponseAsync()')).toBe('[]');
-        expect(depsOfEffectContaining('tapHandlerRef.current.flush()')).toBe('[tapReadyUserId]');
+        expect(depsOfEffectContaining('tapHandlerRef.current.flush()')).toBe('[tapReadyUserId, tapAuthPending]');
         expect(layout).toContain('createResponseHandler(forwardTapDeps(tapDepsRef))');
     });
 
-    it('holds taps until a real user is signed in and the navigator is mounted', () => {
+    it('holds taps only while auth resolves, and routes them once a real user and the navigator are up', () => {
         expect(layout).toContain('const realUserId = userId && !userIsAnonymous ? userId : null;');
         expect(layout).toContain('const tapReadyUserId = isLoading ? null : realUserId;');
+        expect(layout).toContain('const tapAuthPending = isLoading || sessionCheckTimedOut;');
         expect(layout).toContain('getUserId: () => tapReadyUserId,');
+        expect(layout).toContain('isAuthPending: () => tapAuthPending,');
+        // The flush effect must also run when auth settles signed out, so it can drop held taps.
+        expect(layout).not.toMatch(/if \(!tapReadyUserId\) return;\s*if \(!tapHandlerRef\.current\)/);
     });
 
     it('keeps the Siri-Shortcut pickups in their own effect', () => {
@@ -86,8 +98,11 @@ describe('app/_layout.tsx guards', () => {
         expect(layout).toMatch(/if \(userIsAnonymous \|\| realUserSyncedForRef\.current === userId\) return;/);
     });
 
-    it('gates the username form through shouldShowUsernameGate (D17)', () => {
-        expect(layout).toContain('shouldShowUsernameGate({ createdAt: user.created_at, hasCompletedOnboarding, username })');
+    it('gates the username form through shouldShowUsernameGate (D17), only after the server confirms the username', () => {
+        expect(layout).toContain('isUsernameGateCandidate({ createdAt: user?.created_at, hasCompletedOnboarding, username })');
+        expect(layout).toContain('const server = useServerUsername(candidate ? userId : null);');
+        expect(layout).toMatch(/shouldShowUsernameGate\(\{[^}]*profileFieldsLoaded: server !== null,/);
+        expect(layout).toContain(".from('profiles').select('username').eq('id', userId).maybeSingle()");
     });
 
     it('registers the log-today screen without a header', () => {
@@ -97,50 +112,89 @@ describe('app/_layout.tsx guards', () => {
 
 describe('/log-today', () => {
     beforeEach(() => {
-        mockReplace.mockReset();
-        mockRequestQuickExpenseOpen.mockReset();
+        mockNav.length = 0;
+        mockCanGoBack = false;
         mockResolveLogTarget.mockReset();
     });
 
-    it('sends a Pro or free-scan user to the scanner with from=log', async () => {
+    const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+    it('warm: replaces itself with the scanner (from=log), keeping the screen underneath', async () => {
         mockAuth = { user: { id: 'u1' }, hasCompletedOnboarding: true };
+        mockCanGoBack = true;
         mockResolveLogTarget.mockResolvedValue('scanner');
         render(React.createElement(LogTodayScreen));
-        await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/scan-expenses?from=log'));
+        await waitFor(() => expect(mockNav).toEqual([['replace', '/scan-expenses?from=log']]));
         expect(mockResolveLogTarget).toHaveBeenCalledWith('u1');
-        expect(mockRequestQuickExpenseOpen).not.toHaveBeenCalled();
     });
 
-    it('sends everyone else Home with quick add open', async () => {
+    it('cold deep link: puts Home underneath and pushes the scanner over it, so its back button works', async () => {
+        mockAuth = { user: { id: 'u1' }, hasCompletedOnboarding: true };
+        mockCanGoBack = false;
+        mockResolveLogTarget.mockResolvedValue('scanner');
+        render(React.createElement(LogTodayScreen));
+        await waitFor(() => expect(mockNav).toEqual([
+            ['replace', '/(tabs)'],
+            ['push', '/scan-expenses?from=log'],
+        ]));
+    });
+
+    it('warm: pops back to the screen underneath with quick add open (no second copy of the tabs)', async () => {
         mockAuth = { user: { id: 'u2' }, hasCompletedOnboarding: true };
+        mockCanGoBack = true;
         mockResolveLogTarget.mockResolvedValue('quick_add');
         render(React.createElement(LogTodayScreen));
-        await waitFor(() => expect(mockRequestQuickExpenseOpen).toHaveBeenCalledTimes(1));
-        expect(mockReplace).toHaveBeenCalledWith('/(tabs)');
+        await waitFor(() => expect(mockNav).toEqual([['back'], ['quickAdd']]));
+    });
+
+    it('cold deep link: lands on Home with quick add open', async () => {
+        mockAuth = { user: { id: 'u2' }, hasCompletedOnboarding: true };
+        mockCanGoBack = false;
+        mockResolveLogTarget.mockResolvedValue('quick_add');
+        render(React.createElement(LogTodayScreen));
+        await waitFor(() => expect(mockNav).toEqual([['replace', '/(tabs)'], ['quickAdd']]));
+    });
+
+    it('still routes when the onboarding status stays unknown (profile read failed, nothing cached)', async () => {
+        mockAuth = { user: { id: 'u3' }, hasCompletedOnboarding: null };
+        mockResolveLogTarget.mockResolvedValue('quick_add');
+        render(React.createElement(LogTodayScreen));
+        await waitFor(() => expect(mockNav).toEqual([['replace', '/(tabs)'], ['quickAdd']]));
+        expect(mockResolveLogTarget).toHaveBeenCalledWith('u3');
     });
 
     it.each([
         ['signed out', { user: null, hasCompletedOnboarding: null }],
         ['anonymous', { user: { id: 'anon', is_anonymous: true }, hasCompletedOnboarding: null }],
-        ['profile loading', { user: { id: 'u3' }, hasCompletedOnboarding: null }],
         ['not onboarded', { user: { id: 'u4' }, hasCompletedOnboarding: false }],
     ])('leaves a %s session to the route guard', async (_label, auth) => {
         mockAuth = auth as typeof mockAuth;
         render(React.createElement(LogTodayScreen));
-        await new Promise((resolve) => setImmediate(resolve));
+        await settle();
         expect(mockResolveLogTarget).not.toHaveBeenCalled();
-        expect(mockReplace).not.toHaveBeenCalled();
+        expect(mockNav).toEqual([]);
     });
 
-    it('does not replace the screen after it unmounts', async () => {
+    it('does not navigate after it unmounts', async () => {
         mockAuth = { user: { id: 'u5' }, hasCompletedOnboarding: true };
         let resolve!: (t: string) => void;
         mockResolveLogTarget.mockReturnValue(new Promise((r) => { resolve = r; }));
         const view = render(React.createElement(LogTodayScreen));
         view.unmount();
         resolve('scanner');
-        await new Promise((r) => setImmediate(r));
-        expect(mockReplace).not.toHaveBeenCalled();
+        await settle();
+        expect(mockNav).toEqual([]);
+    });
+
+    it('navigates once when an unknown onboarding status resolves to true mid-flight', async () => {
+        mockAuth = { user: { id: 'u6' }, hasCompletedOnboarding: null };
+        mockResolveLogTarget.mockResolvedValue('quick_add');
+        const view = render(React.createElement(LogTodayScreen));
+        mockAuth = { user: { id: 'u6' }, hasCompletedOnboarding: true };
+        view.rerender(React.createElement(LogTodayScreen));
+        await settle();
+        expect(mockResolveLogTarget).toHaveBeenCalledTimes(1);
+        expect(mockNav).toEqual([['replace', '/(tabs)'], ['quickAdd']]);
     });
 
     it('shows no text', () => {
