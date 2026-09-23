@@ -13,9 +13,18 @@ import { sortGoalsByPriority } from '../lib/goalPriority';
 import { Analytics } from '../lib/analytics';
 import { DEMO_AI_INSIGHT, USE_DEMO_DATA } from '../lib/demoData';
 import { hasSeenNudge, markNudgeSeen, NUDGE_KEYS } from '../lib/featureNudges';
-import { getFinancialAdvice, isGeminiClientErrorText } from '../lib/gemini_v2';
-import { buildFirstImpressionPrompt, buildStandardPrompt } from '../lib/aiWhisperPrompt';
+import { getFinancialAdvice, isGeminiClientErrorText, WHISPER_CLIENT_CAPS } from '../lib/gemini_v2';
+import {
+    buildStandardPrompt,
+    parseWhisperReply,
+    serializeWhisperReply,
+    type WhisperAction,
+    type WhisperReply,
+} from '../lib/aiWhisperPrompt';
 import { scrubAtlasReply } from '../lib/api/geminiWrapper';
+import { requestBudgetModalOpen } from '../lib/dashboardEvents';
+import { requestQuickExpenseOpen } from '../lib/quickExpenseEvents';
+import { setQuickExpensePrefill } from '../lib/quickExpensePrefill';
 import { ReplyFeedback } from './chat/ReplyFeedback';
 import { ensureStashProSync, getSubscriptionStatus } from '../lib/subscription';
 import { ProPaywallModal } from './ProPaywallModal';
@@ -32,10 +41,18 @@ interface BudgetInsightCardProps {
     weeklySpending: number;
     categoryBudgets: CategoryBudgetStatus[];
     goals?: Goal[];
-    primaryIntent?: string;
     userId?: string;
     onPress?: () => void;
+    /** The insight's "open_budgets" button. Falls back to the dashboard event. */
+    onOpenBudgets?: () => void;
 }
+
+// Button text when the server sends an action without a usable label.
+const DEFAULT_ACTION_LABEL: Record<WhisperAction['kind'], string> = {
+    log_expense: 'Log a spend',
+    open_atlas: 'Ask Atlas',
+    open_budgets: 'Edit budget',
+};
 
 // Stable per-reply id for thumbs feedback (the card has no server row id).
 function whisperReplyRef(text: string): string {
@@ -114,22 +131,6 @@ async function pruneWhisperCacheKeys(keepKey: string): Promise<void> {
     } catch { /* best-effort */ }
 }
 
-/** Profile default is "General" — treat that as unset so we don't skip spending insights. */
-function isMeaningfulPrimaryIntent(intent?: string): boolean {
-    const trimmed = intent?.trim();
-    return !!trimmed && trimmed !== 'General';
-}
-
-function hasSpendingData(
-    weeklySpending: number,
-    recentTransactions: { description: string; amount: number }[],
-    categoryBudgets: CategoryBudgetStatus[],
-): boolean {
-    if (weeklySpending > 0) return true;
-    if (categoryBudgets.some(c => c.spent > 0)) return true;
-    return recentTransactions.some(t => t.description !== 'Starting Balance');
-}
-
 export interface AIWhisperRef {
     /**
      * Force-refresh the whisper. Pass `silent: true` for pull-to-refresh
@@ -149,11 +150,14 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
     weeklySpending,
     categoryBudgets = [],
     goals = [],
-    primaryIntent = 'General',
     userId,
     onPress,
+    onOpenBudgets,
 }, ref) {
     const [insight, setInsight] = useState<string | null>(null);
+    // The one button a v2 reply can carry. Always cleared with the text it
+    // came with, so a button never outlives its insight.
+    const [whisperAction, setWhisperAction] = useState<WhisperAction | null>(null);
     const [loading, setLoading] = useState(true);
     const [backgroundLoading, setBackgroundLoading] = useState(false);
     const [showUpgradePrompt, setShowUpgradePrompt] = useState(false);
@@ -178,13 +182,25 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
     const latestRef = useRef({
         safeToSpend, totalLocked, recentTransactions, currencySymbol,
         currencyCode, monthlyBudget, weeklySpending, categoryBudgets, goals,
-        primaryIntent, userId, language, insight,
+        userId, language, insight,
     });
     latestRef.current = {
         safeToSpend, totalLocked, recentTransactions, currencySymbol,
         currencyCode, monthlyBudget, weeklySpending, categoryBudgets, goals,
-        primaryIntent, userId, language, insight,
+        userId, language, insight,
     };
+
+    /** Show a reply (fresh or cached) with its button, if it has one. */
+    const showReply = useCallback((reply: WhisperReply) => {
+        setInsight(reply.text);
+        setWhisperAction(reply.action);
+    }, []);
+
+    /** Show a line of our own (welcome, fallback, error): never a button. */
+    const showText = useCallback((text: string) => {
+        setInsight(text);
+        setWhisperAction(null);
+    }, []);
 
     useEffect(() => {
         if (refreshCooldownSec <= 0) return;
@@ -228,9 +244,14 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
         return () => { cancelled = true; };
     }, [userId]);
 
+    // The insight's own button, once its text is on screen. It is the card's
+    // one button, so it outranks the Ask-Atlas CTA below.
+    const actionButton = !loading && !fetchFailed && !!insight ? whisperAction : null;
+
     // Only surface the CTA once a real insight is on screen (not while loading,
-    // and not over the free upgrade prompt — both are poor moments to redirect).
-    const showAskCta = askCtaEligible && !loading && !!insight && !showUpgradePrompt;
+    // and not beside the upgrade line or the insight's own button — the card
+    // shows one button at most).
+    const showAskCta = askCtaEligible && !loading && !!insight && !showUpgradePrompt && !actionButton;
 
     useEffect(() => {
         if (!showAskCta || ctaShownFiredRef.current) return;
@@ -256,6 +277,25 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
         );
         router.push(`/assistant/atlas?ask=${encodeURIComponent(seed)}`);
     }, [userId]);
+
+    const handleWhisperAction = useCallback((action: WhisperAction) => {
+        switch (action.kind) {
+            case 'log_expense':
+                // Opens the global Quick Expense sheet (app/_layout.tsx), with
+                // the server's guess (amount / description / category) left for
+                // the sheet to take as it opens (lib/quickExpensePrefill.ts).
+                setQuickExpensePrefill(action.prefill);
+                requestQuickExpenseOpen();
+                return;
+            case 'open_atlas':
+                router.push('/assistant/atlas');
+                return;
+            case 'open_budgets':
+                if (onOpenBudgets) onOpenBudgets();
+                else requestBudgetModalOpen();
+                return;
+        }
+    }, [onOpenBudgets]);
 
     // Pulse animation for skeleton loader
     const startPulse = useCallback(() => {
@@ -289,7 +329,6 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
             monthlyBudget,
             weeklySpending,
             currencySymbol,
-            primaryIntent,
             recentTransactions.length,
             categoryBudgets.length,
             goals.length,
@@ -318,7 +357,7 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
     async function fetchInsight(forceRefetch = false) {
         // ── Demo mode ──
         if (__DEV__ && USE_DEMO_DATA) {
-            setInsight(DEMO_AI_INSIGHT);
+            showText(DEMO_AI_INSIGHT);
             setLoading(false);
             return;
         }
@@ -328,7 +367,7 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
         const {
             safeToSpend, totalLocked, recentTransactions, currencySymbol,
             currencyCode, monthlyBudget, weeklySpending, categoryBudgets, goals,
-            primaryIntent, userId, language, insight: currentInsight,
+            userId, language, insight: currentInsight,
         } = latestRef.current;
 
         // No signed-in user → nothing to fetch and no valid cache/marker key.
@@ -365,7 +404,7 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
                     const cachedDuringCooldown = await AsyncStorage.getItem(cacheKey);
                     if (cachedDuringCooldown) {
                         setFetchFailed(false);
-                        setInsight(cachedDuringCooldown);
+                        showReply(parseWhisperReply(cachedDuringCooldown));
                         setShowUpgradePrompt(false);
                     }
                     setRefreshCooldownSec(Math.ceil((WHISPER_REFRESH_COOLDOWN_MS - elapsed) / 1000));
@@ -384,14 +423,15 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
                     // Daily cap reached. Try to serve the cached insight first.
                     const cachedInsight = await AsyncStorage.getItem(cacheKey);
                     if (cachedInsight) {
-                        setInsight(cachedInsight);
+                        showReply(parseWhisperReply(cachedInsight));
                     } else {
                         // Cache was evicted — show the "come back tomorrow" fallback.
                         // Do NOT call Gemini.
-                        setInsight('Come back tomorrow for your next insight 🌙');
+                        showText('Come back tomorrow for your next insight 🌙');
                     }
                     setFetchFailed(false);
-                    // That's today's read — surface the Pro upsell line + button.
+                    // That's today's read. It stays on screen; a quiet upgrade
+                    // line sits under it (never in its place).
                     setShowUpgradePrompt(true);
                     setLoading(false);
                     setBackgroundLoading(false);
@@ -405,7 +445,7 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
 
             if (cachedInsight && !forceRefetch) {
                 setFetchFailed(false);
-                setInsight(cachedInsight);
+                showReply(parseWhisperReply(cachedInsight));
                 setShowUpgradePrompt(false);
                 setLoading(false);
                 setBackgroundLoading(false);
@@ -462,16 +502,14 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
 
             const hasNoTransactions = recentTransactions.length === 0;
 
-            const meaningfulIntent = isMeaningfulPrimaryIntent(primaryIntent);
-            const spendingData = hasSpendingData(weeklySpending, recentTransactions, categoryBudgets);
-
             // Short-circuit with the static welcome whenever there's no real data,
-            // regardless of tier.
+            // regardless of tier. (This also covers every user the old
+            // first-impression prompt was meant for, which is why it is gone.)
             if (hasOnlyStartingBalance || hasNoTransactions) {
                 const welcome =
                     "Start logging a few expenses — or import a bank statement — and I'll give you a useful first read.";
                 setFetchFailed(false);
-                setInsight(welcome);
+                showText(welcome);
                 await AsyncStorage.setItem(cacheKey, welcome);
                 // Free users: also write the daily-fetch marker so this path is gated
                 // the same way. Pro users skip it — their next fetch re-checks data.
@@ -481,44 +519,26 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
                 return;
             }
 
-            let prompt = '';
-            let contextToUse = '';
-
-            // First-impression whisper only for brand-new users with a real onboarding goal
-            // and no spending yet. Pro users (and anyone with transactions) get spending insights.
-            if (meaningfulIntent && !spendingData && !isPro) {
-                const built = buildFirstImpressionPrompt({
-                    primaryIntent: primaryIntent || '',
-                    weeklyAllowance,
-                    currencyCode,
-                });
-                contextToUse = built.context;
-                prompt = built.prompt;
-            } else {
-                // STANDARD LOGIC
-                const built = buildStandardPrompt({
-                    weeklyAllowance,
-                    weeklySpending,
-                    weekProgress,
-                    safeToSpend,
-                    totalLocked,
-                    dayOfWeek,
-                    categoryBreakdown,
-                    goalsContext,
-                    recentTransactions,
-                    currencySymbol,
-                    currencyCode,
-                });
-                contextToUse = built.context;
-                prompt = built.prompt;
-            }
+            const { context: contextToUse, prompt } = buildStandardPrompt({
+                weeklyAllowance,
+                weeklySpending,
+                weekProgress,
+                safeToSpend,
+                totalLocked,
+                dayOfWeek,
+                categoryBreakdown,
+                goalsContext,
+                recentTransactions,
+                currencySymbol,
+                currencyCode,
+            });
 
             // Call Gemini with a 15-second timeout
             const timeoutPromise = new Promise<never>((_, reject) =>
                 setTimeout(() => reject(new Error('TIMEOUT')), 15000)
             );
             const response = await Promise.race([
-                getFinancialAdvice([], contextToUse, prompt),
+                getFinancialAdvice([], contextToUse, prompt, { clientCaps: WHISPER_CLIENT_CAPS }),
                 timeoutPromise,
             ]);
 
@@ -528,13 +548,21 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
             // free daily marker.
             if (!response || isGeminiClientErrorText(response)) {
                 setFetchFailed(true);
-                setInsight(response || "I couldn't refresh this one yet — try again in a moment.");
+                showText(response || "I couldn't refresh this one yet — try again in a moment.");
                 return;
             }
 
-            const scrubbedResponse = scrubAtlasReply(response);
+            // v2 JSON {text, action} or plain text; either way the text gets
+            // the usual envelope/markdown scrub.
+            const parsedReply = parseWhisperReply(response);
+            const reply: WhisperReply = { text: scrubAtlasReply(parsedReply.text), action: parsedReply.action };
+            if (!reply.text) {
+                setFetchFailed(true);
+                showText("I couldn't refresh this one yet — try again in a moment.");
+                return;
+            }
 
-            await AsyncStorage.setItem(cacheKey, scrubbedResponse);
+            await AsyncStorage.setItem(cacheKey, serializeWhisperReply(reply));
             void pruneWhisperCacheKeys(cacheKey);
             if (forceRefetch && isPro) {
                 lastForceRefreshRef.current = Date.now();
@@ -548,12 +576,12 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
 
             setFetchFailed(false);
             setShowUpgradePrompt(false);
-            setInsight(scrubbedResponse);
+            showReply(reply);
         } catch (err: any) {
             // Fail silently to avoid spamming console with 429 errors
             const isTimeout = err?.message === 'TIMEOUT';
             setFetchFailed(true);
-            setInsight(isTimeout
+            showText(isTimeout
                 ? 'Taking longer than expected — check back in a moment.'
                 : "I couldn't refresh this one yet — try again in a moment."
             );
@@ -572,7 +600,8 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
     }, [refreshCooldownSec]);
 
     const markColor = fetchFailed ? '#9CA3AF' : '#34D399';
-    const showFooter = !!onPress && !showUpgradePrompt && !showAskCta;
+    // The recap hint only when nothing else sits under the insight.
+    const showFooter = !!onPress && !showUpgradePrompt && !showAskCta && !actionButton;
 
     const cardBody = (
         <>
@@ -618,10 +647,6 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
                     <Animated.View style={[styles.skeleton, { opacity: pulseAnim }]} />
                     <Animated.View style={[styles.skeleton, styles.skeletonShort, { opacity: pulseAnim }]} />
                 </View>
-            ) : showUpgradePrompt ? (
-                <Text style={styles.insightText}>
-                    {translateUiString("That's today's read — Pro gets you a fresh one whenever your numbers move.")}
-                </Text>
             ) : (
                 <Animated.Text
                     style={[
@@ -653,9 +678,10 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
 
     return (
         <View style={styles.container}>
-            {/* One card, three sibling press targets — never nested. The recap
-                target covers the header + insight; the upgrade and Ask-Atlas
-                buttons sit beside it inside the same card surface. */}
+            {/* One card, sibling press targets — never nested. The recap target
+                covers the header + insight; under it sit at most one button
+                (the insight's own action, else the Ask-Atlas CTA) and, for a
+                free user who has had today's read, one quiet upgrade line. */}
             <View style={styles.card}>
                 {onPress ? (
                     <Pressable
@@ -670,16 +696,34 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
                     cardBody
                 )}
 
-                {showUpgradePrompt ? (
+                {actionButton ? (
                     <Pressable
-                        style={styles.upgradeBtn}
-                        onPress={() => setPaywallVisible(true)}
+                        onPress={() => handleWhisperAction(actionButton)}
+                        style={styles.askCta}
                         accessible
                         accessibilityRole="button"
-                        accessibilityLabel="Upgrade to Pro"
+                        accessibilityLabel={translateUiString(actionButton.label ?? DEFAULT_ACTION_LABEL[actionButton.kind])}
                     >
-                        <Text style={styles.upgradeBtnText}>{translateUiString('Upgrade to Pro')}</Text>
-                        <ArrowRight size={14} color="#34D399" strokeWidth={2.5} />
+                        <Text style={styles.askCtaText}>
+                            {translateUiString(actionButton.label ?? DEFAULT_ACTION_LABEL[actionButton.kind])}
+                        </Text>
+                        <ArrowRight size={15} color="#04261C" strokeWidth={2.5} />
+                    </Pressable>
+                ) : null}
+
+                {showUpgradePrompt ? (
+                    <Pressable
+                        style={styles.upgradeLine}
+                        onPress={() => setPaywallVisible(true)}
+                        hitSlop={6}
+                        accessible
+                        accessibilityRole="button"
+                        accessibilityLabel={translateUiString('Upgrade to Pro')}
+                    >
+                        <Text style={styles.upgradeLineText}>
+                            {translateUiString("That's today's read — Pro gets you a fresh one whenever your numbers move.")}{' '}
+                            <Text style={styles.upgradeLineLink}>{translateUiString('Upgrade to Pro')}</Text>
+                        </Text>
                     </Pressable>
                 ) : null}
 
@@ -826,25 +870,25 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_600SemiBold',
         paddingHorizontal: 3,
     },
-    upgradeBtn: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 8,
+    // Quiet by design: a free user's insight stays the headline, and this
+    // hairline-separated line under it is the only upsell.
+    upgradeLine: {
         marginTop: 14,
-        minHeight: 44,
-        backgroundColor: 'rgba(16,185,129,0.10)',
-        borderWidth: 1,
-        borderColor: 'rgba(16,185,129,0.28)',
-        borderRadius: 12,
-        paddingVertical: 12,
-        paddingHorizontal: 16,
+        paddingTop: 12,
+        borderTopWidth: 1,
+        borderTopColor: 'rgba(148,163,184,0.09)',
     },
-    upgradeBtnText: {
-        fontSize: 14,
-        fontWeight: '700',
+    upgradeLineText: {
+        fontSize: 12,
+        lineHeight: 18,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_500Medium',
+        fontWeight: '500',
+    },
+    upgradeLineLink: {
         color: '#34D399',
-        fontFamily: 'Inter_700Bold',
+        fontFamily: 'Inter_600SemiBold',
+        fontWeight: '600',
     },
     askCta: {
         flexDirection: 'row',

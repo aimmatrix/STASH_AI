@@ -9,7 +9,7 @@ jest.mock('expo-notifications', () => ({
     SchedulableTriggerInputTypes: { DAILY: 'daily' },
 }));
 import * as Notifications from 'expo-notifications';
-import { loadLoggingReminder, restoreLoggingReminder, saveLoggingReminder } from '../lib/loggingReminder';
+import { isLogReminderAction, loadLoggingReminder, logReminderDestination, restoreLoggingReminder, saveLoggingReminder } from '../lib/loggingReminder';
 beforeEach(() => { jest.clearAllMocks(); for (const key of Object.keys(storage)) delete storage[key]; });
 it('schedules the chosen local time every day and opens scanning', async () => {
     await saveLoggingReminder('a', { enabled: true, hour: 21, minute: 15 });
@@ -36,4 +36,26 @@ it('restores an opted-in reminder after sign-in without asking permission again'
 });
 it('rejects invalid times', async () => {
     await expect(saveLoggingReminder('a', { enabled: true, hour: 24, minute: 0 })).rejects.toThrow('valid reminder time');
+});
+describe('where a logging-reminder tap lands', () => {
+    it('sends only a user who can scan to the Pro scanner', () => {
+        expect(logReminderDestination('scan_expenses', true)).toBe('scan_expenses');
+    });
+    it('sends a free user to Quick Expense, never to the scanner lock screen', () => {
+        expect(logReminderDestination('scan_expenses', false)).toBe('quick_expense');
+    });
+    it('treats an unknown entitlement (failed or slow read) as no scanner', () => {
+        expect(logReminderDestination('scan_expenses', null)).toBe('quick_expense');
+    });
+    it('sends the streak reminder to Quick Expense whatever the plan', () => {
+        expect(logReminderDestination('streak_reminder', true)).toBe('quick_expense');
+        expect(logReminderDestination('streak_reminder', false)).toBe('quick_expense');
+    });
+    it('recognises only the logging actions', () => {
+        expect(isLogReminderAction('scan_expenses')).toBe(true);
+        expect(isLogReminderAction('streak_reminder')).toBe(true);
+        for (const other of ['quick_expense', 'rate_app', 'weekly_summary', undefined, null, 1]) {
+            expect(isLogReminderAction(other)).toBe(false);
+        }
+    });
 });

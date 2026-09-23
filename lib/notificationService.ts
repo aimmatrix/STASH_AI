@@ -499,14 +499,22 @@ export async function scheduleDailyCheckInReminder(): Promise<void> {
             return;
         }
 
+        // The copy promises what the tap delivers: the Pro screenshot scanner
+        // for someone who has it, Quick Expense for everyone else (the tap is
+        // routed at tap time by lib/loggingReminder.ts::logReminderDestination).
+        // Lazy import: lib/subscription drags RevenueCat into this module.
+        const canScan = await import('./subscription')
+            .then(({ isProUser }) => isProUser())
+            .catch(() => false);
+
         await Notifications.scheduleNotificationAsync({
             identifier: ID.DAILY_CHECKIN,
             content: {
                 title: 'Stash AI',
-                body: translateUiString("🧠 Want today's money insight? Snap your bank app — Stash reads it in 30 seconds."),
+                body: canScan
+                    ? translateUiString("🧠 Want today's money insight? Snap your bank app — Stash reads it in 30 seconds.")
+                    : translateUiString('🧠 Spent anything today? Log it in a few seconds.'),
                 sound: 'default',
-                // Tapping lands the user straight in the screenshot scanner —
-                // the fastest way to catch up on a whole day at once.
                 data: { action: 'scan_expenses' },
                 ...(Platform.OS === 'android' ? { color: '#10B981' } : {}),
             },

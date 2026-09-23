@@ -28,6 +28,31 @@ export async function saveLoggingReminder(userId: string, value: LoggingReminder
     await AsyncStorage.setItem(key(userId), JSON.stringify(value));
 }
 
+/**
+ * Notification `data.action` values that mean "go log your spending":
+ * - 'scan_expenses': this opt-in reminder and the 8:30pm check-in
+ *   (lib/notificationService.ts). The name is historical; OS-scheduled
+ *   notifications keep their data, so it stays.
+ * - 'streak_reminder': "log something today to keep your streak alive".
+ */
+export type LogReminderAction = 'scan_expenses' | 'streak_reminder';
+export type LogReminderDestination = 'scan_expenses' | 'quick_expense';
+
+export function isLogReminderAction(action: unknown): action is LogReminderAction {
+    return action === 'scan_expenses' || action === 'streak_reminder';
+}
+
+/**
+ * Where a logging-reminder tap lands. The screenshot scanner is Pro-gated, so
+ * only someone known to have it goes there; everyone else lands on Quick
+ * Expense instead of a lock screen. `canScan` is read at TAP time (a reminder
+ * scheduled during a Pro promo still fires after it ends); null means the
+ * entitlement read failed or was slow, and counts as no access.
+ */
+export function logReminderDestination(action: LogReminderAction, canScan: boolean | null): LogReminderDestination {
+    return action === 'scan_expenses' && canScan === true ? 'scan_expenses' : 'quick_expense';
+}
+
 /** Restore after sign-in (sign-out clears OS schedules), without permission prompts. */
 export async function restoreLoggingReminder(userId: string): Promise<void> {
     const value = await loadLoggingReminder(userId);

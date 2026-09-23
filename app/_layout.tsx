@@ -68,7 +68,8 @@ import { maybeRequestReview, openReviewFlow } from '../lib/reviewPrompt';
 import { redeemPendingReferral, captureReferralFromDeepLink } from '../lib/referral';
 import { syncProfileTimezone } from '../lib/timezoneSync';
 import { supabase } from '../lib/supabase';
-import { canUseSolonCall } from '../lib/subscription';
+import { canUseSolonCall, isProUser } from '../lib/subscription';
+import { isLogReminderAction, logReminderDestination, type LogReminderAction } from '../lib/loggingReminder';
 import { Analytics, screen as trackScreen } from '../lib/analytics';
 import { emitHourlyHoursPrompt } from '../lib/hourlyPayPromptEvents';
 import "../global.css";
@@ -493,13 +494,35 @@ function handleTypedNotificationTap(data: unknown): void {
   }
 }
 
-/** Deep-link target for the daily check-in reminder (`action: 'scan_expenses'`). */
+/** The screenshot scanner (Pro-gated by its own ProGate). */
 function navigateToScanExpenses(): void {
   try {
     router.push('/scan-expenses' as Href);
   } catch {
     try { Linking.openURL('stashai:///scan-expenses').catch(() => {}); } catch {}
   }
+}
+
+// Longest a reminder tap waits on the entitlement read before it gives up and
+// opens Quick Expense (which works for everyone).
+const REMINDER_ENTITLEMENT_TIMEOUT_MS = 2500;
+
+/**
+ * A logging-reminder tap (lib/loggingReminder.ts decides where it lands). A
+ * free user used to be deep-linked into the Pro-gated scanner and met a lock
+ * screen; now only a user who can scan goes there, everyone else gets Quick
+ * Expense.
+ */
+async function routeLogReminderTap(action: LogReminderAction, openQuickExpense: () => void): Promise<void> {
+  let canScan: boolean | null = null;
+  if (action === 'scan_expenses') {
+    canScan = await Promise.race([
+      isProUser().catch(() => null),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), REMINDER_ENTITLEMENT_TIMEOUT_MS)),
+    ]);
+  }
+  if (logReminderDestination(action, canScan) === 'scan_expenses') navigateToScanExpenses();
+  else openQuickExpense();
 }
 
 // Prevent the splash screen from auto-hiding before asset loading is complete.
@@ -785,8 +808,8 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
         const data = response.notification.request.content.data;
         if (data?.action === 'quick_expense' && !quickExpenseVisibleRef.current) {
           openQuickExpense();
-        } else if (data?.action === 'scan_expenses') {
-          navigateToScanExpenses();
+        } else if (isLogReminderAction(data?.action)) {
+          void routeLogReminderTap(data.action, openQuickExpense);
         } else if (data?.action === 'rate_app') {
           void openReviewFlow();
         } else if (data?.action === 'hourly_hours_prompt') {
@@ -805,8 +828,8 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
         const data = response.notification.request.content.data;
         if (data?.action === 'quick_expense' && !quickExpenseVisibleRef.current) {
           openQuickExpense();
-        } else if (data?.action === 'scan_expenses') {
-          navigateToScanExpenses();
+        } else if (isLogReminderAction(data?.action)) {
+          void routeLogReminderTap(data.action, openQuickExpense);
         } else if (data?.action === 'weekly_summary') {
           // Signal the dashboard to open the weekly recap modal
           AsyncStorage.setItem('pending_weekly_recap_open', '1').catch(() => {});

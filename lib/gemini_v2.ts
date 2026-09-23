@@ -5,6 +5,7 @@ import { completeSpendingBreakdown, selectSpendingReview, type SpendingReview } 
 
 import * as Sentry from '@sentry/react-native';
 import { FunctionsHttpError } from '@supabase/supabase-js';
+import { Platform } from 'react-native';
 import type { CurrencyCode } from '../constants/Currencies';
 import { SUPPORTED_CURRENCIES, currencyFractionDigits, currencyMinorUnitFactor } from '../constants/Currencies';
 import { formatBalance } from './banking/trueLayer';
@@ -223,13 +224,83 @@ function mapGeminiClientError(error: unknown, personaLabel = 'Atlas'): string {
     return CLIENT_ERROR_TEXT.network;
 }
 
-export const getFinancialAdvice = async (history: any[], userContext: string, userMessage: string) => {
+export const getFinancialAdvice = async (
+    history: any[],
+    userContext: string,
+    userMessage: string,
+    // The AI Whisper passes WHISPER_CLIENT_CAPS (it can read the v2 JSON reply).
+    // Other callers (the payday line) send none and keep getting plain text.
+    opts?: { clientCaps?: readonly string[] },
+) => {
     try {
-        return await invokeGeminiProxy('chat', { history, userContext, userMessage });
+        return await invokeGeminiProxy('chat', {
+            history,
+            userContext,
+            userMessage,
+            ...(opts?.clientCaps?.length
+                ? { client_caps: [...opts.clientCaps], client_build: currentClientBuild() }
+                : {}),
+        });
     } catch (error: unknown) {
         return mapGeminiClientError(error, 'Atlas');
     }
 };
+
+// ── Capabilities (client-contract.md §CAPABILITY GATING) ─────────────────────
+//
+// payload.client_caps tells the server what this build can render, so it only
+// sends shapes the build understands. Old servers ignore the field. Never
+// change what a name means: a changed shape gets a new name.
+
+/** Sent on every atlas_chat TEXT turn (Atlas and Solon). Voice turns send none. */
+export const ATLAS_CLIENT_CAPS: readonly string[] = [
+    'envelope.v1',
+    'type.chat', 'type.simulation', 'type.cascade', 'type.affordability', 'type.complaint',
+    'places.v1', 'verdict.v1',
+    'proposal.log_transaction', 'proposal.create_pot', 'proposal.contribute_to_goal',
+    'proposal.update_budget', 'proposal.create_goal', 'proposal.shopping_list',
+    'proposal.log_transactions',
+    'proposal.delete_transaction', 'proposal.edit_transaction',
+    'proposal.set_category_budget',
+    'affordability_result.v1',
+];
+
+/** Sent by the AI Whisper on `chat`: it reads a {text, action} JSON reply. */
+export const WHISPER_CLIENT_CAPS: readonly string[] = ['whisper.v2'];
+
+export interface ClientBuild {
+    app_version: string | null;
+    build: string | null;
+    platform: string;
+}
+
+/**
+ * Which binary is asking, for server telemetry only (the server never gates
+ * on it). expo-application is required lazily so a test or a runtime without
+ * the native module still gets a payload instead of a crash.
+ */
+export function currentClientBuild(): ClientBuild {
+    let appVersion: string | null = null;
+    let build: string | null = null;
+    try {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const Application = require('expo-application') as {
+            nativeApplicationVersion?: string | null;
+            nativeBuildVersion?: string | null;
+        };
+        appVersion = Application.nativeApplicationVersion?.trim() || null;
+        build = Application.nativeBuildVersion?.trim() || null;
+    } catch {
+        /* native module unavailable — telemetry only, send what we have */
+    }
+    let platform = 'unknown';
+    try {
+        platform = Platform.OS;
+    } catch {
+        /* mocked react-native without Platform */
+    }
+    return { app_version: appVersion, build, platform };
+}
 
 export { buildGroupChatTranscript } from './groupChatTranscript';
 
@@ -542,7 +613,8 @@ const SYMBOL_TO_CODE: Record<string, string> = {
     'naira': 'NGN', 'ngn': 'NGN',
     'dirham': 'AED', 'dirhams': 'AED', 'aed': 'AED',
     'riyal': 'SAR', 'riyals': 'SAR', 'sar': 'SAR',
-    'lira': 'TRY', 'try': 'TRY',
+    // No lowercase 'try' ("can I try…"); the code TRY still matches.
+    'lira': 'TRY',
     'cedi': 'GHS', 'cedis': 'GHS', 'ghs': 'GHS',
     'shilling': 'KES', 'shillings': 'KES', 'kes': 'KES',
     'peso': 'MXN', 'pesos': 'MXN',
@@ -554,6 +626,37 @@ const SYMBOL_TO_CODE: Record<string, string> = {
     'cad': 'CAD', 'aud': 'AUD', 'nzd': 'NZD', 'sgd': 'SGD', 'hkd': 'HKD',
 };
 
+// Currency words that are also everyday English ("I won", "is that real",
+// "won't"). They count only with their country in front; the ISO code
+// (KRW / BRL) still matches on its own.
+const QUALIFIED_CURRENCY_WORDS: Record<string, RegExp> = {
+    won: /\b(?:south\s+)?korean\s+won\b/,
+    real: /\bbrazilian\s+real\b/,
+};
+
+function escapeRegExp(s: string): string {
+    return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+interface CurrencyMention { code: string; index: number }
+
+/** Whole-word currency names in a lowercased message ("brand" is not "rand"). */
+function currencyWordMentions(lower: string): CurrencyMention[] {
+    const mentions: CurrencyMention[] = [];
+    for (const [word, code] of Object.entries(SYMBOL_TO_CODE)) {
+        if (word.length <= 2) continue;
+        const pattern = QUALIFIED_CURRENCY_WORDS[word] ?? new RegExp(`\\b${escapeRegExp(word)}\\b`);
+        const hit = pattern.exec(lower);
+        if (hit) mentions.push({ code, index: hit.index });
+    }
+    return mentions;
+}
+
+// First amount in the message. Starts on a digit, so a stray comma is never an
+// amount; a comma only counts as a thousands separator ("1,500"). A k suffix
+// means thousands ("5k naira").
+const AMOUNT_PATTERN = /(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(\s?k\b)?/i;
+
 // Three-letter ISO codes we explicitly support
 const KNOWN_CODES = new Set([
     'USD','GBP','EUR','JPY','CAD','AUD','CHF','CNY','INR','PKR','NGN',
@@ -563,45 +666,59 @@ const KNOWN_CODES = new Set([
 ]);
 
 /**
- * Detects whether a message is asking about currency exchange.
- * Returns { from, to, amount } if detected, otherwise null.
+ * Detects whether a message is asking about currency exchange: exchange intent
+ * AND two different currencies named. Returns { from, to, amount } or null.
+ * A message naming one currency is never a rate question here, so "what's my
+ * savings rate?" or "how much is this £40 jacket?" never fetch an FX rate.
+ * Exported for tests.
  */
-function detectCurrencyQuery(msg: string): { from: string; to: string; amount: number } | null {
-    const m = msg.toLowerCase();
-
+export function detectCurrencyQuery(msg: string): { from: string; to: string; amount: number } | null {
     // Must contain exchange/convert intent
     const hasIntent = /(exchange|convert|how much is|worth in|equal|equivalent|in [a-z]+\?|to [a-z]+\?|what.{0,15}rate|what.{0,15}worth|how many|change .{0,20}to|swap .{0,20}to)/i.test(msg);
     if (!hasIntent) return null;
 
-    // Extract all ISO code tokens
-    const codeMatches = [...msg.matchAll(/\b([A-Z]{3})\b/g)]
-        .map(m => m[1])
-        .filter(c => KNOWN_CODES.has(c));
+    const mentions: CurrencyMention[] = [];
 
-    // Extract symbol tokens
-    const symbolMatches: string[] = [];
+    // ISO code tokens
+    for (const m of msg.matchAll(/\b([A-Z]{3})\b/g)) {
+        if (KNOWN_CODES.has(m[1])) mentions.push({ code: m[1], index: m.index ?? 0 });
+    }
+
+    // Symbol tokens
     for (const [sym, code] of Object.entries(SYMBOL_TO_CODE)) {
-        if (msg.includes(sym) && sym.length <= 2 && !symbolMatches.includes(code)) {
-            symbolMatches.push(code);
-        }
+        const at = sym.length <= 2 ? msg.indexOf(sym) : -1;
+        if (at !== -1) mentions.push({ code, index: at });
     }
 
     // Word currencies (e.g. "dollars to euros")
-    const wordMatches: string[] = [];
-    for (const [word, code] of Object.entries(SYMBOL_TO_CODE)) {
-        if (word.length > 2 && m.includes(word) && !wordMatches.includes(code)) {
-            wordMatches.push(code);
-        }
+    mentions.push(...currencyWordMentions(msg.toLowerCase()));
+
+    // One entry per currency at its first mention, in message order.
+    const firstMention = new Map<string, number>();
+    for (const { code, index } of mentions) {
+        const seen = firstMention.get(code);
+        if (seen === undefined || index < seen) firstMention.set(code, index);
     }
+    const ordered = [...firstMention.entries()]
+        .map(([code, index]) => ({ code, index }))
+        .sort((a, b) => a.index - b.index);
+    if (ordered.length < 2) return null;
 
-    const all = [...new Set([...codeMatches, ...symbolMatches, ...wordMatches])];
-    if (all.length < 2) return null;
+    const amtMatch = AMOUNT_PATTERN.exec(msg);
+    let amount = 1;
+    // "from" is the currency the amount is written in: the mention nearest the
+    // amount ("how many naira is £20" converts FROM pounds). No amount → the
+    // first mention.
+    let from = ordered[0];
+    if (amtMatch) {
+        amount = parseFloat(`${amtMatch[1].replace(/,/g, '')}${amtMatch[2] ?? ''}`);
+        if (amtMatch[3]) amount *= 1000;
+        const at = amtMatch.index;
+        from = ordered.reduce((best, m) => (Math.abs(m.index - at) < Math.abs(best.index - at) ? m : best));
+    }
+    const to = ordered.find(m => m.code !== from.code)!;
 
-    // Extract numeric amount (first number in the message)
-    const amtMatch = msg.match(/[\d,]+(?:\.\d+)?/);
-    const amount = amtMatch ? parseFloat(amtMatch[0].replace(/,/g, '')) : 1;
-
-    return { from: all[0], to: all[1], amount: isNaN(amount) || amount <= 0 ? 1 : amount };
+    return { from: from.code, to: to.code, amount: isNaN(amount) || amount <= 0 ? 1 : amount };
 }
 
 /**
@@ -806,6 +923,12 @@ export interface AtlasResponse {
      * already bought). Validated by lib/solon/verdictSignal.ts.
      */
     verdict?: SolonVerdictSignal | null;
+    /**
+     * The server's purchase-check verdict (DECISIONS `affordability_result`,
+     * version 1), exactly as it arrived in the envelope. Opaque here: it is
+     * untrusted until lib/affordabilityResult.ts parses it. null when absent.
+     */
+    affordability_result?: unknown;
 }
 
 export interface AtlasFinancialContext {
@@ -1013,65 +1136,6 @@ export interface AtlasFinancialContext {
     merchant_averages?: MerchantAverage[];
 }
 
-/**
- * Detect currency query, using the user's configured currency as fallback
- * when fewer than 2 currencies are mentioned in the message.
- */
-function detectCurrencyQueryWithFallback(
-    msg: string,
-    userCurrencyCode: string,
-): { from: string; to: string; amount: number } | null {
-    const result = detectCurrencyQuery(msg);
-    if (result) return result;
-
-    // If the user has exchange intent but didn't specify both currencies,
-    // use their configured currency as base and a common counterpart.
-    const hasIntent = /(exchange|convert|rate|rates|how much is|worth in|currency|how many|what.{0,15}worth|change .{0,15}to|swap)/i.test(msg);
-    if (!hasIntent) return null;
-
-    // Try to find at least one currency in the message
-    const codeMatches = [...msg.matchAll(/\b([A-Z]{3})\b/g)]
-        .map(m => m[1])
-        .filter(c => KNOWN_CODES.has(c));
-
-    const symbolMatches: string[] = [];
-    for (const [sym, code] of Object.entries(SYMBOL_TO_CODE)) {
-        if (msg.includes(sym) && sym.length <= 2 && !symbolMatches.includes(code)) {
-            symbolMatches.push(code);
-        }
-    }
-
-    const wordMatches: string[] = [];
-    const lower = msg.toLowerCase();
-    for (const [word, code] of Object.entries(SYMBOL_TO_CODE)) {
-        if (word.length > 2 && lower.includes(word) && !wordMatches.includes(code)) {
-            wordMatches.push(code);
-        }
-    }
-
-    const found = [...new Set([...codeMatches, ...symbolMatches, ...wordMatches])];
-
-    if (found.length === 1) {
-        // User mentioned one currency — pair with their configured currency
-        const other = found[0];
-        const base = userCurrencyCode.toUpperCase();
-        return {
-            from: base === other ? other : base,
-            to: base === other ? (other === 'USD' ? 'EUR' : 'USD') : other,
-            amount: 1,
-        };
-    }
-
-    if (found.length === 0) {
-        // User just asked about "exchange rates" generically — show their currency vs USD
-        const base = userCurrencyCode.toUpperCase();
-        const target = base === 'USD' ? 'EUR' : 'USD';
-        return { from: base, to: target, amount: 1 };
-    }
-
-    return null;
-}
-
 // Lives in lib/nearbyTypes.ts so the goal-chat hook can validate persisted
 // places_data rows without importing this module's Gemini surface.
 
@@ -1157,7 +1221,7 @@ export const getAtlasResponse = async (
     // If the user is asking about currency exchange, fetch a live rate and inject it.
     // Resolved BEFORE contextJSON so a failed rate lookup can be declared in
     // data_incomplete_fields rather than silently answered around.
-    const exchangeQuery = detectCurrencyQueryWithFallback(userMessage, context.currency_code);
+    const exchangeQuery = detectCurrencyQuery(userMessage);
     let exchangeRateNote: string | null = null;
     if (exchangeQuery) {
         exchangeRateNote = await fetchLiveExchangeRate(
@@ -1661,6 +1725,12 @@ export const getAtlasResponse = async (
             ...(isAtlasTextTurn && opts?.roastMode === true && opts?.roastLevel !== undefined
                 ? { roast_level: opts.roastLevel }
                 : {}),
+            // What this build renders, on every TEXT turn (Atlas and Solon).
+            // A voice call only speaks text_reply, so it declares nothing and
+            // the server keeps it on plain text.
+            ...(opts?.voiceCall !== true ? { client_caps: [...ATLAS_CLIENT_CAPS] } : {}),
+            // Telemetry only; the server never gates on it.
+            client_build: currentClientBuild(),
         });
 
         // Robustly extract JSON — handles code fences, leading/trailing text, and nested braces
@@ -1781,6 +1851,10 @@ export const getAtlasResponse = async (
             // Solon's decision tag. Atlas never carries one (the server strips
             // it), and a malformed value renders no tag rather than a wrong one.
             verdict: persona === 'solon' ? parseSolonVerdict(parsed.verdict) : null,
+            // Passed through raw: lib/affordabilityResult.ts validates it at
+            // the render site. Only a client declaring affordability_result.v1
+            // is ever sent one.
+            affordability_result: parsed.affordability_result ?? null,
         };
     } catch (error: any) {
         if (__DEV__) console.warn(`[${persona === 'solon' ? 'Solon' : 'Atlas'}] Error: ${error.message}`);

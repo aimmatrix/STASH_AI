@@ -14,6 +14,16 @@ const proxySource = fs.readFileSync(
     path.join(process.cwd(), 'supabase/functions/gemini-proxy/index.ts'),
     'utf8',
 );
+// atlas_chat's prompt and reply finalisation are pure modules the proxy calls.
+const atlasPromptSource = fs.readFileSync(
+    path.join(process.cwd(), 'supabase/functions/_shared/atlasPrompt.ts'),
+    'utf8',
+);
+const atlasResponseSource = fs.readFileSync(
+    path.join(process.cwd(), 'supabase/functions/_shared/atlasResponse.ts'),
+    'utf8',
+);
+const chatPromptSource = `${proxySource}\n${atlasPromptSource}`;
 const assistantSource = fs.readFileSync(
     path.join(process.cwd(), 'app/assistant/[id].tsx'),
     'utf8',
@@ -71,9 +81,9 @@ describe('conversational AI response style', () => {
     });
 
     it('gives Solon a decision playbook and a machine-readable verdict', () => {
-        const solonBlock = proxySource.slice(
-            proxySource.indexOf('const solonSystemPrompt = `'),
-            proxySource.indexOf('const modeLine = isSolonVoiceCall'),
+        const solonBlock = atlasPromptSource.slice(
+            atlasPromptSource.indexOf('const solonSystemPrompt = `'),
+            atlasPromptSource.indexOf('const modeLine = isSolonVoiceCall'),
         );
 
         expect(solonBlock).toContain('READ THE THREAD FIRST');
@@ -93,12 +103,13 @@ describe('conversational AI response style', () => {
     });
 
     it('clamps the verdict server-side and strips it from Atlas turns', () => {
-        expect(proxySource).toContain("const SOLON_VERDICTS = ['go', 'wait', 'skip'] as const;");
-        expect(proxySource).toContain('function sanitizeSolonVerdict(raw: unknown)');
-        expect(proxySource).toContain('result = withValidatedProposal(result, atlasAllowProposal, atlasPersona, atlasShoppingContext);');
-        const validator = proxySource.slice(
-            proxySource.indexOf('function withValidatedProposal('),
-            proxySource.indexOf('function stripMarkdownForCard('),
+        expect(atlasResponseSource).toContain("export const SOLON_VERDICTS = ['go', 'wait', 'skip'] as const;");
+        expect(atlasResponseSource).toContain('function sanitizeSolonVerdict(raw: unknown)');
+        expect(proxySource).toContain('result = finalizeAtlasResponse(');
+        expect(atlasResponseSource).toContain('envelope = withValidatedProposal(envelope, d.allowActionProposal, d.persona, input.shoppingContext ?? null);');
+        const validator = atlasResponseSource.slice(
+            atlasResponseSource.indexOf('function withValidatedProposal('),
+            atlasResponseSource.indexOf('function sliceJsonEnvelope('),
         );
         expect(validator).toContain("if (persona === 'solon') {");
         expect(validator).toContain('env.verdict = sanitizeSolonVerdict(env.verdict);');
@@ -106,8 +117,8 @@ describe('conversational AI response style', () => {
     });
 
     it('tells Solon which surface it is on so text and voice format differently', () => {
-        expect(proxySource).toContain('MODE: You are on a live VOICE CALL right now (not text chat).');
-        expect(proxySource).toContain('MODE: This is TEXT chat. Plain sentences only');
+        expect(atlasPromptSource).toContain('MODE: You are on a live VOICE CALL right now (not text chat).');
+        expect(atlasPromptSource).toContain('MODE: This is TEXT chat. Plain sentences only');
     });
 
     it('uses compact variants for every other conversational surface', () => {
@@ -126,23 +137,23 @@ describe('conversational AI response style', () => {
             'SOLON_RESPONSE_STYLE',
             'TAX_RESPONSE_STYLE',
         ]) {
-            expect(proxySource).toContain(contract);
+            expect(chatPromptSource).toContain(contract);
         }
 
-        expect(proxySource).toContain("${roastMode ? '' : ATLAS_RESPONSE_STYLE}");
-        expect(proxySource).toContain('${SOLON_RESPONSE_STYLE}');
+        expect(atlasPromptSource).toContain("${roastMode ? '' : ATLAS_RESPONSE_STYLE}");
+        expect(atlasPromptSource).toContain('${SOLON_RESPONSE_STYLE}');
         expect(proxySource).toContain('${TAX_RESPONSE_STYLE}');
     });
 
     it('removes the old rules that mechanically made replies long', () => {
-        expect(proxySource).not.toContain('Aim for 4-7 spoken sentences');
-        expect(proxySource).not.toContain('End with a short follow-up question that keeps the conversation alive');
-        expect(proxySource).not.toContain('Keep replies concise (3-5 sentences max for advice)');
-        expect(proxySource).not.toContain('Keep it under 80 words');
+        expect(chatPromptSource).not.toContain('Aim for 4-7 spoken sentences');
+        expect(chatPromptSource).not.toContain('End with a short follow-up question that keeps the conversation alive');
+        expect(chatPromptSource).not.toContain('Keep replies concise (3-5 sentences max for advice)');
+        expect(chatPromptSource).not.toContain('Keep it under 80 words');
     });
 
     it('keeps structured and exceptional replies intact', () => {
-        expect(proxySource).toContain('150 words TOTAL maximum');
+        expect(atlasPromptSource).toContain('150 words TOTAL maximum');
         // Atlas chat's token budget, pinned at each call site so an 8192 that
         // belongs to some other action can't satisfy this guard. 8192 exists
         // because of a real truncation bug: at temp 0.9 the roast envelope was
@@ -152,14 +163,17 @@ describe('conversational AI response style', () => {
         // ceiling: detailed spending-review answers hit MAX_TOKENS the same way,
         // and brevity is enforced by ATLAS_RESPONSE_STYLE, not by a ceiling that
         // truncates mid-word. Dropping either call back to 1024 reopens the bug.
-        const atlasToolLoopConfig = proxySource.slice(
-            proxySource.lastIndexOf("toolConfig: { functionCallingConfig: { mode: 'AUTO' as any } },"),
-            proxySource.indexOf('// The whole tool loop runs inside'),
+        const atlasToolLoopConfig = atlasPromptSource.slice(
+            atlasPromptSource.lastIndexOf("toolConfig: { functionCallingConfig: { mode: 'AUTO' } },"),
+            atlasPromptSource.indexOf('requiredFirstTool: d.requiredFirstTool,'),
         );
-        const atlasStrictJsonConfig = proxySource.slice(
-            proxySource.indexOf('temperature: roastMode ? 0.9 : 0.4,'),
-            proxySource.indexOf("responseMimeType: 'application/json',"),
+        const atlasStrictJsonConfig = atlasPromptSource.slice(
+            atlasPromptSource.indexOf('temperature: d.roastMode ? 0.9 : 0.4,'),
+            atlasPromptSource.indexOf("responseMimeType: 'application/json',"),
         );
+        // The proxy sends those configs untouched.
+        expect(proxySource).toContain('generationConfig: atlasRequest.generationConfig,');
+        expect(proxySource).toContain('generationConfig: atlasRequest.strictGenerationConfig,');
         expect(atlasToolLoopConfig).toContain('maxOutputTokens: 8192,');
         expect(atlasToolLoopConfig).not.toContain('maxOutputTokens: 1024');
         expect(atlasStrictJsonConfig).toContain('maxOutputTokens: 8192,');
@@ -192,8 +206,9 @@ describe('conversational AI response style', () => {
         expect(assistantSource).not.toContain('atlasBubbleFooter:');
     });
 
-    it('keeps first-impression and specialist openers short too', () => {
-        expect(whisperSource).toContain('one or two short sentences, 35 words max');
+    it('keeps specialist openers short too', () => {
+        // The first-impression Whisper prompt (and its "35 words max" line) was
+        // deleted: it could never run (see lib/aiWhisperPrompt.ts history).
         expect(whisperSource).toContain('A little wit is fine only when it comes naturally');
         expect(whisperSource).not.toContain('End with a motivating emoji');
         expect(whisperSource).not.toContain('exactly ONE witty sentence');
