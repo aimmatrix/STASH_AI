@@ -12,6 +12,7 @@ import { getBiometricLockEnabled, onBiometricLockChange } from '../lib/biometric
 import { authenticateOwner } from '../lib/ownerAuthentication';
 import { useIncomeMode } from '../hooks/useIncomeMode';
 import { onHourlyHoursPrompt } from '../lib/hourlyPayPromptEvents';
+import { PrivacyCover } from '../modules/privacy-cover';
 
 const VaultAccessContext = createContext(false);
 /** Financial voice actions must wait for this vault's current unlock state. */
@@ -40,6 +41,11 @@ export function BiometricVault({ children, splashFinished, onUnlock }: Biometric
     // stuck call forever — the app looks frozen until force-close.
     const authInFlight = useRef(false);
     const [authPending, setAuthPending] = useState(false);
+    // App-switcher cover for binaries without the native PrivacyCover module.
+    // iOS snapshots the app when it resigns active, so this is best effort: a
+    // React render can land after the snapshot, and it can't cover <Modal>s.
+    const [jsCoverVisible, setJsCoverVisible] = useState(false);
+    const coverEnabled = hasBiometrics && lockPrefEnabled;
 
     // Payday modal state
     const [paydayModalVisible, setPaydayModalVisible] = useState(false);
@@ -191,9 +197,21 @@ export function BiometricVault({ children, splashFinished, onUnlock }: Biometric
         if (!isLocked && !incomeModeLoading && !hidePaydayFeatures) runPaydayCheck();
     }), [isLocked, incomeModeLoading, hidePaydayFeatures, runPaydayCheck]);
 
+    // The native cover shows itself when the app resigns active, so it is in
+    // the app-switcher snapshot and above every modal. Off when signed out
+    // (this component unmounts) or when the Face ID lock is off.
+    useEffect(() => {
+        PrivacyCover?.setEnabled(coverEnabled);
+        return () => PrivacyCover?.setEnabled(false);
+    }, [coverEnabled]);
+
     // AppState listener for background/foreground
     useEffect(() => {
         const subscription = AppState.addEventListener('change', nextAppState => {
+            // Swipe up and hold stops at 'inactive': the vault never locks, so
+            // without a cover the app-switcher card shows everything.
+            if (!PrivacyCover) setJsCoverVisible(coverEnabled && nextAppState !== 'active');
+
             if (nextAppState === 'background') {
                 wasBackgrounded.current = true;
                 // Revoke financial-action access as soon as the app leaves the
@@ -223,7 +241,7 @@ export function BiometricVault({ children, splashFinished, onUnlock }: Biometric
         return () => {
             subscription.remove();
         };
-    }, [hasBiometrics, lockPrefEnabled, hidePaydayFeatures, incomeModeLoading, runPaydayCheck]);
+    }, [coverEnabled, hasBiometrics, lockPrefEnabled, hidePaydayFeatures, incomeModeLoading, runPaydayCheck]);
 
     // FIX (push-notif-batch U1): re-entrancy guard + 30s timeout race.
     //
@@ -319,6 +337,13 @@ export function BiometricVault({ children, splashFinished, onUnlock }: Biometric
                 onSubmit={handleHoursSubmit}
                 onDismiss={() => setHoursPrompt(null)}
             />
+            {jsCoverVisible && !isLocked && (
+                <View testID="privacy-cover" style={[styles.container, StyleSheet.absoluteFill]}>
+                    <View style={styles.header}>
+                        <Text style={styles.headerTitle}>STASH AI</Text>
+                    </View>
+                </View>
+            )}
             {isLocked && (
                 <View style={[styles.container, StyleSheet.absoluteFill]}>
                     <View style={styles.header}>
