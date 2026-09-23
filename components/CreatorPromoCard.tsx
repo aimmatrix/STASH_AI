@@ -7,6 +7,7 @@ import { PlanButton } from './onboarding/plan/ui/PlanFooter';
 import { planStyles as p } from './onboarding/plan/ui/planStyles';
 import { t, tf } from './onboarding/plan/ui/format';
 import { getActiveTranslationLanguage } from '../lib/i18n/translationStore';
+import { Analytics, setPersonProps } from '../lib/analytics';
 import {
   clampCreatorCode, CREATOR_RENEWAL_TERMS_TEMPLATE, creatorPromoError, getCreatorPromo, redeemCreatorPromo,
   refreshCreatorPromo, startCreatorTrial, type CreatorPromoResult,
@@ -68,6 +69,23 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
   typed.current = code;
   const callbacks = useRef({ onConfirmed, onBusyChange });
   callbacks.current = { onConfirmed, onBusyChange };
+  /** `${status}:${code}` already reported, so recovery polls don't repeat the event. */
+  const reported = useRef(new Set<string>());
+
+  /**
+   * Attribution for a code the user redeemed on THIS card (never for a claim the
+   * account already had when the card loaded). Once per code and status.
+   */
+  const reportRedeemed = useCallback((next: CreatorPromoResult) => {
+    if (next.status !== 'pending' && next.status !== 'confirmed') return;
+    const code = clampCreatorCode(next.code ?? typed.current);
+    if (!code) return;
+    const key = `${next.status}:${code}`;
+    if (reported.current.has(key)) return;
+    reported.current.add(key);
+    Analytics.creatorCodeRedeemed({ code, status: next.status });
+    setPersonProps({ acquisition_source: 'creator', acquisition_ref: code });
+  }, []);
 
   // A hung store sheet must not outlive the card: whatever happens, the flow's
   // busy flag goes back to false when this unmounts, or the Save button and the
@@ -75,6 +93,7 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
   useEffect(() => () => { callbacks.current.onBusyChange?.(false); }, []);
 
   const accept = useCallback((next: CreatorPromoResult, source: 'mount' | 'action' = 'action') => {
+    if (source === 'action') reportRedeemed(next);
     if (next.status === 'confirmed') {
       setResult(next);
       setError(null);
@@ -98,13 +117,14 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
     if (next.status === 'none') { setResult(null); return; }
     setError(resultError(next));
     setResult(previous => previous?.status === 'pending' ? previous : next);
-  }, []);
+  }, [reportRedeemed]);
 
   useEffect(() => {
     setResult(null);
     setCheckoutStarted(false);
     setError(null);
     setNotice(null);
+    reported.current.clear();
     if (!userId) return;
     let alive = true;
     void getCreatorPromo().then(next => { if (alive) accept(next, 'mount'); })

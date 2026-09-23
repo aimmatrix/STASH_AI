@@ -667,24 +667,9 @@ const DASHBOARDS = [
   },
 ];
 
-const INTERNAL_EMAIL_FILTER = {
-  key: 'email',
-  type: 'person',
-  value: H.INTERNAL_EMAIL_REGEX,
-  operator: 'not_regex',
-};
-
-/**
- * Merge our internal-email filter onto whatever the project already has rather
- * than replacing it — someone may have added filters in the UI. Dedupe on
- * key + value so re-runs are no-ops.
- */
-function mergeTestAccountFilters(existing) {
-  const current = Array.isArray(existing) ? existing : [];
-  const seen = new Set(current.map((f) => `${f?.key}\u0000${f?.value}`));
-  const key = `${INTERNAL_EMAIL_FILTER.key}\u0000${INTERNAL_EMAIL_FILTER.value}`;
-  return seen.has(key) ? current : [...current, INTERNAL_EMAIL_FILTER];
-}
+// The project-level internal-account filter (`is_internal` person property) and
+// its non-destructive merge live in lib.cjs (INTERNAL_PERSON_FILTER,
+// mergeTestAccountFilters) so they are unit tested.
 
 // ─── Output helpers ──────────────────────────────────────────────────────────
 
@@ -707,7 +692,9 @@ const allHogqlInsights = () =>
 async function dryRun() {
   console.log(`PostHog setup plan — ${HOST}/project/${PROJECT_ID}`);
   console.log(`API key: ${API_KEY ? 'present' : 'MISSING (set POSTHOG_PERSONAL_API_KEY)'}`);
-  console.log('\nProject settings → merge test_account_filters (exclude internal emails), default checked: true');
+  console.log('\nProject settings → merge test_account_filters (exclude persons flagged is_internal), default checked: true');
+  console.log(`  filter: ${JSON.stringify(H.INTERNAL_PERSON_FILTER)}`);
+  console.log(`  every HogQL query also filters inline: ${NOT_INTERNAL}`);
   for (const d of DASHBOARDS) {
     console.log(`\nDashboard: ${d.name}${d.pinned ? '  [pinned]' : ''}`);
     d.insights.forEach((i, n) => console.log(`  ${n + 1}. ${i.name}`));
@@ -742,7 +729,7 @@ async function apply() {
 
   // 1. Project-level internal-account filter, merged onto what's already there.
   const project = await request('GET', api('/'));
-  const merged = mergeTestAccountFilters(project?.test_account_filters);
+  const merged = H.mergeTestAccountFilters(project?.test_account_filters);
   const alreadyThere =
     merged.length === (project?.test_account_filters || []).length &&
     project?.test_account_filters_default_checked === true;

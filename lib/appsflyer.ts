@@ -22,8 +22,12 @@
  *    app at launch.
  *  - SDK 7 uses manual startup: init() → registerSessionReadyListener() →
  *    start() from inside that callback. start() is what actually sends the
- *    install/session, so ATT is resolved BEFORE it — that is the whole reason
- *    SDK 7 dropped the old timeToWaitForATTUserAuthorization knob.
+ *    install/session.
+ *  - No App Tracking Transparency prompt (BUILD_SPEC D16, 2026-09-23). It used
+ *    to pop over the Welcome screen at splash end; there is no paid acquisition
+ *    to optimise, so the SDK starts without the IDFA and attributes through
+ *    SKAdNetwork and its own matching. To bring the prompt back, call
+ *    requestTrackingPermission() in initAppsFlyer between init() and start().
  *  - Events fired before start() are queued (bounded) and flushed on start,
  *    so a conversion during a cold-start race is not silently dropped.
  *  - Nothing in here may throw into a caller. Attribution failing is never a
@@ -122,7 +126,8 @@ function warn(message: string, err?: unknown): void {
 // ─── ATT ─────────────────────────────────────────────────────────────────────
 
 /**
- * Ask for App Tracking Transparency before the first session is sent.
+ * Ask for App Tracking Transparency. NOT CALLED today (D16: no tracking prompt);
+ * kept so restoring the prompt is one line in initAppsFlyer.
  *
  * Resolves immediately (without prompting) when the user has already answered,
  * when the OS won't ask again, or when the native module isn't in this binary.
@@ -150,9 +155,8 @@ export async function requestTrackingPermission(): Promise<'granted' | 'denied' 
 /**
  * Idempotent. Safe to call from more than one place and on every mount.
  *
- * Call it once the app is interactive rather than at module load: the ATT
- * prompt is a system alert, and firing it under the splash screen both reads as
- * spam to the user and gets a materially worse opt-in rate.
+ * Call it once the app is interactive rather than at module load. It never
+ * shows a system prompt (D16).
  */
 export function initAppsFlyer(): Promise<void> {
   if (initPromise) return initPromise;
@@ -175,10 +179,6 @@ export function initAppsFlyer(): Promise<void> {
       if (__DEV__) await instance.enableDebug({ enabled: true });
 
       await instance.init({ devKey: devKey!, appId: appId! });
-
-      // ATT must be answered before start() sends the install/session, or the
-      // first session goes up without the IDFA even for users who allow it.
-      await requestTrackingPermission();
 
       await new Promise<void>((resolve) => {
         let settled = false;

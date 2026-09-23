@@ -22,7 +22,9 @@ import fs from 'fs';
 import path from 'path';
 
 const ROOT = path.join(__dirname, '..');
-const SCAN_DIRS = ['app', 'components', 'lib', 'hooks', 'contexts', 'services'];
+// `context/` (singular) is where AuthContext lives; `contexts` never existed,
+// so the auth provider's profile writes went unscanned until 2026-09-23.
+const SCAN_DIRS = ['app', 'components', 'lib', 'hooks', 'context', 'services'];
 
 function walk(dir: string, out: string[] = []): string[] {
     if (!fs.existsSync(dir)) return out;

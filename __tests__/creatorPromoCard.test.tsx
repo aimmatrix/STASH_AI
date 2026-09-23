@@ -21,6 +21,13 @@ jest.mock('../components/auth/AuthUI', () => {
   return { AuthField: ({label,...props}: any) => <TextInput accessibilityLabel={label} {...props} />,
     AuthError: ({message}: any) => <Text>{message}</Text> };
 });
+// lib/analytics pulls lib/posthog → expo-constants, which cannot load under jest.
+const mockCreatorCodeRedeemed = jest.fn();
+const mockSetPersonProps = jest.fn();
+jest.mock('../lib/analytics', () => ({
+  Analytics: { creatorCodeRedeemed: (...args: unknown[]) => mockCreatorCodeRedeemed(...args) },
+  setPersonProps: (...args: unknown[]) => mockSetPersonProps(...args),
+}));
 const PENDING_GIFT = { status:'pending', code:'JSMCC', delivery:'app_store', offer_mode:'gift', apple_code:'JSMCC' };
 beforeEach(() => {
   jest.clearAllMocks();
@@ -135,6 +142,64 @@ test('an account can recover a pending code after losing its local draft', async
   // Terms were never shown on this device, so checkout cannot start yet.
   expect(ui.getByText('Check creator code')).toBeTruthy();
   expect(ui.queryByText('Start your free month')).toBeNull();
+});
+
+describe('creator attribution (W8)', () => {
+  test('a claim the account already had when the card loaded is never reported', async () => {
+    mockGet.mockResolvedValue({ status:'confirmed', code:'JSMCC', creator:'JSMCC', offer_mode:'gift',
+      pro_until:'2099-11-01T00:00:00Z' });
+    const ui = render(<CreatorPromoCard code="" onChangeCode={jest.fn()} userId="user1" />);
+    await waitFor(() => expect(ui.getByText('Your creator offer is confirmed')).toBeTruthy());
+    expect(mockCreatorCodeRedeemed).not.toHaveBeenCalled();
+    expect(mockSetPersonProps).not.toHaveBeenCalled();
+  });
+
+  test('a pending claim recovered on mount is not reported either', async () => {
+    mockGet.mockResolvedValue(PENDING_GIFT);
+    const ui = render(<CreatorPromoCard code="" onChangeCode={jest.fn()} userId="user1" />);
+    await waitFor(() => expect(ui.getByDisplayValue('JSMCC')).toBeTruthy());
+    expect(mockCreatorCodeRedeemed).not.toHaveBeenCalled();
+    expect(mockSetPersonProps).not.toHaveBeenCalled();
+  });
+
+  test('redeeming on the card reports pending, then confirmed, once each, with the creator source', async () => {
+    mockRedeem.mockResolvedValue(PENDING_GIFT);
+    mockRefresh.mockResolvedValue({ status:'confirmed', code:'JSMCC', creator:'JSMCC', offer_mode:'gift',
+      pro_until:'2099-11-01T00:00:00Z' });
+    const ui = render(<CreatorPromoCard code="jsmcc" onChangeCode={jest.fn()} userId="user1" />);
+    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+    fireEvent.press(ui.getByText('Check creator code'));
+    await waitFor(() => expect(mockCreatorCodeRedeemed).toHaveBeenCalledTimes(1));
+    expect(mockCreatorCodeRedeemed).toHaveBeenLastCalledWith({ code:'JSMCC', status:'pending' });
+    expect(mockSetPersonProps).toHaveBeenCalledWith({ acquisition_source:'creator', acquisition_ref:'JSMCC' });
+
+    // Checking the same pending claim again is not a second redemption.
+    await waitFor(() => expect(ui.getByText('Check redemption')).toBeTruthy());
+    mockRefresh.mockResolvedValueOnce({ ...PENDING_GIFT });
+    fireEvent.press(ui.getByText('Check redemption'));
+    await waitFor(() => expect(mockRefresh).toHaveBeenCalledTimes(1));
+    // Settled (not busy) again before the next check.
+    await waitFor(() => expect(ui.getByText('Redeem gift in App Store')).toBeTruthy());
+    expect(mockCreatorCodeRedeemed).toHaveBeenCalledTimes(1);
+
+    fireEvent.press(ui.getByText('Check redemption'));
+    await waitFor(() => expect(ui.getByText('Your creator offer is confirmed')).toBeTruthy());
+    expect(mockCreatorCodeRedeemed).toHaveBeenCalledTimes(2);
+    expect(mockCreatorCodeRedeemed).toHaveBeenLastCalledWith({ code:'JSMCC', status:'confirmed' });
+    // Counts and states only: the payload is the code and the status, nothing else.
+    for (const [props] of mockCreatorCodeRedeemed.mock.calls) expect(Object.keys(props).sort()).toEqual(['code', 'status']);
+  });
+
+  test('a refused code is never reported', async () => {
+    mockRedeem.mockResolvedValue({ status:'not_started', code:'JSMCC', starts_at:'2026-11-15T00:00:00Z' });
+    const ui = render(<CreatorPromoCard code="JSMCC" onChangeCode={jest.fn()} userId="user1" />);
+    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+    fireEvent.press(ui.getByText('Check creator code'));
+    await waitFor(() => expect(mockRedeem).toHaveBeenCalled());
+    await waitFor(() => expect(ui.getByText(/becomes available on/)).toBeTruthy());
+    expect(mockCreatorCodeRedeemed).not.toHaveBeenCalled();
+    expect(mockSetPersonProps).not.toHaveBeenCalled();
+  });
 });
 
 test('DEFECT 2: recovery polling stops after ~30s instead of restarting on every tick', async () => {
