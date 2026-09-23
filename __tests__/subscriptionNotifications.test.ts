@@ -18,13 +18,68 @@ jest.mock('../lib/supabase', () => ({
     },
 }));
 
+// lib/notificationPermission → lib/analytics → posthog-react-native, which
+// cannot load under jest.
+jest.mock('../lib/analytics', () => ({ setPersonProps: jest.fn() }));
+
+import * as Notifications from 'expo-notifications';
 import {
+    areNotificationsEnabled,
     bodyForSubscriptionReminder24h,
     bodyForSubscriptionReminder48h,
     bodyForTrialEndingReminder1d,
     bodyForTrialEndingReminder3d,
     chargedFromClause,
+    requestNotificationPermissions,
 } from '../lib/subscriptionNotifications';
+
+const getPerms = Notifications.getPermissionsAsync as jest.Mock;
+const requestPerms = Notifications.requestPermissionsAsync as jest.Mock;
+
+const FULL = { status: 'granted', granted: true, ios: { status: 2 } };
+const QUIET = { status: 'undetermined', granted: false, ios: { status: 3 } };
+const NONE = { status: 'undetermined', granted: false, ios: { status: 0 } };
+const DENIED = { status: 'denied', granted: false, ios: { status: 1 } };
+
+describe('subscription reminder permission', () => {
+    beforeEach(() => {
+        getPerms.mockReset();
+        requestPerms.mockReset();
+    });
+
+    it('counts quiet (iOS provisional) permission as enabled: it delivers to Notification Centre', async () => {
+        getPerms.mockResolvedValue(QUIET);
+        await expect(areNotificationsEnabled()).resolves.toBe(true);
+        getPerms.mockResolvedValue(FULL);
+        await expect(areNotificationsEnabled()).resolves.toBe(true);
+    });
+
+    it('is not enabled when never asked or denied', async () => {
+        getPerms.mockResolvedValue(NONE);
+        await expect(areNotificationsEnabled()).resolves.toBe(false);
+        getPerms.mockResolvedValue(DENIED);
+        await expect(areNotificationsEnabled()).resolves.toBe(false);
+    });
+
+    it('a quiet user asked for full permission who declines stops being able to deliver', async () => {
+        getPerms.mockResolvedValue(QUIET);
+        requestPerms.mockResolvedValue(DENIED);
+        await expect(requestNotificationPermissions()).resolves.toBe(false);
+        expect(requestPerms).toHaveBeenCalledWith({ ios: { allowAlert: true, allowBadge: true, allowSound: true } });
+    });
+
+    it('returns true without prompting when full permission is already held', async () => {
+        getPerms.mockResolvedValue(FULL);
+        await expect(requestNotificationPermissions()).resolves.toBe(true);
+        expect(requestPerms).not.toHaveBeenCalled();
+    });
+
+    it('never re-prompts a denied user', async () => {
+        getPerms.mockResolvedValue(DENIED);
+        await expect(requestNotificationPermissions()).resolves.toBe(false);
+        expect(requestPerms).not.toHaveBeenCalled();
+    });
+});
 
 describe('subscription reminder copy', () => {
     it('omits the account clause when none is known', () => {

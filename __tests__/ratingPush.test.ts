@@ -28,6 +28,9 @@ const mockCancelNotification = jest.fn(async (_id?: unknown): Promise<void> => u
 jest.mock('expo-notifications', () => ({
     SchedulableTriggerInputTypes: { DATE: 'date' },
     getPermissionsAsync: () => mockGetPermissions(),
+    // lib/notificationPermission treats a module without the request API as
+    // unsupported ('none'), so the mock needs it even though nothing prompts.
+    requestPermissionsAsync: jest.fn(),
     scheduleNotificationAsync: (req: unknown) => mockScheduleNotification(req),
     cancelScheduledNotificationAsync: (id: unknown) => mockCancelNotification(id),
 }));

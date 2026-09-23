@@ -1,6 +1,7 @@
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 import { shortAccountName, unwrapEmbeddedAccount } from './accountOptions';
+import { canDeliver, getNotificationPermissionState, requestFullPermission } from './notificationPermission';
 import { supabase } from './supabase';
 
 // Configure notification handler (shows notification while app is in foreground)
@@ -18,22 +19,20 @@ if (Platform.OS !== 'web') {
 
 /**
  * Request notification permissions.
- * Returns true if granted, false otherwise.
+ * Returns true when reminders can be delivered afterwards: full permission, or
+ * iOS quiet (provisional) permission, which requestFullPermission upgrades to
+ * a real prompt. Denied never re-prompts.
  */
 export async function requestNotificationPermissions(): Promise<boolean> {
-    const { status: existing } = await Notifications.getPermissionsAsync();
-    if (existing === 'granted') return true;
-
-    const { status } = await Notifications.requestPermissionsAsync();
-    return status === 'granted';
+    return canDeliver(await requestFullPermission());
 }
 
 /**
- * Check if notification permissions are currently granted.
+ * True when reminders can be delivered: full permission, or iOS quiet
+ * (provisional) permission, which delivers to Notification Centre.
  */
 export async function areNotificationsEnabled(): Promise<boolean> {
-    const { status } = await Notifications.getPermissionsAsync();
-    return status === 'granted';
+    return canDeliver(await getNotificationPermissionState());
 }
 
 /**

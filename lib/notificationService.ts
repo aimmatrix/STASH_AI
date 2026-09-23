@@ -9,6 +9,7 @@ import { shouldScheduleRatingPush } from './reviewPrompt';
 import { WeeklyPushSummary, computeWeeklyPushSummary } from './weeklyRecap';
 import { track } from './analytics';
 import { isHourlyPayType } from './hourlyPay';
+import { canDeliver, getNotificationPermissionState, permissionStateOf } from './notificationPermission';
 
 function parseLocalNotificationDate(value: string): Date {
     const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
@@ -75,11 +76,19 @@ export async function requestPermissionsInteractively(): Promise<'granted' | 'de
 
 /**
  * Returns the current permission status without prompting the user.
+ *
+ * 'granted' means "can deliver": full permission OR iOS provisional /
+ * ephemeral ("quiet", see lib/notificationPermission.ts). iOS reports quiet
+ * as status 'undetermined', which showed the Profile notifications row as
+ * "Off" and the "Notifications are off" banner to users whose reminder was
+ * arriving. Callers that must tell quiet from full (e.g. to offer the real OS
+ * prompt) use getNotificationPermissionState() instead.
  */
 export async function getNotificationStatus(): Promise<'granted' | 'denied' | 'undetermined'> {
     try {
-        const { status } = await Notifications.getPermissionsAsync();
-        return status as 'granted' | 'denied' | 'undetermined';
+        const permission = await Notifications.getPermissionsAsync();
+        if (canDeliver(permissionStateOf(permission))) return 'granted';
+        return permission.status === 'denied' ? 'denied' : 'undetermined';
     } catch {
         return 'undetermined';
     }
@@ -124,8 +133,7 @@ export async function setAppBadgeCount(count: number): Promise<void> {
  * token (verified in prod: 10 of 19 recently-active users had none).
  */
 export async function registerPushToken(userId: string): Promise<boolean> {
-    const { status } = await Notifications.getPermissionsAsync();
-    if (status !== 'granted') return false;
+    if (!(await canRegisterPushToken())) return false;
 
     const attempt = async (): Promise<void> => {
         const tokenData = await Notifications.getExpoPushTokenAsync({
@@ -172,8 +180,28 @@ export async function registerPushToken(userId: string): Promise<boolean> {
 const PUSH_REFRESH_THROTTLE_MS = 6 * 60 * 60 * 1000;
 const lastPushRefreshAt = new Map<string, number>();
 
+/**
+ * A push token is registered only when the device can deliver (full or quiet
+ * permission) AND the current session is a real account. An anonymous
+ * session (onboarding scan, pre-sign-up) must never own a token: pushes would
+ * target a throwaway id the user can never sign back into.
+ */
+async function canRegisterPushToken(): Promise<boolean> {
+    if (!supportsLocalNotifications()) return false;
+    if (!canDeliver(await getNotificationPermissionState())) return false;
+    try {
+        const { data } = await supabase.auth.getSession();
+        return data?.session?.user?.is_anonymous !== true;
+    } catch {
+        return false;
+    }
+}
+
 export async function refreshPushTokenIfGranted(userId: string): Promise<void> {
     if (!supportsLocalNotifications()) return;
+    // Checked before the throttle is stamped, so a user who allows
+    // notifications an hour after launch is picked up on the next foreground.
+    if (!(await canRegisterPushToken())) return;
     const now = Date.now();
     const last = lastPushRefreshAt.get(userId) ?? 0;
     if (now - last < PUSH_REFRESH_THROTTLE_MS) return;
@@ -190,10 +218,9 @@ export function resetPushRefreshThrottleForTests(): void {
     lastPushRefreshAt.clear();
 }
 
+/** Full or quiet permission: either can deliver a scheduled local notification. */
 async function hasPermission(): Promise<boolean> {
-    if (!supportsLocalNotifications()) return false;
-    const { status } = await Notifications.getPermissionsAsync();
-    return status === 'granted';
+    return supportsLocalNotifications() && canDeliver(await getNotificationPermissionState());
 }
 
 // ─── Payday ─────────────────────────────────────────────────────────────────
@@ -477,6 +504,10 @@ export async function scheduleSolonFlagNotification(params: {
 /**
  * Schedule a reminder for 8:30 PM today if the user hasn't logged any expenses.
  * Idempotent — cancels any existing reminder first.
+ *
+ * One reminder per user (D4): accounts that stored a daily reminder
+ * (lib/loggingReminder.ts, set by the sign-up step for new accounts) never get
+ * this one-off; existing accounts keep it, with the same copy as the daily one.
  */
 export async function scheduleDailyCheckInReminder(): Promise<void> {
     try {
@@ -502,11 +533,11 @@ export async function scheduleDailyCheckInReminder(): Promise<void> {
         await Notifications.scheduleNotificationAsync({
             identifier: ID.DAILY_CHECKIN,
             content: {
-                title: 'Stash AI',
-                body: translateUiString("🧠 Want today's money insight? Snap your bank app — Stash reads it in 30 seconds."),
+                title: translateUiString('What did you spend today?'),
+                body: translateUiString('Log it in 10 seconds.'),
                 sound: 'default',
-                // Tapping lands the user straight in the screenshot scanner —
-                // the fastest way to catch up on a whole day at once.
+                // Routed at tap time (app/_layout.tsx): the scanner when the
+                // user can scan, otherwise quick add. Never a paywall.
                 data: { action: 'scan_expenses' },
                 ...(Platform.OS === 'android' ? { color: '#10B981' } : {}),
             },

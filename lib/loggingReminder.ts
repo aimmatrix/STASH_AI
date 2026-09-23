@@ -1,37 +1,153 @@
+/**
+ * The daily "what did you spend today?" reminder: one local notification per
+ * user, repeating at a time they chose (or 20:30 by default from the sign-up
+ * reminder step).
+ *
+ * Permission vocabulary comes from lib/notificationPermission.ts. iOS
+ * provisional ("quiet") permission can deliver, so it counts as allowed here:
+ * the reminder lands silently in Notification Centre without the app ever
+ * showing a pop-up.
+ *
+ * Must NOT import lib/notificationService.ts (the service lazy-imports this
+ * module), so the one-off check-in's identifier is a literal below.
+ */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
+import { Analytics } from './analytics';
+import { translateUiString } from './i18n/translationStore';
+import {
+    canDeliver,
+    getNotificationPermissionState,
+    requestFullPermission,
+    requestQuietPermission,
+    syncNotificationStateToProfile,
+    type NotificationPermissionState,
+} from './notificationPermission';
 
-export interface LoggingReminder { enabled: boolean; hour: number; minute: number }
+export interface LoggingReminder {
+    enabled: boolean;
+    hour: number;
+    minute: number;
+    /** Who set it: the sign-up default, or the user in the reminder screen. */
+    source?: 'default' | 'settings';
+}
+
+/**
+ * Bump when the scheduled content changes. A scheduled reminder whose
+ * `data.v` differs is rescheduled on the next restore, so existing users get
+ * the new copy without touching their settings.
+ */
+export const REMINDER_CONTENT_VERSION = 2;
+export const DEFAULT_REMINDER = { hour: 20, minute: 30 } as const;
+
+/** lib/notificationService.ts ID.DAILY_CHECKIN, the one-off 8:30pm check-in. */
+const DAILY_CHECKIN_ID = 'daily_checkin';
+
 const key = (userId: string) => `logging-reminder:v1:${userId}`;
 const id = (userId: string) => `daily-log:${userId}`;
+
 export async function loadLoggingReminder(userId: string): Promise<LoggingReminder | null> {
     const raw = await AsyncStorage.getItem(key(userId));
     if (!raw) return null;
     try {
         const value = JSON.parse(raw);
-        return typeof value.enabled === 'boolean' && Number.isInteger(value.hour) && value.hour >= 0 && value.hour < 24
-            && Number.isInteger(value.minute) && value.minute >= 0 && value.minute < 60 ? value : null;
+        if (typeof value?.enabled !== 'boolean'
+            || !Number.isInteger(value.hour) || value.hour < 0 || value.hour > 23
+            || !Number.isInteger(value.minute) || value.minute < 0 || value.minute > 59) return null;
+        const reminder: LoggingReminder = { enabled: value.enabled, hour: value.hour, minute: value.minute };
+        if (value.source === 'default' || value.source === 'settings') reminder.source = value.source;
+        return reminder;
     } catch { return null; }
 }
-export async function saveLoggingReminder(userId: string, value: LoggingReminder): Promise<void> {
+
+async function persistReminder(
+    userId: string,
+    value: LoggingReminder,
+    opts: { prompt: boolean; track: boolean },
+): Promise<void> {
     if (!Number.isInteger(value.hour) || value.hour < 0 || value.hour > 23 || !Number.isInteger(value.minute) || value.minute < 0 || value.minute > 59) throw new Error('Choose a valid reminder time.');
+    let state: NotificationPermissionState = await getNotificationPermissionState();
     if (value.enabled) {
-        let permission = await Notifications.getPermissionsAsync();
-        if (!permission.granted) permission = await Notifications.requestPermissionsAsync();
-        if (!permission.granted) throw new Error('Allow notifications in your device settings to receive reminders.');
+        // Only a never-asked user sees the OS prompt. Quiet already delivers,
+        // and denied can only be undone in Settings.
+        if (!canDeliver(state) && opts.prompt && state === 'none') state = await requestFullPermission();
+        if (!canDeliver(state)) throw new Error('Allow notifications in your device settings to receive reminders.');
         await Notifications.scheduleNotificationAsync({
             identifier: id(userId),
-            content: { title: 'A quick money check-in', body: 'Log today’s spending, or upload screenshots of your transactions to catch up in one go. Review the scanned amounts before saving.', sound: 'default', data: { action: 'scan_expenses' } },
+            content: {
+                title: translateUiString('What did you spend today?'),
+                body: translateUiString('Log it in 10 seconds.'),
+                sound: 'default',
+                // Routed at tap time (scanner or quick add), so the action
+                // stays the same across content versions.
+                data: { action: 'scan_expenses', v: REMINDER_CONTENT_VERSION },
+            },
             trigger: { type: Notifications.SchedulableTriggerInputTypes.DAILY, hour: value.hour, minute: value.minute },
         });
+        // One reminder per user: the daily one replaces the one-off check-in.
+        await Notifications.cancelScheduledNotificationAsync(DAILY_CHECKIN_ID).catch(() => {});
     } else await Notifications.cancelScheduledNotificationAsync(id(userId));
     await AsyncStorage.setItem(key(userId), JSON.stringify(value));
+    void syncNotificationStateToProfile(userId, { reminderMinutes: value.enabled ? value.hour * 60 + value.minute : null });
+    if (opts.track) {
+        try {
+            Analytics.loggingReminderSet({ enabled: value.enabled, source: value.source ?? 'settings', state });
+        } catch {
+            // analytics must never fail a save
+        }
+    }
 }
 
-/** Restore after sign-in (sign-out clears OS schedules), without permission prompts. */
+/**
+ * Save (and schedule or cancel) the reminder. Enabling asks for permission
+ * only when nothing has been asked yet and `opts.prompt` is not false. Throws
+ * a user-facing message when the reminder cannot be delivered.
+ */
+export async function saveLoggingReminder(
+    userId: string,
+    value: LoggingReminder,
+    opts?: { prompt?: boolean },
+): Promise<void> {
+    await persistReminder(userId, value, { prompt: opts?.prompt ?? true, track: true });
+}
+
+/**
+ * Restore after sign-in (sign-out clears OS schedules) or after a content
+ * change, without permission prompts. Only a stored, enabled reminder that
+ * can deliver is touched; it is rescheduled when missing or on old content.
+ */
 export async function restoreLoggingReminder(userId: string): Promise<void> {
     const value = await loadLoggingReminder(userId);
-    if (!value?.enabled || !(await Notifications.getPermissionsAsync()).granted) return;
+    if (!value?.enabled || !canDeliver(await getNotificationPermissionState())) return;
     const scheduled = await Notifications.getAllScheduledNotificationsAsync();
-    if (!scheduled.some(item => item.identifier === id(userId))) await saveLoggingReminder(userId, value);
+    const item = scheduled.find(entry => entry.identifier === id(userId));
+    const version = (item?.content?.data as { v?: unknown } | null | undefined)?.v;
+    // A restore is not a user choice, so it is not tracked as one.
+    if (!item || version !== REMINDER_CONTENT_VERSION) await persistReminder(userId, value, { prompt: false, track: false });
+}
+
+/**
+ * The sign-up default. A stored choice (on or off) always wins and is only
+ * restored. Otherwise, with `askQuiet`, request iOS provisional permission (no
+ * pop-up); when the result can deliver, store and schedule 20:30.
+ * Never shows the full OS prompt and never throws; returns the resulting
+ * permission state ('none' on any error).
+ */
+export async function ensureDefaultLoggingReminder(
+    userId: string,
+    opts: { askQuiet: boolean },
+): Promise<NotificationPermissionState> {
+    try {
+        if (await loadLoggingReminder(userId)) {
+            await restoreLoggingReminder(userId);
+            return await getNotificationPermissionState();
+        }
+        const state = opts.askQuiet ? await requestQuietPermission() : await getNotificationPermissionState();
+        if (canDeliver(state)) {
+            await saveLoggingReminder(userId, { enabled: true, ...DEFAULT_REMINDER, source: 'default' }, { prompt: false });
+        }
+        return state;
+    } catch {
+        return 'none';
+    }
 }
