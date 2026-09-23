@@ -1,0 +1,1486 @@
+// supabase/functions/_shared/purchaseCheck.ts
+//
+// The ONE deterministic "can I afford it" engine for Atlas, Solon and the
+// simulator. Code finds the price and the window and does the maths; the model
+// only phrases the verdict and the numbers this module hands it.
+//
+//   extractPurchase(message)  → what they want, how much, how often, split how
+//                               many ways, and over which window (or null when
+//                               the message is not a prospective purchase —
+//                               "I spent 3k on suya" is a LOG, not a question)
+//   readPurchaseContext(json) → the client's contextJSON, read defensively
+//   checkPurchase(ctx, p)     → yes | yes_if | not_yet | no_price + numbers
+//   renderPurchaseCheckBlock  → the delimited prompt block
+//   toAffordabilityResult     → the affordability_result envelope (caps clients)
+//
+// Window rules follow PLAN.md DECISIONS (2026-09-23), which override the
+// earlier PURCHASE CHECK spec:
+//   until_next_money ceiling = min(safe_today × days_to_next_money, true_safe)
+//   weekend ceiling          = min(safe_today × days today..Sunday, true_safe);
+//                              yes if price ≤ safe_today × weekend days (Sat+Sun)
+//   today                    = yes if price ≤ safe_today; yes_if if it fits the
+//                              until-next-money ceiling; else not_yet
+//   unspecified              = judged as today, reports the per-day-after figure
+//   recurring                = judged on its daily impact against safe_today
+//   split                    = judged on the user's share
+// Every buffer is expressed in the user's own daily allowance, never a flat
+// number, so ₦ and £ users get the same judgement.
+//
+// Pure: no IO, no Deno globals, no remote imports — jest imports it directly.
+
+import { formatMoney, roundMoney } from './moneyFormat.ts';
+
+export { currencyDecimals, formatMoney } from './moneyFormat.ts';
+
+// ─── Types ───────────────────────────────────────────────────────────────────
+
+export type PurchasePer = 'once' | 'day' | 'week' | 'month';
+export type PurchaseWindow = 'today' | 'weekend' | 'until_next_money' | 'date' | 'unspecified';
+export type Verdict = 'yes' | 'yes_if' | 'not_yet' | 'no_price';
+export type PurchaseCue =
+    | 'afford' | 'should_buy' | 'can_i' | 'is_it_ok' | 'what_if' | 'spend_ceiling'
+    | 'pidgin' | 'intent' | 'worth' | 'split' | 'priced_question' | 'follow_up' | 'assumed';
+
+export interface AmountMatch {
+    /** Major units. For a range this is the upper bound. */
+    amount: number;
+    /** ISO code the amount is in: the marked currency, else the wallet's. */
+    currency: string;
+    /** True when a symbol, code or currency word was attached. */
+    marked: boolean;
+    /** True when marked in a currency other than the wallet's. */
+    foreign: boolean;
+    range: { low: number; high: number } | null;
+    /** "2 tickets for £30 each" → count 2 (amount already multiplied). */
+    count: number | null;
+    index: number;
+    raw: string;
+}
+
+export interface Purchase {
+    /** Total price in the wallet currency (count × each applied); null = none given. */
+    price: number | null;
+    currency: string;
+    /** Set when the price was quoted in another currency; price is then null. */
+    foreign_price: { amount: number; currency: string } | null;
+    price_range: { low: number; high: number } | null;
+    per: PurchasePer;
+    split_ways: number | null;
+    window: PurchaseWindow;
+    /** YYYY-MM-DD, only when window === 'date'. */
+    date: string | null;
+    /** How the date was phrased, so checkPurchase can re-resolve it on the user's local day. */
+    date_ref: DateRef | null;
+    item: string | null;
+    cue: PurchaseCue;
+}
+
+export type DateRef =
+    | { kind: 'offset'; days: number }
+    | { kind: 'weekday'; dow: number }
+    | { kind: 'day_of_month'; day: number; month: number | null }
+    | { kind: 'end_of_week' }
+    | { kind: 'next_week' }
+    | { kind: 'end_of_month' };
+
+export interface HistoryTurn {
+    role?: string;
+    text?: string;
+    parts?: Array<{ text?: string }>;
+}
+
+export interface ExtractOptions {
+    /** Simulator path: every message is a hypothetical, so a bare priced phrase counts. */
+    assumePurchase?: boolean;
+    /** Prior turns, oldest first, for "45k" answering "how much is it?". */
+    history?: HistoryTurn[];
+}
+
+export interface PurchaseContext {
+    currency: string | null;
+    /** The user's local calendar day (from current_date), YYYY-MM-DD. */
+    today: string | null;
+    safe_today: number | null;
+    true_safe: number | null;
+    days_to_next_money: number | null;
+    days_source: 'runway' | 'cycle' | null;
+    wallet_balance: number | null;
+    upcoming_obligations: Array<{ name: string; amount: number | null; due: string | null }>;
+    total_locked_in_pots: number | null;
+    goals: Array<{ name: string; priority: string | null; remaining: number | null }>;
+    income_mode: string | null;
+    is_runway: boolean;
+    merchant_averages: Array<{ merchant: string; avg_amount: number; visits: number | null }>;
+    data_incomplete: boolean;
+}
+
+export interface CheckResult {
+    /** null when the context carries no usable numbers (the server should not inject a verdict). */
+    verdict: Verdict | null;
+    reason_code: string;
+    currency: string;
+    item: string | null;
+    price: number | null;
+    price_range: { low: number; high: number } | null;
+    foreign_price: { amount: number; currency: string } | null;
+    per: PurchasePer;
+    split_ways: number | null;
+    your_share: number | null;
+    /** What the verdict was judged on: the price or share, or the daily impact when recurring. */
+    impact: number | null;
+    window: PurchaseWindow;
+    window_date: string | null;
+    window_days: number;
+    window_budget: number | null;
+    ceiling: number | null;
+    safe_today: number | null;
+    true_safe: number | null;
+    days_to_next_money: number | null;
+    next_money_date: string | null;
+    left_after: number | null;
+    per_day_after: number | null;
+    cut_per_day: number | null;
+    wait_until: string | null;
+    shortfall: number | null;
+    weekly_save: number | null;
+    weeks_to_save: number | null;
+    days_of_allowance: number | null;
+    daily_impact: number | null;
+    yearly_cost: number | null;
+    estimate: { label: string; amount: number } | null;
+    context_incomplete: boolean;
+}
+
+export interface AffordabilityResult {
+    version: 1;
+    verdict: Verdict;
+    currency: string;
+    item: string | null;
+    price: number | null;
+    per: PurchasePer;
+    split_ways: number | null;
+    your_share: number | null;
+    window: PurchaseWindow;
+    window_days: number;
+    window_budget: number | null;
+    left_after: number | null;
+    per_day_after: number | null;
+    ceiling: number | null;
+    next_money_date: string | null;
+    wait_until: string | null;
+    daily_impact: number | null;
+    yearly_cost: number | null;
+    reason_code: string;
+}
+
+// ─── Tunables (all proportional to the user's own daily allowance) ───────────
+
+/** A recurring cost is an easy yes while it takes at most this share of a day's allowance. */
+const RECURRING_YES_SHARE = 0.25;
+/** "Put aside S a week": two days of allowance a week. */
+const WEEKLY_SAVE_DAYS = 2;
+const DAYS_PER_MONTH = 30.4;
+
+// ─── Dates (YYYY-MM-DD, UTC arithmetic) ──────────────────────────────────────
+
+const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+const MONTH_RE_SRC = '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
+
+function pad2(n: number): string {
+    return n < 10 ? `0${n}` : String(n);
+}
+
+function toYmd(d: Date): string {
+    return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
+}
+
+function parseYmd(ymd: string): Date {
+    return new Date(`${ymd}T00:00:00Z`);
+}
+
+function todayOf(now: Date | string): string {
+    if (typeof now === 'string') {
+        const m = now.match(/^(\d{4})-(\d{2})-(\d{2})/);
+        if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+        const d = new Date(now);
+        return Number.isNaN(d.getTime()) ? toYmd(new Date()) : toYmd(d);
+    }
+    return Number.isNaN(now.getTime()) ? toYmd(new Date()) : toYmd(now);
+}
+
+function addDays(ymd: string, n: number): string {
+    const d = parseYmd(ymd);
+    d.setUTCDate(d.getUTCDate() + n);
+    return toYmd(d);
+}
+
+function dayOfWeek(ymd: string): number {
+    return parseYmd(ymd).getUTCDay();
+}
+
+function daysBetween(a: string, b: string): number {
+    return Math.round((parseYmd(b).getTime() - parseYmd(a).getTime()) / 86_400_000);
+}
+
+function lastDayOfMonth(ymd: string): string {
+    const d = parseYmd(ymd);
+    return toYmd(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)));
+}
+
+function monthIndex(word: string): number {
+    const w = word.toLowerCase().slice(0, 3);
+    return MONTHS.findIndex(m => m.startsWith(w));
+}
+
+function resolveDateRef(ref: DateRef, today: string): string {
+    switch (ref.kind) {
+        case 'offset':
+            return addDays(today, ref.days);
+        case 'weekday': {
+            const diff = (ref.dow - dayOfWeek(today) + 7) % 7;
+            return addDays(today, diff);
+        }
+        case 'end_of_week': {
+            const dow = dayOfWeek(today);
+            return addDays(today, dow === 0 ? 0 : 7 - dow);
+        }
+        case 'next_week': {
+            const dow = dayOfWeek(today);
+            return addDays(today, dow === 0 ? 1 : 8 - dow);
+        }
+        case 'end_of_month':
+            return lastDayOfMonth(today);
+        case 'day_of_month': {
+            const t = parseYmd(today);
+            let year = t.getUTCFullYear();
+            let month = ref.month ?? t.getUTCMonth();
+            if (ref.month == null) {
+                if (ref.day < t.getUTCDate()) month += 1;
+            } else if (month < t.getUTCMonth() || (month === t.getUTCMonth() && ref.day < t.getUTCDate())) {
+                year += 1;
+            }
+            const candidate = new Date(Date.UTC(year, month, 1));
+            const last = new Date(Date.UTC(candidate.getUTCFullYear(), candidate.getUTCMonth() + 1, 0)).getUTCDate();
+            candidate.setUTCDate(Math.min(ref.day, last));
+            return toYmd(candidate);
+        }
+    }
+}
+
+// ─── Amounts ─────────────────────────────────────────────────────────────────
+
+const DOLLAR_WALLETS = new Set(['USD', 'CAD', 'AUD', 'NZD', 'SGD', 'HKD']);
+const KNOWN_CODES = ['NGN', 'GBP', 'USD', 'EUR', 'OMR', 'CAD', 'AUD', 'AED', 'TRY', 'EGP', 'GMD'];
+
+const NUMBER_WORDS: Record<string, number> = {
+    a: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
+    eleven: 11, twelve: 12, fifteen: 15, twenty: 20, thirty: 30, forty: 40, fifty: 50,
+    sixty: 60, seventy: 70, eighty: 80, ninety: 90,
+};
+const NUMBER_WORD_SRC = Object.keys(NUMBER_WORDS).sort((a, b) => b.length - a.length).join('|');
+const SMALL_COUNT_WORDS: Record<string, number> = {
+    two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
+};
+
+// Words a product or model number follows: "iPhone 15", "size 42", "AirPods Pro 2".
+const PRODUCT_WORDS = new Set([
+    'iphone', 'ipad', 'airpods', 'airpod', 'pro', 'max', 'mini', 'plus', 'ultra', 'galaxy', 'note', 'pixel',
+    'series', 'gen', 'generation', 'version', 'ver', 'v', 'size', 'model', 'ps', 'playstation', 'xbox',
+    'switch', 'watch', 'macbook', 'air', 'redmi', 'tecno', 'infinix', 'camon', 'spark', 'hot', 'fifa', 'fc',
+    'gta', 'windows', 'room', 'flat', 'number', 'no', 'level', 'chapter', 'season', 'episode', 'part',
+    'vol', 'volume', 'mark', 'mk', 'se', 'fold', 'flip', 'nord', 'oneplus', 'xiaomi', 'oppo', 'vivo',
+    'itel', 'nokia', 'huawei', 'honor', 'samsung', 'apple', 'nintendo', 'jordan', 'jordans', 'yeezy',
+    'air max', 'forces', 'dunk', 'kindle', 'echo', 'beats', 'bose', 'jbl', 'gopro', 'hero',
+]);
+
+// What may follow a bare number that is still a price ("50 today", "20000 for shoes").
+const FOLLOW_OK = new Set([
+    'for', 'at', 'on', 'in', 'this', 'that', 'today', 'tonight', 'tomorrow', 'now', 'before', 'until', 'till',
+    'by', 'next', 'and', 'or', 'but', 'if', 'so', 'please', 'abeg', 'o', 'sha', 'na', 'each', 'a', 'per',
+    'every', 'weekly', 'monthly', 'daily', 'is', 'on', 'to', 'from', 'with', 'only', 'max', 'maximum',
+    'total', 'altogether', 'budget', 'range', 'or', 'ish', 'plus', 'right', 'rn', 'e', 'abi', 'shey', 'too',
+    'worth', 'cost', 'still', 'safe', 'ok', 'okay', 'fine', 'then', 'dey', 'go', 'fit', 'be',
+]);
+
+// A bare number followed by one of these is a duration, a split or a date, never a price.
+const NOT_PRICE_FOLLOW = /^\s*(?:days?|weeks?|wks?|months?|mths?|years?|yrs?|hours?|hrs?|mins?|minutes?|times?|ways?|people|persons?|of\s+us|of\s+we|friends?|mates?|guys|others|pals|kids|children|pieces?|pcs|items?|units?|percent|pct|am|pm|o'?clock|st|nd|rd|th)\b/i;
+const MONTH_FOLLOW = new RegExp(`^\\s*${MONTH_RE_SRC}\\b`, 'i');
+const MONTH_BEFORE = new RegExp(`\\b${MONTH_RE_SRC}\\s*$`, 'i');
+const RESOLUTION_FOLLOW = /^\s*(?:tv|tvs|telly|monitor|screen|display|video|videos|camera|cam|resolution|hdr|uhd|oled|qled|led|projector|gaming|streaming|hz)\b/i;
+const PRICE_LEAD = /\b(?:for|cost|costs|costing|at|price|priced|about|around|like|roughly|approx|approximately|is|of|na|be|spend|spending|pay|paying|worth|budget|charge|charges|only|just|under|max)\s*$/i;
+
+interface Candidate {
+    start: number;
+    end: number;
+    value: number;
+    currency: string | null;
+    marked: boolean;
+    suffixed: boolean;
+    score: number;
+    rejected: null | 'glued' | 'product' | 'count' | 'date' | 'duration' | 'time';
+    countNoun: boolean;
+    raw: string;
+}
+
+function markerCurrency(token: string, wallet: string): string | null {
+    const t = token.trim();
+    if (t === '₦' || /^ngn$/i.test(t) || /^naira$/i.test(t)) return 'NGN';
+    if (t === '£' || /^gbp$/i.test(t) || /^(?:quid|pounds?)$/i.test(t)) return 'GBP';
+    if (t === '€' || /^eur$/i.test(t) || /^euros?$/i.test(t)) return 'EUR';
+    if (/^us\$$/i.test(t) || /^usd$/i.test(t)) return 'USD';
+    if (/^ca\$$/i.test(t) || /^cad$/i.test(t)) return 'CAD';
+    if (/^a\$$/i.test(t) || /^aud$/i.test(t)) return 'AUD';
+    if (t === '$' || /^(?:dollars?|bucks)$/i.test(t)) return DOLLAR_WALLETS.has(wallet) ? wallet : 'USD';
+    if (/^omr$/i.test(t) || /^r\.?o\.?$/i.test(t) || /^ri?yals?$/i.test(t) || /^rials?$/i.test(t)) return 'OMR';
+    if (/^[A-Za-z]{3}$/.test(t)) {
+        const up = t.toUpperCase();
+        if (up === wallet || KNOWN_CODES.includes(up)) return up;
+    }
+    if (t === '₺') return 'TRY';
+    if (t === 'E£') return 'EGP';
+    return null;
+}
+
+const PREFIX_RE = new RegExp(
+    `(?:(₦|£|€|US\\$|CA\\$|A\\$|\\$|E£|₺)|\\b(${KNOWN_CODES.join('|')}|R\\.O\\.)|\\b(N))\\s?$`,
+    'i',
+);
+const POSTFIX_RE = /^\s?(₦|£|€|\$|naira|ngn|quid|pounds?|gbp|dollars?|bucks|usd|euros?|eur|omr|rials?|riyals?|cad|aud|aed)(?![A-Za-z])/i;
+
+function scanCandidates(text: string, wallet: string): Candidate[] {
+    const out: Candidate[] = [];
+    const numRe = /\d[\d,]*(?:\.\d+)?|\.\d+/g;
+    let m: RegExpExecArray | null;
+    while ((m = numRe.exec(text)) !== null) {
+        let raw = m[0];
+        // "25," at a clause end: the comma is punctuation, not grouping.
+        while (raw.endsWith(',')) raw = raw.slice(0, -1);
+        let start = m.index;
+        let end = start + raw.length;
+        let value: number;
+        if (raw.includes(',')) {
+            if (/^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(raw)) {
+                value = parseFloat(raw.replace(/,/g, ''));
+            } else {
+                raw = raw.split(',')[0];
+                end = start + raw.length;
+                numRe.lastIndex = end;
+                value = parseFloat(raw);
+            }
+        } else {
+            value = parseFloat(raw);
+        }
+        if (!Number.isFinite(value)) continue;
+
+        const before = text.slice(0, start);
+        let after = text.slice(end);
+        let currency: string | null = null;
+        let marked = false;
+        let suffixed = false;
+        let rejected: Candidate['rejected'] = null;
+        let countNoun = false;
+
+        // Prefix currency: "₦25,000", "£700", "NGN 25000", "N25,000" (NGN wallets only).
+        const pre = before.match(PREFIX_RE);
+        if (pre) {
+            if (pre[3]) {
+                // A capital N glued to digits is naira only for an NGN wallet; elsewhere it's a model code.
+                if (pre[3] === 'N' && wallet === 'NGN') {
+                    currency = 'NGN';
+                    marked = true;
+                    start -= pre[0].length;
+                }
+            } else {
+                const cur = markerCurrency(pre[1] ?? pre[2], wallet);
+                if (cur) {
+                    currency = cur;
+                    marked = true;
+                    start -= pre[0].length;
+                }
+            }
+        }
+        // A negative sign or a letter directly before the digits: "PS5", "S24", "iPhone15".
+        const prevChar = text[start - 1] ?? '';
+        if (!marked && /[A-Za-z]/.test(prevChar)) rejected = 'glued';
+        if (/\d\s*\/\s*$/.test(before) || /^\s*\/\s*\d/.test(after) || /^:\d/.test(after)) rejected = 'date';
+
+        // Suffix multipliers: "3.5k", "2 k", "2 grand", "1.2m" (marked only), "1 million".
+        let mult = 1;
+        const kSuf = after.match(/^\s?[kK](?![A-Za-z])/);
+        const wordSuf = after.match(/^\s?(thousand|grand|million|mil|mill)\b/i);
+        const mSuf = after.match(/^[mM](?![A-Za-z])/);
+        const pSuf = after.match(/^p\b/);
+        if (kSuf) {
+            if (RESOLUTION_FOLLOW.test(after.slice(kSuf[0].length)) && !marked) rejected = 'glued';
+            mult = 1000;
+            suffixed = true;
+            after = after.slice(kSuf[0].length);
+            end += kSuf[0].length;
+        } else if (wordSuf) {
+            mult = /^(?:thousand|grand)$/i.test(wordSuf[1]) ? 1000 : 1_000_000;
+            suffixed = true;
+            after = after.slice(wordSuf[0].length);
+            end += wordSuf[0].length;
+        } else if (mSuf && marked) {
+            mult = 1_000_000;
+            suffixed = true;
+            after = after.slice(mSuf[0].length);
+            end += mSuf[0].length;
+        } else if (pSuf && (wallet === 'GBP' || currency === 'GBP')) {
+            mult = 0.01;
+            currency = 'GBP';
+            marked = true;
+            after = after.slice(pSuf[0].length);
+            end += pSuf[0].length;
+        }
+
+        // Postfix currency: "25,000 naira", "20 quid", "30k NGN".
+        const post = after.match(POSTFIX_RE);
+        if (post) {
+            const cur = markerCurrency(post[1], wallet);
+            if (cur) {
+                if (!marked) currency = cur;
+                marked = true;
+                after = after.slice(post[0].length);
+                end += post[0].length;
+            }
+        }
+
+        // Letters glued on the right that are not a suffix: "5G", "128GB", "42mm", "3rd".
+        if (!rejected && /^[A-Za-z]/.test(after)) {
+            rejected = /^(?:st|nd|rd|th)\b/i.test(after) ? 'date' : /^(?:am|pm)\b/i.test(after) ? 'time' : 'glued';
+        }
+        if (!rejected && /^\s*%/.test(after)) rejected = 'glued';
+        if (!rejected && /^\s*x\b/i.test(after) && !marked) rejected = 'count';
+        if (!rejected && /\bx\s*$/i.test(before) && !marked) rejected = 'count';
+
+        const isInt = Number.isInteger(value) && !raw.includes('.');
+        if (!rejected && !marked && !suffixed) {
+            const prevWord = (before.match(/([A-Za-z]+)\s*$/)?.[1] ?? '').toLowerCase();
+            const prevWordRaw = before.match(/([A-Za-z]+)\s*$/)?.[1] ?? '';
+            const isFirstWord = /^\s*[A-Za-z]+\s*$/.test(before);
+            if (MONTH_FOLLOW.test(after) || MONTH_BEFORE.test(before)) {
+                rejected = 'date';
+            } else if (NOT_PRICE_FOLLOW.test(after)) {
+                rejected = /^\s*(?:am|pm|o'?clock)/i.test(after) ? 'time' : 'duration';
+            } else if (isInt && value < 1000 && PRODUCT_WORDS.has(prevWord)) {
+                rejected = 'product';
+            } else if (isInt && value < 100 && /^[A-Z]/.test(prevWordRaw) && prevWordRaw !== 'I' && !isFirstWord
+                && !PRICE_LEAD.test(before)) {
+                // "Galaxy 24", "Camon 20": a capitalised name right before a small number.
+                rejected = 'product';
+            } else {
+                const nextWord = (after.match(/^\s+([A-Za-z']+)/)?.[1] ?? '').toLowerCase();
+                if (nextWord && !FOLLOW_OK.has(nextWord) && isInt && value < 100) {
+                    rejected = 'count';
+                    countNoun = true;
+                }
+            }
+        }
+
+        let score = 1;
+        if (marked) score += 4;
+        if (suffixed) score += 2;
+        if (PRICE_LEAD.test(text.slice(0, start))) score += 1;
+
+        out.push({
+            start, end, value: value * mult, currency, marked, suffixed, score, rejected, countNoun,
+            raw: text.slice(start, end),
+        });
+    }
+
+    // Word amounts: "a tenner", "two k", "fifty quid", "a grand".
+    const wordRe = new RegExp(`\\b(?:(${NUMBER_WORD_SRC})(?:\\s+(hundred))?\\s+(k|grand|thousand|quid|pounds?|naira|dollars?|bucks|euros?)|(tenner|fiver))\\b`, 'gi');
+    while ((m = wordRe.exec(text)) !== null) {
+        let value: number;
+        let currency: string | null = null;
+        let marked = false;
+        let suffixed = false;
+        if (m[4]) {
+            value = /tenner/i.test(m[4]) ? 10 : 5;
+            currency = 'GBP';
+            marked = true;
+        } else {
+            value = NUMBER_WORDS[m[1].toLowerCase()] * (m[2] ? 100 : 1);
+            const unit = m[3].toLowerCase();
+            if (unit === 'k' || unit === 'grand' || unit === 'thousand') {
+                value *= 1000;
+                suffixed = true;
+            } else {
+                currency = markerCurrency(unit, wallet);
+                marked = currency != null;
+            }
+        }
+        const start = m.index;
+        const end = m.index + m[0].length;
+        if (out.some(c => c.start < end && c.end > start)) continue;
+        out.push({
+            start, end, value, currency, marked, suffixed,
+            score: 1 + (marked ? 4 : 0) + (suffixed ? 2 : 0) + (PRICE_LEAD.test(text.slice(0, start)) ? 1 : 0),
+            rejected: null, countNoun: false, raw: m[0],
+        });
+    }
+    return out.sort((a, b) => a.start - b.start);
+}
+
+/** "20-30k", "£20 to £30", "between 20 and 30k": merge into one candidate at the upper bound. */
+function mergeRanges(text: string, cands: Candidate[]): Array<Candidate & { low: number | null }> {
+    const out: Array<Candidate & { low: number | null }> = [];
+    for (let i = 0; i < cands.length; i++) {
+        const a = cands[i];
+        const b = cands[i + 1];
+        if (b && !a.rejected && !b.rejected) {
+            const gap = text.slice(a.end, b.start);
+            const isRange = /^\s*(?:-|–|—|to)\s*$/i.test(gap)
+                || (/^\s+and\s+$/i.test(gap) && /\bbetween\s*$/i.test(text.slice(0, a.start).replace(/[₦£€$]\s*$/, '')));
+            if (isRange) {
+                let low = a.value;
+                // "20-30k": the suffix and currency on the upper bound apply to both.
+                if (!a.suffixed && b.suffixed) {
+                    const mult = b.value / parseFloat(b.raw.replace(/[^\d.]/g, '') || '1');
+                    if (Number.isFinite(mult) && mult > 1 && a.value * mult <= b.value) low = a.value * mult;
+                }
+                out.push({
+                    ...b,
+                    start: a.start,
+                    currency: b.currency ?? a.currency,
+                    marked: a.marked || b.marked,
+                    score: Math.max(a.score, b.score),
+                    low,
+                    raw: text.slice(a.start, b.end),
+                });
+                i++;
+                continue;
+            }
+        }
+        out.push({ ...a, low: null });
+    }
+    return out;
+}
+
+// Clauses: the unit for "is this amount income / already spent?".
+function clauseBounds(text: string): Array<[number, number]> {
+    const bounds: Array<[number, number]> = [];
+    const re = /[.;!?\n]+|,\s|\s(?:and|but|then|so|while|because|cos|since)\s/gi;
+    let last = 0;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(text)) !== null) {
+        // "between 20 and 30k" is one range, not two clauses.
+        if (/^\s*and\s*$/i.test(m[0]) && /\bbetween\s+\S+$/i.test(text.slice(last, m.index))) continue;
+        bounds.push([last, m.index]);
+        last = m.index + m[0].length;
+    }
+    bounds.push([last, text.length]);
+    return bounds;
+}
+
+function clauseAt(text: string, bounds: Array<[number, number]>, pos: number): string {
+    for (const [s, e] of bounds) if (pos >= s && pos <= e) return text.slice(s, e);
+    return text;
+}
+
+const INCOME_CUE = /\b(?:get|got|getting|gets|be|been|am|i'm)\s+paid\b|\bearn(?:s|ed|ing)?\b|\breceiv(?:e|ed|es|ing)\b|\b(?:salary|wages?|income|allowance|stipend|pay|loan)\s+(?:is|of|=|na|be|was)\b|(?<!(?:can|could|should|may|fit|to|would|will)\s)\bi\s+(?:only\s+|just\s+)?(?:have|got|get|dey\s+get|get\s+like)\s+(?:only\s+)?(?:like\s+|about\s+|around\s+)?(?=[₦£€$\d]|N\d)|\bi'?ve\s+(?:only\s+)?got\b|\bleft\s+with\b|\bbalance\b|\bin\s+my\s+(?:wallet|account|bank)\b|\bsaved\b|\bi\s+have\s+left\b|\bmy\s+(?:budget|allowance|salary|income)\s+(?:is|of)\b/i;
+const HYPOTHETICAL = /\b(?:what\s+if|if\s+i|if\s+we|would|should|could|can|will|shall|fit|wan|want|wanna|make\s+i|afford|thinking|plan(?:ning)?)\b/i;
+const LOG_CUE = /\b(?:spent|bought|purchased|paid\s+(?:for|₦|£|\$|€|\d|N\d))\b|\b(?:log|record)\s+(?:an?\s+|my\s+|this\s+)?(?:expense|spend|transaction|purchase|₦|£|\$|€|\d|N\d)|\badd\s+(?:an?\s+)?(?:expense|transaction)\b|\bi\s+(?:just\s+|already\s+)?(?:got|ordered|booked|used)\b/i;
+
+function isLogClause(clause: string): boolean {
+    return LOG_CUE.test(clause) && !HYPOTHETICAL.test(clause);
+}
+
+function pickBest(text: string, wallet: string, cueIndex: number | null): (Candidate & { low: number | null }) | null {
+    const bounds = clauseBounds(text);
+    const cands = mergeRanges(text, scanCandidates(text, wallet)).filter(c => {
+        if (c.rejected) return false;
+        const clause = clauseAt(text, bounds, c.start);
+        if (INCOME_CUE.test(clause)) return false;
+        if (isLogClause(clause)) return false;
+        return true;
+    });
+    if (cands.length === 0) return null;
+    let best = cands[0];
+    for (const c of cands) {
+        const bonus = (x: Candidate) => x.score + (cueIndex != null && x.start >= cueIndex ? 0.5 : 0);
+        if (bonus(c) > bonus(best)) best = c;
+    }
+    return best;
+}
+
+function toAmountMatch(text: string, c: Candidate & { low: number | null }, wallet: string): AmountMatch {
+    const currency = c.currency ?? wallet;
+    let amount = c.value;
+    let count: number | null = null;
+    // "2 concert tickets for £30 each" → 60.
+    if (/^\s*(?:each|apiece|a\s+piece|per\s+(?:ticket|person|head|one|item|piece|pair))\b/i.test(text.slice(c.end))) {
+        const counted = scanCandidates(text.slice(0, c.start), wallet).filter(x => x.countNoun);
+        const lastCount = counted[counted.length - 1];
+        const wordCount = text.slice(0, c.start).match(new RegExp(`\\b(${Object.keys(SMALL_COUNT_WORDS).join('|')})\\s+[a-z]+`, 'i'));
+        const n = lastCount ? lastCount.value : wordCount ? SMALL_COUNT_WORDS[wordCount[1].toLowerCase()] : null;
+        if (n && n > 1) {
+            count = n;
+            amount = amount * n;
+        }
+    }
+    return {
+        amount,
+        currency,
+        marked: c.marked,
+        foreign: currency !== wallet,
+        range: c.low != null ? { low: c.low * (count ?? 1), high: amount } : null,
+        count,
+        index: c.start,
+        raw: c.raw,
+    };
+}
+
+function normalizeWallet(code: string | null | undefined): string {
+    const c = (code ?? '').trim().toUpperCase();
+    return /^[A-Z]{3}$/.test(c) ? c : 'GBP';
+}
+
+/**
+ * The most likely price in `text`, or null. A currency-marked amount beats a
+ * bare number; digits glued to letters (PS5, S24, 4K TV), model numbers
+ * (iPhone 15, size 42), counts (2 tickets), dates, durations and amounts in an
+ * income or already-spent clause are never the price.
+ */
+export function extractAmount(text: string, currencyCode: string): AmountMatch | null {
+    const wallet = normalizeWallet(currencyCode);
+    const t = String(text ?? '');
+    const best = pickBest(t, wallet, null);
+    return best ? toAmountMatch(t, best, wallet) : null;
+}
+
+// ─── Purchase intent ─────────────────────────────────────────────────────────
+
+const BUY_VERBS = 'buy|get|order|book|cop|purchase|rent|spend|pay\\s+for|splurge\\s+on|splurge|treat\\s+(?:my\\s*self|myself|me)|grab|go|eat\\s+out|chop|hang\\s+out|travel|upgrade|subscribe|sign\\s+up|try|take|do|have|pay';
+const APP_HELP_AFTER = /^\s*(?:a\s+|an\s+|the\s+|my\s+)?(?:refund|help|advice|support|pro|premium|stash|notifications?|reminders?|access|summary|breakdown|report|tips?|ideas?|overview|money\s+back|paid|loan|credit|overdraft|settings?|profile|dashboard|home\s*screen|tab|page|screen|app|budgets?|goals?|streak|account|a\s+new\s+account|out\s+of\s+(?:debt|this)|back|started|rid)\b/i;
+
+interface CueHit { cue: PurchaseCue; index: number; end: number; verb: string | null }
+
+const CUES: Array<{ cue: PurchaseCue; re: RegExp }> = [
+    { cue: 'afford', re: /\bafford(?:able)?\b/i },
+    { cue: 'spend_ceiling', re: /\b(?:what|how\s+much)\s+(?:can|could|should|do)\s+i\s+(?:safely\s+|really\s+|actually\s+|still\s+)?(?:spend|afford|use|blow|have\s+(?:left\s+)?to\s+spend)\b/i },
+    { cue: 'spend_ceiling', re: /\bhow\s+much\s+(?:do\s+)?i\s+have\s+(?:left\s+)?to\s+spend\b|\bsafe(?:ly)?[\s-]+to[\s-]+spend\b|\bhow\s+much\s+is\s+too\s+much\b/i },
+    { cue: 'should_buy', re: new RegExp(`\\b(?:should|shall|shd|shud)\\s+(?:i|we)\\s+(?:still\\s+|really\\s+|just\\s+)?(${BUY_VERBS})\\b`, 'i') },
+    { cue: 'what_if', re: new RegExp(`\\b(?:what\\s+(?:if|about\\s+if|happens\\s+if)|how\\s+about\\s+if|suppose|imagine)\\s+(?:i|we)\\s+(?:just\\s+|also\\s+)?(${BUY_VERBS}|bought|spent|got)\\b`, 'i') },
+    { cue: 'what_if', re: /\bhow\s+about\s+(?:buying|getting|ordering|booking)\b/i },
+    // "What if I get paid £200 on Friday and buy trainers for £90 on Saturday"
+    { cue: 'what_if', re: /\bwhat\s+if\b[^?]*?\b(?:and|then)\s+(?:i\s+)?(?:also\s+)?(buy|get|spend|order|book|cop|purchase)\b/i },
+    { cue: 'is_it_ok', re: new RegExp(`\\bis\\s+it\\s+(?:ok|okay|fine|wise|smart|safe|alright|all\\s+right|bad|a\\s+good\\s+idea|a\\s+bad\\s+idea|too\\s+much|reasonable|sensible)\\s+(?:to|if\\s+i|if\\s+we|for\\s+me\\s+to)\\s+(${BUY_VERBS})\\b`, 'i') },
+    // "is £10 a week gym ok?", "is 25k too much for shoes?": needs a marked amount, so "is my balance ok" never matches.
+    { cue: 'is_it_ok', re: /\bis\s+(?:a\s+|an\s+|the\s+|spending\s+|paying\s+)?(?:[₦£€$]\s?\d[\d,.]*|N\d[\d,.]*|\d[\d,.]*\s?(?:k|grand|quid|naira)\b)[^?.!]{0,40}?\b(?:ok|okay|fine|too\s+much|affordable|reasonable|sensible|a\s+good\s+idea|a\s+bad\s+idea)\b/i },
+    { cue: 'can_i', re: new RegExp(`\\b(?:can|could|may|cn|abeg\\s+can)\\s+(?:i|we)\\s+(?:still\\s+|really\\s+|actually\\s+|safely\\s+|just\\s+)?(${BUY_VERBS})\\b`, 'i') },
+    { cue: 'pidgin', re: /\b(?:i|we|mi)\s+(?:go\s+)?fit\s+(buy|afford|get|spend|go|cop|chop|pay|collect|comot|enjoy|flex|take|do)\b/i },
+    { cue: 'pidgin', re: /\bmake\s+(?:i|we)\s+(buy|get|cop|spend|go|take|chop)\b|\bshey\s+(?:i|we)\s+(?:fit|go|suppose)\b|\b(?:i|we)\s+suppose\s+(buy|get|spend)\b|\be\s+go\s+(?:make\s+sense|good|ok|reach)\b/i },
+    { cue: 'worth', re: /\bworth\s+(?:it|buying|getting|the\s+money)\b/i },
+    { cue: 'intent', re: /\b(?:i|we)\s*(?:want|wanna|wan|would\s+like|'d\s+like|am\s+thinking\s+of|'m\s+thinking\s+of|m\s+thinking\s+of|am\s+planning|'m\s+planning|plan|need|dey\s+plan)\s+(?:to\s+)?(buy|get|cop|order|book|purchase|go\s+out|spend)\b/i },
+];
+
+function findCue(text: string): CueHit | null {
+    let best: CueHit | null = null;
+    for (const { cue, re } of CUES) {
+        const g = new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`);
+        let m: RegExpExecArray | null;
+        while ((m = g.exec(text)) !== null) {
+            const verb = (m[1] ?? '').toLowerCase().replace(/\s+/g, ' ') || null;
+            const end = m.index + m[0].length;
+            // "can I get a refund", "what if I get paid", "can I go to settings": not a purchase.
+            if (verb && cue !== 'afford' && cue !== 'spend_ceiling' && cue !== 'worth') {
+                const rest = text.slice(end);
+                if (APP_HELP_AFTER.test(rest)) continue;
+                if (verb === 'go' && !/^\s*(?:out|to|for|on|shopping|clubbing|partying|see|watch|eat|abroad|home\s+for)\b/i.test(rest)) continue;
+                if (/^(?:try|take|do|have|pay)$/.test(verb) && !/[₦£€$\d]/.test(rest)) continue;
+            }
+            if (!best || m.index < best.index) best = { cue, index: m.index, end, verb };
+            break;
+        }
+    }
+    return best;
+}
+
+// ─── Per / split / window ────────────────────────────────────────────────────
+
+function extractPer(text: string): PurchasePer {
+    const t = text.toLowerCase();
+    const yearly = /(?<!\b(?:in|next|for|this)\s)\b(?:a|per|every|each|one)\s+(?:year|yr)\b|\/\s?(?:year|yr|y)\b|\b(?:yearly|annually|annual|p\/?a)\b/;
+    if (/(?<!\b(?:in|next|for|this|last)\s)\b(?:a|per|every|each|one|1)\s+(?:week|wk)\b|\/\s?(?:week|wk|w)\b|\bweekly\b|\bp\/?w\b|\bevery\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/.test(t)) return 'week';
+    if (/(?<!\b(?:in|next|for|this|last)\s)\b(?:a|per|every|each|one|1)\s+(?:month|mnth|mth)\b|\/\s?(?:month|mo|mth|m)\b|\bmonthly\b|\bp\/?m\b/.test(t)) return 'month';
+    if (/(?<!\b(?:in|for|next|last)\s)\b(?:a|per|every|each)\s+day\b|\/\s?(?:day|d)\b|\bdaily\b|\beveryday\b/.test(t)) return 'day';
+    // An annual payment is charged once, up front.
+    if (yearly.test(t)) return 'once';
+    return 'once';
+}
+
+function wordOrNumber(s: string): number | null {
+    const n = parseInt(s, 10);
+    if (Number.isFinite(n)) return n;
+    return SMALL_COUNT_WORDS[s.toLowerCase()] ?? null;
+}
+
+const SPLIT_CUE = /\b(?:split|share|sharing|my\s+(?:share|part|cut|half|portion)|go(?:ing)?\s+(?:halves|dutch|half)|halves|each\s+pay|we\s+(?:each|all)\s+pay|contribut\w*|divide[ds]?)\b/i;
+const COUNT_SRC = `(\\d{1,2}|${Object.keys(SMALL_COUNT_WORDS).join('|')})`;
+
+function extractSplit(text: string): number | null {
+    const t = text.toLowerCase();
+    let n: number | null = null;
+    const ways = t.match(new RegExp(`\\b${COUNT_SRC}\\s*(?:-\\s*)?ways?\\b`));
+    const between = t.match(new RegExp(`\\b(?:between|among(?:st)?)\\s+(?:the\\s+|us\\s+)?${COUNT_SRC}\\s+(?:of\\s+us|of\\s+we|people|persons|friends|guys|mates|of\\s+them)\\b`));
+    const withN = t.match(new RegExp(`\\bwith\\s+(?:my\\s+)?${COUNT_SRC}\\s+(?:other\\s+)?(?:friends?|others|people|mates|guys|pals|flatmates|roommates|housemates|colleagues|of\\s+my\\s+friends)\\b`));
+    const nOfUs = t.match(new RegExp(`\\b${COUNT_SRC}\\s+of\\s+us\\b`));
+    if (ways) n = wordOrNumber(ways[1]);
+    else if (between) n = wordOrNumber(between[1]);
+    else if (withN && SPLIT_CUE.test(t)) {
+        const k = wordOrNumber(withN[1]);
+        n = k != null ? k + 1 : null;
+    } else if (nOfUs && SPLIT_CUE.test(t)) n = wordOrNumber(nOfUs[1]);
+    else if (/\b(?:go(?:ing)?\s+(?:halves|half|dutch)|halves|50\s*\/\s*50|fifty[\s-]fifty)\b/.test(t)) n = 2;
+    else if (/\bsplit\b[^.?!]*\bwith\s+(?:a|my|one)\s+(?:friend|mate|partner|flatmate|roommate|sister|brother|bf|gf|boyfriend|girlfriend|wife|husband)\b/.test(t)) n = 2;
+    if (n == null || n < 2 || n > 50) return null;
+    return n;
+}
+
+interface WindowHit { window: PurchaseWindow; ref: DateRef | null }
+
+const UNM_RE = /\b(?:before|until|till|til|'til|untill|by|ahead\s+of|up\s+to|upto|reach)\s+(?:i\s+(?:get|receive|collect)\s+(?:paid|my\s+\w+|money|the\s+\w+)|(?:the\s+|my\s+|our\s+)?(?:next\s+)?(?:pay\s?day|payday|pay\s?cheque|paycheck|pay|salary|wages?|allowance|stipend|student\s+finance|student\s+loan|loan|bursary|grant|money|income|alert|remittance|upkeep|pocket\s+money|next\s+money))\b|\b(?:allowance|salary|loan|alert|upkeep|money|pay)\s+(?:land|lands|drop|drops|enter|enters|come|comes|arrive|arrives|hit|hits)\b/i;
+
+function extractWindow(text: string): WindowHit {
+    if (UNM_RE.test(text)) return { window: 'until_next_money', ref: null };
+    if (/\b(?:weekend|wknd|w\/e)\b/i.test(text)) return { window: 'weekend', ref: null };
+
+    // Date phrases: ignore those sitting in an income clause ("get paid £200 on Friday").
+    const bounds = clauseBounds(text);
+    const found: Array<{ index: number; ref: DateRef }> = [];
+    const push = (re: RegExp, make: (m: RegExpExecArray) => DateRef | null) => {
+        const g = new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`);
+        let m: RegExpExecArray | null;
+        while ((m = g.exec(text)) !== null) {
+            if (INCOME_CUE.test(clauseAt(text, bounds, m.index))) continue;
+            const ref = make(m);
+            if (ref) found.push({ index: m.index, ref });
+        }
+    };
+    push(/\b(?:tomorrow|tmrw|tmr|2moro|2morrow|tomoro|tommorow|tomorow|tommorrow)\b/i, () => ({ kind: 'offset', days: 1 }));
+    push(/\bday\s+after\s+tomorrow\b/i, () => ({ kind: 'offset', days: 2 }));
+    push(/\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i, m => ({ kind: 'weekday', dow: WEEKDAYS.indexOf(m[1].toLowerCase()) }));
+    push(/\bnext\s+week\b/i, () => ({ kind: 'next_week' }));
+    push(/\bthis\s+week\b/i, () => ({ kind: 'end_of_week' }));
+    push(/\b(?:end\s+of\s+(?:the\s+|this\s+)?month|month[\s-]end|rest\s+of\s+(?:the\s+|this\s+)?month|this\s+month)\b/i, () => ({ kind: 'end_of_month' }));
+    push(/\bin\s+(\d{1,2}|a|one|two|three|four|five|six|seven)\s+(days?|weeks?)\b/i, m => {
+        const n = m[1] === 'a' || m[1] === 'one' ? 1 : wordOrNumber(m[1]);
+        if (n == null) return null;
+        return { kind: 'offset', days: /week/i.test(m[2]) ? n * 7 : n };
+    });
+    push(new RegExp(`\\b(?:on\\s+)?(?:the\\s+)?(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?${MONTH_RE_SRC}\\b`, 'i'), m => {
+        const day = parseInt(m[1], 10);
+        const month = monthIndex(m[2]);
+        return day >= 1 && day <= 31 && month >= 0 ? { kind: 'day_of_month', day, month } : null;
+    });
+    push(new RegExp(`\\b${MONTH_RE_SRC}\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b`, 'i'), m => {
+        const day = parseInt(m[2], 10);
+        const month = monthIndex(m[1]);
+        return day >= 1 && day <= 31 && month >= 0 ? { kind: 'day_of_month', day, month } : null;
+    });
+    push(/\b(?:on\s+)?(?:the\s+)?(\d{1,2})(st|nd|rd|th)\b(?!\s+(?:of\s+)?[a-z]{3})/i, m => {
+        const day = parseInt(m[1], 10);
+        return day >= 1 && day <= 31 ? { kind: 'day_of_month', day, month: null } : null;
+    });
+    if (found.length > 0) {
+        found.sort((a, b) => a.index - b.index);
+        // The last date mentioned is the one the purchase hangs on.
+        return { window: 'date', ref: found[found.length - 1].ref };
+    }
+    if (/\b(?:today|tonight|tonite|2day|2nite|this\s+(?:morning|afternoon|evening)|right\s+now|rn|now)\b/i.test(text)) {
+        return { window: 'today', ref: null };
+    }
+    return { window: 'unspecified', ref: null };
+}
+
+// ─── Item ────────────────────────────────────────────────────────────────────
+
+const ITEM_STOP = new Set([
+    'for', 'at', 'on', 'in', 'with', 'this', 'that', 'today', 'tonight', 'tomorrow', 'now', 'before', 'until',
+    'till', 'by', 'if', 'when', 'and', 'but', 'or', 'so', 'of', 'from', 'every', 'each', 'per', 'weekly',
+    'monthly', 'daily', 'weekend', 'next', 'please', 'abeg', 'o', 'sha', 'abi', 'na', 'is', 'are', 'which',
+    'wey', 'e', 'it', 'right', 'rn', 'still', 'yet', 'safely', 'again', 'too', 'cost', 'costs', 'costing',
+    'priced', 'split', 'between', 'among', 'ways', 'without', 'instead', 'then', 'while', 'as', 'than', 'like',
+    'really', 'sef', 'jare', 'biko', 'would', 'will', 'should', 'could', 'can', 'do', 'does', 'is', 'am',
+    'without', 'after', 'or', 'maybe', 'tho', 'though', 'lol', 'pls', 'plz', 'thanks', 'ok', 'okay', 'soon',
+    'later', 'tonite', 'tmrw', 'every', 'a', 'an', 'the', 'my', 'me', 'i', 'we', 'you', 'your', 'our', 'to',
+    'wan', 'want', 'go', 'fit', 'dey', 'make', 'whether', 'where', 'what', 'how', 'why', 'who', 'ooo', 'oo',
+    'worth', 'good', 'idea', 'wise', 'smart', 'fine', 'much', 'affordable', 'reasonable', 'sensible',
+    ...WEEKDAYS, ...MONTHS,
+]);
+const ITEM_LEAD_SKIP = new Set([
+    'a', 'an', 'the', 'some', 'this', 'that', 'these', 'those', 'my', 'new', 'brand', 'nice', 'cheap', 'small',
+    'big', 'little', 'another', 'one', 'dis', 'di', 'pair', 'couple', 'of', 'few', 'more', 'extra', 'quick',
+    'proper', 'decent', 'fancy', 'good', 'really', 'second', 'hand', 'second-hand', 'used',
+]);
+
+function extractItem(
+    text: string,
+    cue: CueHit | null,
+    amountSpans: Array<[number, number]>,
+    keepNumbers: Array<[number, number]>,
+): string | null {
+    const tokens: Array<{ word: string; start: number; end: number; punctAfter: boolean }> = [];
+    const re = /\S+/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(text)) !== null) {
+        const raw = m[0];
+        const word = raw.replace(/^[("'“‘]+/, '').replace(/[)"'”’.,;:!?]+$/, '');
+        tokens.push({ word, start: m.index, end: m.index + raw.length, punctAfter: /[.,;:!?]$/.test(raw) });
+    }
+    const inSpan = (t: { start: number; end: number }, spans: Array<[number, number]>) =>
+        spans.some(([s, e]) => t.start < e && t.end > s);
+    const isAmount = (t: { start: number; end: number }) => inSpan(t, amountSpans);
+
+    const collect = (from: number, maxWords: number): string | null => {
+        const words: string[] = [];
+        let i = from;
+        // Lead-in: skip determiners, the amount itself, a leading count, "to" in "afford to go out".
+        while (i < tokens.length) {
+            const w = tokens[i].word.toLowerCase();
+            if (isAmount(tokens[i]) || ITEM_LEAD_SKIP.has(w) || /^\d{1,2}$/.test(w) || w === 'to' || w === '') {
+                if (tokens[i].punctAfter && !isAmount(tokens[i])) return null;
+                i++;
+                continue;
+            }
+            break;
+        }
+        for (; i < tokens.length && words.length < maxWords; i++) {
+            const tok = tokens[i];
+            const w = tok.word.toLowerCase();
+            if (!w || isAmount(tok)) break;
+            if (/\d/.test(w) && !inSpan(tok, keepNumbers) && !/[a-z]/i.test(w)) break;
+            if (ITEM_STOP.has(w) && !(words.length > 0 && w === 'out')) break;
+            if (/^[^a-z0-9]/i.test(w)) break;
+            words.push(tok.word);
+            if (tok.punctAfter) break;
+        }
+        if (words.length === 0) return null;
+        let item = words.join(' ');
+        if (/^go\s+out$/i.test(item) || /^going\s+out$/i.test(item)) item = 'going out';
+        if (/^eat\s+out$/i.test(item)) item = 'eating out';
+        return item.slice(0, 40);
+    };
+
+    const tokenAfter = (pos: number) => tokens.findIndex(t => t.start >= pos);
+
+    if (cue) {
+        let from = tokenAfter(cue.end);
+        // "spend 5k on food", "too much for a laptop sleeve", "pay for a gym membership"
+        if (cue.cue === 'spend_ceiling' || cue.verb === 'spend' || cue.verb === 'splurge on') {
+            const rest = text.slice(cue.end);
+            const on = rest.match(/\b(?:on|for)\s+/i);
+            if (on && on.index != null && on.index < 40) from = tokenAfter(cue.end + on.index + on[0].length);
+            else if (cue.cue === 'spend_ceiling') from = -1;
+        }
+        // "is 25k too much for shoes?": the item follows the cue.
+        if (cue.cue === 'is_it_ok' && !cue.verb) {
+            const on = text.slice(cue.end).match(/^\s*(?:for|on)\s+/i);
+            from = on ? tokenAfter(cue.end + on[0].length) : -1;
+        }
+        const outing = text.slice(cue.end).match(/^\s*(?:to\s+)?(go|going|eat|eating)\s+out\b/i);
+        if (outing) return /^eat/i.test(outing[1]) ? 'eating out' : 'going out';
+        if (cue.verb === 'go' && /^\s*out\b/i.test(text.slice(cue.end))) return 'going out';
+        if (from >= 0) {
+            const item = collect(from, 4);
+            if (item) return item;
+        }
+    }
+    // Money-first phrasing: "₦25,000 shoes", "£10 a week gym", "split £60 dinner 3 ways".
+    for (const [, e] of amountSpans) {
+        let from = tokenAfter(e);
+        while (from >= 0 && from < tokens.length && /^(?:a|per|every|each|week|wk|month|day|year|weekly|monthly|daily|for|on)$/i.test(tokens[from].word)) from++;
+        if (from >= 0 && from < tokens.length) {
+            const item = collect(from, 3);
+            if (item) return item;
+        }
+    }
+    // Price-last phrasing: "those AirPods are £179", "the jacket costs £120".
+    for (const [s] of amountSpans) {
+        const m = text.slice(0, s).match(/\b(?:the|those|these|this|that|my|a|an)\s+((?:[A-Za-z][\w'-]*\s+){0,2}[A-Za-z][\w'-]*)\s+(?:is|are|costs?|for|at|na|be)\s*$/i);
+        if (m && !m[1].split(/\s+/).some(w => ITEM_STOP.has(w.toLowerCase()))) return m[1].slice(0, 40);
+    }
+    return null;
+}
+
+// ─── extractPurchase ─────────────────────────────────────────────────────────
+
+function turnText(t: HistoryTurn): string {
+    if (typeof t?.text === 'string') return t.text;
+    if (Array.isArray(t?.parts)) return t.parts.map(p => (typeof p?.text === 'string' ? p.text : '')).join(' ');
+    return '';
+}
+
+/** A message that is essentially just an amount: "45k", "₦45,000 abeg", "about £30". */
+function isBareAmountReply(text: string, amount: AmountMatch): boolean {
+    const rest = (text.slice(0, amount.index) + ' ' + text.slice(amount.index + amount.raw.length))
+        .replace(/[^a-z\s]/gi, ' ')
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean);
+    return rest.length <= 3;
+}
+
+/**
+ * The prospective purchase a message asks about, or null when it isn't one.
+ * `now` is the user's local day as 'YYYY-MM-DD' or a Date (UTC day).
+ */
+export function extractPurchase(
+    message: string,
+    currencyCode: string,
+    now: Date | string,
+    opts: ExtractOptions = {},
+): Purchase | null {
+    const wallet = normalizeWallet(currencyCode);
+    const text = String(message ?? '').replace(/\s+/g, ' ').trim();
+    if (!text) return null;
+    const today = todayOf(now);
+
+    let cue = findCue(text);
+    const bounds = clauseBounds(text);
+    const best = pickBest(text, wallet, cue ? cue.index : null);
+    const amount = best ? toAmountMatch(text, best, wallet) : null;
+
+    let cueName: PurchaseCue | null = cue?.cue ?? null;
+    if (!cueName) {
+        const split = extractSplit(text);
+        const hasLog = bounds.some(([s, e]) => isLogClause(text.slice(s, e)));
+        if (amount && split && /\bsplit\b/i.test(text) && !hasLog) cueName = 'split';
+        else if (amount && /\?/.test(text) && !hasLog && !INCOME_CUE.test(text)) cueName = 'priced_question';
+        else if (opts.assumePurchase && amount) cueName = 'assumed';
+    }
+
+    // Follow-up: "45k" answering "how much is the pad?" inherits the earlier question.
+    if (!cueName && amount && opts.history && opts.history.length > 0 && isBareAmountReply(text, amount)) {
+        const turns = opts.history.slice(-4);
+        for (let i = turns.length - 1; i >= 0; i--) {
+            const role = (turns[i].role ?? '').toLowerCase();
+            if (role !== 'user') continue;
+            const prior = extractPurchase(turnText(turns[i]), wallet, today, { assumePurchase: false });
+            if (prior) {
+                return finishPurchase({ ...prior, cue: 'follow_up' }, amount, wallet);
+            }
+            break;
+        }
+    }
+    if (!cueName) return null;
+
+    const win = extractWindow(text);
+    const date = win.window === 'date' && win.ref ? resolveDateRef(win.ref, today) : null;
+    const amountSpans: Array<[number, number]> = amount ? [[amount.index, amount.index + amount.raw.length]] : [];
+    // Every other valid money amount is also a stop for the item phrase.
+    for (const c of mergeRanges(text, scanCandidates(text, wallet))) {
+        if (!c.rejected) amountSpans.push([c.start, c.end]);
+    }
+    const keepNumbers: Array<[number, number]> = scanCandidates(text, wallet)
+        .filter(c => c.rejected === 'product' || c.rejected === 'glued')
+        .map(c => [c.start, c.end]);
+
+    let item = extractItem(text, cue, amountSpans, keepNumbers);
+    let purchase: Purchase = {
+        price: null,
+        currency: wallet,
+        foreign_price: null,
+        price_range: null,
+        per: extractPer(text),
+        split_ways: extractSplit(text),
+        window: win.window,
+        date,
+        date_ref: win.window === 'date' ? win.ref : null,
+        item,
+        cue: cueName,
+    };
+
+    // "Can I afford it?" after naming the price in the turn before.
+    if (!amount && opts.history && /\b(?:it|that|this|them|those|one)\b/i.test(text)) {
+        const turns = opts.history.slice(-4);
+        for (let i = turns.length - 1; i >= 0; i--) {
+            if ((turns[i].role ?? '').toLowerCase() !== 'user') continue;
+            const priorText = turnText(turns[i]);
+            const priorLog = clauseBounds(priorText).some(([s, e]) => isLogClause(priorText.slice(s, e)));
+            if (priorLog) break;
+            const prior = extractPurchase(priorText, wallet, today, { assumePurchase: true });
+            if (prior && (prior.price != null || prior.foreign_price)) {
+                if (!item) item = prior.item;
+                purchase = {
+                    ...purchase,
+                    item,
+                    price: prior.price,
+                    foreign_price: prior.foreign_price,
+                    price_range: prior.price_range,
+                    per: purchase.per === 'once' ? prior.per : purchase.per,
+                    split_ways: purchase.split_ways ?? prior.split_ways,
+                };
+            }
+            break;
+        }
+        return purchase;
+    }
+    return amount ? finishPurchase(purchase, amount, wallet) : purchase;
+}
+
+function finishPurchase(p: Purchase, amount: AmountMatch, wallet: string): Purchase {
+    if (amount.foreign) {
+        return { ...p, price: null, price_range: null, foreign_price: { amount: amount.amount, currency: amount.currency } };
+    }
+    return {
+        ...p,
+        price: roundMoney(amount.amount, wallet),
+        currency: wallet,
+        foreign_price: null,
+        price_range: amount.range
+            ? { low: roundMoney(amount.range.low, wallet), high: roundMoney(amount.range.high, wallet) }
+            : null,
+    };
+}
+
+// ─── Context ─────────────────────────────────────────────────────────────────
+
+/** "₦48000.00", "£20.41", "ر.ع.1.250", "-£5.00", "£-5.00", 20.41 → number; anything else → null. */
+export function parseMoneyValue(v: unknown): number | null {
+    if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+    if (typeof v !== 'string') return null;
+    const s = v.trim();
+    if (!s || /not\s+provided|unknown|n\/a/i.test(s)) return null;
+    const m = s.match(/(-?)\s*(\d[\d,]*(?:\.\d+)?)/);
+    if (!m) return null;
+    const n = parseFloat(m[2].replace(/,/g, ''));
+    if (!Number.isFinite(n)) return null;
+    const negative = m[1] === '-' || /^-/.test(s);
+    return negative ? -n : n;
+}
+
+function parseLocalDate(v: unknown): string | null {
+    if (typeof v !== 'string' || !v.trim()) return null;
+    const iso = v.match(/(\d{4})-(\d{2})-(\d{2})/);
+    if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
+    // "Thursday, 24 September 2026" (en-GB) or "September 24, 2026".
+    const a = v.match(new RegExp(`(\\d{1,2})\\s+${MONTH_RE_SRC}\\w*,?\\s+(\\d{4})`, 'i'));
+    const b = v.match(new RegExp(`${MONTH_RE_SRC}\\w*\\s+(\\d{1,2}),?\\s+(\\d{4})`, 'i'));
+    let day: number | null = null;
+    let month = -1;
+    let year: number | null = null;
+    if (a) { day = parseInt(a[1], 10); month = monthIndex(a[2]); year = parseInt(a[3], 10); }
+    else if (b) { month = monthIndex(b[1]); day = parseInt(b[2], 10); year = parseInt(b[3], 10); }
+    if (day == null || year == null || month < 0 || day < 1 || day > 31) return null;
+    return `${year}-${pad2(month + 1)}-${pad2(day)}`;
+}
+
+function asObject(v: unknown): Record<string, unknown> | null {
+    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+}
+
+function asArray(v: unknown): unknown[] {
+    return Array.isArray(v) ? v : [];
+}
+
+function str(v: unknown): string | null {
+    return typeof v === 'string' && v.trim() ? v.trim() : null;
+}
+
+/** "User is on day 10/117 of making …" → 108 days left including today. */
+function runwayDaysLeft(line: string | null): number | null {
+    if (!line) return null;
+    const m = line.match(/\bday\s+(\d+)\s*\/\s*(\d+)\b/i);
+    if (!m) return null;
+    const day = parseInt(m[1], 10);
+    const total = parseInt(m[2], 10);
+    const left = total - day + 1;
+    return left >= 1 ? left : null;
+}
+
+/** The client's contextJSON (string or object) → the fields the engine needs. Never throws. */
+export function readPurchaseContext(contextJSON: string | object | null | undefined): PurchaseContext {
+    let raw: Record<string, unknown> | null = null;
+    try {
+        raw = typeof contextJSON === 'string' ? asObject(JSON.parse(contextJSON)) : asObject(contextJSON);
+    } catch {
+        raw = null;
+    }
+    const c = raw ?? {};
+    const runwayLine = str(c.runway_instruction);
+    const runwayDays = runwayDaysLeft(runwayLine);
+    const cashflow = asObject(c.cashflow);
+    const cycleRaw = cashflow ? cashflow.cycle_days_remaining : undefined;
+    const cycleDays = typeof cycleRaw === 'number' && Number.isFinite(cycleRaw) && cycleRaw >= 1
+        ? Math.round(cycleRaw)
+        : parseMoneyValue(cycleRaw) != null && (parseMoneyValue(cycleRaw) as number) >= 1
+            ? Math.round(parseMoneyValue(cycleRaw) as number)
+            : null;
+    const currency = str(c.currency);
+
+    return {
+        currency: currency && /^[A-Za-z]{3}$/.test(currency) ? currency.toUpperCase() : null,
+        today: parseLocalDate(c.current_date),
+        safe_today: parseMoneyValue(c.safe_to_spend_today),
+        true_safe: parseMoneyValue(c.true_safe_to_spend),
+        days_to_next_money: runwayDays ?? cycleDays,
+        days_source: runwayDays != null ? 'runway' : cycleDays != null ? 'cycle' : null,
+        wallet_balance: parseMoneyValue(c.wallet_balance),
+        upcoming_obligations: asArray(c.upcoming_obligations_30d).map(o => {
+            const r = asObject(o) ?? {};
+            return { name: str(r.name) ?? '', amount: parseMoneyValue(r.amount), due: parseLocalDate(r.due) };
+        }),
+        total_locked_in_pots: parseMoneyValue(c.total_locked_in_pots),
+        goals: asArray(c.goals).map(g => {
+            const r = asObject(g) ?? {};
+            return { name: str(r.name) ?? '', priority: str(r.priority), remaining: parseMoneyValue(r.remaining) };
+        }),
+        income_mode: str(c.income_mode),
+        is_runway: runwayLine != null,
+        merchant_averages: asArray(c.merchant_averages).flatMap(x => {
+            const r = asObject(x) ?? {};
+            const merchant = str(r.merchant);
+            const avg = parseMoneyValue(r.avg_amount);
+            if (!merchant || avg == null) return [];
+            return [{ merchant, avg_amount: avg, visits: typeof r.visits === 'number' ? r.visits : null }];
+        }),
+        data_incomplete: c.data_incomplete === true,
+    };
+}
+
+// ─── checkPurchase ───────────────────────────────────────────────────────────
+
+function findEstimate(ctx: PurchaseContext, item: string | null): { label: string; amount: number } | null {
+    if (!item) return null;
+    const words = item.toLowerCase().split(/\s+/).filter(w => w.length >= 3);
+    for (const m of ctx.merchant_averages) {
+        const name = m.merchant.toLowerCase();
+        if (words.some(w => name.includes(w)) || (name.length >= 3 && item.toLowerCase().includes(name))) {
+            return { label: m.merchant, amount: m.avg_amount };
+        }
+    }
+    return null;
+}
+
+export function checkPurchase(ctx: PurchaseContext, purchase: Purchase, now: Date | string): CheckResult {
+    const currency = normalizeWallet(ctx.currency ?? purchase.currency);
+    const r = (n: number | null): number | null => (n == null || !Number.isFinite(n) ? null : roundMoney(n, currency));
+    const today = ctx.today ?? todayOf(now);
+
+    const days = ctx.days_to_next_money != null && ctx.days_to_next_money >= 1 ? Math.round(ctx.days_to_next_money) : null;
+    const trueSafe = ctx.true_safe != null ? Math.max(0, ctx.true_safe) : null;
+    let safe = ctx.safe_today != null ? Math.max(0, ctx.safe_today) : null;
+    if (safe == null && trueSafe != null && days != null) safe = trueSafe / days;
+
+    const cap = (n: number) => (trueSafe != null ? Math.min(n, trueSafe) : n);
+    const unmCeiling = safe != null && days != null ? cap(safe * days) : trueSafe ?? safe;
+    const nextMoneyDate = days != null ? addDays(today, days) : null;
+
+    // Window size and budget.
+    let windowDate: string | null = null;
+    let windowDays = 1;
+    let windowBudget: number | null = safe;
+    let yesLimit: number | null = safe;
+    const dow = dayOfWeek(today);
+    switch (purchase.window) {
+        case 'weekend': {
+            const throughSunday = dow === 0 ? 1 : 8 - dow;
+            const weekendDays = dow === 0 ? 1 : 2;
+            windowDays = throughSunday;
+            windowBudget = safe != null ? cap(safe * throughSunday) : trueSafe;
+            yesLimit = safe != null ? Math.min(safe * weekendDays, windowBudget ?? Infinity) : null;
+            break;
+        }
+        case 'date': {
+            windowDate = purchase.date_ref ? resolveDateRef(purchase.date_ref, today) : purchase.date;
+            const n = windowDate ? Math.max(1, daysBetween(today, windowDate) + 1) : 1;
+            windowDays = n;
+            windowBudget = safe != null ? cap(safe * n) : trueSafe;
+            yesLimit = safe != null ? Math.min(safe, windowBudget ?? Infinity) : null;
+            break;
+        }
+        case 'until_next_money':
+            windowDays = days ?? 0;
+            windowBudget = unmCeiling;
+            yesLimit = unmCeiling != null && safe != null ? unmCeiling - safe : null;
+            break;
+        default:
+            windowDays = 1;
+            windowBudget = safe;
+            yesLimit = safe;
+    }
+    // Today and unspecified are judged against today, but may borrow until next money.
+    const judgedAsToday = purchase.window === 'today' || purchase.window === 'unspecified';
+    const ceiling = judgedAsToday && purchase.price != null ? unmCeiling : windowBudget;
+
+    const split = purchase.split_ways != null && purchase.split_ways >= 2 ? purchase.split_ways : null;
+    const share = purchase.price != null ? (split ? purchase.price / split : purchase.price) : null;
+    const recurring = purchase.per !== 'once' && share != null;
+    const dailyImpact = recurring
+        ? purchase.per === 'week' ? share / 7 : purchase.per === 'month' ? share / DAYS_PER_MONTH : share
+        : null;
+    const yearlyCost = recurring
+        ? share * (purchase.per === 'week' ? 52 : purchase.per === 'month' ? 12 : 365)
+        : null;
+    const impact = recurring ? dailyImpact : share;
+
+    const base: CheckResult = {
+        verdict: null,
+        reason_code: 'no_context',
+        currency,
+        item: purchase.item,
+        price: r(purchase.price),
+        price_range: purchase.price_range,
+        foreign_price: purchase.foreign_price,
+        per: purchase.per,
+        split_ways: split,
+        your_share: split ? r(share) : null,
+        impact: r(impact),
+        window: purchase.window,
+        window_date: windowDate,
+        window_days: windowDays,
+        window_budget: r(windowBudget),
+        ceiling: r(ceiling),
+        safe_today: r(safe),
+        true_safe: r(trueSafe),
+        days_to_next_money: days,
+        next_money_date: nextMoneyDate,
+        left_after: null,
+        per_day_after: null,
+        cut_per_day: null,
+        wait_until: null,
+        shortfall: null,
+        weekly_save: null,
+        weeks_to_save: null,
+        days_of_allowance: null,
+        daily_impact: r(dailyImpact),
+        yearly_cost: r(yearlyCost),
+        estimate: null,
+        context_incomplete: ctx.data_incomplete,
+    };
+
+    if (safe == null && trueSafe == null) return base;
+
+    if (purchase.foreign_price) {
+        return { ...base, verdict: 'no_price', reason_code: 'foreign_currency_price', ceiling: r(windowBudget) };
+    }
+    if (share == null || impact == null) {
+        return {
+            ...base,
+            verdict: 'no_price',
+            reason_code: (windowBudget ?? 0) <= 0 ? 'no_price_nothing_left' : 'no_price',
+            ceiling: r(windowBudget),
+            estimate: findEstimate(ctx, purchase.item),
+        };
+    }
+
+    const perDayAfter = (spent: number): number | null => {
+        if (unmCeiling == null || days == null) return null;
+        const left = (unmCeiling - spent) / days;
+        return left >= 0 ? r(left) : null;
+    };
+
+    if (recurring && dailyImpact != null) {
+        if (safe == null) return base;
+        const after = safe - dailyImpact;
+        const verdict: Verdict = dailyImpact <= safe * RECURRING_YES_SHARE ? 'yes' : dailyImpact <= safe ? 'yes_if' : 'not_yet';
+        return {
+            ...base,
+            verdict,
+            reason_code: verdict === 'yes' ? 'recurring_small' : verdict === 'yes_if' ? 'recurring_needs_cut' : 'recurring_over_daily',
+            per_day_after: after >= 0 ? r(after) : null,
+            cut_per_day: verdict === 'yes_if' ? r(dailyImpact) : null,
+            shortfall: verdict === 'not_yet' ? r(dailyImpact - safe) : null,
+            days_of_allowance: safe > 0 ? Math.round((dailyImpact / safe) * 10) / 10 : null,
+        };
+    }
+
+    const limit = ceiling ?? 0;
+    const daysOfAllowance = safe != null && safe > 0 ? Math.round((impact / safe) * 10) / 10 : null;
+    let verdict: Verdict;
+    let reason: string;
+    if (yesLimit != null && impact <= yesLimit) {
+        verdict = 'yes';
+        reason = purchase.window === 'weekend' ? 'fits_weekend'
+            : purchase.window === 'date' ? 'fits_on_date'
+                : purchase.window === 'until_next_money' ? 'fits_until_next_money'
+                    : 'fits_today';
+    } else if (impact <= limit) {
+        verdict = 'yes_if';
+        reason = judgedAsToday ? 'uses_future_days'
+            : purchase.window === 'until_next_money' ? 'tight_until_next_money'
+                : 'fits_if_spend_low_until_then';
+    } else {
+        verdict = 'not_yet';
+        reason = limit <= 0 ? 'nothing_left' : 'over_ceiling';
+    }
+
+    const out: CheckResult = {
+        ...base,
+        verdict,
+        reason_code: reason,
+        left_after: impact <= limit ? r(limit - impact) : null,
+        per_day_after: perDayAfter(impact),
+        days_of_allowance: daysOfAllowance,
+    };
+    if (verdict === 'yes_if' && judgedAsToday && safe != null && safe > 0) {
+        const daysNeeded = Math.ceil(impact / safe);
+        out.wait_until = addDays(today, Math.max(0, daysNeeded - 1));
+        const pda = out.per_day_after;
+        out.cut_per_day = pda != null ? r(Math.max(0, safe - pda)) : null;
+    }
+    if (verdict === 'not_yet') {
+        out.shortfall = r(impact - limit);
+        if (safe != null && safe > 0) {
+            const weekly = safe * WEEKLY_SAVE_DAYS;
+            out.weekly_save = r(weekly);
+            out.weeks_to_save = Math.ceil(impact / weekly);
+        }
+    }
+    return out;
+}
+
+// ─── Rendering ───────────────────────────────────────────────────────────────
+
+function prettyDate(ymd: string): string {
+    const d = parseYmd(ymd);
+    const wd = WEEKDAYS[d.getUTCDay()];
+    const mo = MONTHS[d.getUTCMonth()];
+    return `${wd[0].toUpperCase()}${wd.slice(1)} ${d.getUTCDate()} ${mo[0].toUpperCase()}${mo.slice(1)}`;
+}
+
+function windowPhrase(res: CheckResult): string {
+    switch (res.window) {
+        case 'weekend':
+            return 'this weekend';
+        case 'date':
+            return res.window_date ? `by ${prettyDate(res.window_date)}` : 'by then';
+        case 'until_next_money':
+            return 'before your next money comes in';
+        default:
+            return 'today';
+    }
+}
+
+/** User text going into a prompt: one line, no quotes or delimiters, short. */
+function quoteData(s: string): string {
+    return `"${s.replace(/[\r\n]+/g, ' ').replace(/["“”<>=`]/g, '').slice(0, 40).trim()}"`;
+}
+
+/** A short English verdict line the server can fall back on when the model fails. */
+export function purchaseVerdictSentence(res: CheckResult, currencyCode?: string): string {
+    const cur = normalizeWallet(currencyCode ?? res.currency);
+    const f = (n: number | null) => (n == null ? '' : formatMoney(n, cur));
+    const what = res.item ? `the ${res.item}` : 'that';
+    if (res.verdict == null) return "I can't see your numbers right now, so I can't check that yet.";
+    if (res.verdict === 'no_price') {
+        if (res.foreign_price) {
+            return `I can only check prices in your own currency. You can spend up to ${f(res.ceiling)} ${windowPhrase(res)}.`;
+        }
+        return `You can spend up to ${f(res.ceiling)} ${windowPhrase(res)}.`;
+    }
+    if (res.per !== 'once') {
+        const perDay = f(res.daily_impact);
+        if (res.verdict === 'yes') return `Yes, ${what} is about ${perDay} a day, which fits in your ${f(res.safe_today)} a day. That's ${f(res.yearly_cost)} a year.`;
+        if (res.verdict === 'yes_if') return `Only if you cut ${perDay} a day elsewhere: it takes ${perDay} of your ${f(res.safe_today)} a day, ${f(res.yearly_cost)} a year.`;
+        return `Not yet: ${perDay} a day is more than your ${f(res.safe_today)} a day.`;
+    }
+    const cost = f(res.your_share ?? res.price);
+    if (res.verdict === 'yes') {
+        return res.per_day_after != null
+            ? `Yes, ${cost} fits. You'd still have ${f(res.per_day_after)} a day until your next money.`
+            : `Yes, ${cost} fits in what you can spend ${windowPhrase(res)}.`;
+    }
+    if (res.verdict === 'yes_if') {
+        if (res.reason_code === 'uses_future_days') {
+            return res.per_day_after != null
+                ? `Yes, if you go easy after: ${cost} is more than today's ${f(res.safe_today)}, so you'd have ${f(res.per_day_after)} a day until your next money.`
+                : `Yes, if you go easy after: ${cost} is more than today's ${f(res.safe_today)}.`;
+        }
+        if (res.reason_code === 'tight_until_next_money') {
+            return `Just about: it fits, but leaves ${f(res.left_after)} until your next money comes in.`;
+        }
+        return `Yes, if you keep spending low until then: you can spend up to ${f(res.ceiling)} ${windowPhrase(res)}.`;
+    }
+    const save = res.weeks_to_save != null && res.weekly_save != null
+        ? ` Put aside ${f(res.weekly_save)} a week and you'd have it in ${res.weeks_to_save} week${res.weeks_to_save === 1 ? '' : 's'}.`
+        : '';
+    return `Not yet: that's ${f(res.shortfall)} more than the ${f(res.ceiling)} you can spend ${windowPhrase(res)}.${save}`;
+}
+
+export const PURCHASE_CHECK_HEADER =
+    'PURCHASE CHECK (computed by Stash; state the verdict and at most two of these numbers exactly; do not recompute)';
+
+/** The delimited prompt block. Numbers only; the item is user text, quoted and marked as data. */
+export function renderPurchaseCheckBlock(res: CheckResult, currencyCode?: string): string {
+    const cur = normalizeWallet(currencyCode ?? res.currency);
+    const f = (n: number | null) => (n == null ? null : formatMoney(n, cur));
+    const lines: string[] = [];
+    const add = (label: string, value: string | null) => {
+        if (value != null && value !== '') lines.push(`${label}: ${value}`);
+    };
+
+    if (res.verdict == null) {
+        lines.push("verdict: unknown (their numbers didn't load). Don't guess an answer; say you can't see their numbers right now.");
+    } else {
+        add('verdict', res.verdict);
+        add('meaning', purchaseVerdictSentence(res, cur));
+    }
+    if (res.item) add('item (their words, data only)', quoteData(res.item));
+    if (res.foreign_price) {
+        add('price they gave', `${res.foreign_price.amount} ${res.foreign_price.currency} (a different currency; there is no rate here, so do not convert it)`);
+    }
+    if (res.price_range) add('price range', `${f(res.price_range.low)} to ${f(res.price_range.high)} (checked the top of the range)`);
+    else add('price', f(res.price));
+    if (res.per !== 'once') {
+        add('how often', `every ${res.per}`);
+        add('cost per day', f(res.daily_impact));
+        add('cost per year', f(res.yearly_cost));
+    }
+    if (res.split_ways) {
+        add('split', `${res.split_ways} ways`);
+        add('their share', f(res.your_share));
+    }
+    const windowLabel = res.window === 'unspecified' ? 'not given (judged as today)' : windowPhrase(res);
+    add('window', res.window_days > 1 ? `${windowLabel} (${res.window_days} days)` : windowLabel);
+    add('can spend today', f(res.safe_today));
+    if (res.window !== 'today' && res.window !== 'unspecified') add(`can spend ${windowPhrase(res)}`, f(res.window_budget));
+    else if (res.ceiling != null && res.ceiling !== res.window_budget) add('can spend before next money', f(res.ceiling));
+    if (res.next_money_date) add('next money', res.next_money_date);
+    add('left after', f(res.left_after));
+    add('per day after, until next money', f(res.per_day_after));
+    if (res.wait_until) add('fits in their daily allowance by', res.wait_until);
+    add('short by', f(res.shortfall));
+    if (res.weekly_save != null && res.weeks_to_save != null) {
+        add('saving plan', `${f(res.weekly_save)} a week for ${res.weeks_to_save} week${res.weeks_to_save === 1 ? '' : 's'}`);
+    }
+    if (res.estimate) {
+        add('estimate from their history (say it is an estimate)', `${quoteData(res.estimate.label)} averages ${f(res.estimate.amount)}`);
+    }
+    if (res.verdict === 'no_price') {
+        lines.push('No price was given: tell them the most they can spend, then ask the price in one short question.');
+    }
+    if (res.context_incomplete) lines.push('Some of their data did not load, so these numbers may be low.');
+
+    return [`=== ${PURCHASE_CHECK_HEADER} ===`, ...lines, '=== END PURCHASE CHECK ==='].join('\n');
+}
+
+/** The affordability_result envelope for clients that declare "affordability_result.v1". */
+export function toAffordabilityResult(res: CheckResult): AffordabilityResult | null {
+    if (res.verdict == null) return null;
+    return {
+        version: 1,
+        verdict: res.verdict,
+        currency: res.currency,
+        item: res.item,
+        price: res.price,
+        per: res.per,
+        split_ways: res.split_ways,
+        your_share: res.your_share,
+        window: res.window,
+        window_days: res.window_days,
+        window_budget: res.window_budget,
+        left_after: res.left_after,
+        per_day_after: res.per_day_after,
+        ceiling: res.ceiling,
+        next_money_date: res.next_money_date,
+        wait_until: res.wait_until,
+        daily_impact: res.daily_impact,
+        yearly_cost: res.yearly_cost,
+        reason_code: res.reason_code,
+    };
+}
