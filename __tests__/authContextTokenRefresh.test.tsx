@@ -220,6 +220,35 @@ afterEach(async () => {
     await answerHeldReads();
 });
 
+describe('AuthContext refreshProfile', () => {
+    it('keeps the onboarding status and profile fields when the re-read fails', async () => {
+        mockOnboarded['user-a'] = true;
+        const { result, statuses } = await renderSignedIn('user-a');
+        expect(result.current.hasCompletedOnboarding).toBe(true);
+        expect(result.current.username).toBe('user-a-name');
+
+        // The next profiles read errors (network down).
+        delete mockOnboarded['user-a'];
+        const rendersBefore = statuses.length;
+        await act(async () => { await result.current.refreshProfile(); });
+
+        // A failed read is not "not onboarded": no bounce into onboarding, and
+        // the Face ID vault does not start treating the account as new.
+        expect(statuses.slice(rendersBefore)).not.toContain(false);
+        expect(result.current.hasCompletedOnboarding).toBe(true);
+        expect(result.current.username).toBe('user-a-name');
+    });
+
+    it('still applies a successful re-read', async () => {
+        mockOnboarded['user-a'] = false;
+        const { result } = await renderSignedIn('user-a');
+        expect(result.current.hasCompletedOnboarding).toBe(false);
+        mockOnboarded['user-a'] = true;
+        await act(async () => { await result.current.refreshProfile(); });
+        expect(result.current.hasCompletedOnboarding).toBe(true);
+    });
+});
+
 describe('AuthContext onboarding status across auth events', () => {
     it('keeps a known status through a token refresh, without re-reading the profile', async () => {
         mockOnboarded['user-a'] = true;

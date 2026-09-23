@@ -29,6 +29,14 @@ jest.mock('../hooks/useIncomeMode', () => ({
     useIncomeMode: () => ({ hidePaydayFeatures: true, loading: false }),
 }));
 jest.mock('../lib/hourlyPayPromptEvents', () => ({ onHourlyHoursPrompt: () => () => {} }));
+// The native app-switcher cover (expo-modules-core cannot load under jest).
+jest.mock('../modules/privacy-cover', () => ({ PrivacyCover: null }));
+// For the root-layout composition test: useInFirstDays reads the auth user.
+let mockAuthState: {
+    user: { id: string; created_at: string } | null;
+    hasCompletedOnboarding: boolean | null;
+} = { user: null, hasCompletedOnboarding: null };
+jest.mock('../context/AuthContext', () => ({ useAuth: () => mockAuthState }));
 jest.mock('expo-local-authentication', () => ({
     hasHardwareAsync: jest.fn(async () => true),
     isEnrolledAsync: jest.fn(async () => true),
@@ -36,7 +44,9 @@ jest.mock('expo-local-authentication', () => ({
 }));
 
 import { BiometricVault, useVaultUnlocked } from '../components/BiometricVault';
-import { vaultLockApplies } from '../lib/vaultLockPolicy';
+import { useAuth } from '../context/AuthContext';
+import { useInFirstDays } from '../hooks/useInFirstDays';
+import { isVaultQuietStart, vaultLockApplies } from '../lib/vaultLockPolicy';
 
 function Probe() {
     return <Text testID="probe">{useVaultUnlocked() ? 'unlocked' : 'locked'}</Text>;
@@ -67,6 +77,16 @@ async function mount(quietStart: boolean) {
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     return ui;
 }
+
+describe('isVaultQuietStart', () => {
+    it('is quiet while onboarding is unfinished or in the first 72h; a loading profile is not quiet', () => {
+        expect(isVaultQuietStart(false, false)).toBe(true);
+        expect(isVaultQuietStart(true, true)).toBe(true);
+        expect(isVaultQuietStart(null, true)).toBe(true);
+        expect(isVaultQuietStart(true, false)).toBe(false);
+        expect(isVaultQuietStart(null, false)).toBe(false);
+    });
+});
 
 describe('vaultLockApplies', () => {
     it('an explicit choice always wins; the default waits out a quiet start', () => {
@@ -129,12 +149,50 @@ describe('BiometricVault quiet start', () => {
     });
 });
 
+/** RootLayoutNav's vault wiring (app/_layout.tsx), without the rest of the root. */
+function RootLike() {
+    const { user, hasCompletedOnboarding } = useAuth();
+    const inFirstDays = useInFirstDays();
+    const vaultQuietStart = isVaultQuietStart(hasCompletedOnboarding, inFirstDays);
+    if (!user) return <Probe />;
+    return (
+        <BiometricVault splashFinished quietStart={vaultQuietStart}>
+            <Probe />
+        </BiometricVault>
+    );
+}
+
 describe('root layout wiring', () => {
     it('passes a quiet start (onboarding unfinished or first 72h) to the vault', () => {
         const fs = jest.requireActual('fs') as typeof import('fs');
         const path = jest.requireActual('path') as typeof import('path');
         const layout = fs.readFileSync(path.join(__dirname, '..', 'app', '_layout.tsx'), 'utf8');
-        expect(layout).toMatch(/const vaultQuietStart = hasCompletedOnboarding === false \|\| inFirstDays;/);
+        expect(layout).toContain('const inFirstDays = useInFirstDays();');
+        expect(layout).toContain('const vaultQuietStart = isVaultQuietStart(hasCompletedOnboarding, inFirstDays);');
         expect(layout).toMatch(/<BiometricVault [^>]*quietStart=\{vaultQuietStart\}/);
+    });
+
+    it('a new sign-up (no user, then a new account whose profile is still loading) mounts the vault unlocked', async () => {
+        mockAuthState = { user: null, hasCompletedOnboarding: null };
+        const ui = render(<RootLike />);
+        mockAuthState = { user: { id: 'new', created_at: new Date().toISOString() }, hasCompletedOnboarding: null };
+        ui.rerender(<RootLike />);
+        // The vault's first commit, before the hardware check or the preference
+        // read has answered: no lock card over the onboarding save screen.
+        expect(ui.queryByText('Vault Locked')).toBeNull();
+        expect(ui.getByTestId('probe').props.children).toBe('unlocked');
+
+        await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+        expect(ui.queryByText('Vault Locked')).toBeNull();
+        expect(mockAuthenticate).not.toHaveBeenCalled();
+    });
+
+    it('an established account signing in still locks and prompts', async () => {
+        mockAuthState = { user: null, hasCompletedOnboarding: null };
+        const ui = render(<RootLike />);
+        mockAuthState = { user: { id: 'old', created_at: '2026-01-01T00:00:00.000Z' }, hasCompletedOnboarding: null };
+        ui.rerender(<RootLike />);
+        expect(ui.getByTestId('probe').props.children).toBe('locked');
+        await waitFor(() => expect(mockAuthenticate).toHaveBeenCalledTimes(1));
     });
 });

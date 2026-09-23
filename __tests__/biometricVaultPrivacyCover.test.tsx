@@ -17,9 +17,12 @@ jest.mock('expo-local-authentication', () => ({
     authenticateAsync: jest.fn().mockResolvedValue({ success: true }),
 }));
 let mockLockPref = true;
+// null = follow mockLockPref ('on' / 'off'); 'default' = never chosen in Profile.
+let mockLockSetting: 'default' | null = null;
 const mockPrefListeners = new Set<(enabled: boolean) => void>();
 jest.mock('../lib/biometricPrefs', () => ({
     getBiometricLockEnabled: () => Promise.resolve(mockLockPref),
+    getBiometricLockSetting: () => Promise.resolve(mockLockSetting ?? (mockLockPref ? 'on' : 'off')),
     onBiometricLockChange: (cb: (enabled: boolean) => void) => { mockPrefListeners.add(cb); return () => mockPrefListeners.delete(cb); },
 }));
 jest.mock('../lib/ownerAuthentication', () => ({ authenticateOwner: (fn: () => unknown) => fn() }));
@@ -38,6 +41,7 @@ beforeEach(() => {
     mockSetEnabled.mockReset();
     mockNativeCover = null;
     mockLockPref = true;
+    mockLockSetting = null;
     mockPrefListeners.clear();
     appStateListeners = [];
     jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, cb) => {
@@ -50,9 +54,9 @@ afterEach(() => jest.restoreAllMocks());
 const emit = (state: AppStateStatus) => act(() => { appStateListeners.forEach(l => l(state)); });
 const flush = () => act(async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); });
 
-async function renderUnlockedVault() {
+async function renderUnlockedVault(quietStart = false) {
     const utils = render(
-        <BiometricVault splashFinished>
+        <BiometricVault splashFinished quietStart={quietStart}>
             <Text>£1,234 balance</Text>
         </BiometricVault>,
     );
@@ -97,5 +101,29 @@ describe('app-switcher cover (native module)', () => {
         expect(mockSetEnabled).toHaveBeenLastCalledWith(true);
         unmount();
         expect(mockSetEnabled).toHaveBeenLastCalledWith(false);
+    });
+});
+
+describe('app-switcher cover during a quiet start (onboarding or the first 72h)', () => {
+    it('stays off with the default lock, like the lock itself', async () => {
+        mockNativeCover = { setEnabled: mockSetEnabled };
+        mockLockSetting = 'default';
+        const { queryByTestId } = await renderUnlockedVault(true);
+        expect(mockSetEnabled).not.toHaveBeenCalledWith(true);
+        emit('inactive');
+        expect(queryByTestId('privacy-cover')).toBeNull();
+    });
+
+    it('JS fallback: no cover with the default lock either', async () => {
+        mockLockSetting = 'default';
+        const { queryByTestId } = await renderUnlockedVault(true);
+        emit('inactive');
+        expect(queryByTestId('privacy-cover')).toBeNull();
+    });
+
+    it('covers when the owner turned the lock on in Profile', async () => {
+        mockNativeCover = { setEnabled: mockSetEnabled };
+        await renderUnlockedVault(true);
+        expect(mockSetEnabled).toHaveBeenLastCalledWith(true);
     });
 });

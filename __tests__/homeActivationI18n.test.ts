@@ -2,7 +2,8 @@
  * __tests__/homeActivationI18n.test.ts
  *
  * Home copy from the UK activation build (W5): the plan card's daily number
- * and the "Reminders are off" card. Source-keyed i18n fails silently (the
+ * and the "Reminders are off" card, plus the first-days note under the Face ID
+ * lock in App & security. Source-keyed i18n fails silently (the
  * English key renders), so this guards:
  *   - every source string has a non-empty, different translation in all 7;
  *   - {placeholders} survive verbatim and the Stash brand is never translated;
@@ -104,6 +105,11 @@ describe('source strings match what the UI renders', () => {
             expect({ template, used: hook.includes(`'${template}'`) }).toEqual({ template, used: true });
         }
         expect(hook).not.toMatch(/`[^`\n]*\$\{[^`\n]*\b(weeks?|days?)\b[^`\n]*`/);
+    });
+
+    it('App & security renders the Face ID lock note with this exact string', () => {
+        const screen = source('app/profile/app-security.tsx');
+        expect(screen).toContain('>Turns on by itself after your first 3 days.<');
     });
 
     it('the reminders-off banner renders these exact strings', () => {

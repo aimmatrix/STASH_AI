@@ -62,7 +62,10 @@ export function BiometricVault({ children, splashFinished, onUnlock, quietStart 
     // iOS snapshots the app when it resigns active, so this is best effort: a
     // React render can land after the snapshot, and it can't cover <Modal>s.
     const [jsCoverVisible, setJsCoverVisible] = useState(false);
-    const coverEnabled = hasBiometrics && lockPrefEnabled;
+    // Same condition as the lock itself: no cover while the lock does not
+    // apply (turned off, no Face ID, or a quiet start), and none while the
+    // hardware check (null) is still answering.
+    const coverEnabled = hasBiometrics === true && lockPrefEnabled;
 
     // Payday modal state
     const [paydayModalVisible, setPaydayModalVisible] = useState(false);

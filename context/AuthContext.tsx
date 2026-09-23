@@ -534,14 +534,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const userId = user?.id;
         if (!userId) return;
         try {
-            const { data } = await supabase
+            const { data, error } = await supabase
                 .from('profiles')
                 .select('has_completed_onboarding, username, username_last_changed_at, nickname, nickname_last_changed_at, avatar_url, is_verified')
                 .eq('id', userId)
                 .single();
             // Bail if sign-out happened while we were waiting for the response.
             if (user?.id !== userId) return;
-            const completed = !!data?.has_completed_onboarding;
+            // A failed read (network, timeout) says nothing about the profile:
+            // keep what we have. Reading it as "not onboarded" bounced a
+            // finished account back into onboarding and made the Face ID
+            // vault treat it as a quiet start (no re-lock for the session).
+            if (error || !data) {
+                if (__DEV__) console.warn('[AuthContext] refreshProfile read failed; keeping the current profile:', error?.message);
+                return;
+            }
+            const completed = !!data.has_completed_onboarding;
             setHasCompletedOnboarding(completed);
             AsyncStorage.setItem(LAST_KNOWN_ONBOARDING_KEY(userId), completed ? '1' : '0').catch(() => {});
             setUsername(data?.username ?? null);

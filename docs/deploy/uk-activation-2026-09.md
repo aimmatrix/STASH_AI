@@ -43,7 +43,9 @@ Standing rules for every step:
 | N6 | Per-IP ceiling on free scans (anonymous and real, non-Pro), keyed on a salted hash of the Cloudflare client IP (an IPv6 address counts as its /64, what one subscriber is given): **6 a minute and 120 an hour** per IP (was 40 an hour, anonymous only). It is checked **after** the free-scan allowance, so only a scan that is actually allowed uses the IP budget (a spent account's 402s cannot lock out everyone else behind a campus or carrier NAT), and a scan over the limit is refunded. The minute limit holds a script minting accounts to a trickle. Change the two numbers in `gemini-proxy` (`ai:scan:free-ip:*`) before step 2.3 if you want others. A 429 shows "Scanning is busy right now. Type it instead, or try again later." Optional secret `RATE_LIMIT_IP_SALT` (else derived from the service key). Not built: a global daily cap on free scans, or CAPTCHA on anonymous sign-ins (a Supabase Auth setting). | 6/min, 120/h | step 2.3 |
 
 ### 0.2 Merge the branch into main
-The branch sits on `599c205c`. If `main` has not moved, the merge is a fast-forward.
+The branch forked from `599c205c` and has `main` merged in up to `6ce968b6` (the
+app-switcher privacy cover, 23 Sep; the vault changes are reconciled with it and gated on
+the merged tree). If `main` has not moved since, the merge is a fast-forward.
 
 The `STASH_AI-main` checkout has **uncommitted** work that is not on this branch:
 `components/plan/PlanWeekCard.tsx`, `components/plan/PlanHomeSection.tsx`,
@@ -137,13 +139,28 @@ echo "probe user: $PROBE_UID"
 ```
 **Before 1 Oct only:** the all-Pro promo makes the probe account Pro, so it would pass on
 the Pro path and prove nothing. Demote the throwaway probe row first (a prod write on that
-one row; see the migration header for why each column):
+one row; see the migration header for why each column). **A demote alone does not hold:**
+the promo top-up cron `promo-all-pro-topup-aug2026` runs every 10 minutes and its UPDATE
+matches exactly a row with `referral_pro_until` null and `is_pro` false, so it makes the
+row Pro again within 10 minutes. Pause the top-up for the check, and re-enable it as soon
+as the free-path checks are done (this step, 2.5 and 4.1). New sign-ups are still made Pro
+while it is paused (the `trg_promo_grant_on_signup` trigger); what waits is the top-up of
+an existing row that loses its promo in the meantime, so keep the pause short.
 ```sql
+-- 1. pause the promo top-up
+select cron.alter_job((select jobid from cron.job where jobname = 'promo-all-pro-topup-aug2026'), active := false);
+select jobname, active from cron.job where jobname = 'promo-all-pro-topup-aug2026';   -- false
+-- 2. demote the probe
 update public.profiles
    set referral_pro_until = null, is_pro = false,
        subscription_current_period_end = now() - interval '1 minute'
  where id = '<PROBE_UID>';
 select is_pro, referral_pro_until from public.profiles where id = '<PROBE_UID>';  -- false, null
+```
+Re-enable the top-up when the free-path checks are over (never leave it paused overnight):
+```sql
+select cron.alter_job((select jobid from cron.job where jobname = 'promo-all-pro-topup-aug2026'), active := true);
+select jobname, active from cron.job where jobname = 'promo-all-pro-topup-aug2026';   -- true
 ```
 Then POST one screenshot. The 1x1 PNG sent when `PROBE_IMG` is unset is enough for the
 gate: it must return 200 with no rows, and is refunded. `PROBE_IMG` is optional and only
@@ -169,27 +186,38 @@ head -c 600 "$PROBE_DIR/probe.out"; echo
   ```sql
   select used, reset_at from public.free_action_usage
    where user_id = '<PROBE_UID>' and action = 'scan_free_lifetime';
-  -- real screenshot: used = 1, reset_at null. 1x1 PNG: used = 0. No row = Pro path, redo after 1 Oct.
+  -- real screenshot: used = 1, reset_at null. 1x1 PNG: used = 0.
   ```
+  No row = the Pro path ran: the top-up re-promoted the probe (it was not paused, or it
+  ran between the demote and the pause) or the demote never landed. Confirm the top-up
+  shows `active = false`, re-run the demote, check `is_pro` is false, and POST again.
 - Clean up: `rm -rf "$PROBE_DIR"; unset TOKEN SESSION PROBE_DIR`, then delete the probe user
-  (dashboard → Authentication → Users).
+  (dashboard → Authentication → Users). Re-enable the top-up (above) unless you go straight
+  on to 2.5.
 
 ### 2.5 On a spare simulator (never the demo sim; never sign out on it)
 Confirm Metro serves this tree first: `lsof -a -p <metro-pid> -d cwd`.
 **Before 1 Oct the all-Pro promo makes every new account Pro, the anonymous onboarding
 session included**, so without a demote every check below runs the Pro path and the scan
-always works. To see the free path, demote the test accounts first (prod writes on
-throwaway rows only; the same SQL as 2.4):
+always works. To see the free path, **pause the promo top-up first (2.4)**, or it makes a
+demoted row Pro again within 10 minutes, part-way through these checks. Then demote the
+test accounts (prod writes on throwaway rows only; the same SQL as 2.4):
 ```sql
+select jobname, active from cron.job where jobname = 'promo-all-pro-topup-aug2026';   -- false (paused)
 -- the anonymous onboarding session (newest first; pick the one this sim just made)
 select id, created_at from auth.users where is_anonymous order by created_at desc limit 3;
 update public.profiles
    set referral_pro_until = null, is_pro = false,
        subscription_current_period_end = now() - interval '1 minute'
  where id in ('<ANON_ID>', '<TEST_ACCOUNT_ID>');
+-- re-run right before each free-path check: false, null for both
+select id, is_pro, referral_pro_until from public.profiles where id in ('<ANON_ID>', '<TEST_ACCOUNT_ID>');
 ```
 Demote the anonymous id as soon as it exists (right after tapping Scan on the spend step
-the first time, then scan again), and the real test account right after sign-up.
+the first time, then scan again), and the real test account right after sign-up. If a
+check shows the Pro path (the scan keeps working, no lock card), look at `is_pro` first:
+true means the top-up ran; pause it, demote again and redo that check. Re-enable the
+top-up (2.4) as soon as the free-path checks here and in 4.1 are done.
 Expected once demoted: the onboarding scan works once; a second attempt says "Your free
 scan has been used. Type it instead." with no paywall. Without a demote (Pro): the scan
 always works and there is no "used" message. After 1 Oct a new account is not Pro, so
@@ -293,15 +321,31 @@ REQUIRE_SQL_SMOKE=1 PGLITE_MODULE="$SCRATCH/node_modules/@electric-sql/pglite/di
    select tgname from pg_trigger where tgname = 'trg_lifecycle_messages_classify';
    select email_class, count(*) from public.lifecycle_messages where channel = 'email' group by 1;  -- no NULL row
    ```
-2. Deploy the three functions:
+2. Deploy the three functions. Note the live versions first; the loop stops at the first
+   failed check **or** failed deploy:
    ```bash
+   supabase functions list --project-ref inilmwnucqhxdnznlidt | grep -E 'lifecycle-push|lifecycle-unsubscribe|resend-webhook'   # note each VERSION
    for f in lifecycle-push lifecycle-unsubscribe resend-webhook; do
-     deno check supabase/functions/$f/index.ts || break      # add --unstable on Deno 1.x
-     supabase functions deploy $f --project-ref inilmwnucqhxdnznlidt
+     deno check supabase/functions/$f/index.ts \
+       && supabase functions deploy $f --project-ref inilmwnucqhxdnznlidt \
+       || { echo "STOPPED at $f: fix it before step 3"; break; }      # deno check: add --unstable on Deno 1.x
    done
+   supabase functions list --project-ref inilmwnucqhxdnznlidt | grep -E 'lifecycle-push|lifecycle-unsubscribe|resend-webhook'   # each VERSION up by one, UPDATED_AT now
    ```
-3. Apply `20260923100450_lifecycle_activation_real_expense` (numbered 100300 before the
-   cross-review: same SQL, new version, so it sorts after 100400).
+   **Then prove the new lifecycle-push is the one answering, before 100450 goes on.** Run
+   the step 5 preview now (the `net.http_post` and the first select). The new code reads
+   `has_expense` fail-closed, so before 100450 it previews with the expense touches off.
+   The response must carry `"dry_run": true`:
+   ```sql
+   select status_code, content::jsonb ->> 'dry_run' as dry_run from net._http_response where id = <request_id>;   -- 200, true
+   ```
+   No `dry_run` means the OLD function answered: it ignores the body, so that was a real
+   run. With 100450 not yet applied it is the same run the paused hourly cron would have
+   made (old code, old cohort), so nothing extra went out. **Stop there**: redeploy until
+   this preview shows `true`. Under the old function, 100450 fires `d2_no_aha` and
+   `email_d1_setup` at almost every new user.
+3. Only after that `dry_run = true`: apply `20260923100450_lifecycle_activation_real_expense`
+   (numbered 100300 before the cross-review: same SQL, new version, so it sorts after 100400).
 4. Check (must happen before the promo ends, or no-expense users get the trial pitch from 1 Oct):
    ```sql
    select count(*) filter (where has_expense), count(*) from public.get_lifecycle_cohort(now(), false);
@@ -318,8 +362,10 @@ REQUIRE_SQL_SMOKE=1 PGLITE_MODULE="$SCRATCH/node_modules/@electric-sql/pglite/di
      headers := jsonb_build_object('Content-Type','application/json','Authorization', public.cron_bearer('lifecycle-push')),
      body := jsonb_build_object('dry_run', true, 'utc_hour', 9),
      timeout_milliseconds := 120000) as request_id;
-   -- then, by that request_id (re-run until the row exists):
-   select status_code, content::jsonb -> 'cohort' as cohort, content::jsonb -> 'errors' as errors
+   -- then, by that request_id (re-run until the row exists). dry_run must be true: null
+   -- means a real run answered (see step 2); stop and leave the cron paused.
+   select status_code, content::jsonb ->> 'dry_run' as dry_run, content::jsonb -> 'cohort' as cohort,
+          content::jsonb -> 'errors' as errors
      from net._http_response where id = <request_id>;
    select d->>'channel' as channel, d->>'touch' as touch, count(*)
      from net._http_response r, jsonb_array_elements((r.content::jsonb) -> 'due') d
@@ -408,7 +454,10 @@ applied, and **the W11 simulator checks (step 0 below) have passed on this commi
    cwd confirmed as this tree (`lsof -a -p <metro-pid> -d cwd`). Each needs a new account
    or a sign-in, which writes to the prod database. **Before 1 Oct every new account (and
    the anonymous onboarding session) is Pro through the promo**, so the free path only
-   shows after the demote in step 2.5; run the free-path checks on a demoted account:
+   shows after the demote in step 2.5, **with the promo top-up paused (2.4)** for as long
+   as these checks run (it re-promotes a demoted row within 10 minutes). Run the
+   free-path checks on a demoted account, confirm `is_pro = false` (2.5's select) before
+   each one, and re-enable the top-up when they are done:
    - the new flow with Nothing yet, typed, and a scan. Not demoted (Pro): the scan always
      works. Demoted: after 2.3 the scan works once, then "Your free scan has been used.
      Type it instead."; before 2.3 that message at once. Never a paywall.
@@ -443,7 +492,10 @@ applied, and **the W11 simulator checks (step 0 below) have passed on this commi
    - the 8:30pm reminder arrives
    - tapping it from a killed app minutes later opens the scanner while the account is Pro
      (every new account before 1 Oct) or has its free scan, and quick add once a demoted
-     account (2.5) has used it; never a paywall
+     account (2.5) has used it; never a paywall. For the demoted case, pause the top-up
+     (2.4) and set the reminder a few minutes ahead (Profile → Notifications → Daily
+     logging reminder) instead of waiting for 8:30pm, so the pause stays short; confirm
+     `is_pro = false` just before the tap, and re-enable the top-up afterwards
    - the reminders-off banner is hidden for the first 72h, so check it on an account more
      than 3 days old: deny notifications in iOS Settings, reopen, and the banner shows
    - cold launch, background/foreground, sign-in/onboarding

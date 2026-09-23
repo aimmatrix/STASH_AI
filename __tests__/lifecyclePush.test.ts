@@ -560,11 +560,43 @@ describe('marketing-site/log-today.html (the 72h email\'s page)', () => {
         expect(html).toContain('<a class="store-link" href="https://apps.apple.com/app/id6760971684"');
     });
 
-    it('opens the app only on a tap, and only on a phone', () => {
-        expect(script).toContain("var isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent || '');");
+    it('opens the app only on a tap, and only on a phone or tablet', () => {
         expect(script).toMatch(/openBtn\.addEventListener\('click', function \(\) \{\s*window\.location\.href = DEEP_LINK;/);
         expect(html).toContain('id="desktop-note" hidden');
         expect(html).toContain('[hidden] { display: none !important; }');
+    });
+
+    /** Run the page script against a fake browser; report what the visitor sees. */
+    function runPage(nav: { userAgent: string; platform: string; maxTouchPoints: number }) {
+        const openBtn: { hidden: boolean; onClick?: () => void; addEventListener: (t: string, cb: () => void) => void } = {
+            hidden: false,
+            addEventListener(_t, cb) { this.onClick = cb; },
+        };
+        const note = { hidden: true };
+        const location = { href: 'https://stashai.co.uk/log-today' };
+        const document = { getElementById: (id: string) => (id === 'open-app-btn' ? openBtn : id === 'desktop-note' ? note : null) };
+        const code = script.replace('<script>', '');
+        new Function('navigator', 'document', 'window', code)(nav, document, { location });
+        openBtn.onClick?.();
+        return { buttonShown: !openBtn.hidden, noteShown: !note.hidden, opened: location.href };
+    }
+
+    const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
+    const MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15';
+
+    it('iPhone: the button opens the app', () => {
+        expect(runPage({ userAgent: IPHONE, platform: 'iPhone', maxTouchPoints: 5 }))
+            .toEqual({ buttonShown: true, noteShown: false, opened: 'stashai://log-today' });
+    });
+
+    it('iPad on iPadOS 13+ (a Mac user agent with touch): the button opens the app', () => {
+        expect(runPage({ userAgent: MAC, platform: 'MacIntel', maxTouchPoints: 5 }))
+            .toEqual({ buttonShown: true, noteShown: false, opened: 'stashai://log-today' });
+    });
+
+    it('a desktop Mac: no button, the open-on-your-phone note instead', () => {
+        expect(runPage({ userAgent: MAC, platform: 'MacIntel', maxTouchPoints: 0 }))
+            .toEqual({ buttonShown: false, noteShown: true, opened: 'https://stashai.co.uk/log-today' });
     });
 });
 

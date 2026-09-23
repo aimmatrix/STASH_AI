@@ -55,6 +55,7 @@ import { AuthProvider, useAuth } from '../context/AuthContext';
 import { BiometricUnlockProvider, useBiometricUnlock } from '../context/BiometricUnlockContext';
 import { useInAppChatNotifier } from '../hooks/useInAppChatNotifier';
 import { useInFirstDays } from '../hooks/useInFirstDays';
+import { isVaultQuietStart } from '../lib/vaultLockPolicy';
 import { CurrencyProvider } from '../context/CurrencyContext';
 import { IncomeModeProvider } from '../hooks/useIncomeMode';
 import { LanguageProvider } from '../context/LanguageContext';
@@ -651,9 +652,10 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
   // The Face ID vault's default lock waits out onboarding and the first 72h
   // (lib/vaultLockPolicy): no prompt on the save or reminder step. Unknown
   // onboarding state (null while the profile loads) is not quiet, so an
-  // established account never shows its content before the lock.
+  // established account never shows its content before the lock. The hook
+  // answers a just-signed-up account in the render that mounts the vault.
   const inFirstDays = useInFirstDays();
-  const vaultQuietStart = hasCompletedOnboarding === false || inFirstDays;
+  const vaultQuietStart = isVaultQuietStart(hasCompletedOnboarding, inFirstDays);
   const { notifyUnlock } = useBiometricUnlock();
   useInAppChatNotifier();
   // Effects key on these, never on the `user` object (re-issued on every token

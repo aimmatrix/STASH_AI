@@ -149,8 +149,12 @@ footer nav a:hover { color: var(--em-bright); }
     // installed" from "iOS is still showing its Open in Stash? sheet", and the
     // store's Open button starts the app at its root, not here. The store link
     // is on the page for anyone who needs it.
-    // Same test as reset-password.html: on desktop the app link can never open.
-    var isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent || '');
+    // On desktop the app link can never open. iPadOS 13+ Safari (and in-app
+    // browsers that follow it) sends a Mac user agent, so a Mac with a touch
+    // screen is an iPad: Stash runs there too (app.json supportsTablet).
+    var ua = navigator.userAgent || '';
+    var isIPadOS = navigator.platform === 'MacIntel' && (navigator.maxTouchPoints || 0) > 1;
+    var isMobile = /iPhone|iPad|iPod|Android/i.test(ua) || isIPadOS;
     var openBtn = document.getElementById('open-app-btn');
     if (!isMobile) {
       if (openBtn) openBtn.hidden = true;

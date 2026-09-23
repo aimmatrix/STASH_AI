@@ -185,6 +185,23 @@ describe('useInFirstDays', () => {
         expect(result.current).toBe(false);
     });
 
+    it('answers a just-signed-up account in the first render that sees it, never a lagging false', () => {
+        // The Face ID vault mounts on that render (app/_layout.tsx): a stale
+        // false started it locked over the onboarding save screen.
+        mockUseAuth.mockReturnValue({ user: null });
+        const seen: boolean[] = [];
+        const { rerender } = renderHook(() => {
+            const value = useInFirstDays();
+            seen.push(value);
+            return value;
+        });
+        expect(seen).toEqual([false]);
+        mockUseAuth.mockReturnValue({ user: { id: 'new', created_at: created } });
+        rerender({});
+        expect(seen.slice(1).length).toBeGreaterThan(0);
+        expect(seen.slice(1)).not.toContain(false);
+    });
+
     it('recomputes when created_at changes (sign-in to a different account)', () => {
         mockUseAuth.mockReturnValue({ user: { id: 'old', created_at: '2026-01-01T00:00:00.000Z' } });
         const { result, rerender } = renderHook(() => useInFirstDays());

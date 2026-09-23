@@ -47,11 +47,23 @@ describe('subscription reminder permission', () => {
         requestPerms.mockReset();
     });
 
-    it('counts quiet (iOS provisional) permission as enabled: it delivers to Notification Centre', async () => {
+    it('needs full permission: quiet (iOS provisional) would show merchant and amount in Notification Centre', async () => {
         getPerms.mockResolvedValue(QUIET);
-        await expect(areNotificationsEnabled()).resolves.toBe(true);
+        await expect(areNotificationsEnabled()).resolves.toBe(false);
         getPerms.mockResolvedValue(FULL);
         await expect(areNotificationsEnabled()).resolves.toBe(true);
+    });
+
+    it('a quiet user asked for full permission who says yes is enabled', async () => {
+        getPerms.mockResolvedValue(QUIET);
+        requestPerms.mockResolvedValue(FULL);
+        await expect(requestNotificationPermissions()).resolves.toBe(true);
+    });
+
+    it('a request that leaves the state quiet is not enabled (the reminders would not be scheduled)', async () => {
+        getPerms.mockResolvedValue(QUIET);
+        requestPerms.mockResolvedValue(QUIET);
+        await expect(requestNotificationPermissions()).resolves.toBe(false);
     });
 
     it('is not enabled when never asked or denied', async () => {

@@ -1389,6 +1389,14 @@ Fixed on the branch; supersedes the matching text above.
 - **Anonymous onboarding session:** no RevenueCat customer, last-active stamp or timezone write. A retention job for these users is not built (runbook, owed).
 - **Measurement:** `market_device` super property on every event (device market, set at launch); `acquisition_source = referral` set once on a granted referral; the week-1 SQL has a per-creator-code statement; `scripts/metrics/reminder_setup.sql` reads Phase 2's reminder share.
 
+### A.5 Verification round (W11, 23 Sep): behaviour changed after round 2
+Fixed on the branch; supersedes the matching text above.
+- **Merged with `main` at `6ce968b6`** (the app-switcher privacy cover). The cover follows the lock policy: no cover while the lock does not apply, so none during a quiet start with the default lock.
+- **Notification permission:** subscription, free-trial and bill reminders show a merchant, an amount and an account name, so they need full permission too (`areNotificationsEnabled` / `requestNotificationPermissions` are full-only). This reverses W4's "quiet counts as allowed" for these three; Home's once-per-session reschedule picks them up after a yes.
+- **Face ID vault:** `useInFirstDays` answers a new account in the render that first sees it, so a new sign-up's vault mounts unlocked (no lock card flash). `refreshProfile` keeps the current profile when its read fails, instead of reading it as "not onboarded" (which bounced a finished account into onboarding and turned off the vault's re-lock). Profile → App & security shows what the vault does: the default lock reads Off during the quiet start, with "Turns on by itself after your first 3 days."
+- **`log-today.html`:** iPadOS (a Mac user agent with touch) counts as a phone, so iPad users get the Open button.
+- **Runbook:** every free-path demote pauses the promo top-up cron (it re-promotes a demoted row within 10 minutes); 100450 is applied only after a lifecycle-push preview answered `dry_run: true`.
+
 ## Appendix B: D6 design, if the user's OneLink test attributes an install with tracking denied
 - AppsFlyer OneLink per university (`deep_link_value=uni`, `deep_link_sub1=<slug>`). Extend the `AppsFlyerSdk` type (`lib/appsflyer.ts:67-77`) with `registerConversionListener` and `registerDeepLinkListener`, and register them between `init` (l177) and `registerSessionReadyListener` (l191).
 - Persist a first touch in AsyncStorage `acquisition:first_touch_v1` (first write wins).
