@@ -94,14 +94,81 @@ describe('sliceJsonEnvelope', () => {
 });
 
 describe('finalizeAtlasResponse', () => {
-    it('repairs a fenced reply on the tool path only', () => {
+    it('repairs a fenced reply on either path, and records the raw parse', () => {
         const fenced = '```json\n' + envelope({}) + '\n```';
         expect(finalEnv({ text: fenced, path: 'tools' }).text_reply).toBe('That fits today.');
         const jsonPath = finalizeAtlasResponse({ text: fenced, path: 'json' }, turn());
-        expect(jsonPath.envelope).toBe(fenced);
+        expect(JSON.parse(jsonPath.envelope).text_reply).toBe('That fits today.');
         expect(jsonPath.telemetry.parseOk).toBe(false);
         expect(jsonPath.telemetry.needsStrictRetry).toBe(false);
         expect(finalizeAtlasResponse({ text: 'plain prose', path: 'tools' }, turn()).telemetry.needsStrictRetry).toBe(true);
+    });
+
+    describe('a reply that is not JSON still goes through the finaliser (review compat-2)', () => {
+        const legacy = (message = 'what can I spend today?') => turn({ userMessage: message });
+
+        it('wraps prose as a chat envelope', () => {
+            const out = finalEnv({ text: 'You have ₦1,500 left today.', path: 'json' }, legacy());
+            expect(out).toMatchObject({ type: 'chat', text_reply: 'You have ₦1,500 left today.', action_proposal: null });
+        });
+
+        it('keeps the text_reply of a truncated envelope, never its keys', () => {
+            const raw = '{"type":"chat","text_reply":"You have ₦1,500 left today and ₦1,214 a day until';
+            const out = finalEnv({ text: raw, path: 'json' }, legacy());
+            expect(out.type).toBe('chat');
+            expect(out.text_reply).toBe('You have ₦1,500 left today and ₦1,214 a day until');
+            expect(out.text_reply).not.toContain('"');
+        });
+
+        it('turns broken JSON with no text_reply into the empty-reply line, not raw JSON', () => {
+            const out = finalEnv({ text: '{"type":"chat","action_prop', path: 'json' }, legacy());
+            expect(out.text_reply).toBe(EMPTY_REPLY_TEXT);
+        });
+
+        it('gates a fenced or preamble reply like a JSON one: no forbidden card, no false claim', () => {
+            const inner = envelope({
+                type: 'simulation',
+                text_reply: "I've set up your laptop goal.",
+                action_proposal: { kind: 'create_goal', name: 'Laptop', target_amount: 450000 },
+            });
+            for (const text of ['```json\n' + inner + '\n```', `Here you go: ${inner}`]) {
+                const out = finalEnv({ text, path: 'json' }, legacy('make me a laptop goal for 450k'));
+                expect(out.type).toBe('chat');
+                expect(out.action_proposal).toBeNull();
+                expect(out.text_reply).not.toMatch(/I've set up/);
+            }
+        });
+
+        it('an empty reply with no verdict becomes the empty-reply line', () => {
+            const out = finalizeAtlasResponse({ text: '', path: 'json' }, legacy());
+            expect(JSON.parse(out.envelope).text_reply).toBe(EMPTY_REPLY_TEXT);
+            expect(out.telemetry.textFallback).toBe('empty');
+        });
+    });
+
+    it('bounds the model-written kind and type in telemetry (review SEC-4)', () => {
+        const leak = `my card number is 4111 1111 1111 1111 and email jo@example.com ${'x'.repeat(1200)}`;
+        const t = finalizeAtlasResponse({
+            text: envelope({ type: leak, action_proposal: { kind: leak, amount: 5 } }),
+            path: 'json',
+        }, turn()).telemetry;
+        expect(t.rawType).toBe('other');
+        expect(t.rawKinds).toEqual(['other']);
+        expect(t.inventedKinds).toEqual(['other']);
+        const long = finalizeAtlasResponse({
+            text: envelope({ action_proposal: { kind: 'a'.repeat(33) } }),
+            path: 'json',
+        }, turn()).telemetry;
+        expect(long.rawKinds).toEqual(['other']);
+        const ok = finalizeAtlasResponse({
+            text: envelope({ action_proposal: { kind: 'update_wallet_balance' } }),
+            path: 'json',
+        }, turn()).telemetry;
+        expect(ok.rawType).toBe('chat');
+        expect(ok.inventedKinds).toEqual(['update_wallet_balance']);
+        for (const v of [...t.rawKinds, ...ok.inventedKinds, ok.rawType as string]) {
+            expect(v).toMatch(/^[a-z0-9_]{1,32}$/);
+        }
     });
 
     it('records an invented kind and the false claim before the sanitiser drops the card', () => {

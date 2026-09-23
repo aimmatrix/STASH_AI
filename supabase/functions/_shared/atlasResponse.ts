@@ -513,6 +513,58 @@ function parseObject(text: string): Record<string, unknown> | null {
     }
 }
 
+/**
+ * ai_calls.meta holds only short machine tokens, never model-authored free
+ * text (a model can echo the user's message into `kind` or `type`). A value
+ * that is not a plain identifier becomes 'other'.
+ */
+export const TELEMETRY_TOKEN_MAX_CHARS = 32;
+export const TELEMETRY_TOKEN_MAX_ENTRIES = 5;
+const TELEMETRY_TOKEN_RE = /^[a-z][a-z0-9_]*$/;
+
+export function telemetryToken(value: unknown): string | null {
+    if (typeof value !== 'string') return null;
+    const v = value.trim();
+    if (!v) return null;
+    return v.length <= TELEMETRY_TOKEN_MAX_CHARS && TELEMETRY_TOKEN_RE.test(v) ? v : 'other';
+}
+
+function telemetryTokens(values: readonly unknown[]): string[] {
+    return values.map(telemetryToken).filter((v): v is string => v !== null).slice(0, TELEMETRY_TOKEN_MAX_ENTRIES);
+}
+
+// The text_reply string the shipped clients salvage from a broken envelope
+// (lib/gemini_v2.ts), here also accepting a string cut off before its quote.
+const TEXT_REPLY_FIELD_RE = /"text_reply"\s*:\s*"((?:[^"\\]|\\.)*)/;
+
+function decodeJsonStringBody(body: string): string {
+    // A cut-off body can end inside an escape: drop the partial escape.
+    const clean = body.replace(/\\u[0-9a-fA-F]{0,3}$/, '').replace(/(^|[^\\])(?:\\\\)*\\$/, (m) => m.slice(0, -1));
+    try {
+        return JSON.parse(`"${clean.replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/\t/g, '\\t')}"`) as string;
+    } catch {
+        return clean.replace(/\\n/g, '\n').replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+    }
+}
+
+/**
+ * A model reply that is not a JSON object, made into one: strip code fences,
+ * slice the first '{' to the last '}', and parse. Failing that, keep the
+ * text_reply string (even a truncated one), else wrap plain prose as a chat
+ * reply. Broken JSON with no text_reply becomes an empty chat reply, which
+ * the finaliser turns into EMPTY_REPLY_TEXT or the purchase verdict. It never
+ * returns the raw text.
+ */
+export function salvageAtlasEnvelope(text: string): Record<string, unknown> {
+    const unfenced = text.replace(/```[a-z]*/gi, '').trim();
+    const parsed = parseObject(unfenced) ?? parseObject(sliceJsonEnvelope(unfenced));
+    if (parsed) return parsed;
+    const field = TEXT_REPLY_FIELD_RE.exec(unfenced);
+    if (field) return { type: 'chat', text_reply: decodeJsonStringBody(field[1]).trim(), action_proposal: null };
+    const looksLikeJson = /^[{[]/.test(unfenced) || /"(?:type|text_reply|action_proposal)"\s*:/.test(unfenced);
+    return { type: 'chat', text_reply: looksLikeJson ? '' : unfenced, action_proposal: null };
+}
+
 function parsesAsJson(text: string): boolean {
     try { JSON.parse(text); return true; } catch { return false; }
 }
@@ -831,9 +883,9 @@ function resolveProposal(candidate: unknown, input: AtlasTurnInput, d: AtlasTurn
 /**
  * The envelope the client receives for this turn: brace-slice (tool path),
  * nearby guard, type gate, proposal pipeline, text guards, Solon verdict,
- * affordability_result, address strip. A reply that is not JSON passes
- * through as-is (the client salvages it), unless it is empty and Stash has a
- * purchase verdict to say instead.
+ * affordability_result, address strip. A reply that is not JSON is salvaged
+ * first (salvageAtlasEnvelope) and then goes through every one of those
+ * guards, so the client always receives a finalised JSON envelope.
  */
 export function finalizeAtlasResponse(
     raw: AtlasRawReply,
@@ -845,22 +897,25 @@ export function finalizeAtlasResponse(
     const functionCallNames = (raw.functionCalls ?? []).map((c) => String(c?.name ?? ''));
     const currency = input.currencyCode ?? d.purchaseCheck?.currency ?? null;
 
-    const before = parseObject(text);
-    const rawProposal = before?.action_proposal;
+    const parsedRaw = parseObject(text);
+    // Salvaged (fenced, preamble, truncated or prose) when the raw text is not
+    // JSON; telemetry still records the raw parse in parseOk.
+    const before = parsedRaw ?? salvageAtlasEnvelope(text);
+    const rawProposal = before.action_proposal;
     const rawKind = rawProposal && typeof rawProposal === 'object' && !Array.isArray(rawProposal)
         ? (rawProposal as Record<string, unknown>).kind
         : undefined;
     const rawKinds = typeof rawKind === 'string' ? [rawKind] : [];
-    const rawText = typeof before?.text_reply === 'string' ? before.text_reply : (before ? '' : raw.text);
+    const rawText = typeof before.text_reply === 'string' ? before.text_reply : '';
     const hasText = raw.text.trim().length > 0;
 
     const telemetry: AtlasTurnTelemetry = {
         shape: hasText && functionCallNames.length ? 'both' : functionCallNames.length ? 'functionCall' : hasText ? 'text' : 'empty',
-        parseOk: before !== null,
+        parseOk: parsedRaw !== null,
         needsStrictRetry: raw.path === 'tools' && !parsesAsJson(text),
-        rawType: typeof before?.type === 'string' ? before.type : null,
-        rawKinds,
-        inventedKinds: rawKinds.filter((k) => !KNOWN_PROPOSAL_KINDS.includes(k)),
+        rawType: telemetryToken(before.type),
+        rawKinds: telemetryTokens(rawKinds),
+        inventedKinds: telemetryTokens(rawKinds.filter((k) => !KNOWN_PROPOSAL_KINDS.includes(k))),
         functionCallNames,
         proposalDropped: false,
         claimFlag: COMPLETION_CLAIM_RE.test(rawText),
@@ -875,14 +930,10 @@ export function finalizeAtlasResponse(
     };
 
     const verdictCheck = d.purchaseCheck && d.purchaseCheck.verdict != null ? d.purchaseCheck : null;
-    let envelope = guardNearbyReply(text, true, tools.nearbyReplyState ?? null, tools.placesData ?? null);
-    let env = parseObject(envelope);
-    if (!env) {
-        // Not JSON. Prose passes through for the client's salvage path; an
-        // empty reply becomes Stash's own verdict when it has one.
-        if (envelope.trim() || !verdictCheck) return { envelope, telemetry };
-        env = { type: 'chat', text_reply: '' };
-    }
+    // Nothing raw reaches a client: a reply that is not JSON is salvaged into
+    // an envelope and finalised like any other.
+    let envelope = guardNearbyReply(parsedRaw ? text : JSON.stringify(before), true, tools.nearbyReplyState ?? null, tools.placesData ?? null);
+    const env: Record<string, unknown> = parseObject(envelope) ?? { type: 'chat', text_reply: '' };
 
     // Types: only what every client renders. Server verdicts are always chat.
     const types = allowedTypes(d);

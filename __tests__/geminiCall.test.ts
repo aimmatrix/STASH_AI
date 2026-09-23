@@ -355,7 +355,7 @@ describe('call budgets', () => {
             retryTransient: true,
             budget: GEMINI_CALL_BUDGETS.text,
         });
-        expect(g.built[0].requestOptions).toEqual({ timeout: GEMINI_CALL_BUDGETS.text.attemptMs + ABORT_GRACE_MS });
+        expect(g.built[0].requestOptions).toEqual({ timeout: GEMINI_CALL_BUDGETS.text.attemptMs + ABORT_GRACE_MS, signal: expect.any(AbortSignal) });
         expect(g.built[1].requestOptions.timeout).toBeLessThanOrEqual(GEMINI_CALL_BUDGETS.text.attemptMs + ABORT_GRACE_MS);
 
         // Started 20 s ago: only ~5 s of the 25 s total are left for either attempt.
@@ -371,6 +371,42 @@ describe('call budgets', () => {
         expect(late.built[0].requestOptions.timeout).toBeLessThanOrEqual(5_000 + ABORT_GRACE_MS);
         expect(late.built[0].requestOptions.timeout).toBeGreaterThan(4_000);
         expect(late.built[1].requestOptions.timeout).toBeLessThanOrEqual(5_000 + ABORT_GRACE_MS);
+    });
+
+    it('aborts an attempt abandoned on its deadline, so its tool loop stops (review SEC-3/R2)', async () => {
+        const db = fakeDb();
+        const built: any[] = [];
+        const client = {
+            getGenerativeModel: jest.fn((params: any, requestOptions: any) => {
+                built.push(requestOptions);
+                return { id: params.model };
+            }),
+        };
+        const signals: AbortSignal[] = [];
+        const writes: string[] = [];
+        const run = async (model: { id: string }, signal: AbortSignal) => {
+            signals.push(signal);
+            if (model.id === 'gemini-3.8-flash') {
+                // A tool round that outlives the attempt's deadline, then the
+                // guard every tool loop runs before a shared write.
+                await new Promise((r) => setTimeout(r, MIN_RETRY_MS + 300));
+                if (!signal.aborted) writes.push('abandoned primary');
+                return ok();
+            }
+            writes.push('fallback');
+            return ok();
+        };
+        await generateWithModelFallback(client, 'gemini-3.8-flash', {}, run, tel(db), true, {
+            retryTransient: true,
+            fallbackModelId: 'gemini-3.5-flash-lite',
+            budget: { attemptMs: MIN_RETRY_MS, totalMs: 20_000 },
+        });
+        expect(signals).toHaveLength(2);
+        expect(signals[0].aborted).toBe(true);
+        expect(built[0].signal).toBe(signals[0]);
+        // Let the abandoned loop finish: it must not write.
+        await new Promise((r) => setTimeout(r, 500));
+        expect(writes).toEqual(['fallback']);
     });
 
     it('skips the retry when less than MIN_RETRY_MS is left, and rethrows the first error', async () => {

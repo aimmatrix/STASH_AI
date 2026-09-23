@@ -78,7 +78,7 @@ export interface ModelCallTelemetry {
  * The old SDK and GeminiRestClient (geminiRest.ts) both fit it.
  */
 export interface GenAiClient {
-    getGenerativeModel: (opts: any, requestOptions?: { timeout?: number }) => any;
+    getGenerativeModel: (opts: any, requestOptions?: { timeout?: number; signal?: AbortSignal }) => any;
 }
 
 /** Opt-in behaviour for one call. Omit it entirely for the legacy behaviour. */
@@ -112,6 +112,17 @@ export const MIN_RETRY_MS = 2_000;
  */
 export const ABORT_GRACE_MS = 250;
 
+/**
+ * `run`'s view of its attempt. With a budget, `signal` aborts when the attempt
+ * ends: on its deadline, when it throws, or when it returns. Every request
+ * made through the attempt's model carries it (so an abandoned tool loop's
+ * next Gemini request fails at once), and a tool loop checks it before each
+ * tool call and before writing shared state, so a loop the retry abandoned
+ * makes no more Places or Gemini calls and cannot overwrite the retry's
+ * results. Without a budget it never aborts.
+ */
+export type AttemptRun = (model: any, signal: AbortSignal) => Promise<GeminiCallResult>;
+
 function describeThinking(tc: unknown): string | null {
     const t = tc as { thinkingBudget?: unknown; thinkingLevel?: unknown } | undefined;
     if (typeof t?.thinkingLevel === 'string') return t.thinkingLevel;
@@ -139,7 +150,7 @@ export async function generateWithModelFallback(
     genAI: GenAiClient,
     primaryModelId: string,
     modelOpts: Record<string, unknown>,
-    run: (model: any) => Promise<GeminiCallResult>,
+    run: AttemptRun,
     tel: ModelCallTelemetry,
     timeout: boolean | number = true,
     policy: ModelCallPolicy = {},
@@ -175,8 +186,9 @@ export async function generateWithModelFallback(
             safetySettings: GEMINI_SAFETY_SETTINGS as any,
         } as any;
         // Legacy calls keep the one-argument form they always had.
+        const controller = new AbortController();
         const model = deadlineMs !== undefined
-            ? genAI.getGenerativeModel(params, { timeout: deadlineMs + ABORT_GRACE_MS })
+            ? genAI.getGenerativeModel(params, { timeout: deadlineMs + ABORT_GRACE_MS, signal: controller.signal })
             : genAI.getGenerativeModel(params);
         const jsonExpected = generationConfig?.responseMimeType === 'application/json';
         const thinking = describeThinking(generationConfig?.thinkingConfig);
@@ -196,12 +208,16 @@ export async function generateWithModelFallback(
                 ),
             },
             () => {
-                if (deadlineMs !== undefined) return withTimeout(run(model), deadlineMs, tel.action);
+                if (deadlineMs !== undefined) {
+                    // The attempt is over either way: stop whatever `run` left running.
+                    return withTimeout(run(model, controller.signal), deadlineMs, tel.action)
+                        .finally(() => controller.abort());
+                }
                 // A non-positive budget would abort the call the moment it starts,
                 // so it means "no deadline" — the same as timeout: false.
                 return timeout !== false && budgetMs > 0
-                    ? withTimeout(run(model), budgetMs, tel.action)
-                    : run(model);
+                    ? withTimeout(run(model, controller.signal), budgetMs, tel.action)
+                    : run(model, controller.signal);
             },
             (res) => {
                 const auto = geminiCallRecord(res?.response, { jsonExpected });

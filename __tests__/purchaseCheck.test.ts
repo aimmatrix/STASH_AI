@@ -998,3 +998,69 @@ describe('not_yet names the window its ceiling covers', () => {
         expect(line).not.toContain('you can spend today');
     });
 });
+
+// ─── Review polish 2026-09-23 (MM-7, MM-8, MM-11) ────────────────────────────
+
+describe('MM-7: the verdict is judged on the rounded figures the user sees', () => {
+    // ₦2,857.14 a day for 7 days = ₦19,999.98, shown as ₦20,000.
+    const ctx = () => ({
+        current_date: 'Thursday, 24 September 2026',
+        currency: 'NGN',
+        safe_to_spend_today: '₦2857.14',
+        true_safe_to_spend: '₦68500.00',
+        cashflow: { cycle_days_remaining: 7 },
+    });
+
+    it('asking for exactly the quoted ceiling is never "₦0 more"', () => {
+        const quoted = check(ctx(), 'how much can I spend before my salary?', 'NGN');
+        expect(quoted.verdict).toBe('no_price');
+        expect(quoted.ceiling).toBe(20000);
+        const res = check(ctx(), 'can I afford ₦20,000 before my salary?', 'NGN');
+        expect(res.verdict).not.toBe('not_yet');
+        expect(res.shortfall).toBeNull();
+        expect(res.left_after).toBe(0);
+        expect(purchaseVerdictSentence(res, 'NGN')).not.toMatch(/₦0 more/);
+    });
+
+    it('a price above the rounded ceiling is still not_yet, short by a real amount', () => {
+        const res = check(ctx(), 'can I afford ₦20,001 before my salary?', 'NGN');
+        expect(res.verdict).toBe('not_yet');
+        expect(res.shortfall).toBe(1);
+    });
+});
+
+describe('MM-8: the day before payday, a price that fits what is left is a yes', () => {
+    const ctx = {
+        current_date: 'Thursday, 24 September 2026',
+        currency: 'GBP',
+        safe_to_spend_today: '£20.00',
+        true_safe_to_spend: '£20.00',
+        cashflow: { cycle_days_remaining: 1 },
+    };
+
+    it('£5 before payday with £20 left is yes, and Solon says go', () => {
+        const res = check(ctx, 'can I afford £5 before payday?', 'GBP');
+        expect(res.window).toBe('until_next_money');
+        expect(res.verdict).toBe('yes');
+        expect(solonVerdictFor(res.verdict)).toBe('go');
+    });
+
+    it('more than is left is still not a yes', () => {
+        expect(check(ctx, 'can I afford £25 before payday?', 'GBP').verdict).toBe('not_yet');
+    });
+
+    it('two days out still keeps a day of buffer', () => {
+        const res = check({ ...ctx, true_safe_to_spend: '£40.00', cashflow: { cycle_days_remaining: 2 } }, 'can I afford £30 before payday?', 'GBP');
+        expect(res.verdict).toBe('yes_if');
+    });
+});
+
+describe('MM-11: "D500" is a price in a GMD wallet', () => {
+    it('reads the dalasi prefix for GMD only', () => {
+        const gmd = extractPurchase('can I afford a D500 dress?', 'GMD', NOW);
+        expect(gmd?.price).toBe(500);
+        expect(gmd?.currency).toBe('GMD');
+        expect(extractPurchase('can I afford a D500 dress?', 'NGN', NOW)?.price ?? null).toBeNull();
+        expect(extractPurchase('can I afford a 500 dalasi dress?', 'GMD', NOW)?.price).toBe(500);
+    });
+});

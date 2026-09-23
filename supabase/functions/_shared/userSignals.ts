@@ -36,7 +36,7 @@
 // load-bearing.
 
 import { canonicalizeTransactionCategory } from './familyLimits.ts';
-import { formatMoney } from './moneyFormat.ts';
+import { currencyDecimals, formatMoney } from './moneyFormat.ts';
 import { withTimeout } from './withTimeout.ts';
 
 // ─── Tunables ─────────────────────────────────────────────────────────────────
@@ -316,7 +316,10 @@ function toTxRows(data: unknown): TxRow[] {
 const NON_SPEND_CATEGORIES = new Set([
     'initial setup', 'adjustment', 'manual stash', 'goal', 'transfer', 'transfers', 'income',
 ]);
-const ONBOARDING_LABELS = new Set(['starting balance', 'initial setup']);
+// Labels that are never spend: the onboarding rows, and the 'Balance
+// correction' row Atlas's set_balance proposal logs (category 'Other', as the
+// shipped clients snap any other category to it).
+const NON_SPEND_LABELS = new Set(['starting balance', 'initial setup', 'balance correction']);
 // Mirror of lib/transactionFilters.ts isLinkedCreditCardRepayment.
 const CARD_REPAYMENT_RE =
     /\bcredit[\s-]*card\s+(payment|repayment)\b|\bcard\s+repayment\b|\bpayment\s+to\s+(my\s+)?credit[\s-]*card\b/i;
@@ -327,8 +330,9 @@ function lower(v: string | null): string {
 
 /**
  * A real expense the user logged: negative amount, not income or a transfer,
- * not the onboarding Starting Balance, not a pot/goal move, reconciliation,
- * sample row or linked credit-card repayment.
+ * not the onboarding Starting Balance, not a pot/goal move, reconciliation
+ * (the app's own or Atlas's 'Balance correction'), sample row or linked
+ * credit-card repayment.
  */
 function isLoggedExpense(row: TxRow): boolean {
     if (!(row.amount < 0)) return false;
@@ -336,7 +340,7 @@ function isLoggedExpense(row: TxRow): boolean {
     if (type === 'income' || type === 'transfer') return false;
     if (row.is_sample) return false;
     if (NON_SPEND_CATEGORIES.has(lower(row.category))) return false;
-    if (ONBOARDING_LABELS.has(lower(row.merchant)) || ONBOARDING_LABELS.has(lower(row.description))) return false;
+    if (NON_SPEND_LABELS.has(lower(row.merchant)) || NON_SPEND_LABELS.has(lower(row.description))) return false;
     if (row.bank_account_id &&
         CARD_REPAYMENT_RE.test(`${row.category ?? ''} ${row.merchant ?? ''} ${row.description ?? ''}`)) return false;
     return true;
@@ -354,8 +358,10 @@ function canonicalCategory(row: TxRow): string {
     return canonicalizeTransactionCategory(row.category ?? '');
 }
 
-function round2(n: number): number {
-    const r = Math.round(n * 100) / 100;
+/** Round to the currency's ISO minor unit (OMR 3 decimals, most 2); 2 when unknown. */
+function roundMinor(n: number, code: string | null | undefined): number {
+    const f = 10 ** currencyDecimals(code);
+    const r = Math.round(n * f) / f;
     return Object.is(r, -0) ? 0 : r;
 }
 
@@ -427,7 +433,7 @@ function buildActivity(
         expenses_30d: expenses30,
         log_days_7d: logDays.size,
         days_since_last_expense: lastLogAge,
-        spent_today: round2(spentToday),
+        spent_today: roundMinor(spentToday, currency),
         other_currency_expenses_30d: otherCurrency,
     };
 }
@@ -461,20 +467,20 @@ function buildBudgets(
 
     const budgets = [...limits.entries()].map(([category, limit]) => ({
         category,
-        monthly_limit: round2(limit),
-        spent_mtd: spent ? round2(spent.get(category) ?? 0) : null,
+        monthly_limit: roundMinor(limit, currency),
+        spent_mtd: spent ? roundMinor(spent.get(category) ?? 0, currency) : null,
     }));
     // Tightest first: the model leads with the budget closest to its limit.
     budgets.sort((a, b) => ((b.spent_mtd ?? 0) / b.monthly_limit) - ((a.spent_mtd ?? 0) / a.monthly_limit));
     return budgets;
 }
 
-function buildRecent(recentRows: StampedRow[]): RecentExpense[] {
+function buildRecent(recentRows: StampedRow[], currency: string | null): RecentExpense[] {
     return recentRows.slice(0, RECENT_MAX).map(row => ({
         id: row.id,
         date: row.created.key,
         description: oneLine(labelOf(row), LABEL_CHARS),
-        amount: round2(Math.abs(row.amount)),
+        amount: roundMinor(Math.abs(row.amount), row.currency ?? currency),
         category: canonicalCategory(row),
         currency: row.currency,
     }));
@@ -509,7 +515,7 @@ function buildUsual(windowRows: StampedRow[], today: LocalStamp, currency: strin
         usual.push({
             merchant: oneLine(labelOf(rows[0]), LABEL_CHARS),
             count_30d: rows.length,
-            usual_amount: usualAmount === null ? null : round2(usualAmount),
+            usual_amount: usualAmount === null ? null : roundMinor(usualAmount, currency),
             usual_hour: usualHour === null ? null : Math.floor(usualHour),
             category,
             latest: rows[0].createdMs,
@@ -672,7 +678,7 @@ export async function fetchUserSignals(
             signals.activity = buildActivity(windowRows, recentRows, today, currency);
             signals.usual_merchants = buildUsual(windowRows, today, currency);
         }
-        if (recentRows) signals.recent_expenses = buildRecent(recentRows);
+        if (recentRows) signals.recent_expenses = buildRecent(recentRows, currency);
         if (budgetsRes.ok) signals.budgets = buildBudgets(budgetsRes.data, windowRows, today, currency);
         if (memoryRes.ok) signals.memory = buildMemory(memoryRes.data, tz, nowMs, opts);
 
@@ -712,10 +718,10 @@ function hourText(hour: number | null): string {
     return hour === null ? '' : ` around ${String(hour).padStart(2, '0')}:00`;
 }
 
-function budgetLine(b: CategoryBudgetSignal, money: (n: number) => string): string {
+function budgetLine(b: CategoryBudgetSignal, money: (n: number) => string, code: string | null): string {
     if (b.spent_mtd === null) return `${b.category} limit ${money(b.monthly_limit)} (spend unavailable)`;
     const pct = Math.round((b.spent_mtd / b.monthly_limit) * 100);
-    const left = round2(b.monthly_limit - b.spent_mtd);
+    const left = roundMinor(b.monthly_limit - b.spent_mtd, code);
     const tail = left >= 0 ? `${money(left)} left` : `over by ${money(-left)}`;
     return `${b.category} ${money(b.spent_mtd)} of ${money(b.monthly_limit)} (${pct}%, ${tail})`;
 }
@@ -763,7 +769,7 @@ export function renderUserSignalsBlock(signals: UserSignals | null, currencyCode
 
     if (signals.budgets === null) lines.push('- Category budgets: unavailable.');
     else if (!signals.budgets.length) lines.push('- Category budgets: none set.');
-    else lines.push(`- Category budgets this month (spent of monthly limit): ${signals.budgets.map(b => budgetLine(b, money)).join('; ')}.`);
+    else lines.push(`- Category budgets this month (spent of monthly limit): ${signals.budgets.map(b => budgetLine(b, money, code)).join('; ')}.`);
 
     const data: string[] = [];
     const recent = signals.recent_expenses;
@@ -847,7 +853,7 @@ export function renderWhisperFacts(signals: UserSignals | null, currencyCode: st
         lines.push('- Spending activity: unavailable.');
     }
     const tight = (signals.budgets ?? []).find(b => b.spent_mtd !== null && b.spent_mtd / b.monthly_limit >= 0.75);
-    if (tight) lines.push(`- Tightest budget: ${budgetLine(tight, money)}.`);
+    if (tight) lines.push(`- Tightest budget: ${budgetLine(tight, money, signals.currency || currencyCode)}.`);
 
     const focus = pickWhisperFocus(signals);
     if (focus.kind === 'log_usual') {

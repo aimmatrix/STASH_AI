@@ -105,10 +105,13 @@ export function fallbackReasonFor(err: unknown): FallbackReason | null {
 
 // ── Model families: runtime-configurable ids ────────────────────────────────
 // A model switch or rollback is `supabase secrets set ATLAS_GEMINI_MODEL=…`,
-// not a redeploy. The code defaults are TODAY's models, so wiring modelFor()
-// into a call site changes nothing until a secret is set. The E1 eval picks
-// the new defaults (candidates: gemini-3.5-flash-lite minimal, gemini-3.8-flash
-// low).
+// not a redeploy. Defaults from the E1 eval (scripts/ai-eval, 2026-09-23):
+//   atlas   gemini-3.8-flash at thinking 'low', retrying on gemini-3.5-flash-lite
+//   whisper gemini-3.5-flash-lite at thinking 'minimal'
+// Every other family keeps the model it had. Call sites ask for thinking
+// 'minimal' (the least each model accepts): 3.8-flash's lowest accepted level
+// is 'low', so the atlas default runs at 'low' while its lite fallback, and a
+// 2.5 rollback via the secret (thinkingBudget 0), keep their least thinking.
 
 export type ModelFamily = 'atlas' | 'whisper' | 'lite' | 'vision' | 'hard';
 
@@ -121,9 +124,14 @@ export const MODEL_FAMILY_ENV: Readonly<Record<ModelFamily, string>> = {
     hard: 'HARD_GEMINI_MODEL', // simulate, audits, find_money, tax_chat
 };
 
+/** Atlas text and Solon (atlas_chat), and group_chat. Its retry model is FALLBACK_LITE_GEMINI_MODEL (fallbackModelFor). */
+export const ATLAS_DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
+/** The AI Whisper card (chat). */
+export const WHISPER_DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+
 export const MODEL_FAMILY_DEFAULTS: Readonly<Record<ModelFamily, string>> = {
-    atlas: DEFAULT_GEMINI_MODEL,
-    whisper: DEFAULT_GEMINI_MODEL,
+    atlas: ATLAS_DEFAULT_GEMINI_MODEL,
+    whisper: WHISPER_DEFAULT_GEMINI_MODEL,
     lite: LITE_GEMINI_MODEL,
     vision: DEFAULT_GEMINI_MODEL,
     hard: DEFAULT_GEMINI_MODEL,

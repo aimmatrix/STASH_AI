@@ -105,7 +105,8 @@ describe('conversational AI response style', () => {
     it('clamps the verdict server-side and strips it from Atlas turns', () => {
         expect(atlasResponseSource).toContain("export const SOLON_VERDICTS = ['go', 'wait', 'skip'] as const;");
         expect(atlasResponseSource).toContain('function sanitizeSolonVerdict(raw: unknown)');
-        expect(proxySource).toContain('result = finalizeAtlasResponse(');
+        expect(proxySource).toContain('const finalized = finalizeAtlasResponse(');
+        expect(proxySource).toContain('result = finalized.envelope;');
         // The atlas_chat finaliser clamps Solon's verdict (the purchase check's
         // tag wins when there is one) and strips Atlas's.
         expect(atlasResponseSource).toContain("env.verdict = forced ?? sanitizeSolonVerdict(env.verdict);");

@@ -43,7 +43,13 @@ export const ATLAS_ACTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "left after this": "متبقٍ بعد هذا",
     "Your share is {amount}.": "حصتك {amount}.",
     "That is {amount} a year.": "أي {amount} سنويًا.",
-    "Log {amount}": "تسجيل {amount}"
+    "Log {amount}": "تسجيل {amount}",
+    "Spending categories will scale to this total. Your savings allocation stays the same.": "ستتغيّر فئات الإنفاق لتناسب هذا المجموع. يبقى مبلغ ادخارك كما هو.",
+    "You have reached your goal limit.": "لقد وصلت إلى الحد الأقصى لعدد الأهداف.",
+    "Update monthly budget": "تحديث الميزانية الشهرية",
+    "Monthly budget updated.": "تم تحديث الميزانية الشهرية.",
+    "Create goal": "إنشاء هدف",
+    "Goal created.": "تم إنشاء الهدف."
   },
   "de": {
     "I couldn't find that transaction.": "Ich konnte diese Transaktion nicht finden.",
@@ -74,7 +80,13 @@ export const ATLAS_ACTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "left after this": "bleiben danach übrig",
     "Your share is {amount}.": "Dein Anteil beträgt {amount}.",
     "That is {amount} a year.": "Das sind {amount} pro Jahr.",
-    "Log {amount}": "{amount} buchen"
+    "Log {amount}": "{amount} buchen",
+    "Spending categories will scale to this total. Your savings allocation stays the same.": "Die Ausgabenkategorien werden an diese Summe angepasst. Dein Sparanteil bleibt gleich.",
+    "You have reached your goal limit.": "Du hast dein Limit für Ziele erreicht.",
+    "Update monthly budget": "Monatsbudget aktualisieren",
+    "Monthly budget updated.": "Monatsbudget aktualisiert.",
+    "Create goal": "Ziel erstellen",
+    "Goal created.": "Ziel erstellt."
   },
   "fr": {
     "I couldn't find that transaction.": "Je n'ai pas trouvé cette transaction.",
@@ -105,7 +117,13 @@ export const ATLAS_ACTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "left after this": "restants après ça",
     "Your share is {amount}.": "Ta part est de {amount}.",
     "That is {amount} a year.": "Soit {amount} par an.",
-    "Log {amount}": "Enregistrer {amount}"
+    "Log {amount}": "Enregistrer {amount}",
+    "Spending categories will scale to this total. Your savings allocation stays the same.": "Les catégories de dépenses s'ajusteront à ce total. Ton épargne reste la même.",
+    "You have reached your goal limit.": "Tu as atteint ta limite d'objectifs.",
+    "Update monthly budget": "Mettre à jour le budget mensuel",
+    "Monthly budget updated.": "Budget mensuel mis à jour.",
+    "Create goal": "Créer un objectif",
+    "Goal created.": "Objectif créé."
   },
   "es": {
     "I couldn't find that transaction.": "No encontré esa transacción.",
@@ -136,7 +154,13 @@ export const ATLAS_ACTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "left after this": "te quedan después de esto",
     "Your share is {amount}.": "Tu parte es {amount}.",
     "That is {amount} a year.": "Eso son {amount} al año.",
-    "Log {amount}": "Registrar {amount}"
+    "Log {amount}": "Registrar {amount}",
+    "Spending categories will scale to this total. Your savings allocation stays the same.": "Las categorías de gasto se ajustarán a este total. Tu ahorro se mantiene igual.",
+    "You have reached your goal limit.": "Has alcanzado tu límite de objetivos.",
+    "Update monthly budget": "Actualizar presupuesto mensual",
+    "Monthly budget updated.": "Presupuesto mensual actualizado.",
+    "Create goal": "Crear objetivo",
+    "Goal created.": "Objetivo creado."
   },
   "it": {
     "I couldn't find that transaction.": "Non ho trovato quella transazione.",
@@ -167,7 +191,13 @@ export const ATLAS_ACTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "left after this": "rimasti dopo questo",
     "Your share is {amount}.": "La tua quota è {amount}.",
     "That is {amount} a year.": "Sono {amount} all'anno.",
-    "Log {amount}": "Registra {amount}"
+    "Log {amount}": "Registra {amount}",
+    "Spending categories will scale to this total. Your savings allocation stays the same.": "Le categorie di spesa si adatteranno a questo totale. La quota di risparmio resta invariata.",
+    "You have reached your goal limit.": "Hai raggiunto il limite di obiettivi.",
+    "Update monthly budget": "Aggiorna budget mensile",
+    "Monthly budget updated.": "Budget mensile aggiornato.",
+    "Create goal": "Crea obiettivo",
+    "Goal created.": "Obiettivo creato."
   },
   "nl": {
     "I couldn't find that transaction.": "Ik kon die transactie niet vinden.",
@@ -198,7 +228,13 @@ export const ATLAS_ACTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "left after this": "over hierna",
     "Your share is {amount}.": "Jouw deel is {amount}.",
     "That is {amount} a year.": "Dat is {amount} per jaar.",
-    "Log {amount}": "{amount} vastleggen"
+    "Log {amount}": "{amount} vastleggen",
+    "Spending categories will scale to this total. Your savings allocation stays the same.": "Je uitgavencategorieën worden aangepast aan dit totaal. Je spaardeel blijft gelijk.",
+    "You have reached your goal limit.": "Je hebt je limiet voor doelen bereikt.",
+    "Update monthly budget": "Maandbudget bijwerken",
+    "Monthly budget updated.": "Maandbudget bijgewerkt.",
+    "Create goal": "Doel aanmaken",
+    "Goal created.": "Doel aangemaakt."
   },
   "tr": {
     "I couldn't find that transaction.": "O işlemi bulamadım.",
@@ -229,6 +265,12 @@ export const ATLAS_ACTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "left after this": "bundan sonra kalan",
     "Your share is {amount}.": "Senin payın {amount}.",
     "That is {amount} a year.": "Bu da yılda {amount} eder.",
-    "Log {amount}": "{amount} kaydet"
+    "Log {amount}": "{amount} kaydet",
+    "Spending categories will scale to this total. Your savings allocation stays the same.": "Harcama kategorileri bu toplama göre ayarlanacak. Birikim payın aynı kalır.",
+    "You have reached your goal limit.": "Hedef sınırına ulaştın.",
+    "Update monthly budget": "Aylık bütçeyi güncelle",
+    "Monthly budget updated.": "Aylık bütçe güncellendi.",
+    "Create goal": "Hedef oluştur",
+    "Goal created.": "Hedef oluşturuldu."
   }
 };

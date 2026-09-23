@@ -360,7 +360,7 @@ function markerCurrency(token: string, wallet: string): string | null {
 }
 
 const PREFIX_RE = new RegExp(
-    `(?:(₦|£|€|US\\$|CA\\$|A\\$|\\$|E£|₺)|\\b(${KNOWN_CODES.join('|')}|R\\.O\\.)|\\b(N))\\s?$`,
+    `(?:(₦|£|€|US\\$|CA\\$|A\\$|\\$|E£|₺)|\\b(${KNOWN_CODES.join('|')}|R\\.O\\.)|\\b([ND]))\\s?$`,
     'i',
 );
 const POSTFIX_RE = /^\s?(₦|£|€|\$|naira|ngn|quid|pounds?|gbp|dollars?|bucks|usd|euros?|eur|omr|rials?|riyals?|cad|aud|aed)(?![A-Za-z])/i;
@@ -398,13 +398,15 @@ function scanCandidates(text: string, wallet: string): Candidate[] {
         let rejected: Candidate['rejected'] = null;
         let countNoun = false;
 
-        // Prefix currency: "₦25,000", "£700", "NGN 25000", "N25,000" (NGN wallets only).
+        // Prefix currency: "₦25,000", "£700", "NGN 25000", "N25,000" (NGN wallets only), "D500" (GMD wallets only).
         const pre = before.match(PREFIX_RE);
         if (pre) {
             if (pre[3]) {
-                // A capital N glued to digits is naira only for an NGN wallet; elsewhere it's a model code.
-                if (pre[3] === 'N' && wallet === 'NGN') {
-                    currency = 'NGN';
+                // A capital N (naira) or D (dalasi) glued to digits is money only
+                // in that wallet; elsewhere it's a model code.
+                const local = pre[3] === 'N' && wallet === 'NGN' ? 'NGN' : pre[3] === 'D' && wallet === 'GMD' ? 'GMD' : null;
+                if (local) {
+                    currency = local;
                     marked = true;
                     start -= pre[0].length;
                 }
@@ -1275,7 +1277,11 @@ export function checkPurchase(ctx: PurchaseContext, purchase: Purchase, now: Dat
         case 'until_next_money':
             windowDays = days ?? 0;
             windowBudget = unmCeiling;
-            yesLimit = unmCeiling != null && allowance != null ? unmCeiling - allowance : null;
+            // Leave a day's allowance of buffer, except the day before the
+            // money comes in: then what is left today is the whole window.
+            yesLimit = unmCeiling != null && allowance != null
+                ? (days != null && days <= 1 ? unmCeiling : unmCeiling - allowance)
+                : null;
             break;
         default:
             windowDays = 1;
@@ -1359,7 +1365,8 @@ export function checkPurchase(ctx: PurchaseContext, purchase: Purchase, now: Dat
         const perDay = allowance;
         if (perDay == null) return base;
         const after = perDay - dailyImpact;
-        const verdict: Verdict = dailyImpact <= perDay * RECURRING_YES_SHARE ? 'yes' : dailyImpact <= perDay ? 'yes_if' : 'not_yet';
+        const verdict: Verdict = dailyImpact <= perDay * RECURRING_YES_SHARE ? 'yes'
+            : (r(dailyImpact) as number) <= (r(perDay) as number) ? 'yes_if' : 'not_yet';
         return {
             ...base,
             verdict,
@@ -1371,17 +1378,20 @@ export function checkPurchase(ctx: PurchaseContext, purchase: Purchase, now: Dat
         };
     }
 
-    const limit = ceiling ?? 0;
+    // Judged on the rounded figures the user is shown, so a price equal to
+    // the quoted ceiling is never "short by ₦0".
+    const limit = r(ceiling) ?? 0;
+    const roundedYes = r(yesLimit);
     const daysOfAllowance = allowance != null && allowance > 0 ? Math.round((impact / allowance) * 10) / 10 : null;
     let verdict: Verdict;
     let reason: string;
-    if (yesLimit != null && impact <= yesLimit) {
+    if (roundedYes != null && (r(impact) as number) <= roundedYes) {
         verdict = 'yes';
         reason = purchase.window === 'weekend' ? 'fits_weekend'
             : purchase.window === 'date' ? 'fits_on_date'
                 : purchase.window === 'until_next_money' ? 'fits_until_next_money'
                     : 'fits_today';
-    } else if (impact <= limit) {
+    } else if ((r(impact) as number) <= limit) {
         verdict = 'yes_if';
         reason = judgedAsToday ? 'uses_future_days'
             : purchase.window === 'until_next_money' ? 'tight_until_next_money'
@@ -1395,7 +1405,7 @@ export function checkPurchase(ctx: PurchaseContext, purchase: Purchase, now: Dat
         ...base,
         verdict,
         reason_code: reason,
-        left_after: impact <= limit ? r(limit - impact) : null,
+        left_after: (r(impact) as number) <= limit ? r(limit - impact) : null,
         per_day_after: perDayAfter(impact),
         days_of_allowance: daysOfAllowance,
     };

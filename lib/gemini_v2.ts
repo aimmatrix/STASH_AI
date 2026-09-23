@@ -1188,6 +1188,9 @@ export const getAtlasResponse = async (
     },
 ): Promise<AtlasReply> => {
     const cs = context.currency_symbol;
+    // Money in contextJSON keeps the currency's own decimals (OMR has 3), so
+    // the server never quotes a rounded baisa figure back (review MM-10).
+    const moneyDp = currencyFractionDigits(context.currency_code);
     const verifiedPurchaseProjection = (() => {
         if (!isHypotheticalSpendQuestion(userMessage)) return null;
         const amount = extractHypotheticalAmount(userMessage, context.currency_symbol, context.currency_code);
@@ -1259,9 +1262,9 @@ export const getAtlasResponse = async (
             : null,
         current_date: currentDate,
         current_month: currentMonth,
-        wallet_balance: `${cs}${context.wallet_balance.toFixed(2)}`,
+        wallet_balance: `${cs}${context.wallet_balance.toFixed(moneyDp)}`,
         monthly_income: context.monthly_income > 0
-            ? `${cs}${context.monthly_income.toFixed(2)}`
+            ? `${cs}${context.monthly_income.toFixed(moneyDp)}`
             : 'not provided',
         // How money reaches this user. Omitted entirely for salaried users so the
         // existing prompt is byte-identical for them.
@@ -1278,31 +1281,31 @@ export const getAtlasResponse = async (
             }
             : {}),
         ...(typeof context.daily_allowance === 'number' && Number.isFinite(context.daily_allowance)
-            ? { daily_allowance: `${cs}${Math.max(0, context.daily_allowance).toFixed(2)}` }
+            ? { daily_allowance: `${cs}${Math.max(0, context.daily_allowance).toFixed(moneyDp)}` }
             : {}),
         currency: context.currency_code,
         region: context.region,
-        safe_to_spend_today: `${cs}${context.safe_to_spend_today.toFixed(2)}`,
-        true_safe_to_spend: `${cs}${context.true_safe_to_spend.toFixed(2)}`,
-        spent_this_month: `${cs}${context.spent_this_month.toFixed(2)}`,
-        total_locked_in_pots: `${cs}${context.total_locked_in_pots.toFixed(2)}`,
+        safe_to_spend_today: `${cs}${context.safe_to_spend_today.toFixed(moneyDp)}`,
+        true_safe_to_spend: `${cs}${context.true_safe_to_spend.toFixed(moneyDp)}`,
+        spent_this_month: `${cs}${context.spent_this_month.toFixed(moneyDp)}`,
+        total_locked_in_pots: `${cs}${context.total_locked_in_pots.toFixed(moneyDp)}`,
         upcoming_obligations_30d: context.upcoming_obligations.map(o => ({
             name: o.name,
-            amount: `${cs}${o.total_amount.toFixed(2)}`,
+            amount: `${cs}${o.total_amount.toFixed(moneyDp)}`,
             due: o.next_due_date,
         })),
-        upcoming_obligations_total: `${cs}${context.upcoming_obligations_total.toFixed(2)}`,
+        upcoming_obligations_total: `${cs}${context.upcoming_obligations_total.toFixed(moneyDp)}`,
         future_obligations: context.all_obligations
             .filter(o => !context.upcoming_obligations.some(u => u.name === o.name))
             .map(o => ({
                 name: o.name,
-                amount: `${cs}${o.total_amount.toFixed(2)}`,
+                amount: `${cs}${o.total_amount.toFixed(moneyDp)}`,
                 frequency: o.frequency,
                 due: o.next_due_date,
             })),
         savings_pots: context.pots.map(p => ({
             name: p.name,
-            saved: `${cs}${p.amount_locked.toFixed(2)}`,
+            saved: `${cs}${p.amount_locked.toFixed(moneyDp)}`,
         })),
         // Sorted HIGH → MEDIUM → LOW so the model reads the goals that matter
         // first; `priority` is stated explicitly so it can say "your HIGH-priority
@@ -1316,9 +1319,9 @@ export const getAtlasResponse = async (
                 name: g.name,
                 priority: coerceGoalPriority(g.priority),
                 ...(g.is_shared ? { type: 'shared' } : {}),
-                target: `${cs}${g.target_amount.toFixed(2)}`,
-                saved: `${cs}${g.current_amount.toFixed(2)}`,
-                remaining: `${cs}${Math.max(0, g.target_amount - g.current_amount).toFixed(2)}`,
+                target: `${cs}${g.target_amount.toFixed(moneyDp)}`,
+                saved: `${cs}${g.current_amount.toFixed(moneyDp)}`,
+                remaining: `${cs}${Math.max(0, g.target_amount - g.current_amount).toFixed(moneyDp)}`,
                 ...(g.target_date ? {
                     deadline: new Date(g.target_date).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }),
                     months_remaining: Math.max(1, Math.ceil((new Date(g.target_date).getTime() - Date.now()) / (1000 * 60 * 60 * 24 * 30))),
@@ -1341,7 +1344,7 @@ export const getAtlasResponse = async (
                     // which is null when daysLeft < 7). Uses the raw daysLeft, not
                     // Math.ceil(weeks), so it reflects the true requirement.
                     const weeklySaveNeeded = pace.daysLeft > 0
-                        ? `${cs}${(Math.max(0, g.target_amount - g.current_amount) / (pace.daysLeft / 7)).toFixed(2)}`
+                        ? `${cs}${(Math.max(0, g.target_amount - g.current_amount) / (pace.daysLeft / 7)).toFixed(moneyDp)}`
                         : null;
                     // days_to_goal_at_current_pace: how many days until the goal is
                     // fully funded at the priority-weighted daily reservation pace.
@@ -1361,7 +1364,7 @@ export const getAtlasResponse = async (
                     return {
                         type: 'event',
                         days_away: pace.daysLeft,
-                        needs_per_week: pace.showWeekly ? `${cs}${pace.perWeek.toFixed(2)}` : null,
+                        needs_per_week: pace.showWeekly ? `${cs}${pace.perWeek.toFixed(moneyDp)}` : null,
                         behind_pace: pace.behind,
                         weekly_save_needed: weeklySaveNeeded,
                         days_to_goal_at_current_pace: daysToGoalAtCurrentPace,
@@ -1370,7 +1373,7 @@ export const getAtlasResponse = async (
             })),
         active_subscriptions: (context.subscriptions ?? []).map(s => ({
             merchant: s.merchant,
-            amount: `${cs}${s.amount.toFixed(2)}/${s.cycle}`,
+            amount: `${cs}${s.amount.toFixed(moneyDp)}/${s.cycle}`,
         })),
         // Credit cards (account_type='CREDIT_CARD' in bank_accounts).
         // balance_minor for cards is DEBT, not cash. All *_minor values are minor units (pence).
@@ -1499,8 +1502,8 @@ export const getAtlasResponse = async (
                 new Set(rows.map(d => d.strategy).filter((v): v is 'avalanche' | 'snowball' => v != null)),
             );
             return {
-                total_debt: `${cs}${totalDebt.toFixed(2)}`,
-                total_minimum_payments: `${cs}${totalMinimums.toFixed(2)}`,
+                total_debt: `${cs}${totalDebt.toFixed(moneyDp)}`,
+                total_minimum_payments: `${cs}${totalMinimums.toFixed(moneyDp)}`,
                 weighted_avg_apr: weightedAvgApr,
                 strategy: strategies.length === 1 ? strategies[0] : null,
                 count: rows.length,
@@ -1514,17 +1517,17 @@ export const getAtlasResponse = async (
                     })
                     .map(d => ({
                         name: d.name,
-                        balance: `${cs}${(Number(d.amount_locked) || 0).toFixed(2)}`,
+                        balance: `${cs}${(Number(d.amount_locked) || 0).toFixed(moneyDp)}`,
                         apr_pct: d.interest_rate ?? null,
                         minimum_payment: d.minimum_payment != null
-                            ? `${cs}${Number(d.minimum_payment).toFixed(2)}`
+                            ? `${cs}${Number(d.minimum_payment).toFixed(moneyDp)}`
                             : null,
                         // Precomputed so Atlas QUOTES interest instead of doing
                         // arithmetic. Simple APR/12 on purpose — it must match
                         // the number DebtPayoffPlan/debtProjection show in-app,
                         // even though overdrafts below use compound EAR.
                         est_monthly_interest: d.interest_rate != null && (Number(d.amount_locked) || 0) > 0
-                            ? `${cs}${((Number(d.amount_locked) * Number(d.interest_rate)) / 100 / 12).toFixed(2)}`
+                            ? `${cs}${((Number(d.amount_locked) * Number(d.interest_rate)) / 100 / 12).toFixed(moneyDp)}`
                             : null,
                     })),
             };
@@ -1672,20 +1675,20 @@ export const getAtlasResponse = async (
                 window: `last ${context.category_spending_history.months} calendar months`,
                 months_covered: context.category_spending_history.months_covered,
                 latest_month_partial: context.category_spending_history.latest_month_partial,
-                total_spend: `${cs}${context.category_spending_history.total.toFixed(2)}`,
+                total_spend: `${cs}${context.category_spending_history.total.toFixed(moneyDp)}`,
                 by_category: context.category_spending_history.by_category
                     .slice(0, 12)
                     .map(c => ({
                         category: c.category,
-                        total: `${cs}${c.total.toFixed(2)}`,
-                        monthly_average: `${cs}${c.monthly_average.toFixed(2)}`,
+                        total: `${cs}${c.total.toFixed(moneyDp)}`,
+                        monthly_average: `${cs}${c.monthly_average.toFixed(moneyDp)}`,
                         share_pct: c.share_pct,
                     })),
                 by_month: context.category_spending_history.by_month.map(m => ({
                     month: m.label,
-                    total: `${cs}${m.total.toFixed(2)}`,
+                    total: `${cs}${m.total.toFixed(moneyDp)}`,
                     by_category: Object.fromEntries(
-                        Object.entries(m.by_category).map(([k, v]) => [k, `${cs}${v.toFixed(2)}`]),
+                        Object.entries(m.by_category).map(([k, v]) => [k, `${cs}${v.toFixed(moneyDp)}`]),
                     ),
                 })),
             }
@@ -1694,8 +1697,8 @@ export const getAtlasResponse = async (
         merchant_averages: (context.merchant_averages ?? []).map(m => ({
             merchant: m.merchant,
             visits: m.visits,
-            avg_amount: `${cs}${m.avg_amount.toFixed(2)}`,
-            total: `${cs}${m.total.toFixed(2)}`,
+            avg_amount: `${cs}${m.avg_amount.toFixed(moneyDp)}`,
+            total: `${cs}${m.total.toFixed(moneyDp)}`,
         })),
     }, null, 2);
 

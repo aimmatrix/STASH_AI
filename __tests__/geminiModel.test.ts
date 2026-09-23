@@ -55,10 +55,10 @@ const REJECTED: { model: string; thinkingConfig: Record<string, unknown> }[] = [
 describe('modelFor', () => {
     const families = Object.keys(MODEL_FAMILY_ENV) as ModelFamily[];
 
-    it("defaults to today's models, so wiring it in changes nothing until a secret is set", () => {
+    it('defaults from the eval: atlas on 3.8-flash, whisper on 3.5-flash-lite, every other family unchanged', () => {
         expect(MODEL_FAMILY_DEFAULTS).toEqual({
-            atlas: DEFAULT_GEMINI_MODEL,
-            whisper: DEFAULT_GEMINI_MODEL,
+            atlas: 'gemini-3.8-flash',
+            whisper: 'gemini-3.5-flash-lite',
             lite: LITE_GEMINI_MODEL,
             vision: DEFAULT_GEMINI_MODEL,
             hard: DEFAULT_GEMINI_MODEL,
@@ -70,16 +70,35 @@ describe('modelFor', () => {
         }
     });
 
+    it("atlas runs at thinking 'low' and retries on 3.5-flash-lite at 'minimal'; whisper runs at 'minimal'", () => {
+        // Call sites ask for 'minimal'; each model gets the least it accepts.
+        const atlas = modelFor('atlas');
+        expect(generationConfigFor(atlas, { thinking: 'minimal' }).thinkingConfig).toEqual({ thinkingLevel: 'low' });
+        const atlasFallback = fallbackModelFor(atlas);
+        expect(atlasFallback).toBe('gemini-3.5-flash-lite');
+        expect(generationConfigFor(atlasFallback as string, { thinking: 'minimal' }).thinkingConfig).toEqual({ thinkingLevel: 'minimal' });
+        expect(generationConfigFor(modelFor('whisper'), { thinking: 'minimal' }).thinkingConfig).toEqual({ thinkingLevel: 'minimal' });
+        // Neither default sends temperature (3.x).
+        expect(generationConfigFor(atlas, { thinking: 'minimal', temperature: 0.4 })).not.toHaveProperty('temperature');
+    });
+
+    it('a secret still overrides the new defaults, including a rollback to 2.5-flash with thinking off', () => {
+        const env = { ATLAS_GEMINI_MODEL: 'gemini-2.5-flash', WHISPER_GEMINI_MODEL: 'gemini-2.5-flash' };
+        expect(modelFor('atlas', env)).toBe('gemini-2.5-flash');
+        expect(modelFor('whisper', env)).toBe('gemini-2.5-flash');
+        expect(generationConfigFor(modelFor('atlas', env), { thinking: 'minimal' }).thinkingConfig).toEqual({ thinkingBudget: 0 });
+    });
+
     it('reads the family secret from a plain map or a Deno.env-style getter', () => {
         expect(modelFor('atlas', { ATLAS_GEMINI_MODEL: 'gemini-3.5-flash-lite' })).toBe('gemini-3.5-flash-lite');
         const denoEnv = { get: (k: string) => (k === 'WHISPER_GEMINI_MODEL' ? 'gemini-3.8-flash' : undefined) };
         expect(modelFor('whisper', denoEnv)).toBe('gemini-3.8-flash');
-        expect(modelFor('atlas', denoEnv)).toBe(DEFAULT_GEMINI_MODEL);
+        expect(modelFor('atlas', denoEnv)).toBe(MODEL_FAMILY_DEFAULTS.atlas);
     });
 
     it('each family reads only its own secret', () => {
-        const env = { ATLAS_GEMINI_MODEL: 'gemini-3.8-flash' };
-        expect(modelFor('atlas', env)).toBe('gemini-3.8-flash');
+        const env = { ATLAS_GEMINI_MODEL: 'gemini-3.5-flash-lite' };
+        expect(modelFor('atlas', env)).toBe('gemini-3.5-flash-lite');
         for (const f of families.filter((x) => x !== 'atlas')) expect(modelFor(f, env)).toBe(MODEL_FAMILY_DEFAULTS[f]);
     });
 
@@ -90,7 +109,7 @@ describe('modelFor', () => {
     it('ignores a blank or malformed secret instead of sending a guaranteed 404', () => {
         const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
         for (const bad of ['', '   ', 'gpt-5', 'gemini 3.8 flash', 'gemini-3.8-flash; drop', 'claude-sonnet-5']) {
-            expect(modelFor('atlas', { ATLAS_GEMINI_MODEL: bad })).toBe(DEFAULT_GEMINI_MODEL);
+            expect(modelFor('atlas', { ATLAS_GEMINI_MODEL: bad })).toBe(MODEL_FAMILY_DEFAULTS.atlas);
         }
         warn.mockRestore();
     });

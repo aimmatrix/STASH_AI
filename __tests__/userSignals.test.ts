@@ -182,6 +182,45 @@ describe('fetchUserSignals: what counts as an expense', () => {
         expect(block).not.toMatch(/Starting Balance|Holiday pot|Leaked Merchant/);
     });
 
+    it("leaves out Atlas's 'Balance correction' rows (set_balance, category Other) (review R5)", async () => {
+        const real = tx({ at: '2026-09-23T09:00:00Z', merchant: 'Bolt', amount: -3500, currency_code: 'NGN', category: 'Transport' });
+        const { db } = fakeDb(tables({
+            profiles: [profile({ currency_code: 'NGN', timezone: 'Africa/Lagos' })],
+            transactions: [
+                // ActionProposalCard logs the correction with merchant = description.
+                tx({ at: '2026-09-23T08:00:00Z', amount: -20000, category: 'Other', merchant: 'Balance correction', description: 'Balance correction', currency_code: 'NGN' }),
+                tx({ at: '2026-09-22T08:00:00Z', amount: -15000, category: 'Other', merchant: null, description: 'Balance correction', currency_code: 'NGN' }),
+                real,
+            ],
+        }, '2026-09-23T09:00:00Z'));
+        const s = await fetchUserSignals(db, USER, { now });
+        expect(s.activity?.spent_today).toBe(3500);
+        expect(s.activity?.expenses_30d).toBe(1);
+        expect(s.recent_expenses?.map(r => r.id)).toEqual([real.id]);
+        expect(s.usual_merchants?.map(u => u.merchant)).not.toContain('Balance correction');
+        expect(renderUserSignalsBlock(s, 'NGN')).not.toMatch(/Balance correction/);
+    });
+
+    it('keeps each currency\'s decimals: OMR amounts carry 3 places (review MM-10)', async () => {
+        const { db } = fakeDb(tables({
+            profiles: [profile({ currency_code: 'OMR', timezone: 'Asia/Muscat' })],
+            transactions: [
+                tx({ at: '2026-09-23T07:00:00Z', amount: -0.125, merchant: 'Karak', currency_code: 'OMR', category: 'Food' }),
+                tx({ at: '2026-09-23T07:30:00Z', amount: -1.235, merchant: 'Lulu', currency_code: 'OMR', category: 'Food' }),
+            ],
+            category_budgets: [{ user_id: USER, category_name: 'Food', monthly_limit: 20.5 }],
+        }, '2026-09-23T09:00:00Z'));
+        const s = await fetchUserSignals(db, USER, { now });
+        expect(s.activity?.spent_today).toBe(1.36);
+        expect(s.recent_expenses?.map(r => r.amount)).toEqual([1.235, 0.125]);
+        expect(s.budgets).toEqual([{ category: 'Food', monthly_limit: 20.5, spent_mtd: 1.36 }]);
+        const block = renderUserSignalsBlock(s, 'OMR');
+        expect(block).toContain('OMR 1.360');
+        expect(block).toContain('OMR 0.125');
+        expect(block).not.toContain('OMR 0.130');
+        expect(block).toContain('Food OMR 1.360 of OMR 20.500 (7%, OMR 19.140 left)');
+    });
+
     it('scopes every query to the authenticated user', async () => {
         const { db, calls } = fakeDb(tables({
             transactions: [tx({ at: '2026-09-23T09:00:00Z' })],

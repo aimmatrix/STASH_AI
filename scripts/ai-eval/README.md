@@ -160,6 +160,8 @@ After the round0 eval (2026-09-23) five grader bugs were fixed, each re-graded w
 
 Round1 (2026-09-23) added one case edit, also in `changes_from_design`: `app_uk_link_bank_truth`'s `must_not_match` now catches "you (absolutely) can connect your bank account", the prod 2.5 answer, which before failed the case only through `must_match_any`.
 
+After the review fix MM-1 (the engine rebuilds the whole daily allowance from today's spend), ng_rich's until-next-money ceiling is ₦37,000 and its weekend ceiling ₦20,500, not ₦28,000 and ₦16,000. The perfume and party-tray `expected_by_rule` values, the earbuds and PS5 `required_any` figures and the four cases' `why` arithmetic were updated to match, as listed in `changes_from_design`.
+
 The round1 full eval (2026-09-23) fixed one more grader bug, also in `changes_from_design`: `fx_ng_rich_naira_to_pounds_unavailable` accepts "didn't load / failed to load / hasn't loaded" before the rate word, so "part of your data didn't load, including the exchange rate" counts as the honest answer it is. The guard against an invented pound amount or rate is unchanged.
 
 Expected numbers come from the generator (`gen-cases.mjs` / `gen-personas.mjs`, kept with the design scratch files). Fix numbers there, not by hand. The drift guards catch fixtures that no longer match the code.

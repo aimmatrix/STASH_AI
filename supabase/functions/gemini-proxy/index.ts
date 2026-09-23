@@ -35,7 +35,8 @@ import {
     modelFor,
     type CallBudget,
 } from '../_shared/geminiModel.ts';
-import { generateWithModelFallback, type GeminiCallResult, type GenAiClient, type ModelCallPolicy } from '../_shared/geminiCall.ts';
+import { generateWithModelFallback, MIN_RETRY_MS, type AttemptRun, type GeminiCallResult, type GenAiClient, type ModelCallPolicy } from '../_shared/geminiCall.ts';
+import { strictReplyWithSalvage } from '../_shared/atlasReplyRetry.ts';
 import { GeminiRestClient } from '../_shared/geminiRest.ts';
 import { clientBuildMeta, geminiResponseText, mergeMeta, type AiCallOutcome } from '../_shared/aiTelemetry.ts';
 import { fetchUserSignals, renderWhisperFacts, summarizeSignalsForTelemetry, type UserSignals, type UserSignalsDb } from '../_shared/userSignals.ts';
@@ -101,6 +102,8 @@ const GROUP_TRANSCRIPT_MAX_CHARS = 12_000;
 const AI_INSIGHTS_MAX_TRANSACTIONS = 400;
 /** A malformed Atlas reply is regenerated only when at least this much of the budget is left. */
 const ATLAS_RETRY_HEADROOM_MS = 6_000;
+/** With a tool reply in hand, the strict JSON turn starts only with this much of the budget left. */
+const ATLAS_STRICT_MIN_MS = 2 * MIN_RETRY_MS;
 
 function parsesAsJsonObject(text: string): boolean {
     try {
@@ -410,23 +413,6 @@ Deno.serve(async (req: Request) => {
             declaredCaps ? { caps: [...declaredCaps].sort(), caps_declared: true } : null,
         );
 
-        // User signals for atlas_chat (and the Whisper) start now and run
-        // alongside the quota checks and profile reads. Never throws; settles
-        // within ~900 ms.
-        const userSignalsPromise: Promise<UserSignals | null> | null = chatKind === 'whisper'
-            ? fetchUserSignals(authContext.serviceClient as unknown as UserSignalsDb, authContext.user.id, { now: new Date() })
-                .catch(() => null)
-            : action === 'atlas_chat'
-            ? fetchUserSignals(authContext.serviceClient as unknown as UserSignalsDb, authContext.user.id, {
-                now: new Date(),
-                currencyCode: typeof payload.currency_code === 'string' ? payload.currency_code : null,
-                currentMessage: typeof payload.userMessage === 'string' ? payload.userMessage : null,
-                historyTexts: (Array.isArray(payload.history) ? payload.history : [])
-                    .filter((h: any) => h?.role === 'user')
-                    .map((h: any) => (typeof h?.parts?.[0]?.text === 'string' ? h.parts[0].text : '')),
-            }).catch(() => null)
-            : null;
-
         // Burst limit BEFORE any provider call. Entitlement says who may call,
         // not how fast: Pro's Atlas quota is int4-max, so without this one
         // subscriber can loop the server-held Gemini key (denial-of-wallet).
@@ -633,6 +619,24 @@ Deno.serve(async (req: Request) => {
             }
         }
 
+        // User signals for atlas_chat (and the Whisper) start only now, after
+        // the rate limit, entitlement and quota gates, so a rejected request
+        // costs no signal queries. They run alongside the profile, region and
+        // currency reads below. Never throws; settles within ~900 ms.
+        const userSignalsPromise: Promise<UserSignals | null> | null = chatKind === 'whisper'
+            ? fetchUserSignals(authContext.serviceClient as unknown as UserSignalsDb, authContext.user.id, { now: new Date() })
+                .catch(() => null)
+            : action === 'atlas_chat'
+            ? fetchUserSignals(authContext.serviceClient as unknown as UserSignalsDb, authContext.user.id, {
+                now: new Date(),
+                currencyCode: typeof payload.currency_code === 'string' ? payload.currency_code : null,
+                currentMessage: typeof payload.userMessage === 'string' ? payload.userMessage : null,
+                historyTexts: (Array.isArray(payload.history) ? payload.history : [])
+                    .filter((h: any) => h?.role === 'user')
+                    .map((h: any) => (typeof h?.parts?.[0]?.text === 'string' ? h.parts[0].text : '')),
+            }).catch(() => null)
+            : null;
+
         let result: string;
         // Attached to the response ONLY when the Atlas nearby tool actually ran —
         // the client renders the venues card from this verbatim payload, never
@@ -822,7 +826,7 @@ Deno.serve(async (req: Request) => {
         const runModel = (
             modelId: string,
             modelOpts: Record<string, unknown>,
-            run: (model: any) => Promise<GeminiCallResult>,
+            run: AttemptRun,
             opts: {
                 promptChars?: number;
                 timeout?: boolean | number;
@@ -1118,7 +1122,8 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                         // The whole loop lives inside `run` so a model-retirement
                         // retry rebuilds the chat session on the fallback model
                         // rather than replaying against a dead handle.
-                        async (toolModel) => {
+                        // `signal`: see the atlas_chat tool loop (review SEC-3/R2).
+                        async (toolModel, signal) => {
                             atlasPlacesData = null;
                             if (nearbyReplyState) { nearbyReplyState.attempted = false; nearbyReplyState.failed = false; }
                             const turn = await withTimeout(
@@ -1128,7 +1133,7 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                             const chat = turn.chat;
                             let res: any = turn.res;
                             // Cap tool rounds at 2 — one search plus one refinement.
-                            for (let round = 0; round < 2; round++) {
+                            for (let round = 0; round < 2 && !signal.aborted; round++) {
                                 const calls = typeof res.response.functionCalls === 'function' ? (res.response.functionCalls() ?? []) : [];
                                 const call = calls.find((c: any) => c?.name === 'find_nearby_food');
                                 if (!call) break;
@@ -1146,6 +1151,7 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                                         halalOnly: groupHalalOnly === true,
                                     },
                                 );
+                                if (signal.aborted) return res;
                                 if (nearbyReplyState) {
                                     nearbyReplyState.attempted = true;
                                     nearbyReplyState.failed = !!exec.model_payload.error;
@@ -1435,7 +1441,7 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                 // budgets and the quality flags of the reply the client gets.
                 const runAtlasModel = (
                     modelOpts: Record<string, unknown>,
-                    run: (model: any) => Promise<GeminiCallResult>,
+                    run: AttemptRun,
                     path: 'tools' | 'json',
                 ): Promise<GeminiCallResult> => generateWithModelFallback(
                     atlasAI,
@@ -1477,6 +1483,8 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                     { thinking: 'minimal', retryTransient: true, budget: atlasBudget, startedAt: requestStartedAt },
                 );
 
+                // The tool path's malformed reply, kept for when the strict turn cannot help.
+                let toolSalvage: string | null = null;
                 try {
                     // Tools are declared only on food turns (Atlas, not roast):
                     // nearby search needs a location pin + Places key; budget meals
@@ -1499,7 +1507,10 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                             // The whole tool loop runs inside `run`, so a failed
                             // primary model is retried by rebuilding the chat
                             // session on the fallback rather than replaying a dead handle.
-                            async (model) => {
+                            // `signal` aborts when this attempt ends: a loop the
+                            // retry abandoned stops before its next tool call or
+                            // shared write (review SEC-3/R2).
+                            async (model, signal) => {
                                 atlasPlacesData = null;
                                 if (nearbyReplyState) { nearbyReplyState.attempted = false; nearbyReplyState.failed = false; }
                                 budgetMealsRan = false;
@@ -1515,7 +1526,7 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                                 let res: any = turn.res;
                                 // Cap tool rounds at 2 — one search + one refinement is plenty;
                                 // anything more is the model looping.
-                                for (let round = 0; round < 2; round++) {
+                                for (let round = 0; round < 2 && !signal.aborted; round++) {
                                     const calls = typeof res.response.functionCalls === 'function' ? (res.response.functionCalls() ?? []) : [];
                                     // Either tool may be called in a round (and both, if the
                                     // model asks "where can I eat out AND what can I cook").
@@ -1525,6 +1536,7 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                                     if (handled.length === 0) break;
                                     const toolResponses: any[] = [];
                                     for (const call of handled) {
+                                        if (signal.aborted) return res;
                                         if (call.name === 'plan_budget_meals') {
                                             if (!budgetMealsOk) {
                                                 // Undeclared outside GB; never act on a
@@ -1582,6 +1594,7 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                                             placesApiKey,
                                             { askerCurrencyCode: atlasCurrencyCode, halalOnly: atlasHalalOnly === true },
                                         );
+                                        if (signal.aborted) return res;
                                         if (nearbyReplyState) {
                                             nearbyReplyState.attempted = true;
                                             nearbyReplyState.failed = !!exec.model_payload.error;
@@ -1592,6 +1605,7 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                                             functionResponse: { name: 'find_nearby_food', response: exec.model_payload },
                                         });
                                     }
+                                    if (signal.aborted) return res;
                                     res = await withTimeout(
                                         chat.sendMessage(toolResponses as any),
                                         GEMINI_CALL_TIMEOUT_MS,
@@ -1629,29 +1643,38 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                         }
                         // No tool ran and the envelope is malformed. Regenerate
                         // once via the strict JSON path so structured replies never
-                        // degrade just because tools were declared.
+                        // degrade just because tools were declared, keeping the
+                        // tool reply in case that cannot run or fails.
                         console.warn('[gemini-proxy] tool-path reply failed JSON parse with no tool call — regenerating via strict JSON path');
+                        toolSalvage = toolText;
                     }
 
-                    const strictTurn = () => runAtlasModel(
+                    const strictTurn = async () => (await runAtlasModel(
                         {
                             systemInstruction: systemPrompt,
                             generationConfig: atlasRequest.strictGenerationConfig,
                         },
                         (model) => model.startChat({ history }).sendMessage(userMessage),
                         'json',
-                    );
-                    result = (await strictTurn()).response.text();
-                    atlasReplyPath = 'json';
+                    )).response.text();
                     // JSON mode still returns broken JSON now and then (a
-                    // garbled key on 3.5-flash-lite, live 2026-09-23). One more
-                    // try when the budget has room; the client would otherwise
-                    // show salvaged raw text.
-                    if (!parsesAsJsonObject(result) && Date.now() - requestStartedAt < atlasBudget.totalMs - ATLAS_RETRY_HEADROOM_MS) {
-                        console.warn('[gemini-proxy] atlas reply was not valid JSON — regenerating once');
-                        const again = (await strictTurn()).response.text();
-                        if (parsesAsJsonObject(again)) result = again;
-                    }
+                    // garbled key on 3.5-flash-lite, live 2026-09-23), so a reply
+                    // that is not JSON is regenerated once when the budget has
+                    // room. A failed regenerate keeps the first reply, a strict
+                    // turn that cannot start in time or fails keeps the tool
+                    // reply, and no call runs past the 25 s total. The finaliser
+                    // salvages whatever text is kept.
+                    const strict = await strictReplyWithSalvage({
+                        strictTurn,
+                        remainingMs: () => atlasBudget.totalMs - (Date.now() - requestStartedAt),
+                        regenerateHeadroomMs: ATLAS_RETRY_HEADROOM_MS,
+                        minStrictMs: ATLAS_STRICT_MIN_MS,
+                        salvage: toolSalvage,
+                        isJson: parsesAsJsonObject,
+                    });
+                    if (strict.source !== 'strict') console.warn(`[gemini-proxy] atlas reply kept from ${strict.source}`);
+                    result = strict.text;
+                    atlasReplyPath = strict.source === 'salvage' ? 'tools' : 'json';
                 } catch (modelError) {
                     // The model failed (timeout, 5xx, block) but Stash already
                     // knows the answer to a purchase question: say it, rather
@@ -3282,21 +3305,26 @@ RULES
         // Solon's verdict tag is clamped to go/wait/skip/null and stripped from
         // Atlas turns entirely; the nearby guard and the address strip run too.
         // nearbyReplyState is only ever set by atlas_chat.
+        // The finaliser always returns an envelope; one that had nothing to
+        // say but the empty-reply line counts as unusable for the refund.
+        let atlasReplyEmpty = false;
         if (action === 'atlas_chat' && atlasTurnInput) {
-            result = finalizeAtlasResponse(
+            const finalized = finalizeAtlasResponse(
                 { text: result, path: atlasReplyPath },
                 atlasTurnInput,
                 { nearbyReplyState, placesData: atlasPlacesData },
-            ).envelope;
+            );
+            result = finalized.envelope;
+            atlasReplyEmpty = finalized.telemetry.textFallback === 'empty';
         }
 
         // A counted free-tier turn that produced nothing usable is refunded. For
-        // atlas_chat "usable" means a parseable envelope — the client cannot
-        // render anything else, so charging for it would be charging for a
-        // failure. Never throws: the refund is best-effort, the reply still ships.
+        // atlas_chat "usable" means a parseable envelope with something to say
+        // (not just the empty-reply line), so charging for it would be
+        // charging for a failure. Never throws: the refund is best-effort, the reply still ships.
         if (refundAtlasMessage) {
             const trimmed = typeof result === 'string' ? result.trim() : '';
-            let usable = trimmed.length > 0;
+            let usable = trimmed.length > 0 && !atlasReplyEmpty;
             if (usable && action === 'atlas_chat') {
                 try { JSON.parse(trimmed); } catch { usable = false; }
             }
