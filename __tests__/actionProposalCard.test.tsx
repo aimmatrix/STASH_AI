@@ -22,6 +22,9 @@ const mockLogManual = jest.fn();
 const mockTxnRead = jest.fn();
 const mockTxnReadEqs: unknown[][] = [];
 const mockBudgetUpsert = jest.fn();
+const mockBudgetRead = jest.fn();
+const mockProfileRead = jest.fn();
+const mockProfileUpdate = jest.fn();
 const mockDeleteTransaction = jest.fn();
 const mockEditTransactionAmount = jest.fn();
 const mockAfterExpenseLogged = jest.fn();
@@ -64,7 +67,18 @@ jest.mock('../lib/supabase', () => ({
                 return { insert: (...a: unknown[]) => mockInsert(...a), select: () => chain };
             }
             if (table === 'category_budgets') {
-                return { upsert: (...a: unknown[]) => mockBudgetUpsert(...a) };
+                return {
+                    upsert: (...a: unknown[]) => mockBudgetUpsert(...a),
+                    select: () => ({ eq: (...a: unknown[]) => mockBudgetRead(...a) }),
+                };
+            }
+            if (table === 'profiles') {
+                // Reads and the monthly_budget sync. There is deliberately no
+                // upsert here: a client upsert on profiles is 42501.
+                return {
+                    select: () => ({ eq: () => ({ maybeSingle: () => mockProfileRead() }) }),
+                    update: (patch: unknown) => ({ eq: (...a: unknown[]) => mockProfileUpdate(patch, ...a) }),
+                };
             }
             if (table === 'pots') {
                 return {
@@ -151,6 +165,9 @@ beforeEach(() => {
     mockCanCreateGoal.mockResolvedValue(true);
     mockLogManual.mockResolvedValue({ data: { transaction_id: 'txn-new', inserted: true, new_wallet_balance: 0 }, error: null });
     mockBudgetUpsert.mockResolvedValue({ error: null });
+    mockBudgetRead.mockResolvedValue({ data: [{ category_name: 'Transport', monthly_limit: 100 }], error: null });
+    mockProfileRead.mockResolvedValue({ data: { monthly_budget: 100 }, error: null });
+    mockProfileUpdate.mockResolvedValue({ error: null });
     mockDeleteTransaction.mockResolvedValue({});
     mockEditTransactionAmount.mockResolvedValue({});
 });
@@ -495,7 +512,7 @@ describe('ActionProposalCard — set_category_budget', () => {
 
         await waitFor(() => expect(ui.getByText('Budget set.')).toBeTruthy());
         expect(mockBudgetUpsert).toHaveBeenCalledWith(
-            { user_id: 'user-1', category_name: 'Food', monthly_limit: 150 },
+            [{ user_id: 'user-1', category_name: 'Food', monthly_limit: 150 }],
             { onConflict: 'user_id,category_name' },
         );
     });
@@ -504,7 +521,7 @@ describe('ActionProposalCard — set_category_budget', () => {
         const ui = setup({ kind: 'set_category_budget', category: 'food', monthly_limit: 80 });
         fireEvent.press(ui.getByLabelText('Set budget'));
         await waitFor(() => expect(ui.getByText('Budget set.')).toBeTruthy());
-        expect(mockBudgetUpsert).toHaveBeenCalledWith(expect.objectContaining({ category_name: 'Food' }), expect.anything());
+        expect(mockBudgetUpsert).toHaveBeenCalledWith([expect.objectContaining({ category_name: 'Food' })], expect.anything());
     });
 
     it('a zero limit says it removes the limit', async () => {
@@ -512,7 +529,7 @@ describe('ActionProposalCard — set_category_budget', () => {
         expect(ui.getByText('Removes the limit on this category.')).toBeTruthy();
         fireEvent.press(ui.getByLabelText('Remove limit'));
         await waitFor(() => expect(ui.getByText('Limit removed.')).toBeTruthy());
-        expect(mockBudgetUpsert).toHaveBeenCalledWith(expect.objectContaining({ monthly_limit: 0 }), expect.anything());
+        expect(mockBudgetUpsert).toHaveBeenCalledWith([expect.objectContaining({ monthly_limit: 0 })], expect.anything());
     });
 
     it('refuses Savings even if it reaches the card', async () => {
@@ -520,6 +537,140 @@ describe('ActionProposalCard — set_category_budget', () => {
         fireEvent.press(ui.getByLabelText('Set budget'));
         await waitFor(() => expect(ui.getByText("That didn't work. Try again.")).toBeTruthy());
         expect(mockBudgetUpsert).not.toHaveBeenCalled();
+        expect(mockProfileUpdate).not.toHaveBeenCalled();
+    });
+});
+
+/**
+ * profiles.monthly_budget (the headline budget) must stay equal to the sum of
+ * every category limit except Savings: the invariant the budget editor and the
+ * update_budget RPC keep. Atlas changing one category must not leave it stale.
+ */
+describe('ActionProposalCard — set_category_budget keeps the headline budget in sync', () => {
+    const confirm = async (proposal: ActionProposal, label = 'Set budget') => {
+        const ui = setup(proposal);
+        fireEvent.press(ui.getByLabelText(label));
+        await waitFor(() => expect(ui.queryByText(/Budget set\.|Limit removed\.|That didn't work/)).toBeTruthy());
+        return ui;
+    };
+
+    it('re-totals every category except Savings, replacing the one that changed', async () => {
+        mockBudgetRead.mockResolvedValue({
+            data: [
+                { category_name: 'Food', monthly_limit: 300 },
+                { category_name: 'Transport', monthly_limit: 120.5 },
+                { category_name: 'Savings', monthly_limit: 500 },
+            ],
+            error: null,
+        });
+        const ui = await confirm({ kind: 'set_category_budget', category: 'Food', monthly_limit: 200 });
+
+        expect(ui.getByText('Budget set.')).toBeTruthy();
+        expect(mockBudgetRead).toHaveBeenCalledWith('user_id', 'user-1');
+        expect(mockProfileUpdate).toHaveBeenCalledWith({ monthly_budget: 320.5 }, 'id', 'user-1');
+        // Categories already existed, so nothing is carried into Other.
+        expect(mockBudgetUpsert).toHaveBeenCalledWith(
+            [{ user_id: 'user-1', category_name: 'Food', monthly_limit: 200 }],
+            { onConflict: 'user_id,category_name' },
+        );
+        expect(mockProfileRead).not.toHaveBeenCalled();
+    });
+
+    it('adds a brand-new category on top of the others', async () => {
+        await confirm({ kind: 'set_category_budget', category: 'Entertainment', monthly_limit: 45 });
+        expect(mockProfileUpdate).toHaveBeenCalledWith({ monthly_budget: 145 }, 'id', 'user-1');
+    });
+
+    it('clearing a category takes it out of the headline', async () => {
+        mockBudgetRead.mockResolvedValue({
+            data: [{ category_name: 'Food', monthly_limit: 300 }, { category_name: 'Transport', monthly_limit: 100 }],
+            error: null,
+        });
+        await confirm({ kind: 'set_category_budget', category: 'Transport', monthly_limit: 0 }, 'Remove limit');
+        expect(mockProfileUpdate).toHaveBeenCalledWith({ monthly_budget: 300 }, 'id', 'user-1');
+    });
+
+    it('counts a legacy freeform row under its canonical category, as the editor does', async () => {
+        mockBudgetRead.mockResolvedValue({
+            data: [{ category_name: 'Dining Out & Takeaways', monthly_limit: 80 }, { category_name: 'Transport', monthly_limit: 100 }],
+            error: null,
+        });
+        await confirm({ kind: 'set_category_budget', category: 'Transport', monthly_limit: 60 });
+        expect(mockProfileUpdate).toHaveBeenCalledWith({ monthly_budget: 140 }, 'id', 'user-1');
+    });
+
+    it('a headline budget with no categories yet keeps its total: the rest goes to Other', async () => {
+        mockBudgetRead.mockResolvedValue({ data: [], error: null });
+        mockProfileRead.mockResolvedValue({ data: { monthly_budget: 1500 }, error: null });
+
+        await confirm({ kind: 'set_category_budget', category: 'Food', monthly_limit: 200 });
+
+        expect(mockBudgetUpsert).toHaveBeenCalledWith(
+            [
+                { user_id: 'user-1', category_name: 'Food', monthly_limit: 200 },
+                { user_id: 'user-1', category_name: 'Other', monthly_limit: 1300 },
+            ],
+            { onConflict: 'user_id,category_name' },
+        );
+        expect(mockProfileUpdate).toHaveBeenCalledWith({ monthly_budget: 1500 }, 'id', 'user-1');
+    });
+
+    it('no headline and no categories: the new limit becomes the headline, with nothing carried', async () => {
+        mockBudgetRead.mockResolvedValue({ data: [{ category_name: 'Savings', monthly_limit: 200 }], error: null });
+        mockProfileRead.mockResolvedValue({ data: { monthly_budget: null }, error: null });
+
+        await confirm({ kind: 'set_category_budget', category: 'Food', monthly_limit: 250 });
+
+        expect(mockBudgetUpsert).toHaveBeenCalledWith(
+            [{ user_id: 'user-1', category_name: 'Food', monthly_limit: 250 }],
+            expect.anything(),
+        );
+        expect(mockProfileUpdate).toHaveBeenCalledWith({ monthly_budget: 250 }, 'id', 'user-1');
+    });
+
+    it('a limit above the old headline carries nothing and raises the headline', async () => {
+        mockBudgetRead.mockResolvedValue({ data: [], error: null });
+        mockProfileRead.mockResolvedValue({ data: { monthly_budget: 100 }, error: null });
+
+        await confirm({ kind: 'set_category_budget', category: 'Food', monthly_limit: 400 });
+
+        expect(mockBudgetUpsert).toHaveBeenCalledWith([expect.objectContaining({ category_name: 'Food' })], expect.anything());
+        expect(mockProfileUpdate).toHaveBeenCalledWith({ monthly_budget: 400 }, 'id', 'user-1');
+    });
+
+    it.each([
+        ['the category read', () => mockBudgetRead.mockResolvedValue({ data: null, error: { message: 'x' } })],
+        ['the category write', () => mockBudgetUpsert.mockResolvedValue({ error: { message: 'x' } })],
+        ['the headline sync', () => mockProfileUpdate.mockResolvedValue({ error: { message: 'x' } })],
+    ])('a failure in %s shows the retry error, never "Budget set."', async (_step, arrange) => {
+        arrange();
+        const ui = await confirm({ kind: 'set_category_budget', category: 'Food', monthly_limit: 200 });
+        expect(ui.getByText("That didn't work. Try again.")).toBeTruthy();
+        expect(ui.queryByText('Budget set.')).toBeNull();
+    });
+
+    it('a failed headline sync is finished by the retry, without carrying twice', async () => {
+        mockBudgetRead.mockResolvedValueOnce({ data: [], error: null });
+        mockProfileRead.mockResolvedValue({ data: { monthly_budget: 1500 }, error: null });
+        mockProfileUpdate.mockResolvedValueOnce({ error: { message: 'offline' } });
+        const ui = setup({ kind: 'set_category_budget', category: 'Food', monthly_limit: 200 });
+
+        fireEvent.press(ui.getByLabelText('Set budget'));
+        await waitFor(() => expect(ui.getByText("That didn't work. Try again.")).toBeTruthy());
+
+        // The first attempt's upsert landed: the retry reads Food + Other back.
+        mockBudgetRead.mockResolvedValueOnce({
+            data: [{ category_name: 'Food', monthly_limit: 200 }, { category_name: 'Other', monthly_limit: 1300 }],
+            error: null,
+        });
+        fireEvent.press(ui.getByLabelText('Set budget'));
+        await waitFor(() => expect(ui.getByText('Budget set.')).toBeTruthy());
+
+        expect(mockBudgetUpsert).toHaveBeenLastCalledWith(
+            [{ user_id: 'user-1', category_name: 'Food', monthly_limit: 200 }],
+            expect.anything(),
+        );
+        expect(mockProfileUpdate).toHaveBeenLastCalledWith({ monthly_budget: 1500 }, 'id', 'user-1');
     });
 });
 

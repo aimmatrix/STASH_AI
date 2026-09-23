@@ -23,8 +23,11 @@ import { ShoppingProposalCard } from '../shopping/ShoppingProposalCard';
  *   • contribute_to_goal  → saveToGoal (add_personal_goal_savings RPC), which
  *                           owns the currency conversion, the positive-amount
  *                           contract on goal_contributions, and the wallet debit.
- *   • set_category_budget → category_budgets upsert, the category canonicalised
- *                           by lib/budgetCategories (mandatory for that table).
+ *   • set_category_budget → applyCategoryBudget: category_budgets upsert (the
+ *                           category canonicalised by lib/budgetCategories,
+ *                           mandatory for that table), then profiles.monthly_budget
+ *                           re-synced to the spendable total, as the budget
+ *                           editor and the update_budget RPC keep it.
  *   • delete_transaction /→ lib/transactionEdit (deleteTransaction /
  *     edit_transaction      editTransactionAmount), which keep the wallet or
  *                           card balance right and scope every query to
@@ -53,7 +56,7 @@ import { useGoalWithdrawals } from '../../hooks/useGoalWithdrawals';
 import { txnExternalIdForLocalId } from '../../lib/txnIdempotency';
 import { emitDashboardInvalidate } from '../../lib/offlineEvents';
 import { emitGoalsChanged } from '../../lib/goals';
-import { canonicalizeBudgetCategory, isSavingsCategory } from '../../lib/budgetCategories';
+import { canonicalizeBudgetCategory, isSavingsCategory, splitBudgetBySpendable } from '../../lib/budgetCategories';
 import { deleteTransaction, editTransactionAmount, signedAmountForMagnitudeEdit } from '../../lib/transactionEdit';
 import { afterExpenseLogged, trackTransactionLogged, type ExpenseLogSurface } from '../../lib/afterExpenseLogged';
 import { sameProposalAmount, type ActionProposal, type ProposedLogItem } from '../../lib/api/geminiWrapper';
@@ -172,6 +175,62 @@ export async function logProposedItems(opts: {
     return { logged, failed: failedCount };
 }
 
+const roundCents = (n: number) => Math.round(n * 100) / 100;
+
+/**
+ * Set one category's monthly limit (0 clears it) and keep profiles.monthly_budget
+ * equal to the spendable total: every category limit except Savings. That is the
+ * invariant the budget editor (EditBudgetModal.handleSaveAll) and the
+ * update_budget RPC keep, computed with the editor's own splitter
+ * (lib/budgetCategories::splitBudgetBySpendable).
+ *
+ * A user with a headline budget but no category limits yet (about half of the
+ * budgeted accounts in prod on 2026-09-23) keeps that headline: the rest of it
+ * goes to Other in the same upsert, the way the update_budget RPC puts a whole
+ * budget into Other, instead of the budget shrinking to this one category.
+ *
+ * Every step is safe to repeat, so a failure anywhere returns false and a retry
+ * of the card finishes the job. `category` must already be canonical and not
+ * Savings. The profile write is update().eq('id'): an upsert on profiles is 42501.
+ */
+export async function applyCategoryBudget(userId: string, category: string, monthlyLimit: number): Promise<boolean> {
+    const { data: rows, error: readError } = await supabase
+        .from('category_budgets')
+        .select('category_name, monthly_limit')
+        .eq('user_id', userId);
+    if (readError) return false;
+    const limits: Record<string, number> = {};
+    for (const row of (rows ?? []) as { category_name: string; monthly_limit: unknown }[]) {
+        limits[row.category_name] = Number(row.monthly_limit) || 0;
+    }
+
+    const writes = [{ user_id: userId, category_name: category, monthly_limit: roundCents(monthlyLimit) }];
+    if (splitBudgetBySpendable(limits).spendable <= 0 && category !== 'Other') {
+        const { data: profile, error: profileError } = await supabase
+            .from('profiles')
+            .select('monthly_budget')
+            .eq('id', userId)
+            .maybeSingle();
+        if (profileError) return false;
+        const rest = roundCents((Number((profile as { monthly_budget?: unknown } | null)?.monthly_budget) || 0) - monthlyLimit);
+        if (rest > 0) writes.push({ user_id: userId, category_name: 'Other', monthly_limit: rest });
+    }
+
+    // One statement, so the carried-over Other row and the new limit land together.
+    const { error: upsertError } = await supabase
+        .from('category_budgets')
+        .upsert(writes, { onConflict: 'user_id,category_name' });
+    if (upsertError) return false;
+
+    for (const write of writes) limits[write.category_name] = write.monthly_limit;
+    const { spendable } = splitBudgetBySpendable(limits);
+    const { error: syncError } = await supabase
+        .from('profiles')
+        .update({ monthly_budget: roundCents(spendable) })
+        .eq('id', userId);
+    return !syncError;
+}
+
 /** The row a delete/edit card names, only if it still matches what the card states. */
 async function readProposedRow(userId: string, transactionId: string, statedAmount: number):
     Promise<{ row: { amount: number; type: string | null } } | { status: Status }> {
@@ -284,13 +343,8 @@ function MoneyActionProposalCard({
         // one of the canonical names, whatever reached this card.
         const category = canonicalizeBudgetCategory(proposal.category);
         if (isSavingsCategory(category)) return failed();
-        const { error } = await supabase.from('category_budgets').upsert({
-            user_id: userId,
-            category_name: category,
-            // 0 is how the budget editor clears a category too.
-            monthly_limit: Math.round(proposal.monthly_limit * 100) / 100,
-        }, { onConflict: 'user_id,category_name' });
-        if (error) return failed();
+        // 0 is how the budget editor clears a category too.
+        if (!(await applyCategoryBudget(userId, category, proposal.monthly_limit))) return failed();
         emitDashboardInvalidate('atlas-category-budget');
         return { state: 'done' };
     }, [proposal, userId]);

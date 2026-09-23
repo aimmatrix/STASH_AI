@@ -8,9 +8,22 @@ jest.mock('expo-notifications', () => ({
     getAllScheduledNotificationsAsync: jest.fn().mockResolvedValue([]),
     SchedulableTriggerInputTypes: { DAILY: 'daily' },
 }));
+const mockIsProUser = jest.fn();
+jest.mock('../lib/subscription', () => ({ isProUser: () => mockIsProUser() }));
+let mockLanguage = 'en';
+jest.mock('../lib/i18n/translationStore', () => ({
+    translateUiString: (text: string) => (mockLanguage === 'de' && text === '🧠 Spent anything today? Log it in a few seconds.'
+        ? '🧠 Heute etwas ausgegeben? Trag es in wenigen Sekunden ein.'
+        : text),
+}));
 import * as Notifications from 'expo-notifications';
-import { isLogReminderAction, loadLoggingReminder, logReminderDestination, restoreLoggingReminder, saveLoggingReminder } from '../lib/loggingReminder';
-beforeEach(() => { jest.clearAllMocks(); for (const key of Object.keys(storage)) delete storage[key]; });
+import { isLogReminderAction, loadLoggingReminder, loggingReminderBody, logReminderDestination, restoreLoggingReminder, saveLoggingReminder } from '../lib/loggingReminder';
+beforeEach(() => {
+    jest.clearAllMocks();
+    for (const key of Object.keys(storage)) delete storage[key];
+    mockIsProUser.mockResolvedValue(true);
+    mockLanguage = 'en';
+});
 it('schedules the chosen local time every day and opens scanning', async () => {
     await saveLoggingReminder('a', { enabled: true, hour: 21, minute: 15 });
     expect(Notifications.scheduleNotificationAsync).toHaveBeenCalledWith(expect.objectContaining({ identifier: 'daily-log:a', trigger: { type: 'daily', hour: 21, minute: 15 }, content: expect.objectContaining({ data: { action: 'scan_expenses' } }) }));
@@ -57,5 +70,67 @@ describe('where a logging-reminder tap lands', () => {
         for (const other of ['quick_expense', 'rate_app', 'weekly_summary', undefined, null, 1]) {
             expect(isLogReminderAction(other)).toBe(false);
         }
+    });
+});
+
+describe('the opt-in reminder promises what the tap delivers', () => {
+    const SCANNER = 'Log today’s spending, or upload screenshots of your transactions to catch up in one go. Review the scanned amounts before saving.';
+    const QUICK = '🧠 Spent anything today? Log it in a few seconds.';
+    const scheduledBody = () => (Notifications.scheduleNotificationAsync as jest.Mock).mock.calls.at(-1)?.[0].content.body;
+
+    it('a Pro user keeps the scanner copy', async () => {
+        await saveLoggingReminder('a', { enabled: true, hour: 21, minute: 0 });
+        expect(scheduledBody()).toBe(SCANNER);
+    });
+
+    it('a free user is promised Quick Expense, with no screenshots', async () => {
+        mockIsProUser.mockResolvedValue(false);
+        await saveLoggingReminder('a', { enabled: true, hour: 21, minute: 0 });
+        expect(scheduledBody()).toBe(QUICK);
+        expect(scheduledBody()).not.toMatch(/screenshot|scan/i);
+    });
+
+    it('an entitlement read that fails counts as free', async () => {
+        mockIsProUser.mockRejectedValue(new Error('offline'));
+        await saveLoggingReminder('a', { enabled: true, hour: 21, minute: 0 });
+        expect(scheduledBody()).toBe(QUICK);
+    });
+
+    it('the free line is translated (it is the 8:30pm check-in line)', () => {
+        mockLanguage = 'de';
+        expect(loggingReminderBody(false)).toBe('🧠 Heute etwas ausgegeben? Trag es in wenigen Sekunden ein.');
+        expect(loggingReminderBody(true)).toBe(SCANNER);
+    });
+
+    it('restore rewrites a reminder set while Pro once the user is free (e.g. after the Pro promo)', async () => {
+        storage['logging-reminder:v1:a'] = JSON.stringify({ enabled: true, hour: 20, minute: 30 });
+        mockIsProUser.mockResolvedValue(false);
+        (Notifications.getAllScheduledNotificationsAsync as jest.Mock).mockResolvedValueOnce([
+            { identifier: 'daily-log:a', content: { body: SCANNER } },
+        ]);
+        await restoreLoggingReminder('a');
+        expect(Notifications.scheduleNotificationAsync).toHaveBeenCalledTimes(1);
+        expect(Notifications.scheduleNotificationAsync).toHaveBeenCalledWith(expect.objectContaining({
+            identifier: 'daily-log:a',
+            trigger: { type: 'daily', hour: 20, minute: 30 },
+            content: expect.objectContaining({ body: QUICK, data: { action: 'scan_expenses' } }),
+        }));
+        expect(Notifications.requestPermissionsAsync).not.toHaveBeenCalled();
+    });
+
+    it('restore leaves a reminder alone when its words still match', async () => {
+        storage['logging-reminder:v1:a'] = JSON.stringify({ enabled: true, hour: 20, minute: 30 });
+        mockIsProUser.mockResolvedValue(false);
+        (Notifications.getAllScheduledNotificationsAsync as jest.Mock).mockResolvedValueOnce([
+            { identifier: 'daily-log:a', content: { body: QUICK } },
+        ]);
+        await restoreLoggingReminder('a');
+        expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
+    });
+
+    it('restore never reads the plan for someone who has not opted in', async () => {
+        await restoreLoggingReminder('nobody');
+        expect(mockIsProUser).not.toHaveBeenCalled();
+        expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
     });
 });

@@ -1846,8 +1846,9 @@ export const getAtlasResponse = async (
             // malformed venue never reaches PlacesCard.
             places_data: normalizeNearbyPlacesData(atlasChatData?.places_data),
             // Re-validated from the raw envelope — a malformed proposal becomes
-            // null (no card) rather than a half-formed write.
-            action_proposal: parseActionProposal(parsed.action_proposal),
+            // null (no card) rather than a half-formed write. The wallet
+            // currency sets the amount cap (NGN allows up to 100,000,000).
+            action_proposal: parseActionProposal(parsed.action_proposal, context.currency_code),
             // Solon's decision tag. Atlas never carries one (the server strips
             // it), and a malformed value renders no tag rather than a wrong one.
             verdict: persona === 'solon' ? parseSolonVerdict(parsed.verdict) : null,

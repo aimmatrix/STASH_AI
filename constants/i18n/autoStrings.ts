@@ -52,6 +52,8 @@ import { PROFILE_SCREENS_TRANSLATIONS } from './profileScreensStrings';
 import { SPLIT_PAY_TRANSLATIONS } from './splitPayStrings';
 import { CREATOR_PROMO_TRANSLATIONS } from './creatorPromoStrings';
 import { REFERRAL_TRANSLATIONS } from './referralStrings';
+import { WHISPER_TRANSLATIONS } from './whisperStrings';
+import { ATLAS_ACTION_TRANSLATIONS } from './atlasActionStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -209,6 +211,10 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     Object.assign(table, CREATOR_PROMO_TRANSLATIONS[code]);
     // Referral loop option A (2026-09-17): referrals screen, granted modal, split-bill banner.
     Object.assign(table, REFERRAL_TRANSLATIONS[code]);
+    // AI brain v2 (2026-09-23): Whisper card action + free check-in line, and
+    // Atlas proposals v2 + affordability card copy.
+    Object.assign(table, WHISPER_TRANSLATIONS[code]);
+    Object.assign(table, ATLAS_ACTION_TRANSLATIONS[code]);
     Object.assign(table, RELEASE_CHECK_TRANSLATIONS[code]);
     return table;
 }

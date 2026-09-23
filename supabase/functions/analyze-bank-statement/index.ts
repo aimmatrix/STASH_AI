@@ -16,6 +16,7 @@ import { DEFAULT_GEMINI_MODEL, GEMINI_VISION_TIMEOUT_MS } from '../_shared/gemin
 import { generateWithModelFallback } from '../_shared/geminiCall.ts';
 import { languageDirective, makeProfileLanguageGetter } from '../_shared/language.ts';
 import { regionAdviceFor } from '../_shared/regionAdvice.ts';
+import { inferMerchantCategory } from '../_shared/merchantCategoryRules.ts';
 import {
     DEFAULT_NUMBER_FORMAT,
     detectDateOrder,
@@ -457,7 +458,9 @@ function categorizeMerchant(merchant: string, amount: number): string {
     if (/\b(amazon|ebay|etsy|argos|primark|zara|hm|h&m|asos|next|shop|shopping|store)\b/.test(m)) return 'Shopping';
     if (/\b(cinema|theatre|ticket|game|gaming|steam|playstation|xbox|entertainment|bar|pub|club)\b/.test(m)) return 'Entertainment';
     if (/\b(savings|isa|vanguard|trading|investment|invest|pension contribution)\b/.test(m)) return 'Savings';
-    return 'Other';
+    // The rules above are UK-only. The app's shared keyword rules (Nigerian
+    // merchants too, word-bounded short tokens) get a say before 'Other'.
+    return inferMerchantCategory(merchant) ?? 'Other';
 }
 
 /**
