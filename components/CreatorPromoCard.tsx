@@ -44,6 +44,13 @@ function resultError(next: CreatorPromoResult): string {
   });
 }
 
+/** `${status}:${code}` for a claim that counts as a redemption, else null. */
+function claimKey(next: CreatorPromoResult, typed: string): string | null {
+  if (next.status !== 'pending' && next.status !== 'confirmed') return null;
+  const code = clampCreatorCode(next.code ?? typed);
+  return code ? `${next.status}:${code}` : null;
+}
+
 type Props = {
   code: string;
   onChangeCode: (value: string) => void;
@@ -69,22 +76,32 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
   typed.current = code;
   const callbacks = useRef({ onConfirmed, onBusyChange });
   callbacks.current = { onConfirmed, onBusyChange };
-  /** `${status}:${code}` already reported, so recovery polls don't repeat the event. */
+  /**
+   * `${status}:${code}` already reported, or already on the account when the
+   * card loaded. Recovery polls and later checks of the same claim then never
+   * report it again; a real change made here (pending → confirmed) still does.
+   */
   const reported = useRef(new Set<string>());
+  /** The account's own claim has been read since this user's card loaded. */
+  const claimRead = useRef(false);
 
   /**
    * Attribution for a code the user redeemed on THIS card (never for a claim the
    * account already had when the card loaded). Once per code and status.
    */
   const reportRedeemed = useCallback((next: CreatorPromoResult) => {
-    if (next.status !== 'pending' && next.status !== 'confirmed') return;
-    const code = clampCreatorCode(next.code ?? typed.current);
-    if (!code) return;
-    const key = `${next.status}:${code}`;
-    if (reported.current.has(key)) return;
+    const key = claimKey(next, typed.current);
+    if (!key || reported.current.has(key)) return;
     reported.current.add(key);
-    Analytics.creatorCodeRedeemed({ code, status: next.status });
+    const code = clampCreatorCode(next.code ?? typed.current);
+    Analytics.creatorCodeRedeemed({ code, status: next.status as 'pending' | 'confirmed' });
     setPersonProps({ acquisition_source: 'creator', acquisition_ref: code });
+  }, []);
+
+  /** A claim the account already had: remembered as seen, never reported. */
+  const rememberExisting = useCallback((next: CreatorPromoResult) => {
+    const key = claimKey(next, typed.current);
+    if (key) reported.current.add(key);
   }, []);
 
   // A hung store sheet must not outlive the card: whatever happens, the flow's
@@ -94,6 +111,7 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
 
   const accept = useCallback((next: CreatorPromoResult, source: 'mount' | 'action' = 'action') => {
     if (source === 'action') reportRedeemed(next);
+    else rememberExisting(next);
     if (next.status === 'confirmed') {
       setResult(next);
       setError(null);
@@ -117,7 +135,7 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
     if (next.status === 'none') { setResult(null); return; }
     setError(resultError(next));
     setResult(previous => previous?.status === 'pending' ? previous : next);
-  }, [reportRedeemed]);
+  }, [reportRedeemed, rememberExisting]);
 
   useEffect(() => {
     setResult(null);
@@ -125,10 +143,14 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
     setError(null);
     setNotice(null);
     reported.current.clear();
+    claimRead.current = false;
     if (!userId) return;
     let alive = true;
-    void getCreatorPromo().then(next => { if (alive) accept(next, 'mount'); })
-      .catch(() => { /* manual retry remains available */ });
+    void getCreatorPromo().then(next => {
+      if (!alive) return;
+      claimRead.current = true;
+      accept(next, 'mount');
+    }).catch(() => { /* manual retry remains available; perform re-reads first */ });
     return () => { alive = false; };
   }, [userId, accept]);
 
@@ -154,6 +176,17 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
         // 'cancelled': the customer backed out of the store sheet. Not a failure.
         return;
       }
+      if (!refresh && !claimRead.current) {
+        // The load-time read has not landed (offline, or still in flight). The
+        // server answers a code already on the account with that same claim,
+        // which is not a new redemption, so read the account's claim first.
+        try {
+          const existing = await getCreatorPromo();
+          if (owner.current !== userId) return;
+          claimRead.current = true;
+          rememberExisting(existing);
+        } catch { /* still unknown; the redeem below decides as before */ }
+      }
       // A pending claim is bound to the store it was opened on; re-redeeming it
       // from the other store cannot succeed (see redeemCreatorPromo).
       const claimed = result?.status === 'pending' ? result.delivery : undefined;
@@ -167,7 +200,7 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
       setBusy(false);
       callbacks.current.onBusyChange?.(false);
     }
-  }, [userId, disabled, code, result, accept]);
+  }, [userId, disabled, code, result, accept, rememberExisting]);
 
   const performRef = useRef(perform);
   performRef.current = perform;

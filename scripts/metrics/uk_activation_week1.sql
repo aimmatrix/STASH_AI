@@ -9,6 +9,9 @@
 -- NEEDS two staged migrations to be applied:
 --   20260923100200_profiles_is_internal        → profiles.is_internal
 --   20260923100300_lifecycle_activation_real_expense → public.is_real_expense()
+-- is_internal is seeded once and never set automatically: if QA or sim accounts
+-- were created since, re-run that migration's seed UPDATE first (see
+-- scripts/posthog/README.md, run order), or they count as real sign-ups.
 -- BASELINE RUN before they are applied: make two swaps in BOTH statements.
 --   1. `and not p.is_internal` → the internal-account rule:
 --        and not (
@@ -42,11 +45,15 @@
 --     (profiles.referred_by or a referral_redemptions row) → 'referral'; else
 --     'organic'.
 --   * Day index uses recorded_at, never created_at: scans backdate created_at.
---     Local days use the profile timezone, Europe/London when unknown.
+--     Local days use the profile timezone, Europe/London when unknown. Only a
+--     name Postgres recognises (pg_timezone_names) is used for the local day:
+--     clients can write profiles.timezone (checked only for length), and one
+--     unknown name would make `at time zone` fail the whole statement. The
+--     market CASE still reads the raw trimmed value, as lib/market.ts does.
 
 -- 1. Headline: by market and source, with rollup totals (NULL = all).
 with signups as (
-  select u.id, u.created_at, coalesce(g.tz, 'Europe/London') as tz,
+  select u.id, u.created_at, coalesce(z.tz_ok, 'Europe/London') as tz,
     case when g.tz in ('Europe/London','Europe/Belfast','Europe/Jersey','Europe/Guernsey','Europe/Isle_of_Man') then 'uk'
          when g.tz is not null then 'other'
          when g.region = 'GB' then 'uk' when g.region is not null then 'other'
@@ -59,6 +66,8 @@ with signups as (
   cross join lateral (select nullif(btrim(p.timezone), '') as tz,
                              nullif(upper(btrim(p.region_code)), '') as region,
                              nullif(upper(btrim(p.currency_code)), '') as currency) g
+  cross join lateral (select case when exists (select 1 from pg_timezone_names n where n.name = g.tz)
+                                  then g.tz end as tz_ok) z
   where not coalesce(u.is_anonymous, false)
     and not p.is_internal
     and u.created_at >= {{SINCE}} and u.created_at < now() - interval '7 days'),
@@ -78,7 +87,7 @@ from per_user group by rollup(market, source) order by 1 nulls first, 2 nulls fi
 
 -- 2. Daily chart: the same measures by sign-up local date and market.
 with signups as (
-  select u.id, u.created_at, coalesce(g.tz, 'Europe/London') as tz,
+  select u.id, u.created_at, coalesce(z.tz_ok, 'Europe/London') as tz,
     case when g.tz in ('Europe/London','Europe/Belfast','Europe/Jersey','Europe/Guernsey','Europe/Isle_of_Man') then 'uk'
          when g.tz is not null then 'other'
          when g.region = 'GB' then 'uk' when g.region is not null then 'other'
@@ -91,6 +100,8 @@ with signups as (
   cross join lateral (select nullif(btrim(p.timezone), '') as tz,
                              nullif(upper(btrim(p.region_code)), '') as region,
                              nullif(upper(btrim(p.currency_code)), '') as currency) g
+  cross join lateral (select case when exists (select 1 from pg_timezone_names n where n.name = g.tz)
+                                  then g.tz end as tz_ok) z
   where not coalesce(u.is_anonymous, false)
     and not p.is_internal
     and u.created_at >= {{SINCE}} and u.created_at < now() - interval '7 days'),

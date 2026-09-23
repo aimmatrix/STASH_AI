@@ -44,3 +44,30 @@ test('a working SDK inits and starts without ever asking for tracking', async ()
   jest.useRealTimers();
  }
 });
+
+// D16 again, statically: the prompt must not come back from anywhere in the app,
+// not just from lib/appsflyer.ts. Comments may name the package; code may not
+// import it or ask.
+test('no app code imports expo-tracking-transparency or requests tracking', () => {
+ // eslint-disable-next-line @typescript-eslint/no-require-imports
+ const fs = require('fs') as typeof import('fs');
+ // eslint-disable-next-line @typescript-eslint/no-require-imports
+ const path = require('path') as typeof import('path');
+ const root = path.join(__dirname, '..');
+ const offenders: string[] = [];
+ const walk = (dir: string) => {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+   const full = path.join(dir, entry.name);
+   if (entry.isDirectory()) { if (entry.name !== 'node_modules') walk(full); continue; }
+   if (!/\.(tsx?|jsx?)$/.test(entry.name)) continue;
+   const src = fs.readFileSync(full, 'utf8');
+   if (/(require\(|from\s+|import\()\s*['"]expo-tracking-transparency['"]|requestTrackingPermissionsAsync\s*\(/.test(src)) {
+    offenders.push(path.relative(root, full));
+   }
+  }
+ };
+ for (const dir of ['app', 'lib', 'components', 'hooks', 'context']) {
+  if (fs.existsSync(path.join(root, dir))) walk(path.join(root, dir));
+ }
+ expect(offenders).toEqual([]);
+});

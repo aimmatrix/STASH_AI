@@ -154,12 +154,57 @@ describe('creator attribution (W8)', () => {
     expect(mockSetPersonProps).not.toHaveBeenCalled();
   });
 
-  test('a pending claim recovered on mount is not reported either', async () => {
+  test('a pending claim recovered on mount is not reported, even when checked again; its confirmation is', async () => {
     mockGet.mockResolvedValue(PENDING_GIFT);
     const ui = render(<CreatorPromoCard code="" onChangeCode={jest.fn()} userId="user1" />);
     await waitFor(() => expect(ui.getByDisplayValue('JSMCC')).toBeTruthy());
     expect(mockCreatorCodeRedeemed).not.toHaveBeenCalled();
     expect(mockSetPersonProps).not.toHaveBeenCalled();
+
+    // The same pending claim, checked again after a restart, is the redemption
+    // an earlier session already reported.
+    mockRefresh.mockResolvedValueOnce({ ...PENDING_GIFT });
+    fireEvent.press(ui.getByText('Check redemption'));
+    await waitFor(() => expect(mockRefresh).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(ui.getByText('Redeem gift in App Store')).toBeTruthy());
+    expect(mockCreatorCodeRedeemed).not.toHaveBeenCalled();
+    expect(mockSetPersonProps).not.toHaveBeenCalled();
+
+    // Its confirmation happens on this card, so it is reported, once.
+    mockRefresh.mockResolvedValueOnce({ status:'confirmed', code:'JSMCC', creator:'JSMCC', offer_mode:'gift',
+      pro_until:'2099-11-01T00:00:00Z' });
+    fireEvent.press(ui.getByText('Check redemption'));
+    await waitFor(() => expect(ui.getByText('Your creator offer is confirmed')).toBeTruthy());
+    expect(mockCreatorCodeRedeemed).toHaveBeenCalledTimes(1);
+    expect(mockCreatorCodeRedeemed).toHaveBeenLastCalledWith({ code:'JSMCC', status:'confirmed' });
+  });
+
+  test('offline on load, re-entering a code the account already has is not reported as new', async () => {
+    const CONFIRMED = { status:'confirmed', code:'JSMCC', creator:'JSMCC', offer_mode:'gift',
+      pro_until:'2099-11-01T00:00:00Z' };
+    mockGet.mockRejectedValueOnce(new Error('Could not check your creator offer. Please try again.'));
+    mockGet.mockResolvedValue(CONFIRMED);
+    // The server answers a code already on the account with that same claim.
+    mockRedeem.mockResolvedValue(CONFIRMED);
+    const ui = render(<CreatorPromoCard code="JSMCC" onChangeCode={jest.fn()} userId="user1" />);
+    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(1));
+    fireEvent.press(ui.getByText('Check creator code'));
+    await waitFor(() => expect(ui.getByText('Your creator offer is confirmed')).toBeTruthy());
+    expect(mockGet).toHaveBeenCalledTimes(2);
+    expect(mockRedeem).toHaveBeenCalledTimes(1);
+    expect(mockCreatorCodeRedeemed).not.toHaveBeenCalled();
+    expect(mockSetPersonProps).not.toHaveBeenCalled();
+  });
+
+  test('offline on load, a fresh redemption is still reported', async () => {
+    mockGet.mockRejectedValueOnce(new Error('Could not check your creator offer. Please try again.'));
+    mockRedeem.mockResolvedValue(PENDING_GIFT);
+    const ui = render(<CreatorPromoCard code="JSMCC" onChangeCode={jest.fn()} userId="user1" />);
+    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(1));
+    fireEvent.press(ui.getByText('Check creator code'));
+    await waitFor(() => expect(mockCreatorCodeRedeemed).toHaveBeenCalledTimes(1));
+    expect(mockCreatorCodeRedeemed).toHaveBeenLastCalledWith({ code:'JSMCC', status:'pending' });
+    expect(mockSetPersonProps).toHaveBeenCalledWith({ acquisition_source:'creator', acquisition_ref:'JSMCC' });
   });
 
   test('redeeming on the card reports pending, then confirmed, once each, with the creator source', async () => {

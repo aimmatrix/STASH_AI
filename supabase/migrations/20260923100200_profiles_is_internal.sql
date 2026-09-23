@@ -33,6 +33,11 @@
 -- After applying: `select count(*) from public.profiles where is_internal;`
 -- should return the same number.
 --
+-- The seed runs ONCE. Nothing flags accounts created later: no trigger, no job.
+-- Re-run the seed UPDATE at the end of this file (verbatim, idempotent) whenever
+-- new QA / sim / @example.com accounts exist, before mark-internal.mjs and
+-- before reading any metric (scripts/posthog/README.md, run order).
+--
 -- ── Pulled live, read-only, 2026-09-23 (project inilmwnucqhxdnznlidt) ────────
 -- profiles.is_internal: absent. Table grants to authenticated: SELECT, INSERT
 -- (table level); UPDATE is column level (67 of 99 columns). anon: SELECT.

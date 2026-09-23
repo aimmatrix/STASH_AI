@@ -48,8 +48,26 @@ node scripts/posthog/mark-internal.mjs --ids-file ids.txt --apply   # POST $set 
 ```
 
 It needs `POSTHOG_PROJECT_TOKEN` (env or `.env`) and posts to `POSTHOG_HOST` (default
-`https://eu.i.posthog.com`). Neither key is ever printed. Run order: apply the migration,
-`mark-internal.mjs` dry run then `--apply`, then `setup.mjs --dry-run`, apply, `--verify`.
+`https://eu.i.posthog.com`). Neither key is ever printed.
+
+**New test accounts are NOT flagged automatically.** The migration's seed `UPDATE` runs
+once; no trigger or job sets `is_internal` afterwards. A QA, sim-verify, `@example.com` or
+company-domain account created after the migration is applied counts as a real user in
+every dashboard, in `scripts/metrics/uk_activation_week1.sql` and in the backlog cohort
+until the seed is re-run. The old email filter caught these by itself; the flag does not.
+So whenever new test accounts exist (the spare-sim onboarding runs, the W11 sim checks),
+re-run the seed first.
+
+Run order:
+1. Apply the migration (first time only).
+2. Re-run the seed: the `update public.profiles p set is_internal = true …` statement at
+   the end of `supabase/migrations/20260923100200_profiles_is_internal.sql`, copied
+   verbatim, through MCP `execute_sql`. It is idempotent (`and not p.is_internal`) and
+   only ever sets the flag. A new test account that matches none of its rules (another
+   email, or an anonymous account with no email) needs its id added by hand:
+   `update public.profiles set is_internal = true where id = '<uuid>';`.
+3. `mark-internal.mjs` dry run, then `--apply`.
+4. `setup.mjs --dry-run`, apply, `--verify`.
 
 Every HogQL query scans **custom events plus `$screen` only**
 (`not startsWith(event, '$') or event = '$screen'`), so PostHog's own `$app_opened`,

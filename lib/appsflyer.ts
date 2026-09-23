@@ -25,9 +25,18 @@
  *    install/session.
  *  - No App Tracking Transparency prompt (BUILD_SPEC D16, 2026-09-23). It used
  *    to pop over the Welcome screen at splash end; there is no paid acquisition
- *    to optimise, so the SDK starts without the IDFA and attributes through
- *    SKAdNetwork and its own matching. To bring the prompt back, call
- *    requestTrackingPermission() in initAppsFlyer between init() and start().
+ *    to optimise, so the SDK starts without the IDFA. The prompt helper was
+ *    deleted, not parked; to restore it, take requestTrackingPermission from
+ *    this file at 6dfc8c64 and call it between init() and start().
+ *    The native config is NOT in this file and still declares tracking:
+ *    app.json's privacy manifest (NSPrivacyTracking, the AppsFlyer
+ *    NSPrivacyTrackingDomains, tracking data types) and app.config.js's
+ *    expo-tracking-transparency plugin. With ATT never asked, iOS 17+ can
+ *    block requests to declared tracking domains, and declaring tracking
+ *    without asking is a common App Review rejection. The 2.2.7 build has to
+ *    settle this (W11 runbook). Until a release device shows an install and a
+ *    session reaching AppsFlyer with ATT never asked, don't assume attribution
+ *    works.
  *  - Events fired before start() are queued (bounded) and flushed on start,
  *    so a conversion during a cold-start race is not silently dropped.
  *  - Nothing in here may throw into a caller. Attribution failing is never a
@@ -92,20 +101,6 @@ function loadSdk(): AppsFlyerSdk | null {
   }
 }
 
-type TrackingTransparency = {
-  getTrackingPermissionsAsync(): Promise<{ status: string; canAskAgain: boolean }>;
-  requestTrackingPermissionsAsync(): Promise<{ status: string }>;
-};
-
-function loadTrackingTransparency(): TrackingTransparency | null {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    return require('expo-tracking-transparency') as TrackingTransparency;
-  } catch {
-    return null;
-  }
-}
-
 // ─── State ───────────────────────────────────────────────────────────────────
 
 /** Bounded so a never-starting SDK can't grow this without limit. */
@@ -121,33 +116,6 @@ let queuedCustomerUserId: string | null = null;
 
 function warn(message: string, err?: unknown): void {
   if (__DEV__) console.warn(`[AppsFlyer] ${message}`, err ?? '');
-}
-
-// ─── ATT ─────────────────────────────────────────────────────────────────────
-
-/**
- * Ask for App Tracking Transparency. NOT CALLED today (D16: no tracking prompt);
- * kept so restoring the prompt is one line in initAppsFlyer.
- *
- * Resolves immediately (without prompting) when the user has already answered,
- * when the OS won't ask again, or when the native module isn't in this binary.
- * The returned value is informational only — a denial does NOT stop the SDK:
- * AppsFlyer still attributes via SKAdNetwork and probabilistic matching, it
- * just does so without the IDFA.
- */
-export async function requestTrackingPermission(): Promise<'granted' | 'denied' | 'unavailable'> {
-  const att = loadTrackingTransparency();
-  if (!att) return 'unavailable';
-  try {
-    const current = await att.getTrackingPermissionsAsync();
-    if (current.status === 'granted') return 'granted';
-    if (!current.canAskAgain) return 'denied';
-    const next = await att.requestTrackingPermissionsAsync();
-    return next.status === 'granted' ? 'granted' : 'denied';
-  } catch (err) {
-    warn('ATT request failed', err);
-    return 'unavailable';
-  }
 }
 
 // ─── Init ────────────────────────────────────────────────────────────────────
