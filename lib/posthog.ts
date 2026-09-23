@@ -37,6 +37,7 @@ function createNoopClient(): PostHog {
     identify: noop,
     capture: noop,
     screen: noop,
+    setPersonProperties: () => {},
     alias: noop,
     register: noop,
     reset: noop,

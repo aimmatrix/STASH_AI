@@ -3,13 +3,34 @@
  *
  * Design source: docs/design/student-onboarding/ (Claude Design canvas
  * "Stash Student Onboarding"). Flow: welcome → money (1 of 3) → date (2 of 3)
- * → payments (3 of 3) → reveal → save. Home is the existing dashboard.
+ * → spend (3 of 3) → reveal → save. Payments and budget are optional detours.
+ * Home is the existing dashboard.
  *
  * Everything here is plain data so it can live in an AsyncStorage draft before
  * there is an account, and be re-hydrated after email confirmation.
  */
 
-export type PlanScreen = 'welcome' | 'money' | 'date' | 'payments' | 'budget' | 'reveal' | 'save';
+export type PlanScreen = 'welcome' | 'money' | 'date' | 'spend' | 'payments' | 'budget' | 'reveal' | 'save';
+
+/** Canonical order: analytics `index` and the draft whitelist. payments/budget are optional detours reached from reveal. */
+export const PLAN_SCREEN_ORDER: readonly PlanScreen[] =
+    ['welcome', 'money', 'date', 'spend', 'reveal', 'payments', 'budget', 'save'];
+
+export type PlanSpendSource = 'scan' | 'typed';
+
+export interface PlanSpend {
+    /** mintTxnExternalId() ('local:<uuid>'), minted when the row enters the draft; written as transactions.external_id. */
+    id: string;
+    /** Trimmed, 1..120 chars, never 'Starting Balance'. Typed rows store the chip's English label, e.g. 'Food & groceries'. */
+    merchant: string;
+    /** > 0 and <= 10_000_000, plan currency. */
+    amount: number;
+    /** One of SCAN_CATEGORIES (lib/scanParsing.ts). */
+    category: string;
+    /** Local YYYY-MM-DD, today or yesterday. */
+    dateISO: string;
+    source: PlanSpendSource;
+}
 
 /** A calendar date, or a duration chosen with the slider / four-week default. */
 export type DateMode = 'date' | 'target';
@@ -72,6 +93,14 @@ export interface PlanDraft {
     signupEmail: string;
     /** Optional creator offer, kept through signup/email confirmation. */
     creatorCode?: string;
+    /** Reviewed or typed expenses from the spend step. Missing = []. Never holds images. */
+    spends?: PlanSpend[];
+    /** True once the server has consumed (or refused) this draft's onboarding scan; hides the scan button for good. */
+    spendScanUsed?: boolean;
+    /** Every spend id ever handed to savePlan; lets a retry delete rows the student has since removed. */
+    spendIdsSent?: string[];
+    /** Set by handleBeforeAuth; the save screen auto-saves when a real session lands, even after a navigator remount. */
+    autoSaveOnSignIn?: boolean;
     updatedAt: string; // ISO timestamp
 }
 
@@ -110,6 +139,8 @@ export interface PlanResult {
     shortBy: number;
     /** Next unpaid counted payment, for the home card. */
     nextPayment: PlanPayment | null;
+    /** floor(left / days) to the penny; null unless kind === 'estimate'. */
+    daily?: number | null;
 }
 
 /** A payment the statement scan proposes; the student reviews before it is added. */
