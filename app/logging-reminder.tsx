@@ -5,11 +5,12 @@ import { Stack, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Text } from '../components/Text';
 import { Pressable } from '../components/Pressable';
+import { accent, control, radius } from '../constants/designTokens';
 import { useAuth } from '../context/AuthContext';
 import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 import { DEFAULT_REMINDER, loadLoggingReminder, saveLoggingReminder } from '../lib/loggingReminder';
 import { cancelDailyCheckInReminder } from '../lib/notificationService';
-import { canDeliver, getNotificationPermissionState } from '../lib/notificationPermission';
+import { getNotificationPermissionState, requestFullPermission } from '../lib/notificationPermission';
 
 export default function LoggingReminderScreen() {
     const { user } = useAuth();
@@ -29,11 +30,14 @@ export default function LoggingReminderScreen() {
         if (!userId) { setLoading(false); return; }
         setLoading(true);
         setLoadError(false);
-        Promise.all([loadLoggingReminder(userId), getNotificationPermissionState()]).then(([value, state]) => {
+        loadLoggingReminder(userId).then(value => {
             if (!active) return;
-            // Nothing stored yet: offer 20:30, switched on when this device can
-            // already deliver it (full or quiet permission).
-            setEnabled(value ? value.enabled : canDeliver(state));
+            // The switch shows what is actually scheduled. Nothing stored means
+            // no daily reminder (an existing account may only have the one-off
+            // check-in, D4), so it starts off with 20:30 preselected. Departs
+            // from BUILD_SPEC §6 W4.4 (on when the device can deliver), which
+            // showed a daily reminder that did not exist.
+            setEnabled(value?.enabled ?? false);
             const hour = value?.hour ?? DEFAULT_REMINDER.hour;
             const minute = value?.minute ?? DEFAULT_REMINDER.minute;
             setTime(old => { const d = new Date(old); d.setHours(hour, minute, 0, 0); return d; });
@@ -44,12 +48,19 @@ export default function LoggingReminderScreen() {
         if (!userId || saving || loading || loadError) return;
         setSaving(true);
         try {
+            // Quiet (iOS provisional) reminders arrive silently in Notification
+            // Centre only. Saving one here is the moment to offer the lock
+            // screen: iOS allows this one full ask from quiet, after which the
+            // state is full or denied and this never asks again.
+            // saveLoggingReminder keeps prompting only from 'none'.
+            if (enabled && (await getNotificationPermissionState()) === 'quiet') await requestFullPermission();
             await saveLoggingReminder(userId, { enabled, hour: time.getHours(), minute: time.getMinutes(), source: 'settings' });
             await cancelDailyCheckInReminder();
             router.back();
         } catch (error) { Alert.alert('Reminder not saved', error instanceof Error ? error.message : 'Please try again.'); }
         finally { setSaving(false); }
     };
+    const saveDisabled = loading || saving || loadError || !userId;
     return <SafeAreaView style={styles.page}><Stack.Screen options={{ headerShown: false }} /><ScrollView contentContainerStyle={styles.content}>
         <Pressable accessibilityRole="button" onPress={() => router.back()}><Text style={styles.link}>Back</Text></Pressable>
         <Text style={styles.title}>Your daily check-in</Text>
@@ -60,7 +71,9 @@ export default function LoggingReminderScreen() {
             {picker && <DateTimePicker value={time} mode="time" display={Platform.OS === 'ios' ? 'spinner' : 'default'} themeVariant="dark" onChange={(event, value) => { if (Platform.OS !== 'ios') setPicker(false); if (event.type !== 'dismissed' && value) setTime(value); }} />}</>}
         <Text style={styles.body}>This reminder uses this device’s local time and repeats even after you log an expense. You can turn it off here whenever you like.</Text>
         </ScrollView>
-        <Pressable style={styles.save} accessibilityRole="button" disabled={loading || saving || loadError || !userId} onPress={() => void save()}><Text style={styles.link}>{saving ? 'Saving…' : 'Save reminder'}</Text></Pressable>
+        <View style={styles.footer}>
+            <Pressable style={[styles.save, saveDisabled && styles.saveOff]} accessibilityRole="button" accessibilityLabel={saving ? 'Saving…' : 'Save reminder'} accessibilityState={{ disabled: saveDisabled }} disabled={saveDisabled} onPress={() => void save()}><Text style={styles.saveLabel}>{saving ? 'Saving…' : 'Save reminder'}</Text></Pressable>
+        </View>
     </SafeAreaView>;
 }
-const styles = StyleSheet.create({ page: { flex: 1, backgroundColor: '#0B1220' }, content: { padding: 20, gap: 20, paddingBottom: 32 }, save: { paddingHorizontal: 20, borderTopWidth: 1, borderTopColor: '#334155' }, title: { fontSize: 26, color: '#fff', fontWeight: '700' }, body: { color: '#CBD5E1', fontSize: 16, lineHeight: 24, flexShrink: 1 }, link: { color: '#34D399', fontSize: 16, paddingVertical: 12 }, row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 16 } });
+const styles = StyleSheet.create({ page: { flex: 1, backgroundColor: '#0B1220' }, content: { padding: 20, gap: 20, paddingBottom: 32 }, footer: { paddingHorizontal: 20, paddingVertical: 12, borderTopWidth: 1, borderTopColor: '#334155' }, save: { height: control.height, borderRadius: radius.control, backgroundColor: accent.base, alignItems: 'center', justifyContent: 'center' }, saveOff: { opacity: 0.45 }, saveLabel: { color: accent.onAccent, fontSize: 16, fontWeight: '600' }, title: { fontSize: 26, color: '#fff', fontWeight: '700' }, body: { color: '#CBD5E1', fontSize: 16, lineHeight: 24, flexShrink: 1 }, link: { color: '#34D399', fontSize: 16, paddingVertical: 12 }, row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 16 } });

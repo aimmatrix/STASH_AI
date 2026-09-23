@@ -35,6 +35,7 @@ import {
     saveLoggingReminder,
 } from '../lib/loggingReminder';
 import { syncNotificationStateToProfile } from '../lib/notificationPermission';
+import { setActiveTranslationLanguage } from '../lib/i18n/translationStore';
 
 const platform = (require('react-native') as { Platform: { OS: string } }).Platform;
 const getPerms = Notifications.getPermissionsAsync as jest.Mock;
@@ -66,7 +67,7 @@ describe('saveLoggingReminder', () => {
             content: expect.objectContaining({
                 title: 'What did you spend today?',
                 body: 'Log it in 10 seconds.',
-                data: { action: 'scan_expenses', v: 2 },
+                data: { action: 'scan_expenses', v: 2, lang: 'en' },
             }),
         }));
         expect(REMINDER_CONTENT_VERSION).toBe(2);
@@ -147,15 +148,42 @@ describe('restoreLoggingReminder', () => {
         expect(schedule).toHaveBeenCalledWith(expect.objectContaining({
             identifier: 'daily-log:a',
             trigger: { type: 'daily', hour: 21, minute: 0 },
-            content: expect.objectContaining({ data: { action: 'scan_expenses', v: 2 } }),
+            content: expect.objectContaining({ data: { action: 'scan_expenses', v: 2, lang: 'en' } }),
         }));
+        // A restore is not a user choice (deliberate: see restoreLoggingReminder).
+        expect(Analytics.loggingReminderSet).not.toHaveBeenCalled();
     });
 
-    it('leaves a current-content reminder alone', async () => {
+    it('leaves a current-content reminder in the active language alone', async () => {
         storage['logging-reminder:v1:a'] = JSON.stringify({ enabled: true, hour: 21, minute: 0 });
-        scheduled.mockResolvedValue([{ identifier: 'daily-log:a', content: { data: { action: 'scan_expenses', v: 2 } } }]);
+        scheduled.mockResolvedValue([{ identifier: 'daily-log:a', content: { data: { action: 'scan_expenses', v: 2, lang: 'en' } } }]);
         await restoreLoggingReminder('a');
         expect(schedule).not.toHaveBeenCalled();
+    });
+
+    it('reschedules a current-version reminder scheduled in another language', async () => {
+        storage['logging-reminder:v1:a'] = JSON.stringify({ enabled: true, hour: 21, minute: 0 });
+        scheduled.mockResolvedValue([{ identifier: 'daily-log:a', content: { data: { action: 'scan_expenses', v: 2, lang: 'de' } } }]);
+        await restoreLoggingReminder('a');
+        expect(schedule).toHaveBeenCalledWith(expect.objectContaining({
+            identifier: 'daily-log:a',
+            trigger: { type: 'daily', hour: 21, minute: 0 },
+            content: expect.objectContaining({ data: { action: 'scan_expenses', v: 2, lang: 'en' } }),
+        }));
+        expect(requestPerms).not.toHaveBeenCalled();
+    });
+
+    it('after the app language changes, reschedules in the new language', async () => {
+        storage['logging-reminder:v1:a'] = JSON.stringify({ enabled: true, hour: 21, minute: 0 });
+        scheduled.mockResolvedValue([{ identifier: 'daily-log:a', content: { data: { action: 'scan_expenses', v: 2, lang: 'en' } } }]);
+        setActiveTranslationLanguage('de');
+        try {
+            await restoreLoggingReminder('a');
+        } finally {
+            setActiveTranslationLanguage('en');
+        }
+        expect(schedule).toHaveBeenCalledTimes(1);
+        expect(schedule.mock.calls[0][0].content.data).toEqual({ action: 'scan_expenses', v: 2, lang: 'de' });
     });
 
     it('does nothing when the reminder cannot be delivered', async () => {

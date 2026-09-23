@@ -14,7 +14,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import { Analytics } from './analytics';
-import { translateUiString } from './i18n/translationStore';
+import { getActiveTranslationLanguage, translateUiString } from './i18n/translationStore';
 import {
     canDeliver,
     getNotificationPermissionState,
@@ -35,7 +35,10 @@ export interface LoggingReminder {
 /**
  * Bump when the scheduled content changes. A scheduled reminder whose
  * `data.v` differs is rescheduled on the next restore, so existing users get
- * the new copy without touching their settings.
+ * the new copy without touching their settings. The copy is translated when
+ * it is scheduled, so `data.lang` records the language too: a reminder
+ * scheduled in another language is rescheduled the same way after the user
+ * changes the app language.
  */
 export const REMINDER_CONTENT_VERSION = 2;
 export const DEFAULT_REMINDER = { hour: 20, minute: 30 } as const;
@@ -80,7 +83,7 @@ async function persistReminder(
                 sound: 'default',
                 // Routed at tap time (scanner or quick add), so the action
                 // stays the same across content versions.
-                data: { action: 'scan_expenses', v: REMINDER_CONTENT_VERSION },
+                data: { action: 'scan_expenses', v: REMINDER_CONTENT_VERSION, lang: getActiveTranslationLanguage() },
             },
             trigger: { type: Notifications.SchedulableTriggerInputTypes.DAILY, hour: value.hour, minute: value.minute },
         });
@@ -112,18 +115,29 @@ export async function saveLoggingReminder(
 }
 
 /**
- * Restore after sign-in (sign-out clears OS schedules) or after a content
- * change, without permission prompts. Only a stored, enabled reminder that
- * can deliver is touched; it is rescheduled when missing or on old content.
+ * Restore after sign-in (sign-out clears OS schedules), after a content
+ * change or after a language change, without permission prompts. Only a
+ * stored, enabled reminder that can deliver is touched; it is rescheduled
+ * when missing, on old content, or in a language other than the app's.
+ *
+ * Deliberate departure from BUILD_SPEC §5.9/§6 W4.1 (which reschedules
+ * through saveLoggingReminder): a restore does NOT send
+ * logging_reminder_set. It is not a user choice, and Home calls this on
+ * every focus, so tracking it would log a source:'settings' event each time
+ * a reminder is rescheduled after sign-in, a content bump or a language
+ * change. logging_reminder_set counts choices (the sign-up default and the
+ * settings screen) only.
  */
 export async function restoreLoggingReminder(userId: string): Promise<void> {
     const value = await loadLoggingReminder(userId);
     if (!value?.enabled || !canDeliver(await getNotificationPermissionState())) return;
     const scheduled = await Notifications.getAllScheduledNotificationsAsync();
     const item = scheduled.find(entry => entry.identifier === id(userId));
-    const version = (item?.content?.data as { v?: unknown } | null | undefined)?.v;
-    // A restore is not a user choice, so it is not tracked as one.
-    if (!item || version !== REMINDER_CONTENT_VERSION) await persistReminder(userId, value, { prompt: false, track: false });
+    const data = item?.content?.data as { v?: unknown; lang?: unknown } | null | undefined;
+    const stale = !item
+        || data?.v !== REMINDER_CONTENT_VERSION
+        || data?.lang !== getActiveTranslationLanguage();
+    if (stale) await persistReminder(userId, value, { prompt: false, track: false });
 }
 
 /**

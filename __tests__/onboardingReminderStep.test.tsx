@@ -3,13 +3,15 @@
  * decision D14).
  *
  * Pins:
- *   - on mount it records the ask, then sets up the quiet default reminder
+ *   - on mount it records the ask, then sets up the quiet default reminder and,
+ *     once quiet can deliver, registers the push token (AuthContext's sign-in
+ *     attempt ran before quiet permission existed)
  *   - quiet (or Android 'none') renders one "Allow notifications" button and a
- *     quiet "Not now"
+ *     quiet "Not now"; quiet promises the daily reminder, 'none' only offers it
  *   - full or denied has nothing to offer: it tracks 'skipped' and finishes
  *   - Allow asks for full permission, keeps the reminder, registers the push
  *     token, mirrors the state, then finishes; a decline never registers
- *   - Not now finishes and never prompts
+ *   - Not now finishes and never prompts; a quiet user still has a push token
  *   - no user (or an anonymous one) finishes at once, touching nothing
  */
 import React from 'react';
@@ -43,7 +45,8 @@ const ensureDefault = ensureDefaultLoggingReminder as jest.Mock;
 const requestFull = requestFullPermission as jest.Mock;
 const track = Analytics.onboardingReminderStep as jest.Mock;
 
-const H1 = /We’ll remind you at .+ to log today\./;
+const H1 = /We’ll remind you every day at .+ to log what you spent\./;
+const NONE_H1 = /Want a reminder every day at .+\?/;
 const QUIET_BODY = 'Allow notifications so the reminder shows on your lock screen. You can change the time in Profile.';
 const NONE_BODY = 'Allow notifications so we can remind you.';
 
@@ -73,6 +76,7 @@ test('quiet permission renders the step, after recording the ask and setting up 
         .toBeLessThan(ensureDefault.mock.invocationCallOrder[0]);
     expect(onFinish).not.toHaveBeenCalled();
     expect(requestFull).not.toHaveBeenCalled();
+    expect(registerPushToken).toHaveBeenCalledWith('u1');
 });
 
 test('nothing renders until the permission state is known', async () => {
@@ -85,10 +89,14 @@ test('nothing renders until the permission state is known', async () => {
     expect(ui.getByText(H1)).toBeTruthy();
 });
 
-test('Android (no quiet level) shows the plain ask', async () => {
+test('Android (no quiet level) offers the reminder instead of promising one', async () => {
     ensureDefault.mockResolvedValue('none');
     const { ui } = await renderStep();
     await waitFor(() => expect(ui.getByText(NONE_BODY)).toBeTruthy());
+    // Nothing is scheduled in 'none', so the headline must not say it is.
+    expect(ui.getByText(NONE_H1)).toBeTruthy();
+    expect(ui.queryByText(H1)).toBeNull();
+    expect(registerPushToken).not.toHaveBeenCalled();
 });
 
 test.each(['full', 'denied'] as const)('%s permission has nothing to offer: tracks skipped and finishes', async state => {
@@ -97,6 +105,8 @@ test.each(['full', 'denied'] as const)('%s permission has nothing to offer: trac
     await waitFor(() => expect(onFinish).toHaveBeenCalledTimes(1));
     expect(track).toHaveBeenCalledWith({ action: 'skipped', state });
     expect(ui.queryByLabelText('Allow notifications')).toBeNull();
+    if (state === 'full') expect(registerPushToken).toHaveBeenCalledWith('u1');
+    else expect(registerPushToken).not.toHaveBeenCalled();
 });
 
 test('Allow asks for full permission, keeps the reminder, registers the push token and finishes', async () => {
@@ -113,7 +123,7 @@ test('Allow asks for full permission, keeps the reminder, registers the push tok
     expect(track).toHaveBeenCalledWith({ action: 'allow', state: 'full' });
 });
 
-test('declining the OS prompt still finishes, without a push token or a second reminder setup', async () => {
+test('declining the OS prompt still finishes, without a second push token or reminder setup', async () => {
     requestFull.mockResolvedValue('denied');
     const { ui, onFinish } = await renderStep();
     await waitFor(() => expect(ui.getByLabelText('Allow notifications')).toBeTruthy());
@@ -122,12 +132,13 @@ test('declining the OS prompt still finishes, without a push token or a second r
 
     await waitFor(() => expect(onFinish).toHaveBeenCalledTimes(1));
     expect(ensureDefault).toHaveBeenCalledTimes(1);
-    expect(registerPushToken).not.toHaveBeenCalled();
+    // Only the mount's quiet registration; nothing after the decline.
+    expect(registerPushToken).toHaveBeenCalledTimes(1);
     expect(syncNotificationStateToProfile).toHaveBeenCalledWith('u1');
     expect(track).toHaveBeenCalledWith({ action: 'allow', state: 'denied' });
 });
 
-test('Not now finishes and keeps the quiet reminder, without prompting', async () => {
+test('Not now after quiet finishes without prompting, and the account already has a push token', async () => {
     const { ui, onFinish } = await renderStep();
     await waitFor(() => expect(ui.getByLabelText('Not now')).toBeTruthy());
 
@@ -136,7 +147,10 @@ test('Not now finishes and keeps the quiet reminder, without prompting', async (
     expect(onFinish).toHaveBeenCalledTimes(1);
     expect(track).toHaveBeenCalledWith({ action: 'not_now', state: 'quiet' });
     expect(requestFull).not.toHaveBeenCalled();
-    expect(registerPushToken).not.toHaveBeenCalled();
+    // Lifecycle pushes (d1_log) read push_tokens: a quiet user who taps
+    // "Not now" must not wait for the next foreground to be reachable.
+    expect(registerPushToken).toHaveBeenCalledTimes(1);
+    expect(registerPushToken).toHaveBeenCalledWith('u1');
 });
 
 test('no user finishes once and touches nothing', async () => {

@@ -1,11 +1,14 @@
 -- profiles.notification_state / notification_state_at / logging_reminder_minutes
 --
--- WHY: the server cannot tell who can actually receive a push or a local
--- reminder. push_tokens only exists for FULL permission, and iOS provisional
--- ("quiet") permission — which the sign-up reminder step now requests with no
--- pop-up — delivers to Notification Centre without ever producing a prompt.
--- The client mirrors its permission state and the daily logging reminder time
--- here so activation metrics and lifecycle targeting can read them.
+-- WHY: the server cannot tell HOW a user receives a push or a local reminder.
+-- push_tokens exists for any deliverable permission (full or quiet: the client
+-- registers a token whenever lib/notificationPermission.ts canDeliver() is
+-- true), so it cannot tell a lock-screen user from a Notification-Centre-only
+-- user; notification_state can. iOS provisional ("quiet") permission, which
+-- the sign-up reminder step now requests with no pop-up, delivers silently to
+-- Notification Centre only. The client mirrors its permission state and the
+-- daily logging reminder time here so activation metrics and lifecycle
+-- targeting can read them.
 --
 -- Written by the client, best-effort, through
 -- lib/notificationPermission.ts syncNotificationStateToProfile() with

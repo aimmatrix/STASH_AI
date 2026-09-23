@@ -37,7 +37,10 @@ const OnboardingScreen = () => {
     return (
         <View style={styles.container}>
             {step === 'remind'
-                // Top edge only: the step's PlanFooter pads the bottom itself.
+                // Top edge only: the step's PlanFooter pads the bottom itself
+                // (Math.max(insets.bottom, 34)). BUILD_SPEC §6 W4.6 wrote all
+                // edges, which would pad the home indicator twice; a single
+                // bottom inset here is intended, not a regression.
                 ? <SafeAreaView style={{ flex: 1 }} edges={['top']}><ReminderStep onFinish={handleComplete} /></SafeAreaView>
                 : <PlanOnboardingFlow onComplete={() => setStep('remind')} />}
         </View>

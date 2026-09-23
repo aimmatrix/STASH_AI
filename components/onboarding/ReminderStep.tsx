@@ -8,7 +8,23 @@
 //
 // Nothing to offer (already full, or denied, which only Settings can undo)
 // means the step finishes without rendering. Android has no quiet level: the
-// state stays 'none' until "Allow" shows the Android 13 prompt.
+// state stays 'none' until "Allow" shows the Android 13 prompt. In 'none'
+// nothing is scheduled yet, so the headline is an offer, not a promise.
+//
+// Deliberate departures from BUILD_SPEC §6 W4.6/W4.7 (recorded for W11):
+//   - An anonymous session is treated like no user: the step finishes at once
+//     and sets up nothing, because an anonymous id must never own a reminder
+//     or a push token. It cannot happen in practice (PlanOnboardingFlow signs
+//     the anonymous session out before the plan is saved to a real account).
+//   - When the mount leaves the device able to deliver (quiet), the push token
+//     is registered here. AuthContext registers at SIGNED_IN, which runs
+//     before quiet permission exists, so without this a quiet user who taps
+//     "Not now" has no push_tokens row until the next foreground and misses
+//     lifecycle-push's d1_log.
+//   - The headline says "every day" (the trigger is DAILY, and a sign-up after
+//     20:30 gets its first reminder tomorrow) and is an offer in 'none'.
+//   - app/(auth)/onboarding.tsx wraps this step in a top-edge-only
+//     SafeAreaView: PlanFooter already pads the bottom inset.
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
@@ -68,6 +84,9 @@ export function ReminderStep({ onFinish }: ReminderStepProps) {
             // budget as Home's pre-prompt so the two never double up.
             await recordPrepromptShown();
             const s = await ensureDefaultLoggingReminder(userId, { askQuiet: true });
+            // Quiet permission arrived after AuthContext's sign-in attempt, so
+            // register now; lifecycle pushes read push_tokens.
+            if (canDeliver(s)) void registerPushToken(userId).catch(() => {});
             if (!alive) return;
             if (s === 'full' || s === 'denied') {
                 trackStep('skipped', s);
@@ -119,7 +138,9 @@ export function ReminderStep({ onFinish }: ReminderStepProps) {
             <ScrollView style={p.scroll} contentContainerStyle={p.scrollContent} showsVerticalScrollIndicator={false}>
                 <View style={p.stack10}>
                     <Text style={p.h1} translate={false}>
-                        {tf('We’ll remind you at {time} to log today.', { '{time}': time })}
+                        {state === 'quiet'
+                            ? tf('We’ll remind you every day at {time} to log what you spent.', { '{time}': time })
+                            : tf('Want a reminder every day at {time}?', { '{time}': time })}
                     </Text>
                     <Text style={p.body16}>
                         {state === 'quiet'
