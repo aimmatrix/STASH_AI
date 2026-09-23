@@ -82,7 +82,7 @@ describe('conversational AI response style', () => {
 
     it('gives Solon a decision playbook and a machine-readable verdict', () => {
         const solonBlock = atlasPromptSource.slice(
-            atlasPromptSource.indexOf('const solonSystemPrompt = `'),
+            atlasPromptSource.indexOf("const staticCore = `${personaIdentity('solon')}"),
             atlasPromptSource.indexOf('const modeLine = isSolonVoiceCall'),
         );
 
@@ -106,7 +106,8 @@ describe('conversational AI response style', () => {
         expect(atlasResponseSource).toContain("export const SOLON_VERDICTS = ['go', 'wait', 'skip'] as const;");
         expect(atlasResponseSource).toContain('function sanitizeSolonVerdict(raw: unknown)');
         expect(proxySource).toContain('result = finalizeAtlasResponse(');
-        expect(atlasResponseSource).toContain('envelope = withValidatedProposal(envelope, d.allowActionProposal, d.persona, input.shoppingContext ?? null);');
+        // The atlas_chat finaliser clamps Solon's verdict and strips Atlas's.
+        expect(atlasResponseSource).toContain("if (d.persona === 'solon') env.verdict = sanitizeSolonVerdict(env.verdict);\n    else delete env.verdict;");
         const validator = atlasResponseSource.slice(
             atlasResponseSource.indexOf('function withValidatedProposal('),
             atlasResponseSource.indexOf('function sliceJsonEnvelope('),

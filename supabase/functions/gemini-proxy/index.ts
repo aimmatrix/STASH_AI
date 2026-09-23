@@ -29,18 +29,24 @@ import {
 // models retire silently" gotcha).
 import {
     DEFAULT_GEMINI_MODEL,
+    GEMINI_CALL_BUDGETS,
     GEMINI_CALL_TIMEOUT_MS,
     GEMINI_VISION_TIMEOUT_MS,
     LITE_GEMINI_MODEL,
+    modelFor,
+    type CallBudget,
 } from '../_shared/geminiModel.ts';
 import { generateWithModelFallback, type GeminiCallResult } from '../_shared/geminiCall.ts';
+import { GeminiRestClient } from '../_shared/geminiRest.ts';
+import { clientBuildMeta, geminiResponseText, mergeMeta } from '../_shared/aiTelemetry.ts';
+import { fetchUserSignals, summarizeSignalsForTelemetry, type UserSignals, type UserSignalsDb } from '../_shared/userSignals.ts';
 import { languageDirective, makeProfileLanguageGetter } from '../_shared/language.ts';
 import { withTimeout } from '../_shared/withTimeout.ts';
 import { regionAdviceFor } from '../_shared/regionAdvice.ts';
 import { personaCore, personaIdentity } from '../_shared/personaCore.ts';
 import { normalizeSolonCharacter, type SolonCharacter } from '../_shared/solonCharacters.ts';
 import { buildAtlasRequest, deriveAtlasTurn, type AtlasTurnInput } from '../_shared/atlasPrompt.ts';
-import { CANONICAL_CATEGORIES, finalizeAtlasResponse, sliceJsonEnvelope } from '../_shared/atlasResponse.ts';
+import { CANONICAL_CATEGORIES, finalizeAtlasResponse, purchaseFallbackEnvelope, sliceJsonEnvelope } from '../_shared/atlasResponse.ts';
 import { resolveGroundedLinks } from '../_shared/grounding.ts';
 
 // The vision actions legitimately carry up to six base64 images, so the HTTP
@@ -51,6 +57,24 @@ const MAX_HTTP_BODY_BYTES = 50 * 1024 * 1024;
 const MAX_TEXT_PAYLOAD_CHARS = 250_000;
 const MAX_CHAT_HISTORY_ITEMS = 50;
 const MAX_USER_MESSAGE_CHARS = 8_000;
+
+/**
+ * An Atlas tool turn runs up to three model calls plus Places searches inside
+ * one attempt, so its first attempt gets longer than a plain text turn; the
+ * total still ends inside the text client's 30 s race.
+ */
+const ATLAS_TOOL_CALL_BUDGET = { attemptMs: 16_000, totalMs: 25_000 } as const;
+/** A malformed Atlas reply is regenerated only when at least this much of the budget is left. */
+const ATLAS_RETRY_HEADROOM_MS = 6_000;
+
+function parsesAsJsonObject(text: string): boolean {
+    try {
+        const parsed = JSON.parse(text);
+        return !!parsed && typeof parsed === 'object' && !Array.isArray(parsed);
+    } catch {
+        return false;
+    }
+}
 
 async function readJsonBodyBounded(req: Request): Promise<unknown> {
     if (!req.body) throw new AuthError(400, 'Missing request body');
@@ -293,6 +317,9 @@ Deno.serve(async (req: Request) => {
     // like complaint_draft's refundFreeDraft, and equally best-effort: a missing
     // RPC logs and continues rather than turning a bad reply into a 500.
     let refundAtlasMessage: (() => Promise<void>) | null = null;
+    // The Atlas call budget counts from here, so auth and context reads eat
+    // into it rather than pushing the reply past the client's race.
+    const requestStartedAt = Date.now();
 
     try {
         if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405, req);
@@ -321,6 +348,19 @@ Deno.serve(async (req: Request) => {
         if (!action || !payload) return json({ error: 'Missing action or payload' }, 400, req);
         if (typeof action !== 'string') return json({ error: 'action must be a string' }, 400, req);
         assertPayloadBounds(action, payload);
+
+        // User signals for atlas_chat start now and run alongside the quota
+        // checks and profile reads. Never throws; settles within ~900 ms.
+        const userSignalsPromise: Promise<UserSignals | null> | null = action === 'atlas_chat'
+            ? fetchUserSignals(authContext.serviceClient as unknown as UserSignalsDb, authContext.user.id, {
+                now: new Date(),
+                currencyCode: typeof payload.currency_code === 'string' ? payload.currency_code : null,
+                currentMessage: typeof payload.userMessage === 'string' ? payload.userMessage : null,
+                historyTexts: (Array.isArray(payload.history) ? payload.history : [])
+                    .filter((h: any) => h?.role === 'user')
+                    .map((h: any) => (typeof h?.parts?.[0]?.text === 'string' ? h.parts[0].text : '')),
+            }).catch(() => null)
+            : null;
 
         // Burst limit BEFORE any provider call. Entitlement says who may call,
         // not how fast: Pro's Atlas quota is int4-max, so without this one
@@ -1132,6 +1172,9 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                     ? await getProfileSolonCharacter()
                     : 'solon';
                 const coachIntensity = await getProfileCoachIntensity();
+                const atlasLanguageDirective = await languageDirectiveForUser();
+                // Started right after auth; by now it has usually settled.
+                const userSignals = userSignalsPromise ? await userSignalsPromise : null;
                 const atlasTurn: AtlasTurnInput = {
                     persona,
                     voiceCall: isSolonVoiceCall,
@@ -1152,21 +1195,31 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                     shoppingContext: atlasShoppingContext,
                     coachIntensity,
                     solonCharacter,
-                    languageDirective: await languageDirectiveForUser(),
+                    languageDirective: atlasLanguageDirective,
                     now: Date.now(),
+                    clientCaps: payload.client_caps,
+                    userSignals,
+                    chipId: typeof payload.chip_id === 'string' ? payload.chip_id : null,
                 };
                 atlasTurnInput = atlasTurn;
-                const { includedUkTaxHelper, budgetMealsOk, nearbyToolOk } = deriveAtlasTurn(atlasTurn);
-                // The whole prompt and model config are pure functions of the
-                // turn — see _shared/atlasPrompt.ts.
-                const atlasRequest = buildAtlasRequest(atlasTurn, { model: DEFAULT_GEMINI_MODEL });
+                const atlasDerived = deriveAtlasTurn(atlasTurn);
+                const { includedUkTaxHelper, budgetMealsOk, nearbyToolOk } = atlasDerived;
+                // The model is a runtime secret (ATLAS_GEMINI_MODEL), so a switch
+                // or rollback is `supabase secrets set`, not a redeploy. The whole
+                // prompt and model config are pure functions of the turn — see
+                // _shared/atlasPrompt.ts.
+                const atlasModel = modelFor('atlas', Deno.env);
+                const atlasRequest = buildAtlasRequest(atlasTurn, { model: atlasModel });
                 const systemPrompt = atlasRequest.systemInstruction;
+                const atlasPromptChars = systemPrompt.length + String(userMessage ?? '').length;
 
                 console.log('[gemini-proxy] system prompt', {
                     persona,
                     regionCode,
                     includedUkTaxHelper,
                     roastMode,
+                    intent: atlasDerived.intent.primary,
+                    chars: systemPrompt.length,
                 });
                 systemPromptDebug = {
                     persona,
@@ -1174,182 +1227,268 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                     includedUkTaxHelper,
                 };
 
-                // Tools are Atlas-only: Solon (voice) has no tool guidance in its
-                // prompt and must keep strict-JSON enforcement for TTS replies.
-                // Nearby search still needs a location pin + Places key; budget
-                // meals is a pure local lookup and must NOT be gated on location.
-                if (atlasRequest.path === 'tools') {
-                    // Tool-enabled path. Gemini rejects responseMimeType
-                    // 'application/json' when tools are declared, so this branch
-                    // relies on prompt discipline for the envelope and repairs
-                    // fences server-side (same brace-slice as the complaint case).
-                    // Malformed envelopes with no tool result regenerate once via
-                    // the strict JSON path below, so reliability doesn't regress.
-                    // Roast turns skip tools entirely: they need temp 0.9 + 8192
-                    // tokens (see the strict path), and a roast never needs a tool.
-                    let budgetMealsRan = false;
-                    let budgetMealsPayload: Record<string, unknown> | null = null;
-                    const toolRes = await runModel(
-                        DEFAULT_GEMINI_MODEL,
-                        {
-                            systemInstruction: systemPrompt,
-                            tools: atlasRequest.tools,
-                            toolConfig: atlasRequest.toolConfig,
-                            generationConfig: atlasRequest.generationConfig,
+                // REST, not the SDK: the SDK sends tool results as role
+                // "function", which every Gemini 3.x model rejects with a 400,
+                // so a nearby / budget-meals turn would fail on 3.x.
+                const atlasAI = new GeminiRestClient(apiKey);
+                // Budgets fit the client races (voice 20 s, text 30 s) with one
+                // retry; a tool turn gets a longer first attempt for its rounds.
+                const atlasBudget: CallBudget = isSolonVoiceCall
+                    ? GEMINI_CALL_BUDGETS.voice
+                    : atlasRequest.path === 'tools' ? ATLAS_TOOL_CALL_BUDGET : GEMINI_CALL_BUDGETS.text;
+                const purchaseVerdict = atlasDerived.purchaseCheck?.verdict ?? null;
+                const atlasMeta = mergeMeta(
+                    clientBuildMeta(payload.client_build, req.headers.get('user-agent')),
+                    {
+                        caps_declared: atlasDerived.capsDeclared,
+                        caps: [...atlasDerived.caps].sort(),
+                        allowed_kinds: atlasDerived.allowedKinds,
+                        intent: atlasDerived.intent.primary,
+                        prompt_chars: systemPrompt.length,
+                        path: atlasRequest.path,
+                        voice: isSolonVoiceCall,
+                        persona,
+                        signals_ok: !!userSignals && userSignals.failed.length === 0,
+                        purchase_verdict: atlasDerived.purchase ? (purchaseVerdict ?? 'unknown') : null,
+                        purchase_reason: atlasDerived.purchaseCheck?.reason_code ?? null,
+                        fx_dropped: atlasDerived.fxDropped,
+                    },
+                    summarizeSignalsForTelemetry(userSignals),
+                );
+                // One model attempt (or one whole tool loop) with fallback,
+                // budgets and the quality flags of the reply the client gets.
+                const runAtlasModel = (
+                    modelOpts: Record<string, unknown>,
+                    run: (model: any) => Promise<GeminiCallResult>,
+                    path: 'tools' | 'json',
+                ): Promise<GeminiCallResult> => generateWithModelFallback(
+                    atlasAI,
+                    atlasModel,
+                    modelOpts,
+                    run,
+                    {
+                        serviceClient: authContext.serviceClient,
+                        userId: authContext.user.id,
+                        action,
+                        promptChars: atlasPromptChars,
+                        meta: atlasMeta,
+                        annotate: (res) => {
+                            const t = finalizeAtlasResponse(
+                                { text: geminiResponseText(res?.response), path },
+                                atlasTurn,
+                                { nearbyReplyState, placesData: atlasPlacesData },
+                            ).telemetry;
+                            return {
+                                parseOk: t.parseOk,
+                                meta: {
+                                    raw_type: t.rawType,
+                                    raw_kinds: t.rawKinds,
+                                    invented_kinds: t.inventedKinds,
+                                    final_kind: t.finalKind,
+                                    claim_flag: t.claimFlag,
+                                    claim_rewritten: t.claimRewritten,
+                                    proposal_dropped: t.proposalDropped,
+                                    downgraded_from: t.downgradedFrom,
+                                    set_balance: t.setBalance,
+                                    affordability_result: t.affordabilityResult,
+                                    text_fallback: t.textFallback,
+                                    reply_shape: t.shape,
+                                },
+                            };
                         },
-                        // The whole tool loop runs inside `run`, so a retired
-                        // primary model is retried by rebuilding the chat session
-                        // on the fallback rather than replaying a dead handle.
-                        async (model) => {
-                            atlasPlacesData = null;
-                            if (nearbyReplyState) { nearbyReplyState.attempted = false; nearbyReplyState.failed = false; }
-                            budgetMealsRan = false;
-                            budgetMealsPayload = null;
-                            const turn = await withTimeout(
-                                startNearbyToolTurn(model, history, userMessage, atlasRequest.requiredFirstTool),
-                                GEMINI_CALL_TIMEOUT_MS, `${action}:tool`,
-                            );
-                            const chat = turn.chat;
-                            // Billed-call cap: at most 2 Places searches per request,
-                            // however many find_nearby_food calls the model emits.
-                            let nearbySearchCount = 0;
-                            let res: any = turn.res;
-                            // Cap tool rounds at 2 — one search + one refinement is plenty;
-                            // anything more is the model looping.
-                            for (let round = 0; round < 2; round++) {
-                                const calls = typeof res.response.functionCalls === 'function' ? (res.response.functionCalls() ?? []) : [];
-                                // Either tool may be called in a round (and both, if the
-                                // model asks "where can I eat out AND what can I cook").
-                                const handled = calls.filter(
-                                    (c: any) => c?.name === 'find_nearby_food' || c?.name === 'plan_budget_meals',
+                    },
+                    false,
+                    { thinking: 'minimal', retryTransient: true, budget: atlasBudget, startedAt: requestStartedAt },
+                );
+
+                try {
+                    // Tools are declared only on food turns (Atlas, not roast):
+                    // nearby search needs a location pin + Places key; budget meals
+                    // is a pure local lookup and must NOT be gated on location.
+                    if (atlasRequest.path === 'tools') {
+                        // On 2.5 JSON mode is off with tools, so the envelope is
+                        // prompt-enforced and repaired server-side (brace-slice);
+                        // 3.x keeps JSON mode alongside the tools. A malformed
+                        // envelope with no tool result regenerates once via the
+                        // strict JSON path below.
+                        let budgetMealsRan = false;
+                        let budgetMealsPayload: Record<string, unknown> | null = null;
+                        const toolRes = await runAtlasModel(
+                            {
+                                systemInstruction: systemPrompt,
+                                tools: atlasRequest.tools,
+                                toolConfig: atlasRequest.toolConfig,
+                                generationConfig: atlasRequest.generationConfig,
+                            },
+                            // The whole tool loop runs inside `run`, so a failed
+                            // primary model is retried by rebuilding the chat
+                            // session on the fallback rather than replaying a dead handle.
+                            async (model) => {
+                                atlasPlacesData = null;
+                                if (nearbyReplyState) { nearbyReplyState.attempted = false; nearbyReplyState.failed = false; }
+                                budgetMealsRan = false;
+                                budgetMealsPayload = null;
+                                const turn = await withTimeout(
+                                    startNearbyToolTurn(model, history, userMessage, atlasRequest.requiredFirstTool),
+                                    GEMINI_CALL_TIMEOUT_MS, `${action}:tool`,
                                 );
-                                if (handled.length === 0) break;
-                                const toolResponses: any[] = [];
-                                for (const call of handled) {
-                                    if (call.name === 'plan_budget_meals') {
-                                        if (!budgetMealsOk) {
-                                            // Undeclared outside GB; never act on a
-                                            // hallucinated call.
+                                const chat = turn.chat;
+                                // Billed-call cap: at most 2 Places searches per request,
+                                // however many find_nearby_food calls the model emits.
+                                let nearbySearchCount = 0;
+                                let res: any = turn.res;
+                                // Cap tool rounds at 2 — one search + one refinement is plenty;
+                                // anything more is the model looping.
+                                for (let round = 0; round < 2; round++) {
+                                    const calls = typeof res.response.functionCalls === 'function' ? (res.response.functionCalls() ?? []) : [];
+                                    // Either tool may be called in a round (and both, if the
+                                    // model asks "where can I eat out AND what can I cook").
+                                    const handled = calls.filter(
+                                        (c: any) => c?.name === 'find_nearby_food' || c?.name === 'plan_budget_meals',
+                                    );
+                                    if (handled.length === 0) break;
+                                    const toolResponses: any[] = [];
+                                    for (const call of handled) {
+                                        if (call.name === 'plan_budget_meals') {
+                                            if (!budgetMealsOk) {
+                                                // Undeclared outside GB; never act on a
+                                                // hallucinated call.
+                                                toolResponses.push({
+                                                    functionResponse: { name: 'plan_budget_meals', response: { error: 'unavailable_region' } },
+                                                });
+                                                continue;
+                                            }
+                                            // Pure local lookup over the UK staples price table —
+                                            // no network, so no failure path to guard.
+                                            // Stored halal-only is a server-enforced
+                                            // constraint. Prompting the model to pass
+                                            // it is not enough: a missed argument
+                                            // must never surface non-halal meals.
+                                            const meals = executeBudgetMeals(call.args ?? {}, {
+                                                requiredDietary: atlasHalalOnly === true ? ['halal'] : [],
+                                            });
+                                            if (!('error' in meals.model_payload)) {
+                                                budgetMealsRan = true;
+                                                budgetMealsPayload = meals.model_payload;
+                                            }
                                             toolResponses.push({
-                                                functionResponse: { name: 'plan_budget_meals', response: { error: 'unavailable_region' } },
+                                                functionResponse: { name: 'plan_budget_meals', response: meals.model_payload },
                                             });
                                             continue;
                                         }
-                                        // Pure local lookup over the UK staples price table —
-                                        // no network, so no failure path to guard.
-                                        // Stored halal-only is a server-enforced
-                                        // constraint. Prompting the model to pass
-                                        // it is not enough: a missed argument
-                                        // must never surface non-halal meals.
-                                        const meals = executeBudgetMeals(call.args ?? {}, {
-                                            requiredDietary: atlasHalalOnly === true ? ['halal'] : [],
-                                        });
-                                        if (!('error' in meals.model_payload)) {
-                                            budgetMealsRan = true;
-                                            budgetMealsPayload = meals.model_payload;
+                                        // nearbyToolOk implies a Places key ('on' is only set
+                                        // with one); the key check narrows its type here.
+                                        if (!nearbyToolOk || !nearbyReq || !placesApiKey) {
+                                            // Undeclared tools shouldn't be called, but never
+                                            // crash on a hallucinated call with no location.
+                                            toolResponses.push({
+                                                functionResponse: { name: 'find_nearby_food', response: { error: 'location_unavailable' } },
+                                            });
+                                            continue;
                                         }
+                                        if (nearbySearchCount >= 2) {
+                                            // The round cap alone doesn't bound this: one
+                                            // round can carry several find_nearby_food
+                                            // calls, each a billed Enterprise-SKU request.
+                                            toolResponses.push({
+                                                functionResponse: {
+                                                    name: 'find_nearby_food',
+                                                    response: { error: 'search_limit_reached', note: 'Nearby search limit reached for this message. Answer with the results you already have — do NOT invent venues.' },
+                                                },
+                                            });
+                                            continue;
+                                        }
+                                        nearbySearchCount++;
+                                        const exec = await executeNearbyFoodSearch(
+                                            (call.args ?? {}) as Record<string, unknown>,
+                                            nearbyReq.lat,
+                                            nearbyReq.lng,
+                                            placesApiKey,
+                                            { askerCurrencyCode: atlasCurrencyCode, halalOnly: atlasHalalOnly === true },
+                                        );
+                                        if (nearbyReplyState) {
+                                            nearbyReplyState.attempted = true;
+                                            nearbyReplyState.failed = !!exec.model_payload.error;
+                                        }
+                                        // Last successful search wins the card.
+                                        if (exec.places_data) atlasPlacesData = exec.places_data;
                                         toolResponses.push({
-                                            functionResponse: { name: 'plan_budget_meals', response: meals.model_payload },
+                                            functionResponse: { name: 'find_nearby_food', response: exec.model_payload },
                                         });
-                                        continue;
                                     }
-                                    // nearbyToolOk implies a Places key ('on' is only set
-                                    // with one); the key check narrows its type here.
-                                    if (!nearbyToolOk || !nearbyReq || !placesApiKey) {
-                                        // Undeclared tools shouldn't be called, but never
-                                        // crash on a hallucinated call with no location.
-                                        toolResponses.push({
-                                            functionResponse: { name: 'find_nearby_food', response: { error: 'location_unavailable' } },
-                                        });
-                                        continue;
-                                    }
-                                    if (nearbySearchCount >= 2) {
-                                        // The round cap alone doesn't bound this: one
-                                        // round can carry several find_nearby_food
-                                        // calls, each a billed Enterprise-SKU request.
-                                        toolResponses.push({
-                                            functionResponse: {
-                                                name: 'find_nearby_food',
-                                                response: { error: 'search_limit_reached', note: 'Nearby search limit reached for this message. Answer with the results you already have — do NOT invent venues.' },
-                                            },
-                                        });
-                                        continue;
-                                    }
-                                    nearbySearchCount++;
-                                    const exec = await executeNearbyFoodSearch(
-                                        (call.args ?? {}) as Record<string, unknown>,
-                                        nearbyReq.lat,
-                                        nearbyReq.lng,
-                                        placesApiKey,
-                                        { askerCurrencyCode: atlasCurrencyCode, halalOnly: atlasHalalOnly === true },
+                                    res = await withTimeout(
+                                        chat.sendMessage(toolResponses as any),
+                                        GEMINI_CALL_TIMEOUT_MS,
+                                        `${action}:tool`,
                                     );
-                                    if (nearbyReplyState) {
-                                        nearbyReplyState.attempted = true;
-                                        nearbyReplyState.failed = !!exec.model_payload.error;
-                                    }
-                                    // Last successful search wins the card.
-                                    if (exec.places_data) atlasPlacesData = exec.places_data;
-                                    toolResponses.push({
-                                        functionResponse: { name: 'find_nearby_food', response: exec.model_payload },
-                                    });
                                 }
-                                res = await withTimeout(
-                                    chat.sendMessage(toolResponses as any),
-                                    GEMINI_CALL_TIMEOUT_MS,
-                                    `${action}:tool`,
-                                );
-                            }
-                            return res;
-                        },
-                        { promptChars: systemPrompt.length + String(userMessage ?? '').length, timeout: false },
-                    );
-                    // Fence/preamble repair: slice first '{' to last '}'.
-                    const nearbyResult = sliceJsonEnvelope(toolRes.response.text());
-                    // Tools-mode can't use responseMimeType JSON, so the envelope
-                    // is prompt-enforced only. Verify it actually parses:
-                    let nearbyParsedOk = false;
-                    try { JSON.parse(nearbyResult); nearbyParsedOk = true; } catch { /* malformed */ }
-                    if (nearbyParsedOk) {
-                        result = nearbyResult;
-                        atlasReplyPath = 'tools';
-                        break;
+                                return res;
+                            },
+                            'tools',
+                        );
+                        // Fence/preamble repair: slice first '{' to last '}'.
+                        const toolText = toolRes.response.text();
+                        const nearbyResult = sliceJsonEnvelope(toolText);
+                        let nearbyParsedOk = false;
+                        try { JSON.parse(nearbyResult); nearbyParsedOk = true; } catch { /* malformed */ }
+                        if (nearbyParsedOk) {
+                            result = nearbyResult;
+                            atlasReplyPath = 'tools';
+                            break;
+                        }
+                        if (atlasPlacesData || budgetMealsRan) {
+                            // A tool ran — the card/basket carries the substance, so wrap
+                            // whatever prose came back (or a neutral line, e.g. when the
+                            // model exhausted its tool rounds and returned no text) in a
+                            // minimal valid envelope instead of dropping the reply.
+                            const fallbackText = budgetMealsPayload
+                                ? budgetMealsFallbackText(budgetMealsPayload, cs)
+                                : toolText.replace(/```[a-z]*/gi, '').trim().slice(0, 600);
+                            result = JSON.stringify({
+                                type: 'chat',
+                                text_reply: fallbackText || (atlasPlacesData ? 'Here are some nearby spots I found.' : 'I put together a budget food plan — ask me to walk through it.'),
+                            });
+                            atlasReplyPath = 'tools';
+                            break;
+                        }
+                        // No tool ran and the envelope is malformed. Regenerate
+                        // once via the strict JSON path so structured replies never
+                        // degrade just because tools were declared.
+                        console.warn('[gemini-proxy] tool-path reply failed JSON parse with no tool call — regenerating via strict JSON path');
                     }
-                    if (atlasPlacesData || budgetMealsRan) {
-                        // A tool ran — the card/basket carries the substance, so wrap
-                        // whatever prose came back (or a neutral line, e.g. when the
-                        // model exhausted its tool rounds and returned no text) in a
-                        // minimal valid envelope instead of dropping the reply.
-                        const fallbackText = budgetMealsPayload
-                            ? budgetMealsFallbackText(budgetMealsPayload, cs)
-                            : toolRes.response.text().replace(/```[a-z]*/gi, '').trim().slice(0, 600);
-                        result = JSON.stringify({
-                            type: 'chat',
-                            text_reply: fallbackText || (atlasPlacesData ? 'Here are some nearby spots I found.' : 'I put together a budget food plan — ask me to walk through it.'),
-                            simulation_data: null,
-                            cascade_data: null,
-                        });
-                        atlasReplyPath = 'tools';
-                        break;
-                    }
-                    // No search ran and the envelope is malformed — this is the
-                    // reliability regression case (a non-nearby question answered in
-                    // tools mode without JSON enforcement, e.g. affordability or
-                    // complaint). Regenerate once via the strict JSON-mime path
-                    // below so structured cards never degrade just because the
-                    // location pin is on. Costs one extra model call, rare case.
-                    console.warn('[gemini-proxy] nearby-mode reply failed JSON parse with no tool call — regenerating via strict JSON path');
-                }
 
-                const atlasRes = await runModel(
-                    DEFAULT_GEMINI_MODEL,
-                    {
-                        systemInstruction: systemPrompt,
-                        generationConfig: atlasRequest.strictGenerationConfig,
-                    },
-                    (model) => model.startChat({ history }).sendMessage(userMessage),
-                    { promptChars: systemPrompt.length + String(userMessage ?? '').length },
-                );
-                result = atlasRes.response.text();
+                    const strictTurn = () => runAtlasModel(
+                        {
+                            systemInstruction: systemPrompt,
+                            generationConfig: atlasRequest.strictGenerationConfig,
+                        },
+                        (model) => model.startChat({ history }).sendMessage(userMessage),
+                        'json',
+                    );
+                    result = (await strictTurn()).response.text();
+                    atlasReplyPath = 'json';
+                    // JSON mode still returns broken JSON now and then (a
+                    // garbled key on 3.5-flash-lite, live 2026-09-23). One more
+                    // try when the budget has room; the client would otherwise
+                    // show salvaged raw text.
+                    if (!parsesAsJsonObject(result) && Date.now() - requestStartedAt < atlasBudget.totalMs - ATLAS_RETRY_HEADROOM_MS) {
+                        console.warn('[gemini-proxy] atlas reply was not valid JSON — regenerating once');
+                        const again = (await strictTurn()).response.text();
+                        if (parsesAsJsonObject(again)) result = again;
+                    }
+                } catch (modelError) {
+                    // The model failed (timeout, 5xx, block) but Stash already
+                    // knows the answer to a purchase question: say it, rather
+                    // than turning a solved turn into an error bubble.
+                    const fallback = purchaseFallbackEnvelope(atlasTurn);
+                    if (!fallback) throw modelError;
+                    console.error('[gemini-proxy] atlas model failed — answering from the purchase check', {
+                        userId: authContext.user.id,
+                        message: modelError instanceof Error ? modelError.message : String(modelError),
+                    });
+                    result = fallback;
+                    atlasReplyPath = 'json';
+                }
                 break;
             }
 

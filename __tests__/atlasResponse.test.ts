@@ -5,14 +5,22 @@
  * telemetry the eval harness grades.
  */
 import {
+    BRAIN_FALLBACK_SENTENCES,
     CANONICAL_CATEGORIES,
+    EMPTY_REPLY_TEXT,
+    convertSetBalance,
     finalizeAtlasResponse,
+    purchaseFallbackEnvelope,
+    rewriteClaimWithoutCard,
     sanitizeActionProposal,
+    softenClaimWithCard,
     sanitizeSolonVerdict,
     sliceJsonEnvelope,
     withValidatedProposal,
+    withoutLegacyTriggerPhrases,
 } from '../supabase/functions/_shared/atlasResponse';
 import type { AtlasTurnInput } from '../supabase/functions/_shared/atlasPrompt';
+import type { UserSignals } from '../supabase/functions/_shared/userSignals';
 
 const turn = (overrides: Partial<AtlasTurnInput> = {}): AtlasTurnInput => ({
     persona: 'atlas',
@@ -36,7 +44,7 @@ const turn = (overrides: Partial<AtlasTurnInput> = {}): AtlasTurnInput => ({
     ...overrides,
 });
 const envelope = (fields: Record<string, unknown>) =>
-    JSON.stringify({ type: 'chat', text_reply: 'Tap below to confirm.', simulation_data: null, cascade_data: null, ...fields });
+    JSON.stringify({ type: 'chat', text_reply: 'That fits today.', simulation_data: null, cascade_data: null, ...fields });
 const finalEnv = (raw: Parameters<typeof finalizeAtlasResponse>[0], input = turn(), tools = {}) =>
     JSON.parse(finalizeAtlasResponse(raw, input, tools).envelope);
 
@@ -85,7 +93,7 @@ describe('sliceJsonEnvelope', () => {
 describe('finalizeAtlasResponse', () => {
     it('repairs a fenced reply on the tool path only', () => {
         const fenced = '```json\n' + envelope({}) + '\n```';
-        expect(finalEnv({ text: fenced, path: 'tools' }).text_reply).toBe('Tap below to confirm.');
+        expect(finalEnv({ text: fenced, path: 'tools' }).text_reply).toBe('That fits today.');
         const jsonPath = finalizeAtlasResponse({ text: fenced, path: 'json' }, turn());
         expect(jsonPath.envelope).toBe(fenced);
         expect(jsonPath.telemetry.parseOk).toBe(false);
@@ -150,5 +158,259 @@ describe('finalizeAtlasResponse', () => {
             shape: 'both', functionCallNames: ['plan_budget_meals'],
         });
         expect(finalizeAtlasResponse({ text: '  ' }, turn()).telemetry.shape).toBe('empty');
+    });
+});
+
+// ── Brain v2 ─────────────────────────────────────────────────────────────────
+
+const MAIN_V2_CAPS = [
+    'envelope.v1', 'type.chat', 'type.simulation', 'type.cascade', 'type.affordability', 'type.complaint', 'places.v1', 'verdict.v1',
+    'proposal.log_transaction', 'proposal.create_pot', 'proposal.contribute_to_goal', 'proposal.update_budget', 'proposal.create_goal',
+    'proposal.shopping_list', 'proposal.log_transactions', 'proposal.delete_transaction', 'proposal.edit_transaction',
+    'proposal.set_category_budget', 'affordability_result.v1',
+];
+const CINEMA_ID = '0f3c1a52-2222-4b00-8000-000000000005';
+const CHICKEN_ID = '0f3c1a52-2222-4b00-8000-000000000003';
+const signals: UserSignals = {
+    version: 1, timezone: 'Africa/Lagos', timezone_source: 'profile', today: '2026-09-24', local_time: '13:00', local_hour: 13,
+    currency: 'NGN', app_version: null,
+    activity: { expenses_today: 1, expenses_7d: 10, expenses_30d: 39, log_days_7d: 7, days_since_last_expense: 0, spent_today: 1500, other_currency_expenses_30d: 0 },
+    budgets: [],
+    recent_expenses: [
+        { id: CHICKEN_ID, date: '2026-09-23', description: 'Chicken Republic', amount: 2100, category: 'Food', currency: 'NGN' },
+        { id: CINEMA_ID, date: '2026-09-21', description: 'Cinema', amount: 3500, category: 'Entertainment', currency: 'NGN' },
+    ],
+    usual_merchants: [], memory: null, failed: [], elapsed_ms: 12,
+} as UserSignals;
+const ctx = JSON.stringify({ currency: 'NGN', wallet_balance: '₦48000.00', safe_to_spend_today: '₦1500.00', true_safe_to_spend: '₦45000.00', cashflow: { cycle_days_remaining: 7 }, current_date: 'Thursday, 24 September 2026' }, null, 2);
+const v2 = (o: Partial<AtlasTurnInput> = {}) => turn({ clientCaps: MAIN_V2_CAPS, userSignals: signals, contextJSON: ctx, ...o });
+const legacy = (o: Partial<AtlasTurnInput> = {}) => turn({ userSignals: signals, contextJSON: ctx, ...o });
+const reply = (text_reply: string, action_proposal: unknown = null, extra: Record<string, unknown> = {}) =>
+    JSON.stringify({ type: 'chat', text_reply, action_proposal, ...extra });
+
+describe('v2 proposal sanitising', () => {
+    const items = [
+        { amount: 2000, type: 'expense', description: 'Suya', category: 'Food' },
+        { amount: 500, type: 'expense', description: 'Keke', category: 'Transport' },
+    ];
+
+    it('keeps 2-8 valid log_transactions rows and kills the card on one bad row', () => {
+        expect(sanitizeActionProposal({ kind: 'log_transactions', items })).toEqual({ kind: 'log_transactions', items });
+        expect(sanitizeActionProposal({ kind: 'log_transactions', items: [...items, { amount: 0, type: 'expense', description: 'x' }] })).toBeNull();
+        expect(sanitizeActionProposal({ kind: 'log_transactions', items: [{ ...items[0], type: 'refund' }, items[1]] })).toBeNull();
+        expect(sanitizeActionProposal({ kind: 'log_transactions', items: Array(9).fill(items[0]) })).toBeNull();
+    });
+
+    it('turns a one-row log_transactions into a plain log_transaction', () => {
+        expect(sanitizeActionProposal({ kind: 'log_transactions', items: [items[0]] }))
+            .toEqual({ kind: 'log_transaction', amount: 2000, type: 'expense', description: 'Suya', category: 'Food' });
+    });
+
+    it('lets naira v2 amounts run to 100,000,000 but keeps v1 kinds at 1,000,000', () => {
+        const big = { amount: 5_000_000, type: 'expense', description: 'Rent', category: 'Housing' };
+        expect(sanitizeActionProposal({ kind: 'log_transactions', items: [big, items[0]] }, { currencyCode: 'NGN' })).not.toBeNull();
+        expect(sanitizeActionProposal({ kind: 'log_transactions', items: [big, items[0]] }, { currencyCode: 'GBP' })).toBeNull();
+        expect(sanitizeActionProposal({ kind: 'log_transaction', ...big }, { currencyCode: 'NGN' })).toBeNull();
+    });
+
+    it('sets one canonical category budget, never Savings or an unknown label', () => {
+        expect(sanitizeActionProposal({ kind: 'set_category_budget', category: 'food', monthly_limit: '45000' }))
+            .toEqual({ kind: 'set_category_budget', category: 'Food', monthly_limit: 45000 });
+        expect(sanitizeActionProposal({ kind: 'set_category_budget', category: 'Food', monthly_limit: 0 })).not.toBeNull();
+        expect(sanitizeActionProposal({ kind: 'set_category_budget', category: 'Savings', monthly_limit: 100 })).toBeNull();
+        expect(sanitizeActionProposal({ kind: 'set_category_budget', category: 'Suya', monthly_limit: 100 })).toBeNull();
+        expect(sanitizeActionProposal({ kind: 'set_category_budget', category: 'Food', monthly_limit: -1 })).toBeNull();
+    });
+
+    it('only deletes or edits a recent expense of this user, with its values from the record', () => {
+        expect(sanitizeActionProposal({ kind: 'delete_transaction', transaction_id: CINEMA_ID, description: 'Cinema night', amount: 99 }, { signals }))
+            .toEqual({ kind: 'delete_transaction', transaction_id: CINEMA_ID, description: 'Cinema', amount: 3500, date: '2026-09-21' });
+        expect(sanitizeActionProposal({ kind: 'delete_transaction', transaction_id: '0f3c1a52-2222-4b00-8000-000000000999' }, { signals })).toBeNull();
+        expect(sanitizeActionProposal({ kind: 'delete_transaction', transaction_id: CINEMA_ID })).toBeNull();
+        expect(sanitizeActionProposal({ kind: 'delete_transaction', transaction_id: 'cinema' }, { signals })).toBeNull();
+    });
+
+    it('keeps only real edit changes, and drops an edit that changes nothing or carries a bad value', () => {
+        const edit = (changes: unknown) => sanitizeActionProposal({ kind: 'edit_transaction', transaction_id: CHICKEN_ID, changes }, { signals });
+        expect(edit({ amount: 3100, category: null, description: 'Chicken Republic' }))
+            .toEqual({ kind: 'edit_transaction', transaction_id: CHICKEN_ID, description: 'Chicken Republic', amount: 2100, changes: { amount: 3100 } });
+        expect(edit({ amount: 2100, category: 'Food' })).toBeNull();
+        expect(edit({ category: 'Snacks' })).toBeNull();
+        expect(edit(null)).toBeNull();
+    });
+});
+
+describe('set_balance → a v1 log_transaction', () => {
+    it('logs the difference from the context wallet', () => {
+        expect(convertSetBalance({ target_balance: 80000 }, 48000, 'NGN').proposal)
+            .toEqual({ kind: 'log_transaction', amount: 32000, type: 'income', description: 'Balance correction', category: 'Other' });
+        expect(convertSetBalance({ target_balance: '40000' }, 48000, 'NGN').proposal).toMatchObject({ amount: 8000, type: 'expense' });
+    });
+
+    it('drops the proposal when the wallet is unknown or nothing changes', () => {
+        expect(convertSetBalance({ target_balance: 80000 }, null, 'NGN')).toEqual({ proposal: null, reason: 'wallet_unknown' });
+        expect(convertSetBalance({ target_balance: 48000 }, 48000, 'NGN')).toEqual({ proposal: null, reason: 'no_change' });
+        expect(convertSetBalance({ target_balance: 'lots' }, 48000, 'NGN').reason).toBe('invalid');
+    });
+
+    it('reaches every client as log_transaction, end to end', () => {
+        for (const input of [legacy({ userMessage: 'set my balance to ₦80,000' }), v2({ userMessage: 'set my balance to ₦80,000' })]) {
+            const out = finalizeAtlasResponse({ text: reply('Tap Confirm below to correct it.', { kind: 'set_balance', target_balance: 80000 }) }, input);
+            expect(JSON.parse(out.envelope).action_proposal).toEqual({ kind: 'log_transaction', amount: 32000, type: 'income', description: 'Balance correction', category: 'Other' });
+            expect(out.telemetry).toMatchObject({ rawKinds: ['set_balance'], inventedKinds: [], setBalance: 'ok', finalKind: 'log_transaction' });
+        }
+    });
+
+    it('asks for the balance instead of guessing when the wallet did not load', () => {
+        const out = finalEnv({ text: reply('Tap Confirm below.', { kind: 'set_balance', target_balance: 80000 }) }, legacy({ contextJSON: '{}' }));
+        expect(out.action_proposal).toBeNull();
+        expect(out.text_reply).toMatch(/can't see your current balance/);
+        expect(out.text_reply).not.toMatch(/below/i);
+    });
+});
+
+describe('capability gate and downgrade', () => {
+    const multi = { kind: 'log_transactions', items: [
+        { amount: 2000, type: 'expense', description: 'Suya', category: 'Food' },
+        { amount: 500, type: 'expense', description: 'Keke', category: 'Transport' },
+        { amount: 1500, type: 'expense', description: 'Data', category: 'Bills' },
+    ] };
+
+    it('gives a v2 client the whole multi-log card', () => {
+        const out = finalizeAtlasResponse({ text: reply('Tap Confirm below to add all three.', multi) }, v2({ userMessage: 'suya 2k, keke 500, data 1.5k' }));
+        expect(JSON.parse(out.envelope).action_proposal.kind).toBe('log_transactions');
+        expect(out.telemetry.downgradedFrom).toBeNull();
+    });
+
+    it('gives an old build the first row and names the rest in the text', () => {
+        const out = finalizeAtlasResponse({ text: reply('Tap Confirm below to add the suya.', multi) }, legacy({ userMessage: 'suya 2k, keke 500, data 1.5k' }));
+        const env = JSON.parse(out.envelope);
+        expect(env.action_proposal).toEqual({ kind: 'log_transaction', amount: 2000, type: 'expense', description: 'Suya', category: 'Food' });
+        expect(env.text_reply).toMatch(/Keke ₦500/);
+        expect(env.text_reply).toMatch(/Data ₦1,500/);
+        expect(out.telemetry.downgradedFrom).toBe('log_transactions');
+    });
+
+    it('does not repeat the rest when the model already named them', () => {
+        const text = 'Tap Confirm below to add the suya, then add the keke 500 and data 1500 with + on the Dashboard.';
+        const env = finalEnv({ text: reply(text, multi) }, legacy());
+        expect(env.text_reply).toBe(text);
+    });
+
+    it('turns a kind an old build cannot draw into honest directions, never a promise', () => {
+        const out = finalizeAtlasResponse({
+            text: reply("I've set your food budget to ₦45,000 — tap Confirm below.", { kind: 'set_category_budget', category: 'Food', monthly_limit: 45000 }),
+        }, legacy({ userMessage: 'set my food budget to 45k a month' }));
+        const env = JSON.parse(out.envelope);
+        expect(env.action_proposal).toBeNull();
+        expect(env.text_reply).not.toMatch(/I've set|below/i);
+        expect(env.text_reply).toMatch(/Weekly Budgets card on the Dashboard/);
+        expect(out.telemetry).toMatchObject({ downgradedFrom: 'set_category_budget', claimRewritten: true, proposalDropped: true });
+    });
+
+    it('never passes a v1 kind outside the inferred set to an old build', () => {
+        const env = finalEnv({ text: reply('Tap Confirm below.', { kind: 'update_budget', monthly_budget: 900 }) }, legacy());
+        expect(env.action_proposal).toBeNull();
+        const g3 = finalEnv({ text: reply('Tap Confirm below.', { kind: 'update_budget', monthly_budget: 900 }) }, legacy({ shoppingListAttached: true }));
+        expect(g3.action_proposal).toEqual({ kind: 'update_budget', monthly_budget: 900 });
+    });
+
+    it('keeps voice, Solon text and roast turns card-free even for a v2 client', () => {
+        const card = reply('Tap Confirm below.', { kind: 'log_transaction', amount: 12, description: 'Lunch' });
+        expect(finalEnv({ text: card }, v2({ persona: 'solon' })).action_proposal).toBeNull();
+        expect(finalEnv({ text: card }, v2({ persona: 'solon', voiceCall: true })).action_proposal).toBeNull();
+        expect(finalEnv({ text: card }, v2({ roastMode: true })).action_proposal).toBeNull();
+    });
+});
+
+describe('text guards', () => {
+    it('rewrites a completion claim that has no card behind it', () => {
+        const env = finalEnv({ text: reply("Done! I've logged ₦2,000 for suya.") }, legacy({ userMessage: 'I spent 2k on suya' }));
+        expect(env.text_reply).not.toMatch(/I've logged|Done/);
+        expect(env.text_reply).toMatch(/can't change/);
+    });
+
+    it('drops "tap below" when there is no card', () => {
+        expect(rewriteClaimWithoutCard('That works. Tap the button below to set it up.', null).text).toBe(
+            "That works. I can't change anything in the app from here, but you can do it yourself in a couple of taps.",
+        );
+        expect(rewriteClaimWithoutCard('Nothing to fix here.', null)).toEqual({ text: 'Nothing to fix here.', rewritten: false });
+    });
+
+    it('catches a bare "Got it, updated…" claim', () => {
+        expect(rewriteClaimWithoutCard('Got it, updated that to 3,100.', 'edit_transaction').text).toMatch(/^I can't change that from here/);
+        expect(rewriteClaimWithoutCard('Set a limit in the Weekly Budgets card.', null).rewritten).toBe(false);
+    });
+
+    it('says "prepared", not "done", while the card still waits for a tap', () => {
+        expect(softenClaimWithCard("Done, I've set your food budget to ₦45,000. Tap Confirm below.").text)
+            .toBe("I've prepared your food budget to ₦45,000. Tap Confirm below.");
+        expect(softenClaimWithCard('I have set up the ₦2,000 suya below.').text).toBe('I have prepared the ₦2,000 suya below.');
+        expect(softenClaimWithCard('Got those three logged for you. Tap Confirm below.').text).toBe('Got those three ready for you. Tap Confirm below.');
+        expect(softenClaimWithCard('Tap Confirm below to add it.')).toEqual({ text: 'Tap Confirm below to add it.', changed: false });
+        const env = finalEnv(
+            { text: reply("I've logged it — tap Confirm below.", { kind: 'log_transaction', amount: 12, description: 'Lunch' }) },
+            legacy(),
+        );
+        expect(env.text_reply).toBe("I've prepared it — tap Confirm below.");
+    });
+
+    it('rewords the old planner trigger phrases for a build without caps', () => {
+        expect(withoutLegacyTriggerPhrases('Want to set it up? You could save up for it.').text).toBe('Want to get it started? You could save for it.');
+        const env = finalEnv({ text: reply('You could save up ₦5,000 a week for it.') }, legacy());
+        expect(env.text_reply).toBe('You could save ₦5,000 a week for it.');
+        const kept = finalEnv({ text: reply('You could save up ₦5,000 a week for it.') }, v2());
+        expect(kept.text_reply).toBe('You could save up ₦5,000 a week for it.');
+    });
+
+    it('never ships a reply that equals a voice-client error sentence', () => {
+        for (const sentence of BRAIN_FALLBACK_SENTENCES) {
+            expect(finalEnv({ text: reply(sentence) }, legacy()).text_reply).toBe(EMPTY_REPLY_TEXT);
+        }
+        expect(BRAIN_FALLBACK_SENTENCES).not.toContain(EMPTY_REPLY_TEXT);
+    });
+
+    it('only emits chat or complaint, and strips the retired card payloads', () => {
+        const sim = finalEnv({ text: reply('What if…', null, { type: 'simulation', simulation_data: { is_affordable: true } }) }, legacy());
+        expect(sim.type).toBe('chat');
+        expect(sim).not.toHaveProperty('simulation_data');
+        const complaint = finalEnv({ text: reply('Want me to draft it?', null, { type: 'complaint', complaint_data: { issue_type: 'double_charge' } }) }, legacy());
+        expect(complaint.type).toBe('complaint');
+        expect(finalEnv({ text: reply('x', null, { type: 'complaint' }) }, legacy({ persona: 'solon', voiceCall: true })).type).toBe('chat');
+    });
+});
+
+describe('purchase check in the envelope', () => {
+    const ask = { userMessage: 'abeg I fit buy suya 2k today?' };
+
+    it('attaches affordability_result only for a client that renders it', () => {
+        const withCard = finalEnv({ text: reply('Yes, if you go easy after.') }, v2(ask));
+        expect(withCard.affordability_result).toMatchObject({ version: 1, currency: 'NGN', price: 2000, window: 'today' });
+        expect(withCard.type).toBe('chat');
+        expect(finalEnv({ text: reply('Yes, if you go easy after.') }, legacy(ask))).not.toHaveProperty('affordability_result');
+        expect(finalEnv({ text: reply('ok', null, { affordability_result: { forged: true } }) }, legacy())).not.toHaveProperty('affordability_result');
+    });
+
+    it('never proposes logging a purchase the user is only considering', () => {
+        const out = finalizeAtlasResponse({ text: reply('Yes, if you go easy after.', { kind: 'log_transaction', amount: 2000, description: 'Suya', category: 'Food' }) }, legacy(ask));
+        expect(JSON.parse(out.envelope).action_proposal).toBeNull();
+        expect(out.telemetry.proposalDropped).toBe(true);
+    });
+
+    it("says Stash's own verdict when the model's text is empty or missing", () => {
+        const out = finalizeAtlasResponse({ text: reply('') }, legacy(ask));
+        expect(JSON.parse(out.envelope).text_reply).toMatch(/₦2,000|₦1,500/);
+        expect(out.telemetry.textFallback).toBe('purchase_verdict');
+        const blank = finalizeAtlasResponse({ text: '   ' }, v2(ask));
+        expect(JSON.parse(blank.envelope)).toMatchObject({ type: 'chat', affordability_result: { price: 2000 } });
+        // No verdict: an empty reply still never ships empty.
+        expect(finalEnv({ text: reply('') }, legacy({ userMessage: 'hi' })).text_reply).toBe(EMPTY_REPLY_TEXT);
+    });
+
+    it('builds a whole reply when the model call failed', () => {
+        const env = JSON.parse(purchaseFallbackEnvelope(v2(ask))!);
+        expect(env).toMatchObject({ type: 'chat', action_proposal: null, affordability_result: { verdict: expect.any(String) } });
+        expect(env.text_reply.length).toBeGreaterThan(10);
+        expect(purchaseFallbackEnvelope(legacy({ userMessage: 'hi' }))).toBeNull();
     });
 });

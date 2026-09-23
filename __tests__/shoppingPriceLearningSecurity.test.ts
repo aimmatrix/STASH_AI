@@ -5,6 +5,7 @@ const migration = fs.readFileSync(path.join(process.cwd(), 'supabase/migrations/
 const proxy = fs.readFileSync(path.join(process.cwd(), 'supabase/functions/gemini-proxy/index.ts'), 'utf8');
 // The Atlas prompt text lives in the pure builder the proxy calls.
 const atlasPrompt = fs.readFileSync(path.join(process.cwd(), 'supabase/functions/_shared/atlasPrompt.ts'), 'utf8');
+const personaCoreSource = fs.readFileSync(path.join(process.cwd(), 'supabase/functions/_shared/personaCore.ts'), 'utf8');
 
 describe('anonymous shopping price learning', () => {
     it('requires explicit sharing and never grants clients cross-user observation reads', () => {
@@ -27,7 +28,8 @@ describe('anonymous shopping price learning', () => {
         expect(proxy).toContain(".eq('id', listId).eq('user_id', authContext.user.id)");
         expect(proxy).toContain("rpc('shopping_price_estimates'");
         expect(proxy).toContain('community_price_estimates: communityPriceEstimates');
-        expect(atlasPrompt).toContain('anonymous median unit prices contributed by at least three users');
+        // The shopping rules moved into the caps-aware ACTIONS block (personaCore.ts).
+        expect(atlasPrompt + personaCoreSource).toContain('anonymous median unit prices contributed by at least three users');
         expect(proxy).not.toMatch(/community_price_estimates:\s*.*user_id/);
     });
 

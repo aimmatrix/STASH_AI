@@ -133,7 +133,10 @@ describe('coach intensity — gemini-proxy wiring', () => {
         // Solon: the coach block is the default tone and a Solon character
         // replaces it (solonToneBlock, see solonCharacters.ts) — the pair is
         // pinned so neither side can silently drop the other.
-        expect(proxySource).toContain("${SOLON_RESPONSE_STYLE}${solonToneBlock}");
+        // Brain v2: the style is static (first), the per-user tone block sits
+        // with the per-user rules — both still reach every Solon prompt.
+        expect(proxySource).toContain('${SOLON_RESPONSE_STYLE}');
+        expect(proxySource).toMatch(/\$\{solonToneBlock\}`;/);
         expect(proxySource).toContain("? coachIntensityBlock(coachIntensity, 'solon')\n        : solonCharacterBlock(solonCharacter, isSolonVoiceCall ? 'solon_call' : 'solon', characterOpts)");
         expect(proxySource).toContain("${coachIntensityBlock(reportCoachIntensity, 'report')}");
         expect(proxySource).toContain("${coachIntensityBlock(ciCoachIntensity, 'checkin')}");
@@ -160,8 +163,8 @@ describe('coach intensity recency tail', () => {
         expect(coachIntensityTail('direct').trim().split(/\s+/).length).toBeLessThanOrEqual(45);
     });
     it('closes both long chat prompts, roast-gated for Atlas', () => {
-        expect(proxySource).toContain("}${roastMode ? '' : coachIntensityTail(coachIntensity)}`;");
-        expect(proxySource).toContain('"action_proposal": null\n}${solonToneTail}`;');
+        expect(proxySource).toContain("Reply with ONLY the JSON object described in OUTPUT.${roastMode ? '' : coachIntensityTail(coachIntensity)}`;");
+        expect(proxySource).toContain('${enrichedContextJSON}${computedBlocks(input, d)}${solonToneTail}`;');
         // A character now carries the user's dial through into its own register
         // (characterIntensityBlock) rather than discarding it, so the tail takes
         // the level too. Pinned so neither half can silently drop the other.
