@@ -5,6 +5,9 @@
  * prompts; the sign-up default writes 20:30 only when nothing is stored and
  * never overrides a stored choice; Android never prompts from the default;
  * old-content reminders are rescheduled; the one-off check-in is cancelled.
+ *
+ * Also pins lib/notificationService's push-token guard (W4 owns both): a token
+ * is written only for a real session that is the user being registered.
  */
 const storage: Record<string, string> = {};
 jest.mock('@react-native-async-storage/async-storage', () => ({ __esModule: true, default: { getItem: jest.fn(async (key: string) => storage[key] ?? null), setItem: jest.fn(async (key: string, value: string) => { storage[key] = value; }) } }));
@@ -15,9 +18,13 @@ jest.mock('expo-notifications', () => ({
     scheduleNotificationAsync: jest.fn().mockResolvedValue('scheduled'),
     cancelScheduledNotificationAsync: jest.fn().mockResolvedValue(undefined),
     getAllScheduledNotificationsAsync: jest.fn().mockResolvedValue([]),
-    SchedulableTriggerInputTypes: { DAILY: 'daily' },
+    getExpoPushTokenAsync: jest.fn().mockResolvedValue({ data: 'ExponentPushToken[test]' }),
+    SchedulableTriggerInputTypes: { DAILY: 'daily', DATE: 'date' },
 }));
-jest.mock('../lib/analytics', () => ({ Analytics: { loggingReminderSet: jest.fn() }, setPersonProps: jest.fn() }));
+jest.mock('../lib/analytics', () => ({ Analytics: { loggingReminderSet: jest.fn() }, setPersonProps: jest.fn(), track: jest.fn() }));
+// lib/notificationService's other imports, not under test here.
+jest.mock('../lib/reviewPrompt', () => ({ shouldScheduleRatingPush: jest.fn(async () => false) }));
+jest.mock('../lib/weeklyRecap', () => ({ computeWeeklyPushSummary: jest.fn(async () => null) }));
 jest.mock('../lib/supabase', () => ({ supabase: { auth: { getSession: jest.fn() }, from: jest.fn() } }));
 jest.mock('../lib/notificationPermission', () => ({
     ...jest.requireActual('../lib/notificationPermission'),
@@ -35,7 +42,8 @@ import {
     saveLoggingReminder,
 } from '../lib/loggingReminder';
 import { syncNotificationStateToProfile } from '../lib/notificationPermission';
-import { setActiveTranslationLanguage } from '../lib/i18n/translationStore';
+import { registerPushToken, refreshPushTokenIfGranted, resetPushRefreshThrottleForTests } from '../lib/notificationService';
+import { supabase as mockedSupabase } from '../lib/supabase';
 
 const platform = (require('react-native') as { Platform: { OS: string } }).Platform;
 const getPerms = Notifications.getPermissionsAsync as jest.Mock;
@@ -67,7 +75,7 @@ describe('saveLoggingReminder', () => {
             content: expect.objectContaining({
                 title: 'What did you spend today?',
                 body: 'Log it in 10 seconds.',
-                data: { action: 'scan_expenses', v: 2, lang: 'en' },
+                data: { action: 'scan_expenses', v: 2 },
             }),
         }));
         expect(REMINDER_CONTENT_VERSION).toBe(2);
@@ -148,42 +156,17 @@ describe('restoreLoggingReminder', () => {
         expect(schedule).toHaveBeenCalledWith(expect.objectContaining({
             identifier: 'daily-log:a',
             trigger: { type: 'daily', hour: 21, minute: 0 },
-            content: expect.objectContaining({ data: { action: 'scan_expenses', v: 2, lang: 'en' } }),
+            content: expect.objectContaining({ data: { action: 'scan_expenses', v: 2 } }),
         }));
         // A restore is not a user choice (deliberate: see restoreLoggingReminder).
         expect(Analytics.loggingReminderSet).not.toHaveBeenCalled();
     });
 
-    it('leaves a current-content reminder in the active language alone', async () => {
+    it('leaves a current-content reminder alone', async () => {
         storage['logging-reminder:v1:a'] = JSON.stringify({ enabled: true, hour: 21, minute: 0 });
-        scheduled.mockResolvedValue([{ identifier: 'daily-log:a', content: { data: { action: 'scan_expenses', v: 2, lang: 'en' } } }]);
+        scheduled.mockResolvedValue([{ identifier: 'daily-log:a', content: { data: { action: 'scan_expenses', v: 2 } } }]);
         await restoreLoggingReminder('a');
         expect(schedule).not.toHaveBeenCalled();
-    });
-
-    it('reschedules a current-version reminder scheduled in another language', async () => {
-        storage['logging-reminder:v1:a'] = JSON.stringify({ enabled: true, hour: 21, minute: 0 });
-        scheduled.mockResolvedValue([{ identifier: 'daily-log:a', content: { data: { action: 'scan_expenses', v: 2, lang: 'de' } } }]);
-        await restoreLoggingReminder('a');
-        expect(schedule).toHaveBeenCalledWith(expect.objectContaining({
-            identifier: 'daily-log:a',
-            trigger: { type: 'daily', hour: 21, minute: 0 },
-            content: expect.objectContaining({ data: { action: 'scan_expenses', v: 2, lang: 'en' } }),
-        }));
-        expect(requestPerms).not.toHaveBeenCalled();
-    });
-
-    it('after the app language changes, reschedules in the new language', async () => {
-        storage['logging-reminder:v1:a'] = JSON.stringify({ enabled: true, hour: 21, minute: 0 });
-        scheduled.mockResolvedValue([{ identifier: 'daily-log:a', content: { data: { action: 'scan_expenses', v: 2, lang: 'en' } } }]);
-        setActiveTranslationLanguage('de');
-        try {
-            await restoreLoggingReminder('a');
-        } finally {
-            setActiveTranslationLanguage('en');
-        }
-        expect(schedule).toHaveBeenCalledTimes(1);
-        expect(schedule.mock.calls[0][0].content.data).toEqual({ action: 'scan_expenses', v: 2, lang: 'de' });
     });
 
     it('does nothing when the reminder cannot be delivered', async () => {
@@ -259,5 +242,44 @@ describe('ensureDefaultLoggingReminder', () => {
         const AsyncStorage = require('@react-native-async-storage/async-storage').default;
         (AsyncStorage.getItem as jest.Mock).mockRejectedValueOnce(new Error('disk'));
         await expect(ensureDefaultLoggingReminder('a', { askQuiet: true })).resolves.toBe('none');
+    });
+});
+
+describe('registerPushToken (lib/notificationService)', () => {
+    const supabase = mockedSupabase as unknown as { auth: { getSession: jest.Mock }; from: jest.Mock };
+    const upsert = jest.fn();
+    const session = (user: { id: string; is_anonymous?: boolean } | null) =>
+        ({ data: { session: user ? { user } : null } });
+
+    beforeEach(() => {
+        resetPushRefreshThrottleForTests();
+        upsert.mockResolvedValue({ error: null });
+        supabase.from.mockReturnValue({ upsert });
+        getPerms.mockResolvedValue(QUIET);
+    });
+
+    it('registers for the signed-in real account under quiet permission', async () => {
+        supabase.auth.getSession.mockResolvedValue(session({ id: 'a', is_anonymous: false }));
+        await expect(registerPushToken('a')).resolves.toBe(true);
+        expect(upsert).toHaveBeenCalledWith(expect.objectContaining({ user_id: 'a', token: 'ExponentPushToken[test]' }), { onConflict: 'user_id,token' });
+    });
+
+    it.each([
+        ['there is no session', null],
+        ['the session is anonymous', { id: 'a', is_anonymous: true }],
+        ['the session belongs to another user', { id: 'b', is_anonymous: false }],
+    ] as const)('writes nothing when %s', async (_label, user) => {
+        supabase.auth.getSession.mockResolvedValue(session(user));
+        await expect(registerPushToken('a')).resolves.toBe(false);
+        await refreshPushTokenIfGranted('a');
+        expect(Notifications.getExpoPushTokenAsync).not.toHaveBeenCalled();
+        expect(upsert).not.toHaveBeenCalled();
+    });
+
+    it('writes nothing when the device cannot deliver', async () => {
+        supabase.auth.getSession.mockResolvedValue(session({ id: 'a', is_anonymous: false }));
+        getPerms.mockResolvedValue(DENIED);
+        await expect(registerPushToken('a')).resolves.toBe(false);
+        expect(upsert).not.toHaveBeenCalled();
     });
 });

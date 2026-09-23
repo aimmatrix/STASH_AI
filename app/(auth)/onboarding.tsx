@@ -11,7 +11,10 @@ import { markWhatsNewSeen } from '../../lib/whatsNew';
 const OnboardingScreen = () => {
     const router = useRouter();
     // The plan is saved to a real account before 'remind': the reminder step
-    // sets up the daily 8:30pm reminder for that account, then lands on Home.
+    // sets up the daily 8:30pm reminder for a NEW account, then lands on Home.
+    // PlanOnboardingFlow also completes here when the account had already
+    // finished onboarding (savePlan returned false); ReminderStep finishes at
+    // once for an account past its first days, so D4 holds.
     const [step, setStep] = useState<'plan' | 'remind'>('plan');
     const { setHasCompletedOnboarding } = useAuth();
 

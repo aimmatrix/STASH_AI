@@ -8,10 +8,19 @@
 //
 // Nothing to offer (already full, or denied, which only Settings can undo)
 // means the step finishes without rendering. Android has no quiet level: the
-// state stays 'none' until "Allow" shows the Android 13 prompt. In 'none'
-// nothing is scheduled yet, so the headline is an offer, not a promise.
+// state stays 'none' until "Allow" shows the Android 13 prompt.
 //
-// Deliberate departures from BUILD_SPEC §6 W4.6/W4.7 (recorded for W11):
+// Only a NEW account gets here with something to do (D4: existing accounts
+// keep the one-off check-in). PlanOnboardingFlow also completes through this
+// step when savePlan finds the account already onboarded (a returning user
+// who signed in on the save screen), so an account past its first days
+// (lib/firstDaysGate) finishes at once without asking or scheduling anything.
+// So does an account that already has a reminder stored on this device: its
+// choice stands, and Home's focus restore reschedules it.
+//
+// Departures from BUILD_SPEC §6 W4.6/W4.7, listed for the W11 runbook and
+// the user's sign-off:
+//   - The two skips above (the spec runs the mount for every userId).
 //   - An anonymous session is treated like no user: the step finishes at once
 //     and sets up nothing, because an anonymous id must never own a reminder
 //     or a push token. It cannot happen in practice (PlanOnboardingFlow signs
@@ -21,8 +30,6 @@
 //     before quiet permission exists, so without this a quiet user who taps
 //     "Not now" has no push_tokens row until the next foreground and misses
 //     lifecycle-push's d1_log.
-//   - The headline says "every day" (the trigger is DAILY, and a sign-up after
-//     20:30 gets its first reminder tomorrow) and is an offer in 'none'.
 //   - app/(auth)/onboarding.tsx wraps this step in a top-edge-only
 //     SafeAreaView: PlanFooter already pads the bottom inset.
 
@@ -30,9 +37,11 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { useAuth } from '../../context/AuthContext';
 import { Analytics } from '../../lib/analytics';
-import { DEFAULT_REMINDER, ensureDefaultLoggingReminder } from '../../lib/loggingReminder';
+import { isInFirstDays } from '../../lib/firstDaysGate';
+import { DEFAULT_REMINDER, ensureDefaultLoggingReminder, loadLoggingReminder } from '../../lib/loggingReminder';
 import {
     canDeliver,
+    getNotificationPermissionState,
     requestFullPermission,
     syncNotificationStateToProfile,
     type NotificationPermissionState,
@@ -62,6 +71,7 @@ export function ReminderStep({ onFinish }: ReminderStepProps) {
     const { user } = useAuth();
     // An anonymous session never owns a reminder or a push token.
     const userId = user && user.is_anonymous !== true ? user.id : undefined;
+    const createdAt = user?.created_at;
     const [state, setState] = useState<NotificationPermissionState | null>(null);
     const [busy, setBusy] = useState(false);
 
@@ -80,6 +90,18 @@ export function ReminderStep({ onFinish }: ReminderStepProps) {
         if (!userId) { finish(); return; }
         let alive = true;
         (async () => {
+            // Nothing to set up: an account past its first days (D4), or one
+            // whose reminder choice is already stored on this device.
+            const alreadySet = isInFirstDays(createdAt)
+                ? (await loadLoggingReminder(userId).catch(() => null)) !== null
+                : true;
+            if (alreadySet) {
+                const current = await getNotificationPermissionState();
+                if (!alive) return;
+                trackStep('skipped', current);
+                finish();
+                return;
+            }
             // This screen is the notification ask; count it against the same
             // budget as Home's pre-prompt so the two never double up.
             await recordPrepromptShown();
@@ -95,12 +117,12 @@ export function ReminderStep({ onFinish }: ReminderStepProps) {
             }
             setState(s);
         })().catch(() => {
-            // Both calls above never throw; if one ever does, the blank
+            // None of the calls above throw; if one ever does, the blank
             // screen must not become a dead end.
             if (alive) finish();
         });
         return () => { alive = false; };
-    }, [userId, finish]);
+    }, [userId, createdAt, finish]);
 
     const allow = useCallback(async () => {
         if (!userId || busy) return;
@@ -138,9 +160,7 @@ export function ReminderStep({ onFinish }: ReminderStepProps) {
             <ScrollView style={p.scroll} contentContainerStyle={p.scrollContent} showsVerticalScrollIndicator={false}>
                 <View style={p.stack10}>
                     <Text style={p.h1} translate={false}>
-                        {state === 'quiet'
-                            ? tf('We’ll remind you every day at {time} to log what you spent.', { '{time}': time })
-                            : tf('Want a reminder every day at {time}?', { '{time}': time })}
+                        {tf('We’ll remind you at {time} to log today.', { '{time}': time })}
                     </Text>
                     <Text style={p.body16}>
                         {state === 'quiet'

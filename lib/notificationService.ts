@@ -133,7 +133,7 @@ export async function setAppBadgeCount(count: number): Promise<void> {
  * token (verified in prod: 10 of 19 recently-active users had none).
  */
 export async function registerPushToken(userId: string): Promise<boolean> {
-    if (!(await canRegisterPushToken())) return false;
+    if (!(await canRegisterPushToken(userId))) return false;
 
     const attempt = async (): Promise<void> => {
         const tokenData = await Notifications.getExpoPushTokenAsync({
@@ -182,16 +182,20 @@ const lastPushRefreshAt = new Map<string, number>();
 
 /**
  * A push token is registered only when the device can deliver (full or quiet
- * permission) AND the current session is a real account. An anonymous
- * session (onboarding scan, pre-sign-up) must never own a token: pushes would
- * target a throwaway id the user can never sign back into.
+ * permission) AND the current session is a real account that IS `userId`.
+ * An anonymous session (onboarding scan, pre-sign-up) must never own a token:
+ * pushes would target a throwaway id the user can never sign back into. No
+ * session (signed out, refresh failed) cannot write the row (RLS), and a call
+ * left over from before an account switch must not write one for another id;
+ * both would only retry and report a false push_token_register_failed.
  */
-async function canRegisterPushToken(): Promise<boolean> {
+async function canRegisterPushToken(userId: string): Promise<boolean> {
     if (!supportsLocalNotifications()) return false;
     if (!canDeliver(await getNotificationPermissionState())) return false;
     try {
         const { data } = await supabase.auth.getSession();
-        return data?.session?.user?.is_anonymous !== true;
+        const sessionUser = data?.session?.user;
+        return !!sessionUser && sessionUser.is_anonymous !== true && sessionUser.id === userId;
     } catch {
         return false;
     }
@@ -201,7 +205,7 @@ export async function refreshPushTokenIfGranted(userId: string): Promise<void> {
     if (!supportsLocalNotifications()) return;
     // Checked before the throttle is stamped, so a user who allows
     // notifications an hour after launch is picked up on the next foreground.
-    if (!(await canRegisterPushToken())) return;
+    if (!(await canRegisterPushToken(userId))) return;
     const now = Date.now();
     const last = lastPushRefreshAt.get(userId) ?? 0;
     if (now - last < PUSH_REFRESH_THROTTLE_MS) return;
