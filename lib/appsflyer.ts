@@ -25,18 +25,19 @@
  *    install/session.
  *  - No App Tracking Transparency prompt (BUILD_SPEC D16, 2026-09-23). It used
  *    to pop over the Welcome screen at splash end; there is no paid acquisition
- *    to optimise, so the SDK starts without the IDFA. The prompt helper was
- *    deleted, not parked; to restore it, take requestTrackingPermission from
- *    this file at 6dfc8c64 and call it between init() and start().
+ *    to optimise, so the SDK starts without the IDFA. The helper below is kept,
+ *    not called, so undoing D16 is one line: `await requestTrackingPermission();`
+ *    in initAppsFlyer, right after init() and before the start() promise (plus
+ *    flipping the D16 tests in __tests__/appsflyerNativeGuard.test.ts).
  *    The native config is NOT in this file and still declares tracking:
  *    app.json's privacy manifest (NSPrivacyTracking, the AppsFlyer
- *    NSPrivacyTrackingDomains, tracking data types) and app.config.js's
- *    expo-tracking-transparency plugin. With ATT never asked, iOS 17+ can
- *    block requests to declared tracking domains, and declaring tracking
- *    without asking is a common App Review rejection. The 2.2.7 build has to
- *    settle this (W11 runbook). Until a release device shows an install and a
- *    session reaching AppsFlyer with ATT never asked, don't assume attribution
- *    works.
+ *    NSPrivacyTrackingDomains) and app.config.js's expo-tracking-transparency
+ *    plugin. On iOS 17+, requests to declared tracking domains fail unless ATT
+ *    was granted, so with the prompt gone, AppsFlyer traffic from a binary that
+ *    embeds this bundle is expected to be blocked (verify on a release device);
+ *    declaring tracking without asking is also a common App Review rejection. appsflyerNativeGuard fails once
+ *    app.json's version moves past 2.2.6 (the first native build that embeds
+ *    this bundle) until the two agree.
  *  - Events fired before start() are queued (bounded) and flushed on start,
  *    so a conversion during a cold-start race is not silently dropped.
  *  - Nothing in here may throw into a caller. Attribution failing is never a
@@ -101,6 +102,20 @@ function loadSdk(): AppsFlyerSdk | null {
   }
 }
 
+type TrackingTransparency = {
+  getTrackingPermissionsAsync(): Promise<{ status: string; canAskAgain: boolean }>;
+  requestTrackingPermissionsAsync(): Promise<{ status: string }>;
+};
+
+function loadTrackingTransparency(): TrackingTransparency | null {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return require('expo-tracking-transparency') as TrackingTransparency;
+  } catch {
+    return null;
+  }
+}
+
 // ─── State ───────────────────────────────────────────────────────────────────
 
 /** Bounded so a never-starting SDK can't grow this without limit. */
@@ -116,6 +131,34 @@ let queuedCustomerUserId: string | null = null;
 
 function warn(message: string, err?: unknown): void {
   if (__DEV__) console.warn(`[AppsFlyer] ${message}`, err ?? '');
+}
+
+// ─── ATT ─────────────────────────────────────────────────────────────────────
+
+/**
+ * Ask for App Tracking Transparency. NOT CALLED today (D16: no tracking prompt);
+ * kept so restoring the prompt is one line in initAppsFlyer. Asking needs
+ * NSUserTrackingUsageDescription in the binary being asked from.
+ *
+ * Resolves immediately (without prompting) when the user has already answered,
+ * when the OS won't ask again, or when the native module isn't in this binary.
+ * The returned value is informational only: a denial does not stop the SDK
+ * from starting (what reaches AppsFlyer then depends on the privacy manifest,
+ * see the header).
+ */
+export async function requestTrackingPermission(): Promise<'granted' | 'denied' | 'unavailable'> {
+  const att = loadTrackingTransparency();
+  if (!att) return 'unavailable';
+  try {
+    const current = await att.getTrackingPermissionsAsync();
+    if (current.status === 'granted') return 'granted';
+    if (!current.canAskAgain) return 'denied';
+    const next = await att.requestTrackingPermissionsAsync();
+    return next.status === 'granted' ? 'granted' : 'denied';
+  } catch (err) {
+    warn('ATT request failed', err);
+    return 'unavailable';
+  }
 }
 
 // ─── Init ────────────────────────────────────────────────────────────────────

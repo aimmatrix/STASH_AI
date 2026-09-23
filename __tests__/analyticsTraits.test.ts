@@ -9,8 +9,12 @@ const mockMaybeSingle = jest.fn();
 const mockSelect = jest.fn();
 const mockEq = jest.fn();
 const mockFrom = jest.fn();
+const mockGetSession = jest.fn();
 jest.mock('../lib/supabase', () => ({
-    supabase: { from: (...args: unknown[]) => mockFrom(...args) },
+    supabase: {
+        from: (...args: unknown[]) => mockFrom(...args),
+        auth: { getSession: () => mockGetSession() },
+    },
 }));
 
 const mockSetPersonProps = jest.fn();
@@ -41,7 +45,12 @@ beforeEach(() => {
     mockEq.mockReturnValue({ maybeSingle: mockMaybeSingle });
     mockTimezone.mockReturnValue('America/New_York');
     mockLocales.mockReturnValue([{ regionCode: 'US' }]);
+    signedInAs('user-1');
 });
+
+function signedInAs(id: string | null) {
+    mockGetSession.mockResolvedValue({ data: { session: id ? { user: { id } } : null }, error: null });
+}
 
 describe('syncAnalyticsTraits', () => {
     it('reads only the four trait columns for this user', async () => {
@@ -138,5 +147,40 @@ describe('syncAnalyticsTraits', () => {
         await syncAnalyticsTraits('user-1');
         const [payload] = mockSetPersonProps.mock.calls[0];
         expect(Object.keys(payload).sort()).toEqual(['is_internal', 'market']);
+    });
+    describe('identity after the read', () => {
+        it('sets nothing when the user signed out while the read was in flight', async () => {
+            let finishRead: (value: unknown) => void = () => {};
+            mockMaybeSingle.mockReturnValue(new Promise((resolve) => { finishRead = resolve; }));
+            const pending = syncAnalyticsTraits('user-1');
+            // AuthContext's SIGNED_OUT: session gone, PostHog reset to a new anonymous person.
+            signedInAs(null);
+            finishRead({ data: { is_internal: true, timezone: 'Europe/London', region_code: null, currency_code: null }, error: null });
+            await pending;
+            expect(mockSetPersonProps).not.toHaveBeenCalled();
+        });
+
+        it('sets nothing when another account signed in meanwhile', async () => {
+            profileReturns({ data: { is_internal: true, timezone: 'Europe/London', region_code: null, currency_code: null }, error: null });
+            signedInAs('user-2');
+            await syncAnalyticsTraits('user-1');
+            expect(mockSetPersonProps).not.toHaveBeenCalled();
+        });
+
+        it('sets nothing when the session cannot be read', async () => {
+            profileReturns({ data: { is_internal: false, timezone: 'Europe/London', region_code: null, currency_code: null }, error: null });
+            mockGetSession.mockRejectedValue(new Error('storage'));
+            await expect(syncAnalyticsTraits('user-1')).resolves.toBeUndefined();
+            expect(mockSetPersonProps).not.toHaveBeenCalled();
+        });
+
+        it('checks the session after the read, not before it', async () => {
+            profileReturns({ data: { is_internal: false, timezone: 'Europe/London', region_code: null, currency_code: null }, error: null });
+            await syncAnalyticsTraits('user-1');
+            expect(mockGetSession).toHaveBeenCalledTimes(1);
+            expect(mockMaybeSingle.mock.invocationCallOrder[0])
+                .toBeLessThan(mockGetSession.mock.invocationCallOrder[0]);
+            expect(mockSetPersonProps).toHaveBeenCalledWith({ market: 'uk', is_internal: false });
+        });
     });
 });

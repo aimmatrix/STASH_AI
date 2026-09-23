@@ -82,8 +82,6 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
    * report it again; a real change made here (pending → confirmed) still does.
    */
   const reported = useRef(new Set<string>());
-  /** The account's own claim has been read since this user's card loaded. */
-  const claimRead = useRef(false);
 
   /**
    * Attribution for a code the user redeemed on THIS card (never for a claim the
@@ -143,14 +141,14 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
     setError(null);
     setNotice(null);
     reported.current.clear();
-    claimRead.current = false;
     if (!userId) return;
     let alive = true;
-    void getCreatorPromo().then(next => {
-      if (!alive) return;
-      claimRead.current = true;
-      accept(next, 'mount');
-    }).catch(() => { /* manual retry remains available; perform re-reads first */ });
+    // If this read fails (offline) and the user then re-enters a code the
+    // account already has, that claim is reported as new. Accepted: rare, and
+    // reading first would hold the card and the flow's buttons busy (up to the
+    // 15s read bound) before the redeem even starts.
+    void getCreatorPromo().then(next => { if (alive) accept(next, 'mount'); })
+      .catch(() => { /* manual retry remains available */ });
     return () => { alive = false; };
   }, [userId, accept]);
 
@@ -176,17 +174,6 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
         // 'cancelled': the customer backed out of the store sheet. Not a failure.
         return;
       }
-      if (!refresh && !claimRead.current) {
-        // The load-time read has not landed (offline, or still in flight). The
-        // server answers a code already on the account with that same claim,
-        // which is not a new redemption, so read the account's claim first.
-        try {
-          const existing = await getCreatorPromo();
-          if (owner.current !== userId) return;
-          claimRead.current = true;
-          rememberExisting(existing);
-        } catch { /* still unknown; the redeem below decides as before */ }
-      }
       // A pending claim is bound to the store it was opened on; re-redeeming it
       // from the other store cannot succeed (see redeemCreatorPromo).
       const claimed = result?.status === 'pending' ? result.delivery : undefined;
@@ -200,7 +187,7 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
       setBusy(false);
       callbacks.current.onBusyChange?.(false);
     }
-  }, [userId, disabled, code, result, accept, rememberExisting]);
+  }, [userId, disabled, code, result, accept]);
 
   const performRef = useRef(perform);
   performRef.current = perform;

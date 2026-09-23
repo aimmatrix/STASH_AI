@@ -21,8 +21,9 @@
  * Sends to `${POSTHOG_HOST}/batch/` (default https://eu.i.posthog.com) with the
  * project token POSTHOG_PROJECT_TOKEN. No key or token is ever printed.
  *
- * It only reads rows already flagged. Accounts created after the migration are
- * not flagged until its seed UPDATE is re-run (README, run order step 2).
+ * It only reads rows already flagged. The migration's trigger flags new accounts
+ * whose email matches the internal rule; any other internal account has to be
+ * flagged by hand first (README, run order step 2).
  */
 
 import { createRequire } from 'node:module';

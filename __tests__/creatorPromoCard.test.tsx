@@ -179,21 +179,23 @@ describe('creator attribution (W8)', () => {
     expect(mockCreatorCodeRedeemed).toHaveBeenLastCalledWith({ code:'JSMCC', status:'confirmed' });
   });
 
-  test('offline on load, re-entering a code the account already has is not reported as new', async () => {
+  test('offline on load, the redeem goes straight to the server without re-reading the claim first', async () => {
     const CONFIRMED = { status:'confirmed', code:'JSMCC', creator:'JSMCC', offer_mode:'gift',
       pro_until:'2099-11-01T00:00:00Z' };
     mockGet.mockRejectedValueOnce(new Error('Could not check your creator offer. Please try again.'));
-    mockGet.mockResolvedValue(CONFIRMED);
+    // A second read would hang: the redeem must neither make one nor wait on it.
+    mockGet.mockImplementation(() => new Promise(() => {}));
     // The server answers a code already on the account with that same claim.
     mockRedeem.mockResolvedValue(CONFIRMED);
     const ui = render(<CreatorPromoCard code="JSMCC" onChangeCode={jest.fn()} userId="user1" />);
     await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(1));
     fireEvent.press(ui.getByText('Check creator code'));
     await waitFor(() => expect(ui.getByText('Your creator offer is confirmed')).toBeTruthy());
-    expect(mockGet).toHaveBeenCalledTimes(2);
+    expect(mockGet).toHaveBeenCalledTimes(1);
     expect(mockRedeem).toHaveBeenCalledTimes(1);
-    expect(mockCreatorCodeRedeemed).not.toHaveBeenCalled();
-    expect(mockSetPersonProps).not.toHaveBeenCalled();
+    // Accepted trade-off (W8 review, 23 Sep): with the load read lost, a claim
+    // the account already had is reported as this redemption, once.
+    expect(mockCreatorCodeRedeemed).toHaveBeenCalledTimes(1);
   });
 
   test('offline on load, a fresh redemption is still reported', async () => {

@@ -50,22 +50,19 @@ node scripts/posthog/mark-internal.mjs --ids-file ids.txt --apply   # POST $set 
 It needs `POSTHOG_PROJECT_TOKEN` (env or `.env`) and posts to `POSTHOG_HOST` (default
 `https://eu.i.posthog.com`). Neither key is ever printed.
 
-**New test accounts are NOT flagged automatically.** The migration's seed `UPDATE` runs
-once; no trigger or job sets `is_internal` afterwards. A QA, sim-verify, `@example.com` or
-company-domain account created after the migration is applied counts as a real user in
-every dashboard, in `scripts/metrics/uk_activation_week1.sql` and in the backlog cohort
-until the seed is re-run. The old email filter caught these by itself; the flag does not.
-So whenever new test accounts exist (the spare-sim onboarding runs, the W11 sim checks),
-re-run the seed first.
+**New test accounts are flagged by a trigger, by email only.** After the migration,
+`trg_mark_internal_account` (on `auth.users`) applies the same email rule as the seed,
+`public.is_internal_email()`, whenever an account is created or gets an email: QA,
+sim-verify, `@example.com` and company-domain accounts are internal from sign-up. It only
+ever sets the flag. It does not know ids, so an internal account with any other address,
+or none (an anonymous test account), still counts as a real user in every dashboard, in
+`scripts/metrics/uk_activation_week1.sql` and in the backlog cohort until it is flagged by
+hand.
 
 Run order:
-1. Apply the migration (first time only).
-2. Re-run the seed: the `update public.profiles p set is_internal = true …` statement at
-   the end of `supabase/migrations/20260923100200_profiles_is_internal.sql`, copied
-   verbatim, through MCP `execute_sql`. It is idempotent (`and not p.is_internal`) and
-   only ever sets the flag. A new test account that matches none of its rules (another
-   email, or an anonymous account with no email) needs its id added by hand:
-   `update public.profiles set is_internal = true where id = '<uuid>';`.
+1. Apply the migration (first time only; it seeds the existing accounts and adds the trigger).
+2. Only for a test account the email rule can't see: flag it by hand, through MCP
+   `execute_sql`: `update public.profiles set is_internal = true where id = '<uuid>';`.
 3. `mark-internal.mjs` dry run, then `--apply`.
 4. `setup.mjs --dry-run`, apply, `--verify`.
 

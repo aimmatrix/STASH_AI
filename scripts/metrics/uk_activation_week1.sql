@@ -9,9 +9,10 @@
 -- NEEDS two staged migrations to be applied:
 --   20260923100200_profiles_is_internal        → profiles.is_internal
 --   20260923100300_lifecycle_activation_real_expense → public.is_real_expense()
--- is_internal is seeded once and never set automatically: if QA or sim accounts
--- were created since, re-run that migration's seed UPDATE first (see
--- scripts/posthog/README.md, run order), or they count as real sign-ups.
+-- is_internal is seeded by that migration and kept current by its trigger for
+-- accounts whose email matches the internal rule. A test account with any other
+-- address (or none) counts as a real sign-up until it is flagged by hand (see
+-- scripts/posthog/README.md, run order).
 -- BASELINE RUN before they are applied: make two swaps in BOTH statements.
 --   1. `and not p.is_internal` → the internal-account rule:
 --        and not (
@@ -34,6 +35,11 @@
 -- denominator only (the full internal rule removes 4 UK accounts; 2 of them
 -- only by id). Statement 2 returns 96 rows that sum to the same totals; the
 -- last full-week sign-up day was 2026-09-06.
+-- No rule reproduces 27 (re-checked read-only 2026-09-23, UK sign-ups only):
+-- no internal rule 30, the PostHog email rule alone (INTERNAL_EMAIL_REGEX) 28,
+-- the full rule above 26. The full rule is what `not p.is_internal` means once
+-- the migration's seed has run, so compare later reads (e.g. 13 Oct) against
+-- 26 / 1 / 3.8%, not the spec's 27 / 3.7%.
 --
 -- Definitions (BUILD_SPEC §1):
 --   * Market mirrors lib/market.ts marketFor(): a known timezone decides (the 5

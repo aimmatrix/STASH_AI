@@ -15,6 +15,12 @@
  * (timezone, then locale region). Before migration 20260923100200 adds
  * `is_internal`, the profile select fails as a whole, so every profile value is
  * null, the market comes from the device, and `is_internal` is simply not sent.
+ *
+ * The props land on whoever PostHog's current person is when the read returns.
+ * If the user signed out (posthog.reset() in AuthContext) or switched account
+ * while the read was in flight, that is someone else, so nothing is set: an
+ * owner's `is_internal: true` must never land on the device's next anonymous
+ * person, which merges into whoever signs up next on it.
  */
 
 import * as Localization from 'expo-localization';
@@ -34,6 +40,20 @@ function present(value: unknown): string | null {
     if (typeof value !== 'string') return null;
     const trimmed = value.trim();
     return trimmed === '' ? null : trimmed;
+}
+
+/**
+ * The signed-in user is still `userId`. getSession reads the stored session
+ * (never auth.getUser(), a network call that reads as signed-out when offline);
+ * any doubt answers no, and the next launch tries again.
+ */
+async function stillSignedInAs(userId: string): Promise<boolean> {
+    try {
+        const { data } = await supabase.auth.getSession();
+        return data?.session?.user?.id === userId;
+    } catch {
+        return false;
+    }
 }
 
 async function readProfileTraits(userId: string): Promise<ProfileTraits | null> {
@@ -63,6 +83,7 @@ export async function syncAnalyticsTraits(userId: string): Promise<void> {
     try {
         if (!userId) return;
         const profile = await readProfileTraits(userId);
+        if (!(await stillSignedInAs(userId))) return;
         const market = marketFor({
             timezone: present(profile?.timezone) ?? getDeviceTimezone(),
             regionCode: present(profile?.region_code) ?? deviceRegionCode(),
