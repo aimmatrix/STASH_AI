@@ -45,7 +45,10 @@ Standing rules for every step:
 ### 0.2 Merge the branch into main
 The branch forked from `599c205c` and has `main` merged in up to `6ce968b6` (the
 app-switcher privacy cover, 23 Sep; the vault changes are reconciled with it and gated on
-the merged tree). If `main` has not moved since, the merge is a fast-forward.
+the merged tree). It also has `origin/main` merged in up to `33ea5550` (AI brain v2,
+23 Sep, merge `e3119318`; the overlaps are listed in that commit's message). So `main`
+becomes a descendant of `origin/main` too. If the local `main` has not moved since, the
+merge is a fast-forward.
 
 The `STASH_AI-main` checkout has **uncommitted** work that is not on this branch:
 `components/plan/PlanWeekCard.tsx`, `components/plan/PlanHomeSection.tsx`,
@@ -118,12 +121,46 @@ where n.nspname = 'public'
 -- get_free_scan_allowance and free_scan_cap: postgres + service_role + authenticated (no anon, no PUBLIC).
 ```
 
-### 2.3 Deploy gemini-proxy
+### 2.3 Deploy the merged gemini-proxy (it replaces live v164, AI brain v2)
 Decide N6 (the per-IP numbers) first.
+
+**Live is v164, the AI brain v2 proxy.** It was deployed on 23 Sep 21:51 UTC from
+`origin/main` `33ea5550`. On 23 Sep the downloaded source matched that commit's
+`gemini-proxy/index.ts` and all 39 files it imports, byte for byte. This deploy
+**replaces v164**. So it must come from the **merged** tree: v164 plus W9 only (the
+free-scan gate, `_shared/clientIp.ts`, and the Atlas knowledge lines, which now live
+in `_shared/atlasPrompt.ts` behind `OPEN_BANKING_ENABLED`). A proxy from a tree without
+AI brain v2 would silently roll Atlas, Solon, the Whisper and `simulate` back to the
+old brain.
+
+Before deploying, from the checkout you deploy from:
 ```bash
-deno check supabase/functions/gemini-proxy/index.ts   # add --unstable on Deno 1.x
-supabase functions deploy gemini-proxy --project-ref inilmwnucqhxdnznlidt
+git merge-base --is-ancestor 33ea5550 HEAD && echo "AI brain v2 is in this tree"   # must print
+supabase functions list --project-ref inilmwnucqhxdnznlidt | grep gemini-proxy      # expect VERSION 164
 ```
+If live is past 164, someone deployed after this runbook was written. Download that
+version (`supabase functions download gemini-proxy --use-api --workdir <scratch dir>`)
+and diff it against this tree. Deploy only when every change in it is also here.
+
+```bash
+deno check --unstable supabase/functions/gemini-proxy/index.ts
+supabase functions deploy gemini-proxy --project-ref inilmwnucqhxdnznlidt --use-api
+```
+
+**After the deploy, check both halves:**
+1. W9: the anonymous scan probe in 2.4 (the hard gate).
+2. v164's AI brain v2 behaviour, per `docs/deploy/ai-brain-v2-2026-09-23.md` §"Post-deploy
+   checks". Run both `ai_calls` queries: `gemini-3.8-flash` on `atlas_chat`,
+   `gemini-3.5-flash-lite` on `chat`, rare `fallback_used`, `parse_ok` nearly always
+   true, and `claim_rewritten` whenever `claim_flag` fires with no card. Then run its
+   three-message manual Atlas smoke test (the affordability verdict, the "3.5k on bolt"
+   log card, the short "Hi"). Also ask Atlas "can I connect my bank account?". The
+   answer must say bank linking is not available and name +, Scan or a statement
+   import. It must never name TrueLayer or a "Connect a bank" button.
+   `node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/ai-eval/run.mjs --dry-run`
+   is free (no model calls). A live eval run costs money and is optional here.
+
+If either half fails, roll back as in 2.5.
 
 ### 2.4 Hard gate: the anonymous scan probe must return 200
 **Do not publish the OTA or submit 2.2.7 until this passes.** Full script with
@@ -224,6 +261,10 @@ always works and there is no "used" message. After 1 Oct a new account is not Pr
 repeat this once on a fresh account then, before creator traffic, with no demote.
 
 Rollback: redeploy the previous gemini-proxy first, then the DROPs in the migration header.
+The previous gemini-proxy is **v164 = `origin/main` `33ea5550`**, not anything older.
+Deploy it with `--use-api` from a separate worktree at that commit. That keeps AI brain
+v2 live. Under v164 `scan_transactions` is Pro-only again: every free scan gets a 402. So
+the app's free-scan offer fails until the merged proxy is back.
 
 ---
 
