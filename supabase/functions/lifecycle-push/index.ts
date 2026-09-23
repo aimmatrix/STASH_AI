@@ -14,13 +14,15 @@
 //   3. Claims each (user, touch, channel) in lifecycle_messages BEFORE sending
 //      (unique-constraint dedupe, identical to notify-card-payments) and rolls
 //      the claim back if the send fails.
-//   4. Sends push via the Expo Push API; sends email via Resend IFF a
-//      RESEND_API_KEY is configured (otherwise the email arm is inert — safe by
-//      default until the human provisions Resend + a verified domain).
+//   4. Sends push via the Expo Push API. Sends email through the shared gate
+//      (_shared/email.ts: suppression, consent, confirmed address, the 7-day
+//      marketing cap, unsubscribe link) IFF RESEND_API_KEY is configured
+//      (otherwise the email arm is inert). _shared/emailPolicy.ts decides
+//      whether each gate result keeps or releases the claim.
 //
-// Public HTTP endpoint, protected by the cron secret:
-//   Authorization: Bearer ${LIFECYCLE_CRON_SECRET}
-// (Falls back to TRUELAYER_CRON_SECRET during migration — see docs/CRON_SECRETS.md.)
+// Public HTTP endpoint, protected by the per-function cron bearer:
+//   Authorization: <public.cron_bearer('lifecycle-push')>
+// (see _shared/cronAuth.ts and docs/CRON_SECRETS.md). Deployed verify_jwt = false.
 
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { assertCronAuth } from '../_shared/cronAuth.ts';
@@ -36,6 +38,8 @@ import {
     sendPushAndReconcile,
     sweepPushReceipts,
 } from '../_shared/expoPush.ts';
+import { sendRawProductEmail, type SendResult } from '../_shared/email.ts';
+import { lifecycleEmailClaimAction } from '../_shared/emailPolicy.ts';
 
 const ALLOWED_ORIGINS = [
     'https://stashai.co.uk',
@@ -44,11 +48,13 @@ const ALLOWED_ORIGINS = [
     'http://localhost:19006',
 ];
 
-const RESEND_API_URL = 'https://api.resend.com/emails';
-// Sender + reply identity for the email arm. Overridable via env so the human
-// can point it at whatever sending domain they verify in Resend.
-const DEFAULT_EMAIL_FROM = 'Stash AI <hello@stashai.co.uk>';
 const APP_OPEN_URL = 'https://stashai.co.uk';
+
+// Touches whose CTA lands on a specific page of the site rather than its home.
+// /log-today opens the app's log-entry route (marketing-site/log-today.html).
+const EMAIL_CTA_PATHS: Record<string, string> = {
+    email_d3_no_log: '/log-today',
+};
 
 function buildEmailCtaUrl(touchKey: string): string {
     const params = new URLSearchParams({
@@ -56,7 +62,7 @@ function buildEmailCtaUrl(touchKey: string): string {
         utm_medium: 'email',
         utm_campaign: touchKey,
     });
-    return `${APP_OPEN_URL}?${params.toString()}`;
+    return `${APP_OPEN_URL}${EMAIL_CTA_PATHS[touchKey] ?? ''}?${params.toString()}`;
 }
 
 function getCorsHeaders(req?: Request) {
@@ -193,86 +199,12 @@ async function releaseClaim(serviceClient: SupabaseClient, claimId: string): Pro
 // Sending goes through _shared/expoPush.ts (ticket parsing + dead-token
 // pruning + receipt recording) — see that module for why res.ok alone lies.
 
-// ─── Email (Resend) ────────────────────────────────────────────────────────────
+// ─── Email ────────────────────────────────────────────────────────────────────
 
-function escapeHtml(s: string): string {
-    return s
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;');
-}
-
-function renderEmailHtml(args: {
-    heading: string;
-    paragraphs: string[];
-    cta: string;
-    ctaUrl: string;
-    unsubscribeUrl: string;
-}): string {
-    const paras = args.paragraphs
-        .map((p) => `<p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:#374151">${escapeHtml(p)}</p>`)
-        .join('');
-    return `<!doctype html><html><body style="margin:0;background:#f3f4f6;padding:24px;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center">
-<table role="presentation" width="100%" style="max-width:480px;background:#ffffff;border-radius:16px;padding:32px">
-<tr><td>
-<div style="font-size:20px;font-weight:700;color:#10B981;margin-bottom:20px">Stash AI</div>
-<h1 style="margin:0 0 16px;font-size:22px;color:#111827">${escapeHtml(args.heading)}</h1>
-${paras}
-<a href="${args.ctaUrl}" style="display:inline-block;background:#10B981;color:#ffffff;text-decoration:none;font-weight:700;font-size:15px;padding:14px 24px;border-radius:12px;margin-top:8px">${escapeHtml(args.cta)}</a>
-<p style="margin:28px 0 0;font-size:12px;line-height:1.5;color:#9ca3af">You're getting this because you signed up for Stash AI. <a href="${args.unsubscribeUrl}" style="color:#9ca3af">Unsubscribe from these emails</a>.</p>
-</td></tr></table></td></tr></table></body></html>`;
-}
-
-async function sendResendEmail(args: {
-    apiKey: string;
-    from: string;
-    to: string;
-    subject: string;
-    html: string;
-    text: string;
-    unsubscribeUrl: string;
-}): Promise<void> {
-    const res = await fetch(RESEND_API_URL, {
-        method: 'POST',
-        headers: {
-            'Authorization': `Bearer ${args.apiKey}`,
-            'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-            from: args.from,
-            to: [args.to],
-            subject: args.subject,
-            html: args.html,
-            text: args.text,
-            // One-click + list unsubscribe for deliverability + compliance.
-            headers: {
-                'List-Unsubscribe': `<${args.unsubscribeUrl}>`,
-                'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
-            },
-        }),
-    });
-    if (!res.ok) {
-        const errText = await res.text();
-        console.error('[lifecycle-push] Resend send failed:', errText);
-        throw new Error('Resend API error');
-    }
-}
-
-/**
- * Build the HMAC-signed unsubscribe URL for a user. The signature prevents one
- * user from unsubscribing another. Verified by the lifecycle-unsubscribe fn.
- */
-async function buildUnsubscribeUrl(baseUrl: string, userId: string, secret: string): Promise<string> {
-    const enc = new TextEncoder();
-    const key = await crypto.subtle.importKey(
-        'raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'],
-    );
-    const sigBuf = await crypto.subtle.sign('HMAC', key, enc.encode(userId));
-    const sig = [...new Uint8Array(sigBuf)].map((b) => b.toString(16).padStart(2, '0')).join('');
-    return `${baseUrl}/lifecycle-unsubscribe?u=${encodeURIComponent(userId)}&sig=${sig}`;
-}
+// Email goes through _shared/email.ts (sendRawProductEmail), the same gate as
+// every other product email: suppression, consent, confirmed address, the
+// marketing frequency cap, the signed unsubscribe link, Resend tags, and the
+// provider message id resend-webhook matches opens and clicks against.
 
 // ─── Orchestration ─────────────────────────────────────────────────────────────
 
@@ -280,6 +212,8 @@ interface RunSummary {
     cohort: number;
     push_sent: number;
     email_sent: number;
+    /** Non-sent gate outcomes by result (capped, unconfirmed, opted_out, ...). */
+    email_results: Partial<Record<SendResult, number>>;
     skipped: number;
     email_enabled: boolean;
     inactivity_enabled: boolean;
@@ -304,7 +238,7 @@ async function runLifecycleJob(serviceClient: SupabaseClient): Promise<RunSummar
     const nowUtcHour = now.getUTCHours();
     const inactivityEnabled = isInactivityEnabled();
     const summary: RunSummary = {
-        cohort: 0, push_sent: 0, email_sent: 0, skipped: 0,
+        cohort: 0, push_sent: 0, email_sent: 0, email_results: {}, skipped: 0,
         email_enabled: false, inactivity_enabled: inactivityEnabled,
         receipts_checked: 0, tokens_pruned: 0, errors: [],
     };
@@ -331,13 +265,13 @@ async function runLifecycleJob(serviceClient: SupabaseClient): Promise<RunSummar
         fetchSentKeys(serviceClient, userIds),
     ]);
 
-    // Email is inert unless a Resend key is configured (safe by default).
-    const resendKey = optionalEnv('RESEND_API_KEY');
-    const emailFrom = optionalEnv('LIFECYCLE_EMAIL_FROM') ?? DEFAULT_EMAIL_FROM;
-    const functionsBaseUrl = optionalEnv('SUPABASE_FUNCTIONS_BASE_URL')
-        ?? `${requireEnv('SUPABASE_URL')}/functions/v1`;
-    const unsubSecret = optionalEnv('LIFECYCLE_UNSUB_SECRET') ?? requireEnv('TRUELAYER_CRON_SECRET');
-    summary.email_enabled = !!resendKey;
+    // Email is inert unless a Resend key is configured (safe by default). The
+    // gate re-checks the key per send; reading it here only avoids claiming
+    // touches that cannot go out. A missing unsubscribe secret no longer fails
+    // the whole run: the gate refuses marketing sends ('no_unsubscribe') and
+    // the claim is released for a later run.
+    const emailEnabled = optionalEnv('RESEND_API_KEY') !== null;
+    summary.email_enabled = emailEnabled;
 
     for (const user of cohort) {
         const sent = sentByUser.get(user.user_id) ?? new Set<string>();
@@ -355,12 +289,10 @@ async function runLifecycleJob(serviceClient: SupabaseClient): Promise<RunSummar
         }
 
         // ── Email (may be more than one, but windows make that rare) ────────
-        if (resendKey && user.email) {
+        if (emailEnabled && user.email) {
             const dueEmail = selectDueTouches(user, { channel: 'email', sentKeys: emailSentKeys });
             for (const touch of dueEmail) {
-                await trySendEmail(serviceClient, user, touch, {
-                    resendKey, emailFrom, functionsBaseUrl, unsubSecret,
-                }, summary);
+                await trySendEmail(serviceClient, user, touch, summary);
             }
         }
     }
@@ -412,7 +344,6 @@ async function trySendEmail(
     serviceClient: SupabaseClient,
     user: CohortUser,
     touch: LifecycleTouch,
-    cfg: { resendKey: string; emailFrom: string; functionsBaseUrl: string; unsubSecret: string },
     summary: RunSummary,
 ): Promise<void> {
     if (!user.email) return;
@@ -422,31 +353,50 @@ async function trySendEmail(
         else summary.skipped += 1;
         return;
     }
+
+    const copy = getEmailCopy(touch.key, user.language, user);
+    if (!copy) {
+        if (claim.claimId) await releaseClaim(serviceClient, claim.claimId);
+        summary.errors.push(`email ${touch.key} for ${user.user_id}: no copy`);
+        return;
+    }
+
+    let result: SendResult;
     try {
-        const copy = getEmailCopy(touch.key, user.language, user);
-        const unsubscribeUrl = await buildUnsubscribeUrl(cfg.functionsBaseUrl, user.user_id, cfg.unsubSecret);
-        const ctaUrl = buildEmailCtaUrl(touch.key);
-        const html = renderEmailHtml({
+        result = await sendRawProductEmail({
+            supabase: serviceClient,
+            userId: user.user_id,
+            email: user.email,
+            subject: copy.subject,
             heading: copy.heading,
             paragraphs: copy.body,
             cta: copy.cta,
-            ctaUrl,
-            unsubscribeUrl,
+            ctaUrl: buildEmailCtaUrl(touch.key),
+            touchKey: touch.key,
+            emailClass: 'marketing',
+            // The claim row above is the dedupe; the gate refreshes it on send.
+            claimed: true,
         });
-        const text = `${copy.heading}\n\n${copy.body.join('\n\n')}\n\n${copy.cta}: ${ctaUrl}\n\nUnsubscribe: ${unsubscribeUrl}`;
-        await sendResendEmail({
-            apiKey: cfg.resendKey,
-            from: cfg.emailFrom,
-            to: user.email,
-            subject: copy.subject,
-            html,
-            text,
-            unsubscribeUrl,
-        });
-        summary.email_sent += 1;
     } catch (err) {
-        if (claim.claimId) await releaseClaim(serviceClient, claim.claimId);
+        // The gate documents that it returns rather than throws; guarded anyway
+        // so one bad row cannot abort the rest of the cohort.
+        result = 'send_failed';
         summary.errors.push(`email ${touch.key} for ${user.user_id}: ${getErrorMessage(err)}`);
+    }
+
+    // Keep the claim when the touch is spent (sent, or it can never go to this
+    // address); release it when a later run may succeed (transport failure,
+    // missing configuration, or the frequency cap lifting).
+    if (lifecycleEmailClaimAction(result) === 'release') {
+        if (claim.claimId) await releaseClaim(serviceClient, claim.claimId);
+    }
+    if (result === 'sent') {
+        summary.email_sent += 1;
+    } else {
+        summary.email_results[result] = (summary.email_results[result] ?? 0) + 1;
+        if (result === 'send_failed' || result === 'no_unsubscribe') {
+            summary.errors.push(`email ${touch.key} for ${user.user_id}: ${result}`);
+        }
     }
 }
 
@@ -464,6 +414,6 @@ Deno.serve(async (req: Request) => {
     } catch (err) {
         const message = getErrorMessage(err);
         console.error('[lifecycle-push] run failed:', message);
-        return json({ cohort: 0, push_sent: 0, email_sent: 0, skipped: 0, email_enabled: false, inactivity_enabled: false, receipts_checked: 0, tokens_pruned: 0, errors: [message] }, 500, req);
+        return json({ cohort: 0, push_sent: 0, email_sent: 0, email_results: {}, skipped: 0, email_enabled: false, inactivity_enabled: false, receipts_checked: 0, tokens_pruned: 0, errors: [message] }, 500, req);
     }
 });

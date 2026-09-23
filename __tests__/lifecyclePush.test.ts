@@ -34,28 +34,72 @@ const at = (overrides: Partial<CohortUser>): CohortUser => ({ ...baseUser, ...ov
 const keys = (touches: { key: string }[]) => touches.map((t) => t.key);
 
 describe('selectDueTouches — push windows', () => {
-    const DAY = 10; // a daytime UTC hour
+    const DAY = 10; // a daytime UTC hour (also inside d1_log's 08–10 slot)
 
-    it('fires d0_intro just after signup, not before the 0.5h floor', () => {
-        expect(keys(selectDueTouches(at({ account_age_hours: 0.4 }), { channel: 'push', nowUtcHour: DAY }))).toEqual([]);
-        expect(keys(selectDueTouches(at({ account_age_hours: 0.6 }), { channel: 'push', nowUtcHour: DAY }))).toEqual(['d0_intro']);
+    it('is quiet in the first ~20 hours: no push on day 0', () => {
+        for (const age of [0.1, 0.6, 8, 12, 19.9]) {
+            for (const has_expense of [true, false, undefined]) {
+                expect(keys(selectDueTouches(at({ account_age_hours: age, has_expense }), { channel: 'push', nowUtcHour: DAY }))).toEqual([]);
+            }
+        }
     });
 
-    it('preserves catalog order and lets the caller drain one-per-run via sentKeys', () => {
-        const u = at({ account_age_hours: 12 }); // d0_intro + d0_solon both in window
-        expect(keys(selectDueTouches(u, { channel: 'push', nowUtcHour: DAY }))).toEqual(['d0_intro', 'd0_solon']);
-        // After d0_intro is sent, the next run picks up d0_solon.
-        expect(keys(selectDueTouches(u, { channel: 'push', nowUtcHour: DAY, sentKeys: ['d0_intro'] }))).toEqual(['d0_solon']);
+    it('d0_intro, d0_solon and d2_no_aha are gone from the catalog', () => {
+        expect(keys(PUSH_TOUCHES)).not.toContain('d0_solon');
+        expect(keys(PUSH_TOUCHES)).not.toContain('d2_no_aha');
+        expect(keys(PUSH_TOUCHES)).not.toContain('d0_intro');
     });
 
-    it('fires d1_audit on day 1', () => {
-        expect(keys(selectDueTouches(at({ account_age_hours: 36 }), { channel: 'push', nowUtcHour: DAY }))).toEqual(['d1_audit']);
+    it('orders d1_log before d1_audit in the catalog (the order is the priority)', () => {
+        const k = keys(PUSH_TOUCHES);
+        expect(k.indexOf('d1_log')).toBeGreaterThanOrEqual(0);
+        expect(k.indexOf('d1_log')).toBeLessThan(k.indexOf('d1_audit'));
     });
 
-    it('only fires d2_no_aha for users who have NOT activated', () => {
-        const inWindow = { account_age_hours: 50 };
-        expect(keys(selectDueTouches(at({ ...inWindow, activated: false }), { channel: 'push', nowUtcHour: DAY }))).toEqual(['d2_no_aha']);
-        expect(keys(selectDueTouches(at({ ...inWindow, activated: true }), { channel: 'push', nowUtcHour: DAY }))).toEqual([]);
+    it('fires d1_log (target log) on day 1 for someone who has logged nothing', () => {
+        const due = selectDueTouches(at({ account_age_hours: 30, has_expense: false }), { channel: 'push', nowUtcHour: DAY });
+        expect(keys(due)).toEqual(['d1_log']);
+        expect(due[0].target).toBe('log');
+    });
+
+    it('has_expense: true gets d1_audit and never d1_log', () => {
+        for (const age of [20, 24, 30, 43.9, 47]) {
+            const k = keys(selectDueTouches(at({ account_age_hours: age, has_expense: true }), { channel: 'push', nowUtcHour: DAY }));
+            expect(k).not.toContain('d1_log');
+            expect(k).toEqual(age >= 24 ? ['d1_audit'] : []);
+        }
+    });
+
+    it('has_expense undefined (cohort column missing) gets neither d1_log nor d1_audit', () => {
+        for (const age of [20, 30, 47]) {
+            expect(keys(selectDueTouches(at({ account_age_hours: age, has_expense: undefined }), { channel: 'push', nowUtcHour: DAY }))).toEqual([]);
+        }
+    });
+
+    it('sends d1_log only between 08:00 and 10:59 UTC', () => {
+        const u = at({ account_age_hours: 30, has_expense: false });
+        for (let h = 0; h < 24; h++) {
+            const expected = h >= 8 && h < 11 ? ['d1_log'] : [];
+            expect(keys(selectDueTouches(u, { channel: 'push', nowUtcHour: h }))).toEqual(expected);
+        }
+    });
+
+    it("d1_log's 20–44h window always contains an 08–10 UTC slot, whatever the sign-up hour", () => {
+        const d1 = PUSH_TOUCHES.find((t) => t.key === 'd1_log')!;
+        const [start, end] = d1.sendHoursUtc!;
+        for (let signupHour = 0; signupHour < 24; signupHour++) {
+            let found = false;
+            for (let age = Math.ceil(d1.minAgeHours); age < d1.maxAgeHours; age++) {
+                const hour = (signupHour + age) % 24;
+                if (hour >= start && hour < end) found = true;
+            }
+            expect(found).toBe(true);
+        }
+    });
+
+    it('does not repeat d1_log once sent', () => {
+        const u = at({ account_age_hours: 30, has_expense: false });
+        expect(keys(selectDueTouches(u, { channel: 'push', nowUtcHour: DAY, sentKeys: ['d1_log'] }))).toEqual([]);
     });
 
     it('fires the weekly check-in around day 6', () => {
@@ -70,15 +114,15 @@ describe('selectDueTouches — push windows', () => {
     });
 
     it('gates push to daytime UTC hours', () => {
-        const u = at({ account_age_hours: 1 });
+        const u = at({ account_age_hours: 150 }); // d6_checkin window
         expect(keys(selectDueTouches(u, { channel: 'push', nowUtcHour: 3 }))).toEqual([]);   // 3am — quiet
         expect(keys(selectDueTouches(u, { channel: 'push', nowUtcHour: 23 }))).toEqual([]);  // 11pm — quiet
-        expect(keys(selectDueTouches(u, { channel: 'push', nowUtcHour: 8 }))).toEqual(['d0_intro']); // 8am — ok
+        expect(keys(selectDueTouches(u, { channel: 'push', nowUtcHour: 8 }))).toEqual(['d6_checkin']); // 8am — ok
     });
 
     it('suppresses already-sent touches', () => {
-        const u = at({ account_age_hours: 12 });
-        expect(keys(selectDueTouches(u, { channel: 'push', nowUtcHour: DAY, sentKeys: new Set(['d0_intro', 'd0_solon']) }))).toEqual([]);
+        const u = at({ account_age_hours: 36, has_expense: true });
+        expect(keys(selectDueTouches(u, { channel: 'push', nowUtcHour: DAY, sentKeys: new Set(['d1_audit']) }))).toEqual([]);
     });
 });
 
@@ -130,16 +174,31 @@ describe('selectDueTouches — inactivity win-back ladder', () => {
 });
 
 describe('selectDueTouches — email', () => {
-    it('email_welcome needs an email and ignores the hour', () => {
-        const u = at({ account_age_hours: 1 });
-        expect(keys(selectDueTouches(u, { channel: 'email' }))).toEqual(['email_welcome']);
-        expect(keys(selectDueTouches(at({ account_age_hours: 1, email: null }), { channel: 'email' }))).toEqual([]);
+    it('the drip sends no welcome and no day-1 setup email (D8)', () => {
+        expect(keys(EMAIL_TOUCHES)).not.toContain('email_welcome');
+        expect(keys(EMAIL_TOUCHES)).not.toContain('email_d1_setup');
+        for (const age of [0.3, 1, 12, 30, 47]) {
+            expect(keys(selectDueTouches(at({ account_age_hours: age, has_expense: false }), { channel: 'email' }))).toEqual([]);
+        }
     });
 
-    it('email_d3_trial only targets free users with an email', () => {
+    it('email_d3_no_log goes to someone with an email who has logged nothing, at any hour', () => {
+        const win = { account_age_hours: 80, has_expense: false };
+        expect(keys(selectDueTouches(at(win), { channel: 'email' }))).toEqual(['email_d3_no_log']);
+        expect(keys(selectDueTouches(at({ ...win, is_pro: true }), { channel: 'email' }))).toEqual(['email_d3_no_log']);
+        expect(keys(selectDueTouches(at({ ...win, email: null }), { channel: 'email' }))).toEqual([]);
+    });
+
+    it('email_d3_trial only targets free users with an email who have logged an expense', () => {
         const win = { account_age_hours: 80 };
-        expect(keys(selectDueTouches(at({ ...win, is_pro: false }), { channel: 'email' }))).toEqual(['email_d3_trial']);
-        expect(keys(selectDueTouches(at({ ...win, is_pro: true }), { channel: 'email' }))).toEqual([]);
+        expect(keys(selectDueTouches(at({ ...win, is_pro: false, has_expense: true }), { channel: 'email' }))).toEqual(['email_d3_trial']);
+        expect(keys(selectDueTouches(at({ ...win, is_pro: true, has_expense: true }), { channel: 'email' }))).toEqual([]);
+        // No expense yet: the no-log ask, never the trial pitch.
+        expect(keys(selectDueTouches(at({ ...win, is_pro: false, has_expense: false }), { channel: 'email' }))).toEqual(['email_d3_no_log']);
+    });
+
+    it('sends neither day-3 email while has_expense is unknown (fail closed)', () => {
+        expect(keys(selectDueTouches(at({ account_age_hours: 80, has_expense: undefined }), { channel: 'email' }))).toEqual([]);
     });
 
     it('email_d14_winback only targets users who have not activated', () => {
@@ -168,36 +227,59 @@ describe('copy', () => {
         }
     });
 
-    it('preserves brand names, {name} and emoji across all locales', () => {
+    it('preserves brand names and {name} across all locales', () => {
         for (const lang of ['en', ...SUPPORTED]) {
             // Solon stays "Solon" everywhere except Arabic (سولون).
-            const solon = getPushCopy('d0_solon', lang, at({ nickname: 'Sam' }));
-            expect(solon.title + solon.body).toMatch(lang === 'ar' ? /سولون/ : /Solon/);
-            // Welcome email keeps the emoji, interpolates the name (no leftover
-            // placeholder), and keeps Atlas/Stash in Latin in every locale.
-            const welcome = getEmailCopy('email_welcome', lang, at({ nickname: 'Sam' }));
-            expect(welcome.heading).toContain('👋');
-            expect(welcome.heading).toContain('Sam');
-            expect(welcome.heading).not.toContain('{name}');
-            expect(welcome.body.join(' ')).toContain('Atlas');
-            expect(`${welcome.subject} ${welcome.body.join(' ')}`).toContain('Stash');
+            const trial = getEmailCopy('email_d3_trial', lang, at({ nickname: 'Sam' }))!;
+            expect(trial.body.join(' ')).toMatch(lang === 'ar' ? /سولون/ : /Solon/);
+            // The invite email interpolates the name (no leftover placeholder)
+            // and keeps Stash in Latin in every locale.
+            const invite = getEmailCopy('email_d7_invite', lang, at({ nickname: 'Sam' }))!;
+            expect(invite.heading).toContain('Sam');
+            expect(invite.heading).not.toContain('{name}');
+            expect(`${invite.subject} ${invite.body.join(' ')} ${trial.subject} ${trial.body.join(' ')}`).toContain('Stash');
         }
     });
 
     it('keeps brand names untranslated', () => {
-        expect(getPushCopy('d0_solon', 'en', baseUser).title).toContain('Solon');
-        expect(getEmailCopy('email_welcome', 'en', baseUser).body.join(' ')).toMatch(/Atlas|Solon/);
+        expect(getPushCopy('d1_audit', 'en', baseUser).body).toContain('Atlas');
+        expect(getEmailCopy('email_d3_trial', 'en', baseUser)!.body.join(' ')).toMatch(/Atlas|Solon/);
     });
 
     it('interpolates a friendly first name', () => {
-        expect(getEmailCopy('email_welcome', 'en', at({ nickname: 'Sam' })).heading).toBe('Welcome, Sam 👋');
+        expect(getEmailCopy('email_d7_invite', 'en', at({ nickname: 'Sam' }))!.heading).toBe('Nice work this week, Sam');
         // full_name → first token only
-        expect(getEmailCopy('email_welcome', 'en', at({ nickname: null, full_name: 'Alex Carter' })).heading).toBe('Welcome, Alex 👋');
+        expect(getEmailCopy('email_d7_invite', 'en', at({ nickname: null, full_name: 'Alex Carter' }))!.heading).toBe('Nice work this week, Alex');
     });
 
     it('never echoes an email-looking name; defaults to "there"', () => {
-        expect(getEmailCopy('email_welcome', 'en', at({ nickname: 'foo@bar.com', full_name: null })).heading).toBe('Welcome, there 👋');
-        expect(getEmailCopy('email_welcome', 'en', at({ nickname: null, full_name: null })).heading).toBe('Welcome, there 👋');
+        expect(getEmailCopy('email_d7_invite', 'en', at({ nickname: 'foo@bar.com', full_name: null }))!.heading).toBe('Nice work this week, there');
+        expect(getEmailCopy('email_d7_invite', 'en', at({ nickname: null, full_name: null }))!.heading).toBe('Nice work this week, there');
+    });
+
+    it('has the agreed English copy for the new touches', () => {
+        expect(getPushCopy('d1_log', 'en', baseUser)).toEqual({ title: 'Takes 10 seconds', body: "Log yesterday's spending." });
+        expect(getEmailCopy('email_d3_no_log', 'en', baseUser)).toEqual({
+            subject: "We noticed you haven't logged anything yet",
+            heading: 'Your first log takes 10 seconds',
+            body: ['Type what you spent, or screenshot your banking app. Stash turns it into how much you have a day.'],
+            cta: "Log today's spending",
+        });
+    });
+
+    it('getEmailCopy falls back to English for a locale without the key', () => {
+        // No locale has email_d3_no_log yet, and ja has no catalog at all.
+        const en = getEmailCopy('email_d3_no_log', 'en', baseUser);
+        expect(getEmailCopy('email_d3_no_log', 'fr', baseUser)).toEqual(en);
+        expect(getEmailCopy('email_d3_no_log', 'ja', baseUser)).toEqual(en);
+        expect(getEmailCopy('email_d3_no_log', null, baseUser)).toEqual(en);
+    });
+
+    it('getEmailCopy returns null for an unknown or removed key and never throws', () => {
+        expect(getEmailCopy('no_such_touch', 'en', baseUser)).toBeNull();
+        expect(getEmailCopy('email_welcome', 'fr', baseUser)).toBeNull();
+        expect(getEmailCopy('email_d1_setup', 'en', baseUser)).toBeNull();
+        expect(() => getEmailCopy('', undefined, baseUser)).not.toThrow();
     });
 
     it('normaliseLang strips region + lowercases', () => {
@@ -234,9 +316,20 @@ describe('catalog integrity', () => {
     it('every email touch has copy and requires an email address', () => {
         for (const t of EMAIL_TOUCHES) {
             const copy = getEmailCopy(t.key, 'en', baseUser);
-            expect(copy.subject.length).toBeGreaterThan(0);
-            expect(copy.body.length).toBeGreaterThan(0);
+            expect(copy).not.toBeNull();
+            expect(copy!.subject.length).toBeGreaterThan(0);
+            expect(copy!.body.length).toBeGreaterThan(0);
             expect(t.requires).toContain('has_email');
+        }
+    });
+
+    it('no locale still carries copy for a removed touch', () => {
+        const removed = ['d0_intro', 'd0_solon', 'd2_no_aha'];
+        for (const lang of ['en', 'es', 'fr', 'de', 'it', 'nl', 'tr', 'ar']) {
+            for (const key of removed) {
+                // getPushCopy's fallback for an unknown key is the bare brand.
+                expect(getPushCopy(key, lang, baseUser)).toEqual({ title: 'Stash', body: '' });
+            }
         }
     });
 

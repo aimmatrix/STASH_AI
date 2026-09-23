@@ -26,11 +26,26 @@ arm (Resend) is **inert until you provide a key**.
 - Touches are **windowed by account age**, so rolling this out does NOT backfill the
   whole sequence to existing users — a 10-day-old account only matches the D8–D14
   win-back, never the D0 intro.
-- Push touches (habit only, **zero promo** in week 1): `d0_intro`, `d0_solon`,
-  `d1_audit`, `d2_no_aha` (only if not activated), `d6_checkin`, `d8_winback`.
-- Email touches (gated on `RESEND_API_KEY`): `email_welcome`, `email_d1_setup`,
-  `email_d3_trial` (free users — the one promo, email channel only), `email_d7_invite`,
-  `email_d14_winback` (not activated).
+- Push touches (habit only, **zero promo** in week 1, **quiet first days**):
+  `d1_log` (20–44h, nothing logged yet, sent only 08:00–10:59 UTC so "yesterday" is
+  true and it never stacks with the 8:30pm logging reminder; tap target `log`),
+  `d1_audit` (has logged an expense), `d6_checkin`, `d8_winback`. `d0_intro`,
+  `d0_solon` and `d2_no_aha` were removed in the UK activation build (D15).
+- Email touches (gated on `RESEND_API_KEY`): `email_d3_no_log` (nothing logged yet;
+  CTA → `https://stashai.co.uk/log-today`), `email_d3_trial` (free users who are
+  logging — the one promo, email channel only), `email_d7_invite`,
+  `email_d14_winback` (not activated). The welcome is send-account-email's
+  `email:welcome` only; the drip's `email_welcome` and `email_d1_setup` were
+  removed (D8).
+- `no_expense` / `has_expense` read the cohort's `has_expense` column (migration
+  `20260923100300`). Until it is applied the column is missing and every touch that
+  needs it stays off (fail closed).
+- Email goes through `../_shared/email.ts` (`sendRawProductEmail`, `claimed: true`):
+  suppression, consent, confirmed address, the **7-day marketing cap**
+  (`../_shared/emailPolicy.ts`; `email:welcome` is exempt), signed unsubscribe link,
+  a Resend `touch` tag, and the provider message id that `resend-webhook` matches
+  opens/clicks against. A `capped`, `send_failed`, `disabled` or `no_unsubscribe`
+  result releases the claim so a later hourly run can retry.
 - Copy lives in `../_shared/lifecycleTouches.ts`, localized by `profiles.language`
   with an English fallback. English is authoritative; add locales there (the current
   recent cohort is 100% English/null, so this is a low-priority follow-up).
@@ -50,8 +65,9 @@ arm (Resend) is **inert until you provide a key**.
    signed mail link). This matches every `notify-*` function; pg_cron sends a non-JWT
    Bearer, so a JWT gate would 401 it before it runs.
 
-3. **Schedule the hourly cron** (run as SQL — uses the literal shared secret, same as
-   `notify-card-alerts`; keep it out of git):
+3. **Schedule the hourly cron** (run as SQL). The bearer is derived per function by
+   `public.cron_bearer('lifecycle-push')` (migration `20260906130000_per_function_cron_bearers`),
+   so no secret is written into the job. The live job already has this shape:
 
    ```sql
    select cron.schedule(
@@ -61,7 +77,7 @@ arm (Resend) is **inert until you provide a key**.
        url := 'https://inilmwnucqhxdnznlidt.supabase.co/functions/v1/lifecycle-push',
        headers := jsonb_build_object(
          'Content-Type','application/json',
-         'Authorization','Bearer <SAME_SECRET_AS_notify-card-alerts>'
+         'Authorization', public.cron_bearer('lifecycle-push')
        ),
        body := jsonb_build_object('job','lifecycle-push','scheduled_at', now())
      ) as request_id;
@@ -69,13 +85,30 @@ arm (Resend) is **inert until you provide a key**.
    );
    ```
 
-4. **Smoke test** once before relying on the cron:
-   ```sh
-   curl -X POST https://inilmwnucqhxdnznlidt.supabase.co/functions/v1/lifecycle-push \
-     -H "Authorization: Bearer <cron_secret>"
+4. **Smoke test** once before relying on the cron, from SQL (the bearer never leaves
+   the database):
+   ```sql
+   select net.http_post(
+     url := 'https://inilmwnucqhxdnznlidt.supabase.co/functions/v1/lifecycle-push',
+     headers := jsonb_build_object('Content-Type','application/json',
+                                   'Authorization', public.cron_bearer('lifecycle-push')),
+     body := '{}'::jsonb, timeout_milliseconds := 120000);
+   -- then:
+   select status_code, content::text from net._http_response order by created desc limit 1;
    ```
-   Expect `{ cohort, push_sent, email_sent, skipped, email_enabled, errors }`. Then
-   check the `lifecycle_messages` table for the claimed sends.
+   Expect `{ cohort, push_sent, email_sent, email_results, skipped, email_enabled, errors }`.
+   Then check the `lifecycle_messages` table for the claimed sends.
+
+## UK activation deploy order (2026-09)
+
+1. Apply `20260923100400_lifecycle_messages_email_class` (additive: `email_class`,
+   `provider_message_id`, `opened_at`, `clicked_at`, the classify trigger, backfill).
+2. Deploy `lifecycle-push`, `lifecycle-unsubscribe` and `resend-webhook`
+   (all `verify_jwt = false`).
+3. Only then apply `20260923100300_lifecycle_activation_real_expense`. Applied under
+   the OLD `lifecycle-push`, its stricter `activated` would fire `d2_no_aha` and
+   `email_d1_setup` at almost every new user.
+4. Check: `select count(*) filter (where has_expense), count(*) from public.get_lifecycle_cohort(now(), false);`
 
 ## Inactivity win-back ladder (re-engagement — added 2026-06-22)
 

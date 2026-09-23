@@ -35,6 +35,10 @@
       "destination": "/no-job.html"
     },
     {
+      "source": "/log-today",
+      "destination": "/log-today.html"
+    },
+    {
       "source": "/reset-password",
       "destination": "/reset-password.html"
     },

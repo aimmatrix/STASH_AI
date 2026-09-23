@@ -12,14 +12,15 @@
 //   Authorization: <public.cron_bearer('adhoc-email')>
 //
 // Body:
-//   { "campaign": "crash_apology" | "update_ios",
-//     "user_ids": ["<uuid>", ...],      // required for update_ios; ignored for crash_apology (fixed list)
+//   { "campaign": "crash_apology" | "update_ios" | "no_expense_backlog",
+//     "user_ids": ["<uuid>", ...],      // required except for crash_apology (fixed list)
 //     "dry_run": true,                  // resolve + report, send nothing
 //     "only_user_id": "<uuid>" }        // preview to ONE inbox (repeatable; bypasses the cohort list)
 //
 // Compliance lives in _shared/email.ts, not here: suppression list, consent,
-// unsubscribe link and the lifecycle_messages once-guard are all enforced by
-// sendRawProductEmail. Rate: batches of 2 with a pause — Resend's documented
+// confirmed address, the 7-day marketing cap, unsubscribe link and the
+// lifecycle_messages once-guard are all enforced by sendRawProductEmail.
+// Rate: batches of 2 with a pause — Resend's documented
 // limit is 2 req/s and a 10-wide batch failed 11 of 48 on 2026-09-21.
 
 import { assertCronAuth } from '../_shared/cronAuth.ts';
@@ -138,6 +139,28 @@ const CAMPAIGNS: Record<string, Campaign> = {
             ctaUrl: APP_STORE_URL,
         }),
     },
+
+    // Accounts at least 18 days old that never logged a real expense. The ids
+    // come from public.get_no_expense_backlog(now()) INSIDE the invoking SQL
+    // statement (scripts/lifecycle/no-expense-backlog.sql), so they are
+    // re-checked at send time by construction. Marketing: consent, the 7-day
+    // cap and the unsubscribe link apply. Send date 9 Oct (D7), after the cap
+    // from the 1 Oct win-back lifts.
+    no_expense_backlog: {
+        touchKey: 'adhoc:no_expense_backlog:2026-10',
+        emailClass: 'marketing',
+        build: (r) => ({
+            subject: "We noticed you haven't logged anything yet",
+            heading: 'Your first log takes 10 seconds',
+            paragraphs: [
+                `${greeting(r)} Stash now works out how much you have a day. Type what you spent, or screenshot your banking app.`,
+                'Update the app, log today, and see how much you have a day until your next payment.',
+                SIGNATURE,
+            ],
+            cta: 'Update Stash',
+            ctaUrl: APP_STORE_URL,
+        }),
+    },
 };
 
 type Body = {
@@ -242,8 +265,9 @@ Deno.serve(async (req: Request) => {
     }
 
     // Never mail an address its owner has not confirmed (the audit found
-    // unconfirmed sign-ups receiving marketing). sendRawProductEmail does not
-    // know about confirmation, so it is gated here.
+    // unconfirmed sign-ups receiving marketing). sendRawProductEmail now also
+    // refuses unconfirmed marketing, but filtering here keeps the dry run's
+    // would_send honest and covers the transactional crash notice too.
     const sendable = recipients.filter((r) => r.confirmed && !!r.email);
     const unconfirmed = recipients.filter((r) => !r.confirmed || !r.email).map((r) => r.id);
 

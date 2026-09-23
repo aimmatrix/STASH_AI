@@ -3,6 +3,12 @@
 // Receives Resend delivery events and records permanent failures in
 // email_suppressions so _shared/email.ts never sends to that address again.
 //
+// It also records engagement: email.opened / email.clicked set
+// lifecycle_messages.opened_at / clicked_at (first event wins) on the row whose
+// provider_message_id is the event's data.email_id. _shared/email.ts stores
+// that id at send time (migration 20260923100400 added the columns). Opens
+// need Resend's open tracking (a pixel, D9); clicks need click tracking.
+//
 // Auth: Resend signs every webhook with Svix and offers NO custom-header field
 // in its dashboard, so the shared-secret-in-Authorization design this function
 // originally shipped with would have rejected 100% of real callbacks. The
@@ -17,7 +23,7 @@
 //
 // Deployed with verify_jwt = false (Resend cannot present a Supabase JWT).
 
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
 /** Reject replays. Svix's own tolerance is 5 minutes; match it. */
 const SIGNATURE_TOLERANCE_SECONDS = 300;
@@ -107,6 +113,64 @@ async function verifySvixSignature(
     });
 }
 
+function serviceClient(): SupabaseClient {
+    return createClient(
+        Deno.env.get('SUPABASE_URL')!,
+        Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
+        { auth: { persistSession: false, autoRefreshToken: false } },
+    );
+}
+
+/** Engagement events → the lifecycle_messages column they stamp. */
+const ENGAGEMENT_COLUMNS: Record<string, 'opened_at' | 'clicked_at'> = {
+    'email.opened': 'opened_at',
+    'email.clicked': 'clicked_at',
+};
+
+/** The event's own time (top-level created_at), else now. Always a valid ISO string. */
+function eventTimestamp(event: Record<string, unknown>): string {
+    const raw = event.created_at;
+    if (typeof raw === 'string') {
+        const ms = Date.parse(raw);
+        if (Number.isFinite(ms)) return new Date(ms).toISOString();
+    }
+    return new Date().toISOString();
+}
+
+/**
+ * Stamps opened_at / clicked_at once (coalesce semantics: only while NULL).
+ * Measurement only, so a failure is logged and acknowledged with 200 rather
+ * than handed back to Resend as a 500 retry loop.
+ */
+async function recordEngagement(
+    type: string,
+    column: 'opened_at' | 'clicked_at',
+    event: Record<string, unknown>,
+): Promise<Response> {
+    const data = (event.data ?? {}) as Record<string, unknown>;
+    const emailId = typeof data.email_id === 'string' ? data.email_id.trim() : '';
+    if (!emailId) {
+        console.warn(`[resend-webhook] ${type} without data.email_id — ignoring`);
+        return new Response(JSON.stringify({ received: true, recorded: false }), {
+            headers: { 'Content-Type': 'application/json' },
+        });
+    }
+    const { error } = await serviceClient()
+        .from('lifecycle_messages')
+        .update({ [column]: eventTimestamp(event) })
+        .eq('provider_message_id', emailId)
+        .is(column, null);
+    if (error) {
+        console.error(`[resend-webhook] ${column} write failed:`, error.message);
+        return new Response(JSON.stringify({ received: true, recorded: false }), {
+            headers: { 'Content-Type': 'application/json' },
+        });
+    }
+    return new Response(JSON.stringify({ received: true, recorded: true }), {
+        headers: { 'Content-Type': 'application/json' },
+    });
+}
+
 /** Only permanent failures suppress. A soft bounce is a transient mailbox-full type error. */
 const SUPPRESSING_EVENTS: Record<string, 'hard_bounce' | 'complaint'> = {
     'email.bounced': 'hard_bounce',
@@ -138,9 +202,13 @@ Deno.serve(async (req: Request) => {
     }
 
     const type = String(event.type ?? '');
+
+    const engagementColumn = ENGAGEMENT_COLUMNS[type];
+    if (engagementColumn) return await recordEngagement(type, engagementColumn, event);
+
     const reason = SUPPRESSING_EVENTS[type];
     if (!reason) {
-        // Deliveries, opens, clicks — acknowledge and ignore.
+        // Deliveries and everything else — acknowledge and ignore.
         return new Response(JSON.stringify({ received: true, suppressed: false }), {
             headers: { 'Content-Type': 'application/json' },
         });
@@ -191,11 +259,7 @@ Deno.serve(async (req: Request) => {
         });
     }
 
-    const supabase = createClient(
-        Deno.env.get('SUPABASE_URL')!,
-        Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
-        { auth: { persistSession: false, autoRefreshToken: false } },
-    );
+    const supabase = serviceClient();
 
     // Resend's human-readable diagnostic is at data.bounce.message; subType
     // ("Suppressed" vs "MessageRejected" vs "General") is the distinction that

@@ -1,9 +1,10 @@
 // The single gate every PRODUCT email passes through.
 //
 // Order is load-bearing: suppression first (never retry a dead address, this
-// is what stops the Supabase bounce warning recurring), then consent, then
-// send, then log. Auth emails (password reset, email change, confirmation)
-// do NOT come through here — Supabase Auth sends those over SMTP directly.
+// is what stops the Supabase bounce warning recurring), then consent, then the
+// marketing-only confirmed-address and frequency-cap checks, then send, then
+// log. Auth emails (password reset, email change, confirmation) do NOT come
+// through here — Supabase Auth sends those over SMTP directly.
 //
 // Mirrors the _shared/expoPush.ts pattern: one helper owns the transport so
 // every caller inherits the same guarantees.
@@ -14,26 +15,19 @@ import {
     type EmailClass, type EmailTemplateKey, type TemplateVars,
 } from './emailTemplates.ts';
 import { isSendableAddress } from './emailValidation.ts';
+import {
+    CAP_EXEMPT_TOUCH_KEYS, CAP_WINDOW_DAYS, isCapExempt, resendTagValue,
+    type SendResult,
+} from './emailPolicy.ts';
 
 const RESEND_API_URL = 'https://api.resend.com/emails';
 const DEFAULT_EMAIL_FROM = 'Stash AI <hello@stashai.co.uk>';
 const APP_BASE_URL = 'https://stashai.co.uk';
 
-// 'unsendable' means the ADDRESS is the problem and retrying it is pointless.
-// 'send_failed' means the transport failed (HTTP error or network) and the
-// address may well be fine — safe for a future retry to key off.
-// 'no_unsubscribe' means a MARKETING send was REFUSED because no unsubscribe
-// link could be built. Not a transport error and not a bad address: it is a
-// configuration fault, and the mail is fine to retry once the secret is set.
-export type SendResult =
-    | 'sent'
-    | 'suppressed'
-    | 'opted_out'
-    | 'unsendable'
-    | 'send_failed'
-    | 'no_unsubscribe'
-    | 'disabled'
-    | 'already_sent';
+// The result union (and what each value means) lives in the pure
+// emailPolicy.ts so the jest suite can check that lifecycle-push handles every
+// value. Re-exported here because every caller imports it from this module.
+export type { SendResult };
 
 function optionalEnv(name: string): string | null {
     const v = Deno.env.get(name);
@@ -133,12 +127,94 @@ async function hasMarketingConsent(supabase: SupabaseClient, userId: string): Pr
 }
 
 /**
+ * Marketing only: has the account ever confirmed this address? Returns null
+ * when the lookup itself failed, so the caller can fail closed.
+ */
+async function hasConfirmedEmail(supabase: SupabaseClient, userId: string): Promise<boolean | null> {
+    try {
+        const { data, error } = await supabase.auth.admin.getUserById(userId);
+        if (error || !data?.user) {
+            console.error('[email] confirmation lookup failed, refusing to send:', error?.message ?? 'no user');
+            return null;
+        }
+        return !!data.user.email_confirmed_at;
+    } catch (err) {
+        console.error('[email] confirmation lookup threw, refusing to send:', err instanceof Error ? err.message : String(err));
+        return null;
+    }
+}
+
+/**
+ * Marketing only: did this user get another counted marketing email in the
+ * last CAP_WINDOW_DAYS? The caller's own touch key is excluded, because a
+ * claimed send (lifecycle-push) has already inserted its own row. Returns null
+ * when the query failed, so the caller can fail closed.
+ */
+async function isMarketingCapped(supabase: SupabaseClient, userId: string, touchKey: string): Promise<boolean | null> {
+    const since = new Date(Date.now() - CAP_WINDOW_DAYS * 24 * 60 * 60 * 1000).toISOString();
+    let query = supabase
+        .from('lifecycle_messages')
+        .select('id')
+        .eq('user_id', userId)
+        .eq('channel', 'email')
+        .eq('email_class', 'marketing')
+        .gt('sent_at', since)
+        .neq('touch_key', touchKey);
+    if (CAP_EXEMPT_TOUCH_KEYS.length > 0) {
+        // PostgREST in-list: values are double-quoted because touch keys carry ':'.
+        const list = CAP_EXEMPT_TOUCH_KEYS.map((k) => `"${k.replace(/"/g, '')}"`).join(',');
+        query = query.not('touch_key', 'in', `(${list})`);
+    }
+    const { data, error } = await query.limit(1);
+    if (error) {
+        console.error('[email] frequency-cap check failed, refusing to send:', error.message);
+        return null;
+    }
+    return (data ?? []).length > 0;
+}
+
+/**
+ * Records a send. An upsert, not an insert: a claimed send (lifecycle-push)
+ * already owns the row, and a repeat of a non-`once` key (password_changed)
+ * must refresh sent_at rather than hit the unique constraint. email_class is
+ * filled by the trg_lifecycle_messages_classify trigger (migration 100400).
+ */
+async function logSend(
+    supabase: SupabaseClient,
+    userId: string,
+    touchKey: string,
+    providerMessageId: string | null,
+): Promise<void> {
+    const row = {
+        user_id: userId,
+        touch_key: touchKey,
+        channel: 'email',
+        sent_at: new Date().toISOString(),
+    };
+    const { error } = await supabase
+        .from('lifecycle_messages')
+        .upsert({ ...row, provider_message_id: providerMessageId }, { onConflict: 'user_id,touch_key,channel' });
+    if (!error) return;
+    // Before migration 100400 the provider_message_id column does not exist.
+    // The send log is what the `once` guard reads, so it must still be written.
+    console.error('[email] send log failed, retrying without provider_message_id:', error.message);
+    const { error: retryError } = await supabase
+        .from('lifecycle_messages')
+        .upsert(row, { onConflict: 'user_id,touch_key,channel' });
+    if (retryError) console.error('[email] send log failed (mail was sent):', retryError.message);
+}
+
+/**
  * Transport-level send for callers that supply their own copy — the lifecycle
  * drip builds copy from EMAIL_COPY rather than emailTemplates.ts, so it enters
  * here. Everything else should go through sendProductEmail below.
  *
  * Returns why it did not send rather than throwing, so callers embedded in
  * webhooks never fail their main job over an email.
+ *
+ * Check order: key → address → suppression → consent (marketing) →
+ * confirmed address (marketing) → once (unless claimed) → frequency cap
+ * (marketing, not exempt) → unsubscribe link → send → log.
  */
 export async function sendRawProductEmail(args: {
     supabase: SupabaseClient;
@@ -153,6 +229,12 @@ export async function sendRawProductEmail(args: {
     touchKey: string;
     emailClass: EmailClass;
     once?: boolean;
+    /**
+     * The caller already inserted this (user, touchKey, 'email') row in
+     * lifecycle_messages as a claim (lifecycle-push). The once check is skipped
+     * (the claim IS the dedupe) and the final log refreshes that row.
+     */
+    claimed?: boolean;
 }): Promise<SendResult> {
     const apiKey = optionalEnv('RESEND_API_KEY');
     if (!apiKey) {
@@ -168,11 +250,21 @@ export async function sendRawProductEmail(args: {
 
     if (await isSuppressed(args.supabase, to)) return 'suppressed';
 
-    if (args.emailClass === 'marketing' && !(await hasMarketingConsent(args.supabase, args.userId))) {
+    const isMarketing = args.emailClass === 'marketing';
+
+    if (isMarketing && !(await hasMarketingConsent(args.supabase, args.userId))) {
         return 'opted_out';
     }
 
-    if (args.once) {
+    // Never send marketing to an address its owner has not confirmed. Accounts
+    // auto-confirmed at insert count as confirmed (D13).
+    if (isMarketing) {
+        const confirmed = await hasConfirmedEmail(args.supabase, args.userId);
+        if (confirmed === null) return 'send_failed';
+        if (!confirmed) return 'unconfirmed';
+    }
+
+    if (args.once && !args.claimed) {
         const { data: prior } = await args.supabase
             .from('lifecycle_messages')
             .select('id')
@@ -183,9 +275,17 @@ export async function sendRawProductEmail(args: {
         if (prior) return 'already_sent';
     }
 
+    // Frequency cap: at most one counted marketing email per CAP_WINDOW_DAYS.
+    // A failed check refuses the send (fail closed), like suppression.
+    if (isMarketing && !isCapExempt(args.touchKey)) {
+        const capped = await isMarketingCapped(args.supabase, args.userId, args.touchKey);
+        if (capped === null) return 'send_failed';
+        if (capped) return 'capped';
+    }
+
     const from = optionalEnv('LIFECYCLE_EMAIL_FROM') ?? DEFAULT_EMAIL_FROM;
-    // Same precedence as lifecycle-push: when the drip is migrated onto this
-    // gate, its unsubscribe links must not silently change host. Resolved via
+    // Same precedence lifecycle-push used before it moved onto this gate, so
+    // the drip's unsubscribe links did not change host. Resolved via
     // optionalEnv, NOT requireEnv — a missing SUPABASE_URL must not throw out
     // of a function that documents that it never throws.
     const supabaseUrl = optionalEnv('SUPABASE_URL');
@@ -258,6 +358,8 @@ export async function sendRawProductEmail(args: {
                 html,
                 text,
                 ...(Object.keys(headers).length > 0 ? { headers } : {}),
+                // Lets Resend's dashboard and webhooks group events by touch.
+                tags: [{ name: 'touch', value: resendTagValue(args.touchKey) }],
             }),
         });
     } catch (err) {
@@ -271,12 +373,21 @@ export async function sendRawProductEmail(args: {
         return 'send_failed';
     }
 
-    const { error: logError } = await args.supabase.from('lifecycle_messages').insert({
-        user_id: args.userId,
-        touch_key: args.touchKey,
-        channel: 'email',
-    });
-    if (logError) console.error('[email] send log failed (mail was sent):', logError.message);
+    // Resend answers { id }. It is what resend-webhook matches opened/clicked
+    // events against, so an unreadable body only loses measurement, never the send.
+    let providerMessageId: string | null = null;
+    try {
+        const body = await res.json() as { id?: unknown } | null;
+        if (body && typeof body.id === 'string' && body.id.length > 0) providerMessageId = body.id;
+    } catch {
+        console.warn(`[email] Resend response for ${args.touchKey} had no readable id`);
+    }
+
+    try {
+        await logSend(args.supabase, args.userId, args.touchKey, providerMessageId);
+    } catch (err) {
+        console.error('[email] send log threw (mail was sent):', err instanceof Error ? err.message : String(err));
+    }
 
     return 'sent';
 }
