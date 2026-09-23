@@ -7,17 +7,30 @@ import { ShoppingProposalCard } from '../shopping/ShoppingProposalCard';
  * The rule this card exists to enforce: the model NEVER writes. It can only
  * describe an action precisely enough that a human can approve it in one tap.
  * So the card states the exact numbers that will be written — amount, name,
- * category — and nothing happens until Confirm is pressed.
+ * category — and nothing happens until the button is pressed. The card IS the
+ * confirmation: there is no second dialog, so it must say exactly what changes.
  *
  * Every confirm routes through the app's ordinary write paths, not a shortcut:
- *   • log_transaction    → transactions insert with an explicit `type`
- *                          (the balance trigger no-ops without it) and a derived
- *                          external_id so a double-tap can't log twice.
- *   • create_pot         → canCreatePot gate → pots insert → moveMoneyToPot
- *                          (the same three steps PotBottomSheet performs).
- *   • contribute_to_goal → saveToGoal (add_personal_goal_savings RPC), which
- *                          owns the currency conversion, the positive-amount
- *                          contract on goal_contributions, and the wallet debit.
+ *   • log_transaction /   → log_manual_transaction RPC, one call per row: the
+ *     log_transactions      insert and the wallet move commit together, and an
+ *                           external_id derived from the message id means a
+ *                           double-tap or a retry after a lost response can
+ *                           never log twice. Expenses then run
+ *                           afterExpenseLogged (streak, activation, recents...).
+ *   • create_pot /        → atlas_apply_plan_action RPC (row + receipt in one
+ *     create_goal /         transaction, replay-safe on the same reference).
+ *     update_budget
+ *   • contribute_to_goal  → saveToGoal (add_personal_goal_savings RPC), which
+ *                           owns the currency conversion, the positive-amount
+ *                           contract on goal_contributions, and the wallet debit.
+ *   • set_category_budget → category_budgets upsert, the category canonicalised
+ *                           by lib/budgetCategories (mandatory for that table).
+ *   • delete_transaction /→ lib/transactionEdit (deleteTransaction /
+ *     edit_transaction      editTransactionAmount), which keep the wallet or
+ *                           card balance right and scope every query to
+ *                           .eq('id').eq('user_id'). The row is re-read first:
+ *                           if it no longer matches what the card states, the
+ *                           card refuses rather than change something else.
  *
  * A goal is matched by EXACT name against the list the chat screen already
  * loaded (which includes shared goals — never re-query with .eq('user_id')).
@@ -27,23 +40,23 @@ import { ShoppingProposalCard } from '../shopping/ShoppingProposalCard';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import { Check, PiggyBank, Receipt, Target } from 'lucide-react-native';
+import { Check, Pencil, PiggyBank, Receipt, Target, Trash2, Wallet } from 'lucide-react-native';
 import { Pressable } from '../Pressable';
 import { Text } from '../Text';
 import { C, RADIUS, MONO } from './chatTokens';
-import { translateUiString } from '../../lib/i18n/translationStore';
+import { fillTokens, getActiveTranslationLanguage, translateUiString } from '../../lib/i18n/translationStore';
 import { formatIsolatedAmount } from '../../lib/currencyBidi';
 import { formatMoneyAnyCurrency } from '../../constants/Currencies';
 import { supabase } from '../../lib/supabase';
 import { canCreatePot, canCreateGoal } from '../../lib/subscription';
 import { useGoalWithdrawals } from '../../hooks/useGoalWithdrawals';
-import { isDuplicateTxnInsertError, txnExternalIdForLocalId } from '../../lib/txnIdempotency';
-import { currencyCodeField, resolveWalletCurrency } from '../../lib/walletCurrency';
-import { maybeSweepRoundup } from '../../lib/roundupSweep';
+import { txnExternalIdForLocalId } from '../../lib/txnIdempotency';
 import { emitDashboardInvalidate } from '../../lib/offlineEvents';
 import { emitGoalsChanged } from '../../lib/goals';
-import { Analytics } from '../../lib/analytics';
-import type { ActionProposal } from '../../lib/api/geminiWrapper';
+import { canonicalizeBudgetCategory, isSavingsCategory } from '../../lib/budgetCategories';
+import { deleteTransaction, editTransactionAmount, signedAmountForMagnitudeEdit } from '../../lib/transactionEdit';
+import { afterExpenseLogged, trackTransactionLogged, type ExpenseLogSurface } from '../../lib/afterExpenseLogged';
+import { sameProposalAmount, type ActionProposal, type ProposedLogItem } from '../../lib/api/geminiWrapper';
 
 /** Minimal goal shape the card needs to resolve a name to a row. */
 export interface ProposalGoalRef {
@@ -60,7 +73,7 @@ interface ActionProposalCardProps {
      * after an app restart) hits the dedup index instead of logging twice.
      */
     proposalRef: string;
-    /** ISO code of the user's money, for formatting only. */
+    /** ISO code of the user's money: formatting, and the currency guard on plan actions. */
     currencyCode: string;
     /**
      * Owned + joined-shared goals already loaded by the screen. Passed in
@@ -80,8 +93,104 @@ type Status =
     | { state: 'done' }
     | { state: 'error'; message: string };
 
+const failed = (): Status => ({ state: 'error', message: translateUiString("That didn't work. Try again.") });
+
+/** "Fri 26 Sep" for a YYYY-MM-DD day, in the user's language; the raw date if the runtime can't. */
+export function shortDate(ymd: string): string {
+    try {
+        return new Date(`${ymd}T12:00:00`).toLocaleDateString(getActiveTranslationLanguage(), {
+            weekday: 'short', day: 'numeric', month: 'short',
+        });
+    } catch {
+        return ymd;
+    }
+}
+
 /** Case/whitespace-insensitive exact match — "japan trip" must find "Japan Trip". */
 const normalizeName = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
+
+/** One row to log, with the reference its idempotency key is derived from. */
+export type LogRequest = ProposedLogItem & { reference: string };
+
+/**
+ * Log rows through log_manual_transaction: the insert and the wallet move in
+ * one transaction, keyed by `local:<reference>`, so a retry is a no-op for
+ * every row that already landed. Expense rows then run afterExpenseLogged, but
+ * only when THIS call inserted them, so a retry never counts a log twice. Rows
+ * are independent: one failure does not stop the rest, and the caller retries
+ * with the same references.
+ *
+ * Shared by this card and AffordabilityResultCard's "Log {amount}" button.
+ */
+export async function logProposedItems(opts: {
+    userId: string;
+    currencyCode: string;
+    items: LogRequest[];
+    surface: ExpenseLogSurface;
+}): Promise<{ logged: number; failed: number }> {
+    let logged = 0;
+    let failedCount = 0;
+    for (const item of opts.items) {
+        const signed = item.type === 'expense' ? -Math.abs(item.amount) : Math.abs(item.amount);
+        try {
+            const { data, error } = await supabase.rpc('log_manual_transaction', {
+                p_user_id: opts.userId,
+                p_amount: signed,
+                p_merchant: item.description,
+                p_category: item.category,
+                p_type: item.type,
+                p_created_at: new Date().toISOString(),
+                p_external_id: txnExternalIdForLocalId(item.reference),
+            });
+            const row = (Array.isArray(data) ? data[0] : data) as { transaction_id?: string; inserted?: boolean } | null;
+            if (error || !row?.transaction_id) {
+                failedCount += 1;
+                continue;
+            }
+            logged += 1;
+            // inserted:false = an earlier attempt of this same row committed
+            // and its response was lost. The row is there; its effects ran then.
+            if (row.inserted !== true) continue;
+            if (item.type === 'expense') {
+                afterExpenseLogged(opts.userId, {
+                    id: row.transaction_id,
+                    amount: item.amount,
+                    currency: opts.currencyCode,
+                    merchant: item.description,
+                    category: item.category,
+                }, opts.surface);
+            } else {
+                try {
+                    trackTransactionLogged({ category: item.category, amount: item.amount, currency: opts.currencyCode, surface: opts.surface });
+                } catch { /* best-effort */ }
+            }
+        } catch {
+            failedCount += 1;
+        }
+    }
+    if (logged > 0) emitDashboardInvalidate('atlas-log');
+    return { logged, failed: failedCount };
+}
+
+/** The row a delete/edit card names, only if it still matches what the card states. */
+async function readProposedRow(userId: string, transactionId: string, statedAmount: number):
+    Promise<{ row: { amount: number; type: string | null } } | { status: Status }> {
+    const { data, error } = await supabase
+        .from('transactions')
+        .select('id, amount, type')
+        .eq('id', transactionId)
+        .eq('user_id', userId)
+        .maybeSingle();
+    if (error) return { status: failed() };
+    if (!data) return { status: { state: 'error', message: translateUiString("I couldn't find that transaction.") } };
+    const amount = Number((data as { amount: unknown }).amount);
+    // The card promised to change THIS row at THIS amount. If it moved since
+    // Atlas read it, touch nothing: the user confirmed something else.
+    if (!Number.isFinite(amount) || !sameProposalAmount(Math.abs(amount), statedAmount)) {
+        return { status: { state: 'error', message: translateUiString('That transaction has changed. Ask Atlas again.') } };
+    }
+    return { row: { amount, type: (data as { type?: string | null }).type ?? null } };
+}
 
 function MoneyActionProposalCard({
     proposal,
@@ -98,10 +207,10 @@ function MoneyActionProposalCard({
      * Synchronous double-write latch. `disabled` and the `status` check are both
      * driven by React state, which does NOT update until the next render — two
      * taps dispatched in the same frame therefore both read `idle` and both run
-     * the write. log_transaction survives that on its external_id dedup index,
-     * but create_pot and contribute_to_goal have no idempotency key at all, so a
-     * double-tap creates two pots or debits the wallet twice. This ref flips
-     * before the first await, which is the only place that can't be raced.
+     * the write. Logs survive that on their external_id, but create_pot and
+     * contribute_to_goal have no idempotency key at all, so a double-tap creates
+     * two pots or debits the wallet twice. This ref flips before the first
+     * await, which is the only place that can't be raced.
      */
     const inFlightRef = useRef(false);
 
@@ -120,57 +229,35 @@ function MoneyActionProposalCard({
         return goals.find((g) => normalizeName(g.name) === wanted) ?? null;
     }, [proposal, goals]);
 
-    const runLogTransaction = useCallback(async (): Promise<Status> => {
-        if (proposal.kind !== 'log_transaction') return { state: 'idle' };
-        const signed = proposal.type === 'expense'
-            ? -Math.abs(proposal.amount)
-            : Math.abs(proposal.amount);
-        // One key per CARD, derived from the persisted message id — the same
-        // contract addPlannedExpense uses. A second confirm (or a re-entry to
-        // the thread next week) hits the dedup index rather than logging twice.
-        const externalId = txnExternalIdForLocalId(proposalRef);
-        const walletCurrency = await resolveWalletCurrency(supabase, userId);
-        const { error } = await supabase.from('transactions').insert({
-            user_id: userId,
-            amount: signed,
-            merchant: proposal.description,
-            category: proposal.category,
-            // WITHOUT `type` the balance trigger no-ops and the wallet silently
-            // never moves. Never omit it on a transactions insert.
-            type: proposal.type,
-            is_one_off: true,
-            created_at: new Date().toISOString(),
-            external_id: externalId,
-            ...currencyCodeField(walletCurrency),
-        });
-        if (error && isDuplicateTxnInsertError(error, { sentExternalId: true })) {
-            return { state: 'error', message: translateUiString('Already logged.') };
-        }
-        if (error) return { state: 'error', message: translateUiString("That didn't work. Try again.") };
-
-        try {
-            Analytics.transactionLogged({
-                category: proposal.category,
-                amount: proposal.amount,
-                currency: currencyCode,
-            });
-        } catch { /* best-effort */ }
-        if (proposal.type === 'expense') {
-            void maybeSweepRoundup(userId, proposal.amount, proposal.category);
-        }
-        return { state: 'done' };
+    const runLog = useCallback(async (): Promise<Status> => {
+        if (proposal.kind !== 'log_transaction' && proposal.kind !== 'log_transactions') return { state: 'idle' };
+        // A single log keeps the key it always had (the message id); each row
+        // of a multi-log gets its own, so a retry finishes only what is missing.
+        const items: LogRequest[] = proposal.kind === 'log_transaction'
+            ? [{ amount: proposal.amount, type: proposal.type, description: proposal.description, category: proposal.category, reference: proposalRef }]
+            : proposal.items.map((item, i) => ({ ...item, reference: `${proposalRef}:${i}` }));
+        const result = await logProposedItems({ userId, currencyCode, items, surface: 'atlas_proposal' });
+        if (result.failed === 0) return { state: 'done' };
+        if (result.logged === 0) return failed();
+        return {
+            state: 'error',
+            message: fillTokens(translateUiString('Logged {done} of {total}. Try again to finish.'), {
+                '{done}': String(result.logged),
+                '{total}': String(items.length),
+            }),
+        };
     }, [proposal, userId, proposalRef, currencyCode]);
 
     const runPlanAction = useCallback(async (): Promise<Status> => {
         if (proposal.kind !== 'create_pot' && proposal.kind !== 'create_goal' && proposal.kind !== 'update_budget') return { state: 'idle' };
-        if (proposal.kind === 'create_pot' && !(await canCreatePot(userId))) return { state: 'error', message: 'You have reached your pot limit.' };
-        if (proposal.kind === 'create_goal' && !(await canCreateGoal(userId))) return { state: 'error', message: 'You have reached your goal limit.' };
+        if (proposal.kind === 'create_pot' && !(await canCreatePot(userId))) return { state: 'error', message: translateUiString('You have reached your pot limit.') };
+        if (proposal.kind === 'create_goal' && !(await canCreateGoal(userId))) return { state: 'error', message: translateUiString('You have reached your goal limit.') };
         // The server commits the action and its receipt together. Reopening the
         // same chat or retrying after a lost response cannot create it twice.
         const { error, data } = await supabase.rpc('atlas_apply_plan_action', {
             p_reference: proposalRef, p_action: proposal, p_currency: currencyCode,
         });
-        if (error) return { state: 'error', message: translateUiString("That didn't work. Try again.") };
+        if (error) return failed();
         emitDashboardInvalidate('atlas-plan-action');
         if (proposal.kind === 'create_goal') emitGoalsChanged({ reason: 'created', goalId: data?.id });
         return { state: 'done' };
@@ -191,6 +278,55 @@ function MoneyActionProposalCard({
         return { state: 'done' };
     }, [proposal, matchedGoal, saveToGoal]);
 
+    const runSetCategoryBudget = useCallback(async (): Promise<Status> => {
+        if (proposal.kind !== 'set_category_budget') return { state: 'idle' };
+        // Canonicalised again at the write: every category_budgets row must be
+        // one of the canonical names, whatever reached this card.
+        const category = canonicalizeBudgetCategory(proposal.category);
+        if (isSavingsCategory(category)) return failed();
+        const { error } = await supabase.from('category_budgets').upsert({
+            user_id: userId,
+            category_name: category,
+            // 0 is how the budget editor clears a category too.
+            monthly_limit: Math.round(proposal.monthly_limit * 100) / 100,
+        }, { onConflict: 'user_id,category_name' });
+        if (error) return failed();
+        emitDashboardInvalidate('atlas-category-budget');
+        return { state: 'done' };
+    }, [proposal, userId]);
+
+    const runDeleteTransaction = useCallback(async (): Promise<Status> => {
+        if (proposal.kind !== 'delete_transaction') return { state: 'idle' };
+        const read = await readProposedRow(userId, proposal.transaction_id, proposal.amount);
+        if ('status' in read) return read.status;
+        const { error } = await deleteTransaction({ userId, id: proposal.transaction_id });
+        if (error) return failed();
+        emitDashboardInvalidate('atlas-delete');
+        return { state: 'done' };
+    }, [proposal, userId]);
+
+    const runEditTransaction = useCallback(async (): Promise<Status> => {
+        if (proposal.kind !== 'edit_transaction') return { state: 'idle' };
+        const read = await readProposedRow(userId, proposal.transaction_id, proposal.amount);
+        if ('status' in read) return read.status;
+        const { changes } = proposal;
+        // The row keeps its direction: a new size on an expense stays an
+        // expense (the same rule the review queue uses).
+        const newSignedAmount = changes.amount != null
+            ? signedAmountForMagnitudeEdit({ parsedMagnitude: changes.amount, currentSignedAmount: read.row.amount, type: read.row.type })
+            : read.row.amount;
+        const { error } = await editTransactionAmount({
+            userId,
+            id: proposal.transaction_id,
+            newSignedAmount,
+            ...(changes.description ? { merchant: changes.description } : {}),
+            ...(changes.category ? { category: changes.category } : {}),
+        });
+        if (error) return failed();
+        emitDashboardInvalidate('atlas-edit');
+        return { state: 'done' };
+    }, [proposal, userId]);
+
     const handleConfirm = useCallback(async () => {
         if (inFlightRef.current) return;
         if (status.state === 'working' || status.state === 'done') return;
@@ -198,13 +334,17 @@ function MoneyActionProposalCard({
         setStatus({ state: 'working' });
         let next: Status;
         try {
-            next = proposal.kind === 'log_transaction'
-                ? await runLogTransaction()
-                : proposal.kind !== 'contribute_to_goal'
-                    ? await runPlanAction()
-                    : await runContributeToGoal();
+            switch (proposal.kind) {
+                case 'log_transaction':
+                case 'log_transactions': next = await runLog(); break;
+                case 'contribute_to_goal': next = await runContributeToGoal(); break;
+                case 'set_category_budget': next = await runSetCategoryBudget(); break;
+                case 'delete_transaction': next = await runDeleteTransaction(); break;
+                case 'edit_transaction': next = await runEditTransaction(); break;
+                default: next = await runPlanAction();
+            }
         } catch {
-            next = { state: 'error', message: translateUiString("That didn't work. Try again.") };
+            next = failed();
         } finally {
             // Released so a FAILED write can be retried; a successful one is
             // held shut by the status === 'done' guard above.
@@ -215,7 +355,7 @@ function MoneyActionProposalCard({
             void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
             onCompleted?.();
         }
-    }, [status.state, proposal.kind, runLogTransaction, runPlanAction, runContributeToGoal, onCompleted]);
+    }, [status.state, proposal.kind, runLog, runPlanAction, runContributeToGoal, runSetCategoryBudget, runDeleteTransaction, runEditTransaction, onCompleted]);
 
     const handleDismiss = useCallback(() => {
         setDismissed(true);
@@ -224,34 +364,12 @@ function MoneyActionProposalCard({
 
     if (dismissed) return null;
 
-    const title =
-        proposal.kind === 'update_budget' ? translateUiString('Update monthly budget')
-        : proposal.kind === 'create_goal' ? translateUiString('Create goal')
-        :         proposal.kind === 'log_transaction'
-            ? proposal.type === 'income'
-                ? translateUiString('Log income')
-                : translateUiString('Log expense')
-            : proposal.kind === 'create_pot'
-                ? translateUiString('Create pot')
-                : translateUiString('Add to goal');
-
-    const Icon =
-        proposal.kind === 'log_transaction' ? Receipt
-        : proposal.kind === 'create_pot' ? PiggyBank
-        : Target;
-
-    const doneLabel =
-        proposal.kind === 'update_budget' ? translateUiString('Monthly budget updated.')
-        : proposal.kind === 'create_goal' ? translateUiString('Goal created.')
-        :         proposal.kind === 'log_transaction'
-            ? translateUiString('Logged to your spending.')
-            : proposal.kind === 'create_pot'
-                ? translateUiString('Pot created.')
-                : translateUiString('Added to your goal.');
+    const { title, Icon, doneLabel, confirmLabel } = describe(proposal);
 
     // Resolved BEFORE the tap, so a proposal naming a goal the user doesn't
     // have never shows a Confirm button it would only fail behind.
     const unresolvedGoal = proposal.kind === 'contribute_to_goal' && !matchedGoal;
+    const perMonth = (amount: number) => fillTokens(translateUiString('{amount} / month'), { '{amount}': money(amount) });
 
     return (
         <View style={styles.card}>
@@ -261,17 +379,17 @@ function MoneyActionProposalCard({
             </View>
 
             {proposal.kind === 'update_budget' && <>
-                <Text style={styles.amount}>{money(proposal.monthly_budget)} / month</Text>
-                <Text style={styles.detailLabel}>Spending categories will scale to this total. Your savings allocation stays the same.</Text>
+                <Text style={styles.amount}>{perMonth(proposal.monthly_budget)}</Text>
+                <Text style={styles.detailLabel}>{translateUiString('Spending categories will scale to this total. Your savings allocation stays the same.')}</Text>
             </>}
             {proposal.kind === 'create_goal' && <>
-                <Text style={styles.primary}>{proposal.name}</Text>
+                <Text style={styles.primary} translate={false}>{proposal.name}</Text>
                 <Text style={styles.amount}>{money(proposal.target_amount)}</Text>
                 {proposal.target_date && <Text style={styles.detailValue}>{proposal.target_date}</Text>}
             </>}
             {proposal.kind === 'log_transaction' && (
                 <>
-                    <Text style={styles.primary}>{proposal.description}</Text>
+                    <Text style={styles.primary} translate={false}>{proposal.description}</Text>
                     <View style={styles.detailRow}>
                         <Text style={styles.detailLabel}>{translateUiString('Category')}</Text>
                         <Text style={styles.detailValue}>{proposal.category}</Text>
@@ -280,9 +398,20 @@ function MoneyActionProposalCard({
                 </>
             )}
 
+            {proposal.kind === 'log_transactions' && proposal.items.map((item, i) => (
+                <View key={i} style={styles.itemRow}>
+                    <View style={styles.itemText}>
+                        <Text style={styles.itemName} numberOfLines={1} translate={false}>{item.description}</Text>
+                        <Text style={styles.detailLabel}>{item.category}</Text>
+                    </View>
+                    {/* Income reads "+", so a mixed list says which way each row moves money. */}
+                    <Text style={styles.itemAmount}>{item.type === 'income' ? `+${money(item.amount)}` : money(item.amount)}</Text>
+                </View>
+            ))}
+
             {proposal.kind === 'create_pot' && (
                 <>
-                    <Text style={styles.primary}>{proposal.name}</Text>
+                    <Text style={styles.primary} translate={false}>{proposal.name}</Text>
                     {/* No target row: pots have no target column, so a target
                         shown here would be a number the confirm never writes. */}
                     {proposal.initial_amount != null && (
@@ -296,8 +425,49 @@ function MoneyActionProposalCard({
 
             {proposal.kind === 'contribute_to_goal' && (
                 <>
-                    <Text style={styles.primary}>{proposal.goal_name}</Text>
+                    <Text style={styles.primary} translate={false}>{proposal.goal_name}</Text>
                     <Text style={styles.amount}>{money(proposal.amount)}</Text>
+                </>
+            )}
+
+            {proposal.kind === 'set_category_budget' && (
+                <>
+                    <Text style={styles.primary}>{proposal.category}</Text>
+                    {proposal.monthly_limit > 0
+                        ? <Text style={styles.amount}>{perMonth(proposal.monthly_limit)}</Text>
+                        : <Text style={styles.detailValue}>{translateUiString('Removes the limit on this category.')}</Text>}
+                </>
+            )}
+
+            {proposal.kind === 'delete_transaction' && (
+                <>
+                    <Text style={styles.primary} translate={false}>{proposal.description}</Text>
+                    <Text style={styles.detailValue} translate={false}>{shortDate(proposal.date)}</Text>
+                    <Text style={styles.amount}>{money(proposal.amount)}</Text>
+                </>
+            )}
+
+            {proposal.kind === 'edit_transaction' && (
+                <>
+                    <Text style={styles.primary} translate={false}>{proposal.description}</Text>
+                    {proposal.changes.amount != null && (
+                        <View style={styles.detailRow}>
+                            <Text style={styles.detailLabel}>{translateUiString('Amount')}</Text>
+                            <Text style={styles.changeValue}>{`${money(proposal.amount)} → ${money(proposal.changes.amount)}`}</Text>
+                        </View>
+                    )}
+                    {proposal.changes.category != null && (
+                        <View style={styles.detailRow}>
+                            <Text style={styles.detailLabel}>{translateUiString('Category')}</Text>
+                            <Text style={styles.changeValue}>{`→ ${translateUiString(proposal.changes.category)}`}</Text>
+                        </View>
+                    )}
+                    {proposal.changes.description != null && (
+                        <View style={styles.detailRow}>
+                            <Text style={styles.detailLabel}>{translateUiString('Name')}</Text>
+                            <Text style={styles.changeValue} numberOfLines={1} translate={false}>{`→ ${proposal.changes.description}`}</Text>
+                        </View>
+                    )}
                 </>
             )}
 
@@ -315,16 +485,16 @@ function MoneyActionProposalCard({
                     )}
                     <View style={styles.actionRow}>
                         <Pressable
-                            style={styles.confirmButton}
+                            style={[styles.confirmButton, proposal.kind === 'delete_transaction' && styles.destructiveButton]}
                             onPress={handleConfirm}
                             disabled={status.state === 'working'}
                             accessibilityRole="button"
-                            accessibilityLabel={translateUiString('Confirm')}
+                            accessibilityLabel={confirmLabel}
                         >
                             {status.state === 'working' ? (
                                 <ActivityIndicator size="small" color="#0B1220" />
                             ) : (
-                                <Text style={styles.confirmText}>{translateUiString('Confirm')}</Text>
+                                <Text style={styles.confirmText}>{confirmLabel}</Text>
                             )}
                         </Pressable>
                         <Pressable
@@ -340,6 +510,46 @@ function MoneyActionProposalCard({
             )}
         </View>
     );
+}
+
+/**
+ * Eyebrow, icon, done line and button label per kind. The v2 kinds name what
+ * the button does ("Delete", not "Confirm"); the v1 kinds keep their label.
+ */
+function describe(proposal: Exclude<ActionProposal, { kind: 'shopping_list' }>) {
+    const confirm = translateUiString('Confirm');
+    switch (proposal.kind) {
+        case 'update_budget':
+            return { title: translateUiString('Update monthly budget'), Icon: Target, doneLabel: translateUiString('Monthly budget updated.'), confirmLabel: confirm };
+        case 'create_goal':
+            return { title: translateUiString('Create goal'), Icon: Target, doneLabel: translateUiString('Goal created.'), confirmLabel: confirm };
+        case 'log_transaction':
+            return {
+                title: proposal.type === 'income' ? translateUiString('Log income') : translateUiString('Log expense'),
+                Icon: Receipt,
+                doneLabel: translateUiString('Logged to your spending.'),
+                confirmLabel: confirm,
+            };
+        case 'create_pot':
+            return { title: translateUiString('Create pot'), Icon: PiggyBank, doneLabel: translateUiString('Pot created.'), confirmLabel: confirm };
+        case 'contribute_to_goal':
+            return { title: translateUiString('Add to goal'), Icon: Target, doneLabel: translateUiString('Added to your goal.'), confirmLabel: confirm };
+        case 'log_transactions':
+            return {
+                title: fillTokens(translateUiString('Log {count} items'), { '{count}': String(proposal.items.length) }),
+                Icon: Receipt,
+                doneLabel: translateUiString('Logged to your spending.'),
+                confirmLabel: translateUiString('Log all'),
+            };
+        case 'set_category_budget':
+            return proposal.monthly_limit > 0
+                ? { title: translateUiString('Set category budget'), Icon: Wallet, doneLabel: translateUiString('Budget set.'), confirmLabel: translateUiString('Set budget') }
+                : { title: translateUiString('Set category budget'), Icon: Wallet, doneLabel: translateUiString('Limit removed.'), confirmLabel: translateUiString('Remove limit') };
+        case 'delete_transaction':
+            return { title: translateUiString('Delete transaction'), Icon: Trash2, doneLabel: translateUiString('Deleted.'), confirmLabel: translateUiString('Delete') };
+        case 'edit_transaction':
+            return { title: translateUiString('Edit transaction'), Icon: Pencil, doneLabel: translateUiString('Updated.'), confirmLabel: translateUiString('Save change') };
+    }
 }
 
 const styles = StyleSheet.create({
@@ -363,10 +573,15 @@ const styles = StyleSheet.create({
         fontWeight: '700',
     },
     primary: { color: C.onSurface, fontSize: 15, fontWeight: '600' },
-    detailRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+    detailRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
     detailLabel: { color: C.mutedDim, fontSize: 12 },
     detailValue: { color: C.muted, fontSize: 12 },
+    changeValue: { color: C.onSurface, fontSize: 12, fontFamily: MONO, flexShrink: 1 },
     amount: { color: C.mint, fontSize: 20, fontFamily: MONO },
+    itemRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+    itemText: { flex: 1 },
+    itemName: { color: C.onSurface, fontSize: 14, fontWeight: '600' },
+    itemAmount: { color: C.mint, fontSize: 14, fontFamily: MONO },
     actionRow: { flexDirection: 'row', gap: 8, marginTop: 6 },
     confirmButton: {
         flex: 1,
@@ -377,6 +592,9 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
         paddingHorizontal: 14,
     },
+    // A delete is the one confirm the card cannot take back, so it does not
+    // wear the same green as "yes, log it".
+    destructiveButton: { backgroundColor: C.danger },
     confirmText: { color: '#0B1220', fontSize: 13, fontWeight: '700' },
     dismissButton: {
         minHeight: 38,

@@ -5,9 +5,10 @@ import { isFeatureAvailable } from '../../lib/featureGates';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import BottomSheet from '@gorhom/bottom-sheet';
 import { useFocusEffect } from '@react-navigation/native';
+import * as Crypto from 'expo-crypto';
 import * as Haptics from 'expo-haptics';
 import * as WebBrowser from 'expo-web-browser';
-import { ArrowRight, ArrowUp, Check, ChevronDown, ChevronLeft, Flame, Lock, MapPin, Menu, Phone, Plus, RefreshCw, ScanLine, Share2, ShoppingBasket, Sparkles, Target, X } from 'lucide-react-native';
+import { ArrowRight, ArrowUp, Check, ChevronDown, ChevronLeft, Flame, Lock, MapPin, Menu, Phone, Plus, RefreshCw, ScanLine, Share2, ShoppingBasket, Sparkles, Target } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
 import { pushSolonCall } from '@/lib/solonCallRoute';
@@ -22,7 +23,7 @@ import { useNetwork } from '../../context/NetworkContext';
 import { AffordabilityCard } from '../../components/AffordabilityCard';
 import { RevealText } from '../../components/chat/RevealText';
 import { BubbleEnter } from '../../components/chat/BubbleEnter';
-import { C, RADIUS, MONO, GROUP_WINDOW_MS } from '../../components/chat/chatTokens';
+import { C, RADIUS, GROUP_WINDOW_MS } from '../../components/chat/chatTokens';
 import { accent as accentTok, border as borderTok, control, radius as radiusTok, surface, text as textTok, type as typeTok, spacing } from '../../constants/designTokens';
 import { CascadeCard } from '../../components/CascadeCard';
 import { ComplaintCard } from '../../components/ComplaintCard';
@@ -36,16 +37,17 @@ import { VoicePlaybackButton } from '../../components/VoicePlaybackButton';
 import { useAuth } from '../../context/AuthContext';
 import { chatHistoryContentFor, envelopeHasStructure, safeParseGeminiResponse, scrubAtlasReply, type ActionProposal } from '../../lib/api/geminiWrapper';
 import { ActionProposalCard, type ProposalGoalRef } from '../../components/chat/ActionProposalCard';
+import { AffordabilityResultCard } from '../../components/chat/AffordabilityResultCard';
+import { parseAffordabilityResult } from '../../lib/affordabilityResult';
 import { ReplyFeedback } from '../../components/chat/ReplyFeedback';
 import { SolonVerdictBadge } from '../../components/chat/SolonVerdictBadge';
 import { NEW_CONVERSATION_INACTIVITY_MS, shouldResumeConversation } from '../../lib/chatSession';
 import { AtlasResponse, getAtlasResponse, isAtlasErrorReply } from '../../lib/gemini_v2';
-import { canCreateGoal, canCreatePot, canUseAtlas, canUseSolonCall, getSubscriptionStatus, ensureStashProSync, canCreateNewConversation, formatTimeUntilReset } from '../../lib/subscription';
+import { canUseAtlas, canUseSolonCall, getSubscriptionStatus, ensureStashProSync, canCreateNewConversation, formatTimeUntilReset } from '../../lib/subscription';
 import { Analytics, markActivatedOnce, track } from '../../lib/analytics';
 import { markFirstReadDone } from '../../lib/firstWins';
 import { hasSeenNudge, markNudgeSeen, NUDGE_KEYS } from '../../lib/featureNudges';
 import { claimReferrerRewardOnce } from '../../lib/referral';
-import { PotBottomSheet } from '../../components/PotBottomSheet';
 import { safeGoBack } from '../../lib/navigation';
 import { supabase } from '../../lib/supabase';
 import { isCountableSpend, isForeignLinkedTxn } from '../../lib/transactionFilters';
@@ -209,8 +211,6 @@ interface Message {
     content: string;
     created_at: string;
     conversation_id?: string;
-    plannerIntent?: 'pot' | 'goal' | null;
-    plannerDismissed?: boolean;
     /** Optimistic user bubble that failed chat_history insert — tap to retry. */
     sendFailed?: boolean;
     /** Ephemeral assistant bubble — never persisted to chat_history. */
@@ -264,118 +264,6 @@ interface Message {
     structured?: AtlasResponse | null;
 }
 
-function detectPlannerIntent(text: string): 'pot' | 'goal' | null {
-    const lower = text.toLowerCase();
-    if (/\b(create a pot|sinking fund|set aside|pot for|lock away|save up|savings pot)\b/.test(lower)) return 'pot';
-    if (/\b(savings goal|set a goal|save towards|target of|work towards|saving for|create a goal|set up a goal|goal for|set that up|set it up|tap.*button.*below|here.{0,10}goal|ready to set|let.{0,10}set.*up)\b/.test(lower)) return 'goal';
-    return null;
-}
-
-/**
- * Check if a user message is a short confirmation (e.g. "yes", "sure", "do it")
- * that should carry forward the planner intent from the previous Atlas message.
- */
-function isConfirmation(text: string): boolean {
-    const lower = text.trim().toLowerCase().replace(/[!.,]+$/, '');
-    const confirmations = [
-        'yes', 'yeah', 'yep', 'yea', 'ya', 'sure', 'ok', 'okay',
-        'do it', 'go ahead', 'please', 'yes please', 'go for it',
-        'lets do it', "let's do it", 'set it up', 'create it',
-        'sounds good', 'perfect', 'absolutely', 'definitely',
-        'yes do it', 'yes please do', 'make it', 'sure thing',
-    ];
-    return confirmations.includes(lower) || lower.length <= 12 && /^(y|yes|yep|yeah|sure|ok)\b/.test(lower);
-}
-
-function extractGoalDataFromText(text: string): { name: string; targetAmount: string; targetDate: Date | null } {
-    // Extract amount: £500, $1,000, €200.00, 500 GBP, also plain numbers like "2000"
-    const amountMatch = text.match(/[£$€]\s*(\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?)/) ||
-        text.match(/(\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?)\s*(?:GBP|USD|EUR|pounds?|dollars?|euros?)/i) ||
-        text.match(/(?:save|target|goal of|aim for|put aside|need|budget of)\s+(?:[£$€]?\s*)?(\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?)/i);
-    const targetAmount = amountMatch ? amountMatch[1].replace(/,/g, '') : '';
-
-    // Extract target date from month names with optional day
-    const monthNames = ['january','february','march','april','may','june','july','august','september','october','november','december'];
-    const monthPattern = new RegExp(`\\b(\\d{1,2})?\\s*(?:st|nd|rd|th)?\\s*(?:of\\s+)?(${monthNames.join('|')})\\s*(\\d{1,2})?(?:st|nd|rd|th)?[\\s,]*(\\d{4})?\\b`, 'i');
-    const monthMatch = text.toLowerCase().match(monthPattern);
-    let targetDate: Date | null = null;
-    if (monthMatch) {
-        const monthIdx = monthNames.indexOf(monthMatch[2].toLowerCase());
-        const now = new Date();
-        const year = monthMatch[4]
-            ? parseInt(monthMatch[4])
-            : monthIdx <= now.getMonth() ? now.getFullYear() + 1 : now.getFullYear();
-        // Use extracted day if found, otherwise default to 15th (mid-month)
-        const day = monthMatch[1] ? parseInt(monthMatch[1]) : (monthMatch[3] ? parseInt(monthMatch[3]) : 15);
-        const clampedDay = Math.min(day, new Date(year, monthIdx + 1, 0).getDate());
-        targetDate = new Date(year, monthIdx, clampedDay);
-    }
-
-    // Also try "month day" pattern like "August 15" or "August 15th"
-    if (!targetDate) {
-        const monthDayPattern = new RegExp(`\\b(${monthNames.join('|')})\\s+(\\d{1,2})(?:st|nd|rd|th)?[\\s,]*(\\d{4})?\\b`, 'i');
-        const mdMatch = text.toLowerCase().match(monthDayPattern);
-        if (mdMatch) {
-            const monthIdx = monthNames.indexOf(mdMatch[1].toLowerCase());
-            const now = new Date();
-            const year = mdMatch[3]
-                ? parseInt(mdMatch[3])
-                : monthIdx <= now.getMonth() ? now.getFullYear() + 1 : now.getFullYear();
-            const day = parseInt(mdMatch[2]);
-            const clampedDay = Math.min(day, new Date(year, monthIdx + 1, 0).getDate());
-            targetDate = new Date(year, monthIdx, clampedDay);
-        }
-    }
-
-    // Relative months: "in 6 months", "over 3 months", "within 6 months"
-    if (!targetDate) {
-        const relMatch = text.match(/\b(?:in|over|within|next)\s+(\d+)\s*months?\b/i);
-        if (relMatch) {
-            const d = new Date();
-            d.setMonth(d.getMonth() + parseInt(relMatch[1]));
-            targetDate = d;
-        }
-    }
-
-    // Relative weeks: "in 12 weeks"
-    if (!targetDate) {
-        const weekMatch = text.match(/\b(?:in|over|within|next)\s+(\d+)\s*weeks?\b/i);
-        if (weekMatch) {
-            const d = new Date();
-            d.setDate(d.getDate() + parseInt(weekMatch[1]) * 7);
-            targetDate = d;
-        }
-    }
-
-    // Extract goal name — try quoted names first (e.g. "France Trip")
-    let name = '';
-    const quotedMatch = text.match(/[""]([A-Za-z][A-Za-z0-9\s''-]{1,39}?)[""]/) ||
-        text.match(/"([A-Za-z][A-Za-z0-9\s''-]{1,39})"/);
-    if (quotedMatch) {
-        name = quotedMatch[1].trim();
-    }
-
-    // Try structured patterns if no quoted name found
-    if (!name) {
-        const nameMatch = text.match(/(?:goal\s+(?:called|named)\s+)([A-Za-z][A-Za-z0-9\s''-]{2,29}?)(?:\s+(?:by|in|of|with|over|within|worth|costing|targeting|for)|[,\.!?]|$)/i) ||
-            text.match(/(?:saving for|save for|save towards|fund for|towards)\s+(?:a\s+|an\s+|the\s+|my\s+)?([A-Za-z][A-Za-z0-9\s''-]{2,29}?)(?:\s+(?:by|in|of|with|over|within|goal|worth|costing|targeting)|[,\.!?]|$)/i) ||
-            text.match(/(?:for (?:a|an|the|my))\s+([A-Za-z][A-Za-z0-9\s''-]{2,29}?)(?:\s+(?:by|in|of|with|over|within|goal|worth|costing|targeting|trip|fund)|[,\.!?]|$)/i);
-        if (nameMatch) {
-            name = nameMatch[1].trim();
-        }
-    }
-
-    // Clean up the name — remove trailing filler words and pronouns
-    const fillerWords = ['you', 'your', 'the', 'a', 'an', 'my', 'our', 'this', 'that', 'it', 'we', 'i'];
-    if (name && fillerWords.includes(name.toLowerCase())) {
-        name = '';
-    }
-    // Remove trailing filler from multi-word names
-    name = name.replace(/\s+(by|in|of|with|over|within|for)$/i, '').trim();
-
-    return { name, targetAmount, targetDate };
-}
-
 // Human-readable "Resets in 23h 45m" / "Resets in 5h" / "Resets in 12m".
 // Falls back to "soon" when no window is active yet (i.e. user has full quota).
 function getResetCountdown(resetAt: Date | null): string {
@@ -407,6 +295,12 @@ function fillTemplate(key: string, vars: Record<string, string>): string {
  * 50 turns is far more than any reload window needs to re-decorate.
  */
 const MAX_CLIENT_META_ENTRIES = 50;
+/**
+ * Waits before each background retry of an assistant reply whose chat_history
+ * insert failed. Short first (a blip), then long enough to outlast a brief
+ * outage; after the last one the reply stays on screen for this session only.
+ */
+const REPLY_SAVE_RETRY_DELAYS_MS = [2_000, 8_000, 30_000];
 
 function checkinMoney(amount: number, currencyCode: string): string {
     return formatIsolatedAmount('', formatMoneyAnyCurrency(amount, currencyCode));
@@ -896,14 +790,14 @@ export default function Chat() {
     // currentConversationId change). Also used by A3/executeSend as a cheap
     // "has the visible thread changed since I started" generation check.
     const loadGenRef = useRef(0);
-    // CLIENT-ONLY message fields (roast CTA flag, planner intent) keyed by
-    // message id. These never persist to chat_history, so any DB reload —
-    // including the one triggered when executeSend's finally commits a newly
-    // created conversation id — would silently strip them from the on-screen
-    // objects. Every path that sets messages from DB rows re-applies this map.
+    // CLIENT-ONLY message fields (roast CTA flag, action proposal, this
+    // session's structured reply) keyed by message id. These never persist to
+    // chat_history, so any DB reload — including the one triggered when
+    // executeSend's finally commits a newly created conversation id — would
+    // silently strip them from the on-screen objects. Every path that sets
+    // messages from DB rows re-applies this map.
     const clientMetaRef = useRef<Map<string, {
         roast?: boolean;
-        plannerIntent?: 'pot' | 'goal';
         actionProposal?: ActionProposal | null;
         structured?: AtlasResponse | null;
     }>>(new Map());
@@ -949,9 +843,6 @@ export default function Chat() {
     // whatever was captured in its closure at call time.
     const currentConversationIdRef = useRef<string | null>(null);
 
-    // Planner state
-    const potSheetRef = useRef<BottomSheet>(null);
-    const [plannerPaywallVisible, setPlannerPaywallVisible] = useState(false);
     const hasFetchedOpener = useRef(false);
     // When the user explicitly opens a specific conversation (drawer pick, or a
     // future conversation deep-link), set this so the "new chat if stale" logic
@@ -1827,7 +1718,7 @@ export default function Chat() {
                     const dbIds = new Set(data.map((m: Message) => m.id));
                     // Keep any locally-added messages not yet in DB (shouldn't happen but safe)
                     const localOnly = prev.filter(m => !dbIds.has(m.id));
-                    // Re-apply client-only fields (roast flag, planner intent) —
+                    // Re-apply client-only fields (roast flag, proposal card) —
                     // the DB rows never carry them, and this reload races the
                     // send that recorded them.
                     return [...data.map(applyClientMeta), ...localOnly].sort(
@@ -2106,12 +1997,13 @@ export default function Chat() {
         setCurrentConversationId(conversationId);
     }, []);
 
-    const saveMessage = async (role: 'user' | 'assistant', content: string, conversationId: string) => {
+    const saveMessage = async (role: 'user' | 'assistant', content: string, conversationId: string, id?: string) => {
         if (!user) return null;
 
         const { data, error } = await supabase
             .from('chat_history')
             .insert({
+                ...(id ? { id } : {}),
                 user_id: user.id,
                 role,
                 content,
@@ -2132,6 +2024,37 @@ export default function Chat() {
             .eq('id', conversationId);
 
         return data;
+    };
+
+    /**
+     * Store an assistant reply whose first insert failed. The bubble is already
+     * on screen under `row.id`; every retry uses that same id, and the time the
+     * reply arrived, so the row sorts where it was shown. A duplicate-key error
+     * means an earlier attempt landed and only its response was lost. Nothing
+     * here touches React state: it may finish after the user has left the
+     * thread, and the next load of that thread simply finds the row.
+     */
+    const persistReplyInBackground = (row: Message, userId: string) => {
+        void (async () => {
+            for (const waitMs of REPLY_SAVE_RETRY_DELAYS_MS) {
+                await new Promise(resolve => setTimeout(resolve, waitMs));
+                const { error } = await supabase.from('chat_history').insert({
+                    id: row.id,
+                    user_id: userId,
+                    role: row.role,
+                    content: row.content,
+                    conversation_id: row.conversation_id,
+                    created_at: row.created_at,
+                });
+                if (!error || error.code === '23505') {
+                    await supabase
+                        .from('conversations')
+                        .update({ updated_at: new Date().toISOString() })
+                        .eq('id', row.conversation_id);
+                    return;
+                }
+            }
+        })().catch(() => { /* best-effort: the reply is still on screen */ });
     };
 
     // Core send logic — called both by sendMessage and the last-message confirm modal
@@ -2397,253 +2320,226 @@ export default function Chat() {
             // reloaded thread's simulation/cascade/affordability/complaint/
             // places cards intact while stopping ordinary chat from storing
             // (and risking leaking) raw JSON.
-            const savedAssistantMsg = await saveMessage(
+            const assistantContent = chatHistoryContentFor(atlasResponse);
+            // The row id is minted here, not by the insert, so the bubble, any
+            // card keyed on it (a proposal's idempotency reference) and every
+            // retry of the insert share one identity.
+            const assistantRowId = Crypto.randomUUID();
+            const savedRow: Message | null = await saveMessage(
                 'assistant',
-                chatHistoryContentFor(atlasResponse),
+                assistantContent,
                 convId!,
+                assistantRowId,
             );
-            if (savedAssistantMsg) {
-                const responseText = atlasResponse?.text_reply ?? '';
-                let intent = detectPlannerIntent(responseText);
+            // This reply is paid for (a quota slot and a model call), so a
+            // failed insert must never throw it away. Show it under the id the
+            // row WILL have, and keep trying to store it in the background.
+            const savedAssistantMsg: Message = savedRow ?? {
+                id: assistantRowId,
+                role: 'assistant',
+                content: assistantContent,
+                created_at: new Date().toISOString(),
+                conversation_id: convId!,
+            };
+            if (!savedRow) persistReplyInBackground(savedAssistantMsg, user!.id);
 
-                // If Atlas didn't explicitly mention a goal/pot but the user
-                // confirmed a previous planner suggestion, carry the intent forward.
-                if (!intent && isConfirmation(userMessage)) {
-                    const prevAtlasMsg = messages.find(m => m.role === 'assistant' && m.plannerIntent);
-                    if (prevAtlasMsg?.plannerIntent) {
-                        intent = prevAtlasMsg.plannerIntent as 'pot' | 'goal';
+            // Record the client-only fields FIRST, outside the generation
+            // guard: the reload triggered by committing a newly created
+            // conversation id (finally block below) rebuilds messages from
+            // DB rows, and applyClientMeta is what puts these back on.
+            // The structured payload and any action proposal are client-only
+            // too — `content` is now plain text, so this map is the ONLY
+            // place they survive the reload the finally block triggers.
+            const actionProposal = atlasResponse.action_proposal ?? null;
+            // `atlasResponse` is ALWAYS truthy, so the old `|| atlasResponse`
+            // arm made this branch unconditional and parked a full envelope
+            // for every single turn in a Map that is never pruned. Keep the
+            // envelope only when it carries something a card can render —
+            // the same rule chatHistoryContentFor persists by.
+            // ...plus the reply TYPE when it isn't a plain chat turn: the
+            // affordability spinner at render time keys off `parsed.type`,
+            // and a typed envelope whose *_data hasn't landed yet would
+            // otherwise lose its type the moment the reload fires.
+            const keepStructured =
+                envelopeHasStructure(atlasResponse) || atlasResponse.type !== 'chat';
+            if (roastTurn || actionProposal || keepStructured) {
+                clientMetaRef.current.set(savedAssistantMsg.id, {
+                    ...(roastTurn ? { roast: true } : null),
+                    ...(actionProposal ? { actionProposal } : null),
+                    ...(keepStructured ? { structured: atlasResponse } : null),
+                });
+                trimClientMeta();
+            }
+            // This reply just arrived, so it gets the word-by-word reveal.
+            // Marked here rather than in render: renderMessage must stay a
+            // pure read, or a re-render mid-animation could flip the row
+            // onto the static renderer and snap the words into place.
+            revealIdsRef.current.add(savedAssistantMsg.id);
+            if (stillCurrent()) {
+                setMessages(prev => {
+                    if (prev.some(m => m.id === savedAssistantMsg.id)) {
+                        return prev.map(m => (m.id === savedAssistantMsg.id ? applyClientMeta(m) : m));
                     }
-                }
+                    return [
+                        {
+                            ...savedAssistantMsg,
+                            roast: roastTurn || undefined,
+                            actionProposal,
+                            structured: atlasResponse,
+                        },
+                        ...prev,
+                    ];
+                });
+            }
+            if (roastTurn) {
+                // Remember which reply this was so the bubble can offer the
+                // share card even after the client-only `roast` flag is gone.
+                roastReplyIdsRef.current.add(savedAssistantMsg.id);
+                try { Analytics.roastCompleted(); } catch { /* best-effort */ }
+            }
 
-                // Also detect from the user's own message (e.g. "create a goal for my holiday")
-                if (!intent) {
-                    intent = detectPlannerIntent(userMessage);
-                }
+            // ── Affordability engine (A5) ──────────────────────────────
+            // Fire asynchronously so it never delays the message render.
+            if (atlasResponse.type === 'affordability') {
+                setAffSearchingIds(prev => {
+                    const next = new Set(prev);
+                    next.add(savedAssistantMsg.id);
+                    return next;
+                });
+                void (async () => {
+                    try {
+                        // Build daysUntilPayday + committedBeforePayday.
+                        // Use cycleDaysRemaining from context when present (> 0);
+                        // otherwise fall back to a fresh profile fetch + getPayCycle.
+                        let daysUntilPayday: number = context!.cycleDaysRemaining > 0
+                            ? context!.cycleDaysRemaining
+                            : 0;
+                        let nextPaydayISO: string | null = null;
+                        let committedBeforePayday = 0;
+                        let payFrequency: string | null = null;
 
-                // Record the client-only fields FIRST, outside the generation
-                // guard: the reload triggered by committing a newly created
-                // conversation id (finally block below) rebuilds messages from
-                // DB rows, and applyClientMeta is what puts these back on.
-                // The structured payload and any action proposal are client-only
-                // too — `content` is now plain text, so this map is the ONLY
-                // place they survive the reload the finally block triggers.
-                const actionProposal = atlasResponse.action_proposal ?? null;
-                // `atlasResponse` is ALWAYS truthy, so the old `|| atlasResponse`
-                // arm made this branch unconditional and parked a full envelope
-                // for every single turn in a Map that is never pruned. Keep the
-                // envelope only when it carries something a card can render —
-                // the same rule chatHistoryContentFor persists by.
-                // ...plus the reply TYPE when it isn't a plain chat turn: the
-                // affordability spinner at render time keys off `parsed.type`,
-                // and a typed envelope whose *_data hasn't landed yet would
-                // otherwise lose its type the moment the reload fires.
-                const keepStructured =
-                    envelopeHasStructure(atlasResponse) || atlasResponse.type !== 'chat';
-                if (roastTurn || intent || actionProposal || keepStructured) {
-                    clientMetaRef.current.set(savedAssistantMsg.id, {
-                        ...(roastTurn ? { roast: true } : null),
-                        ...(intent ? { plannerIntent: intent } : null),
-                        ...(actionProposal ? { actionProposal } : null),
-                        ...(keepStructured ? { structured: atlasResponse } : null),
-                    });
-                    trimClientMeta();
-                }
-                // This reply just arrived, so it gets the word-by-word reveal.
-                // Marked here rather than in render: renderMessage must stay a
-                // pure read, or a re-render mid-animation could flip the row
-                // onto the static renderer and snap the words into place.
-                revealIdsRef.current.add(savedAssistantMsg.id);
-                if (stillCurrent()) {
-                    setMessages(prev => {
-                        if (prev.some(m => m.id === savedAssistantMsg.id)) {
-                            return prev.map(m => (m.id === savedAssistantMsg.id ? applyClientMeta(m) : m));
+                        const { data: profileCycle } = await supabase
+                            .from('profiles')
+                            .select('pay_day, next_payday, working_days_only, pay_frequency, stretch_horizon_days, monthly_income')
+                            .eq('id', user!.id)
+                            .single();
+                        if (profileCycle) {
+                            payFrequency = profileCycle.pay_frequency ?? null;
+                            const cycle = getPayCycle(profileCycle, new Date());
+                            if (daysUntilPayday <= 0) {
+                                daysUntilPayday = cycle.daysRemaining;
+                            }
+                            nextPaydayISO = cycle.nextPayday?.toISOString() ?? null;
                         }
-                        return [
-                            {
-                                ...savedAssistantMsg,
-                                plannerIntent: intent,
-                                roast: roastTurn || undefined,
-                                actionProposal,
-                                structured: atlasResponse,
-                            },
+
+                        // Sum obligations due on or before nextPayday
+                        if (nextPaydayISO) {
+                            const nextPaydayDate = new Date(nextPaydayISO);
+                            committedBeforePayday = (context!.upcomingObligations ?? [])
+                                .filter(o => new Date(o.next_due_date) <= nextPaydayDate)
+                                .reduce((sum, o) => sum + o.total_amount, 0);
+                        } else {
+                            // No nextPayday known — sum all upcoming obligations
+                            committedBeforePayday = (context!.upcomingObligations ?? [])
+                                .reduce((sum, o) => sum + o.total_amount, 0);
+                        }
+
+                        const expectedIncome = context!.isIrregularIncome
+                            ? undefined
+                            : context!.monthlyIncome;
+
+                        const affData = (atlasResponse as any).affordability_data as {
+                            price: number | null;
+                            item_query: string | null;
+                            item_label: string | null;
+                        } | null | undefined;
+
+                        // Daily discretionary figure. Normally this is the chat
+                        // context's safe-to-spend. But weekly-budget accounts (and
+                        // any profile with monthly_income=0) compute safeToSpend=0
+                        // here, which would collapse the whole engine to £0 and show
+                        // no products. Fall back to a balance-derived discretionary
+                        // estimate (free cash after locked savings + committed bills,
+                        // spread over the days to payday) so the feature degrades
+                        // gracefully instead of uselessly.
+                        const daysForCalc = Math.max(1, daysUntilPayday);
+                        // Fallback: free cash after committed bills spread to
+                        // payday. The wallet is already NET of pot money
+                        // (transfer_to_pot removes it at transfer time), so
+                        // totalLocked is NOT subtracted again (audit F4).
+                        const safeToSpendDaily = context!.hasActiveRunway || context!.safeToSpend > 0
+                            ? context!.safeToSpend
+                            : Math.max(
+                                0,
+                                (context!.walletBalance - committedBeforePayday) / daysForCalc,
+                            );
+
+                        const result = evaluateAffordability({
+                            price: affData?.price ?? null,
+                            balance: context!.walletBalance,
+                            safeToSpendDaily,
+                            daysUntilPayday: daysForCalc,
+                            committedBeforePayday,
+                            expectedIncome,
+                            payFrequency,
+                            nextPaydayISO,
+                            currency: context!.currencyCode,
+                        });
+
+                        Analytics.affordabilityCheck({
+                            verdict: result.verdict,
+                            has_price: result.price != null,
+                            is_pro: !!isPro,
+                        });
+                        // An affordability check is a core activation action
+                        // (the anti-impulse wedge). Mark it so affordability-
+                        // only users count as activated — the PMF activation
+                        // definition. No-ops if already activated.
+                        void markActivatedOnce('affordability_check');
+                        void claimReferrerRewardOnce();
+
+                        // Fetch product suggestions when: there's an item_query,
+                        // verdict is red, or price is null (open-ended browse).
+                        // Skip when GREEN/AMBER with a stated price and no item_query.
+                        const shouldFetchProducts =
+                            !!affData?.item_query ||
+                            result.verdict === 'red' ||
+                            result.price == null;
+
+                        // Publish the card FIRST, with the product section
+                        // marked in-flight. Previously the card was only
+                        // written once discovery had settled, so a slow or
+                        // failed fetch was indistinguishable from one that
+                        // never ran — the bare-card bug.
+                        setAffordabilityById(prev => ({
                             ...prev,
-                        ];
-                    });
-                }
-                if (roastTurn) {
-                    // Remember which reply this was so the bubble can offer the
-                    // share card even after the client-only `roast` flag is gone.
-                    roastReplyIdsRef.current.add(savedAssistantMsg.id);
-                    try { Analytics.roastCompleted(); } catch { /* best-effort */ }
-                }
+                            [savedAssistantMsg.id]: {
+                                result,
+                                products: [],
+                                sponsored: [],
+                                disclosure: '',
+                                itemLabel: affData?.item_label ?? null,
+                                productsLoading: shouldFetchProducts,
+                                productsFailed: false,
+                            },
+                        }));
 
-                // ── Affordability engine (A5) ──────────────────────────────
-                // Fire asynchronously so it never delays the message render.
-                if (atlasResponse.type === 'affordability') {
-                    setAffSearchingIds(prev => {
-                        const next = new Set(prev);
-                        next.add(savedAssistantMsg.id);
-                        return next;
-                    });
-                    void (async () => {
-                        try {
-                            // Build daysUntilPayday + committedBeforePayday.
-                            // Use cycleDaysRemaining from context when present (> 0);
-                            // otherwise fall back to a fresh profile fetch + getPayCycle.
-                            let daysUntilPayday: number = context!.cycleDaysRemaining > 0
-                                ? context!.cycleDaysRemaining
-                                : 0;
-                            let nextPaydayISO: string | null = null;
-                            let committedBeforePayday = 0;
-                            let payFrequency: string | null = null;
-
-                            const { data: profileCycle } = await supabase
-                                .from('profiles')
-                                .select('pay_day, next_payday, working_days_only, pay_frequency, stretch_horizon_days, monthly_income')
-                                .eq('id', user!.id)
-                                .single();
-                            if (profileCycle) {
-                                payFrequency = profileCycle.pay_frequency ?? null;
-                                const cycle = getPayCycle(profileCycle, new Date());
-                                if (daysUntilPayday <= 0) {
-                                    daysUntilPayday = cycle.daysRemaining;
-                                }
-                                nextPaydayISO = cycle.nextPayday?.toISOString() ?? null;
-                            }
-
-                            // Sum obligations due on or before nextPayday
-                            if (nextPaydayISO) {
-                                const nextPaydayDate = new Date(nextPaydayISO);
-                                committedBeforePayday = (context!.upcomingObligations ?? [])
-                                    .filter(o => new Date(o.next_due_date) <= nextPaydayDate)
-                                    .reduce((sum, o) => sum + o.total_amount, 0);
-                            } else {
-                                // No nextPayday known — sum all upcoming obligations
-                                committedBeforePayday = (context!.upcomingObligations ?? [])
-                                    .reduce((sum, o) => sum + o.total_amount, 0);
-                            }
-
-                            const expectedIncome = context!.isIrregularIncome
-                                ? undefined
-                                : context!.monthlyIncome;
-
-                            const affData = (atlasResponse as any).affordability_data as {
-                                price: number | null;
-                                item_query: string | null;
-                                item_label: string | null;
-                            } | null | undefined;
-
-                            // Daily discretionary figure. Normally this is the chat
-                            // context's safe-to-spend. But weekly-budget accounts (and
-                            // any profile with monthly_income=0) compute safeToSpend=0
-                            // here, which would collapse the whole engine to £0 and show
-                            // no products. Fall back to a balance-derived discretionary
-                            // estimate (free cash after locked savings + committed bills,
-                            // spread over the days to payday) so the feature degrades
-                            // gracefully instead of uselessly.
-                            const daysForCalc = Math.max(1, daysUntilPayday);
-                            // Fallback: free cash after committed bills spread to
-                            // payday. The wallet is already NET of pot money
-                            // (transfer_to_pot removes it at transfer time), so
-                            // totalLocked is NOT subtracted again (audit F4).
-                            const safeToSpendDaily = context!.hasActiveRunway || context!.safeToSpend > 0
-                                ? context!.safeToSpend
-                                : Math.max(
-                                    0,
-                                    (context!.walletBalance - committedBeforePayday) / daysForCalc,
-                                );
-
-                            const result = evaluateAffordability({
-                                price: affData?.price ?? null,
-                                balance: context!.walletBalance,
-                                safeToSpendDaily,
-                                daysUntilPayday: daysForCalc,
-                                committedBeforePayday,
-                                expectedIncome,
-                                payFrequency,
-                                nextPaydayISO,
-                                currency: context!.currencyCode,
-                            });
-
-                            Analytics.affordabilityCheck({
-                                verdict: result.verdict,
-                                has_price: result.price != null,
-                                is_pro: !!isPro,
-                            });
-                            // An affordability check is a core activation action
-                            // (the anti-impulse wedge). Mark it so affordability-
-                            // only users count as activated — the PMF activation
-                            // definition. No-ops if already activated.
-                            void markActivatedOnce('affordability_check');
-                            void claimReferrerRewardOnce();
-
-                            // Fetch product suggestions when: there's an item_query,
-                            // verdict is red, or price is null (open-ended browse).
-                            // Skip when GREEN/AMBER with a stated price and no item_query.
-                            const shouldFetchProducts =
-                                !!affData?.item_query ||
-                                result.verdict === 'red' ||
-                                result.price == null;
-
-                            // Publish the card FIRST, with the product section
-                            // marked in-flight. Previously the card was only
-                            // written once discovery had settled, so a slow or
-                            // failed fetch was indistinguishable from one that
-                            // never ran — the bare-card bug.
-                            setAffordabilityById(prev => ({
-                                ...prev,
-                                [savedAssistantMsg.id]: {
-                                    result,
-                                    products: [],
-                                    sponsored: [],
-                                    disclosure: '',
-                                    itemLabel: affData?.item_label ?? null,
-                                    productsLoading: shouldFetchProducts,
-                                    productsFailed: false,
+                        if (shouldFetchProducts) {
+                            const query = affData?.item_query || affData?.item_label || 'gift';
+                            // Never throws — reports failure via `failed`.
+                            const sug = await getProductSuggestions(
+                                {
+                                    query,
+                                    greenCeiling: result.greenCeiling,
+                                    amberCeiling: result.amberCeiling,
+                                    currencyCode: context!.currencyCode,
+                                    region: context!.region,
                                 },
-                            }));
-
-                            if (shouldFetchProducts) {
-                                const query = affData?.item_query || affData?.item_label || 'gift';
-                                // Never throws — reports failure via `failed`.
-                                const sug = await getProductSuggestions(
-                                    {
-                                        query,
-                                        greenCeiling: result.greenCeiling,
-                                        amberCeiling: result.amberCeiling,
-                                        currencyCode: context!.currencyCode,
-                                        region: context!.region,
-                                    },
-                                    { isFreeTier: !isPro },
-                                );
-                                if (sug.products.length > 0) {
-                                    Analytics.productDiscoveryView({ query, count: sug.products.length });
-                                }
-                                setAffordabilityById(prev => {
-                                    const entry = prev[savedAssistantMsg.id];
-                                    if (!entry) return prev;
-                                    return {
-                                        ...prev,
-                                        [savedAssistantMsg.id]: {
-                                            ...entry,
-                                            products: sug.products,
-                                            sponsored: sug.sponsored,
-                                            disclosure: sug.disclosure,
-                                            productsLoading: false,
-                                            // An empty list is a failure the user
-                                            // can see, not a silent no-op.
-                                            productsFailed:
-                                                sug.failed
-                                                || (sug.products.length === 0 && sug.sponsored.length === 0),
-                                        },
-                                    };
-                                });
+                                { isFreeTier: !isPro },
+                            );
+                            if (sug.products.length > 0) {
+                                Analytics.productDiscoveryView({ query, count: sug.products.length });
                             }
-                        } catch (e) {
-                            // Non-fatal — the message still renders as a plain
-                            // text_reply bubble — but no longer silent: if a card
-                            // is already on screen, its product section says so.
-                            if (__DEV__) console.warn('[affordability] card/product flow failed', e);
                             setAffordabilityById(prev => {
                                 const entry = prev[savedAssistantMsg.id];
                                 if (!entry) return prev;
@@ -2651,20 +2547,44 @@ export default function Chat() {
                                     ...prev,
                                     [savedAssistantMsg.id]: {
                                         ...entry,
+                                        products: sug.products,
+                                        sponsored: sug.sponsored,
+                                        disclosure: sug.disclosure,
                                         productsLoading: false,
-                                        productsFailed: true,
+                                        // An empty list is a failure the user
+                                        // can see, not a silent no-op.
+                                        productsFailed:
+                                            sug.failed
+                                            || (sug.products.length === 0 && sug.sponsored.length === 0),
                                     },
                                 };
                             });
-                        } finally {
-                            setAffSearchingIds(prev => {
-                                const next = new Set(prev);
-                                next.delete(savedAssistantMsg.id);
-                                return next;
-                            });
                         }
-                    })();
-                }
+                    } catch (e) {
+                        // Non-fatal — the message still renders as a plain
+                        // text_reply bubble — but no longer silent: if a card
+                        // is already on screen, its product section says so.
+                        if (__DEV__) console.warn('[affordability] card/product flow failed', e);
+                        setAffordabilityById(prev => {
+                            const entry = prev[savedAssistantMsg.id];
+                            if (!entry) return prev;
+                            return {
+                                ...prev,
+                                [savedAssistantMsg.id]: {
+                                    ...entry,
+                                    productsLoading: false,
+                                    productsFailed: true,
+                                },
+                            };
+                        });
+                    } finally {
+                        setAffSearchingIds(prev => {
+                            const next = new Set(prev);
+                            next.delete(savedAssistantMsg.id);
+                            return next;
+                        });
+                    }
+                })();
             }
 
             Analytics.atlasMessageSent({ isPro: isPro === true, persona });
@@ -3954,19 +3874,10 @@ export default function Chat() {
             }
         }
 
-        // What Atlas is proposing, when it can be recovered.
-        //
-        // Nothing structured carries a pot/goal suggestion today: plannerIntent
-        // is keyword-sniffed out of the prose, and the amount is re-parsed from
-        // that same prose on tap. That is why the card could only ever say
-        // "Create a Pot" — the figure existed, but only inside a sentence.
-        // Running the existing extractor eagerly lets the card state the number
-        // now; it falls back to the generic label when nothing is found, which
-        // is exactly what it showed before. Replace this with the payload when
-        // the proxy carries the suggestion as data.
-        const plannerAmount = item.plannerIntent
-            ? extractGoalDataFromText(scrubAtlasReply(parsed?.text_reply || item.content)).targetAmount
-            : '';
+        // The server's purchase verdict. Live replies carry it raw (gemini_v2
+        // passes it through); reloaded rows were parsed by
+        // safeParseGeminiResponse. Validating again is cheap and idempotent.
+        const affordabilityResult = parseAffordabilityResult(parsed?.affordability_result);
 
         // ── Affordability card ────────────────────────────────────────
         const affEntry = affordabilityById[item.id];
@@ -4163,6 +4074,20 @@ export default function Chat() {
                     </BubbleEnter>
                 )}
 
+                {/* "Can I afford it?" — the server's verdict, computed in code
+                    and carried as data (affordability_result). The prose above
+                    says the same verdict, so a malformed payload just means no
+                    card. Log is offered only on replies from this session. */}
+                {persona === 'atlas' && affordabilityResult && (
+                    <AffordabilityResultCard
+                        result={affordabilityResult}
+                        userId={user?.id}
+                        messageRef={item.id}
+                        canLog={item.structured != null}
+                        onLogged={() => { void fetchContext(); }}
+                    />
+                )}
+
                 {/* Atlas Nearby — renders EXCLUSIVELY from places_data, never
                     from text_reply. Sits below the text bubble, same as every
                     other card type above. */}
@@ -4236,107 +4161,6 @@ export default function Chat() {
                         >
                             <Flame size={14} color="#10B981" />
                             <Text style={styles.roastCtaSecondaryText}>Try the roast again</Text>
-                        </Pressable>
-                    </View>
-                )}
-
-                {/* Inline planner action card */}
-                {item.plannerIntent && !item.plannerDismissed && (
-                    <View style={styles.plannerCard}>
-                        <View style={styles.plannerHeader}>
-                            <Sparkles size={13} color={C.mintDim} />
-                            <Text style={styles.plannerEyebrow}>{translateUiString('ATLAS SUGGESTS')}</Text>
-                            <Pressable
-                                style={styles.plannerDismiss}
-                                onPress={() => setMessages(prev =>
-                                    prev.map(m => m.id === item.id ? { ...m, plannerDismissed: true } : m)
-                                )}
-                                hitSlop={8}
-                                accessibilityRole="button"
-                                accessibilityLabel={translateUiString('Dismiss suggestion')}
-                            >
-                                <X size={15} color={C.mutedDim} />
-                            </Pressable>
-                        </View>
-                        <View style={styles.plannerCardInner}>
-                            {/* One drawn icon language. This card used to show a
-                                🏦 emoji for a pot and a lucide glyph for a goal —
-                                two different visual vocabularies inside one
-                                component, and the emoji renders differently on
-                                every OS version. */}
-                            <View style={styles.plannerTile}>
-                                {item.plannerIntent === 'pot'
-                                    ? <Lock size={18} color={C.mintDim} />
-                                    : <Target size={18} color={C.mintDim} />
-                                }
-                            </View>
-                            <View style={{ flex: 1, marginLeft: 11 }}>
-                                <Text style={styles.plannerCardTitle}>
-                                    {item.plannerIntent === 'pot' ? translateUiString('Create a Pot') : translateUiString('Set a Goal')}
-                                </Text>
-                                {plannerAmount ? (
-                                    <Text style={styles.plannerTerms}>
-                                        {`${context?.currencySymbol ?? '£'}${plannerAmount}`}
-                                    </Text>
-                                ) : null}
-                            </View>
-                        </View>
-                        <Text style={styles.plannerCardSub}>
-                            {item.plannerIntent === 'pot'
-                                ? translateUiString('Locked away, and hidden from safe-to-spend.')
-                                : translateUiString('Tracked on your goals screen, with a monthly pace.')}
-                        </Text>
-                        <Pressable
-                            style={styles.plannerCardBtn}
-                            onPress={async () => {
-                                if (!user) return;
-                                if (item.plannerIntent === 'pot') {
-                                    const allowed = await canCreatePot(user.id);
-                                    if (!allowed) { setPlannerPaywallVisible(true); return; }
-                                    potSheetRef.current?.expand();
-                                } else {
-                                    const allowed = await canCreateGoal(user.id);
-                                    if (!allowed) { setPlannerPaywallVisible(true); return; }
-                                    // Try to prefill goal data from the Atlas message
-                                    // and recent conversation messages for richer extraction
-                                    let messageText = item.content;
-                                    try {
-                                        const parsed = safeParseGeminiResponse(item.content);
-                                        if (parsed?.text_reply) messageText = parsed.text_reply;
-                                    } catch {}
-                                    let extracted = extractGoalDataFromText(messageText);
-
-                                    // If current message didn't yield enough data (e.g. it was
-                                    // a confirmation response), scan recent messages for details
-                                    if (!extracted.name || !extracted.targetAmount) {
-                                        const recentTexts = messages.slice(0, 6).map(m => {
-                                            try {
-                                                const p = safeParseGeminiResponse(m.content);
-                                                return p?.text_reply || m.content;
-                                            } catch { return m.content; }
-                                        }).join(' ');
-                                        const fallback = extractGoalDataFromText(recentTexts);
-                                        extracted = {
-                                            name: extracted.name || fallback.name,
-                                            targetAmount: extracted.targetAmount || fallback.targetAmount,
-                                            targetDate: extracted.targetDate || fallback.targetDate,
-                                        };
-                                    }
-
-                                    if (extracted.name || extracted.targetAmount || extracted.targetDate) {
-                                        setGoalData({
-                                            name: extracted.name,
-                                            targetAmount: extracted.targetAmount,
-                                            targetDate: extracted.targetDate,
-                                        });
-                                    }
-                                    bottomSheetRef.current?.expand();
-                                }
-                            }}
-                        >
-                            <Text style={styles.plannerCardBtnText}>
-                                {item.plannerIntent === 'pot' ? translateUiString('Create Pot') : translateUiString('Set Goal')}
-                            </Text>
                         </Pressable>
                     </View>
                 )}
@@ -4948,12 +4772,6 @@ export default function Chat() {
                 initialTargetDate={goalData.targetDate}
             />
 
-            <PotBottomSheet
-                ref={potSheetRef}
-                onPotAdded={() => { fetchContext(); }}
-                currencySymbol={context?.currencySymbol}
-            />
-
             {/* Pro Paywall — shared by the limit gates + the warm value-moment
                 upsell. The trigger drives both analytics attribution and the
                 warm "Want this every day?" copy variant. */}
@@ -4995,13 +4813,6 @@ export default function Chat() {
                         void runCheckinAdvice(resume.checkin, resume.items, resume.source, { proConfirmed: true });
                     }
                 }}
-            />
-
-            {/* Planner feature paywall */}
-            <ProPaywallModal
-                visible={plannerPaywallVisible}
-                trigger="planner_feature"
-                onClose={() => setPlannerPaywallVisible(false)}
             />
 
             {/* Coach intro — shown once on first visit for free users */}
@@ -5707,92 +5518,6 @@ const styles = StyleSheet.create({
         fontSize: 13,
         fontFamily: 'Inter_600SemiBold',
     },
-    plannerCard: {
-        // Was #222222 at a fixed 280pt — its own surface, and the same width on
-        // every device regardless of what it had to say.
-        backgroundColor: C.aiBubble,
-        borderRadius: RADIUS.bubble,
-        padding: 14,
-        marginTop: 10,
-        borderWidth: 1,
-        borderColor: 'rgba(16,185,129,0.20)',
-        maxWidth: '86%',
-        alignSelf: 'flex-start',
-    },
-    plannerHeader: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 7,
-        marginBottom: 12,
-    },
-    plannerEyebrow: {
-        flex: 1,
-        fontSize: 10.5,
-        letterSpacing: 1.1,
-        color: C.mintDim,
-        fontFamily: 'Inter_700Bold',
-    },
-    plannerDismiss: {
-        // 30pt glyph well, and hitSlop takes the real target past 44. The old
-        // card gave a 14pt icon 6pt of padding — about 26pt to aim at.
-        width: 30,
-        height: 30,
-        borderRadius: 15,
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: 'rgba(148,163,184,0.07)',
-        marginVertical: -7,
-        marginRight: -4,
-    },
-    plannerCardInner: {
-        flexDirection: 'row',
-        alignItems: 'center',
-    },
-    plannerTile: {
-        width: 42,
-        height: 42,
-        borderRadius: 14,
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: 'rgba(16,185,129,0.11)',
-        borderWidth: 1,
-        borderColor: 'rgba(16,185,129,0.24)',
-    },
-    plannerCardTitle: {
-        fontSize: 16,
-        color: C.onOther,
-        fontFamily: 'Inter_700Bold',
-    },
-    /** The figure Atlas actually proposed — mono, like money everywhere else. */
-    plannerTerms: {
-        fontSize: 14,
-        color: C.mintDim,
-        fontFamily: MONO,
-        marginTop: 3,
-    },
-    plannerCardSub: {
-        fontSize: 13,
-        lineHeight: 19,
-        color: C.muted,
-        fontFamily: 'Inter_400Regular',
-        marginTop: 11,
-    },
-    plannerCardBtn: {
-        backgroundColor: 'rgba(16,185,129,0.15)',
-        borderRadius: 14,
-        height: 44,
-        alignItems: 'center',
-        justifyContent: 'center',
-        borderWidth: 1,
-        borderColor: 'rgba(16,185,129,0.3)',
-        marginTop: 14,
-    },
-    plannerCardBtnText: {
-        color: C.mint,
-        fontSize: 15,
-        fontFamily: 'Inter_600SemiBold',
-    },
-
     // Atlas intro / last-message modals
     modalOverlay: {
         flex: 1,

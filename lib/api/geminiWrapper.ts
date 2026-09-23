@@ -1,5 +1,15 @@
 import { parseShoppingProposal, type ShoppingProposal } from '../../supabase/functions/_shared/shoppingPlan';
 import { parseSolonVerdict, type SolonVerdictSignal } from '../solon/verdictSignal';
+import { canonicalizeBudgetCategory, isSavingsCategory } from '../budgetCategories';
+import { parseAffordabilityResult, type AffordabilityResultV1 } from '../affordabilityResult';
+
+/** One row of a log_transactions proposal (and the shape of a single log). */
+export interface ProposedLogItem {
+    amount: number;
+    type: 'income' | 'expense';
+    description: string;
+    category: string;
+}
 
 /**
  * A single, concrete money action the model is PROPOSING the user take. The
@@ -10,18 +20,17 @@ import { parseSolonVerdict, type SolonVerdictSignal } from '../solon/verdictSign
  * Nothing here executes anything — the user confirms in
  * components/chat/ActionProposalCard.tsx, which then calls the app's normal
  * write paths.
+ *
+ * The v2 kinds (log_transactions, set_category_budget, delete_transaction,
+ * edit_transaction) reach only clients that declare them in client_caps. An
+ * older build never sees them, and this parser still drops any kind it does
+ * not know.
  */
 export type ActionProposal =
     | ShoppingProposal
     | { kind: 'update_budget'; monthly_budget: number }
     | { kind: 'create_goal'; name: string; target_amount: number; target_date: string | null }
-    | {
-        kind: 'log_transaction';
-        amount: number;
-        type: 'income' | 'expense';
-        description: string;
-        category: string;
-    }
+    | ({ kind: 'log_transaction' } & ProposedLogItem)
     | {
         kind: 'create_pot';
         name: string;
@@ -33,17 +42,57 @@ export type ActionProposal =
         kind: 'contribute_to_goal';
         goal_name: string;
         amount: number;
+    }
+    | { kind: 'log_transactions'; items: ProposedLogItem[] }
+    | {
+        kind: 'set_category_budget';
+        /** Canonical budget category, never Savings. */
+        category: string;
+        /** 0 clears the category's budget. */
+        monthly_limit: number;
+    }
+    | {
+        kind: 'delete_transaction';
+        transaction_id: string;
+        /** The row as the model saw it: the card states it, the apply checks it. */
+        description: string;
+        amount: number;
+        date: string;
+    }
+    | {
+        kind: 'edit_transaction';
+        transaction_id: string;
+        description: string;
+        amount: number;
+        /** At least one field, each different from the current value. */
+        changes: { amount?: number; category?: string; description?: string };
     };
 
 /**
- * The ceiling the server enforces on any proposed amount. A model that emits a
- * runaway figure must produce NO card, never a card offering to move a million
- * pounds. Kept identical to gemini-proxy's own bound so client and server can
- * never disagree about what a valid proposal is.
+ * The ceiling on any proposed amount. A model that emits a runaway figure must
+ * produce NO card, never a card offering to move a fortune. Currency-aware and
+ * kept identical to gemini-proxy's bound so client and server can never
+ * disagree: a naira wallet runs to 100,000,000, everything else to 1,000,000.
  */
 const MAX_PROPOSAL_AMOUNT = 1_000_000;
+const MAX_PROPOSAL_AMOUNT_BY_CURRENCY: Record<string, number> = { NGN: 100_000_000 };
+/**
+ * atlas_apply_plan_action (update_budget, create_goal, create_pot) refuses
+ * anything above 1,000,000 in every currency. A card whose confirm can only
+ * fail is a dead end, so those kinds keep the flat cap.
+ */
+const MAX_PLAN_RPC_AMOUNT = 1_000_000;
 /** Server's label cap. Longer strings are rejected outright, not silently cut. */
 const MAX_PROPOSAL_STRING = 80;
+const MIN_LOG_ITEMS = 2;
+const MAX_LOG_ITEMS = 8;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Largest amount a proposal may carry for a wallet in `currencyCode`. */
+export function proposalAmountCap(currencyCode?: string | null): number {
+    const code = typeof currencyCode === 'string' ? currencyCode.trim().toUpperCase() : '';
+    return MAX_PROPOSAL_AMOUNT_BY_CURRENCY[code] ?? MAX_PROPOSAL_AMOUNT;
+}
 
 /**
  * The only categories the app's spending views know how to bucket. Anything
@@ -55,10 +104,13 @@ const PROPOSAL_CATEGORIES = [
     'Entertainment', 'Health', 'Subscriptions', 'Savings', 'Other',
 ] as const;
 
-const asPositiveNumber = (v: unknown): number | null => {
-    const n = typeof v === 'number' ? v : typeof v === 'string' ? Number(v) : NaN;
+const toNumber = (v: unknown): number =>
+    typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN;
+
+const asPositiveNumber = (v: unknown, cap: number): number | null => {
+    const n = toNumber(v);
     if (!Number.isFinite(n)) return null;
-    return n > 0 && n <= MAX_PROPOSAL_AMOUNT ? n : null;
+    return n > 0 && n <= cap ? n : null;
 };
 
 const asNonEmptyString = (v: unknown): string | null => {
@@ -68,47 +120,132 @@ const asNonEmptyString = (v: unknown): string | null => {
     return s;
 };
 
-/** Snap a proposed category onto the known list; unknown → 'Other'. */
-const asProposalCategory = (v: unknown): string => {
-    if (typeof v !== 'string') return 'Other';
+/** Exact (case-insensitive) match on the known list, or null. */
+const asKnownCategory = (v: unknown): string | null => {
+    if (typeof v !== 'string') return null;
     const wanted = v.trim().toLowerCase();
-    return PROPOSAL_CATEGORIES.find((c) => c.toLowerCase() === wanted) ?? 'Other';
+    return PROPOSAL_CATEGORIES.find((c) => c.toLowerCase() === wanted) ?? null;
 };
+
+/** Snap a proposed category onto the known list; unknown → 'Other'. */
+export const asProposalCategory = (v: unknown): string => asKnownCategory(v) ?? 'Other';
+
+const asIsoDate = (v: unknown): string | null => {
+    if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return null;
+    if (!Number.isFinite(Date.parse(v)) || new Date(v).toISOString().slice(0, 10) !== v) return null;
+    return v;
+};
+
+const asTransactionId = (v: unknown): string | null =>
+    typeof v === 'string' && UUID_RE.test(v.trim()) ? v.trim().toLowerCase() : null;
+
+/** The same money, to the penny. */
+export const sameProposalAmount = (a: number, b: number): boolean => Math.abs(a - b) < 0.005;
+
+function parseLogItem(raw: unknown, cap: number): ProposedLogItem | null {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const p = raw as Record<string, unknown>;
+    const amount = asPositiveNumber(p.amount, cap);
+    const description = asNonEmptyString(p.description);
+    // An unknown category degrades to 'Other'; an unknown TYPE cannot
+    // degrade — it decides the sign of the write — so it kills the card.
+    const category = asProposalCategory(p.category);
+    const type = p.type === 'income' ? 'income' : p.type === 'expense' ? 'expense' : null;
+    if (amount === null || !description || !type) return null;
+    return { amount, type, description, category };
+}
 
 /**
  * Validate an `action_proposal` field off the envelope. Returns null for
  * anything that isn't a complete, well-formed proposal — a missing amount, an
  * unknown kind, a negative figure, an empty label. Callers render the card
  * only for a non-null result, so "null" is always the safe outcome.
+ *
+ * `currencyCode` is the user's wallet currency and sets the amount cap
+ * (proposalAmountCap). Without it the strict 1,000,000 cap applies.
  */
-export function parseActionProposal(raw: unknown): ActionProposal | null {
-    if (!raw || typeof raw !== 'object') return null;
+export function parseActionProposal(raw: unknown, currencyCode?: string | null): ActionProposal | null {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
     const p = raw as Record<string, unknown>;
+    const cap = proposalAmountCap(currencyCode);
+    const planCap = Math.min(cap, MAX_PLAN_RPC_AMOUNT);
     switch (p.kind) {
         case 'shopping_list': return parseShoppingProposal(raw);
         case 'log_transaction': {
-            const amount = asPositiveNumber(p.amount);
-            const description = asNonEmptyString(p.description);
-            // An unknown category degrades to 'Other'; an unknown TYPE cannot
-            // degrade — it decides the sign of the write — so it kills the card.
-            const category = asProposalCategory(p.category);
-            const type = p.type === 'income' ? 'income' : p.type === 'expense' ? 'expense' : null;
-            if (amount === null || !description || !type) return null;
-            return { kind: 'log_transaction', amount, type, description, category };
+            const item = parseLogItem(raw, cap);
+            return item ? { kind: 'log_transaction', ...item } : null;
+        }
+        case 'log_transactions': {
+            // Every row must be valid: a card that silently logged five of the
+            // six things the user listed would be worse than no card.
+            if (!Array.isArray(p.items) || p.items.length < MIN_LOG_ITEMS || p.items.length > MAX_LOG_ITEMS) return null;
+            const items = p.items.map((item) => parseLogItem(item, cap));
+            if (items.some((item) => item === null)) return null;
+            return { kind: 'log_transactions', items: items as ProposedLogItem[] };
         }
         case 'update_budget': {
-            const value = p.monthly_budget;
-            const amount = typeof value === 'number' || typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN;
-            if (!Number.isFinite(amount) || amount < 0 || amount > MAX_PROPOSAL_AMOUNT) return null;
+            const amount = toNumber(p.monthly_budget);
+            if (!Number.isFinite(amount) || amount < 0 || amount > planCap) return null;
             return { kind: 'update_budget', monthly_budget: amount };
+        }
+        case 'set_category_budget': {
+            // Every category_budgets write goes through the canonicaliser, so a
+            // budget saved here is one the dashboard and the editor can see.
+            // Savings is money set aside, not spending: it never gets a limit.
+            const label = asNonEmptyString(p.category);
+            if (!label) return null;
+            const category = canonicalizeBudgetCategory(label);
+            if (isSavingsCategory(category)) return null;
+            // The canonicaliser's last resort is 'Other'. A label it could not
+            // place is not a request to budget "Other": no card.
+            if (category === 'Other' && label.toLowerCase() !== 'other') return null;
+            const limit = toNumber(p.monthly_limit);
+            if (!Number.isFinite(limit) || limit < 0 || limit > cap) return null;
+            return { kind: 'set_category_budget', category, monthly_limit: limit };
+        }
+        case 'delete_transaction': {
+            const transaction_id = asTransactionId(p.transaction_id);
+            const description = asNonEmptyString(p.description);
+            const amount = asPositiveNumber(Math.abs(toNumber(p.amount)), cap);
+            const date = asIsoDate(p.date);
+            if (!transaction_id || !description || amount === null || !date) return null;
+            return { kind: 'delete_transaction', transaction_id, description, amount, date };
+        }
+        case 'edit_transaction': {
+            const transaction_id = asTransactionId(p.transaction_id);
+            const description = asNonEmptyString(p.description);
+            const amount = asPositiveNumber(Math.abs(toNumber(p.amount)), cap);
+            if (!transaction_id || !description || amount === null) return null;
+            if (!p.changes || typeof p.changes !== 'object' || Array.isArray(p.changes)) return null;
+            const c = p.changes as Record<string, unknown>;
+            const changes: { amount?: number; category?: string; description?: string } = {};
+            // A present-but-invalid change kills the card: dropping it quietly
+            // would apply part of what the user was asked to confirm.
+            if (c.amount !== undefined) {
+                const next = asPositiveNumber(c.amount, cap);
+                if (next === null) return null;
+                if (!sameProposalAmount(next, amount)) changes.amount = next;
+            }
+            if (c.category !== undefined) {
+                const next = asKnownCategory(c.category);
+                if (!next) return null;
+                changes.category = next;
+            }
+            if (c.description !== undefined) {
+                const next = asNonEmptyString(c.description);
+                if (!next) return null;
+                if (next !== description) changes.description = next;
+            }
+            // Nothing would change: no card rather than a Save that does nothing.
+            if (Object.keys(changes).length === 0) return null;
+            return { kind: 'edit_transaction', transaction_id, description, amount, changes };
         }
         case 'create_goal': {
             const name = asNonEmptyString(p.name);
-            const target = asPositiveNumber(p.target_amount);
+            const target = asPositiveNumber(p.target_amount, planCap);
             const date = p.target_date;
             if (!name || target === null) return null;
-            if (date != null && (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
-                !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date)) return null;
+            if (date != null && asIsoDate(date) === null) return null;
             return { kind: 'create_goal', name, target_amount: target, target_date: date as string | null ?? null };
         }
         case 'create_pot': {
@@ -117,12 +254,12 @@ export function parseActionProposal(raw: unknown): ActionProposal | null {
             return {
                 kind: 'create_pot',
                 name,
-                initial_amount: p.initial_amount == null ? null : asPositiveNumber(p.initial_amount),
+                initial_amount: p.initial_amount == null ? null : asPositiveNumber(p.initial_amount, planCap),
             };
         }
         case 'contribute_to_goal': {
             const goal_name = asNonEmptyString(p.goal_name);
-            const amount = asPositiveNumber(p.amount);
+            const amount = asPositiveNumber(p.amount, cap);
             if (!goal_name || amount === null) return null;
             return { kind: 'contribute_to_goal', goal_name, amount };
         }
@@ -146,6 +283,8 @@ interface AtlasResponse {
     action_proposal?: ActionProposal | null;
     /** Solon's go / wait / skip tag. null (or absent) on Atlas and non-verdict turns. */
     verdict?: SolonVerdictSignal | null;
+    /** The server's computed purchase verdict (lib/affordabilityResult.ts). null when absent or malformed. */
+    affordability_result?: AffordabilityResultV1 | null;
 }
 
 /**
@@ -296,6 +435,7 @@ export interface StructuredEnvelope {
     places_data?: unknown;
     action_proposal?: unknown;
     verdict?: unknown;
+    affordability_result?: unknown;
 }
 
 /**
@@ -306,7 +446,8 @@ export interface StructuredEnvelope {
  * of this rule would eventually disagree about which replies survive a reload.
  *
  * Solon's verdict tag counts: a "Skip it" reply that reloads as an untagged
- * bubble has lost the one thing that made it scannable.
+ * bubble has lost the one thing that made it scannable. So does a valid
+ * affordability_result: the verdict card must survive a reload.
  */
 export function envelopeHasStructure(envelope: StructuredEnvelope | null | undefined): boolean {
     if (!envelope) return false;
@@ -316,7 +457,8 @@ export function envelopeHasStructure(envelope: StructuredEnvelope | null | undef
         || envelope.complaint_data != null
         || envelope.places_data != null
         || envelope.action_proposal != null
-        || parseSolonVerdict(envelope.verdict) != null;
+        || parseSolonVerdict(envelope.verdict) != null
+        || parseAffordabilityResult(envelope.affordability_result) != null;
 }
 
 export function chatHistoryContentFor(envelope: StructuredEnvelope): string {
@@ -364,6 +506,7 @@ const computeSafeParse = (rawResponse: string): AtlasResponse => {
                 simulation_data: null,
                 action_proposal: parseActionProposal(parsed.action_proposal),
                 verdict: parseSolonVerdict(parsed.verdict),
+                affordability_result: parseAffordabilityResult(parsed.affordability_result),
             };
         }
 
@@ -377,6 +520,8 @@ const computeSafeParse = (rawResponse: string): AtlasResponse => {
             action_proposal: parseActionProposal(parsed.action_proposal),
             // Same rule for the verdict tag: unknown word → no tag.
             verdict: parseSolonVerdict(parsed.verdict),
+            // And for the purchase verdict: malformed → no card.
+            affordability_result: parseAffordabilityResult(parsed.affordability_result),
         };
     } catch (error) {
         if (__DEV__) console.warn("Atlas failed to parse JSON, falling back to plain text:", error);

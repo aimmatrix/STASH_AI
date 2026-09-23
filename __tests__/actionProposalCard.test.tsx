@@ -3,17 +3,30 @@ jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
  * ActionProposalCard — the card Atlas's proposed action renders as, and the
  * only place a model-suggested money action actually gets written.
  *
- * Covers the three proposal kinds end to end: the card shows the exact
- * numbers it will write, Confirm drives the right write path per kind, and a
- * successful write flips the card into its "done" state and calls
- * onCompleted. Dismiss never writes anything and unmounts the card.
+ * Covers every proposal kind end to end: the card shows the exact numbers it
+ * will write, Confirm drives the right write path per kind, and a successful
+ * write flips the card into its "done" state and calls onCompleted. Dismiss
+ * never writes anything and unmounts the card.
+ *
+ * v2 kinds: several logs at once (one idempotent RPC per row, and a retry
+ * finishes only what is missing), a category budget (canonicalised, upserted
+ * on user_id + category_name), and delete / edit of one transaction (scoped to
+ * id AND user_id, and refused when the row no longer matches the card).
  */
 import React from 'react';
-import { rememberWalletCurrency } from '../lib/walletCurrency';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 
 const mockInsert = jest.fn();
 const mockPlanAction = jest.fn();
+const mockLogManual = jest.fn();
+const mockTxnRead = jest.fn();
+const mockTxnReadEqs: unknown[][] = [];
+const mockBudgetUpsert = jest.fn();
+const mockDeleteTransaction = jest.fn();
+const mockEditTransactionAmount = jest.fn();
+const mockAfterExpenseLogged = jest.fn();
+const mockTrackTransactionLogged = jest.fn();
+const mockDashboardInvalidate = jest.fn();
 const mockCanCreateGoal = jest.fn();
 jest.mock('../lib/goals', () => ({ emitGoalsChanged: jest.fn() }));
 const mockPotsInsert = jest.fn();
@@ -30,14 +43,28 @@ jest.mock('../lib/i18n/translationStore', () => ({
     getActiveTranslationLanguage: () => 'en',
     subscribeActiveLanguage: () => () => undefined,
     translateUiString: (value: string) => value,
+    fillTokens: (template: string, vars: Record<string, string>) =>
+        Object.entries(vars).reduce((acc, [k, v]) => acc.split(k).join(v), template),
 }));
 
 jest.mock('../lib/supabase', () => ({
     supabase: {
-        rpc: (...a: unknown[]) => mockPlanAction(...a),
+        rpc: (name: string, args: unknown) => (name === 'log_manual_transaction'
+            ? mockLogManual(args)
+            : mockPlanAction(name, args)),
         from: (table: string) => {
             if (table === 'transactions') {
-                return { insert: (...a: unknown[]) => mockInsert(...a) };
+                // insert: never used by the card any more (logs go through the
+                // RPC), kept so a regression shows up as a call, not a crash.
+                // select...eq...eq...maybeSingle: the delete/edit re-read.
+                const chain = {
+                    eq: (...a: unknown[]) => { mockTxnReadEqs.push(a); return chain; },
+                    maybeSingle: () => mockTxnRead(),
+                };
+                return { insert: (...a: unknown[]) => mockInsert(...a), select: () => chain };
+            }
+            if (table === 'category_budgets') {
+                return { upsert: (...a: unknown[]) => mockBudgetUpsert(...a) };
             }
             if (table === 'pots') {
                 return {
@@ -75,6 +102,21 @@ jest.mock('../lib/analytics', () => ({
     },
 }));
 
+jest.mock('../lib/transactionEdit', () => ({
+    ...jest.requireActual('../lib/transactionEdit'),
+    deleteTransaction: (...a: unknown[]) => mockDeleteTransaction(...a),
+    editTransactionAmount: (...a: unknown[]) => mockEditTransactionAmount(...a),
+}));
+
+jest.mock('../lib/afterExpenseLogged', () => ({
+    afterExpenseLogged: (...a: unknown[]) => mockAfterExpenseLogged(...a),
+    trackTransactionLogged: (...a: unknown[]) => mockTrackTransactionLogged(...a),
+}));
+
+jest.mock('../lib/offlineEvents', () => ({
+    emitDashboardInvalidate: (...a: unknown[]) => mockDashboardInvalidate(...a),
+}));
+
 jest.mock('expo-haptics', () => ({
     notificationAsync: jest.fn().mockResolvedValue(undefined),
     NotificationFeedbackType: { Success: 'success' },
@@ -104,8 +146,13 @@ function setup(proposal: ActionProposal, extra?: { onCompleted?: jest.Mock; onDi
 
 beforeEach(() => {
     jest.clearAllMocks();
+    mockTxnReadEqs.length = 0;
     mockPlanAction.mockResolvedValue({ data: { id: 'pot-1' }, error: null });
     mockCanCreateGoal.mockResolvedValue(true);
+    mockLogManual.mockResolvedValue({ data: { transaction_id: 'txn-new', inserted: true, new_wallet_balance: 0 }, error: null });
+    mockBudgetUpsert.mockResolvedValue({ error: null });
+    mockDeleteTransaction.mockResolvedValue({});
+    mockEditTransactionAmount.mockResolvedValue({});
 });
 
 describe('ActionProposalCard — log_transaction', () => {
@@ -124,37 +171,61 @@ describe('ActionProposalCard — log_transaction', () => {
         expect(getByText(/200/)).toBeTruthy();
     });
 
-    it('confirm inserts a transaction and lands on the done state', async () => {
-        mockInsert.mockResolvedValue({ error: null });
+    it('confirm logs through log_manual_transaction (row + wallet together) and lands on done', async () => {
         const { getByLabelText, getByText, onCompleted } = setup(proposal);
 
         fireEvent.press(getByLabelText('Confirm'));
 
         await waitFor(() => expect(getByText('Logged to your spending.')).toBeTruthy());
-        expect(mockInsert).toHaveBeenCalledWith(
+        expect(mockLogManual).toHaveBeenCalledWith(
             expect.objectContaining({
-                user_id: 'user-1',
-                amount: 200,
-                type: 'income',
-                merchant: 'Top up',
-                category: 'Other',
+                p_user_id: 'user-1',
+                p_amount: 200,
+                p_type: 'income',
+                p_merchant: 'Top up',
+                p_category: 'Other',
+                // One key per card, from the message id: a second confirm is a no-op.
+                p_external_id: 'local:msg-1',
             }),
         );
+        expect(mockInsert).not.toHaveBeenCalled();
+        // Income is not "logging your spending": no streak / reminder effects.
+        expect(mockAfterExpenseLogged).not.toHaveBeenCalled();
+        expect(mockTrackTransactionLogged).toHaveBeenCalledWith(expect.objectContaining({ surface: 'atlas_proposal' }));
         expect(onCompleted).toHaveBeenCalled();
     });
 
-    // 2026-09-22: the row took the 'GBP' column default, so an NGN wallet's
-    // logged amount dropped out of Atlas's spending review as foreign money.
-    it('tags the logged row with the wallet currency', async () => {
-        rememberWalletCurrency('user-1', 'NGN');
-        mockInsert.mockResolvedValue({ error: null });
-        const { getByLabelText, getByText } = setup(proposal);
+    it('an expense is signed negative and runs afterExpenseLogged under the atlas surface', async () => {
+        const { getByLabelText, getByText } = setup({ ...proposal, type: 'expense', description: 'Tesco', category: 'Food', amount: 12.5 });
 
         fireEvent.press(getByLabelText('Confirm'));
 
         await waitFor(() => expect(getByText('Logged to your spending.')).toBeTruthy());
-        expect(mockInsert).toHaveBeenCalledWith(expect.objectContaining({ currency_code: 'NGN', amount: 200 }));
-        rememberWalletCurrency('someone-else', 'USD');
+        expect(mockLogManual).toHaveBeenCalledWith(expect.objectContaining({ p_amount: -12.5, p_type: 'expense' }));
+        expect(mockAfterExpenseLogged).toHaveBeenCalledWith('user-1', {
+            id: 'txn-new', amount: 12.5, currency: 'GBP', merchant: 'Tesco', category: 'Food',
+        }, 'atlas_proposal');
+        expect(mockDashboardInvalidate).toHaveBeenCalled();
+    });
+
+    it('a replay of an already-logged row (inserted:false) is done but runs no effects twice', async () => {
+        mockLogManual.mockResolvedValue({ data: { transaction_id: 'txn-old', inserted: false }, error: null });
+        const { getByLabelText, getByText } = setup({ ...proposal, type: 'expense' });
+
+        fireEvent.press(getByLabelText('Confirm'));
+
+        await waitFor(() => expect(getByText('Logged to your spending.')).toBeTruthy());
+        expect(mockAfterExpenseLogged).not.toHaveBeenCalled();
+    });
+
+    it('an RPC error shows the retry message, not done', async () => {
+        mockLogManual.mockResolvedValue({ data: null, error: { message: 'boom' } });
+        const { getByLabelText, getByText, onCompleted } = setup(proposal);
+
+        fireEvent.press(getByLabelText('Confirm'));
+
+        await waitFor(() => expect(getByText("That didn't work. Try again.")).toBeTruthy());
+        expect(onCompleted).not.toHaveBeenCalled();
     });
 
     it('dismiss calls onDismiss and unmounts the card without writing', () => {
@@ -351,5 +422,199 @@ describe('Atlas plan actions', () => {
         fireEvent.press(ui.getByLabelText('Confirm'));
         await waitFor(() => expect(ui.getByText('Monthly budget updated.')).toBeTruthy());
         expect(mockPlanAction.mock.calls[0]).toEqual(mockPlanAction.mock.calls[1]);
+    });
+});
+
+describe('ActionProposalCard — log_transactions (several at once)', () => {
+    const proposal: ActionProposal = {
+        kind: 'log_transactions',
+        items: [
+            { amount: 3.2, type: 'expense', description: 'Coffee', category: 'Food' },
+            { amount: 2.5, type: 'expense', description: 'Bus', category: 'Transport' },
+            { amount: 20, type: 'income', description: 'Refund', category: 'Other' },
+        ],
+    };
+
+    it('lists every row, income marked with a plus, under one "Log all" button', () => {
+        const ui = setup(proposal);
+        expect(ui.getByText('Log 3 items')).toBeTruthy();
+        expect(ui.getByText('Coffee')).toBeTruthy();
+        expect(ui.getByText('Bus')).toBeTruthy();
+        expect(ui.getByText(/^\+.*20/)).toBeTruthy();
+        expect(ui.getByLabelText('Log all')).toBeTruthy();
+    });
+
+    it('logs each row with its own key and runs afterExpenseLogged for the expenses only', async () => {
+        let n = 0;
+        mockLogManual.mockImplementation(() => Promise.resolve({ data: { transaction_id: `txn-${++n}`, inserted: true }, error: null }));
+        const ui = setup(proposal);
+
+        fireEvent.press(ui.getByLabelText('Log all'));
+
+        await waitFor(() => expect(ui.getByText('Logged to your spending.')).toBeTruthy());
+        expect(mockLogManual.mock.calls.map((c) => (c[0] as { p_external_id: string }).p_external_id))
+            .toEqual(['local:msg-1:0', 'local:msg-1:1', 'local:msg-1:2']);
+        expect(mockLogManual.mock.calls.map((c) => (c[0] as { p_amount: number }).p_amount)).toEqual([-3.2, -2.5, 20]);
+        expect(mockAfterExpenseLogged).toHaveBeenCalledTimes(2);
+        expect(ui.onCompleted).toHaveBeenCalledTimes(1);
+    });
+
+    it('a partial failure says how many landed, and the retry sends the same keys', async () => {
+        mockLogManual
+            .mockResolvedValueOnce({ data: { transaction_id: 'a', inserted: true }, error: null })
+            .mockResolvedValueOnce({ data: null, error: { message: 'timeout' } })
+            .mockResolvedValueOnce({ data: { transaction_id: 'c', inserted: true }, error: null });
+        const ui = setup(proposal);
+
+        fireEvent.press(ui.getByLabelText('Log all'));
+        await waitFor(() => expect(ui.getByText('Logged 2 of 3. Try again to finish.')).toBeTruthy());
+        expect(ui.onCompleted).not.toHaveBeenCalled();
+
+        // Retry: rows 0 and 2 replay as inserted:false (no double effects), row 1 lands.
+        mockLogManual
+            .mockResolvedValueOnce({ data: { transaction_id: 'a', inserted: false }, error: null })
+            .mockResolvedValueOnce({ data: { transaction_id: 'b', inserted: true }, error: null })
+            .mockResolvedValueOnce({ data: { transaction_id: 'c', inserted: false }, error: null });
+        fireEvent.press(ui.getByLabelText('Log all'));
+        await waitFor(() => expect(ui.getByText('Logged to your spending.')).toBeTruthy());
+
+        const keys = mockLogManual.mock.calls.map((c) => (c[0] as { p_external_id: string }).p_external_id);
+        expect(keys.slice(0, 3)).toEqual(keys.slice(3));
+        // Coffee (first pass) + Bus (second pass): each expense counted exactly once.
+        expect(mockAfterExpenseLogged).toHaveBeenCalledTimes(2);
+    });
+});
+
+describe('ActionProposalCard — set_category_budget', () => {
+    it('states the category and monthly limit, and upserts the canonical row', async () => {
+        const ui = setup({ kind: 'set_category_budget', category: 'Food', monthly_limit: 150 });
+        expect(ui.getByText('Food')).toBeTruthy();
+        expect(ui.getByText(/150.* \/ month/)).toBeTruthy();
+
+        fireEvent.press(ui.getByLabelText('Set budget'));
+
+        await waitFor(() => expect(ui.getByText('Budget set.')).toBeTruthy());
+        expect(mockBudgetUpsert).toHaveBeenCalledWith(
+            { user_id: 'user-1', category_name: 'Food', monthly_limit: 150 },
+            { onConflict: 'user_id,category_name' },
+        );
+    });
+
+    it('canonicalises again at the write, whatever label reached the card', async () => {
+        const ui = setup({ kind: 'set_category_budget', category: 'food', monthly_limit: 80 });
+        fireEvent.press(ui.getByLabelText('Set budget'));
+        await waitFor(() => expect(ui.getByText('Budget set.')).toBeTruthy());
+        expect(mockBudgetUpsert).toHaveBeenCalledWith(expect.objectContaining({ category_name: 'Food' }), expect.anything());
+    });
+
+    it('a zero limit says it removes the limit', async () => {
+        const ui = setup({ kind: 'set_category_budget', category: 'Transport', monthly_limit: 0 });
+        expect(ui.getByText('Removes the limit on this category.')).toBeTruthy();
+        fireEvent.press(ui.getByLabelText('Remove limit'));
+        await waitFor(() => expect(ui.getByText('Limit removed.')).toBeTruthy());
+        expect(mockBudgetUpsert).toHaveBeenCalledWith(expect.objectContaining({ monthly_limit: 0 }), expect.anything());
+    });
+
+    it('refuses Savings even if it reaches the card', async () => {
+        const ui = setup({ kind: 'set_category_budget', category: 'Savings', monthly_limit: 100 });
+        fireEvent.press(ui.getByLabelText('Set budget'));
+        await waitFor(() => expect(ui.getByText("That didn't work. Try again.")).toBeTruthy());
+        expect(mockBudgetUpsert).not.toHaveBeenCalled();
+    });
+});
+
+describe('ActionProposalCard — delete_transaction', () => {
+    const proposal: ActionProposal = {
+        kind: 'delete_transaction',
+        transaction_id: 'txn-9',
+        description: 'Uber',
+        amount: 14.2,
+        date: '2026-09-20',
+    };
+
+    it('re-reads the row scoped to id AND user, then deletes it', async () => {
+        mockTxnRead.mockResolvedValue({ data: { id: 'txn-9', amount: -14.2, type: 'expense' }, error: null });
+        const ui = setup(proposal);
+        expect(ui.getByText('Uber')).toBeTruthy();
+
+        fireEvent.press(ui.getByLabelText('Delete'));
+
+        await waitFor(() => expect(ui.getByText('Deleted.')).toBeTruthy());
+        expect(mockTxnReadEqs).toEqual([['id', 'txn-9'], ['user_id', 'user-1']]);
+        expect(mockDeleteTransaction).toHaveBeenCalledWith({ userId: 'user-1', id: 'txn-9' });
+        expect(ui.onCompleted).toHaveBeenCalled();
+    });
+
+    it('touches nothing when the row has changed since Atlas read it', async () => {
+        mockTxnRead.mockResolvedValue({ data: { id: 'txn-9', amount: -20, type: 'expense' }, error: null });
+        const ui = setup(proposal);
+
+        fireEvent.press(ui.getByLabelText('Delete'));
+
+        await waitFor(() => expect(ui.getByText('That transaction has changed. Ask Atlas again.')).toBeTruthy());
+        expect(mockDeleteTransaction).not.toHaveBeenCalled();
+    });
+
+    it('says so when the row is gone', async () => {
+        mockTxnRead.mockResolvedValue({ data: null, error: null });
+        const ui = setup(proposal);
+
+        fireEvent.press(ui.getByLabelText('Delete'));
+
+        await waitFor(() => expect(ui.getByText("I couldn't find that transaction.")).toBeTruthy());
+        expect(mockDeleteTransaction).not.toHaveBeenCalled();
+    });
+});
+
+describe('ActionProposalCard — edit_transaction', () => {
+    it('shows each change and keeps the row an expense when the amount changes', async () => {
+        mockTxnRead.mockResolvedValue({ data: { id: 'txn-9', amount: -14.2, type: 'expense' }, error: null });
+        const ui = setup({
+            kind: 'edit_transaction',
+            transaction_id: 'txn-9',
+            description: 'Uber',
+            amount: 14.2,
+            changes: { amount: 12, category: 'Transport' },
+        });
+        expect(ui.getByText('Amount')).toBeTruthy();
+        expect(ui.getByText('Category')).toBeTruthy();
+
+        fireEvent.press(ui.getByLabelText('Save change'));
+
+        await waitFor(() => expect(ui.getByText('Updated.')).toBeTruthy());
+        expect(mockEditTransactionAmount).toHaveBeenCalledWith({
+            userId: 'user-1', id: 'txn-9', newSignedAmount: -12, category: 'Transport',
+        });
+    });
+
+    it('a rename alone keeps the current signed amount', async () => {
+        mockTxnRead.mockResolvedValue({ data: { id: 'txn-9', amount: 2000, type: 'income' }, error: null });
+        const ui = setup({
+            kind: 'edit_transaction',
+            transaction_id: 'txn-9',
+            description: 'Salary',
+            amount: 2000,
+            changes: { description: 'September salary' },
+        });
+
+        fireEvent.press(ui.getByLabelText('Save change'));
+
+        await waitFor(() => expect(ui.getByText('Updated.')).toBeTruthy());
+        expect(mockEditTransactionAmount).toHaveBeenCalledWith({
+            userId: 'user-1', id: 'txn-9', newSignedAmount: 2000, merchant: 'September salary',
+        });
+    });
+
+    it('a failed write shows the retry message and does not complete', async () => {
+        mockTxnRead.mockResolvedValue({ data: { id: 'txn-9', amount: -14.2, type: 'expense' }, error: null });
+        mockEditTransactionAmount.mockResolvedValue({ error: new Error('rls') });
+        const ui = setup({
+            kind: 'edit_transaction', transaction_id: 'txn-9', description: 'Uber', amount: 14.2, changes: { amount: 12 },
+        });
+
+        fireEvent.press(ui.getByLabelText('Save change'));
+
+        await waitFor(() => expect(ui.getByText("That didn't work. Try again.")).toBeTruthy());
+        expect(ui.onCompleted).not.toHaveBeenCalled();
     });
 });
