@@ -50,6 +50,12 @@ export type ExpenseEntryProps = {
     receiptRunId?: number;
     /** Quick Expense saves from the keyboard's return key; the dashboard sheet just puts the keyboard away. */
     saveOnNameSubmit?: boolean;
+    /**
+     * Screenshot scanning is locked (free account, no free scan left). The scan
+     * cards go, and one quiet "Screenshot it with Pro" link under Save calls
+     * onScanBankApp instead, which the parent points at the paywall.
+     */
+    scanLocked?: boolean;
     onScanBankApp: () => void;
     /** Receipt scanning has no backend mode yet; the card renders only once a handler exists. */
     onScanReceipt?: () => void;
@@ -74,12 +80,14 @@ export const SAVED_HOLD_MS = 650;
 export type ExpenseInputComponent = ComponentType<ComponentProps<typeof TextInput>>;
 
 const WALLET_ID = null;
+/** English source key (constants/i18n/scanAccessStrings.ts). */
+const SCAN_WITH_PRO = 'Tired of typing? Screenshot it with Pro';
 
 export function ExpenseEntry({
     currencySymbol, amount, onAmountChange, merchant, onMerchantChange, category, onCategoryChange,
     accounts, walletLabel, selectedAccountId, onAccountChange, isOnline, loading, canSave, onSave,
     onScanBankApp, onScanReceipt, onSpeakExpense, recents, children, Input = TextInput, amountRef, saveOnNameSubmit = false,
-    openPicker, onOpenPickerChange, saved = false, receiptStatus = 'idle', receiptRunId = 0,
+    openPicker, onOpenPickerChange, saved = false, receiptStatus = 'idle', receiptRunId = 0, scanLocked = false,
 }: ExpenseEntryProps) {
     const reduceMotion = useReducedMotion();
     // After a receipt read, the filled fields land in a stagger. Keyed on the
@@ -111,15 +119,19 @@ export function ExpenseEntry({
             )}
 
             {/* Scan cards — the fast path. Offline they stay visible but inert,
-                with one line saying why, so the layout never jumps. */}
+                with one line saying why, so the layout never jumps. Locked
+                (no free scan left) they go entirely; the Pro link under Save
+                takes their place. */}
             {receiptStatus !== 'reading' && <View>
-                <View style={styles.scanRow}>
-                    <ScanCard icon={<Smartphone size={18} color={accent.light} />} label="Scan bank app" onPress={onScanBankApp} disabled={!isOnline} />
-                    {onScanReceipt ? (
-                        <ScanCard icon={<Receipt size={18} color={accent.light} />} label="Scan receipt" onPress={onScanReceipt} disabled={!isOnline} />
-                    ) : null}
-                </View>
-                {!isOnline && <Text style={styles.scanHint}>Scanning needs internet.</Text>}
+                {!scanLocked && <>
+                    <View style={styles.scanRow}>
+                        <ScanCard icon={<Smartphone size={18} color={accent.light} />} label="Scan bank app" onPress={onScanBankApp} disabled={!isOnline} />
+                        {onScanReceipt ? (
+                            <ScanCard icon={<Receipt size={18} color={accent.light} />} label="Scan receipt" onPress={onScanReceipt} disabled={!isOnline} />
+                        ) : null}
+                    </View>
+                    {!isOnline && <Text style={styles.scanHint}>Scanning needs internet.</Text>}
+                </>}
                 {ExpenseDictation && onSpeakExpense && !amount.trim() && !merchant.trim() && !loading && <Pressable
                     accessibilityRole="button" onPress={onSpeakExpense}
                     style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 12, minHeight: 44 }}>
@@ -256,6 +268,17 @@ export function ExpenseEntry({
                 label={isOnline ? 'Save expense' : 'Save offline'}
                 accessibilityLabel={translateUiString(isOnline ? 'Save expense' : 'Save expense offline')}
             />
+            {/* The one secondary action, quiet, and gone while Save is busy. */}
+            {scanLocked && !loading && !saved && (
+                <Pressable
+                    onPress={onScanBankApp}
+                    style={styles.proLink}
+                    accessibilityRole="button"
+                    accessibilityLabel={translateUiString(SCAN_WITH_PRO)}
+                >
+                    <Text style={styles.proLinkText}>{SCAN_WITH_PRO}</Text>
+                </Pressable>
+            )}
             </>)}
         </View>
     );
@@ -389,6 +412,8 @@ const styles = StyleSheet.create({
     scanIcon: { width: 32, height: 32, borderRadius: 16, backgroundColor: accent.washStrong, alignItems: 'center', justifyContent: 'center' },
     scanLabel: { flex: 1, color: text.primary, fontSize: 14, fontWeight: '500' },
     scanHint: { color: text.muted, fontSize: 13, textAlign: 'center', paddingTop: 8 },
+    proLink: { alignSelf: 'center', minHeight: 44, paddingHorizontal: 12, justifyContent: 'center' },
+    proLinkText: { color: accent.light, fontSize: 14, fontWeight: '600', textAlign: 'center' },
     disabled: { opacity: 0.4 },
     amountRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'center', gap: 4, paddingTop: 4 },
     currency: { fontSize: 30, fontWeight: '500', color: text.muted },

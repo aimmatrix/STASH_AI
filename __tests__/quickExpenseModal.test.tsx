@@ -9,6 +9,9 @@ import { fetchRecentMerchants } from '../lib/recentMerchants';
 import { rememberWalletCurrency } from '../lib/walletCurrency';
 
 const mockPush = jest.fn();
+const mockOpenGlobalPaywall = jest.fn((_key?: string) => true);
+const mockScanRefresh = jest.fn(async () => {});
+let mockScanAccess = { loading: false, isPro: true, freeLeft: null as number | null, canScan: true };
 
 // jest.mock calls are hoisted above the imports by babel-jest.
 jest.mock('react-native-get-random-values', () => ({}));
@@ -29,6 +32,8 @@ jest.mock('../hooks/useReceiptExpense', () => {
     return { useReceiptExpense: () => receipt };
 });
 jest.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: { id: 'u1', created_at: '2026-01-01T00:00:00Z' } }) }));
+jest.mock('../context/ProStatusContext', () => ({ openGlobalPaywall: (key?: string) => mockOpenGlobalPaywall(key) }));
+jest.mock('../hooks/useScanAccess', () => ({ useScanAccess: () => ({ ...mockScanAccess, refresh: mockScanRefresh }) }));
 jest.mock('../context/CurrencyContext', () => ({ useCurrency: () => ({ currencySymbol: '£' }) }));
 jest.mock('../context/NetworkContext', () => ({ useNetwork: () => ({ isOnline: true, refreshPendingCount: jest.fn() }) }));
 jest.mock('../hooks/useFeatureNudge', () => ({ useFeatureNudge: () => ({ visible: false, markActed: jest.fn(), dismiss: jest.fn() }) }));
@@ -45,6 +50,7 @@ jest.mock('../lib/analytics', () => ({
         quickExpenseRecentChipTapped: jest.fn(),
         quickExpenseCategorySuggested: jest.fn(),
         logSheetScanTapped: jest.fn(),
+        scanUpsellTapped: jest.fn(),
     },
     markActivatedOnce: jest.fn(async () => {}),
 }));
@@ -84,6 +90,7 @@ const settleSuggestion = async () => {
 beforeEach(() => {
     jest.useFakeTimers();
     jest.clearAllMocks();
+    mockScanAccess = { loading: false, isPro: true, freeLeft: null, canScan: true };
     (fetchRecentMerchants as jest.Mock).mockResolvedValue(RECENTS);
 });
 
@@ -134,6 +141,63 @@ describe('QuickExpenseModal', () => {
         await open();
         fireEvent.press(screen.getByRole('button', { name: 'Scan bank app' }));
         expect(Analytics.logSheetScanTapped).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the scan cards while scan access is still loading', async () => {
+        mockScanAccess = { loading: true, isPro: false, freeLeft: null, canScan: false };
+        await open();
+        expect(screen.getByRole('button', { name: 'Scan bank app' })).toBeTruthy();
+        expect(screen.queryByText('Tired of typing? Screenshot it with Pro')).toBeNull();
+    });
+
+    it('a free account with a free scan left keeps the scan cards', async () => {
+        mockScanAccess = { loading: false, isPro: false, freeLeft: 1, canScan: true };
+        await open();
+        fireEvent.press(screen.getByRole('button', { name: 'Scan bank app' }));
+        expect(mockPush).toHaveBeenCalledWith('/scan-expenses');
+        expect(mockOpenGlobalPaywall).not.toHaveBeenCalled();
+    });
+
+    // 2026-09-23: free scan used → no scan cards, only the Pro link, which
+    // opens the paywall over the sheet (the draft stays underneath).
+    it('locked: hides both scan cards and the Pro link opens the paywall without closing', async () => {
+        mockScanAccess = { loading: false, isPro: false, freeLeft: 0, canScan: false };
+        const onClose = jest.fn();
+        render(<QuickExpenseModal visible onClose={onClose} />);
+        await screen.findByText('Costa Coffee');
+        expect(screen.queryByText('Scan bank app')).toBeNull();
+        expect(screen.queryByText('Scan receipt')).toBeNull();
+        fireEvent.press(screen.getByRole('button', { name: 'Tired of typing? Screenshot it with Pro' }));
+        expect(Analytics.scanUpsellTapped).toHaveBeenCalledWith({ surface: 'quick_add' });
+        expect(mockOpenGlobalPaywall).toHaveBeenCalledWith('scanReceipts');
+        expect(Analytics.logSheetScanTapped).not.toHaveBeenCalled();
+        expect(mockPush).not.toHaveBeenCalled();
+        expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it('locked with no paywall host: closes and falls back to the upgrade screen', async () => {
+        mockScanAccess = { loading: false, isPro: false, freeLeft: null, canScan: false };
+        mockOpenGlobalPaywall.mockReturnValueOnce(false);
+        const onClose = jest.fn();
+        render(<QuickExpenseModal visible onClose={onClose} />);
+        await screen.findByText('Costa Coffee');
+        fireEvent.press(screen.getByRole('button', { name: 'Tired of typing? Screenshot it with Pro' }));
+        expect(onClose).toHaveBeenCalledTimes(1);
+        expect(mockPush).toHaveBeenCalledWith('/upgrade');
+    });
+
+    it('re-reads the free-scan allowance each time it opens, for free accounts only', async () => {
+        mockScanAccess = { loading: false, isPro: false, freeLeft: 1, canScan: true };
+        const { rerender } = render(<QuickExpenseModal visible={false} onClose={jest.fn()} />);
+        expect(mockScanRefresh).not.toHaveBeenCalled();
+        rerender(<QuickExpenseModal visible onClose={jest.fn()} />);
+        await act(async () => {});
+        expect(mockScanRefresh).toHaveBeenCalledTimes(1);
+        mockScanAccess = { loading: false, isPro: true, freeLeft: null, canScan: true };
+        rerender(<QuickExpenseModal visible={false} onClose={jest.fn()} />);
+        rerender(<QuickExpenseModal visible onClose={jest.fn()} />);
+        await act(async () => {});
+        expect(mockScanRefresh).toHaveBeenCalledTimes(1);
     });
 
     it('hides Pay from until there is more than the wallet to choose from', async () => {

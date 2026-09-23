@@ -1,0 +1,261 @@
+/**
+ * __tests__/scanExpensesAccess.test.tsx
+ *
+ * Who may use the screenshot scanner (app/scan-expenses.tsx), since free
+ * accounts got one free scan (PLAN Decision 1, 23 Sep 2026):
+ *   - access unread → a neutral spinner, never a flash of the lock card;
+ *   - a free scan left → the pick step, with a "free scans left" line;
+ *   - none left → the Pro lock card;
+ *   - `?from=log` (the "log today" reminder) without access → quick add, and
+ *     the lock card is never shown on the way;
+ *   - the server saying PRO_REQUIRED to a free account → re-read the
+ *     allowance and open the paywall (an explicit attempt), no error alert;
+ *   - spending the free scan never swaps the review for the lock card.
+ */
+import React from 'react';
+import { Alert } from 'react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+
+const mockReplace = jest.fn();
+const mockPush = jest.fn();
+const mockBack = jest.fn();
+let mockParams: { from?: string } = {};
+const mockOpenPaywall = jest.fn();
+const mockRequestQuickExpenseOpen = jest.fn();
+const mockRefresh = jest.fn(async () => {});
+let mockAccess = { loading: false, isPro: false, freeLeft: 1 as number | null, canScan: true };
+const mockPick = jest.fn();
+const mockScan = jest.fn();
+
+jest.mock('expo-router', () => ({
+    useRouter: () => ({ replace: mockReplace, push: mockPush, back: mockBack }),
+    useLocalSearchParams: () => mockParams,
+}));
+jest.mock('expo-haptics', () => ({
+    impactAsync: jest.fn(() => Promise.resolve()),
+    notificationAsync: jest.fn(() => Promise.resolve()),
+    selectionAsync: jest.fn(() => Promise.resolve()),
+    ImpactFeedbackStyle: { Light: 'light' },
+    NotificationFeedbackType: { Success: 'success', Warning: 'warning' },
+}));
+jest.mock('@react-native-community/datetimepicker', () => () => null);
+jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: jest.requireActual('react-native').View }));
+jest.mock('../components/Pressable', () => ({ Pressable: jest.requireActual('react-native').Pressable }));
+jest.mock('../components/Text', () => ({ Text: jest.requireActual('react-native').Text }));
+jest.mock('../components/TextInput', () => ({ TextInput: jest.requireActual('react-native').TextInput }));
+jest.mock('../components/StashCamera', () => ({ useStashCamera: () => ({ open: jest.fn(async () => []), cameraElement: null }) }));
+jest.mock('../components/ScanSubscriptionReconcile', () => ({ ScanSubscriptionReconcile: () => null }));
+jest.mock('../components/animations/ReadingTransactions', () => ({ ReadingTransactions: () => null }));
+jest.mock('../components/animations/ScanSuccess', () => ({ ScanSuccess: () => null }));
+jest.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: { id: 'u1', is_anonymous: false } }) }));
+jest.mock('../context/ProStatusContext', () => ({
+    useProStatus: () => ({ viewerIsPro: false, proStatusLoading: false, openPaywall: mockOpenPaywall, refreshProStatus: jest.fn() }),
+}));
+jest.mock('../context/CurrencyContext', () => ({ useCurrency: () => ({ currencyCode: 'GBP', currencySymbol: '£' }) }));
+jest.mock('../context/NetworkContext', () => ({ useNetwork: () => ({ isOnline: true }) }));
+jest.mock('../hooks/useScanAccess', () => ({ useScanAccess: () => ({ ...mockAccess, refresh: mockRefresh }) }));
+jest.mock('../lib/quickExpenseEvents', () => ({ requestQuickExpenseOpen: () => mockRequestQuickExpenseOpen() }));
+jest.mock('../lib/analytics', () => ({ Analytics: { proGateViewed: jest.fn() } }));
+jest.mock('../lib/accountOptions', () => ({ fetchBankAccountOptions: jest.fn(async () => []), accountDisplayLabel: (a: { name: string }) => a.name }));
+jest.mock('../lib/walletName', () => ({ getWalletDisplayName: () => 'Wallet', useWalletDisplayName: () => null }));
+jest.mock('../lib/scanSubscriptionActions', () => ({ fetchReconcileSubscriptions: jest.fn(async () => []) }));
+jest.mock('../lib/scanTransactions', () => ({
+    MAX_SCAN_SCREENSHOTS: 5,
+    pickTransactionScreenshots: () => mockPick(),
+    readCapturedScreenshots: jest.fn(async () => []),
+    scanTransactionScreenshots: (...args: unknown[]) => mockScan(...args),
+    applyScannedTransactions: jest.fn(),
+}));
+
+import ScanExpensesScreen from '../app/scan-expenses';
+
+const SHOT = { uri: 'file:///cache/shot.png', base64: 'AAAA', mimeType: 'image/png' };
+const ROW = {
+    id: 'r1', merchant: 'Tesco', amount: 4.2, category: 'Food', dateISO: '2026-09-23', direction: 'expense',
+    confidence: 0.9, duplicate: false,
+};
+const UNLOCK = 'Unlock with Pro';
+const CHOOSE = 'Choose screenshots to scan';
+
+let alertSpy: jest.SpyInstance;
+
+beforeEach(() => {
+    jest.clearAllMocks();
+    mockParams = {};
+    mockAccess = { loading: false, isPro: false, freeLeft: 1, canScan: true };
+    mockPick.mockResolvedValue([SHOT]);
+    mockScan.mockResolvedValue([ROW]);
+    alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+});
+
+afterEach(() => {
+    alertSpy.mockRestore();
+});
+
+async function renderScreen() {
+    const view = render(<ScanExpensesScreen />);
+    await act(async () => {});
+    return view;
+}
+
+describe('scanner access', () => {
+    it('shows a spinner, and neither the pick step nor the lock card, while access is unread', async () => {
+        mockAccess = { loading: true, isPro: false, freeLeft: null, canScan: false };
+        await renderScreen();
+        expect(screen.getByTestId('scan-access-pending')).toBeTruthy();
+        expect(screen.queryByLabelText(CHOOSE)).toBeNull();
+        expect(screen.queryByText(UNLOCK)).toBeNull();
+    });
+
+    it('one free scan left: the pick step, with "1 free scan left"', async () => {
+        await renderScreen();
+        expect(screen.getByLabelText(CHOOSE)).toBeTruthy();
+        expect(screen.getByText('1 free scan left')).toBeTruthy();
+        expect(screen.queryByText(UNLOCK)).toBeNull();
+    });
+
+    it('more than one free scan left: the count is filled into the template', async () => {
+        mockAccess = { loading: false, isPro: false, freeLeft: 3, canScan: true };
+        await renderScreen();
+        expect(screen.getByText('3 free scans left')).toBeTruthy();
+    });
+
+    it('Pro: the pick step with no free-scan line', async () => {
+        mockAccess = { loading: false, isPro: true, freeLeft: 0, canScan: true };
+        await renderScreen();
+        expect(screen.getByLabelText(CHOOSE)).toBeTruthy();
+        expect(screen.queryByText(/free scans? left/)).toBeNull();
+    });
+
+    it('no free scan left: the lock card', async () => {
+        mockAccess = { loading: false, isPro: false, freeLeft: 0, canScan: false };
+        await renderScreen();
+        expect(screen.getByText(UNLOCK)).toBeTruthy();
+        expect(screen.queryByLabelText(CHOOSE)).toBeNull();
+        expect(mockReplace).not.toHaveBeenCalled();
+    });
+});
+
+describe('?from=log', () => {
+    it('without access: hands over to quick add and never shows the lock card', async () => {
+        mockParams = { from: 'log' };
+        mockAccess = { loading: false, isPro: false, freeLeft: 0, canScan: false };
+        await renderScreen();
+        expect(mockReplace).toHaveBeenCalledWith('/(tabs)');
+        expect(mockRequestQuickExpenseOpen).toHaveBeenCalledTimes(1);
+        expect(screen.queryByText(UNLOCK)).toBeNull();
+        expect(screen.getByTestId('scan-access-pending')).toBeTruthy();
+    });
+
+    it('waits for access to settle before deciding, then hands over once', async () => {
+        mockParams = { from: 'log' };
+        mockAccess = { loading: true, isPro: false, freeLeft: null, canScan: false };
+        const view = await renderScreen();
+        expect(mockReplace).not.toHaveBeenCalled();
+        mockAccess = { loading: false, isPro: false, freeLeft: null, canScan: false };
+        view.rerender(<ScanExpensesScreen />);
+        await act(async () => {});
+        view.rerender(<ScanExpensesScreen />);
+        await act(async () => {});
+        expect(mockReplace).toHaveBeenCalledTimes(1);
+        expect(mockRequestQuickExpenseOpen).toHaveBeenCalledTimes(1);
+        expect(screen.queryByText(UNLOCK)).toBeNull();
+    });
+
+    it('with a free scan left: stays on the scanner', async () => {
+        mockParams = { from: 'log' };
+        await renderScreen();
+        expect(mockReplace).not.toHaveBeenCalled();
+        expect(mockRequestQuickExpenseOpen).not.toHaveBeenCalled();
+        expect(screen.getByLabelText(CHOOSE)).toBeTruthy();
+    });
+
+    it('spending the free scan later does not bounce the user out', async () => {
+        mockParams = { from: 'log' };
+        mockRefresh.mockImplementationOnce(async () => {
+            mockAccess = { loading: false, isPro: false, freeLeft: 0, canScan: false };
+        });
+        await renderScreen();
+        await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
+        await waitFor(() => expect(screen.getByText(/Found 1 transaction/)).toBeTruthy());
+        expect(mockReplace).not.toHaveBeenCalled();
+    });
+});
+
+describe('scan attempts by a free account', () => {
+    it('keeps the review on screen after the free scan is spent, and re-reads the allowance', async () => {
+        mockRefresh.mockImplementationOnce(async () => {
+            mockAccess = { loading: false, isPro: false, freeLeft: 0, canScan: false };
+        });
+        await renderScreen();
+        await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
+        expect(mockScan).toHaveBeenCalledWith('u1', [SHOT], 'GBP');
+        expect(mockRefresh).toHaveBeenCalledTimes(1);
+        await waitFor(() => expect(screen.getByText(/Found 1 transaction/)).toBeTruthy());
+        expect(screen.queryByText(UNLOCK)).toBeNull();
+    });
+
+    it('re-reads the allowance after an empty scan (the server refunds it)', async () => {
+        mockScan.mockResolvedValueOnce([]);
+        await renderScreen();
+        await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
+        expect(mockRefresh).toHaveBeenCalledTimes(1);
+        expect(alertSpy).toHaveBeenCalledWith('No transactions found', expect.any(String));
+    });
+
+    it('re-reads the allowance after a failed scan, and keeps the error alert', async () => {
+        mockScan.mockRejectedValueOnce(new Error('RATE_LIMIT'));
+        await renderScreen();
+        await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
+        expect(mockRefresh).toHaveBeenCalledTimes(1);
+        expect(alertSpy).toHaveBeenCalledWith('Scan failed', expect.any(String));
+        expect(mockOpenPaywall).not.toHaveBeenCalled();
+    });
+
+    it('does not touch the allowance when the picker is cancelled', async () => {
+        mockPick.mockResolvedValueOnce([]);
+        await renderScreen();
+        await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
+        expect(mockScan).not.toHaveBeenCalled();
+        expect(mockRefresh).not.toHaveBeenCalled();
+    });
+
+    it('PRO_REQUIRED: re-reads the allowance, goes back to pick and opens the paywall, with no alert', async () => {
+        const order: string[] = [];
+        mockRefresh.mockImplementationOnce(async () => {
+            order.push('refresh');
+            mockAccess = { loading: false, isPro: false, freeLeft: 0, canScan: false };
+        });
+        mockOpenPaywall.mockImplementationOnce(() => { order.push('paywall'); });
+        mockScan.mockRejectedValueOnce(new Error('PRO_REQUIRED'));
+        await renderScreen();
+        await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
+        expect(order).toEqual(['refresh', 'paywall']);
+        expect(mockOpenPaywall).toHaveBeenCalledWith('scanReceipts');
+        expect(alertSpy).not.toHaveBeenCalled();
+        // Back on the pick step, which is now behind the lock card.
+        expect(screen.getByText(UNLOCK)).toBeTruthy();
+    });
+});
+
+describe('scan attempts by a Pro member', () => {
+    beforeEach(() => {
+        mockAccess = { loading: false, isPro: true, freeLeft: null, canScan: true };
+    });
+
+    it('PRO_REQUIRED keeps today\'s alert and opens no paywall', async () => {
+        mockScan.mockRejectedValueOnce(new Error('PRO_REQUIRED'));
+        await renderScreen();
+        await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
+        expect(alertSpy).toHaveBeenCalledWith('Scan failed', 'Screenshot scanning requires Stash Pro.');
+        expect(mockOpenPaywall).not.toHaveBeenCalled();
+        expect(mockRefresh).not.toHaveBeenCalled();
+    });
+
+    it('a successful scan does not re-read the free allowance', async () => {
+        await renderScreen();
+        await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
+        await waitFor(() => expect(screen.getByText(/Found 1 transaction/)).toBeTruthy());
+        expect(mockRefresh).not.toHaveBeenCalled();
+    });
+});

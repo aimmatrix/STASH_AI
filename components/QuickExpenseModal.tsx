@@ -1,5 +1,6 @@
 import { ExpenseEntry, SAVED_HOLD_MS } from './ExpenseEntry';
 import { useReceiptExpense } from '../hooks/useReceiptExpense';
+import { useScanAccess } from '../hooks/useScanAccess';
 // components/QuickExpenseModal.tsx
 //
 // The one-tap expense logger. Root-mounted in app/_layout.tsx (inside
@@ -55,6 +56,7 @@ import { border, surface, text } from '../constants/designTokens';
 import { isKnownCategory, suggestCategory } from '../lib/categorySuggest';
 import { cacheCategory } from '../lib/merchantCategoryCache';
 import { useAuth } from '../context/AuthContext';
+import { openGlobalPaywall } from '../context/ProStatusContext';
 import { useCurrency } from '../context/CurrencyContext';
 import { useNetwork } from '../context/NetworkContext';
 import { fetchBankAccountOptions, type BankAccountOption } from '../lib/accountOptions';
@@ -94,6 +96,17 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
     const { currencySymbol } = useCurrency();
     const { isOnline, refreshPendingCount } = useNetwork();
     const router = useRouter();
+    // Free accounts get one screenshot scan; once it's used the scan cards give
+    // way to a quiet Pro link. Unknown (still loading) keeps today's cards.
+    const scanAccess = useScanAccess();
+    const scanLocked = !scanAccess.loading && !scanAccess.canScan;
+    // This sheet stays mounted all session, so re-read the allowance on each
+    // open: a scan used (or refunded) since launch must show up here.
+    const scanAccessRef = useRef(scanAccess);
+    scanAccessRef.current = scanAccess;
+    useEffect(() => {
+        if (visible && !scanAccessRef.current.isPro) void scanAccessRef.current.refresh();
+    }, [visible]);
 
     const [merchant, setMerchant] = useState('');
     const [amount, setAmount] = useState('');
@@ -501,7 +514,19 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
                         onSave={handleSave}
                         onSpeakExpense={() => { handleClose(); router.push('/voice-expense'); }}
                         saveOnNameSubmit
+                        scanLocked={scanLocked}
                         onScanBankApp={() => {
+                            if (scanLocked) {
+                                // The paywall presents over this sheet, so a
+                                // "not now" lands back on the draft.
+                                try { Analytics.scanUpsellTapped({ surface: 'quick_add' }); } catch { /* best-effort */ }
+                                Keyboard.dismiss();
+                                if (!openGlobalPaywall('scanReceipts')) {
+                                    handleClose();
+                                    router.push('/upgrade' as never);
+                                }
+                                return;
+                            }
                             try { Analytics.logSheetScanTapped(); } catch { /* best-effort */ }
                             handleClose();
                             router.push('/scan-expenses' as never);

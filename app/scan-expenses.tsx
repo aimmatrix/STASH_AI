@@ -3,16 +3,18 @@
 // Upload screenshots of a banking app's transaction list, let Gemini extract
 // the rows, review/edit them (merchant, amount, category, which account each
 // was paid from), then log everything in one tap. Duplicate-looking rows are
-// flagged and excluded by default. Pro-gated (scanReceipts).
+// flagged and excluded by default. Pro-gated (scanReceipts), except that a free
+// account gets one free scan (useScanAccess). `?from=log` (the "log today"
+// reminder) never shows the lock card: without access it hands over to quick add.
 
 import * as Haptics from 'expo-haptics';
 import DateTimePicker from '@react-native-community/datetimepicker';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
     ArrowDownLeft, ArrowLeft, Camera, Check, CheckCircle2, ChevronDown, Images,
     ScanLine, ShieldCheck, Sparkles, TriangleAlert, Users, X,
 } from 'lucide-react-native';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from '../components/Pressable';
 import { TextInput } from '../components/TextInput';
@@ -21,10 +23,13 @@ import { ProGate } from '../components/ProGate';
 import { Text } from '../components/Text';
 import { CATEGORIES } from '../constants/Categories';
 import { useAuth } from '../context/AuthContext';
+import { useProStatus } from '../context/ProStatusContext';
 import { useCurrency } from '../context/CurrencyContext';
 import { useNetwork } from '../context/NetworkContext';
 import { useStashCamera } from '../components/StashCamera';
-import { translateUiString } from '../lib/i18n/translationStore';
+import { useScanAccess } from '../hooks/useScanAccess';
+import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
+import { requestQuickExpenseOpen } from '../lib/quickExpenseEvents';
 import { accountDisplayLabel, fetchBankAccountOptions, type BankAccountOption } from '../lib/accountOptions';
 import { getWalletDisplayName, useWalletDisplayName } from '../lib/walletName';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
@@ -66,6 +71,13 @@ interface ReviewRow extends ScannedTransaction {
     amountText: string;
 }
 
+/** "1 free scan left" / "{count} free scans left", translated. Null when there is nothing to say. */
+function freeScansLeftLabel(freeLeft: number | null): string | null {
+    if (freeLeft === null || freeLeft <= 0) return null;
+    if (freeLeft === 1) return translateUiString('1 free scan left');
+    return fillTokens(translateUiString('{count} free scans left'), { '{count}': String(freeLeft) });
+}
+
 function scanErrorMessage(err: unknown): string {
     const msg = err instanceof Error ? err.message : '';
     if (msg === 'PRO_REQUIRED') return 'Screenshot scanning requires Stash Pro.';
@@ -83,6 +95,16 @@ export default function ScanExpensesScreen() {
     const { isOnline } = useNetwork();
     const { open: openCamera, cameraElement } = useStashCamera();
     const reduceMotion = useReducedMotion();
+    const { openPaywall } = useProStatus();
+    const access = useScanAccess();
+    const { isPro: accessIsPro, refresh: refreshAccess } = access;
+    const { from } = useLocalSearchParams<{ from?: string }>();
+    const fromLog = from === 'log';
+    // A "log today" arrival is decided once, when access first settles: no
+    // access → quick add. Never re-decided, so using the free scan mid-flow
+    // doesn't bounce the user out of their review.
+    const [arrivalSettled, setArrivalSettled] = useState(!fromLog);
+    const leavingRef = useRef(false);
 
     const [step, setStep] = useState<Step>('pick');
     const [screenshots, setScreenshots] = useState<PickedScreenshot[]>([]);
@@ -98,6 +120,17 @@ export default function ScanExpensesScreen() {
     const [handledMerchants, setHandledMerchants] = useState<string[]>([]);
     /** Ids of prepared rows already inserted — survives failed save retries. */
     const [insertedIds, setInsertedIds] = useState<Set<string>>(new Set());
+
+    useEffect(() => {
+        if (arrivalSettled || access.loading || leavingRef.current) return;
+        if (access.canScan) {
+            setArrivalSettled(true);
+            return;
+        }
+        leavingRef.current = true;
+        router.replace('/(tabs)');
+        requestQuickExpenseOpen();
+    }, [arrivalSettled, access.loading, access.canScan, router]);
 
     useEffect(() => {
         if (!user?.id) return;
@@ -123,6 +156,8 @@ export default function ScanExpensesScreen() {
             Alert.alert('You’re offline', 'Scanning needs an internet connection — reconnect and try again.');
             return;
         }
+        const isPro = accessIsPro;
+        let attempted = false;
         try {
             // Camera path is for a paper statement or another phone's screen;
             // the library path stays the fast route for your own screenshots.
@@ -144,7 +179,10 @@ export default function ScanExpensesScreen() {
             setStep('scanning');
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
 
+            attempted = true;
             const scanned = await scanTransactionScreenshots(user.id, picked, currencyCode);
+            // A free scan was spent, or refunded when nothing was found.
+            if (!isPro) void refreshAccess();
             if (scanned.length === 0) {
                 setStep('pick');
                 setScreenshots([]);
@@ -165,9 +203,18 @@ export default function ScanExpensesScreen() {
         } catch (err) {
             setStep('pick');
             setScreenshots([]);
+            if (!isPro && err instanceof Error && err.message === 'PRO_REQUIRED') {
+                // The free scan is used up. They asked to scan, so the paywall is
+                // the intended answer; the lock card sits behind it.
+                await refreshAccess();
+                openPaywall('scanReceipts');
+                return;
+            }
+            // The server refunds a scan that failed.
+            if (attempted && !isPro) void refreshAccess();
             Alert.alert('Scan failed', scanErrorMessage(err));
         }
-    }, [user, isOnline, currencyCode, openCamera]);
+    }, [user, isOnline, currencyCode, openCamera, accessIsPro, refreshAccess, openPaywall]);
 
     const updateRow = useCallback((id: string, patch: Partial<ReviewRow>) => {
         setRows((prev) => prev.map((row) => (row.id === id ? { ...row, ...patch } : row)));
@@ -326,6 +373,14 @@ export default function ScanExpensesScreen() {
 
     const activePickerRow = pickerRow ? rows.find((r) => r.id === pickerRow.id) ?? null : null;
 
+    // Pro/allowance unread, or a "log today" arrival still being decided: a
+    // neutral spinner, never a flash of the lock card.
+    const accessPending = step === 'pick' && (access.loading || !arrivalSettled);
+    // Once a scan has started the gate stays open, so spending the free scan
+    // never swaps the review for the lock card.
+    const scanOpen = access.canScan || step !== 'pick';
+    const freeLeftLabel = access.isPro ? null : freeScansLeftLabel(access.freeLeft);
+
     return (
         <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
             {/* Header */}
@@ -346,7 +401,12 @@ export default function ScanExpensesScreen() {
                 <View style={styles.headerBtn} />
             </View>
 
-            <ProGate featureKey="scanReceipts">
+            {accessPending ? (
+                <View style={styles.centerWrap} testID="scan-access-pending">
+                    <ActivityIndicator color={COLORS.emerald} />
+                </View>
+            ) : (
+            <ProGate featureKey="scanReceipts" isPro={scanOpen}>
                 {step === 'pick' && (
                     <ScrollView contentContainerStyle={styles.pickContent} showsVerticalScrollIndicator={false}>
                         <View style={styles.heroRing}>
@@ -374,6 +434,9 @@ export default function ScanExpensesScreen() {
                             </View>
                         </View>
 
+                        {freeLeftLabel && (
+                            <Text style={styles.freeLeft} translate={false}>{freeLeftLabel}</Text>
+                        )}
                         <Pressable style={styles.primaryBtn} onPress={() => handlePickAndScan('library')} accessibilityRole="button" accessibilityLabel="Choose screenshots to scan">
                             <Images size={18} color="#000000" />
                             <Text style={styles.primaryBtnText}>Choose Screenshots</Text>
@@ -652,6 +715,7 @@ export default function ScanExpensesScreen() {
                     </ScrollView>
                 )}
             </ProGate>
+            )}
 
             {/* Per-row category / account picker */}
             <Modal
@@ -829,6 +893,7 @@ const styles = StyleSheet.create({
     tipRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
     tipText: { flex: 1, fontSize: 13, color: COLORS.textMuted, fontFamily: 'Inter_400Regular', lineHeight: 19 },
     offlineHint: { fontSize: 13, color: COLORS.amber, fontFamily: 'Inter_400Regular' },
+    freeLeft: { fontSize: 14, color: COLORS.emerald, fontFamily: 'Inter_600SemiBold', fontWeight: '600', textAlign: 'center' },
 
     primaryBtn: {
         alignSelf: 'stretch',

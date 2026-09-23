@@ -1,6 +1,7 @@
 import { Disclosure } from './ui/Disclosure';
 import { ExpenseEntry, SAVED_HOLD_MS, type ExpenseInputComponent, type ExpensePicker } from './ExpenseEntry';
 import { useReceiptExpense } from '../hooks/useReceiptExpense';
+import { useScanAccess } from '../hooks/useScanAccess';
 import { suggestCategory } from '../lib/categorySuggest';
 import BottomSheet from '@gorhom/bottom-sheet';
 import { BottomSheetTextInput } from './BottomSheetTextInput';
@@ -16,6 +17,7 @@ import { FeatureNudgeCard } from './FeatureNudgeCard';
 import { SiriShortcutSetupSheet } from './SiriShortcutSetupSheet';
 import { surface, text } from '../constants/designTokens';
 import { useAuth } from '../context/AuthContext';
+import { openGlobalPaywall } from '../context/ProStatusContext';
 import { useNetwork } from '../context/NetworkContext';
 import { useFeatureNudge } from '../hooks/useFeatureNudge';
 import { NUDGE_KEYS } from '../lib/featureNudges';
@@ -96,6 +98,10 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
             surface: 'transaction_sheet',
         });
         const { isOnline, refreshPendingCount } = useNetwork();
+        // Free accounts get one screenshot scan; once it's used the scan cards
+        // give way to a quiet Pro link. Unknown (still loading) keeps the cards.
+        const scanAccess = useScanAccess();
+        const scanLocked = !scanAccess.loading && !scanAccess.canScan;
 
         const loadBankAccounts = useCallback(async () => {
             if (!user?.id) {
@@ -511,6 +517,9 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                         setSaved(false);
                         receipt.reset();
                         openGenRef.current += 1;
+                        // The dashboard keeps this sheet mounted; re-read the
+                        // allowance so a scan used since launch shows here.
+                        if (!scanAccess.isPro) void scanAccess.refresh();
                         scrollRef.current?.scrollTo({ y: 0, animated: false });
                         // Amount first: bring the decimal pad up once the sheet has settled.
                         setTimeout(() => amountRef.current?.focus(), 350);
@@ -559,7 +568,19 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                             if (ref && typeof ref !== 'function' && ref.current) ref.current.close();
                             router.push('/voice-expense');
                         }}
+                        scanLocked={scanLocked}
                         onScanBankApp={() => {
+                            if (scanLocked) {
+                                // The paywall presents over this sheet, so a
+                                // "not now" lands back on the draft.
+                                try { Analytics.scanUpsellTapped({ surface: 'log_sheet' }); } catch { /* best-effort */ }
+                                Keyboard.dismiss();
+                                if (!openGlobalPaywall('scanReceipts')) {
+                                    if (ref && typeof ref !== 'function' && ref.current) ref.current.close();
+                                    router.push('/upgrade' as never);
+                                }
+                                return;
+                            }
                             try { Analytics.logSheetScanTapped(); } catch { /* best-effort */ }
                             Keyboard.dismiss();
                             if (ref && typeof ref !== 'function' && ref.current) ref.current.close();
