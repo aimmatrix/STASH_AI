@@ -4,7 +4,7 @@ import { useReceiptExpense } from '../hooks/useReceiptExpense';
 import { suggestCategory } from '../lib/categorySuggest';
 import { cacheCategory } from '../lib/merchantCategoryCache';
 import { fetchRecentMerchants, formatRecentAmount, rememberRecentMerchant, type RecentMerchant } from '../lib/recentMerchants';
-import { previewSpokenExpense } from '../lib/siriExpense';
+import { previewTypedExpense } from '../lib/siriExpense';
 import BottomSheet from '@gorhom/bottom-sheet';
 import { BottomSheetTextInput } from './BottomSheetTextInput';
 import { useRouter } from 'expo-router';
@@ -131,9 +131,11 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
 
         // With the amount still empty, the name field takes the whole line:
         // "3.5k bolt", "₦3,500 bolt ride", "£4.50 Greggs" (the voice grammar,
-        // so one purchase only). It fills both fields when they leave the name.
+        // so one purchase only), but only when the amount is clearly money:
+        // "Forever 21" and "2 coffees" stay names. It fills both fields when
+        // they leave the name.
         const typedLine = useMemo(
-            () => (amount.trim() ? null : previewSpokenExpense(merchant, currencyCode)),
+            () => (amount.trim() ? null : previewTypedExpense(merchant, currencyCode)),
             [amount, merchant, currencyCode],
         );
         const splitTypedLine = () => {

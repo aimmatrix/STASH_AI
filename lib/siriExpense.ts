@@ -398,4 +398,24 @@ export function previewSpokenExpense(input: string, homeCurrency: string): Spoke
     try { return parseSiriExpense(input, homeCurrency); } catch { return null; }
 }
 
+/**
+ * The figure is money beyond doubt: a currency symbol, code or word, a "k"
+ * suffix, or the naira "N" prefix. A bare number is not: "Forever 21",
+ * "7 Eleven", "2 coffees" and "99p Store" are names someone typed.
+ */
+const CLEAR_MONEY_RE = /[£$€₦]\s?\d|\b(?:gbp|ngn|usd|eur)\s?\d|\d\s?(?:gbp|ngn|usd|eur|naira|pounds?|quid|dollars?|euros?)\b|\b\d+(?:[.,]\d+)?\s?k\b/i;
+/** The naira prefix is a capital N only ("N3500 suya"). */
+const NAIRA_N_RE = /\bN\s?\d/;
+
+/**
+ * A typed name line ("3.5k bolt", "£4.50 Greggs") read as amount + name, only
+ * when the amount is clearly money. The + sheet uses this, never the looser
+ * spoken grammar, so a shop name with a number in it stays a name.
+ */
+export function previewTypedExpense(input: string, homeCurrency: string): SpokenExpense | null {
+    const text = String(input ?? '');
+    if (!CLEAR_MONEY_RE.test(text) && !NAIRA_N_RE.test(text)) return null;
+    return previewSpokenExpense(input, homeCurrency);
+}
+
 export { EXPENSE_CATEGORIES };

@@ -51,7 +51,7 @@ export const NON_ADVISER_LINE =
 
 export function studentVisaSafety(region: RegionAdvice): string {
     return `STUDENT VISA SAFETY (MANDATORY — wrong advice here can breach someone's visa, not just their budget):
-- Applies whenever the user is, or may be, an international student on a student visa in ${region.name}. If income_mode is student and you do not know their visa status, ASK before advising on benefits or working more — never assume domestic.
+- Applies whenever the user is, or may be, an international student on a student visa in ${region.name}. If income_mode is student and you do not know their visa status, ASK before advising on benefits or working more — never assume domestic. Until you know, do not bring up benefits, public funds or working more at all (not even to warn that they could affect a visa), and never say or imply that they hold a visa.
 - NEVER point a student-visa holder at benefits or "public funds" (${region.publicFundsExamples}). Most student visas carry a no-recourse-to-public-funds condition — claiming them can breach the visa. A university's OWN hardship fund is safe to suggest: call it just that, and never mention benefits or public funds at all, not even to say something is not one.
 - NEVER suggest "work more hours / pick up more shifts" as the fix for a student-visa holder. Term-time work is legally capped (often around 20 hours/week) and self-employment or gig work (delivery apps, freelancing) is usually not permitted at all. Plan within a hard income ceiling instead.
 - Never raise total student-loan debt when someone asks about day-to-day money. Week-to-week cash stress is solvable and gets calm, practical numbers; the long-term loan balance is a different conversation the user must open themselves.

@@ -809,3 +809,192 @@ describeDrift('DRIFT GUARD: eval-cases.json purchase expectations', () => {
         expect(Math.abs((res.ceiling as number) - expected)).toBeLessThanOrEqual(0.5);
     });
 });
+
+// ─── Review fixes 2026-09-23 ─────────────────────────────────────────────────
+
+// safe_to_spend_today is what is LEFT today (dailyAllowance − today's spend,
+// lib/safeToSpend.ts and lib/runway.ts). The days after today each get a
+// whole allowance, rebuilt from the client's daily_allowance or from today's
+// spend in USER SIGNALS (review MM-1, scripts S01–S06).
+describe('MM-1: today\'s spend does not shrink the days ahead', () => {
+    function spentCtx(safe: string, spent: number, overrides: Record<string, unknown> = {}) {
+        const ctx = readPurchaseContext({
+            current_date: 'Thursday, 24 September 2026',
+            currency: 'GBP',
+            safe_to_spend_today: safe,
+            true_safe_to_spend: '£400.00',
+            cashflow: { cycle_days_remaining: 10 },
+            ...overrides,
+        });
+        ctx.spent_today = spent;
+        return ctx;
+    }
+
+    it('S01: all of today spent, £50 before payday is a yes on 9 whole days, not "£0 left"', () => {
+        const res = checkPurchase(spentCtx('£0.00', 20), purchase({ price: 50, currency: 'GBP', window: 'until_next_money' }), NOW);
+        expect(res.ceiling).toBe(180);
+        expect(res.daily_allowance).toBe(20);
+        expect(res.verdict).toBe('yes');
+        expect(res.reason_code).not.toBe('nothing_left');
+    });
+
+    it('S02: £15 of £20 spent, £100 before payday fits in £185', () => {
+        const res = checkPurchase(spentCtx('£5.00', 15), purchase({ price: 100, currency: 'GBP', window: 'until_next_money' }), NOW);
+        expect(res.ceiling).toBe(185);
+        expect(res.verdict).toBe('yes');
+    });
+
+    it('S01 with no window ("can I afford £50?"): judged on today, borrowing whole days after', () => {
+        const res = checkPurchase(spentCtx('£0.00', 20), purchase({ price: 50, currency: 'GBP' }), NOW);
+        expect(res.verdict).toBe('yes_if');
+        expect(res.ceiling).toBe(180);
+        // £0 today, then £20 a day: covered by Sunday 27 September (3 whole days).
+        expect(res.wait_until).toBe('2026-09-27');
+    });
+
+    it('S03: a subscription is weighed against the whole day, not what is left of it', () => {
+        const res = checkPurchase(spentCtx('£0.00', 20), purchase({ price: 10.99, currency: 'GBP', per: 'month', item: 'Netflix' }), NOW);
+        expect(res.verdict).toBe('yes');
+        expect(purchaseVerdictSentence(res, 'GBP')).toContain('your £20 a day');
+        expect(purchaseVerdictSentence(res, 'GBP')).not.toContain('£0 a day');
+    });
+
+    it('S04: a runway whose day is spent still has the rest of the runway', () => {
+        const ctx = readPurchaseContext({
+            current_date: 'Thursday, 24 September 2026',
+            currency: 'NGN',
+            runway_instruction: 'User is on day 1/10 of making NGN 90000.00 last; NGN 80000.00 remaining; today\'s safe-to-spend NGN 0.00',
+            safe_to_spend_today: '₦0.00',
+            true_safe_to_spend: '₦80000.00',
+        });
+        ctx.spent_today = 10000;
+        const res = checkPurchase(ctx, purchase({ price: 20000, window: 'until_next_money' }), NOW);
+        // Today is overspent (nothing left), so the day is read no bigger than
+        // ₦80,000 over 10 days: ₦8,000 a day, ₦72,000 over the 9 days after today.
+        expect(res.daily_allowance).toBe(8000);
+        expect(res.ceiling).toBe(72000);
+        expect(res.verdict).toBe('yes');
+        // With something left today the rebuild is exact: ₦2,000 left + ₦7,000 spent.
+        const partly = readPurchaseContext({
+            current_date: 'Thursday, 24 September 2026',
+            currency: 'NGN',
+            runway_instruction: 'User is on day 1/10 of making NGN 90000.00 last',
+            safe_to_spend_today: '₦2000.00',
+            true_safe_to_spend: '₦83000.00',
+        });
+        partly.spent_today = 7000;
+        expect(checkPurchase(partly, purchase({ price: 20000, window: 'until_next_money' }), NOW).daily_allowance).toBe(9000);
+    });
+
+    it('S05: the stretch block\'s daily figure is the whole daily allowance', () => {
+        const ctx = spentCtx('£0.00', 20);
+        const res = checkStretch(ctx, { amount: null, days: null }, NOW);
+        expect(res.daily_figure).toBe(20);
+        expect(renderStretchBlock(res, 'GBP')).not.toContain('£0 a day');
+    });
+
+    it('S06: dinner tomorrow gets tomorrow\'s allowance', () => {
+        const res = checkPurchase(spentCtx('£0.00', 20), purchase({ price: 45, currency: 'GBP', window: 'date', date: '2026-09-25' }), NOW);
+        expect(res.window_budget).toBe(20);
+    });
+
+    it('prefers the client\'s daily_allowance when it sends one', () => {
+        const ctx = spentCtx('£0.00', 0, { daily_allowance: '£20.00' });
+        const res = checkPurchase(ctx, purchase({ price: 50, currency: 'GBP', window: 'until_next_money' }), NOW);
+        expect(res.ceiling).toBe(180);
+    });
+
+    it('an overspent day never reads as a big daily allowance', () => {
+        const res = checkPurchase(spentCtx('£0.00', 50), purchase({ price: 10, currency: 'GBP', window: 'until_next_money' }), NOW);
+        expect(res.daily_allowance).toBe(40); // £400 / 10 days, not the £50 spent
+        const rent = checkPurchase(spentCtx('£0.00', 450), purchase({ price: 10, currency: 'GBP', window: 'until_next_money' }), NOW);
+        expect(rent.daily_allowance).toBe(40);
+    });
+
+    it('nothing spent today: unchanged', () => {
+        const res = checkPurchase(spentCtx('£20.00', 0), purchase({ price: 50, currency: 'GBP', window: 'until_next_money' }), NOW);
+        expect(res.ceiling).toBe(200);
+        expect(res.daily_allowance).toBe(20);
+    });
+
+    it('the prompt block names the whole day only when it differs from today', () => {
+        const spent = renderPurchaseCheckBlock(checkPurchase(spentCtx('£0.00', 20), purchase({ price: 50, currency: 'GBP' }), NOW), 'GBP');
+        expect(spent).toContain("a whole day's allowance");
+        const fresh = renderPurchaseCheckBlock(checkPurchase(spentCtx('£20.00', 0), purchase({ price: 50, currency: 'GBP' }), NOW), 'GBP');
+        expect(fresh).not.toContain("a whole day's allowance");
+    });
+});
+
+// Review MM-2 (scripts V01, V02), asked on Wednesday 23 September 2026.
+describe('MM-2: a saving target in the current month stays this year', () => {
+    const ctx = () => readPurchaseContext({ current_date: 'Wednesday, 23 September 2026', currency: 'GBP' });
+
+    it('V01: £300 by end of September, weekly = one week, £300', () => {
+        const plan = extractSavingPlan('I need to save £300 by end of September, how much a week?', 'GBP', '2026-09-23', ctx())!;
+        expect(plan.target_date).toBe('2026-09-30');
+        expect(plan.per).toBe('week');
+        expect(plan.months).toBe(1);
+        expect(plan.amount).toBe(300);
+    });
+
+    it('V02: ₦50k by September 30th is due this month', () => {
+        const ng = readPurchaseContext({ current_date: 'Wednesday, 23 September 2026', currency: 'NGN' });
+        const plan = extractSavingPlan('how much should I save to have ₦50k by September 30th?', 'NGN', '2026-09-23', ng)!;
+        expect(plan.target_date).toBe('2026-09-30');
+        expect(plan.months).toBe(1);
+        expect(plan.amount).toBe(50000);
+    });
+
+    it('a day this month that has already gone rolls to next year', () => {
+        const plan = extractSavingPlan('I need £300 by the 10th of September, how much a month?', 'GBP', '2026-09-23', ctx())!;
+        expect(plan.target_date).toBe('2027-09-10');
+    });
+
+    it('"by next September" is next year', () => {
+        const plan = extractSavingPlan('I want to save £1200 by next September, how much a month?', 'GBP', '2026-09-23', ctx())!;
+        expect(plan.target_date).toBe('2027-09-30');
+    });
+});
+
+// Review MM-3: irregular income has no payday, and stretch mode spreads cash
+// over its horizon, not over the days to the 1st of next month.
+describe('MM-3: no invented next-money date for irregular income', () => {
+    it('income_mode irregular (every shipped build sends it): no NEXT MONEY line or date', () => {
+        const ctx = readPurchaseContext(ngRichContext({ income_mode: 'irregular' }));
+        expect(renderNextMoneyLine(ctx, NOW)).toBe('');
+        const res = checkPurchase(ctx, purchase({ price: 30000, window: 'until_next_money' }), NOW);
+        expect(res.next_money_date).toBeNull();
+        expect(toAffordabilityResult(res)?.next_money_date ?? null).toBeNull();
+        expect(checkStretch(ctx, { amount: null, days: null }, NOW).next_money_date).toBeNull();
+    });
+
+    it('stretch mode from a new client: the horizon, not the calendar, sets the ceiling', () => {
+        const ctx = readPurchaseContext(ngRichContext({
+            pay_frequency: 'irregular',
+            stretch_horizon_days: 30,
+            safe_to_spend_today: '₦3000.00',
+            true_safe_to_spend: '₦90000.00',
+            cashflow: { cycle_days_remaining: 1 },
+        }));
+        expect(ctx.days_to_next_money).toBe(30);
+        const res = checkPurchase(ctx, purchase({ price: 30000, window: 'until_next_money' }), NOW);
+        expect(res.ceiling).toBe(90000);
+        expect(res.next_money_date).toBeNull();
+    });
+
+    it('a runway still states its end date', () => {
+        const ctx = readPurchaseContext({ ...ukLoanContext(), income_mode: 'irregular' });
+        expect(renderNextMoneyLine(ctx, NOW)).toMatch(/MONEY TIMELINE/);
+    });
+});
+
+describe('not_yet names the window its ceiling covers', () => {
+    it('an undated ask measured until next money never says "you can spend today"', () => {
+        const ctx = readPurchaseContext(ngRichContext());
+        const res = checkPurchase(ctx, purchase({ price: 45000 }), NOW);
+        expect(res.verdict).toBe('not_yet');
+        const line = purchaseVerdictSentence(res, 'NGN');
+        expect(line).toContain('you can spend before your next money comes in');
+        expect(line).not.toContain('you can spend today');
+    });
+});

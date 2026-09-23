@@ -1,4 +1,4 @@
-import { parseSiriExpense, SiriInputError } from '../lib/siriExpense';
+import { parseSiriExpense, previewTypedExpense, SiriInputError } from '../lib/siriExpense';
 
 
 describe('spoken expenses', () => {
@@ -263,5 +263,24 @@ describe('Nigerian and money-first phrasing', () => {
         expect(parseSiriExpense('£3 at Studio 54', 'GBP')).toMatchObject({ amount: 3, merchant: 'Studio 54' });
         expect(parseSiriExpense('£5 coffee and a croissant', 'GBP')).toMatchObject({ amount: 5, merchant: 'Coffee and a croissant' });
         expect(parseSiriExpense('₦1,500 9mobile data', 'NGN')).toMatchObject({ amount: 1500, merchant: '9mobile data', category: 'Bills' });
+    });
+});
+
+
+// Review C1: the + sheet splits a typed name line only when it is clearly money.
+describe('previewTypedExpense', () => {
+    it.each(['Forever 21', 'Studio 54', '7 Eleven', '3 Mobile', '2 coffees', '24 hour gym', 'Route 66', '100 Montaditos', '99p Store', 'Starbucks 2'])(
+        'keeps "%s" a name',
+        (name) => {
+            expect(previewTypedExpense(name, 'GBP')).toBeNull();
+            expect(previewTypedExpense(name, 'NGN')).toBeNull();
+        },
+    );
+
+    it('reads a line that is clearly money', () => {
+        expect(previewTypedExpense('3.5k bolt', 'NGN')).toMatchObject({ amount: 3500 });
+        expect(previewTypedExpense('₦3,500 bolt ride', 'NGN')).toMatchObject({ amount: 3500 });
+        expect(previewTypedExpense('£4.50 Greggs', 'GBP')).toMatchObject({ amount: 4.5, merchant: 'Greggs' });
+        expect(previewTypedExpense('N3500 suya', 'NGN')).toMatchObject({ amount: 3500 });
     });
 });

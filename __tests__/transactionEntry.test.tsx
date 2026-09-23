@@ -253,6 +253,22 @@ describe('expense entry: the name does the work', () => {
         expect(screen.getByLabelText('Expense name').props.value).toBe('Bolt');
     });
 
+    // Review C1: the spoken grammar read "Forever 21" as £21 at "Forever".
+    // Only a line that is clearly money splits; a bare number stays in the name.
+    it.each(['Forever 21', 'Studio 54', '7 Eleven', '2 coffees', '3 Mobile', '99p Store'])(
+        'leaves "%s" as a name: no split, and Save waits for an amount',
+        async (name) => {
+            const screen = render(<TransactionBottomSheet onTransactionAdded={jest.fn()} />);
+            await act(async () => {});
+            const save = () => screen.getByRole('button', { name: 'Save expense' });
+            fireEvent.changeText(screen.getByLabelText('Expense name'), name);
+            expect(save().props.accessibilityState.disabled).toBe(true);
+            fireEvent(screen.getByLabelText('Expense name'), 'endEditing');
+            expect(screen.getByLabelText('Expense amount').props.value).toBe('');
+            expect(screen.getByLabelText('Expense name').props.value).toBe(name);
+        },
+    );
+
     it('saves "₦3,500 bolt ride" typed into the name field as one expense', async () => {
         mockCurrency = 'NGN';
         mockWalletBalance.mockResolvedValueOnce(20000);

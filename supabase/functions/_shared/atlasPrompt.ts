@@ -295,6 +295,14 @@ export function deriveAtlasTurn(input: AtlasTurnInput): AtlasTurnDerived {
     if (!roastMode && !mealsAsk) {
         const ctx = readPurchaseContext(enrichedContextJSON);
         const currency = atlasCurrencyCode ?? ctx.currency;
+        // safe_to_spend_today is what is LEFT today; the server's own read of
+        // today's spend rebuilds the whole daily allowance (same currency only).
+        const activity = input.userSignals?.activity ?? null;
+        const signalsCurrency = input.userSignals?.currency ?? null;
+        const sameDay = !ctx.today || !input.userSignals?.today || input.userSignals.today === ctx.today;
+        if (activity && sameDay && (!signalsCurrency || !currency || signalsCurrency.toUpperCase() === currency.toUpperCase())) {
+            ctx.spent_today = activity.spent_today;
+        }
         if (currency) {
             const now = new Date(input.now);
             try {

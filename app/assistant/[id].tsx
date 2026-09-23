@@ -1,5 +1,6 @@
 import { buildSpendingReview, type SpendingReview } from '../../lib/spendingReview';
 import { loadActiveRunwayState } from '../../lib/runwayStore';
+import { runwayAiContextLine } from '../../lib/runway';
 import { localShoppingAtlasSnapshot } from '../../lib/shoppingAtlasContext';
 import { isFeatureAvailable } from '../../lib/featureGates';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -310,8 +311,12 @@ interface FinancialContext {
     spendingReview?: SpendingReview;
     spendingReviewThreeMonths?: SpendingReview;
     hasActiveRunway?: boolean;
+    /** The runway line voice already sends (lib/atlasContext.ts); null without a runway. */
+    runwayNote?: string | null;
     walletBalance: number;
     safeToSpend: number;
+    /** The day's whole allowance before today's spending; null when unknown. */
+    dailyAllowance?: number | null;
     trueSafeToSpend: number;
     monthlyIncome: number;
     totalSpentThisMonth: number;
@@ -1197,7 +1202,7 @@ export default function Chat() {
                     // report a different figure than the dashboard.
                     const goalReserveInputs = await loadGoalReserveInputs(user.id);
                     const activeRunway = await loadActiveRunwayState(user.id, true);
-                    const safeToSpend = activeRunway?.todaySafeToSpend ?? deriveSafeToSpend({
+                    const derivedSafe = activeRunway ? null : deriveSafeToSpend({
                         profile,
                         transactions: transactions ?? [],
                         totalLocked,
@@ -1217,7 +1222,11 @@ export default function Chat() {
                         // so this surface can never quote a different daily figure.
                         goals: goalReserveInputs.goals,
                         goalPriorityPrefs: goalReserveInputs.prefs,
-                    }).safeToSpend;
+                    });
+                    const safeToSpend = activeRunway?.todaySafeToSpend ?? derivedSafe?.safeToSpend ?? 0;
+                    // What is left today is not a per-day rate: send the whole
+                    // day's allowance too, so "before payday" counts full days.
+                    const dailyAllowance = activeRunway?.dailyAllowance ?? derivedSafe?.dailyAllowance ?? null;
 
                     // Upcoming obligations (due within 30 days)
                     const todayMidnight = new Date(); todayMidnight.setHours(0, 0, 0, 0);
@@ -1470,8 +1479,10 @@ export default function Chat() {
                         spendingReviewThreeMonths: historyResult.error ? undefined : buildSpendingReview(historyTx ?? [], profile?.currency_code ?? 'USD', now, 3),
                         spendingReview: historyResult.error ? undefined : buildSpendingReview(historyTx ?? [], profile?.currency_code ?? 'USD', now),
                         hasActiveRunway: !!activeRunway,
+                        runwayNote: runwayAiContextLine(activeRunway),
                         walletBalance,
                         safeToSpend,
+                        dailyAllowance,
                         trueSafeToSpend,
                         monthlyIncome: income,
                         totalSpentThisMonth: spent,
@@ -2212,6 +2223,7 @@ export default function Chat() {
                         currency_code: context!.currencyCode,
                         region: context!.region,
                         safe_to_spend_today: context!.safeToSpend,
+                        daily_allowance: context!.dailyAllowance ?? null,
                         true_safe_to_spend: context!.trueSafeToSpend,
                         spent_this_month: context!.totalSpentThisMonth,
                         total_locked_in_pots: context!.totalLocked,
@@ -2226,6 +2238,8 @@ export default function Chat() {
                         is_irregular_income: context!.isIrregularIncome,
                         income_mode: context!.incomeMode,
                         income_mode_note: context!.incomeModeNote,
+                        // Same runway line as voice, so text and voice answer alike.
+                        runway_note: context!.runwayNote ?? null,
                         has_income_estimate: context!.hasIncomeEstimate,
                         stretch_horizon_days: context!.stretchHorizonDays,
                         total_credit_limit_minor: context!.totalCreditLimitMinor,

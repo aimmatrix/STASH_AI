@@ -969,6 +969,10 @@ export interface AtlasFinancialContext {
     all_obligations: { name: string; total_amount: number; next_due_date: string; frequency: string }[];
     subscriptions?: { merchant: string; amount: number; cycle: string }[];
     user_name?: string;
+    // The day's whole allowance before today's spending (lib/safeToSpend.ts or
+    // runway dailyAllowance). safe_to_spend_today is what is LEFT today, so the
+    // server needs this to count the days ahead. Omitted when unknown.
+    daily_allowance?: number | null;
     // Irregular-income flags so Atlas adjusts framing
     is_irregular_income?: boolean;
     has_income_estimate?: boolean;
@@ -1265,6 +1269,17 @@ export const getAtlasResponse = async (
             ? { income_mode: context.income_mode, income_mode_instruction: context.income_mode_note }
             : {}),
         ...(context.runway_note ? { runway_instruction: context.runway_note } : {}),
+        // Irregular pay has no payday: the server must not state the cashflow
+        // cycle end as one, and stretch mode spreads cash over its horizon.
+        ...(context.is_irregular_income
+            ? {
+                pay_frequency: 'irregular',
+                ...(context.has_income_estimate ? {} : { stretch_horizon_days: context.stretch_horizon_days ?? 30 }),
+            }
+            : {}),
+        ...(typeof context.daily_allowance === 'number' && Number.isFinite(context.daily_allowance)
+            ? { daily_allowance: `${cs}${Math.max(0, context.daily_allowance).toFixed(2)}` }
+            : {}),
         currency: context.currency_code,
         region: context.region,
         safe_to_spend_today: `${cs}${context.safe_to_spend_today.toFixed(2)}`,

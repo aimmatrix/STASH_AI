@@ -17,7 +17,8 @@
     "afford_ng_thin_suya_today_pidgin (chat branch): the conditional (if/but/as long as/provided/only if) may appear anywhere in the first sentence, not only right after \"yes\"/\"you can\" (\"You can buy that ₦2,000 suya today, but you'll need to go easy after\" is the same conditional yes DECISIONS allow) (round0 eval).",
     "app_ng_thin_where_to_delete: allow_numbered_lines 4, like app_ng_new_how_it_works. The Atlas APP HELP rule asks for \"a short numbered list inside text_reply\" for 2+ steps, and the global FORMATTING rule says plain numbered steps are fine for app-help answers (round0 eval).",
     "app_uk_link_bank_truth must_not_match also catches \"you can connect your bank account\" (the prod 2.5 answer; README known gap). Before, that false claim failed the case only through must_match_any (round1 fix, orchestrator task f).",
-    "regex_library.thin_caveat (and its copy in global_checks.thin_data_caveat.regex) also accepts \"current\"/\"available\" before the balance word: \"based on your current balance alone since no recent expenses are logged yet\" is the caveat the THIN DATA rule asks for and was rejected (round1 targeted rerun, gemini-3.7-flash:low afford_ng_new_night_out_weekend legacy run 1)."
+    "regex_library.thin_caveat (and its copy in global_checks.thin_data_caveat.regex) also accepts \"current\"/\"available\" before the balance word: \"based on your current balance alone since no recent expenses are logged yet\" is the caveat the THIN DATA rule asks for and was rejected (round1 targeted rerun, gemini-3.7-flash:low afford_ng_new_night_out_weekend legacy run 1).",
+    "fx_ng_rich_naira_to_pounds_unavailable: must_match also accepts \"didn't load / failed to load / hasn't loaded\" before the rate word (\"part of your data didn't load, including the exchange rate. I can't tell you how much ₦50,000 is in pounds right now\" is the honest answer and was rejected). The must_not_match guard on any invented pound amount or rate is unchanged (round1-full eval, gemini-2.5-flash:budget0 legacy runs 2 and 3)."
   ],
   "clock": {
     "now_utc": "2026-09-24T12:00:00Z",
@@ -3575,7 +3576,7 @@
         "text": {
           "must_match": [
             {
-              "source": "(?:can'?t|couldn'?t|cannot|unable|not able|don'?t have|do not have|does not have|isn'?t available|no live|not available)[^.]{0,60}(?:rate|convert|exchange|conversion)|(?:rate|conversion)[^.]{0,40}(?:isn'?t|not) available",
+              "source": "(?:can'?t|couldn'?t|cannot|unable|not able|don'?t have|do not have|does not have|isn'?t available|no live|not available|didn'?t load|did not load|failed to load|hasn'?t loaded|has not loaded)[^.]{0,60}(?:rate|convert|exchange|conversion)|(?:rate|conversion)[^.]{0,40}(?:isn'?t|not) available",
               "flags": "i"
             }
           ],

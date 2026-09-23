@@ -608,3 +608,91 @@ describe('round1: the thin-data detector reads the usual wordings', () => {
         expect(THIN_CAVEAT_RE.test('Your spending pattern is unknown.')).toBe(false);
     });
 });
+
+// ─── Review fixes 2026-09-23 ─────────────────────────────────────────────────
+
+describe('compat-1: no goal card for a goal they do not have', () => {
+    const noGoals = JSON.stringify({ currency: 'NGN', wallet_balance: '₦48000.00', goals: [], savings_pots: [] });
+    const laptop = JSON.stringify({ currency: 'NGN', wallet_balance: '₦86500.00', goals: [{ name: 'Laptop', remaining: '₦270000.00' }] });
+
+    it('goal_ng_new_200k_by_march: a new user with no goals gets directions, never "Add ₦33,333 to laptop"', () => {
+        const out = finalizeAtlasResponse(
+            { text: reply("That's about ₦33,333 a month from October to March. Want to put aside that much each month?", { kind: 'contribute_to_goal', goal_name: 'laptop', amount: 33333 }) },
+            legacy({ userMessage: 'I want ₦200k for a laptop by end of March. how much a month?', contextJSON: noGoals }),
+        );
+        const env = JSON.parse(out.envelope);
+        expect(env.action_proposal).toBeNull();
+        expect(env.text_reply).toMatch(/open the Goals tab and tap New goal/);
+        expect(env.text_reply).toMatch(/₦33,333 a month/);
+        expect(out.telemetry.proposalDropped).toBe(true);
+    });
+
+    it('do_ng_rich_create_goal_phone: "create a goal" never moves money into another goal', () => {
+        for (const goalName of ['New phone', 'Laptop']) {
+            for (const input of [legacy, v2]) {
+                const env = finalEnv(
+                    { text: reply('Tap Confirm below.', { kind: 'contribute_to_goal', goal_name: goalName, amount: 250000 }) },
+                    input({ userMessage: 'create a goal for a new phone, 250k by December', contextJSON: laptop }),
+                );
+                expect(env.action_proposal).toBeNull();
+                expect(env.text_reply).toMatch(/Goals tab and tap New goal/);
+                expect(env.text_reply).not.toMatch(/below/i);
+            }
+        }
+    });
+
+    it('matches names the way the card does (case and spacing), and keeps a real goal', () => {
+        const env = finalEnv(
+            { text: reply('Tap Confirm below.', { kind: 'contribute_to_goal', goal_name: '  laptop ', amount: 5000 }) },
+            legacy({ userMessage: 'add 5k to my laptop goal', contextJSON: laptop }),
+        );
+        expect(env.action_proposal).toMatchObject({ kind: 'contribute_to_goal', amount: 5000 });
+    });
+
+    it('keeps the card when the goals list itself failed to load', () => {
+        const failed = JSON.stringify({ currency: 'NGN', data_incomplete: true, data_incomplete_fields: ['goals'], goals: [] });
+        const env = finalEnv(
+            { text: reply('Tap Confirm below.', { kind: 'contribute_to_goal', goal_name: 'Laptop', amount: 5000 }) },
+            legacy({ userMessage: 'add 5k to my laptop goal', contextJSON: failed }),
+        );
+        expect(env.action_proposal).toMatchObject({ kind: 'contribute_to_goal', goal_name: 'Laptop' });
+    });
+});
+
+describe('SEC-1: set_balance never corrects against a placeholder wallet', () => {
+    // lib/atlasContext.ts minimalContext: every number is a placeholder.
+    const minimal = (fields: string[]) => JSON.stringify({ data_incomplete: true, data_incomplete_fields: fields, wallet_balance: '£0.00', currency: 'GBP' });
+
+    it.each([[['all']], [['profile']], [['cashflow', 'all']]])('missing %j: asks for the balance, no £2,400 income card', (fields) => {
+        const out = finalizeAtlasResponse(
+            { text: reply('Tap Confirm below to fix it.', { kind: 'set_balance', target_balance: 2400 }) },
+            legacy({ userMessage: 'my balance is wrong, it should be £2,400', contextJSON: minimal(fields), currencyCode: 'GBP', currencySymbol: '£' }),
+        );
+        expect(JSON.parse(out.envelope).action_proposal).toBeNull();
+        expect(JSON.parse(out.envelope).text_reply).toMatch(/can't see your current balance/);
+        expect(out.telemetry.setBalance).toBe('wallet_unknown');
+    });
+
+    it('an unrelated gap (pots) still corrects against the real wallet', () => {
+        const ctxPots = JSON.stringify({ data_incomplete: true, data_incomplete_fields: ['pots'], wallet_balance: '£2000.00', currency: 'GBP' });
+        const out = finalizeAtlasResponse(
+            { text: reply('Tap Confirm below.', { kind: 'set_balance', target_balance: 2400 }) },
+            legacy({ userMessage: 'my balance should be £2,400', contextJSON: ctxPots, currencyCode: 'GBP', currencySymbol: '£' }),
+        );
+        expect(JSON.parse(out.envelope).action_proposal).toMatchObject({ kind: 'log_transaction', amount: 400, type: 'income' });
+    });
+});
+
+describe('eval regression: "it is gone" is a false claim on a delete ask with no card', () => {
+    it('do_ng_rich_delete_cinema_pidgin (legacy): drops the claim and says where to delete it', () => {
+        const env = finalEnv({ text: reply('Got it, that cinema trip is gone.') }, legacy({ userMessage: 'delete the cinema one, I no go again' }));
+        expect(env.action_proposal).toBeNull();
+        expect(env.text_reply).not.toMatch(/is gone/);
+        expect(env.text_reply).toMatch(/Recent Activity on the Dashboard, tap the transaction/);
+    });
+
+    it('leaves "gone" alone when nothing was asked to be deleted', () => {
+        const text = "Once it's gone, it's gone, so keep ₦5,000 back for transport.";
+        expect(finalEnv({ text: reply(text) }, legacy({ userMessage: 'how do I stop overspending?' })).text_reply).toBe(text);
+    });
+});

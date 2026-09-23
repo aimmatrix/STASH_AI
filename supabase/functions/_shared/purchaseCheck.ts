@@ -114,6 +114,19 @@ export interface PurchaseContext {
     data_incomplete: boolean;
     /** monthly_income as a number; null when "not provided" or missing. */
     monthly_income: number | null;
+    /**
+     * The day's whole allowance BEFORE today's spending (the client's
+     * dailyAllowance), when the client sends it. safe_today is what is LEFT
+     * today (dailyAllowance − today's spend), so it is not a per-day rate.
+     */
+    daily_allowance?: number | null;
+    /** Today's countable spend from the server's USER SIGNALS; set by the caller, null when unknown. */
+    spent_today?: number | null;
+    /**
+     * Money arrives with no fixed date (pay_frequency irregular, or income_mode
+     * irregular / none): a cashflow cycle end is not a payday, so no date is stated.
+     */
+    no_fixed_payday?: boolean;
 }
 
 export interface CheckResult {
@@ -136,6 +149,8 @@ export interface CheckResult {
     window_budget: number | null;
     ceiling: number | null;
     safe_today: number | null;
+    /** One whole day's allowance (safe_today + today's spend); what repeating costs are weighed against. */
+    daily_allowance?: number | null;
     true_safe: number | null;
     days_to_next_money: number | null;
     next_money_date: string | null;
@@ -1119,14 +1134,21 @@ export function readPurchaseContext(contextJSON: string | object | null | undefi
             ? Math.round(parseMoneyValue(cycleRaw) as number)
             : null;
     const currency = str(c.currency);
+    const incomeMode = str(c.income_mode);
+    const noFixedPayday = str(c.pay_frequency) === 'irregular' || incomeMode === 'irregular' || incomeMode === 'none';
+    // Stretch mode (irregular, no income estimate) spreads cash over this
+    // horizon, not over the days to the 1st of next month.
+    const horizonRaw = c.stretch_horizon_days;
+    const horizon = typeof horizonRaw === 'number' && Number.isFinite(horizonRaw) && horizonRaw >= 1 ? Math.round(horizonRaw) : null;
+    const days = runwayDays ?? (noFixedPayday && horizon != null ? horizon : cycleDays);
 
     return {
         currency: currency && /^[A-Za-z]{3}$/.test(currency) ? currency.toUpperCase() : null,
         today: parseLocalDate(c.current_date),
         safe_today: parseMoneyValue(c.safe_to_spend_today),
         true_safe: parseMoneyValue(c.true_safe_to_spend),
-        days_to_next_money: runwayDays ?? cycleDays,
-        days_source: runwayDays != null ? 'runway' : cycleDays != null ? 'cycle' : null,
+        days_to_next_money: days,
+        days_source: runwayDays != null ? 'runway' : days != null ? 'cycle' : null,
         wallet_balance: parseMoneyValue(c.wallet_balance),
         upcoming_obligations: asArray(c.upcoming_obligations_30d).map(o => {
             const r = asObject(o) ?? {};
@@ -1151,7 +1173,43 @@ export function readPurchaseContext(contextJSON: string | object | null | undefi
             const n = parseMoneyValue(c.monthly_income);
             return n != null && n > 0 ? n : null;
         })(),
+        daily_allowance: (() => {
+            const n = parseMoneyValue(c.daily_allowance);
+            return n != null && n >= 0 ? n : null;
+        })(),
+        spent_today: null,
+        no_fixed_payday: runwayDays == null && noFixedPayday,
     };
+}
+
+/** No real date for their next money: a cycle end for someone with no payday. */
+function hasNextMoneyDate(ctx: PurchaseContext): boolean {
+    return !(ctx.no_fixed_payday && ctx.days_source !== 'runway');
+}
+
+/**
+ * The day's whole allowance, before today's spending. safe_today is the part
+ * LEFT today, so multiplying it by the days ahead reads one lunch as "nothing
+ * left until payday". Order: the client's own daily_allowance; else rebuilt
+ * from today's spend (USER SIGNALS); else safe_today.
+ *
+ * With something left today the rebuild is exact: safe_today + spent, capped
+ * at the start-of-day pool over the days left (the runway maths, and the cash
+ * cap of the budget maths). With nothing left the day may be overspent, so its
+ * size is unknown: take what they spent, at most the pool over the days left,
+ * so a big one-off (rent paid today) never reads as a big daily allowance.
+ */
+export function dailyAllowanceOf(ctx: PurchaseContext, safe: number | null, trueSafe: number | null, days: number | null): number | null {
+    if (safe == null) return null;
+    if (ctx.daily_allowance != null && Number.isFinite(ctx.daily_allowance)) return Math.max(safe, ctx.daily_allowance);
+    const spent = ctx.spent_today != null && Number.isFinite(ctx.spent_today) && ctx.spent_today > 0 ? ctx.spent_today : 0;
+    if (spent <= 0) return safe;
+    const perDay = trueSafe != null && days != null && days >= 1;
+    if (safe > 0) {
+        const allowance = perDay ? Math.min(safe + spent, (trueSafe + spent) / days) : safe + spent;
+        return Math.max(safe, allowance);
+    }
+    return perDay ? Math.min(spent, trueSafe / days) : spent;
 }
 
 // ─── checkPurchase ───────────────────────────────────────────────────────────
@@ -1177,10 +1235,13 @@ export function checkPurchase(ctx: PurchaseContext, purchase: Purchase, now: Dat
     const trueSafe = ctx.true_safe != null ? Math.max(0, ctx.true_safe) : null;
     let safe = ctx.safe_today != null ? Math.max(0, ctx.safe_today) : null;
     if (safe == null && trueSafe != null && days != null) safe = trueSafe / days;
+    // safe = what is left TODAY; allowance = one whole day, for every day after today.
+    const allowance = dailyAllowanceOf(ctx, safe, trueSafe, days);
+    const through = (n: number): number | null => (safe != null && allowance != null ? safe + allowance * Math.max(0, n - 1) : null);
 
     const cap = (n: number) => (trueSafe != null ? Math.min(n, trueSafe) : n);
-    const unmCeiling = safe != null && days != null ? cap(safe * days) : trueSafe ?? safe;
-    const nextMoneyDate = days != null ? addDays(today, days) : null;
+    const unmCeiling = safe != null && days != null ? cap(through(days) as number) : trueSafe ?? safe;
+    const nextMoneyDate = days != null && hasNextMoneyDate(ctx) ? addDays(today, days) : null;
 
     // Window size and budget.
     let windowDate: string | null = null;
@@ -1193,22 +1254,28 @@ export function checkPurchase(ctx: PurchaseContext, purchase: Purchase, now: Dat
             const throughSunday = dow === 0 ? 1 : 8 - dow;
             const weekendDays = dow === 0 ? 1 : 2;
             windowDays = throughSunday;
-            windowBudget = safe != null ? cap(safe * throughSunday) : trueSafe;
-            yesLimit = safe != null ? Math.min(safe * weekendDays, windowBudget ?? Infinity) : null;
+            windowBudget = safe != null ? cap(through(throughSunday) as number) : trueSafe;
+            // On Sat/Sun today is one of the weekend days (only safe left); on a weekday both are whole days.
+            const weekendRoom = safe != null && allowance != null
+                ? (dow === 6 || dow === 0 ? safe + allowance * (weekendDays - 1) : allowance * weekendDays)
+                : null;
+            yesLimit = weekendRoom != null ? Math.min(weekendRoom, windowBudget ?? Infinity) : null;
             break;
         }
         case 'date': {
             windowDate = purchase.date_ref ? resolveDateRef(purchase.date_ref, today) : purchase.date;
             const n = windowDate ? Math.max(1, daysBetween(today, windowDate) + 1) : 1;
             windowDays = n;
-            windowBudget = safe != null ? cap(safe * n) : trueSafe;
-            yesLimit = safe != null ? Math.min(safe, windowBudget ?? Infinity) : null;
+            windowBudget = safe != null ? cap(through(n) as number) : trueSafe;
+            // That day's room: what is left today, or a whole day's allowance on a later day.
+            const dayRoom = n > 1 ? allowance : safe;
+            yesLimit = dayRoom != null ? Math.min(dayRoom, windowBudget ?? Infinity) : null;
             break;
         }
         case 'until_next_money':
             windowDays = days ?? 0;
             windowBudget = unmCeiling;
-            yesLimit = unmCeiling != null && safe != null ? unmCeiling - safe : null;
+            yesLimit = unmCeiling != null && allowance != null ? unmCeiling - allowance : null;
             break;
         default:
             windowDays = 1;
@@ -1248,6 +1315,7 @@ export function checkPurchase(ctx: PurchaseContext, purchase: Purchase, now: Dat
         window_budget: r(windowBudget),
         ceiling: r(ceiling),
         safe_today: r(safe),
+        daily_allowance: r(allowance),
         true_safe: r(trueSafe),
         days_to_next_money: days,
         next_money_date: nextMoneyDate,
@@ -1287,22 +1355,24 @@ export function checkPurchase(ctx: PurchaseContext, purchase: Purchase, now: Dat
     };
 
     if (recurring && dailyImpact != null) {
-        if (safe == null) return base;
-        const after = safe - dailyImpact;
-        const verdict: Verdict = dailyImpact <= safe * RECURRING_YES_SHARE ? 'yes' : dailyImpact <= safe ? 'yes_if' : 'not_yet';
+        // A repeating cost is weighed against a whole day, not what is left of today.
+        const perDay = allowance;
+        if (perDay == null) return base;
+        const after = perDay - dailyImpact;
+        const verdict: Verdict = dailyImpact <= perDay * RECURRING_YES_SHARE ? 'yes' : dailyImpact <= perDay ? 'yes_if' : 'not_yet';
         return {
             ...base,
             verdict,
             reason_code: verdict === 'yes' ? 'recurring_small' : verdict === 'yes_if' ? 'recurring_needs_cut' : 'recurring_over_daily',
             per_day_after: after >= 0 ? r(after) : null,
             cut_per_day: verdict === 'yes_if' ? r(dailyImpact) : null,
-            shortfall: verdict === 'not_yet' ? r(dailyImpact - safe) : null,
-            days_of_allowance: safe > 0 ? Math.round((dailyImpact / safe) * 10) / 10 : null,
+            shortfall: verdict === 'not_yet' ? r(dailyImpact - perDay) : null,
+            days_of_allowance: perDay > 0 ? Math.round((dailyImpact / perDay) * 10) / 10 : null,
         };
     }
 
     const limit = ceiling ?? 0;
-    const daysOfAllowance = safe != null && safe > 0 ? Math.round((impact / safe) * 10) / 10 : null;
+    const daysOfAllowance = allowance != null && allowance > 0 ? Math.round((impact / allowance) * 10) / 10 : null;
     let verdict: Verdict;
     let reason: string;
     if (yesLimit != null && impact <= yesLimit) {
@@ -1329,16 +1399,17 @@ export function checkPurchase(ctx: PurchaseContext, purchase: Purchase, now: Dat
         per_day_after: perDayAfter(impact),
         days_of_allowance: daysOfAllowance,
     };
-    if (verdict === 'yes_if' && judgedAsToday && safe != null && safe > 0) {
-        const daysNeeded = Math.ceil(impact / safe);
-        out.wait_until = addDays(today, Math.max(0, daysNeeded - 1));
+    if (verdict === 'yes_if' && judgedAsToday && safe != null && allowance != null && allowance > 0) {
+        // Today's remainder, then whole days: the day it has been covered.
+        const laterDays = Math.max(0, Math.ceil((impact - safe) / allowance - 1e-9));
+        out.wait_until = addDays(today, laterDays);
         const pda = out.per_day_after;
-        out.cut_per_day = pda != null ? r(Math.max(0, safe - pda)) : null;
+        out.cut_per_day = pda != null ? r(Math.max(0, allowance - pda)) : null;
     }
     if (verdict === 'not_yet') {
         out.shortfall = r(impact - limit);
-        if (safe != null && safe > 0) {
-            const weekly = safe * WEEKLY_SAVE_DAYS;
+        if (allowance != null && allowance > 0) {
+            const weekly = allowance * WEEKLY_SAVE_DAYS;
             out.weekly_save = r(weekly);
             out.weeks_to_save = Math.ceil(impact / weekly);
         }
@@ -1405,9 +1476,10 @@ export function purchaseVerdictSentence(res: CheckResult, currencyCode?: string,
     }
     if (res.per !== 'once') {
         const perDay = f(res.daily_impact);
-        if (res.verdict === 'yes') return `Yes, ${what} is about ${perDay} a day, which fits in your ${f(res.safe_today)} a day. That's ${f(res.yearly_cost)} a year.`;
-        if (res.verdict === 'yes_if') return `Only if you cut ${perDay} a day elsewhere: it takes ${perDay} of your ${f(res.safe_today)} a day, ${f(res.yearly_cost)} a year.`;
-        return `Not yet: ${perDay} a day is more than your ${f(res.safe_today)} a day.`;
+        const allowance = f(res.daily_allowance ?? res.safe_today);
+        if (res.verdict === 'yes') return `Yes, ${what} is about ${perDay} a day, which fits in your ${allowance} a day. That's ${f(res.yearly_cost)} a year.`;
+        if (res.verdict === 'yes_if') return `Only if you cut ${perDay} a day elsewhere: it takes ${perDay} of your ${allowance} a day, ${f(res.yearly_cost)} a year.`;
+        return `Not yet: ${perDay} a day is more than your ${allowance} a day.`;
     }
     const cost = f(res.your_share ?? res.price);
     if (res.verdict === 'yes') {
@@ -1429,7 +1501,9 @@ export function purchaseVerdictSentence(res: CheckResult, currencyCode?: string,
     const save = res.weeks_to_save != null && res.weekly_save != null
         ? ` Put aside ${f(res.weekly_save)} a week and you'd have it in ${res.weeks_to_save} week${res.weeks_to_save === 1 ? '' : 's'}.`
         : '';
-    return `Not yet: that's ${f(res.shortfall)} more than the ${f(res.ceiling)} you can spend ${windowPhrase(res)}.${save}`;
+    // Judged as today but measured against the days until next money: say so, not "today".
+    const borrowsAhead = (res.window === 'today' || res.window === 'unspecified') && res.ceiling !== res.window_budget;
+    return `Not yet: that's ${f(res.shortfall)} more than the ${f(res.ceiling)} you can spend ${borrowsAhead ? 'before your next money comes in' : windowPhrase(res)}.${save}`;
 }
 
 export const PURCHASE_CHECK_HEADER =
@@ -1472,6 +1546,9 @@ export function renderPurchaseCheckBlock(res: CheckResult, currencyCode?: string
     const windowLabel = res.window === 'unspecified' ? 'not given (judged as today)' : windowPhrase(res);
     add('window', res.window_days > 1 ? `${windowLabel} (${res.window_days} days)` : windowLabel);
     add('can spend today', f(res.safe_today));
+    if (res.daily_allowance != null && res.safe_today != null && Math.abs(res.daily_allowance - res.safe_today) > 0.005) {
+        add('a whole day\'s allowance (today\'s spending already came off "can spend today")', f(res.daily_allowance));
+    }
     if (res.window !== 'today' && res.window !== 'unspecified') add(`can spend ${windowPhrase(res)}`, f(res.window_budget));
     else if (res.ceiling != null && res.ceiling !== res.window_budget) add('can spend before next money', f(res.ceiling));
     if (res.next_money_date) add('next money', res.next_money_date);
@@ -1637,16 +1714,21 @@ export function checkStretch(ctx: PurchaseContext, ask: StretchAsk, now: Date | 
     const r = (n: number | null): number | null => (n == null || !Number.isFinite(n) ? null : roundMoney(n, currency));
     const today = ctx.today ?? todayOf(now);
     const days = ctx.days_to_next_money != null && ctx.days_to_next_money >= 1 ? Math.round(ctx.days_to_next_money) : null;
+    const safe = ctx.safe_today != null ? Math.max(0, ctx.safe_today) : null;
+    const pool = ctx.true_safe != null ? Math.max(0, ctx.true_safe) : null;
+    // The number to live on is a whole day's allowance, not what is left of today.
+    const daily = dailyAllowanceOf(ctx, safe, pool, days);
+    const dated = days != null && hasNextMoneyDate(ctx);
     return {
         currency,
         amount: ask.amount,
         days: ask.days,
         per_day: ask.amount != null && ask.days != null && ask.days > 0 ? r(ask.amount / ask.days) : null,
-        daily_figure: ctx.safe_today != null ? r(Math.max(0, ctx.safe_today)) : null,
-        pool: ctx.true_safe != null ? r(Math.max(0, ctx.true_safe)) : null,
-        next_money_date: days != null ? addDays(today, days) : null,
-        days_to_next_money: days,
-        days_source: days != null ? ctx.days_source : null,
+        daily_figure: r(daily),
+        pool: r(pool),
+        next_money_date: dated ? addDays(today, days as number) : null,
+        days_to_next_money: dated ? days : null,
+        days_source: dated ? ctx.days_source : null,
     };
 }
 
@@ -1661,7 +1743,7 @@ export function renderStretchBlock(res: StretchResult, currencyCode?: string): s
     } else if (res.amount != null) {
         lines.push(`their amount: ${f(res.amount)} (no period given: ask how many days it must last, in one short question)`);
     } else {
-        if (res.daily_figure != null) lines.push(`their daily figure: ${f(res.daily_figure)} a day (their safe-to-spend today; bills already set aside)`);
+        if (res.daily_figure != null) lines.push(`their daily figure: ${f(res.daily_figure)} a day (their daily safe-to-spend; bills already set aside)`);
         if (res.pool != null) lines.push(`money to stretch after bills: ${f(res.pool)}`);
         if (res.next_money_date && res.days_to_next_money != null) {
             lines.push(res.days_source === 'runway'
@@ -1751,11 +1833,22 @@ export function extractSavingPlan(
         const month = monthIndex(by[2]);
         if (month >= 0 && target > 0) {
             const t = parseYmd(today);
-            let year = by[4] ? parseInt(by[4], 10) : t.getUTCFullYear();
-            if (!by[4] && month <= t.getUTCMonth()) year += 1;
             const dayGiven = by[1] ? parseInt(by[1], 10) : by[3] ? parseInt(by[3], 10) : null;
-            const last = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
-            const targetDate = toYmd(new Date(Date.UTC(year, month, Math.min(dayGiven ?? last, last))));
+            const dateIn = (y: number): string => {
+                const last = new Date(Date.UTC(y, month + 1, 0)).getUTCDate();
+                return toYmd(new Date(Date.UTC(y, month, Math.min(dayGiven ?? last, last))));
+            };
+            let year = by[4] ? parseInt(by[4], 10) : t.getUTCFullYear();
+            // "by end of September" asked in September is THIS September; only a
+            // date already gone rolls to next year. "by next September" always rolls.
+            if (!by[4]) {
+                if (/\bnext\s+[a-z]/i.test(by[0])) {
+                    if (month <= t.getUTCMonth()) year += 1;
+                } else if (month < t.getUTCMonth() || daysBetween(today, dateIn(year)) < 0) {
+                    year += 1;
+                }
+            }
+            const targetDate = dateIn(year);
             const months = Math.max(1, (year * 12 + month) - (t.getUTCFullYear() * 12 + t.getUTCMonth()));
             const askWeek = /\b(?:a|per|each|every)\s+week\b|\bweekly\b/i.test(text) && !/\b(?:a|per|each|every)\s+month\b|\bmonthly\b/i.test(text);
             const weeks = Math.max(1, Math.floor((daysBetween(today, targetDate) + 1) / 7));
@@ -1841,7 +1934,8 @@ export function renderSavingPlanBlock(res: SavingPlanResult, currencyCode?: stri
 /** One line with when their next money is due, from the context the app computed. */
 export function renderNextMoneyLine(ctx: PurchaseContext, now: Date | string): string {
     const days = ctx.days_to_next_money != null && ctx.days_to_next_money >= 1 ? Math.round(ctx.days_to_next_money) : null;
-    if (days == null) return '';
+    // No payday: a cashflow cycle end is not a date their money comes in.
+    if (days == null || !hasNextMoneyDate(ctx)) return '';
     const today = ctx.today ?? todayOf(now);
     if (ctx.days_source === 'runway') {
         const end = addDays(today, days - 1);

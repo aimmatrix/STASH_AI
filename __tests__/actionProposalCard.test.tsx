@@ -138,6 +138,8 @@ jest.mock('expo-haptics', () => ({
 
 import ActionProposalCard from '../components/chat/ActionProposalCard';
 import type { ActionProposal } from '../lib/api/geminiWrapper';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { __resetAppliedProposalsForTests } from '../lib/appliedProposals';
 
 const GOALS = [{ id: 'goal-1', name: 'Holiday' }];
 
@@ -158,8 +160,10 @@ function setup(proposal: ActionProposal, extra?: { onCompleted?: jest.Mock; onDi
     return { ...utils, onCompleted, onDismiss };
 }
 
-beforeEach(() => {
+beforeEach(async () => {
     jest.clearAllMocks();
+    __resetAppliedProposalsForTests();
+    await AsyncStorage.clear();
     mockTxnReadEqs.length = 0;
     mockPlanAction.mockResolvedValue({ data: { id: 'pot-1' }, error: null });
     mockCanCreateGoal.mockResolvedValue(true);
@@ -321,6 +325,33 @@ describe('ActionProposalCard — contribute_to_goal', () => {
         await waitFor(() => expect(getByText('Added to your goal.')).toBeTruthy());
         expect(mockSaveToGoal).toHaveBeenCalledWith('goal-1', 50, { name: 'Holiday' });
         expect(onCompleted).toHaveBeenCalled();
+    });
+
+    it('a confirmed card that remounts (conversation switch, far scroll) stays done: no second contribution', async () => {
+        mockSaveToGoal.mockResolvedValue({ success: true });
+        const first = setup(proposal);
+        fireEvent.press(first.getByLabelText('Confirm'));
+        await waitFor(() => expect(first.getByText('Added to your goal.')).toBeTruthy());
+        first.unmount();
+
+        const again = setup(proposal);
+        await waitFor(() => expect(again.getByText('Added to your goal.')).toBeTruthy());
+        expect(again.queryByLabelText('Confirm')).toBeNull();
+        expect(mockSaveToGoal).toHaveBeenCalledTimes(1);
+    });
+
+    it('a confirmed card is still done after an app restart (stored on the device)', async () => {
+        mockSaveToGoal.mockResolvedValue({ success: true });
+        const first = setup(proposal);
+        fireEvent.press(first.getByLabelText('Confirm'));
+        await waitFor(() => expect(first.getByText('Added to your goal.')).toBeTruthy());
+        first.unmount();
+        __resetAppliedProposalsForTests(); // memory gone, storage kept
+
+        const again = setup(proposal);
+        await waitFor(() => expect(again.getByText('Added to your goal.')).toBeTruthy());
+        expect(again.queryByLabelText('Confirm')).toBeNull();
+        expect(mockSaveToGoal).toHaveBeenCalledTimes(1);
     });
 
     it('shows an inline error and no Confirm button when the goal name has no match', () => {

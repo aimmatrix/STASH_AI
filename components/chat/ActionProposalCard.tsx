@@ -40,7 +40,7 @@ import { ShoppingProposalCard } from '../shopping/ShoppingProposalCard';
  * No match means an inline "couldn't find that goal", never a guess.
  */
 
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { Check, Pencil, PiggyBank, Receipt, Target, Trash2, Wallet } from 'lucide-react-native';
@@ -60,6 +60,7 @@ import { canonicalizeBudgetCategory, isSavingsCategory, splitBudgetBySpendable }
 import { deleteTransaction, editTransactionAmount, signedAmountForMagnitudeEdit } from '../../lib/transactionEdit';
 import { afterExpenseLogged, trackTransactionLogged, type ExpenseLogSurface } from '../../lib/afterExpenseLogged';
 import { sameProposalAmount, type ActionProposal, type ProposedLogItem } from '../../lib/api/geminiWrapper';
+import { appliedProposalKey, hydrateAppliedProposals, isProposalApplied, markProposalApplied } from '../../lib/appliedProposals';
 
 /** Minimal goal shape the card needs to resolve a name to a row. */
 export interface ProposalGoalRef {
@@ -260,8 +261,18 @@ function MoneyActionProposalCard({
     onCompleted,
     onDismiss,
 }: Omit<ActionProposalCardProps, 'proposal'> & { proposal: Exclude<ActionProposal, { kind: 'shopping_list' }> }) {
-    const [status, setStatus] = useState<Status>({ state: 'idle' });
+    // A card confirmed before (this row remounted: a conversation switch or a
+    // far scroll) opens as done, never with a live Confirm to tap again.
+    const appliedKey = appliedProposalKey(userId, proposalRef);
+    const [status, setStatus] = useState<Status>(() => (isProposalApplied(appliedKey) ? { state: 'done' } : { state: 'idle' }));
     const [dismissed, setDismissed] = useState(false);
+    useEffect(() => {
+        let live = true;
+        void hydrateAppliedProposals().then(() => {
+            if (live && isProposalApplied(appliedKey)) setStatus({ state: 'done' });
+        });
+        return () => { live = false; };
+    }, [appliedKey]);
     /**
      * Synchronous double-write latch. `disabled` and the `status` check are both
      * driven by React state, which does NOT update until the next render — two
@@ -388,6 +399,11 @@ function MoneyActionProposalCard({
         setStatus({ state: 'working' });
         let next: Status;
         try {
+            await hydrateAppliedProposals();
+            if (isProposalApplied(appliedKey)) {
+                setStatus({ state: 'done' });
+                return;
+            }
             switch (proposal.kind) {
                 case 'log_transaction':
                 case 'log_transactions': next = await runLog(); break;
@@ -406,10 +422,11 @@ function MoneyActionProposalCard({
         }
         setStatus(next);
         if (next.state === 'done') {
+            markProposalApplied(appliedKey);
             void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
             onCompleted?.();
         }
-    }, [status.state, proposal.kind, runLog, runPlanAction, runContributeToGoal, runSetCategoryBudget, runDeleteTransaction, runEditTransaction, onCompleted]);
+    }, [status.state, appliedKey, proposal.kind, runLog, runPlanAction, runContributeToGoal, runSetCategoryBudget, runDeleteTransaction, runEditTransaction, onCompleted]);
 
     const handleDismiss = useCallback(() => {
         setDismissed(true);

@@ -304,6 +304,15 @@ export const COMPLETION_CLAIM_RE = /\b(?:i'?ve|i have|i just|i went ahead and|i'
  */
 const BARE_CLAIM_RE = /^\s*(?:(?:got it|ok(?:ay)?|sure|right|nice|perfect|all set|no wahala|sorted)[,!.:\s-]+)?(?:updated|logged|deleted|removed|changed|corrected|added|saved|recorded|fixed|amended|edited|done)\b/i;
 
+/** They asked to delete something ("delete the cinema one", "comot am"). */
+const DELETE_ASK_RE = /\b(?:delete|remove|erase|wipe|comot|get rid of|take (?:it|that|this) off)\b/i;
+
+/**
+ * On a delete ask only: "that cinema trip is gone", "it's off your list".
+ * Too common in other replies ("once it's gone") to count as a claim anywhere else.
+ */
+const GONE_CLAIM_RE = /\b(?:is|are|'s|has|have)\s+(?:now\s+)?(?:been\s+)?(?:gone|off\s+(?:your|the)\s+(?:list|records?|history|activity))\b/i;
+
 /** A pointer at a card that is not there. */
 const CARD_POINTER_RE = /\b(?:tap|hit|press|click)\b[^.!?\n]{0,40}\b(?:below|button|card|confirm)\b|\bbelow\b[^.!?\n]{0,30}\b(?:tap|confirm|card|button)\b|\breview the list below\b|\bset (?:it|that) up below\b/i;
 
@@ -387,11 +396,11 @@ const DIRECTIONS_RE = /\b(dashboard|goals tab|recent activity|profile|tap \+|the
  * points at a card, then say honestly what to do instead. Returns the text
  * unchanged when there is nothing to fix.
  */
-export function rewriteClaimWithoutCard(text: string, hintKind: string | null): { text: string; rewritten: boolean } {
+export function rewriteClaimWithoutCard(text: string, hintKind: string | null, extraClaim: RegExp | null = null): { text: string; rewritten: boolean } {
     const lines = linesOfSentences(text);
     const isClaim = (s: string) => {
         const body = s.replace(LIST_ITEM_RE, '');
-        return COMPLETION_CLAIM_RE.test(body) || isCardPointer(body) || BARE_CLAIM_RE.test(body);
+        return COMPLETION_CLAIM_RE.test(body) || isCardPointer(body) || BARE_CLAIM_RE.test(body) || (extraClaim?.test(body) ?? false);
     };
     if (!lines.some((line) => line.some(isClaim))) return { text, rewritten: false };
     // Keep the reply's own line breaks and list numbering; drop only the claims.
@@ -556,6 +565,49 @@ function targetsPot(goalName: string, d: AtlasTurnDerived): boolean {
     return potNames(d.enrichedContextJSON).some((pot) => pot === name || pot.replace(/\s+pot$/, '') === name);
 }
 
+/** The card's own name rule (ActionProposalCard normalizeName): trim, lower-case, one space. */
+function normalizeGoalName(name: string): string {
+    return name.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+/** The context's missing-field list, [] when complete or unreadable. */
+function missingFields(contextJSON: string): string[] {
+    try {
+        const ctx = JSON.parse(contextJSON) as { data_incomplete?: unknown; data_incomplete_fields?: unknown };
+        if (ctx?.data_incomplete !== true) return [];
+        return Array.isArray(ctx.data_incomplete_fields) ? ctx.data_incomplete_fields.map(String) : ['all'];
+    } catch {
+        return [];
+    }
+}
+
+/**
+ * A contribute_to_goal naming no goal they have. Every shipped card matches
+ * the name exactly and shows "I couldn't find that goal." with nothing to tap,
+ * so it never goes out. Kept when the goals list itself failed to load.
+ */
+function namesNoGoal(goalName: string, d: AtlasTurnDerived): boolean {
+    const missing = missingFields(d.enrichedContextJSON);
+    if (missing.includes('goals') || missing.includes('all')) return false;
+    const wanted = normalizeGoalName(goalName);
+    return !readPurchaseContext(d.enrichedContextJSON).goals.some((g) => normalizeGoalName(g.name) === wanted);
+}
+
+/**
+ * The wallet figure is a placeholder, not a reading: the whole context or the
+ * profile read failed (lib/atlasContext.ts minimalContext sends wallet 0).
+ */
+function walletUnknown(contextJSON: string): boolean {
+    const missing = missingFields(contextJSON);
+    return missing.some((f) => f === 'all' || f === 'profile' || f === 'wallet_balance');
+}
+
+/** "Create a goal for a new phone": a new goal, never money into an existing one. */
+function asksToCreateGoal(message: string): boolean {
+    return /\b(?:create|make|set\s*up|set|start|open)\s+(?:me\s+)?(?:a|an|one|up\s+a)?\s*(?:new\s+)?(?:savings?\s+)?goal\b|\b(?:a|another)\s+new\s+(?:savings?\s+)?goal\b|\banother\s+goal\b/i.test(message)
+        && !/\bpots?\b/i.test(message);
+}
+
 /** They asked for a goal (not a pot): a create_pot card answers the wrong thing. */
 function asksForGoal(message: string): boolean {
     return /\bgoals?\b/i.test(message) && !/\bpots?\b/i.test(message);
@@ -707,7 +759,9 @@ function resolveProposal(candidate: unknown, input: AtlasTurnInput, d: AtlasTurn
 
     let setBalanceReason: ProposalOutcome['setBalanceReason'] = null;
     if (rawKind === 'set_balance') {
-        const wallet = readPurchaseContext(d.enrichedContextJSON).wallet_balance;
+        // A failed context read sends wallet 0 as a placeholder: correcting
+        // against it would log the whole target as income.
+        const wallet = walletUnknown(d.enrichedContextJSON) ? null : readPurchaseContext(d.enrichedContextJSON).wallet_balance;
         const converted = convertSetBalance(raw, wallet, currency);
         setBalanceReason = converted.reason;
         if (!converted.proposal) {
@@ -733,6 +787,14 @@ function resolveProposal(candidate: unknown, input: AtlasTurnInput, d: AtlasTurn
     // A pot is not a goal: "put 5k inside my emergency pot" gets directions, never a goal card.
     if (finalKind === 'contribute_to_goal' && targetsPot(String(sanitized.goal_name ?? ''), d)) {
         return { ...none, setBalanceReason, hintKind: 'pot_top_up' };
+    }
+    // A goal they don't have (or "create a goal …" answered with money into
+    // another goal): no card, and the way to make the goal by hand.
+    if (finalKind === 'contribute_to_goal'
+        && (namesNoGoal(String(sanitized.goal_name ?? ''), d) || asksToCreateGoal(input.userMessage))) {
+        const directions = MANUAL_ACTION_DIRECTIONS.create_goal;
+        const note = directions && !DIRECTIONS_RE.test(text) ? `To do it yourself, ${directions}.` : null;
+        return { ...none, note, setBalanceReason, hintKind: 'create_goal' };
     }
     // "Create a goal for a new phone" never becomes a pot card.
     if (finalKind === 'create_pot' && asksForGoal(input.userMessage)) {
@@ -846,7 +908,12 @@ export function finalizeAtlasResponse(
             telemetry.claimRewritten = true;
         }
     } else {
-        const fixed = rewriteClaimWithoutCard(textReply, outcome.hintKind);
+        const deleteAsk = DELETE_ASK_RE.test(askText(input));
+        const fixed = rewriteClaimWithoutCard(
+            textReply,
+            outcome.hintKind ?? (deleteAsk ? 'delete_transaction' : null),
+            deleteAsk ? GONE_CLAIM_RE : null,
+        );
         if (fixed.rewritten) {
             textReply = fixed.text;
             telemetry.claimRewritten = true;
