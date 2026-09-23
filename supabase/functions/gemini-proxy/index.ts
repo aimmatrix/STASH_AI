@@ -238,11 +238,58 @@ const PRO_ACTIONS = new Set<string>([
     'subscription_audit',
     'simulate',
     'budget',
-    'scan_transactions',       // Screenshot scan — Gemini vision extracts transactions from bank-app screenshots
+    // scan_transactions is NOT here: it has its own gate in the handler (Pro,
+    // or one lifetime free scan per auth user id via consume_free_scan).
     'scan_receipt_items',      // Receipt OCR — Gemini vision extracts itemized receipt data for split-bill
     'personality_summary',     // Money Personality — polished human summary of a computed personality profile
     'checkin_advise',          // Atlas Check-ins — grounded cheaper-alternative swaps for a habitual merchant basket
 ]);
+
+// ── Screenshot scan input ────────────────────────────────────────────────────
+// Module scope so the free-scan gate can validate the images BEFORE it consumes
+// the lifetime scan (a malformed request must never spend it), and the
+// scan_transactions case reuses the exact same checks and messages.
+const ALLOWED_SCAN_MIMES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/heic', 'image/heif']);
+const MAX_SCAN_IMAGES = 6;
+// ~5 MB binary per image once base64-decoded (base64 inflates 4/3).
+const MAX_SCAN_IMAGE_B64_CHARS = 7_000_000;
+
+function parseScanImages(payload: unknown): { ok: true; imageParts: { inlineData: { mimeType: string; data: string } }[] } | { ok: false; error: string } {
+    const images = payload && typeof payload === 'object' && !Array.isArray(payload)
+        ? (payload as { images?: unknown }).images
+        : undefined;
+
+    if (!Array.isArray(images) || images.length === 0) {
+        return { ok: false, error: 'No images provided' };
+    }
+    if (images.length > MAX_SCAN_IMAGES) {
+        return { ok: false, error: `Too many images (max ${MAX_SCAN_IMAGES})` };
+    }
+
+    const imageParts: { inlineData: { mimeType: string; data: string } }[] = [];
+    for (const raw of images) {
+        const img = raw as { data?: unknown; mimeType?: unknown } | null | undefined;
+        const mime = (typeof img?.mimeType === 'string' ? img.mimeType : '').toLowerCase().trim();
+        // Strip a data-URL prefix if the client passed one.
+        const data = typeof img?.data === 'string' ? img.data.replace(/^data:[^;]+;base64,/, '').trim() : '';
+        if (!ALLOWED_SCAN_MIMES.has(mime)) {
+            return { ok: false, error: `Unsupported image type: ${mime || 'unknown'}` };
+        }
+        if (!data || data.length > MAX_SCAN_IMAGE_B64_CHARS) {
+            return { ok: false, error: 'Image missing or too large (max ~5MB each)' };
+        }
+        imageParts.push({ inlineData: { mimeType: mime, data } });
+    }
+    return { ok: true, imageParts };
+}
+
+// ── Atlas APP KNOWLEDGE: bank linking ───────────────────────────────────────
+// Open Banking is hidden in the app (Decision 3). Unless the function is
+// explicitly re-enabled, Atlas must not walk anyone through a "Connect a bank"
+// button that no longer exists.
+const OPEN_BANKING_ENABLED = Deno.env.get('OPEN_BANKING_ENABLED') === 'true';
+const OB_LINE = `- CONNECTED ACCOUNTS (Pro): Live UK bank linking via TrueLayer. Profile → Connected Accounts (or /connected-accounts deep link). Tap "Connect a bank", pick your bank, sign in via the secure browser, approve. Stash auto-pulls balances + the last 90 days of transactions. Tap the refresh icon to re-sync; tap Disconnect to revoke. Bank consent expires every 90 days (PSD2) — you'll see a warning when it's close, just reconnect.`;
+const NO_OB_LINE = '- YOUR ACCOUNTS: Stash does not connect to banks right now. Add accounts and cards by hand: Profile → Connected accounts → "Add another account", "Track a credit card manually" or "Track a debit card manually". To log spending fast, type it, or screenshot your banking app (Scan). If asked about linking a bank, Open Banking or auto-sync, say it is not available yet.';
 
 // ── Model fallback ───────────────────────────────────────────────────────────
 // generateWithModelFallback now lives in ../_shared/geminiCall.ts so that
@@ -425,6 +472,10 @@ Deno.serve(async (req: Request) => {
     // like complaint_draft's refundFreeDraft, and equally best-effort: a missing
     // RPC logs and continues rather than turning a bad reply into a 500.
     let refundAtlasMessage: (() => Promise<void>) | null = null;
+    // Set once consume_free_scan has actually SPENT a non-Pro user's lifetime
+    // screenshot scan. A scan that throws or reads no transactions hands it
+    // back (same best-effort, idempotent contract as refundAtlasMessage).
+    let refundFreeScan: (() => Promise<void>) | null = null;
     // Set once the standing requests are read, consumed after generation by
     // the deterministic address strip. Prompt-side bans fade by turn 3 (see
     // _shared/replyAddressStrip.ts), so the reply itself gets cleaned too.
@@ -487,7 +538,68 @@ Deno.serve(async (req: Request) => {
         // Server-side gate: every action must be explicitly allow-listed.
         // Pro actions require an active entitlement (the client gate is UX
         // only; the anon key is trivially extractable from a release build).
-        if (PRO_ACTIONS.has(action)) {
+        //
+        // Screenshot scan: Pro is unlimited; everyone else gets
+        // free_scan_cap() lifetime scans per auth user id (the anonymous
+        // onboarding session and the real account are different ids, so a
+        // new student gets one while signing up and one after). The images are
+        // validated BEFORE the scan is consumed, anonymous sessions are also
+        // capped per IP (fresh anonymous ids are free to mint), and the
+        // monthly bucket bounds the refund-on-empty loop.
+        if (action === 'scan_transactions') {
+            const scanIsPro = await reconcileProEntitlement(authContext.serviceClient, authContext.user.id);
+            if (!scanIsPro) {
+                const images = parseScanImages(payload);
+                if (!images.ok) return json({ error: images.error }, 400, req);
+                if (authContext.user.is_anonymous === true) {
+                    const ip = (req.headers.get('x-forwarded-for') ?? '').split(',')[0].trim();
+                    if (ip) {
+                        const limited = await assertUserRateLimit(
+                            authContext.serviceClient,
+                            `anon-ip:${ip}`,
+                            [{ bucket: 'ai:scan:anon-ip:hour', limit: 40, windowSecs: 3600 }],
+                            getCorsHeaders(req),
+                        );
+                        if (limited) return limited;
+                    }
+                }
+                const { data: rows, error } = await authContext.serviceClient
+                    .rpc('consume_free_scan', { p_user_id: authContext.user.id });
+                const row = Array.isArray(rows) ? rows[0] : null;
+                if (error || !row) {
+                    console.error('[gemini-proxy] consume_free_scan failed (fail-closed)', {
+                        userId: authContext.user.id,
+                        message: error?.message ?? 'no row',
+                    });
+                    return json({ error: 'quota_check_unavailable' }, 503, req);
+                }
+                if (!row.allowed) return json({ error: 'free_scan_used', code: 'pro_required' }, 402, req);
+                let refunded = false;
+                refundFreeScan = async () => {
+                    if (refunded) return;
+                    refunded = true;
+                    // Never throws: a failed refund must not turn a 200/429 into a 500.
+                    try {
+                        const { error: e } = await authContext.serviceClient
+                            .rpc('refund_free_scan', { p_user_id: authContext.user.id });
+                        if (e) console.warn('[gemini-proxy] refund_free_scan failed', e.message);
+                    } catch (e) {
+                        console.warn('[gemini-proxy] refund_free_scan threw', e instanceof Error ? e.message : String(e));
+                    }
+                };
+                // Counts only allowed scans: bounds the refund-on-empty loop.
+                const loopLimited = await assertUserRateLimit(
+                    authContext.serviceClient,
+                    authContext.user.id,
+                    [{ bucket: 'ai:scan:free:month', limit: 5, windowSecs: 30 * 24 * 3600 }],
+                    getCorsHeaders(req),
+                );
+                if (loopLimited) {
+                    await refundFreeScan();
+                    return loopLimited;
+                }
+            }
+        } else if (PRO_ACTIONS.has(action)) {
             if (!(await reconcileProEntitlement(authContext.serviceClient, authContext.user.id))) {
                 throw new AuthError(402, 'Pro subscription required');
             }
@@ -1535,11 +1647,11 @@ APP KNOWLEDGE (Stash AI features — use this for "how do I", "where is", "why i
 - STASH PRO: Monthly or yearly. Unlocks Audit tab, Subscription Audit, Monthly Recap, AI Whisper refresh, unlimited Atlas chat, unlimited goals, Pro shake-to-quick-expense, advanced simulations. Manage / cancel: iOS Settings → Apple ID → Subscriptions, OR in-app Profile → Manage Subscription.
 - BIOMETRIC LOCK: Profile → Privacy → Face ID / Touch ID lock. Toggle off if you don't want it. Lock fires on cold-start and when app returns from background.
 - SHAKE-TO-LOG: Profile → Shake to log expense. Sensitivity is tuned (3 spikes ≥ 1.7G in 700ms). Free users get a notification only on shake; Pro users get the in-app modal.
-- NOTIFICATIONS: Bill reminders fire 48h and 24h before due. Trial-end reminders fire 3 days + 1 day before. Toggle in Profile → Notifications, or iOS Settings → Stash AI → Notifications.
+- NOTIFICATIONS: Bill reminders fire 48h and 24h before due. Trial-end reminders fire 3 days + 1 day before. Toggle in Profile → Notifications, or iOS Settings → Stash AI → Notifications. New accounts get a daily logging reminder at 8:30pm; change it or turn it off in Profile → Notifications → Daily logging reminder.
 - CURRENCY: Profile → Currency. Atlas uses your configured currency for all replies. Live exchange rates are fetched on demand for currency conversion questions.
 - PULL-TO-REFRESH: Swipe down on the Dashboard to refresh balances. For Pro users this also fetches a fresh AI Whisper insight. Free users can pull-to-refresh without any unwanted paywall popup.
 - DATA / PRIVACY: All data stored in Supabase, encrypted in transit. Delete-account button in Profile permanently removes data. Privacy policy + Terms linked from Profile and the paywall.${ukTaxHelperInstruction}
-- CONNECTED ACCOUNTS (Pro): Live UK bank linking via TrueLayer. Profile → Connected Accounts (or /connected-accounts deep link). Tap "Connect a bank", pick your bank, sign in via the secure browser, approve. Stash auto-pulls balances + the last 90 days of transactions. Tap the refresh icon to re-sync; tap Disconnect to revoke. Bank consent expires every 90 days (PSD2) — you'll see a warning when it's close, just reconnect.
+${OPEN_BANKING_ENABLED ? OB_LINE : NO_OB_LINE}
 - VOICE ATLAS (Pro): In the Chat tab, hold the mic button (where the send button normally lives, when the input is empty) to record up to 60 seconds; release to transcribe and drop into the input. Tap the speaker icon under any Atlas reply to hear it read aloud. Daily caps: 45 min STT + 25,000 chars TTS for Pro. Tap the speaker again or send a new message to stop playback.
 - SOLON IMPULSE FLAGS: After every transaction, Solon (your stern-but-caring older sibling) checks four rules: amount > 30% of safe-to-spend, 3+ same-category txns in 24h, monthly category overrun > 130% historical, late-night Shopping/Entertainment/Food (22:00–04:00). Any trip surfaces a flag on the Dashboard SolonFlagsCard + a push notification. Tap a flag for the verdict + override conversation. No way to "turn off" Solon — it's the safety rail. Flags auto-clear when you tap "I meant that" or after 7 days.
 - GOAL WITHDRAWALS (personal goals): On a personal goal detail screen, tap "Withdraw". Two modes: (1) free-amount field (optionally tap MAX) — refunds in FIFO oldest-first across your saves; (2) per-row Undo on a specific contribution. Tracking-only: money returns to your spending balance, no real bank transfer. Saves made BEFORE this feature shipped (no contribution row) are not undoable; the cap message will say so.
@@ -1553,7 +1665,7 @@ APP KNOWLEDGE (Stash AI features — use this for "how do I", "where is", "why i
 - CHALLENGES: Friends tab → Challenges. Money challenges with friends from templates — e.g. "Make it last" (everyone stretches a set amount and races to keep it alive longest).
 - FAMILY & CHORES: the Family card on the Dashboard (deep link stashai://family). Parents assign chores with pocket-money values, kids submit a photo as proof, and approving a chore moves the pocket money automatically. Running a family (assigning/approving) is part of Pro. Family can also be added straight from the Friends tab ("Add as family" on a friend) — no invite code needed.
 - FAMILY MONITORING: inside the Family card → a member's Monitoring row. With the family member's explicit consent, a parent sees their weekly/monthly spending TOTALS and category breakdown — never individual transactions — and can set weekly or monthly spending limits (overall or per category) with push alerts at 80% and 100%. The monitored member sees exactly what is shared, their limits with how much is left, and can stop sharing any time. Spend in other currencies is shown separately, not converted. Parent side is Pro; the member side is free.
-- SCAN EXPENSES: Dashboard → the "Scan" pill on the "Your money" action row. The user photographs or screenshots bank-app transactions and the AI extracts them into tracked transactions for review before saving.
+- SCAN EXPENSES: Dashboard → the "Scan" pill on the "Your money" action row. The user photographs or screenshots bank-app transactions and the AI extracts them into tracked transactions for review before saving. Every account gets one free screenshot scan (plus one while signing up); after that screenshot scanning is part of Stash Pro. Typing a spend is always free.
 - FEATURE TOUR: Profile → App settings → "See what Stash can do" — a swipeable deck of headline features where every card deep-links straight into trying that feature.${promoNote}
 
 TROUBLESHOOTING (use this when the user reports a problem):
@@ -2608,37 +2720,19 @@ ${merchantList}`;
 
             // ── Scan Transactions (bank-app screenshots → structured rows) ────
             case 'scan_transactions': {
-                const { images, currencyCode: rawScanCurrencyCode, todayISO } = payload as {
-                    images?: { data?: string; mimeType?: string }[];
+                const { currencyCode: rawScanCurrencyCode, todayISO } = payload as {
                     currencyCode?: string;
                     todayISO?: string;
                 };
 
-                const ALLOWED_SCAN_MIMES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/heic', 'image/heif']);
-                const MAX_SCAN_IMAGES = 6;
-                // ~5 MB binary per image once base64-decoded (base64 inflates 4/3).
-                const MAX_SCAN_IMAGE_B64_CHARS = 7_000_000;
-
-                if (!Array.isArray(images) || images.length === 0) {
-                    return json({ error: 'No images provided' }, 400, req);
+                const parsedScan = parseScanImages(payload);
+                if (!parsedScan.ok) {
+                    // Unreachable for a free scan (the gate validated first), but
+                    // never keep a consumed scan behind a 400.
+                    if (refundFreeScan) await refundFreeScan();
+                    return json({ error: parsedScan.error }, 400, req);
                 }
-                if (images.length > MAX_SCAN_IMAGES) {
-                    return json({ error: `Too many images (max ${MAX_SCAN_IMAGES})` }, 400, req);
-                }
-
-                const imageParts: { inlineData: { mimeType: string; data: string } }[] = [];
-                for (const img of images) {
-                    const mime = (img?.mimeType ?? '').toLowerCase().trim();
-                    // Strip a data-URL prefix if the client passed one.
-                    const data = typeof img?.data === 'string' ? img.data.replace(/^data:[^;]+;base64,/, '').trim() : '';
-                    if (!ALLOWED_SCAN_MIMES.has(mime)) {
-                        return json({ error: `Unsupported image type: ${mime || 'unknown'}` }, 400, req);
-                    }
-                    if (!data || data.length > MAX_SCAN_IMAGE_B64_CHARS) {
-                        return json({ error: 'Image missing or too large (max ~5MB each)' }, 400, req);
-                    }
-                    imageParts.push({ inlineData: { mimeType: mime, data } });
-                }
+                const imageParts = parsedScan.imageParts;
 
                 const today = typeof todayISO === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(todayISO)
                     ? todayISO
@@ -2691,6 +2785,16 @@ Rules:
                 const sLast = scanRaw.lastIndexOf('}');
                 if (sFirst !== -1 && sLast > sFirst) scanRaw = scanRaw.slice(sFirst, sLast + 1);
                 result = scanRaw || '{"transactions":[]}';
+                // A free scan that read no transactions (or unparseable JSON)
+                // is handed back: the student never pays for an empty read.
+                if (refundFreeScan) {
+                    let n = -1;
+                    try {
+                        const t = JSON.parse(result).transactions;
+                        n = Array.isArray(t) ? t.length : -1;
+                    } catch { /* unparseable → refund */ }
+                    if (n <= 0) await refundFreeScan();
+                }
                 break;
             }
 
@@ -3671,6 +3775,10 @@ RULES
         // original failure.
         if (refundAtlasMessage) {
             try { await refundAtlasMessage(); } catch { /* already logged */ }
+        }
+        // Same for a spent free screenshot scan (provider throw, timeout).
+        if (refundFreeScan) {
+            try { await refundFreeScan(); } catch { /* already logged */ }
         }
         if (e instanceof AuthError) {
             return authErrorResponse(e, getCorsHeaders(req));
