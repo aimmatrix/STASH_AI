@@ -34,6 +34,11 @@ jest.mock('react-native', () => ({
 
 jest.mock('../lib/analytics', () => ({ track: jest.fn(), Analytics: {} }));
 
+const mockHasEnoughActiveDays = jest.fn(async () => true);
+jest.mock('../lib/firstDaysGate', () => ({
+    hasEnoughActiveDays: () => mockHasEnoughActiveDays(),
+}));
+
 import { openReviewFlow, shouldScheduleRatingPush } from '../lib/reviewPrompt';
 import { track } from '../lib/analytics';
 
@@ -47,6 +52,7 @@ beforeEach(() => {
     mockIsAvailable.mockClear().mockResolvedValue(true);
     mockRequestReview.mockClear().mockResolvedValue(undefined);
     mockOpenURL.mockClear().mockResolvedValue(undefined);
+    mockHasEnoughActiveDays.mockReset().mockResolvedValue(true);
     (track as jest.Mock).mockClear();
 });
 
@@ -65,6 +71,13 @@ describe('openReviewFlow', () => {
             trigger: 'rating_push',
             via: 'native_or_store',
         });
+    });
+
+    it('stays ungated by active days: the user tapped the push', async () => {
+        mockHasEnoughActiveDays.mockResolvedValue(false);
+        await openReviewFlow();
+        expect(mockOpenURL).toHaveBeenCalledTimes(1);
+        expect(mockHasEnoughActiveDays).not.toHaveBeenCalled();
     });
 
     it('does not consult native review availability before opening the store page', async () => {
@@ -94,6 +107,11 @@ describe('openReviewFlow', () => {
 describe('shouldScheduleRatingPush', () => {
     it('returns true for a fresh, un-prompted user', async () => {
         await expect(shouldScheduleRatingPush()).resolves.toBe(true);
+    });
+
+    it('returns false before the user has 5 active days', async () => {
+        mockHasEnoughActiveDays.mockResolvedValueOnce(false);
+        await expect(shouldScheduleRatingPush()).resolves.toBe(false);
     });
 
     it('returns false once the user has acted', async () => {

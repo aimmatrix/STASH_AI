@@ -1,0 +1,136 @@
+// components/dashboard/RemindersOffBanner.tsx
+//
+// The way back for someone who said "Don't Allow" to notifications: their
+// daily reminder can't reach them, and only iOS Settings can undo that. One
+// quiet card on Home, one action (Open Settings), and an X that hides it for
+// 14 days. Inline in the stack, never an overlay.
+//
+// Shows only when ALL hold:
+//   - notification permission is 'denied' (lib/notificationPermission);
+//   - the caller isn't hiding it (`hidden`: the pre-prompt is up, or the
+//     account is in its quiet first days);
+//   - the user hasn't turned the reminder off themselves (a stored
+//     `enabled: false` means they don't want it, so there is nothing to fix);
+//   - the 14-day "Hide for now" snooze has run out.
+// Re-checked on every focus and whenever the app comes back to the
+// foreground, so returning from Settings with notifications on hides it.
+
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useFocusEffect } from '@react-navigation/native';
+import { BellOff } from 'lucide-react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState, Linking } from 'react-native';
+import { QUIET, QuietNotice } from './QuietCard';
+import { Analytics } from '../../lib/analytics';
+import { translateUiString } from '../../lib/i18n/translationStore';
+import { loadLoggingReminder } from '../../lib/loggingReminder';
+import { getNotificationPermissionState } from '../../lib/notificationPermission';
+
+export const REMINDERS_OFF_SNOOZE_MS = 14 * 24 * 60 * 60 * 1000;
+
+export function remindersOffHiddenUntilKey(userId: string): string {
+    return `reminders-off-banner:hidden-until:v1:${userId}`;
+}
+
+async function readHiddenUntil(userId: string): Promise<number> {
+    try {
+        const raw = await AsyncStorage.getItem(remindersOffHiddenUntilKey(userId));
+        const until = raw ? Number(raw) : 0;
+        return Number.isFinite(until) ? until : 0;
+    } catch {
+        return 0;
+    }
+}
+
+/**
+ * Whether the banner is due for this user, ignoring the caller's `hidden`.
+ * Never throws: any failure keeps the banner hidden.
+ */
+export async function isRemindersOffBannerDue(userId: string, now: number = Date.now()): Promise<boolean> {
+    try {
+        if (!userId) return false;
+        if ((await getNotificationPermissionState()) !== 'denied') return false;
+        const reminder = await loadLoggingReminder(userId);
+        if (reminder?.enabled === false) return false;
+        return now >= (await readHiddenUntil(userId));
+    } catch {
+        return false;
+    }
+}
+
+export interface RemindersOffBannerProps {
+    userId: string;
+    /** True wins: the banner stays hidden whatever the checks say. */
+    hidden?: boolean;
+}
+
+export function RemindersOffBanner({ userId, hidden = false }: RemindersOffBannerProps) {
+    const [due, setDue] = useState(false);
+    // A slower check must never overwrite a newer one (account switch, focus
+    // then foreground in quick succession).
+    const genRef = useRef(0);
+
+    const check = useCallback(async () => {
+        const gen = ++genRef.current;
+        const next = await isRemindersOffBannerDue(userId);
+        if (gen === genRef.current) setDue(next);
+    }, [userId]);
+
+    // A different account starts hidden until its own check lands.
+    useEffect(() => {
+        setDue(false);
+        void check();
+        return () => { genRef.current += 1; };
+    }, [check]);
+
+    useFocusEffect(useCallback(() => { void check(); }, [check]));
+
+    useEffect(() => {
+        const sub = AppState.addEventListener('change', (status) => {
+            if (status === 'active') void check();
+        });
+        return () => sub.remove();
+    }, [check]);
+
+    const visible = due && !hidden;
+
+    // Once per time it becomes visible, not once per render or re-check.
+    useEffect(() => {
+        if (visible) Analytics.remindersOffBannerShown();
+    }, [visible]);
+
+    const handleOpenSettings = useCallback(() => {
+        Analytics.remindersOffBannerTapped({ action: 'settings' });
+        void Linking.openSettings().catch(() => {});
+    }, []);
+
+    const handleHide = useCallback(() => {
+        Analytics.remindersOffBannerTapped({ action: 'hide' });
+        genRef.current += 1; // drop any in-flight check that would re-show it
+        setDue(false);
+        AsyncStorage.setItem(
+            remindersOffHiddenUntilKey(userId),
+            String(Date.now() + REMINDERS_OFF_SNOOZE_MS),
+        ).catch(() => {});
+    }, [userId]);
+
+    if (!visible) return null;
+
+    return (
+        <QuietNotice
+            icon={BellOff}
+            iconColor={QUIET.warn}
+            title="Reminders are off"
+            detail="Turn them on in Settings so Stash can remind you to log."
+            action="Open Settings"
+            onPress={handleOpenSettings}
+            onDismiss={handleHide}
+            dismissLabel={translateUiString('Hide for now')}
+            testID="reminders-off-banner"
+            pressTestID="reminders-off-banner-settings"
+            dismissTestID="reminders-off-banner-hide"
+        />
+    );
+}
+
+export default RemindersOffBanner;

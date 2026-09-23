@@ -1,6 +1,6 @@
 // components/plan/PlanWeekCard.tsx
 //
-// "Your week, at a glance." — the Home card a student lands on straight after
+// "Your plan, at a glance." — the Home card a student lands on straight after
 // the weekly-plan onboarding, so the number they were just shown is still on
 // screen the next time they open the app.
 //
@@ -101,12 +101,12 @@ export function PlanWeekCard({ plan, onAddSpend }: PlanWeekCardProps) {
 
     return (
         <View style={styles.wrap}>
-            <Text style={styles.h1}>Your week, at a glance.</Text>
+            <Text style={styles.h1}>Your plan, at a glance.</Text>
 
             <View style={[p.panel, styles.panel, shortfall && styles.panelAmber]}>
                 <View style={p.rowBetween}>
                     <Text style={[p.labelAccent, shortfall && p.labelAmber]}>
-                        {shortfall ? 'Short this period' : 'This week'}
+                        {shortfall ? 'Short this period' : 'Each day'}
                     </Text>
                     <Text style={p.meta} translate={false}>{untilLabel}</Text>
                 </View>
@@ -115,9 +115,9 @@ export function PlanWeekCard({ plan, onAddSpend }: PlanWeekCardProps) {
                     <Text style={styles.money} translate={false}>
                         {shortfall
                             ? formatMoney(plan.shortBy, symbol)
-                            : formatMoney(plan.weekly, symbol)}
+                            : formatMoney(plan.daily, symbol)}
                     </Text>
-                    <Text style={p.label}>{shortfall ? 'short by' : '/ week'}</Text>
+                    <Text style={p.label}>{shortfall ? 'short by' : 'a day'}</Text>
                 </View>
 
                 {supportLine ? (

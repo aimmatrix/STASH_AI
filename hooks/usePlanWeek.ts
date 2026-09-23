@@ -44,6 +44,11 @@ export interface UsePlanWeek {
     status: PlanWeekStatus;
     /** Floor'd weekly allowance. NULL on a shortfall — read `kind`/`shortBy`. */
     weekly: number | null;
+    /**
+     * Floor'd daily allowance to the penny (computePlan's `daily`), the number
+     * the onboarding reveal showed. NULL on a shortfall or an expired period.
+     */
+    daily: number | null;
     /** ISO YYYY-MM-DD the money has to reach. '' until ready/expired. */
     endDate: string;
     /** "4 weeks" / "26 days" — already an English key, not yet translated. */
@@ -67,6 +72,7 @@ const EMPTY_TICKS: number[] = [];
 const IDLE: Omit<UsePlanWeek, 'refresh'> = {
     status: 'loading',
     weekly: null,
+    daily: null,
     endDate: '',
     periodLabel: '',
     nextPayment: null,
@@ -229,6 +235,7 @@ export function usePlanWeek(
             setState({
                 status: 'ready',
                 weekly: result.weekly,
+                daily: result.kind === 'estimate' ? result.daily ?? null : null,
                 endDate,
                 periodLabel: period,
                 nextPayment: next

@@ -12,6 +12,7 @@
 //   · deferred   — consumeUnseenProWelcome, for a purchase that landed while no
 //                  host was mounted
 //   · backfill   — the user was already Pro before this screen shipped
+//                  (retired, never shown, for accounts under 72h: D5)
 //
 // Deliberately gated on splash + onboarding: a celebration that fires over the
 // splash screen or mid-signup reads as a bug, not a reward.
@@ -20,6 +21,7 @@ import React from 'react';
 
 import { useAuth } from '../../context/AuthContext';
 import { useProStatus } from '../../context/ProStatusContext';
+import { useInFirstDays } from '../../hooks/useInFirstDays';
 import { Analytics } from '../../lib/analytics';
 import { supabase } from '../../lib/supabase';
 import {
@@ -46,6 +48,7 @@ function firstNameFrom(raw: string | null | undefined): string | null {
 export function ProWelcomeHost({ enabled }: { enabled: boolean }) {
     const { user, avatarUrl, username, nickname, hasCompletedOnboarding } = useAuth();
     const { viewerIsPro } = useProStatus();
+    const inFirstDays = useInFirstDays();
 
     const [pending, setPending] = React.useState<ProWelcomePayload | null>(null);
     const [visible, setVisible] = React.useState(false);
@@ -79,6 +82,15 @@ export function ProWelcomeHost({ enabled }: { enabled: boolean }) {
 
     React.useEffect(() => {
         if (!enabled || !userId || !viewerIsPro) return;
+        // Quiet first days (D5): an account under 72h is Pro through a promo or
+        // gift, not a purchase, so "Welcome to Pro" would land as a surprise on
+        // day 3. Retire the backfill for good; a real purchase still celebrates
+        // through the live/deferred triggers above.
+        if (inFirstDays) {
+            backfillCheckedRef.current = true;
+            void markProWelcomeSeen(userId, 'dismissed').catch(() => {});
+            return;
+        }
         if (backfillCheckedRef.current || shownRef.current) return;
         backfillCheckedRef.current = true;
 
@@ -89,7 +101,7 @@ export function ProWelcomeHost({ enabled }: { enabled: boolean }) {
             if (alive && due) setPending((prev) => prev ?? { trigger: 'backfill' });
         });
         return () => { alive = false; };
-    }, [enabled, userId, viewerIsPro]);
+    }, [enabled, userId, viewerIsPro, inFirstDays]);
 
     /* --- promote a pending celebration to visible ----------------------- */
 

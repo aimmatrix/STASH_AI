@@ -24,6 +24,7 @@ import { Platform } from 'react-native';
 import { Analytics } from './analytics';
 import { supabase } from './supabase';
 import { hasSeenNudge, markNudgeSeen, NUDGE_KEYS } from './featureNudges';
+import { hasEnoughActiveDays } from './firstDaysGate';
 
 // Must match the key markActivatedOnce stamps in lib/analytics.ts.
 const ACTIVATED_FLAG_KEY = 'analytics:activated_v1';
@@ -49,9 +50,11 @@ async function readActivatedAt(): Promise<Date | null> {
 /**
  * Should the PMF survey be shown to this user right now?
  *
- * True only when BOTH:
- *   (a) the user is activated AND that activation is ≥3 days old, and
- *   (b) they have NOT already seen the survey (DB-backed nudge state).
+ * True only when ALL of:
+ *   (a) the user is activated AND that activation is ≥3 days old,
+ *   (b) they have opened the app on MIN_ACTIVE_DAYS_FOR_ASKS distinct days
+ *       (lib/firstDaysGate; fails closed), and
+ *   (c) they have NOT already seen the survey (DB-backed nudge state).
  *
  * Never throws — any error resolves to `false` (don't show).
  */
@@ -61,6 +64,7 @@ export async function shouldShowPmfSurvey(userId: string): Promise<boolean> {
     const activatedAt = await readActivatedAt();
     if (!activatedAt) return false;
     if (Date.now() - activatedAt.getTime() < ACTIVATED_MIN_AGE_MS) return false;
+    if (!(await hasEnoughActiveDays())) return false;
 
     // hasSeenNudge fails CLOSED (returns true → "seen") on any error, so a
     // brief Supabase blip suppresses the survey rather than risking a re-show.

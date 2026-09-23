@@ -8,6 +8,7 @@ import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import { CategoryBudgetStatus } from '../hooks/useDashboardData';
+import { useInFirstDays } from '../hooks/useInFirstDays';
 import { Goal } from '../hooks/useGoals';
 import { sortGoalsByPriority } from '../lib/goalPriority';
 import { Analytics } from '../lib/analytics';
@@ -200,6 +201,8 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
     // shown until the user taps it (nudge-gated), then retires.
     const [askCtaEligible, setAskCtaEligible] = useState(false);
     const ctaShownFiredRef = useRef(false);
+    // Quiet first days (D5): no Atlas redirect under the insight in the first 72h.
+    const inFirstDays = useInFirstDays();
 
     // ── Daily-insight streak (growth plan #5) ────────────────────────────────
     const [streakDays, setStreakDays] = useState(0);
@@ -230,7 +233,7 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
 
     // Only surface the CTA once a real insight is on screen (not while loading,
     // and not over the free upgrade prompt — both are poor moments to redirect).
-    const showAskCta = askCtaEligible && !loading && !!insight && !showUpgradePrompt;
+    const showAskCta = !inFirstDays && askCtaEligible && !loading && !!insight && !showUpgradePrompt;
 
     useEffect(() => {
         if (!showAskCta || ctaShownFiredRef.current) return;

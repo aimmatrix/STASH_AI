@@ -1,0 +1,95 @@
+/**
+ * __tests__/homeActivationI18n.test.ts
+ *
+ * Home copy from the UK activation build (W5): the plan card's daily number
+ * and the "Reminders are off" card. Source-keyed i18n fails silently (the
+ * English key renders), so this guards:
+ *   - every source string has a non-empty, different translation in all 7;
+ *   - {placeholders} survive verbatim and the Stash brand is never translated;
+ *   - the module holds no stray keys the UI never renders;
+ *   - each source string is really what the plan card and the banner render
+ *     (an edited literal would drop its translation);
+ *   - the strings reused from other modules ("a day", "Open Settings") are
+ *     translated there and not redeclared here (one module per source);
+ *   - the retired weekly wording is gone from the plan card.
+ */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { FEEDBACK_TRANSLATIONS } from '../constants/i18n/feedbackStrings';
+import {
+    HOME_ACTIVATION_TRANSLATIONS,
+    HOME_ACTIVATION_UI_STRINGS,
+} from '../constants/i18n/homeActivationStrings';
+import { SUPPORTED_LANGUAGE_CODES } from '../constants/i18n/languages';
+import { SUPPLEMENTAL_TRANSLATIONS } from '../constants/i18n/supplementalStrings';
+
+const NON_ENGLISH = SUPPORTED_LANGUAGE_CODES.filter(c => c !== 'en');
+const PLACEHOLDER = /\{[a-zA-Z_]+\}/g;
+
+function source(file: string): string {
+    return readFileSync(join(__dirname, '..', file), 'utf8');
+}
+
+test('covers all seven non-English languages', () => {
+    expect([...NON_ENGLISH].sort()).toEqual(['ar', 'de', 'es', 'fr', 'it', 'nl', 'tr']);
+});
+
+describe.each(NON_ENGLISH)('home activation copy is translated in %s', lang => {
+    const dict = HOME_ACTIVATION_TRANSLATIONS[lang] ?? {};
+
+    it.each(HOME_ACTIVATION_UI_STRINGS)('%s', src => {
+        const translated = dict[src];
+        expect(typeof translated).toBe('string');
+        expect(translated.trim().length).toBeGreaterThan(0);
+        expect(translated).not.toBe(src);
+        expect((translated.match(PLACEHOLDER) ?? []).sort()).toEqual((src.match(PLACEHOLDER) ?? []).sort());
+        if (src.includes('Stash')) expect(translated).toContain('Stash');
+    });
+
+    it('has no keys outside the source list', () => {
+        const known = new Set<string>(HOME_ACTIVATION_UI_STRINGS);
+        expect(Object.keys(dict).filter(k => !known.has(k))).toEqual([]);
+    });
+
+    it('reuses "a day" and "Open Settings" from their own modules', () => {
+        expect(FEEDBACK_TRANSLATIONS[lang]?.['a day']?.trim()).toBeTruthy();
+        expect(SUPPLEMENTAL_TRANSLATIONS[lang]?.['Open Settings']?.trim()).toBeTruthy();
+    });
+});
+
+test('the reused strings are not redeclared in this module', () => {
+    const strings = new Set<string>(HOME_ACTIVATION_UI_STRINGS);
+    expect(strings.has('a day')).toBe(false);
+    expect(strings.has('Open Settings')).toBe(false);
+});
+
+describe('source strings match what the UI renders', () => {
+    it('the plan card shows the daily number with these exact labels', () => {
+        const card = source('components/plan/PlanWeekCard.tsx');
+        for (const literal of ['Your plan, at a glance.', 'Each day', 'Short this period', 'short by', 'a day']) {
+            expect({ literal, rendered: card.includes(`'${literal}'`) || card.includes(`>${literal}<`) })
+                .toEqual({ literal, rendered: true });
+        }
+        expect(card).toContain('plan.daily');
+    });
+
+    it('the plan card no longer shows the weekly wording', () => {
+        const card = source('components/plan/PlanWeekCard.tsx');
+        expect(card).not.toContain('Your week, at a glance.');
+        expect(card).not.toContain("'/ week'");
+        expect(card).not.toContain('formatMoney(plan.weekly');
+    });
+
+    it('the reminders-off banner renders these exact strings', () => {
+        const banner = source('components/dashboard/RemindersOffBanner.tsx');
+        for (const literal of [
+            'Reminders are off',
+            'Turn them on in Settings so Stash can remind you to log.',
+            'Open Settings',
+            'Hide for now',
+        ]) {
+            expect({ literal, rendered: banner.includes(`"${literal}"`) || banner.includes(`'${literal}'`) })
+                .toEqual({ literal, rendered: true });
+        }
+    });
+});
