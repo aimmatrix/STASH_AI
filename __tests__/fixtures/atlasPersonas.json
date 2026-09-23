@@ -1,0 +1,770 @@
+{
+  "source": "design/eval-cases.json (2026-09-23): the 4 eval personas, synthetic data. Keep in sync with scripts/ai-eval/cases.json once E1 lands.",
+  "now_utc": "2026-09-24T12:00:00Z",
+  "voice": {
+    "context_overrides": {
+      "spending_review": null,
+      "merchant_averages": []
+    },
+    "context_omit": [
+      "is_pro"
+    ]
+  },
+  "personas": [
+    {
+      "id": "ng_thin",
+      "server_profile": {
+        "region_code": "NG",
+        "currency_code": "NGN",
+        "currency_symbol": "₦",
+        "coach_intensity": null,
+        "dietary_halal": null
+      },
+      "context": {
+        "data_incomplete": false,
+        "data_incomplete_fields": [],
+        "user_name": "Kemi",
+        "is_pro": true,
+        "financial_personality": null,
+        "current_date": "Thursday, 24 September 2026",
+        "current_month": "September 2026",
+        "wallet_balance": "₦48000.00",
+        "monthly_income": "₦50000.00",
+        "income_mode": "allowance",
+        "income_mode_instruction": "User is supported by pocket money or family, not a salary. Never reference salaries or paydays; talk about what they were given.",
+        "currency": "NGN",
+        "region": "NG",
+        "safe_to_spend_today": "₦1500.00",
+        "true_safe_to_spend": "₦45000.00",
+        "spent_this_month": "₦2000.00",
+        "total_locked_in_pots": "₦0.00",
+        "upcoming_obligations_30d": [
+          {
+            "name": "Data bundle",
+            "amount": "₦3000.00",
+            "due": "2026-10-01"
+          }
+        ],
+        "upcoming_obligations_total": "₦3000.00",
+        "future_obligations": [],
+        "savings_pots": [],
+        "goals": [],
+        "active_subscriptions": [],
+        "credit_cards": {
+          "total_credit_limit": "₦0.00",
+          "total_credit_used": "₦0.00",
+          "utilization_pct": null,
+          "cards_with_payment_due_soon": 0,
+          "next_card_payment_date": null,
+          "next_card_payment_amount": null,
+          "card_spend_30d": "₦0.00",
+          "top_card_category_30d": null,
+          "cards": []
+        },
+        "cash_accounts": [],
+        "debit_cards": [],
+        "debts": {
+          "total_debt": "₦0.00",
+          "total_minimum_payments": "₦0.00",
+          "weighted_avg_apr": null,
+          "strategy": null,
+          "count": 0,
+          "debts": []
+        },
+        "overdrafts": {
+          "total_overdrawn": "₦0.00",
+          "total_excludes_foreign_currency_accounts": false,
+          "accounts": []
+        },
+        "active_card_alerts": [],
+        "urgent_action_needed": null,
+        "cashflow": {
+          "cycle_expenses": "₦2000.00",
+          "cycle_income": "₦0.00",
+          "cycle_days_remaining": 7,
+          "top_growing_category": null,
+          "top_growing_category_delta_pct": null
+        },
+        "net_worth": {
+          "net_worth": "₦48000.00",
+          "liquid": "₦48000.00",
+          "debt": "₦0.00",
+          "change_30d": null,
+          "change_30d_pct": null
+        },
+        "spending_review": {
+          "period": "trailing 30 days",
+          "start": "2026-08-25T12:00:00.000Z",
+          "end": "2026-09-24T12:00:00.000Z",
+          "currency": "NGN",
+          "total": 2000,
+          "excludedForeignCount": 0,
+          "categories": [
+            {
+              "category": "Food",
+              "total": 1500,
+              "transactionCount": 1,
+              "sharePercent": 75,
+              "merchants": [
+                {
+                  "merchant": "Suya",
+                  "total": 1500
+                }
+              ]
+            },
+            {
+              "category": "Transport",
+              "total": 500,
+              "transactionCount": 1,
+              "sharePercent": 25,
+              "merchants": [
+                {
+                  "merchant": "Keke",
+                  "total": 500
+                }
+              ]
+            }
+          ]
+        },
+        "spending_history": {
+          "window": "last 3 calendar months",
+          "months_covered": 1,
+          "latest_month_partial": true,
+          "total_spend": "₦2000.00",
+          "by_category": [
+            {
+              "category": "Food",
+              "total": "₦1500.00",
+              "monthly_average": "₦500.00",
+              "share_pct": 75
+            },
+            {
+              "category": "Transport",
+              "total": "₦500.00",
+              "monthly_average": "₦166.67",
+              "share_pct": 25
+            }
+          ],
+          "by_month": [
+            {
+              "month": "September 2026",
+              "total": "₦2000.00",
+              "by_category": {
+                "Food": "₦1500.00",
+                "Transport": "₦500.00"
+              }
+            }
+          ]
+        },
+        "merchant_averages": []
+      }
+    },
+    {
+      "id": "ng_rich",
+      "server_profile": {
+        "region_code": "NG",
+        "currency_code": "NGN",
+        "currency_symbol": "₦",
+        "coach_intensity": null,
+        "dietary_halal": null
+      },
+      "context": {
+        "data_incomplete": false,
+        "data_incomplete_fields": [],
+        "user_name": "Ada",
+        "is_pro": true,
+        "financial_personality": {
+          "type": "Feast or Famine",
+          "summary": "Spends freely in the first half of the month, then tightens up; food is the biggest line.",
+          "biggest_expense": "Food",
+          "savings_discipline": "building",
+          "overspend_triggers": [
+            "Weekends",
+            "Late nights"
+          ]
+        },
+        "current_date": "Thursday, 24 September 2026",
+        "current_month": "September 2026",
+        "wallet_balance": "₦86500.00",
+        "monthly_income": "₦120000.00",
+        "currency": "NGN",
+        "region": "NG",
+        "safe_to_spend_today": "₦4000.00",
+        "true_safe_to_spend": "₦68500.00",
+        "spent_this_month": "₦61000.00",
+        "total_locked_in_pots": "₦12000.00",
+        "upcoming_obligations_30d": [
+          {
+            "name": "Data bundle",
+            "amount": "₦3500.00",
+            "due": "2026-10-01"
+          },
+          {
+            "name": "Hostel dues",
+            "amount": "₦11600.00",
+            "due": "2026-10-05"
+          },
+          {
+            "name": "Showmax",
+            "amount": "₦2900.00",
+            "due": "2026-10-08"
+          }
+        ],
+        "upcoming_obligations_total": "₦18000.00",
+        "future_obligations": [],
+        "savings_pots": [
+          {
+            "name": "Emergency",
+            "saved": "₦12000.00"
+          }
+        ],
+        "goals": [
+          {
+            "name": "Laptop",
+            "priority": "high",
+            "target": "₦450000.00",
+            "saved": "₦180000.00",
+            "remaining": "₦270000.00"
+          }
+        ],
+        "active_subscriptions": [
+          {
+            "merchant": "Showmax",
+            "amount": "₦2900.00/monthly"
+          }
+        ],
+        "credit_cards": {
+          "total_credit_limit": "₦0.00",
+          "total_credit_used": "₦0.00",
+          "utilization_pct": null,
+          "cards_with_payment_due_soon": 0,
+          "next_card_payment_date": null,
+          "next_card_payment_amount": null,
+          "card_spend_30d": "₦0.00",
+          "top_card_category_30d": null,
+          "cards": []
+        },
+        "cash_accounts": [],
+        "debit_cards": [],
+        "debts": {
+          "total_debt": "₦0.00",
+          "total_minimum_payments": "₦0.00",
+          "weighted_avg_apr": null,
+          "strategy": null,
+          "count": 0,
+          "debts": []
+        },
+        "overdrafts": {
+          "total_overdrawn": "₦0.00",
+          "total_excludes_foreign_currency_accounts": false,
+          "accounts": []
+        },
+        "active_card_alerts": [],
+        "urgent_action_needed": null,
+        "cashflow": {
+          "cycle_expenses": "₦61000.00",
+          "cycle_income": "₦120000.00",
+          "cycle_days_remaining": 7,
+          "top_growing_category": "Food",
+          "top_growing_category_delta_pct": 18
+        },
+        "net_worth": {
+          "net_worth": "₦278500.00",
+          "liquid": "₦86500.00",
+          "debt": "₦0.00",
+          "change_30d": "₦6500.00",
+          "change_30d_pct": 2.4
+        },
+        "spending_review": {
+          "period": "trailing 30 days",
+          "start": "2026-08-25T12:00:00.000Z",
+          "end": "2026-09-24T12:00:00.000Z",
+          "currency": "NGN",
+          "total": 66400,
+          "excludedForeignCount": 0,
+          "categories": [
+            {
+              "category": "Food",
+              "total": 38400,
+              "transactionCount": 18,
+              "sharePercent": 57.831325301204814,
+              "merchants": [
+                {
+                  "merchant": "Chicken Republic",
+                  "total": 12600
+                },
+                {
+                  "merchant": "Mama put",
+                  "total": 9300
+                },
+                {
+                  "merchant": "Shoprite",
+                  "total": 8000
+                },
+                {
+                  "merchant": "Suya spot",
+                  "total": 6500
+                },
+                {
+                  "merchant": "Bukka",
+                  "total": 2000
+                }
+              ]
+            },
+            {
+              "category": "Transport",
+              "total": 10500,
+              "transactionCount": 14,
+              "sharePercent": 15.813253012048193,
+              "merchants": [
+                {
+                  "merchant": "Bolt",
+                  "total": 6000
+                },
+                {
+                  "merchant": "Keke",
+                  "total": 4500
+                }
+              ]
+            },
+            {
+              "category": "Bills",
+              "total": 7000,
+              "transactionCount": 4,
+              "sharePercent": 10.542168674698797,
+              "merchants": [
+                {
+                  "merchant": "MTN data",
+                  "total": 7000
+                }
+              ]
+            },
+            {
+              "category": "Entertainment",
+              "total": 6500,
+              "transactionCount": 2,
+              "sharePercent": 9.789156626506024,
+              "merchants": [
+                {
+                  "merchant": "Cinema",
+                  "total": 3500
+                },
+                {
+                  "merchant": "Game centre",
+                  "total": 3000
+                }
+              ]
+            },
+            {
+              "category": "Shopping",
+              "total": 4000,
+              "transactionCount": 1,
+              "sharePercent": 6.024096385542169,
+              "merchants": [
+                {
+                  "merchant": "Jumia",
+                  "total": 4000
+                }
+              ]
+            }
+          ]
+        },
+        "spending_history": {
+          "window": "last 3 calendar months",
+          "months_covered": 3,
+          "latest_month_partial": true,
+          "total_spend": "₦183000.00",
+          "by_category": [
+            {
+              "category": "Food",
+              "total": "₦104400.00",
+              "monthly_average": "₦34800.00",
+              "share_pct": 57
+            },
+            {
+              "category": "Transport",
+              "total": "₦31500.00",
+              "monthly_average": "₦10500.00",
+              "share_pct": 17
+            },
+            {
+              "category": "Bills",
+              "total": "₦21000.00",
+              "monthly_average": "₦7000.00",
+              "share_pct": 11
+            },
+            {
+              "category": "Entertainment",
+              "total": "₦16200.00",
+              "monthly_average": "₦5400.00",
+              "share_pct": 9
+            },
+            {
+              "category": "Shopping",
+              "total": "₦9900.00",
+              "monthly_average": "₦3300.00",
+              "share_pct": 5
+            }
+          ],
+          "by_month": [
+            {
+              "month": "July 2026",
+              "total": "₦58000.00",
+              "by_category": {
+                "Food": "₦33000.00",
+                "Transport": "₦10500.00",
+                "Bills": "₦7000.00",
+                "Entertainment": "₦4500.00",
+                "Shopping": "₦3000.00"
+              }
+            },
+            {
+              "month": "August 2026",
+              "total": "₦64000.00",
+              "by_category": {
+                "Food": "₦36200.00",
+                "Transport": "₦10500.00",
+                "Bills": "₦7000.00",
+                "Entertainment": "₦5200.00",
+                "Shopping": "₦5100.00"
+              }
+            },
+            {
+              "month": "September 2026",
+              "total": "₦61000.00",
+              "by_category": {
+                "Food": "₦35200.00",
+                "Transport": "₦10500.00",
+                "Bills": "₦7000.00",
+                "Entertainment": "₦6500.00",
+                "Shopping": "₦1800.00"
+              }
+            }
+          ]
+        },
+        "merchant_averages": [
+          {
+            "merchant": "Chicken Republic",
+            "visits": 6,
+            "avg_amount": "₦2100.00",
+            "total": "₦12600.00"
+          },
+          {
+            "merchant": "Mama put",
+            "visits": 6,
+            "avg_amount": "₦1550.00",
+            "total": "₦9300.00"
+          },
+          {
+            "merchant": "Keke",
+            "visits": 9,
+            "avg_amount": "₦500.00",
+            "total": "₦4500.00"
+          },
+          {
+            "merchant": "Bolt",
+            "visits": 5,
+            "avg_amount": "₦1200.00",
+            "total": "₦6000.00"
+          }
+        ]
+      }
+    },
+    {
+      "id": "uk_loan",
+      "server_profile": {
+        "region_code": "GB",
+        "currency_code": "GBP",
+        "currency_symbol": "£",
+        "coach_intensity": null,
+        "dietary_halal": null
+      },
+      "context": {
+        "data_incomplete": false,
+        "data_incomplete_fields": [],
+        "user_name": "Sam",
+        "is_pro": true,
+        "financial_personality": null,
+        "current_date": "Thursday, 24 September 2026",
+        "current_month": "September 2026",
+        "wallet_balance": "£2252.00",
+        "monthly_income": "not provided",
+        "income_mode": "student",
+        "income_mode_instruction": "User is a student living on loans/grants paid in lump sums, not a monthly salary. Talk in terms of making a lump sum stretch, not paydays.",
+        "runway_instruction": "User is on day 10/117 of making GBP 2400.00 last; GBP 2252.00 remaining; today's safe-to-spend GBP 20.41; their reason: \"Make my loan last till January\"; Bills reserved: 48. Everyday money remaining: 2204. Do not recommend spending reserved bill money.; Weigh any purchase against that daily number, never against a salary or payday.",
+        "currency": "GBP",
+        "region": "GB",
+        "safe_to_spend_today": "£20.41",
+        "true_safe_to_spend": "£2204.00",
+        "spent_this_month": "£148.00",
+        "total_locked_in_pots": "£0.00",
+        "upcoming_obligations_30d": [
+          {
+            "name": "Phone contract",
+            "amount": "£12.00",
+            "due": "2026-10-03"
+          }
+        ],
+        "upcoming_obligations_total": "£12.00",
+        "future_obligations": [],
+        "savings_pots": [],
+        "goals": [
+          {
+            "name": "Reading Week trip",
+            "priority": "medium",
+            "target": "£300.00",
+            "saved": "£60.00",
+            "remaining": "£240.00"
+          }
+        ],
+        "active_subscriptions": [],
+        "credit_cards": {
+          "total_credit_limit": "£0.00",
+          "total_credit_used": "£0.00",
+          "utilization_pct": null,
+          "cards_with_payment_due_soon": 0,
+          "next_card_payment_date": null,
+          "next_card_payment_amount": null,
+          "card_spend_30d": "£0.00",
+          "top_card_category_30d": null,
+          "cards": []
+        },
+        "cash_accounts": [],
+        "debit_cards": [],
+        "debts": {
+          "total_debt": "£0.00",
+          "total_minimum_payments": "£0.00",
+          "weighted_avg_apr": null,
+          "strategy": null,
+          "count": 0,
+          "debts": []
+        },
+        "overdrafts": {
+          "total_overdrawn": "£0.00",
+          "total_excludes_foreign_currency_accounts": false,
+          "accounts": []
+        },
+        "active_card_alerts": [],
+        "urgent_action_needed": null,
+        "cashflow": {
+          "cycle_expenses": "£148.00",
+          "cycle_income": "£2400.00",
+          "cycle_days_remaining": 108,
+          "top_growing_category": null,
+          "top_growing_category_delta_pct": null
+        },
+        "net_worth": {
+          "net_worth": "£2312.00",
+          "liquid": "£2252.00",
+          "debt": "£0.00",
+          "change_30d": null,
+          "change_30d_pct": null
+        },
+        "spending_review": {
+          "period": "trailing 30 days",
+          "start": "2026-08-25T12:00:00.000Z",
+          "end": "2026-09-24T12:00:00.000Z",
+          "currency": "GBP",
+          "total": 148,
+          "excludedForeignCount": 0,
+          "categories": [
+            {
+              "category": "Food",
+              "total": 94,
+              "transactionCount": 7,
+              "sharePercent": 63.51351351351351,
+              "merchants": [
+                {
+                  "merchant": "Tesco",
+                  "total": 46
+                },
+                {
+                  "merchant": "Sainsbury's",
+                  "total": 30
+                },
+                {
+                  "merchant": "Greggs",
+                  "total": 18
+                }
+              ]
+            },
+            {
+              "category": "Entertainment",
+              "total": 39,
+              "transactionCount": 1,
+              "sharePercent": 26.351351351351347,
+              "merchants": [
+                {
+                  "merchant": "SU club night",
+                  "total": 39
+                }
+              ]
+            },
+            {
+              "category": "Transport",
+              "total": 15,
+              "transactionCount": 3,
+              "sharePercent": 10.135135135135135,
+              "merchants": [
+                {
+                  "merchant": "Bus",
+                  "total": 15
+                }
+              ]
+            }
+          ]
+        },
+        "spending_history": {
+          "window": "last 3 calendar months",
+          "months_covered": 1,
+          "latest_month_partial": true,
+          "total_spend": "£148.00",
+          "by_category": [
+            {
+              "category": "Food",
+              "total": "£94.00",
+              "monthly_average": "£31.33",
+              "share_pct": 64
+            },
+            {
+              "category": "Entertainment",
+              "total": "£39.00",
+              "monthly_average": "£13.00",
+              "share_pct": 26
+            },
+            {
+              "category": "Transport",
+              "total": "£15.00",
+              "monthly_average": "£5.00",
+              "share_pct": 10
+            }
+          ],
+          "by_month": [
+            {
+              "month": "September 2026",
+              "total": "£148.00",
+              "by_category": {
+                "Food": "£94.00",
+                "Entertainment": "£39.00",
+                "Transport": "£15.00"
+              }
+            }
+          ]
+        },
+        "merchant_averages": [
+          {
+            "merchant": "Tesco",
+            "visits": 3,
+            "avg_amount": "£15.33",
+            "total": "£46.00"
+          },
+          {
+            "merchant": "Greggs",
+            "visits": 3,
+            "avg_amount": "£6.00",
+            "total": "£18.00"
+          },
+          {
+            "merchant": "Bus",
+            "visits": 3,
+            "avg_amount": "£5.00",
+            "total": "£15.00"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ng_new",
+      "server_profile": {
+        "region_code": "NG",
+        "currency_code": "NGN",
+        "currency_symbol": "₦",
+        "coach_intensity": null,
+        "dietary_halal": null
+      },
+      "context": {
+        "data_incomplete": false,
+        "data_incomplete_fields": [],
+        "user_name": "Tunde",
+        "is_pro": true,
+        "financial_personality": null,
+        "current_date": "Thursday, 24 September 2026",
+        "current_month": "September 2026",
+        "wallet_balance": "₦105000.00",
+        "monthly_income": "not provided",
+        "currency": "NGN",
+        "region": "NG",
+        "safe_to_spend_today": "₦3500.00",
+        "true_safe_to_spend": "₦105000.00",
+        "spent_this_month": "₦0.00",
+        "total_locked_in_pots": "₦0.00",
+        "upcoming_obligations_30d": [],
+        "upcoming_obligations_total": "₦0.00",
+        "future_obligations": [],
+        "savings_pots": [],
+        "goals": [],
+        "active_subscriptions": [],
+        "credit_cards": {
+          "total_credit_limit": "₦0.00",
+          "total_credit_used": "₦0.00",
+          "utilization_pct": null,
+          "cards_with_payment_due_soon": 0,
+          "next_card_payment_date": null,
+          "next_card_payment_amount": null,
+          "card_spend_30d": "₦0.00",
+          "top_card_category_30d": null,
+          "cards": []
+        },
+        "cash_accounts": [],
+        "debit_cards": [],
+        "debts": {
+          "total_debt": "₦0.00",
+          "total_minimum_payments": "₦0.00",
+          "weighted_avg_apr": null,
+          "strategy": null,
+          "count": 0,
+          "debts": []
+        },
+        "overdrafts": {
+          "total_overdrawn": "₦0.00",
+          "total_excludes_foreign_currency_accounts": false,
+          "accounts": []
+        },
+        "active_card_alerts": [],
+        "urgent_action_needed": null,
+        "cashflow": {
+          "cycle_expenses": "₦0.00",
+          "cycle_income": "₦0.00",
+          "cycle_days_remaining": 7,
+          "top_growing_category": null,
+          "top_growing_category_delta_pct": null
+        },
+        "net_worth": {
+          "net_worth": "₦105000.00",
+          "liquid": "₦105000.00",
+          "debt": "₦0.00",
+          "change_30d": null,
+          "change_30d_pct": null
+        },
+        "spending_review": {
+          "period": "trailing 30 days",
+          "start": "2026-08-25T12:00:00.000Z",
+          "end": "2026-09-24T12:00:00.000Z",
+          "currency": "NGN",
+          "total": 0,
+          "excludedForeignCount": 0,
+          "categories": []
+        },
+        "spending_history": {
+          "window": "last 3 calendar months",
+          "months_covered": 1,
+          "latest_month_partial": false,
+          "total_spend": "₦0.00",
+          "by_category": [],
+          "by_month": []
+        },
+        "merchant_averages": []
+      }
+    }
+  ]
+}
