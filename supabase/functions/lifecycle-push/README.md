@@ -118,10 +118,13 @@ arm (Resend) is **inert until you provide a key**.
 
 ## UK activation deploy order (2026-09)
 
-0. **`deno check` first. It was NOT run in the build**: the build machine has no
-   `deno` and `tsconfig.json` excludes `supabase/functions/**`, so jest only
-   type-checks the pure `_shared/emailPolicy.ts` and `_shared/lifecycleTouches.ts`.
-   `_shared/email.ts` is the gate for every product email, so before deploying run
+0. **`deno check` first.** W10 could not run it (no `deno` on that machine), and
+   `tsconfig.json` excludes `supabase/functions/**`, so jest only type-checks the
+   pure `_shared/emailPolicy.ts` and `_shared/lifecycleTouches.ts`. The W11 gate
+   (2026-09-23) ran it with Deno 1.30.3 (`--unstable`, which that version needs
+   for `Deno.serve`, TypeScript 4.9): all five functions below passed, including
+   `resend-webhook`. A newer Deno ships newer TS lib types, so re-run it with the
+   Deno you deploy with. `_shared/email.ts` is the gate for every product email, so before deploying run
    `for f in lifecycle-push adhoc-email resend-webhook lifecycle-unsubscribe send-account-email; do deno check supabase/functions/$f/index.ts; echo "$f exit=$?"; done`
    and stop on any non-zero exit. A stand-in check (tsc 5.9 strict with a Deno
    shim, 2026-09-23) passed every file above except one error that is **already on
