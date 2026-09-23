@@ -1,12 +1,14 @@
 // components/onboarding/plan/screens/PaymentsScreen.tsx
 //
-// Q3 of 3 — "What needs paying before then?"
+// "What needs paying before then?" — an optional detour from the reveal
+// ("Add rent or bills"), not a numbered step: the three questions are money,
+// date and spend.
 //
 // Add payments directly, with statement scanning available below the list.
 // After a scan, the offer becomes a receipt with "Upload another".
 //
 // Three different answers reach the reveal and they are NOT the same:
-//   Show my weekly estimate → paymentsMode 'added'  (subtract the list)
+//   Show my daily number    → paymentsMode 'added'  (subtract the list)
 //   Nothing due             → paymentsMode 'none'   (subtract 0, and say so)
 //   I'll add these later    → paymentsMode 'later'  (subtract 0, label the
 //                                                    result "before rent and
@@ -87,7 +89,7 @@ export function PaymentsScreen({
     return (
         <View style={p.screen}>
             <View style={{ height: Math.max(insets.top, 20) }} />
-            <StepHeader onBack={onBack} step={3} />
+            <StepHeader onBack={onBack} />
 
             <ScrollView
                 style={p.scroll}
@@ -254,7 +256,7 @@ export function PaymentsScreen({
                 </Rise>
 
                 <Text style={p.label}>
-                    Your weekly money will cover anything you don&apos;t add here, such as food.
+                    Your daily number covers anything you don&apos;t add here, such as food.
                 </Text>
 
                 {showOffer ? (
@@ -267,7 +269,7 @@ export function PaymentsScreen({
 
             <PlanFooter>
                 <PlanButton
-                    title={buildBudget ? "Build my budget" : "Show my weekly estimate"}
+                    title={buildBudget ? "Build my budget" : "Show my daily number"}
                     onPress={onShowEstimate}
                     disabled={payments.length === 0}
                 />

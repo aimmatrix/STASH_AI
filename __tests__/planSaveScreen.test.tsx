@@ -11,12 +11,16 @@ const mockCapture = jest.fn();
 jest.mock('../lib/referral', () => ({ getPendingReferralCode: (...args: unknown[]) => mockPending(), capturePendingReferralCode: (...args: unknown[]) => mockCapture(...args) }));
 const mockSocial = jest.fn();
 const mockResend = jest.fn();
+const mockMethodSelected = jest.fn();
+jest.mock('../lib/analytics', () => ({
+    Analytics: { signupMethodSelected: (...args: unknown[]) => mockMethodSelected(...args) },
+}));
 jest.mock('../lib/supabase', () => ({ supabase: { auth: { resend: (...args: unknown[]) => mockResend(...args) } } }));
 jest.mock('../context/AuthContext', () => ({ useAuth: () => ({ signUp: jest.fn(), signInWithApple: mockSocial, signInWithGoogle: mockSocial }) }));
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 jest.mock('expo-apple-authentication', () => ({ AppleAuthenticationButton: () => null, AppleAuthenticationButtonType: { CONTINUE: 'CONTINUE' }, AppleAuthenticationButtonStyle: { WHITE: 'WHITE' } }));
 const props = (): SavePlanScreenProps => ({
-    weeklyLabel: '£130', endShort: '5 October', signedIn: false, signedInEmail: null,
+    dailyLabel: '£12.50', endShort: '5 October', signedIn: false, signedInEmail: null,
     awaitingConfirm: false, onAwaitingConfirmChange: jest.fn(), signupEmail: 'student@example.com',
     onSignupEmailChange: jest.fn(), saving: false, saveFailed: false, onRetrySave: jest.fn(),
     onSaveDirect: jest.fn(), onBeforeAuth: jest.fn(async () => {}), onBack: jest.fn(),
@@ -43,10 +47,31 @@ test('resend errors do not claim another confirmation email was sent', async () 
     expect(ui.queryByText(/Sent again/)).toBeNull();
 });
 
-test('shortfall summary shows a shortfall instead of an empty weekly amount', () => {
-    const ui = render(<SavePlanScreen {...props()} shortfall weeklyLabel="£280" />);
+test('the summary reads as a daily number until the date', () => {
+    const ui = render(<SavePlanScreen {...props()} />);
+    expect(ui.getByText('£12.50')).toBeTruthy();
+    expect(ui.getByText('a day until 5 October')).toBeTruthy();
+    expect(ui.queryByText(/\/ week/)).toBeNull();
+});
+
+test('shortfall summary shows a shortfall instead of an empty daily amount', () => {
+    const ui = render(<SavePlanScreen {...props()} shortfall dailyLabel="£280" />);
     expect(ui.getByText('short by 5 October')).toBeTruthy();
-    expect(ui.queryByText('/ week until 5 October')).toBeNull();
+    expect(ui.queryByText('a day until 5 October')).toBeNull();
+});
+
+// Phase 0.5: which sign-up method a student picks, fired before sign-in opens
+// (the wall is the last step, so this is the funnel's final pre-auth event).
+test('the chosen sign-up method is tracked before sign-in opens', async () => {
+    const order: string[] = [];
+    mockMethodSelected.mockImplementation(() => { order.push('tracked'); });
+    const input = { ...props(), onBeforeAuth: jest.fn(async () => { order.push('before_auth'); }) };
+    mockSocial.mockResolvedValue({ error: null });
+    const ui = render(<SavePlanScreen {...input} />);
+    fireEvent.press(ui.getByText('Continue with Google'));
+    await waitFor(() => expect(mockSocial).toHaveBeenCalledTimes(1));
+    expect(mockMethodSelected).toHaveBeenCalledWith({ method: 'google' });
+    expect(order).toEqual(['tracked', 'before_auth']);
 });
 
 test('skipped bills remain visible on the signup summary', () => {

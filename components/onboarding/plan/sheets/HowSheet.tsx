@@ -14,6 +14,7 @@ import { Text } from '../../../Text';
 import { Pressable } from '../../../Pressable';
 import { PlanButton } from '../ui/PlanFooter';
 import { PlanSheet } from '../ui/PlanSheet';
+import { tf } from '../ui/format';
 import { planStyles as p } from '../ui/planStyles';
 
 export interface HowSheetProps {
@@ -27,6 +28,10 @@ export interface HowSheetProps {
     /** "4 weeks" / "26 days ÷ 7". */
     weeksLabel: string;
     weeklyLabel: string;
+    /** "28 days", translated. */
+    daysLabel: string;
+    /** "£12.50" — the reveal's daily number. */
+    dailyLabel: string;
     onEditMoney: () => void;
     onEditPayments: () => void;
     onEditDate: () => void;
@@ -40,6 +45,8 @@ export function HowSheet({
     leftLabel,
     weeksLabel,
     weeklyLabel,
+    daysLabel,
+    dailyLabel,
     onEditMoney,
     onEditPayments,
     onEditDate,
@@ -52,6 +59,13 @@ export function HowSheet({
                 <MathRow label="Left" value={leftLabel} emphasis />
                 <MathRow label="Divided by" value={weeksLabel} onEdit={onEditDate} />
                 <MathRow label="Each week" value={weeklyLabel} emphasis accentValue />
+                <MathRow
+                    label={tf('÷ {days}', { '{days}': daysLabel })}
+                    rawLabel
+                    value={tf('{daily} a day', { '{daily}': dailyLabel })}
+                    emphasis
+                    accentValue
+                />
             </View>
 
             <Text style={p.label}>
@@ -71,6 +85,7 @@ function MathRow({
     first = false,
     emphasis = false,
     accentValue = false,
+    rawLabel = false,
 }: {
     label: string;
     value: string;
@@ -78,10 +93,12 @@ function MathRow({
     first?: boolean;
     emphasis?: boolean;
     accentValue?: boolean;
+    /** The label is already translated and filled ("÷ 28 days"). */
+    rawLabel?: boolean;
 }) {
     const content = (
         <>
-            <Text style={[p.label, p.rowFill, emphasis && p.labelPrimary]}>{label}</Text>
+            <Text style={[p.label, p.rowFill, emphasis && p.labelPrimary]} translate={!rawLabel}>{label}</Text>
             <Text style={[p.moneyRow, accentValue && styles.accentValue]} translate={false}>
                 {value}
             </Text>

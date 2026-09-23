@@ -52,7 +52,6 @@ const withPlatform = (os: typeof Platform.OS, run: () => void) => {
 const moneyScreen = () => (
     <MoneyTodayScreen
         currencySymbol="£" currencyCode="GBP" onOpenLocale={jest.fn()}
-        budget={null} buildBudget={false} onChooseBuilder={jest.fn()} onChangeBudget={jest.fn()}
         balanceText="" onChangeBalance={jest.fn()} balance={null} refused={false}
         onOpenAddUp={jest.fn()} onBack={jest.fn()} onContinue={jest.fn()}
     />

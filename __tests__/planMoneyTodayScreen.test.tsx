@@ -6,18 +6,21 @@ jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({
 
 const props = (over: Partial<React.ComponentProps<typeof MoneyTodayScreen>> = {}) => ({
     currencySymbol: '£', currencyCode: 'GBP', onOpenLocale: jest.fn(),
-    goal: 'last' as const, budgetText: undefined, budget: null,
-    buildBudget: false, onChooseBuilder: jest.fn(), onChangeBudget: jest.fn(),
+    goal: 'last' as const,
     balanceText: '', onChangeBalance: jest.fn(), balance: null, refused: false,
     onOpenAddUp: jest.fn(), onBack: jest.fn(), onContinue: jest.fn(), ...over,
 });
 
-test('the budget question does not exist until the balance parses', () => {
-    const ui = render(<MoneyTodayScreen {...props()} />);
+// D18: step 1 asks one question. D1 = A: it is what is in the bank NOW, loan
+// included, so the spend step can show today's spending without taking it off
+// a second time.
+test('asks one question: what is in the bank right now, loan included', () => {
+    const ui = render(<MoneyTodayScreen {...props({ balanceText: '640', balance: 640 })} />);
+    expect(ui.getByText("How much is in your bank right now? Include what's left of your loan.")).toBeTruthy();
+    expect(ui.getByLabelText('Money you have now')).toBeTruthy();
+    // The budget question is gone, even once the balance parses.
     expect(ui.queryByText('Do you already have a budget?')).toBeNull();
-
-    ui.rerender(<MoneyTodayScreen {...props({ balanceText: '640', balance: 640, budget: 640 })} />);
-    expect(ui.getByText('Do you already have a budget?')).toBeTruthy();
+    expect(ui.queryByText(/stays outside your plan/)).toBeNull();
 });
 
 test('adding it up is a link beside the field, not a button of its own', () => {
@@ -67,23 +70,4 @@ test('a refused Continue names the missing amount even when nothing was typed', 
 test('typing something unreadable explains itself without waiting for a refusal', () => {
     const ui = render(<MoneyTodayScreen {...props({ balanceText: '1.2.3', balance: null })} />);
     expect(ui.getByText(/Enter an amount to continue/)).toBeTruthy();
-});
-
-/**
- * The second dead end: choosing "Set my own amount" and leaving it empty also
- * parses to null, so Continue refused with the budget hint hidden behind its
- * own non-empty guard.
- */
-test('a refused Continue names an empty custom budget too', () => {
-    const empty = { balanceText: '640', balance: 640, budgetText: '', budget: null };
-    const ui = render(<MoneyTodayScreen {...props(empty)} />);
-    expect(ui.queryByText(/Choose an amount from zero/)).toBeNull();
-
-    ui.rerender(<MoneyTodayScreen {...props({ ...empty, refused: true })} />);
-    expect(ui.getByText(/Choose an amount from zero/)).toBeTruthy();
-});
-
-test('a budget over the balance still explains itself immediately', () => {
-    const ui = render(<MoneyTodayScreen {...props({ balanceText: '640', balance: 640, budgetText: '900', budget: null })} />);
-    expect(ui.getByText(/Choose an amount from zero/)).toBeTruthy();
 });

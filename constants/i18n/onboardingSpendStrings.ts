@@ -1,0 +1,487 @@
+// constants/i18n/onboardingSpendStrings.ts
+//
+// Copy for the v6 student onboarding (UK activation, 23 Sep 2026): the new
+// spend step ("What did you spend today?", screenshots / Type it instead /
+// Nothing yet), its scan and type sheets, the daily-number reveal, and the
+// D18 rewording of the money, date, payments and save screens.
+//
+// Owning surfaces (components/onboarding/plan/):
+//   PlanOnboardingFlow.tsx, screens/SpendTodayScreen.tsx,
+//   sheets/SpendReviewSheet.tsx, sheets/TypeSpendSheet.tsx,
+//   screens/MoneyTodayScreen.tsx, screens/DateToReachScreen.tsx,
+//   screens/RevealScreen.tsx, screens/SavePlanScreen.tsx,
+//   screens/PaymentsScreen.tsx, sheets/AddUpSheet.tsx, sheets/HowSheet.tsx.
+// The four STARTER_CATEGORIES labels (lib/plan/planBudgetBuilder.ts) are here
+// because the Type it instead chips are the first place a new student sees them.
+//
+// English-source-keyed like every other module (see autoStrings.ts for the
+// merge order). {placeholders} stay verbatim; they are filled after
+// translation. Brand names (Stash, Monzo, Starling, Revolut, Santander) are
+// never translated. "What did you spend today?" lives ONLY here; the reminder
+// step reuses it without redeclaring it.
+
+import type { LanguageCode } from './languages';
+
+/** Every English source string this module translates. */
+export const ONBOARDING_SPEND_UI_STRINGS = [
+    // Spend step
+    'What did you spend today?',
+    'Screenshot your banking app: Monzo, Starling, Revolut, Santander or any bank. Up to 6.',
+    'Type what you spent today or yesterday.',
+    'Stash reads the payments, then deletes the screenshots. We keep only the amount, merchant and date.',
+    'Privacy',
+    'Remove {merchant}',
+    'Total {amount}',
+    'See my daily number',
+    'Add one by hand',
+    'Choose screenshots',
+    'Type it instead',
+    'Nothing yet',
+    // Scan sheet
+    'Reading your screenshots…',
+    'Finding each payment…',
+    'Almost there. Long lists can take up to a minute.',
+    'Looks like a repeat',
+    'Add this one',
+    'Add these {count}',
+    'None of these',
+    // Type sheet
+    'Enter an amount, like 4.50',
+    'Add spending',
+    'Food & groceries',
+    'Getting around',
+    'Going out & fun',
+    'Other spending',
+    // Scan problems
+    'Your free scan has been used. Type it instead.',
+    "We couldn't find spending from today or yesterday in those screenshots. Type it instead.",
+    'Scanning is busy. Try again in a minute, or type it instead.',
+    "We couldn't read those screenshots. Try again, or type it instead.",
+    "Scanning isn't available on this phone. Type it instead.",
+    "You've used your free statement check. Add what you pay below.",
+    // Reveal and save
+    'You spent {amount} today',
+    'You spent {amount} since yesterday',
+    'until {date}',
+    "Here's your number.",
+    'Add rent or bills',
+    'Change rent or bills',
+    'a day until {date}',
+    '{daily} a day',
+    // Money, date, payments (D18)
+    "How much is in your bank right now? Include what's left of your loan.",
+    'Money you have now',
+    'Bank accounts',
+    'When does your next student loan land?',
+    'Your money needs to last until then.',
+    'Next loan lands',
+    "Your daily number covers anything you don't add here, such as food.",
+    'Show my daily number',
+] as const;
+
+export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
+    ar: {
+        'What did you spend today?': 'ماذا أنفقت اليوم؟',
+        'Screenshot your banking app: Monzo, Starling, Revolut, Santander or any bank. Up to 6.':
+            'التقط لقطة شاشة لتطبيق البنك: Monzo أو Starling أو Revolut أو Santander أو أي بنك. حتى 6.',
+        'Type what you spent today or yesterday.': 'اكتب ما أنفقته اليوم أو أمس.',
+        'Stash reads the payments, then deletes the screenshots. We keep only the amount, merchant and date.':
+            'يقرأ Stash المدفوعات ثم يحذف لقطات الشاشة. نحتفظ فقط بالمبلغ والتاجر والتاريخ.',
+        'Privacy': 'الخصوصية',
+        'Remove {merchant}': 'إزالة {merchant}',
+        'Total {amount}': 'الإجمالي {amount}',
+        'See my daily number': 'اعرض رقمي اليومي',
+        'Add one by hand': 'أضف واحدًا يدويًا',
+        'Choose screenshots': 'اختر لقطات الشاشة',
+        'Type it instead': 'اكتبه بدلًا من ذلك',
+        'Nothing yet': 'لا شيء بعد',
+        'Reading your screenshots…': 'نقرأ لقطات الشاشة…',
+        'Finding each payment…': 'نبحث عن كل دفعة…',
+        'Almost there. Long lists can take up to a minute.': 'اقتربنا. قد تستغرق القوائم الطويلة حتى دقيقة.',
+        'Looks like a repeat': 'يبدو مكررًا',
+        'Add this one': 'أضف هذا',
+        'Add these {count}': 'أضف هذه الـ{count}',
+        'None of these': 'لا شيء من هذه',
+        'Enter an amount, like 4.50': 'أدخل مبلغًا، مثل 4.50',
+        'Add spending': 'أضف الإنفاق',
+        'Food & groceries': 'الطعام والبقالة',
+        'Getting around': 'التنقل',
+        'Going out & fun': 'الخروج والترفيه',
+        'Other spending': 'نفقات أخرى',
+        'Your free scan has been used. Type it instead.': 'تم استخدام المسح المجاني. اكتبه بدلًا من ذلك.',
+        "We couldn't find spending from today or yesterday in those screenshots. Type it instead.":
+            'لم نجد إنفاقًا من اليوم أو أمس في لقطات الشاشة هذه. اكتبه بدلًا من ذلك.',
+        'Scanning is busy. Try again in a minute, or type it instead.':
+            'المسح مشغول الآن. حاول مرة أخرى بعد دقيقة، أو اكتبه بدلًا من ذلك.',
+        "We couldn't read those screenshots. Try again, or type it instead.":
+            'تعذّر علينا قراءة لقطات الشاشة هذه. حاول مرة أخرى، أو اكتبه بدلًا من ذلك.',
+        "Scanning isn't available on this phone. Type it instead.": 'المسح غير متاح على هذا الهاتف. اكتبه بدلًا من ذلك.',
+        "You've used your free statement check. Add what you pay below.":
+            'لقد استخدمت فحص كشف الحساب المجاني. أضف ما تدفعه أدناه.',
+        'You spent {amount} today': 'أنفقت {amount} اليوم',
+        'You spent {amount} since yesterday': 'أنفقت {amount} منذ أمس',
+        'until {date}': 'حتى {date}',
+        "Here's your number.": 'إليك رقمك.',
+        'Add rent or bills': 'أضف الإيجار أو الفواتير',
+        'Change rent or bills': 'غيّر الإيجار أو الفواتير',
+        'a day until {date}': 'في اليوم حتى {date}',
+        '{daily} a day': '{daily} في اليوم',
+        "How much is in your bank right now? Include what's left of your loan.":
+            'كم لديك في البنك الآن؟ أضف ما تبقى من قرضك.',
+        'Money you have now': 'المال الذي لديك الآن',
+        'Bank accounts': 'الحسابات المصرفية',
+        'When does your next student loan land?': 'متى يصل قرضك الطلابي التالي؟',
+        'Your money needs to last until then.': 'يجب أن يكفيك مالك حتى ذلك الحين.',
+        'Next loan lands': 'موعد وصول القرض التالي',
+        "Your daily number covers anything you don't add here, such as food.":
+            'يغطي رقمك اليومي كل ما لا تضيفه هنا، مثل الطعام.',
+        'Show my daily number': 'أظهر رقمي اليومي',
+    },
+    de: {
+        'What did you spend today?': 'Was hast du heute ausgegeben?',
+        'Screenshot your banking app: Monzo, Starling, Revolut, Santander or any bank. Up to 6.':
+            'Mach Screenshots deiner Banking-App: Monzo, Starling, Revolut, Santander oder jede andere Bank. Bis zu 6.',
+        'Type what you spent today or yesterday.': 'Gib ein, was du heute oder gestern ausgegeben hast.',
+        'Stash reads the payments, then deletes the screenshots. We keep only the amount, merchant and date.':
+            'Stash liest die Zahlungen und löscht dann die Screenshots. Wir behalten nur Betrag, Händler und Datum.',
+        'Privacy': 'Datenschutz',
+        'Remove {merchant}': '{merchant} entfernen',
+        'Total {amount}': 'Gesamt {amount}',
+        'See my daily number': 'Meinen Tagesbetrag ansehen',
+        'Add one by hand': 'Eine von Hand hinzufügen',
+        'Choose screenshots': 'Screenshots auswählen',
+        'Type it instead': 'Lieber eintippen',
+        'Nothing yet': 'Noch nichts',
+        'Reading your screenshots…': 'Deine Screenshots werden gelesen…',
+        'Finding each payment…': 'Jede Zahlung wird gesucht…',
+        'Almost there. Long lists can take up to a minute.': 'Fast fertig. Lange Listen können bis zu einer Minute dauern.',
+        'Looks like a repeat': 'Sieht nach einer Wiederholung aus',
+        'Add this one': 'Diese hinzufügen',
+        'Add these {count}': 'Diese {count} hinzufügen',
+        'None of these': 'Keine davon',
+        'Enter an amount, like 4.50': 'Gib einen Betrag ein, z. B. 4,50',
+        'Add spending': 'Ausgabe hinzufügen',
+        'Food & groceries': 'Essen & Lebensmittel',
+        'Getting around': 'Unterwegs',
+        'Going out & fun': 'Ausgehen & Spaß',
+        'Other spending': 'Sonstige Ausgaben',
+        'Your free scan has been used. Type it instead.': 'Dein kostenloser Scan ist aufgebraucht. Tipp es lieber ein.',
+        "We couldn't find spending from today or yesterday in those screenshots. Type it instead.":
+            'Wir haben in diesen Screenshots keine Ausgaben von heute oder gestern gefunden. Tipp sie lieber ein.',
+        'Scanning is busy. Try again in a minute, or type it instead.':
+            'Das Scannen ist gerade ausgelastet. Versuch es in einer Minute erneut oder tipp es ein.',
+        "We couldn't read those screenshots. Try again, or type it instead.":
+            'Wir konnten diese Screenshots nicht lesen. Versuch es erneut oder tipp es ein.',
+        "Scanning isn't available on this phone. Type it instead.":
+            'Scannen ist auf diesem Handy nicht verfügbar. Tipp es lieber ein.',
+        "You've used your free statement check. Add what you pay below.":
+            'Du hast deinen kostenlosen Kontoauszug-Check schon genutzt. Trag unten ein, was du zahlst.',
+        'You spent {amount} today': 'Du hast heute {amount} ausgegeben',
+        'You spent {amount} since yesterday': 'Du hast seit gestern {amount} ausgegeben',
+        'until {date}': 'bis {date}',
+        "Here's your number.": 'Das ist deine Zahl.',
+        'Add rent or bills': 'Miete oder Rechnungen hinzufügen',
+        'Change rent or bills': 'Miete oder Rechnungen ändern',
+        'a day until {date}': 'pro Tag bis {date}',
+        '{daily} a day': '{daily} pro Tag',
+        "How much is in your bank right now? Include what's left of your loan.":
+            'Wie viel ist gerade auf deinem Konto? Zähl mit, was von deinem Darlehen übrig ist.',
+        'Money you have now': 'Geld, das du jetzt hast',
+        'Bank accounts': 'Bankkonten',
+        'When does your next student loan land?': 'Wann kommt dein nächstes Studiendarlehen?',
+        'Your money needs to last until then.': 'Dein Geld muss bis dahin reichen.',
+        'Next loan lands': 'Nächstes Darlehen kommt',
+        "Your daily number covers anything you don't add here, such as food.":
+            'Dein Tagesbetrag deckt alles ab, was du hier nicht einträgst, zum Beispiel Essen.',
+        'Show my daily number': 'Meinen Tagesbetrag zeigen',
+    },
+    es: {
+        'What did you spend today?': '¿Qué has gastado hoy?',
+        'Screenshot your banking app: Monzo, Starling, Revolut, Santander or any bank. Up to 6.':
+            'Haz capturas de tu app del banco: Monzo, Starling, Revolut, Santander o cualquier banco. Hasta 6.',
+        'Type what you spent today or yesterday.': 'Escribe lo que gastaste hoy o ayer.',
+        'Stash reads the payments, then deletes the screenshots. We keep only the amount, merchant and date.':
+            'Stash lee los pagos y luego borra las capturas. Solo guardamos el importe, el comercio y la fecha.',
+        'Privacy': 'Privacidad',
+        'Remove {merchant}': 'Quitar {merchant}',
+        'Total {amount}': 'Total: {amount}',
+        'See my daily number': 'Ver mi cifra diaria',
+        'Add one by hand': 'Añadir uno a mano',
+        'Choose screenshots': 'Elegir capturas',
+        'Type it instead': 'Escribirlo a mano',
+        'Nothing yet': 'Nada todavía',
+        'Reading your screenshots…': 'Leyendo tus capturas…',
+        'Finding each payment…': 'Buscando cada pago…',
+        'Almost there. Long lists can take up to a minute.': 'Ya casi está. Las listas largas pueden tardar hasta un minuto.',
+        'Looks like a repeat': 'Parece repetido',
+        'Add this one': 'Añadir este',
+        'Add these {count}': 'Añadir estos {count}',
+        'None of these': 'Ninguno de estos',
+        'Enter an amount, like 4.50': 'Escribe un importe, como 4,50',
+        'Add spending': 'Añadir gasto',
+        'Food & groceries': 'Comida y supermercado',
+        'Getting around': 'Transporte',
+        'Going out & fun': 'Salir y ocio',
+        'Other spending': 'Otros gastos',
+        'Your free scan has been used. Type it instead.': 'Ya has usado tu escaneo gratis. Escríbelo a mano.',
+        "We couldn't find spending from today or yesterday in those screenshots. Type it instead.":
+            'No encontramos gastos de hoy ni de ayer en esas capturas. Escríbelos a mano.',
+        'Scanning is busy. Try again in a minute, or type it instead.':
+            'El escaneo está ocupado. Inténtalo de nuevo en un minuto o escríbelo a mano.',
+        "We couldn't read those screenshots. Try again, or type it instead.":
+            'No pudimos leer esas capturas. Inténtalo de nuevo o escríbelo a mano.',
+        "Scanning isn't available on this phone. Type it instead.":
+            'El escaneo no está disponible en este teléfono. Escríbelo a mano.',
+        "You've used your free statement check. Add what you pay below.":
+            'Ya has usado tu revisión gratis de extracto. Añade abajo lo que pagas.',
+        'You spent {amount} today': 'Hoy has gastado {amount}',
+        'You spent {amount} since yesterday': 'Has gastado {amount} desde ayer',
+        'until {date}': 'hasta el {date}',
+        "Here's your number.": 'Esta es tu cifra.',
+        'Add rent or bills': 'Añadir alquiler o facturas',
+        'Change rent or bills': 'Cambiar alquiler o facturas',
+        'a day until {date}': 'al día hasta el {date}',
+        '{daily} a day': '{daily} al día',
+        "How much is in your bank right now? Include what's left of your loan.":
+            '¿Cuánto tienes ahora mismo en el banco? Incluye lo que te queda del préstamo.',
+        'Money you have now': 'Dinero que tienes ahora',
+        'Bank accounts': 'Cuentas bancarias',
+        'When does your next student loan land?': '¿Cuándo llega tu próximo préstamo de estudiante?',
+        'Your money needs to last until then.': 'Tu dinero tiene que durar hasta entonces.',
+        'Next loan lands': 'Llega el próximo préstamo',
+        "Your daily number covers anything you don't add here, such as food.":
+            'Tu cifra diaria cubre todo lo que no añadas aquí, como la comida.',
+        'Show my daily number': 'Mostrar mi cifra diaria',
+    },
+    fr: {
+        'What did you spend today?': "Qu'as-tu dépensé aujourd'hui ?",
+        'Screenshot your banking app: Monzo, Starling, Revolut, Santander or any bank. Up to 6.':
+            "Fais des captures d'écran de ton appli bancaire : Monzo, Starling, Revolut, Santander ou toute autre banque. Jusqu'à 6.",
+        'Type what you spent today or yesterday.': "Saisis ce que tu as dépensé aujourd'hui ou hier.",
+        'Stash reads the payments, then deletes the screenshots. We keep only the amount, merchant and date.':
+            "Stash lit les paiements, puis supprime les captures d'écran. Nous ne gardons que le montant, le commerçant et la date.",
+        'Privacy': 'Confidentialité',
+        'Remove {merchant}': 'Retirer {merchant}',
+        'Total {amount}': 'Total : {amount}',
+        'See my daily number': 'Voir mon montant quotidien',
+        'Add one by hand': 'En ajouter une à la main',
+        'Choose screenshots': "Choisir des captures d'écran",
+        'Type it instead': 'Le saisir plutôt',
+        'Nothing yet': 'Rien pour le moment',
+        'Reading your screenshots…': "Lecture de tes captures d'écran…",
+        'Finding each payment…': 'Recherche de chaque paiement…',
+        'Almost there. Long lists can take up to a minute.': "Presque fini. Les longues listes peuvent prendre jusqu'à une minute.",
+        'Looks like a repeat': 'Semble être un doublon',
+        'Add this one': 'Ajouter celui-ci',
+        'Add these {count}': 'Ajouter ces {count}',
+        'None of these': 'Aucun de ceux-ci',
+        'Enter an amount, like 4.50': 'Saisis un montant, par exemple 4,50',
+        'Add spending': 'Ajouter la dépense',
+        'Food & groceries': 'Repas & courses',
+        'Getting around': 'Déplacements',
+        'Going out & fun': 'Sorties & loisirs',
+        'Other spending': 'Autres dépenses',
+        'Your free scan has been used. Type it instead.': 'Ton scan gratuit a été utilisé. Saisis-le plutôt.',
+        "We couldn't find spending from today or yesterday in those screenshots. Type it instead.":
+            "Nous n'avons trouvé aucune dépense d'aujourd'hui ou d'hier sur ces captures d'écran. Saisis-les plutôt.",
+        'Scanning is busy. Try again in a minute, or type it instead.':
+            'Le scan est surchargé. Réessaie dans une minute, ou saisis-le plutôt.',
+        "We couldn't read those screenshots. Try again, or type it instead.":
+            "Nous n'avons pas pu lire ces captures d'écran. Réessaie, ou saisis-le plutôt.",
+        "Scanning isn't available on this phone. Type it instead.":
+            "Le scan n'est pas disponible sur ce téléphone. Saisis-le plutôt.",
+        "You've used your free statement check. Add what you pay below.":
+            'Tu as déjà utilisé ta vérification de relevé gratuite. Ajoute ce que tu paies ci-dessous.',
+        'You spent {amount} today': "Tu as dépensé {amount} aujourd'hui",
+        'You spent {amount} since yesterday': 'Tu as dépensé {amount} depuis hier',
+        'until {date}': "jusqu'au {date}",
+        "Here's your number.": 'Voici ton chiffre.',
+        'Add rent or bills': 'Ajouter loyer ou factures',
+        'Change rent or bills': 'Modifier loyer ou factures',
+        'a day until {date}': "par jour jusqu'au {date}",
+        '{daily} a day': '{daily} par jour',
+        "How much is in your bank right now? Include what's left of your loan.":
+            "Combien as-tu en banque en ce moment ? Compte ce qu'il reste de ton prêt.",
+        'Money you have now': "L'argent que tu as maintenant",
+        'Bank accounts': 'Comptes bancaires',
+        'When does your next student loan land?': 'Quand arrive ton prochain prêt étudiant ?',
+        'Your money needs to last until then.': "Ton argent doit tenir jusque-là.",
+        'Next loan lands': 'Arrivée du prochain prêt',
+        "Your daily number covers anything you don't add here, such as food.":
+            "Ton montant quotidien couvre tout ce que tu n'ajoutes pas ici, comme la nourriture.",
+        'Show my daily number': 'Afficher mon montant quotidien',
+    },
+    it: {
+        'What did you spend today?': 'Cosa hai speso oggi?',
+        'Screenshot your banking app: Monzo, Starling, Revolut, Santander or any bank. Up to 6.':
+            'Fai uno screenshot della tua app bancaria: Monzo, Starling, Revolut, Santander o qualsiasi banca. Fino a 6.',
+        'Type what you spent today or yesterday.': 'Scrivi quanto hai speso oggi o ieri.',
+        'Stash reads the payments, then deletes the screenshots. We keep only the amount, merchant and date.':
+            "Stash legge i pagamenti, poi elimina gli screenshot. Conserviamo solo l'importo, l'esercente e la data.",
+        'Privacy': 'Informativa privacy',
+        'Remove {merchant}': 'Rimuovi {merchant}',
+        'Total {amount}': 'Totale {amount}',
+        'See my daily number': 'Vedi la mia cifra giornaliera',
+        'Add one by hand': 'Aggiungine uno a mano',
+        'Choose screenshots': 'Scegli gli screenshot',
+        'Type it instead': 'Scrivilo invece',
+        'Nothing yet': 'Ancora niente',
+        'Reading your screenshots…': 'Lettura dei tuoi screenshot…',
+        'Finding each payment…': 'Ricerca di ogni pagamento…',
+        'Almost there. Long lists can take up to a minute.': 'Quasi fatto. Gli elenchi lunghi possono richiedere fino a un minuto.',
+        'Looks like a repeat': 'Sembra un doppione',
+        'Add this one': 'Aggiungi questo',
+        'Add these {count}': 'Aggiungi questi {count}',
+        'None of these': 'Nessuno di questi',
+        'Enter an amount, like 4.50': 'Inserisci un importo, ad esempio 4,50',
+        'Add spending': 'Aggiungi spesa',
+        'Food & groceries': 'Cibo e spesa',
+        'Getting around': 'Spostamenti',
+        'Going out & fun': 'Uscite e svago',
+        'Other spending': 'Altre spese',
+        'Your free scan has been used. Type it instead.': 'Hai già usato la tua scansione gratuita. Scrivilo invece.',
+        "We couldn't find spending from today or yesterday in those screenshots. Type it instead.":
+            'Non abbiamo trovato spese di oggi o di ieri in questi screenshot. Scrivile invece.',
+        'Scanning is busy. Try again in a minute, or type it instead.':
+            'La scansione è occupata. Riprova tra un minuto o scrivilo invece.',
+        "We couldn't read those screenshots. Try again, or type it instead.":
+            'Non siamo riusciti a leggere questi screenshot. Riprova o scrivilo invece.',
+        "Scanning isn't available on this phone. Type it instead.":
+            'La scansione non è disponibile su questo telefono. Scrivilo invece.',
+        "You've used your free statement check. Add what you pay below.":
+            "Hai già usato il controllo gratuito dell'estratto conto. Aggiungi qui sotto cosa paghi.",
+        'You spent {amount} today': 'Oggi hai speso {amount}',
+        'You spent {amount} since yesterday': 'Hai speso {amount} da ieri',
+        'until {date}': 'fino al {date}',
+        "Here's your number.": 'Ecco la tua cifra.',
+        'Add rent or bills': 'Aggiungi affitto o bollette',
+        'Change rent or bills': 'Modifica affitto o bollette',
+        'a day until {date}': 'al giorno fino al {date}',
+        '{daily} a day': '{daily} al giorno',
+        "How much is in your bank right now? Include what's left of your loan.":
+            'Quanto hai in banca adesso? Includi quello che resta del tuo prestito.',
+        'Money you have now': 'Soldi che hai ora',
+        'Bank accounts': 'Conti bancari',
+        'When does your next student loan land?': 'Quando arriva il tuo prossimo prestito studentesco?',
+        'Your money needs to last until then.': 'I tuoi soldi devono bastare fino ad allora.',
+        'Next loan lands': 'Arrivo del prossimo prestito',
+        "Your daily number covers anything you don't add here, such as food.":
+            'La tua cifra giornaliera copre tutto ciò che non aggiungi qui, come il cibo.',
+        'Show my daily number': 'Mostra la mia cifra giornaliera',
+    },
+    nl: {
+        'What did you spend today?': 'Wat heb je vandaag uitgegeven?',
+        'Screenshot your banking app: Monzo, Starling, Revolut, Santander or any bank. Up to 6.':
+            'Maak screenshots van je bankapp: Monzo, Starling, Revolut, Santander of elke andere bank. Tot 6.',
+        'Type what you spent today or yesterday.': 'Typ wat je vandaag of gisteren hebt uitgegeven.',
+        'Stash reads the payments, then deletes the screenshots. We keep only the amount, merchant and date.':
+            'Stash leest de betalingen en verwijdert daarna de screenshots. We bewaren alleen het bedrag, de winkel en de datum.',
+        'Privacy': 'Privacybeleid',
+        'Remove {merchant}': '{merchant} verwijderen',
+        'Total {amount}': 'Totaal {amount}',
+        'See my daily number': 'Bekijk mijn dagbedrag',
+        'Add one by hand': 'Eén handmatig toevoegen',
+        'Choose screenshots': 'Screenshots kiezen',
+        'Type it instead': 'Liever typen',
+        'Nothing yet': 'Nog niets',
+        'Reading your screenshots…': 'Je screenshots worden gelezen…',
+        'Finding each payment…': 'Elke betaling wordt gezocht…',
+        'Almost there. Long lists can take up to a minute.': 'Bijna klaar. Lange lijsten kunnen tot een minuut duren.',
+        'Looks like a repeat': 'Lijkt een herhaling',
+        'Add this one': 'Deze toevoegen',
+        'Add these {count}': 'Deze {count} toevoegen',
+        'None of these': 'Geen van deze',
+        'Enter an amount, like 4.50': 'Vul een bedrag in, zoals 4,50',
+        'Add spending': 'Uitgave toevoegen',
+        'Food & groceries': 'Eten & boodschappen',
+        'Getting around': 'Vervoer',
+        'Going out & fun': 'Uitgaan & plezier',
+        'Other spending': 'Overige uitgaven',
+        'Your free scan has been used. Type it instead.': 'Je gratis scan is gebruikt. Typ het liever in.',
+        "We couldn't find spending from today or yesterday in those screenshots. Type it instead.":
+            'We vonden in die screenshots geen uitgaven van vandaag of gisteren. Typ ze liever in.',
+        'Scanning is busy. Try again in a minute, or type it instead.':
+            'Scannen is even druk. Probeer het over een minuut opnieuw, of typ het in.',
+        "We couldn't read those screenshots. Try again, or type it instead.":
+            'We konden die screenshots niet lezen. Probeer het opnieuw, of typ het in.',
+        "Scanning isn't available on this phone. Type it instead.":
+            'Scannen is niet beschikbaar op deze telefoon. Typ het liever in.',
+        "You've used your free statement check. Add what you pay below.":
+            'Je hebt je gratis afschriftcheck al gebruikt. Voeg hieronder toe wat je betaalt.',
+        'You spent {amount} today': 'Je hebt vandaag {amount} uitgegeven',
+        'You spent {amount} since yesterday': 'Je hebt sinds gisteren {amount} uitgegeven',
+        'until {date}': 'tot {date}',
+        "Here's your number.": 'Dit is je getal.',
+        'Add rent or bills': 'Huur of rekeningen toevoegen',
+        'Change rent or bills': 'Huur of rekeningen wijzigen',
+        'a day until {date}': 'per dag tot {date}',
+        '{daily} a day': '{daily} per dag',
+        "How much is in your bank right now? Include what's left of your loan.":
+            'Hoeveel staat er nu op je bank? Tel mee wat er over is van je lening.',
+        'Money you have now': 'Geld dat je nu hebt',
+        'Bank accounts': 'Bankrekeningen',
+        'When does your next student loan land?': 'Wanneer komt je volgende studielening binnen?',
+        'Your money needs to last until then.': 'Je geld moet tot dan meegaan.',
+        'Next loan lands': 'Volgende lening komt binnen',
+        "Your daily number covers anything you don't add here, such as food.":
+            'Je dagbedrag dekt alles wat je hier niet toevoegt, zoals eten.',
+        'Show my daily number': 'Toon mijn dagbedrag',
+    },
+    tr: {
+        'What did you spend today?': 'Bugün ne harcadın?',
+        'Screenshot your banking app: Monzo, Starling, Revolut, Santander or any bank. Up to 6.':
+            'Bankacılık uygulamanın ekran görüntüsünü al: Monzo, Starling, Revolut, Santander veya herhangi bir banka. En fazla 6.',
+        'Type what you spent today or yesterday.': 'Bugün ya da dün harcadığını yaz.',
+        'Stash reads the payments, then deletes the screenshots. We keep only the amount, merchant and date.':
+            'Stash ödemeleri okur, ardından ekran görüntülerini siler. Yalnızca tutarı, işyerini ve tarihi saklarız.',
+        'Privacy': 'Gizlilik',
+        'Remove {merchant}': 'Kaldır: {merchant}',
+        'Total {amount}': 'Toplam {amount}',
+        'See my daily number': 'Günlük tutarımı gör',
+        'Add one by hand': 'Elle bir tane ekle',
+        'Choose screenshots': 'Ekran görüntülerini seç',
+        'Type it instead': 'Bunun yerine yaz',
+        'Nothing yet': 'Henüz bir şey yok',
+        'Reading your screenshots…': 'Ekran görüntülerin okunuyor…',
+        'Finding each payment…': 'Her ödeme bulunuyor…',
+        'Almost there. Long lists can take up to a minute.': 'Neredeyse bitti. Uzun listeler bir dakikaya kadar sürebilir.',
+        'Looks like a repeat': 'Tekrar gibi görünüyor',
+        'Add this one': 'Bunu ekle',
+        'Add these {count}': 'Bu {count} tanesini ekle',
+        'None of these': 'Hiçbiri',
+        'Enter an amount, like 4.50': 'Bir tutar gir, örneğin 4,50',
+        'Add spending': 'Harcamayı ekle',
+        'Food & groceries': 'Yemek ve market',
+        'Getting around': 'Ulaşım',
+        'Going out & fun': 'Dışarı çıkma ve eğlence',
+        'Other spending': 'Diğer harcamalar',
+        'Your free scan has been used. Type it instead.': 'Ücretsiz taramanı kullandın. Bunun yerine yaz.',
+        "We couldn't find spending from today or yesterday in those screenshots. Type it instead.":
+            'Bu ekran görüntülerinde bugüne veya düne ait harcama bulamadık. Bunun yerine yaz.',
+        'Scanning is busy. Try again in a minute, or type it instead.':
+            'Tarama şu an yoğun. Bir dakika sonra tekrar dene ya da bunun yerine yaz.',
+        "We couldn't read those screenshots. Try again, or type it instead.":
+            'Bu ekran görüntülerini okuyamadık. Tekrar dene ya da bunun yerine yaz.',
+        "Scanning isn't available on this phone. Type it instead.": 'Bu telefonda tarama kullanılamıyor. Bunun yerine yaz.',
+        "You've used your free statement check. Add what you pay below.":
+            'Ücretsiz hesap özeti kontrolünü kullandın. Ödediklerini aşağıya ekle.',
+        'You spent {amount} today': 'Bugün {amount} harcadın',
+        'You spent {amount} since yesterday': 'Dünden beri {amount} harcadın',
+        'until {date}': '{date} tarihine kadar',
+        "Here's your number.": 'İşte rakamın.',
+        'Add rent or bills': 'Kira veya fatura ekle',
+        'Change rent or bills': 'Kira veya faturayı değiştir',
+        'a day until {date}': '{date} tarihine kadar günde',
+        '{daily} a day': 'günde {daily}',
+        "How much is in your bank right now? Include what's left of your loan.":
+            'Şu an bankanda ne kadar var? Kredinden kalanı da dahil et.',
+        'Money you have now': 'Şu an sahip olduğun para',
+        'Bank accounts': 'Banka hesapları',
+        'When does your next student loan land?': 'Bir sonraki öğrenci kredin ne zaman yatıyor?',
+        'Your money needs to last until then.': 'Paranın o zamana kadar yetmesi gerekiyor.',
+        'Next loan lands': 'Sonraki kredi yatışı',
+        "Your daily number covers anything you don't add here, such as food.":
+            'Günlük tutarın, buraya eklemediğin her şeyi karşılar; örneğin yemek.',
+        'Show my daily number': 'Günlük tutarımı göster',
+    },
+};

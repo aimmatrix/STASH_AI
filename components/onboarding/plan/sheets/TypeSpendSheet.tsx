@@ -1,0 +1,110 @@
+// components/onboarding/plan/sheets/TypeSpendSheet.tsx
+//
+// "Type it instead": one amount and one of four kinds of spending. Food is
+// already chosen because it is what most students spend on first; the chip is
+// there to correct it, not a question to answer.
+//
+// Same keyboard rules as the money step: the amount field's focus changes its
+// BORDER only (a shadow toggled on a View that holds a TextInput drops the iOS
+// keyboard), the keypad's Done bar is off (PlanSheet already owns one), and the
+// sheet's own KeyboardAvoidingView keeps the button above the pad.
+
+import React, { useState } from 'react';
+import { StyleSheet, View } from 'react-native';
+import { moneyFont, text as textToken } from '../../../../constants/designTokens';
+import { STARTER_CATEGORIES, type StarterCategory } from '../../../../lib/plan/planBudgetBuilder';
+import { parseMoneyInput } from '../../../../lib/parseMoneyInput';
+import { Text } from '../../../Text';
+import { TextInput } from '../../../TextInput';
+import { Chip } from '../ui/Chip';
+import { PlanButton } from '../ui/PlanFooter';
+import { PlanSheet } from '../ui/PlanSheet';
+import { t } from '../ui/format';
+import { planStyles as p } from '../ui/planStyles';
+
+/** The same ceiling isValidPlanSpend enforces. */
+export const MAX_TYPED_SPEND = 10_000_000;
+
+/** A typed amount the plan will accept: a number above 0 and at most 10,000,000. */
+export function typedSpendAmount(raw: string): number | null {
+    const amount = parseMoneyInput(raw);
+    return Number.isFinite(amount) && amount > 0 && amount <= MAX_TYPED_SPEND ? amount : null;
+}
+
+export interface TypeSpendSheetProps {
+    visible: boolean;
+    onClose: () => void;
+    currencySymbol: string;
+    /** `label` is the chip's English label, stored as the spend's merchant. */
+    onAdd: (entry: { amount: number; category: StarterCategory; label: string }) => void;
+}
+
+export function TypeSpendSheet({ visible, onClose, currencySymbol, onAdd }: TypeSpendSheetProps) {
+    const [amountText, setAmountText] = useState('');
+    const [category, setCategory] = useState<StarterCategory>('Food');
+    const [focused, setFocused] = useState(false);
+
+    // A fresh sheet every time it opens: a half-typed amount is not an answer.
+    React.useEffect(() => {
+        if (!visible) return;
+        setAmountText('');
+        setCategory('Food');
+    }, [visible]);
+
+    const amount = typedSpendAmount(amountText);
+    const bad = amount === null && amountText.trim() !== '';
+    const chosen = STARTER_CATEGORIES.find((c) => c.category === category) ?? STARTER_CATEGORIES[0];
+
+    return (
+        <PlanSheet visible={visible} onClose={onClose} title="What did you spend today?">
+            <View style={p.stack8}>
+                <Text style={p.label}>How much?</Text>
+                <View style={[p.field, p.fieldMoney, focused && !bad && p.fieldFocus, bad && p.fieldError]}>
+                    <Text style={styles.symbol} translate={false}>{currencySymbol}</Text>
+                    <TextInput
+                        style={[p.fieldInput, styles.input]}
+                        value={amountText}
+                        onChangeText={setAmountText}
+                        onFocus={() => setFocused(true)}
+                        onBlur={() => setFocused(false)}
+                        keyboardType="decimal-pad"
+                        placeholder="0"
+                        placeholderTextColor={textToken.weekday}
+                        accessibilityLabel={t('How much?')}
+                        doneAccessory={false}
+                        autoFocus
+                    />
+                </View>
+                {bad ? <Text style={p.labelDanger}>Enter an amount, like 4.50</Text> : null}
+            </View>
+
+            <View style={p.wrapRow}>
+                {STARTER_CATEGORIES.map((c) => (
+                    <Chip
+                        key={c.category}
+                        label={c.label}
+                        selected={c.category === category}
+                        onPress={() => setCategory(c.category)}
+                        accessibilityLabel={t(c.label)}
+                    />
+                ))}
+            </View>
+
+            <View style={p.stack8}>
+                <PlanButton
+                    title="Add spending"
+                    onPress={() => { if (amount !== null) onAdd({ amount, category: chosen.category, label: chosen.label }); }}
+                    disabled={amount === null}
+                />
+                <PlanButton title="Cancel" onPress={onClose} variant="quiet" />
+            </View>
+        </PlanSheet>
+    );
+}
+
+const styles = StyleSheet.create({
+    symbol: { fontFamily: moneyFont, fontSize: 28, lineHeight: 34, color: textToken.secondary },
+    input: { fontFamily: moneyFont, fontSize: 30, lineHeight: 36 },
+});
+
+export default TypeSpendSheet;

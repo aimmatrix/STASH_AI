@@ -1,6 +1,6 @@
 // components/onboarding/plan/screens/MoneyTodayScreen.tsx
 //
-// Q1 of 3 — "How much do you have today?"
+// Q1 of 3 — "How much is in your bank right now?"
 //
 // Two keyboard rules this screen exists to respect:
 //  · the field and the Continue button sit inside a KeyboardAvoidingView so the
@@ -18,12 +18,10 @@
 // 0 is a valid answer ("0 is fine if that's where you are"), so the Continue
 // gate tests for *unparseable*, never for falsy.
 //
-// One question is on screen at a time. The budget question does not exist until
-// the balance parses — asking "do you already have a budget?" beside an empty
-// money field is two decisions at once, and the second one cannot be answered
-// without the first. The timeline that used to sit at the bottom is gone too:
-// it had nothing to plot yet (no end date until Q2) and it returns on the
-// payments and reveal screens where it does.
+// One question: what is in the bank right now, loan included. The budget
+// question that used to follow it is gone (D18); the plan uses the whole
+// balance. Today's spending has already left that balance, so the spend step
+// shows it without taking it off a second time (D1 = A).
 
 import React from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
@@ -31,14 +29,13 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ChevronDown } from 'lucide-react-native';
 import { border, moneyFont, radius, surface, text as textToken } from '../../../../constants/designTokens';
 import type { PlanGoal } from '../types';
-import { Chip } from '../ui/Chip';
 import { Pressable } from '../../../Pressable';
 import { Text } from '../../../Text';
 import { TextInput } from '../../../TextInput';
 import { PlanButton, PlanFooter } from '../ui/PlanFooter';
 import { StepHeader } from '../ui/StepHeader';
 import { Rise, riseDelay } from '../ui/Rise';
-import { formatMoney, tf } from '../ui/format';
+import { t } from '../ui/format';
 import { planStyles as p } from '../ui/planStyles';
 
 export interface MoneyTodayScreenProps {
@@ -46,11 +43,6 @@ export interface MoneyTodayScreenProps {
     currencyCode: string;
     onOpenLocale: () => void;
     goal?: PlanGoal;
-    budgetText?: string;
-    budget: number | null;
-    buildBudget: boolean;
-    onChooseBuilder: () => void;
-    onChangeBudget: (raw: string | undefined) => void;
     /** Raw text exactly as typed, so back navigation restores it verbatim. */
     balanceText: string;
     onChangeBalance: (raw: string) => void;
@@ -68,11 +60,6 @@ export function MoneyTodayScreen({
     currencyCode,
     onOpenLocale,
     goal,
-    budgetText,
-    budget,
-    buildBudget,
-    onChooseBuilder,
-    onChangeBudget,
     balanceText,
     onChangeBalance,
     balance,
@@ -84,11 +71,10 @@ export function MoneyTodayScreen({
     const insets = useSafeAreaInsets();
     const [focused, setFocused] = React.useState(false);
 
-    // Both errors stay quiet until there is something to say — text that will
+    // The error stays quiet until there is something to say — text that will
     // not parse, or a Continue that has already been refused. An empty field
     // nobody has acted on yet is not a mistake, so it is not marked as one.
     const balanceBad = balance === null && (balanceText.trim() !== '' || refused);
-    const budgetBad = budget === null && budgetText !== undefined && (budgetText.trim() !== '' || refused);
 
     return (
         <View style={p.screen}>
@@ -108,14 +94,14 @@ export function MoneyTodayScreen({
                     <Rise>
                         <View style={p.stack10}>
                             <Text style={p.h1}>{goal === 'aside' ? 'Let’s leave some money for you.' : goal === 'control' ? 'You choose what you spend.' : 'Let’s make your money last.'}</Text>
-                            <Text style={p.body16}>Start with what you have right now.</Text>
+                            <Text style={p.body16}>How much is in your bank right now? Include what&apos;s left of your loan.</Text>
                         </View>
                     </Rise>
 
                     <Rise delay={riseDelay(1)}>
                     <View style={p.stack8}>
                         <View style={styles.labelRow}>
-                            <Text style={p.label}>Money available today</Text>
+                            <Text style={p.label}>Money you have now</Text>
                             <Pressable
                                 onPress={onOpenLocale}
                                 hitSlop={10}
@@ -147,7 +133,7 @@ export function MoneyTodayScreen({
                                 keyboardType="decimal-pad"
                                 placeholder="0"
                                 placeholderTextColor={textToken.weekday}
-                                accessibilityLabel="Money available today"
+                                accessibilityLabel={t('Money you have now')}
                                 doneAccessory={false}
                             />
                         </View>
@@ -169,45 +155,10 @@ export function MoneyTodayScreen({
                         </Pressable>
                     </View>
                     </Rise>
-
-                    {balance === null ? null : (
-                    <Rise delay={riseDelay(2)}>
-                    <View style={p.stack10}>
-                        <Text style={p.bodyStrong}>Do you already have a budget?</Text>
-                        <View style={p.wrapRow}>
-                            <Chip label="Help me create one" selected={buildBudget} onPress={onChooseBuilder} />
-                            <Chip label="Use it all" selected={!buildBudget && budgetText === undefined} onPress={() => onChangeBudget(undefined)} />
-                            <Chip label="Set my own amount" selected={!buildBudget && budgetText !== undefined} onPress={() => onChangeBudget(budgetText ?? '')} />
-                        </View>
-                        {!buildBudget && budgetText !== undefined ? (
-                            <View style={p.stack8}>
-                                <Text style={p.label}>My budget, including bills</Text>
-                                <View style={[p.field, p.fieldMoney]}>
-                                    <Text style={styles.symbol} translate={false}>{currencySymbol}</Text>
-                                    <TextInput style={[p.fieldInput, styles.input]} value={budgetText}
-                                        onChangeText={onChangeBudget} keyboardType="decimal-pad" placeholder="0"
-                                        accessibilityLabel="My budget, including bills" doneAccessory={false} />
-                                </View>
-                                {budgetBad ? (
-                                    <Text style={p.labelDanger}>Choose an amount from zero up to your available balance.</Text>
-                                ) : null}
-                            </View>
-                        ) : null}
-                        {buildBudget ? null : (
-                            <Text style={p.label}>This covers bills due during your plan and everyday spending.</Text>
-                        )}
-                        {balance !== null && budget !== null && balance > budget ? (
-                            <Text style={p.labelAccent} translate={false}>
-                                {tf('{amount} stays outside your plan.', { '{amount}': formatMoney(balance - budget, currencySymbol) })}
-                            </Text>
-                        ) : null}
-                    </View>
-                    </Rise>
-                    )}
                 </ScrollView>
 
                 <PlanFooter>
-                    <PlanButton title="Continue" onPress={onContinue} off={balance === null || budget === null} />
+                    <PlanButton title="Continue" onPress={onContinue} off={balance === null} />
                 </PlanFooter>
             </KeyboardAvoidingView>
         </View>
