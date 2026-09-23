@@ -30,13 +30,16 @@ import { STATEMENT_SCAN_SOURCE } from '../transactionSource';
 import { TXN_EXTERNAL_ID_PREFIX, isDuplicateTxnInsertError } from '../txnIdempotency';
 
 const STARTING_BALANCE_MERCHANT = 'Starting Balance';
+
 /**
- * One per user: the (user_id, external_id) dedup index refuses a second copy
- * when two saves race past the check-before-insert read. Deliberately outside
- * the `local:` namespace, so no spend id (isValidPlanSpend) and no
- * spendIdsSent cleanup below can ever match it.
+ * When a spend happened: local noon on its day, or now if that is earlier. A
+ * spend dated today and saved in the morning would otherwise sit in the
+ * future, where readers bounded by now skip it and it sorts above anything
+ * logged later that morning.
  */
-export const STARTING_BALANCE_EXTERNAL_ID = 'plan:starting-balance';
+function spendCreatedAt(dateISO: string): string {
+    return new Date(Math.min(new Date(`${dateISO}T12:00:00`).getTime(), Date.now())).toISOString();
+}
 
 export async function savePlan(
     userId: string,
@@ -62,8 +65,16 @@ export async function savePlan(
             }
         }
         // A bad spend row is dropped, never a reason to fail the whole save.
+        // So is a second row with the same id (the first wins): it would count
+        // twice in the Starting Balance but land once, and the ledger would no
+        // longer net back to the typed balance.
         const draftSpends = Array.isArray(draft.spends) ? draft.spends : [];
-        const spends = draftSpends.filter(s => isValidPlanSpend(s, today)).slice(0, MAX_PLAN_SPENDS);
+        const spendIds = new Set<string>();
+        const spends = draftSpends.filter(s => {
+            if (!isValidPlanSpend(s, today) || spendIds.has(s.id)) return false;
+            spendIds.add(s.id);
+            return true;
+        }).slice(0, MAX_PLAN_SPENDS);
         if (spends.length !== draftSpends.length) {
             console.warn('[planPersist] dropped invalid spends', { dropped: draftSpends.length - spends.length });
         }
@@ -99,9 +110,7 @@ export async function savePlan(
         // MUST run before the profile update (the insert trigger sets the
         // balance, the profile seed trigger then reaffirms the same value
         // rather than doubling it) and MUST set `type` or the balance trigger
-        // no-ops. Check-before-insert keeps a retry from doubling the wallet;
-        // the external_id keeps two concurrent saves (autoSaveOnSignIn
-        // re-firing after a navigator remount) from doing it.
+        // no-ops. Check-before-insert keeps a retry from doubling the wallet.
         const { data: existingTx, error: balanceReadError } = await supabase
             .from('transactions').select('id').eq('user_id', userId)
             .eq('merchant', STARTING_BALANCE_MERCHANT).limit(1);
@@ -130,16 +139,8 @@ export async function savePlan(
         } else if (startingAmount !== 0) {
             const { error } = await supabase.from('transactions').insert({
                 ...startingRow, user_id: userId, merchant: STARTING_BALANCE_MERCHANT,
-                external_id: STARTING_BALANCE_EXTERNAL_ID,
             });
-            if (error) {
-                // Another save inserted it after our read. Bring that row up
-                // to this draft's amount and date rather than add a second.
-                if (!isDuplicateTxnInsertError(error, { sentExternalId: true })) throw error;
-                const { error: updateError } = await supabase.from('transactions').update(startingRow)
-                    .eq('user_id', userId).eq('external_id', STARTING_BALANCE_EXTERNAL_ID);
-                if (updateError) throw updateError;
-            }
+            if (error) throw error;
         }
 
         // ── Spends from the spend step ────────────────────────────────────
@@ -166,7 +167,7 @@ export async function savePlan(
                 type: 'expense',
                 merchant: s.merchant.trim(),
                 category: s.category,
-                created_at: new Date(`${s.dateISO}T12:00:00`).toISOString(),
+                created_at: spendCreatedAt(s.dateISO),
                 source: s.source === 'scan' ? STATEMENT_SCAN_SOURCE : 'manual',
                 external_id: s.id,
                 is_verified: true,

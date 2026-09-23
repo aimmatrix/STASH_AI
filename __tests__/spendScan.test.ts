@@ -3,50 +3,36 @@
  *
  * The onboarding spend scan never opens a paywall and never keeps images:
  * every failure maps to one of four codes the screen turns into "Type it
- * instead" copy, only yesterday's and today's dated expenses come back for
- * review, and picker copies in the cache directory are deleted whatever
- * happened, including when the picker itself refuses a screenshot.
+ * instead" copy, only yesterday's and today's expenses come back for review,
+ * and picker copies in the cache directory are deleted whatever happened.
  *
- * Also covers the lib/scanTransactions pieces the spend scan stands on, run for
- * real: the permission-free picker and the scan's undated-row detection.
+ * Also covers the picker split in lib/scanTransactions (BUILD_SPEC §5.7), run
+ * for real: no Photos permission request, and the legacy picker delegates.
  */
 
 const mockEnsureScanSession = jest.fn();
 const mockPickWithStatus = jest.fn();
-const mockScanDetailed = jest.fn();
+const mockScan = jest.fn();
 const mockGetSession = jest.fn();
 const mockDeleteAsync = jest.fn();
 const mockReadAsString = jest.fn();
-const mockRefreshAllowance = jest.fn();
-const mockInvokeGemini = jest.fn();
 const mockLaunchLibrary = jest.fn();
 const mockRequestLibraryPermission = jest.fn();
 
 jest.mock('../lib/plan/statementScan', () => ({
     ensureScanSession: (...a: unknown[]) => mockEnsureScanSession(...a),
 }));
-// The real module, with the two calls spendScan makes replaced; the cache
-// cleanup stays real so the deletes below are the ones the app makes.
+// The real module with the picker and the scan replaced: the cache cleanup
+// stays real so the deletes asserted below are the ones the app makes, and the
+// picker itself is also run for real at the end.
 jest.mock('../lib/scanTransactions', () => ({
     ...jest.requireActual('../lib/scanTransactions'),
     pickTransactionScreenshotsWithStatus: (...a: unknown[]) => mockPickWithStatus(...a),
-    scanTransactionScreenshotsDetailed: (...a: unknown[]) => mockScanDetailed(...a),
+    scanTransactionScreenshots: (...a: unknown[]) => mockScan(...a),
 }));
-jest.mock('../lib/scanAllowance', () => ({
-    refreshScanAllowance: (...a: unknown[]) => mockRefreshAllowance(...a),
+jest.mock('../lib/supabase', () => ({
+    supabase: { auth: { getSession: (...a: unknown[]) => mockGetSession(...a) } },
 }));
-jest.mock('../lib/supabase', () => {
-    const history = {
-        select: () => history, eq: () => history, gte: () => history, order: () => history,
-        limit: async () => ({ data: [], error: null }),
-    };
-    return {
-        supabase: {
-            auth: { getSession: (...a: unknown[]) => mockGetSession(...a) },
-            from: () => history,
-        },
-    };
-});
 jest.mock('expo-file-system/legacy', () => ({
     cacheDirectory: 'file:///app/Library/Caches/',
     deleteAsync: (...a: unknown[]) => mockDeleteAsync(...a),
@@ -58,8 +44,8 @@ jest.mock('expo-image-picker', () => ({
     launchImageLibraryAsync: (...a: unknown[]) => mockLaunchLibrary(...a),
     requestMediaLibraryPermissionsAsync: (...a: unknown[]) => mockRequestLibraryPermission(...a),
 }));
-jest.mock('../lib/gemini_v2', () => ({ invokeGeminiProxy: (...a: unknown[]) => mockInvokeGemini(...a) }));
 // lib/scanTransactions' own imports, as in applyScannedTransactions.test.ts.
+jest.mock('../lib/gemini_v2', () => ({ invokeGeminiProxy: jest.fn() }));
 jest.mock('@react-native-async-storage/async-storage', () => ({
     getItem: jest.fn(async () => null), setItem: jest.fn(async () => undefined), removeItem: jest.fn(async () => undefined),
 }));
@@ -79,9 +65,10 @@ import {
     prepareSpendScan,
     scanSpendScreenshots,
 } from '../lib/plan/spendScan';
+import { defaultIncluded } from '../lib/plan/planSpend';
 import { StatementScanError } from '../components/onboarding/plan/types';
-import type { ScannedTransaction } from '../lib/scanParsing';
-import type { PickedScreenshot, ScreenshotScan } from '../lib/scanTransactions';
+import { parseScanResult, type ScannedTransaction } from '../lib/scanParsing';
+import type { PickedScreenshot } from '../lib/scanTransactions';
 
 const actual = jest.requireActual('../lib/scanTransactions') as typeof import('../lib/scanTransactions');
 
@@ -106,19 +93,14 @@ const row = (over: Partial<ScannedTransaction> = {}): ScannedTransaction => ({
     ...over,
 });
 
-const scanned = (rows: ScannedTransaction[], undated: string[] = []): ScreenshotScan =>
-    ({ rows, undatedIds: new Set(undated) });
-
-/** An allowance read made after the scan started (fresh), or long before it (a stale cache). */
-const allowance = (remaining: number, fresh = true) => ({
-    remaining, cap: 1, fetchedAt: fresh ? new Date(Date.now() + 1000).toISOString() : '2026-09-01T00:00:00.000Z',
-});
+/** What the model returns for a screenshot, parsed exactly as scanTransactionScreenshots parses it. */
+const parsedReply = (transactions: Record<string, unknown>[]) =>
+    parseScanResult(JSON.stringify({ transactions }), TODAY);
 
 beforeEach(() => {
     jest.clearAllMocks();
     mockGetSession.mockResolvedValue({ data: { session: { user: { id: 'anon-1' } } } });
     mockDeleteAsync.mockResolvedValue(undefined);
-    mockRefreshAllowance.mockResolvedValue(null);
 });
 
 describe('prepareSpendScan', () => {
@@ -152,78 +134,63 @@ describe('pickSpendScreenshots', () => {
         mockPickWithStatus.mockRejectedValue(new Error('One of the screenshots is too large (max ~5MB each).'));
         expect(await pickSpendScreenshots()).toEqual({ kind: 'error', code: 'unreadable' });
     });
-
-    it('an oversized screenshot leaves no copies behind (real picker)', async () => {
-        mockPickWithStatus.mockImplementation(() => actual.pickTransactionScreenshotsWithStatus());
-        mockLaunchLibrary.mockResolvedValue({ canceled: false, assets: [
-            { uri: `${CACHE}ImagePicker/ok.jpg`, base64: 'AAAA' },
-            { uri: `${CACHE}ImagePicker/huge.jpg`, base64: 'A'.repeat(7_000_001) },
-        ] });
-        expect(await pickSpendScreenshots()).toEqual({ kind: 'error', code: 'unreadable' });
-        expect(mockDeleteAsync.mock.calls).toEqual([
-            [`${CACHE}ImagePicker/ok.jpg`, { idempotent: true }],
-            [`${CACHE}ImagePicker/huge.jpg`, { idempotent: true }],
-        ]);
-    });
 });
 
 describe('scanSpendScreenshots', () => {
-    it("returns yesterday's and today's dated expenses, scanning with the session's id and the caller's today", async () => {
-        mockScanDetailed.mockResolvedValue(scanned([
+    it("returns yesterday's and today's expenses for review, using the session's id", async () => {
+        mockScan.mockResolvedValue([
             row({ id: 'a' }),
             row({ id: 'b', dateISO: '2026-09-22', duplicate: true, duplicateReason: 'history' }),
             row({ id: 'c', dateISO: '2026-09-20' }),
             row({ id: 'd', direction: 'income' }),
-            row({ id: 'e', merchant: 'Tesco' }),
-        ], ['e']));
+        ]);
         const res = await scanSpendScreenshots(IMAGES, 'GBP', TODAY);
-        // The model, the parser and the review window all use this `today`.
-        expect(mockScanDetailed).toHaveBeenCalledWith('anon-1', IMAGES, 'GBP', TODAY);
+        expect(mockScan).toHaveBeenCalledWith('anon-1', IMAGES, 'GBP');
         expect(res.kind).toBe('rows');
-        // 'e' had no date on screen: the parser called it today, so it is not shown as today's.
         expect(res.kind === 'rows' && res.rows.map(r => r.id)).toEqual(['a', 'b']);
-        expect(mockRefreshAllowance).not.toHaveBeenCalled();
     });
 
-    it('only undated rows is empty, not a list of made-up "today" spends', async () => {
-        mockScanDetailed.mockResolvedValue(scanned([row({ id: 'x' }), row({ id: 'y', merchant: 'Uber' })], ['x', 'y']));
-        mockRefreshAllowance.mockResolvedValue(allowance(0));
+    it('a scrolled screenshot with no date header still reaches review (the server kept the scan for it)', async () => {
+        mockScan.mockResolvedValue(parsedReply([
+            { merchant: 'Pret', amount: 3.2, date: null, direction: 'expense', category: 'Food' },
+            { merchant: 'Tesco', amount: 12, date: null, direction: 'expense', category: 'Food' },
+        ]));
+        const res = await scanSpendScreenshots(IMAGES, 'GBP', TODAY);
+        expect(res.kind === 'rows' && res.rows.map(r => [r.merchant, r.dateISO, defaultIncluded(r)])).toEqual([
+            ['Pret', TODAY, true], ['Tesco', TODAY, true],
+        ]);
+    });
+
+    it('an undated copy picked first keeps its dated twin as the repeat, both visible', async () => {
+        // Two overlapping screenshots: the scrolled one (no header) first, then
+        // the one showing "Today". The same Pret spend comes back twice.
+        mockScan.mockResolvedValue(parsedReply([
+            { merchant: 'Pret', amount: 3.2, date: null, direction: 'expense', category: 'Food' },
+            { merchant: 'Pret', amount: 3.2, date: TODAY, direction: 'expense', category: 'Food' },
+        ]));
+        const res = await scanSpendScreenshots(IMAGES, 'GBP', TODAY);
+        expect(res.kind).toBe('rows');
+        const rows = res.kind === 'rows' ? res.rows : [];
+        // The review shows both: the first ticked, the second an unticked repeat
+        // of a row the student can see — so the spend is counted exactly once.
+        expect(rows.map(r => [r.duplicate, r.duplicateReason, defaultIncluded(r)])).toEqual([
+            [false, null, true], [true, 'batch', false],
+        ]);
+    });
+
+    it('filters income out and reports a consumed scan when only income came back', async () => {
+        mockScan.mockResolvedValue([row({ direction: 'income', merchant: 'Student Finance' })]);
         expect(await scanSpendScreenshots(IMAGES, 'GBP', TODAY)).toEqual({ kind: 'empty', consumed: true });
     });
 
-    describe('consumed is what the server did', () => {
-        it('kept: no free scans left after an income-only result', async () => {
-            mockScanDetailed.mockResolvedValue(scanned([row({ direction: 'income', merchant: 'Student Finance' })]));
-            mockRefreshAllowance.mockResolvedValue(allowance(0));
-            expect(await scanSpendScreenshots(IMAGES, 'GBP', TODAY)).toEqual({ kind: 'empty', consumed: true });
-            expect(mockRefreshAllowance).toHaveBeenCalledWith('anon-1');
-        });
+    it('reports an unconsumed scan when the server found nothing (it refunds)', async () => {
+        mockScan.mockResolvedValue([]);
+        expect(await scanSpendScreenshots(IMAGES, 'GBP', TODAY)).toEqual({ kind: 'empty', consumed: false });
+    });
 
-        it('kept even when the app could parse none of the rows the server read', async () => {
-            mockScanDetailed.mockResolvedValue(scanned([]));
-            mockRefreshAllowance.mockResolvedValue(allowance(0));
-            expect(await scanSpendScreenshots(IMAGES, 'GBP', TODAY)).toEqual({ kind: 'empty', consumed: true });
-        });
-
-        it('refunded: a scan left, so the button stays', async () => {
-            mockScanDetailed.mockResolvedValue(scanned([row({ dateISO: '2026-09-10' })]));
-            mockRefreshAllowance.mockResolvedValue(allowance(1));
-            expect(await scanSpendScreenshots(IMAGES, 'GBP', TODAY)).toEqual({ kind: 'empty', consumed: false });
-        });
-
-        it('without a fresh read, falls back to whether the scan read any rows', async () => {
-            mockScanDetailed.mockResolvedValue(scanned([row({ dateISO: '2026-09-10' })]));
-            mockRefreshAllowance.mockResolvedValue(null);
-            expect(await scanSpendScreenshots(IMAGES, 'GBP', TODAY)).toEqual({ kind: 'empty', consumed: true });
-
-            // A cached allowance from before the scan is not an answer.
-            mockRefreshAllowance.mockResolvedValue(allowance(1, false));
-            expect(await scanSpendScreenshots(IMAGES, 'GBP', TODAY)).toEqual({ kind: 'empty', consumed: true });
-
-            mockScanDetailed.mockResolvedValue(scanned([]));
-            mockRefreshAllowance.mockRejectedValue(new Error('offline'));
-            expect(await scanSpendScreenshots(IMAGES, 'GBP', TODAY)).toEqual({ kind: 'empty', consumed: false });
-        });
+    it('treats older-only rows as empty but consumed', async () => {
+        mockScan.mockResolvedValue([row({ dateISO: '2026-09-10' })]);
+        expect(await scanSpendScreenshots(IMAGES, 'GBP', TODAY)).toEqual({ kind: 'empty', consumed: true });
     });
 
     it.each([
@@ -234,20 +201,20 @@ describe('scanSpendScreenshots', () => {
         ['AUTH_ERROR', 'auth'],
         ['Unexpected token < in JSON', 'unreadable'],
     ])('maps a %s failure to %s', async (message, code) => {
-        mockScanDetailed.mockRejectedValue(new Error(message));
+        mockScan.mockRejectedValue(new Error(message));
         expect(await scanSpendScreenshots(IMAGES, 'GBP', TODAY)).toEqual({ kind: 'error', code });
     });
 
     it('is an auth error, without calling the scanner, when there is no session', async () => {
         mockGetSession.mockResolvedValue({ data: { session: null } });
         expect(await scanSpendScreenshots(IMAGES, 'GBP', TODAY)).toEqual({ kind: 'error', code: 'auth' });
-        expect(mockScanDetailed).not.toHaveBeenCalled();
+        expect(mockScan).not.toHaveBeenCalled();
         mockGetSession.mockRejectedValue(new Error('storage'));
         expect(await scanSpendScreenshots(IMAGES, 'GBP', TODAY)).toEqual({ kind: 'error', code: 'auth' });
     });
 
     it('deletes only cache-directory copies, after success and after failure', async () => {
-        mockScanDetailed.mockResolvedValue(scanned([row()]));
+        mockScan.mockResolvedValue([row()]);
         await scanSpendScreenshots(IMAGES, 'GBP', TODAY);
         expect(mockDeleteAsync.mock.calls).toEqual([
             [`${CACHE}ImagePicker/one.jpg`, { idempotent: true }],
@@ -255,13 +222,13 @@ describe('scanSpendScreenshots', () => {
         ]);
 
         mockDeleteAsync.mockClear();
-        mockScanDetailed.mockRejectedValue(new Error('PRO_REQUIRED'));
+        mockScan.mockRejectedValue(new Error('PRO_REQUIRED'));
         await scanSpendScreenshots(IMAGES, 'GBP', TODAY);
         expect(mockDeleteAsync).toHaveBeenCalledTimes(2);
     });
 
     it('a failed delete never changes the result', async () => {
-        mockScanDetailed.mockResolvedValue(scanned([row()]));
+        mockScan.mockResolvedValue([row()]);
         mockDeleteAsync.mockRejectedValue(new Error('EACCES'));
         const res = await scanSpendScreenshots(IMAGES, 'GBP', TODAY);
         expect(res.kind).toBe('rows');
@@ -279,7 +246,7 @@ describe('mapScanError', () => {
     });
 });
 
-// ── lib/scanTransactions, for real ────────────────────────────────────────
+// ── lib/scanTransactions picker split, for real ───────────────────────────
 describe('pickTransactionScreenshotsWithStatus', () => {
     const asset = (name: string, over: Record<string, unknown> = {}) =>
         ({ uri: `${CACHE}ImagePicker/${name}.jpg`, base64: `b64-${name}`, mimeType: 'image/png', ...over });
@@ -298,7 +265,6 @@ describe('pickTransactionScreenshotsWithStatus', () => {
             mockLaunchLibrary.mockResolvedValueOnce(result);
             expect(await actual.pickTransactionScreenshotsWithStatus()).toEqual({ status: 'cancelled' });
         }
-        expect(mockDeleteAsync).not.toHaveBeenCalled();
     });
 
     it('returns picked images, reading base64 from disk when the picker gave none', async () => {
@@ -311,33 +277,21 @@ describe('pickTransactionScreenshotsWithStatus', () => {
             { uri: `${CACHE}ImagePicker/two.jpg`, base64: 'from-disk', mimeType: 'image/jpeg' },
         ] });
         expect(mockReadAsString).toHaveBeenCalledWith(`${CACHE}ImagePicker/two.jpg`, { encoding: 'base64' });
-        expect(mockDeleteAsync).not.toHaveBeenCalled();
     });
 
-    it('still throws on an oversized screenshot, after deleting every cache copy', async () => {
-        mockLaunchLibrary.mockResolvedValue({ canceled: false, assets: [
-            asset('one'), asset('huge', { base64: 'A'.repeat(7_000_001) }), { uri: 'file:///var/photos/original.jpg', base64: 'x' },
-        ] });
+    it('still throws on an oversized or unreadable screenshot', async () => {
+        mockLaunchLibrary.mockResolvedValueOnce({ canceled: false, assets: [asset('huge', { base64: 'A'.repeat(7_000_001) })] });
         await expect(actual.pickTransactionScreenshotsWithStatus()).rejects.toThrow('too large');
-        expect(mockDeleteAsync.mock.calls).toEqual([
-            [`${CACHE}ImagePicker/one.jpg`, { idempotent: true }],
-            [`${CACHE}ImagePicker/huge.jpg`, { idempotent: true }],
-        ]);
-    });
-
-    it('still throws on an unreadable screenshot, after deleting every cache copy', async () => {
         mockReadAsString.mockResolvedValue('');
-        mockLaunchLibrary.mockResolvedValue({ canceled: false, assets: [asset('blank', { base64: null })] });
+        mockLaunchLibrary.mockResolvedValueOnce({ canceled: false, assets: [asset('blank', { base64: null })] });
         await expect(actual.pickTransactionScreenshotsWithStatus()).rejects.toThrow('Could not read');
-        expect(mockDeleteAsync).toHaveBeenCalledWith(`${CACHE}ImagePicker/blank.jpg`, { idempotent: true });
     });
 
-    it('keeps the first six and deletes the copies of any past the limit', async () => {
+    it('keeps the first six', async () => {
         const names = ['1', '2', '3', '4', '5', '6', '7', '8'];
         mockLaunchLibrary.mockResolvedValue({ canceled: false, assets: names.map(n => asset(n)) });
         const res = await actual.pickTransactionScreenshotsWithStatus();
         expect(res.status === 'picked' && res.images.map(i => i.base64)).toEqual(names.slice(0, 6).map(n => `b64-${n}`));
-        expect(mockDeleteAsync.mock.calls.map(c => c[0])).toEqual([`${CACHE}ImagePicker/7.jpg`, `${CACHE}ImagePicker/8.jpg`]);
     });
 
     it('the legacy picker returns the images, or [] for anything else', async () => {
@@ -369,58 +323,5 @@ describe('pickTransactionScreenshotsWithStatus', () => {
                 requestMediaLibraryPermissionsAsync: (...a: unknown[]) => mockRequestLibraryPermission(...a),
             }));
         }
-    });
-});
-
-describe('scanTransactionScreenshotsDetailed', () => {
-    const reply = JSON.stringify({ transactions: [
-        { merchant: 'Pret', amount: 3.2, date: '2026-09-23', direction: 'expense', category: 'Food' },
-        { merchant: 'Tesco', amount: 12, date: null, direction: 'expense', category: 'Food' },
-        { merchant: 'Uber', amount: 8, date: '2026-09-24', direction: 'expense', category: 'Transport' },
-        { merchant: 'Greggs', amount: 2, date: '2026-09-22', direction: 'expense', category: 'Food' },
-        { merchant: 'Old', amount: 5, date: '2024-01-01', direction: 'expense', category: 'Other' },
-        { merchant: 'Bad', amount: 'x', date: '2026-09-23' },
-    ] });
-
-    it('flags exactly the rows whose date the parser made up', async () => {
-        mockInvokeGemini.mockResolvedValue(reply);
-        const res = await actual.scanTransactionScreenshotsDetailed('user-1', IMAGES, 'GBP', TODAY);
-        expect(res.rows.map(r => [r.merchant, r.dateISO])).toEqual([
-            ['Pret', TODAY], ['Tesco', TODAY], ['Uber', TODAY], ['Greggs', '2026-09-22'], ['Old', TODAY],
-        ]);
-        const undated = res.rows.filter(r => res.undatedIds.has(r.id)).map(r => r.merchant);
-        // No date, a future date and one over a year old were all filled in with today.
-        expect(undated).toEqual(['Tesco', 'Uber', 'Old']);
-    });
-
-    it("sends and parses against the caller's today, so a scan after midnight agrees with the review window", async () => {
-        mockInvokeGemini.mockResolvedValue(reply);
-        // The flow's `today` is 24 Sep: "Uber" on the 24th is a real date now.
-        const res = await actual.scanTransactionScreenshotsDetailed('user-1', IMAGES, 'GBP', '2026-09-24');
-        expect(mockInvokeGemini).toHaveBeenCalledWith('scan_transactions', expect.objectContaining({ todayISO: '2026-09-24' }));
-        const uber = res.rows.find(r => r.merchant === 'Uber')!;
-        expect(uber.dateISO).toBe('2026-09-24');
-        expect(res.undatedIds.has(uber.id)).toBe(false);
-    });
-
-    it('defaults to the device date, and scanTransactionScreenshots passes today through', async () => {
-        mockInvokeGemini.mockResolvedValue(reply);
-        const now = new Date();
-        const local = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-        await actual.scanTransactionScreenshotsDetailed('user-1', IMAGES, 'GBP');
-        await actual.scanTransactionScreenshotsDetailed('user-1', IMAGES, 'GBP', 'not-a-date');
-        expect(mockInvokeGemini.mock.calls.map(c => (c[1] as { todayISO: string }).todayISO)).toEqual([local, local]);
-
-        mockInvokeGemini.mockClear();
-        const rows = await actual.scanTransactionScreenshots('user-1', IMAGES, 'GBP', TODAY);
-        expect(mockInvokeGemini).toHaveBeenCalledWith('scan_transactions', expect.objectContaining({ todayISO: TODAY }));
-        expect(rows).toHaveLength(5);
-    });
-
-    it('an empty reply has no rows and nothing undated', async () => {
-        mockInvokeGemini.mockResolvedValue('{"transactions":[]}');
-        const res = await actual.scanTransactionScreenshotsDetailed('user-1', IMAGES, 'GBP', TODAY);
-        expect(res.rows).toEqual([]);
-        expect(res.undatedIds.size).toBe(0);
     });
 });

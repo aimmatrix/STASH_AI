@@ -11,7 +11,7 @@
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { PLAN_DRAFT_KEY, PLAN_SCREEN_ORDER, type PlanDraft } from '../../components/onboarding/plan/types';
+import { PLAN_DRAFT_KEY, PLAN_SCREEN_ORDER, type PlanDraft, type PlanSpend } from '../../components/onboarding/plan/types';
 import { planDate } from '../plannedCashflows';
 import { isStarterAmounts } from './planBudgetBuilder';
 import { targetEndDate } from './planMath';
@@ -99,16 +99,25 @@ export async function readPlanDraft(): Promise<PlanDraft | null> {
             !['rent', 'bill', 'other'].includes(p.kind) || !['manual', 'statement'].includes(p.source))) return null;
         // Spend-step fields. Legacy drafts have none of them, and a bad row is
         // dropped on its own — never a reason to null the draft and lose the
-        // balance, dates and payments the student already typed.
+        // balance, dates and payments the student already typed. A repeated
+        // spend id keeps its first row only (savePlan would count it twice).
         const rawSpends: unknown = parsed.spends;
+        const spendIds = new Set<string>();
         parsed.spends = Array.isArray(rawSpends)
-            ? rawSpends.filter((s: unknown) => isValidPlanSpend(s)).slice(0, MAX_PLAN_SPENDS)
+            ? rawSpends.filter((s: unknown): s is PlanSpend => {
+                if (!isValidPlanSpend(s) || spendIds.has(s.id)) return false;
+                spendIds.add(s.id);
+                return true;
+            }).slice(0, MAX_PLAN_SPENDS)
             : [];
         parsed.spendScanUsed = parsed.spendScanUsed === true;
+        // Ids are appended attempt by attempt, so keep the NEWEST distinct
+        // ones: those most likely landed on a recent attempt and have since
+        // been removed, which is what savePlan's stale delete needs them for.
         const rawIdsSent: unknown = parsed.spendIdsSent;
         parsed.spendIdsSent = Array.isArray(rawIdsSent)
-            ? rawIdsSent.filter((x: unknown): x is string => typeof x === 'string' && x.startsWith(TXN_EXTERNAL_ID_PREFIX))
-                .slice(0, MAX_SPEND_IDS_SENT)
+            ? Array.from(new Set(rawIdsSent.filter((x: unknown): x is string =>
+                typeof x === 'string' && x.startsWith(TXN_EXTERNAL_ID_PREFIX)))).slice(-MAX_SPEND_IDS_SENT)
             : [];
         parsed.autoSaveOnSignIn = parsed.autoSaveOnSignIn === true;
         return parsed;

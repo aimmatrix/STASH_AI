@@ -200,6 +200,13 @@ describe('spend step fields', () => {
         expect((await readPlanDraft())?.spends).toEqual([]);
     });
 
+    it('keeps only the first row for a repeated spend id', async () => {
+        const first = spend();
+        mockMemoryStore.set(PLAN_DRAFT_KEY, JSON.stringify({ ...emptyDraft(defaults),
+            spends: [first, spend({ id: 'local:2' }), spend({ amount: 99 })] }));
+        expect((await readPlanDraft())?.spends).toEqual([first, spend({ id: 'local:2' })]);
+    });
+
     it('caps spends at 60', async () => {
         const many = Array.from({ length: 75 }, (_, i) => spend({ id: `local:${i}` }));
         mockMemoryStore.set(PLAN_DRAFT_KEY, JSON.stringify({ ...emptyDraft(defaults), spends: many }));
@@ -217,9 +224,13 @@ describe('spend step fields', () => {
         expect(await readPlanDraft()).toMatchObject({ spendScanUsed: false, autoSaveOnSignIn: false,
             spendIdsSent: ['local:a', 'local:b'] });
 
+        // Over the cap: the newest 200 distinct ids survive, repeats count once.
         const ids = Array.from({ length: 250 }, (_, i) => `local:${i}`);
         mockMemoryStore.set(PLAN_DRAFT_KEY, JSON.stringify({ ...emptyDraft(defaults), spendIdsSent: ids }));
-        expect((await readPlanDraft())?.spendIdsSent).toHaveLength(200);
+        expect((await readPlanDraft())?.spendIdsSent).toEqual(ids.slice(-200));
+        mockMemoryStore.set(PLAN_DRAFT_KEY, JSON.stringify({ ...emptyDraft(defaults),
+            spendIdsSent: ['local:a', 'local:b', 'local:a', 'local:c', 'local:b'] }));
+        expect((await readPlanDraft())?.spendIdsSent).toEqual(['local:a', 'local:b', 'local:c']);
 
         mockMemoryStore.set(PLAN_DRAFT_KEY, JSON.stringify({ ...emptyDraft(defaults), spendIdsSent: 'local:a' }));
         expect((await readPlanDraft())?.spendIdsSent).toEqual([]);

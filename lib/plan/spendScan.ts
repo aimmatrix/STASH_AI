@@ -7,11 +7,10 @@
  *   - never opens a paywall: every failure is a code the screen maps to
  *     "Type it instead" copy;
  *   - never keeps images: picker copies in the cache directory are deleted
- *     after the scan, whether it worked or not (and by the picker itself when
- *     a selection can't be read);
- *   - returns only expenses dated yesterday or today. A row the model could
- *     not date is left out: the parser dates it today, but it could be from
- *     any day.
+ *     after the scan, whether it worked or not;
+ *   - returns only yesterday's and today's expenses for review. A row the
+ *     model could not date is parsed as today and shown like any other: the
+ *     student confirms every row, and the server kept the scan for it.
  *
  * Order matters for the free scan (one per auth user id): the anonymous
  * session is minted by prepareSpendScan BEFORE the picker opens, so a student
@@ -20,11 +19,10 @@
 
 import { StatementScanError } from '../../components/onboarding/plan/types';
 import type { ScannedTransaction } from '../scanParsing';
-import { refreshScanAllowance } from '../scanAllowance';
 import {
     deletePickerCacheCopies,
     pickTransactionScreenshotsWithStatus,
-    scanTransactionScreenshotsDetailed,
+    scanTransactionScreenshots,
     type PickedScreenshot,
 } from '../scanTransactions';
 import { supabase } from '../supabase';
@@ -56,20 +54,15 @@ export async function pickSpendScreenshots(): Promise<PickSpendResult> {
         }
         return res.status === 'unavailable' ? { kind: 'unavailable' } : { kind: 'cancelled' };
     } catch {
-        // A screenshot that can't be read or is over the size ceiling. The
-        // picker has already deleted its cache copies.
+        // A screenshot that can't be read or is over the size ceiling.
         return { kind: 'error', code: 'unreadable' };
     }
 }
 
 export type SpendScanResult =
-    /** spendRowsForReview(dated rows, today); never empty. */
+    /** spendRowsForReview(all rows, today); never empty. */
     | { kind: 'rows'; rows: ScannedTransaction[] }
-    /**
-     * consumed = the server kept the free scan: get_free_scan_allowance, read
-     * after the scan, says none are left. When that read fails, whether the
-     * scan read any rows at all (the server keeps a scan that read usable rows).
-     */
+    /** consumed = the server returned at least one row of any kind, so it kept the free scan. */
     | { kind: 'empty'; consumed: boolean }
     | { kind: 'error'; code: 'pro_required' | 'busy' | 'auth' | 'unreadable' };
 
@@ -94,25 +87,7 @@ async function sessionUserId(): Promise<string | null> {
     }
 }
 
-/**
- * Did the server keep the free scan? Asked, not guessed: the server refunds a
- * scan whose rows the app would drop, and its reading of a reply can differ
- * from ours at the edges. A cached allowance from before the scan is not an
- * answer, so only a read made now counts; without one, `readRows` is the
- * best guess.
- */
-async function serverKeptScan(userId: string, readRows: boolean): Promise<boolean> {
-    const askedAt = Date.now();
-    try {
-        const allowance = await refreshScanAllowance(userId);
-        if (allowance && Date.parse(allowance.fetchedAt) >= askedAt) return allowance.remaining <= 0;
-    } catch {
-        /* refreshScanAllowance never throws; the fallback covers it anyway */
-    }
-    return readRows;
-}
-
-/** Scan, keep yesterday's and today's dated expenses, then delete the picked files. Never throws. */
+/** Scan, keep yesterday's and today's expenses, then delete the picked files. Never throws. */
 export async function scanSpendScreenshots(
     images: PickedScreenshot[],
     currencyCode: string,
@@ -121,14 +96,10 @@ export async function scanSpendScreenshots(
     try {
         const userId = await sessionUserId();
         if (!userId) return { kind: 'error', code: 'auth' };
-        // The same `today` for the model, the parser and the review window, so
-        // a scan just after midnight can't read "Today" as a day the window
-        // hasn't reached.
-        const scan = await scanTransactionScreenshotsDetailed(userId, images, currencyCode, today);
-        const dated = scan.rows.filter(row => !scan.undatedIds.has(row.id));
-        const rows = spendRowsForReview(dated, today);
+        const all = await scanTransactionScreenshots(userId, images, currencyCode);
+        const rows = spendRowsForReview(all, today);
         if (rows.length) return { kind: 'rows', rows };
-        return { kind: 'empty', consumed: await serverKeptScan(userId, scan.rows.length > 0) };
+        return { kind: 'empty', consumed: all.length > 0 };
     } catch (err) {
         return { kind: 'error', code: mapScanError(err) };
     } finally {
