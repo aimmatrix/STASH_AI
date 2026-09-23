@@ -126,7 +126,8 @@ Decide N6 (the per-IP numbers) first.
 
 **Live is v164, the AI brain v2 proxy.** It was deployed on 23 Sep 21:51 UTC from
 `origin/main` `33ea5550`. On 23 Sep the downloaded source matched that commit's
-`gemini-proxy/index.ts` and all 39 files it imports, byte for byte. This deploy
+`gemini-proxy/index.ts`, the 38 files it imports and `gemini-proxy/deno.json`
+(40 files), byte for byte; re-checked 24 Sep. This deploy
 **replaces v164**. So it must come from the **merged** tree: v164 plus W9 only (the
 free-scan gate, `_shared/clientIp.ts`, and the Atlas knowledge lines, which now live
 in `_shared/atlasPrompt.ts` behind `OPEN_BANKING_ENABLED`). A proxy from a tree without

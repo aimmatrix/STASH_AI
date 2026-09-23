@@ -60,6 +60,17 @@ export async function loadLoggingReminder(userId: string): Promise<LoggingRemind
     } catch { return null; }
 }
 
+/**
+ * The reminder's words in the current app language. An OS-scheduled repeat
+ * keeps the words it was scheduled with, so restore compares against this.
+ */
+function reminderWords(): { title: string; body: string } {
+    return {
+        title: translateUiString('What did you spend today?'),
+        body: translateUiString('Log it in 10 seconds.'),
+    };
+}
+
 async function persistReminder(
     userId: string,
     value: LoggingReminder,
@@ -75,8 +86,7 @@ async function persistReminder(
         await Notifications.scheduleNotificationAsync({
             identifier: id(userId),
             content: {
-                title: translateUiString('What did you spend today?'),
-                body: translateUiString('Log it in 10 seconds.'),
+                ...reminderWords(),
                 sound: 'default',
                 // Routed at tap time (scanner or quick add), so the action
                 // stays the same across content versions.
@@ -114,8 +124,12 @@ export async function saveLoggingReminder(
 /**
  * Restore after sign-in (sign-out clears OS schedules) or after a content
  * change, without permission prompts. Only a stored, enabled reminder that
- * can deliver is touched; it is rescheduled when missing or on old content
- * (`data.v` other than REMINDER_CONTENT_VERSION).
+ * can deliver is touched; it is rescheduled when missing, on old content
+ * (`data.v` other than REMINDER_CONTENT_VERSION), or when its words are in a
+ * language the app no longer uses (Home calls this on focus, so a language
+ * change reaches the reminder on the next visit to Home). A title or body the
+ * OS does not return is not treated as a mismatch, so a platform that omits
+ * them cannot reschedule on every focus.
  *
  * Departure from BUILD_SPEC §6 W4.1, which reschedules through
  * saveLoggingReminder (listed for the W11 runbook and user sign-off): a
@@ -130,8 +144,14 @@ export async function restoreLoggingReminder(userId: string): Promise<void> {
     if (!value?.enabled || !canDeliver(await getNotificationPermissionState())) return;
     const scheduled = await Notifications.getAllScheduledNotificationsAsync();
     const item = scheduled.find(entry => entry.identifier === id(userId));
-    const data = item?.content?.data as { v?: unknown } | null | undefined;
-    if (!item || data?.v !== REMINDER_CONTENT_VERSION) await persistReminder(userId, value, { prompt: false, track: false });
+    const content = item?.content as { title?: unknown; body?: unknown; data?: unknown } | null | undefined;
+    const data = content?.data as { v?: unknown } | null | undefined;
+    const words = reminderWords();
+    const staleWords = (typeof content?.title === 'string' && content.title !== words.title)
+        || (typeof content?.body === 'string' && content.body !== words.body);
+    if (!item || data?.v !== REMINDER_CONTENT_VERSION || staleWords) {
+        await persistReminder(userId, value, { prompt: false, track: false });
+    }
 }
 
 /**

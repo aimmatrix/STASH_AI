@@ -21,9 +21,9 @@ export async function readLearningHistory(
     const rows: LearningHistoryRow[] = [];
     let cursor: LearningHistoryPage['cursor'] = null;
     while (true) {
-        const page = await fetchPage({ since, until, limit: 1000, cursor });
+        const page: LearningHistoryRow[] = await fetchPage({ since, until, limit: 1000, cursor });
         if (page.length === 0) return rows;
-        const last = page[page.length - 1];
+        const last: LearningHistoryRow = page[page.length - 1];
         if (!last.id || !Number.isFinite(new Date(last.created_at).getTime())) {
             throw new Error('Invalid learning history cursor');
         }

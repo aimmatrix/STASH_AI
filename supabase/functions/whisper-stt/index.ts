@@ -1,7 +1,7 @@
 // supabase/functions/whisper-stt/index.ts
 // Pro-only Whisper STT proxy — OpenAI key stays server-side.
 
-import { AuthError, authErrorResponse, requireProUser, requireSolonVoiceAccess } from '../_shared/auth.ts';
+import { AuthError, authErrorResponse, requireProUser, requireSolonVoiceAccess, type AuthContext } from '../_shared/auth.ts';
 import { releaseVoiceUsage, reserveVoiceUsage } from '../_shared/voiceUsage.ts';
 import {
   minimumPlausibleAudioDurationMs,
@@ -90,7 +90,7 @@ Deno.serve(async (req: Request) => {
 
     const body = await parseJsonBody(req, whisperSttBody);
 
-    let authCtx;
+    let authCtx: AuthContext;
     if (body.voice_call === true) {
       authCtx = await requireSolonVoiceAccess(req);
     } else {

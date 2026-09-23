@@ -42,6 +42,7 @@ import {
     saveLoggingReminder,
     syncLoggingReminderOnHome,
 } from '../lib/loggingReminder';
+import { setActiveTranslationLanguage } from '../lib/i18n/translationStore';
 import { syncNotificationStateToProfile } from '../lib/notificationPermission';
 import { registerPushToken, refreshPushTokenIfGranted, resetPushRefreshThrottleForTests } from '../lib/notificationService';
 import { supabase as mockedSupabase } from '../lib/supabase';
@@ -65,6 +66,7 @@ beforeEach(() => {
     getPerms.mockResolvedValue(FULL);
     requestPerms.mockResolvedValue(DENIED);
     scheduled.mockResolvedValue([]);
+    setActiveTranslationLanguage('en');
 });
 
 describe('saveLoggingReminder', () => {
@@ -168,6 +170,43 @@ describe('restoreLoggingReminder', () => {
         scheduled.mockResolvedValue([{ identifier: 'daily-log:a', content: { data: { action: 'scan_expenses', v: 2 } } }]);
         await restoreLoggingReminder('a');
         expect(schedule).not.toHaveBeenCalled();
+    });
+
+    // The daily repeat keeps the words it was scheduled with; a language
+    // change reaches it on the next Home focus (which calls restore).
+    it('reschedules in the new language after the app language changes', async () => {
+        storage['logging-reminder:v1:a'] = JSON.stringify({ enabled: true, hour: 21, minute: 0 });
+        await restoreLoggingReminder('a');
+        const english = schedule.mock.calls.at(-1)?.[0].content as { title: string; body: string };
+        expect(english).toEqual(expect.objectContaining({ title: 'What did you spend today?', body: 'Log it in 10 seconds.' }));
+        scheduled.mockResolvedValue([{ identifier: 'daily-log:a', content: { ...english, data: { action: 'scan_expenses', v: REMINDER_CONTENT_VERSION } } }]);
+        schedule.mockClear();
+
+        await restoreLoggingReminder('a');
+        expect(schedule).not.toHaveBeenCalled();
+
+        setActiveTranslationLanguage('es');
+        await restoreLoggingReminder('a');
+        expect(schedule).toHaveBeenCalledTimes(1);
+        const spanish = schedule.mock.calls[0][0] as { identifier: string; trigger: unknown; content: { title: string; body: string; data: unknown } };
+        expect(spanish.identifier).toBe('daily-log:a');
+        expect(spanish.trigger).toEqual({ type: 'daily', hour: 21, minute: 0 });
+        expect(spanish.content.body).toBe('Regístralo en 10 segundos.');
+        expect(spanish.content.title).not.toBe('What did you spend today?');
+        expect(spanish.content.data).toEqual({ action: 'scan_expenses', v: REMINDER_CONTENT_VERSION });
+        expect(Analytics.loggingReminderSet).not.toHaveBeenCalled();
+
+        scheduled.mockResolvedValue([{ identifier: 'daily-log:a', content: spanish.content }]);
+        schedule.mockClear();
+        await restoreLoggingReminder('a');
+        expect(schedule).not.toHaveBeenCalled();
+    });
+
+    it('reschedules when only the title is in another language', async () => {
+        storage['logging-reminder:v1:a'] = JSON.stringify({ enabled: true, hour: 21, minute: 0 });
+        scheduled.mockResolvedValue([{ identifier: 'daily-log:a', content: { title: 'Was hast du heute ausgegeben?', body: 'Log it in 10 seconds.', data: { action: 'scan_expenses', v: REMINDER_CONTENT_VERSION } } }]);
+        await restoreLoggingReminder('a');
+        expect(schedule).toHaveBeenCalledTimes(1);
     });
 
     it('does nothing when the reminder cannot be delivered', async () => {
