@@ -20,6 +20,8 @@ import {
 } from '../lib/banking/enableBanking';
 import { BankConnectError } from '../lib/banking/trueLayer';
 import { openGlobalPaywall } from '../context/ProStatusContext';
+import FeatureUnavailable from '../components/FeatureUnavailable';
+import { isFeatureAvailable } from '../lib/featureGates';
 
 const COLORS = {
     bg: '#111827',
@@ -46,7 +48,7 @@ const CONNECT_COUNTRIES: readonly { code: string; label: string }[] = [
     { code: 'LT', label: 'Lithuania' },
 ];
 
-export default function EnableBankingConnectScreen() {
+function EnableBankingConnectScreenInner() {
     const router = useRouter();
     const [country, setCountry] = useState<string>('GB');
     const [aspsps, setAspsps] = useState<EnableBankingAspsp[]>([]);
@@ -233,3 +235,12 @@ const styles = StyleSheet.create({
     emptyBody: { color: COLORS.textMuted, fontSize: 14, textAlign: 'center', maxWidth: 300 },
     securityFooter: { color: COLORS.textMuted, fontSize: 12, textAlign: 'center', marginTop: 16, paddingHorizontal: 8 },
 });
+
+// Open Banking is hidden (PLAN Decision 3, 22 Sep 2026). Deep links, stale
+// provider redirects and old pushes land on FeatureUnavailable instead of a
+// connect flow no UK bank can finish. The gate lives in this hook-free wrapper
+// so the inner screen never returns early around its hooks.
+export default function EnableBankingConnectScreen() {
+    if (!isFeatureAvailable('openBanking')) return <FeatureUnavailable />;
+    return <EnableBankingConnectScreenInner />;
+}

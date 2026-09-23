@@ -30,10 +30,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BankConnectError, syncBankConnections } from '../lib/banking/trueLayer';
 import { safeGoBack } from '../lib/navigation';
 import { supabase } from '../lib/supabase';
+import FeatureUnavailable from '../components/FeatureUnavailable';
+import { isFeatureAvailable } from '../lib/featureGates';
 
 type Phase = 'processing' | 'done';
 
-export default function TrueLayerCallbackScreen() {
+function TrueLayerCallbackScreenInner() {
     const params = useLocalSearchParams<{
         code?: string;
         state?: string;
@@ -179,3 +181,12 @@ const styles = StyleSheet.create({
         fontWeight: '600',
     },
 });
+
+// Open Banking is hidden (PLAN Decision 3, 22 Sep 2026). Deep links, stale
+// provider redirects and old pushes land on FeatureUnavailable instead of a
+// connect flow no UK bank can finish. The gate lives in this hook-free wrapper
+// so the inner screen never returns early around its hooks.
+export default function TrueLayerCallbackScreen() {
+    if (!isFeatureAvailable('openBanking')) return <FeatureUnavailable />;
+    return <TrueLayerCallbackScreenInner />;
+}

@@ -49,7 +49,8 @@ import {
 import { syncEnableBanking } from '../lib/banking/enableBanking';
 import { supabase } from '../lib/supabase';
 import { confirmAction } from '../lib/webConfirm';
-import { isBankLinkingEnabled, isEnableBankingEnabled, isPlaidEnabled } from '../lib/featureFlags';
+import { isBankLinkingEnabled, isEnableBankingEnabled, isOpenBankingEnabled, isPlaidEnabled } from '../lib/featureFlags';
+import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 import { openGlobalPaywall } from '../context/ProStatusContext';
 
 const CARD_SURFACE = '#23303F';
@@ -551,6 +552,11 @@ export default function ConnectedAccountsScreen() {
         const consentExpiry = conn.consent_expires_at ? new Date(conn.consent_expires_at) : null;
         const consentExpiringSoon = consentExpiry &&
             (consentExpiry.getTime() - Date.now() < 7 * 86400 * 1000);
+        // Open Banking hidden (PLAN Decision 3, D10): a grandfathered connection
+        // keeps its list, sync and disconnect, but there is no reconnect any
+        // more, so the consent notes say what happens instead of asking for one.
+        const openBankingOn = isOpenBankingEnabled();
+        const consentLapsed = !!consentExpiry && consentExpiry.getTime() <= Date.now();
 
         return (
             <View style={styles.card}>
@@ -624,7 +630,11 @@ export default function ConnectedAccountsScreen() {
                 {!isManualConnection && conn.status === 'expired' && (
                     <View style={styles.warning}>
                         <AlertCircle size={14} color={COLORS.amber} />
-                        <Text style={styles.warningText}>Consent expired — reconnect to keep syncing.</Text>
+                        <Text style={styles.warningText}>
+                            {openBankingOn
+                                ? 'Consent expired — reconnect to keep syncing.'
+                                : 'Bank sync has ended. Your past transactions stay in Stash.'}
+                        </Text>
                     </View>
                 )}
                 {!isManualConnection && conn.status === 'error' && conn.last_error && (
@@ -638,9 +648,22 @@ export default function ConnectedAccountsScreen() {
                 {!isManualConnection && consentExpiringSoon && conn.status === 'active' && (
                     <View style={styles.warning}>
                         <AlertCircle size={14} color={COLORS.amber} />
-                        <Text style={styles.warningText}>
-                            Bank consent expires {consentExpiry!.toLocaleDateString('en-GB')}. Reconnect to renew.
-                        </Text>
+                        {openBankingOn ? (
+                            <Text style={styles.warningText}>
+                                Bank consent expires {consentExpiry!.toLocaleDateString('en-GB')}. Reconnect to renew.
+                            </Text>
+                        ) : consentLapsed ? (
+                            <Text style={styles.warningText}>
+                                Bank sync has ended. Your past transactions stay in Stash.
+                            </Text>
+                        ) : (
+                            <Text style={styles.warningText} translate={false}>
+                                {fillTokens(
+                                    translateUiString('Bank sync ends {date}. Your past transactions stay in Stash.'),
+                                    { date: consentExpiry!.toLocaleDateString('en-GB') },
+                                )}
+                            </Text>
+                        )}
                     </View>
                 )}
 

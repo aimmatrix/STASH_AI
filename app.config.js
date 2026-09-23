@@ -72,6 +72,7 @@ module.exports = {
     //     (AppsFlyer, widgets…). Adding native code always needs a
     //     rebuild; an update cannot link it in.
     featureFlags: {
+      openBanking: false, // hidden per PLAN Decision 3 (22 Sep 2026); restore = true AND the provider flag
       // Bank linking gates the TrueLayer Connect-a-bank flow. Keep `false`
       // until TL has approved the AISP production application (otherwise
       // users see TL's "Testing mode active — do not enter credentials"

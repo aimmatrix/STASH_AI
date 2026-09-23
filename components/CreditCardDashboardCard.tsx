@@ -104,7 +104,7 @@ function CreditCardDashboardCardBase({ currencyCode }: CreditCardDashboardCardPr
                     <View style={styles.emptyBody}>
                         <Text style={styles.emptyTitle}>Add a card</Text>
                         <Text style={styles.emptySubtitle}>
-                            Track balances, utilization, and payment dates. Link your bank or enter details manually.
+                            Track balances, utilization, and payment dates. Enter the details yourself.
                         </Text>
                     </View>
 
