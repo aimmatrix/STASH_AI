@@ -9,7 +9,7 @@
 
 const inserted: Record<string, unknown>[] = [];
 const updated: Record<string, unknown>[] = [];
-const mockState = { categoryFailure: false, savedCategories: [] as Record<string, unknown>[], paymentFailure: false, readFailure: false, completed: false, savedPayments: [] as Record<string, unknown>[] };
+const mockState = { categoryFailure: false, savedCategories: [] as Record<string, unknown>[], paymentFailure: false, profileFailure: false, readFailure: false, completed: false, savedPayments: [] as Record<string, unknown>[] };
 
 jest.mock('../lib/supabase', () => {
     const chain = (table: string): Record<string, unknown> => {
@@ -37,6 +37,9 @@ jest.mock('../lib/supabase', () => {
                 return { error: null };
             },
             update: (row: Record<string, unknown>) => {
+                if (table === 'profiles' && mockState.profileFailure) {
+                    return { eq: async () => ({ error: new Error('profile write failed') }) };
+                }
                 updated.push({ table, ...row });
                 if (row.has_completed_onboarding) mockState.completed = true;
                 return builder;
@@ -50,6 +53,7 @@ jest.mock('../lib/supabase', () => {
 
 import { suggestCategoryBudget } from '../lib/plan/planBudgetBuilder';
 import { savePlan } from '../lib/plan/planPersist';
+import { subscribeToProfileChanges } from '../lib/profileEvents';
 import type { PlanDraft } from '../components/onboarding/plan/types';
 
 const TODAY = '2026-09-07';
@@ -76,6 +80,7 @@ beforeEach(() => {
     inserted.length = 0;
     updated.length = 0;
     mockState.paymentFailure = false;
+    mockState.profileFailure = false;
     mockState.categoryFailure = false;
     mockState.savedCategories = [];
     mockState.readFailure = false;
@@ -207,4 +212,30 @@ test('a total-only retry clears leftover category limits from unfinished onboard
     mockState.savedCategories = [{ category_name: 'Food', monthly_limit: 360 }];
     await savePlan('user-1', draftWith('1000'), { today: TODAY });
     expect(mockState.savedCategories.every(row => row.monthly_limit === 0)).toBe(true);
+});
+
+test('tells the root providers to re-read once the profile write has landed, never before', async () => {
+    // CurrencyProvider and IncomeModeProvider read the profile at sign-in, before
+    // this save set its currency and income mode (__tests__/currencyProviderRefresh).
+    const heard = jest.fn();
+    const unsubscribe = subscribeToProfileChanges(heard);
+    try {
+        mockState.categoryFailure = true;
+        await expect(savePlan('user-1', draftWith('1000'), { today: TODAY })).rejects.toThrow();
+        mockState.categoryFailure = false;
+        mockState.profileFailure = true;
+        await expect(savePlan('user-1', draftWith('1000'), { today: TODAY })).rejects.toThrow();
+        mockState.profileFailure = false;
+        expect(heard).not.toHaveBeenCalled();
+
+        await savePlan('user-1', draftWith('1000'), { today: TODAY });
+        expect(heard).toHaveBeenCalledTimes(1);
+
+        // A finished account is left untouched, but the providers still re-read:
+        // a retry lands here when the first write committed and its response was lost.
+        await expect(savePlan('user-1', draftWith('1000'), { today: TODAY })).resolves.toBe(false);
+        expect(heard).toHaveBeenCalledTimes(2);
+    } finally {
+        unsubscribe();
+    }
 });

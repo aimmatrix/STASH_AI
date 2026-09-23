@@ -96,6 +96,7 @@ jest.mock('../lib/supabase', () => ({
     supabase: {
         auth: {
             getSession: jest.fn(async () => ({ data: { session: { user: { id: 'user-1' } } } })),
+            onAuthStateChange: jest.fn(() => ({ data: { subscription: { unsubscribe: jest.fn() } } })),
         },
         from: jest.fn((table: string) => mockMakeBuilder(table)),
     },

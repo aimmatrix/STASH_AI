@@ -12,6 +12,7 @@
 
 import { moneyKeptAside, parsePlanBudget } from './planBudget';
 import { parseMoneyInput } from '../parseMoneyInput';
+import { notifyProfileChanged } from '../profileEvents';
 import { supabase } from '../supabase';
 import { currencyCodeField, rememberWalletCurrency } from '../walletCurrency';
 import type { PlanDraft } from '../../components/onboarding/plan/types';
@@ -64,7 +65,13 @@ export async function savePlan(
         const { data: existing, error: existingError } = await supabase
             .from('profiles').select('has_completed_onboarding').eq('id', userId).maybeSingle();
         if (existingError) throw existingError;
-        if (existing?.has_completed_onboarding === true) return false;
+        if (existing?.has_completed_onboarding === true) {
+            // Nothing to write. But a first attempt whose profile write landed
+            // while its response was lost ends here on retry, and the root
+            // providers still hold what they read at sign-in.
+            notifyProfileChanged();
+            return false;
+        }
 
         // transactions.user_id FKs profiles(id); the auto-create trigger may
         // not have fired yet. ON CONFLICT DO NOTHING.
@@ -177,9 +184,12 @@ export async function savePlan(
             })
             .eq('id', userId);
         if (profileError) throw profileError;
-        // CurrencyProvider read the profile before this plan set its currency;
-        // later transaction inserts must stamp the new one.
+        // CurrencyProvider and IncomeModeProvider read this profile at sign-in,
+        // before this save set its currency and income mode. Remember the
+        // currency first so transaction inserts stamp it straight away, then
+        // tell the providers to re-read.
         rememberWalletCurrency(userId, draft.currencyCode);
+        notifyProfileChanged();
 
         return true;
     } catch (err) {

@@ -1,11 +1,15 @@
 
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Platform } from 'react-native';
 import { CurrencyCode, SUPPORTED_CURRENCIES, currencyFractionDigits, formatMoney as formatMoneyHelper, regionCodeForCurrency } from '../constants/Currencies';
 import { getExchangeRate } from '../lib/exchangeRates';
+import { subscribeToProfileChanges } from '../lib/profileEvents';
 import { resolveRegion } from '../lib/regionService';
 import { supabase } from '../lib/supabase';
 import { isWalletCurrencyTxn, rememberWalletCurrency } from '../lib/walletCurrency';
+
+/** Shown with no account, and for an account whose profile has no usable currency. */
+const DEFAULT_CURRENCY: CurrencyCode = 'GBP';
 
 /**
  * Cross-platform Yes/No confirm that returns a Promise.
@@ -111,33 +115,46 @@ const CurrencyContext = createContext<CurrencyContextType>({
 export const useCurrency = () => useContext(CurrencyContext);
 
 export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-    const [currencyCode, setCurrencyCodeState] = useState<CurrencyCode>('GBP');
-    const [currencySymbol, setCurrencySymbol] = useState<string>('£');
+    const [currencyCode, setCurrencyCodeState] = useState<CurrencyCode>(DEFAULT_CURRENCY);
+    const [currencySymbol, setCurrencySymbol] = useState<string>(SUPPORTED_CURRENCIES[DEFAULT_CURRENCY].symbol);
     const [loading, setLoading] = useState(true);
     const [conversionVersion, setConversionVersion] = useState(0);
+    // Bumped by every read, by sign-out and by a currency switch. Only the
+    // newest read may show its answer, so a slow one can't bring back an older
+    // currency, a signed-out account's, or undo the user's own switch.
+    const readSeq = useRef(0);
+    // The account whose currency is on screen; null until a read lands.
+    const shownFor = useRef<string | null>(null);
+    // What's on screen, for setCurrency to put back when a switch doesn't save.
+    const shownCode = useRef<CurrencyCode>(DEFAULT_CURRENCY);
+    useEffect(() => { shownCode.current = currencyCode; }, [currencyCode]);
 
     const fetchCurrency = React.useCallback(async () => {
+        const seq = ++readSeq.current;
         try {
             const { data: { session } } = await supabase.auth.getSession();
             const user = session?.user;
-            if (!user) {
-                setLoading(false);
-                return;
-            }
+            if (!user) return;
 
-            const { data: profile } = await supabase
+            const { data: profile, error } = await supabase
                 .from('profiles')
                 .select('currency_code, currency_symbol')
                 .eq('id', user.id)
                 .single();
+            // A failed read keeps what's shown.
+            if (error || seq !== readSeq.current) return;
 
-            // Transaction inserts stamp this (lib/walletCurrency.ts).
+            // Transaction inserts stamp this (lib/walletCurrency.ts). After the
+            // staleness check, so a superseded read can't overwrite it either.
             rememberWalletCurrency(user.id, profile?.currency_code);
+            shownFor.current = user.id;
 
-            if (profile?.currency_code && SUPPORTED_CURRENCIES[profile.currency_code as CurrencyCode]) {
-                setCurrencyCodeState(profile.currency_code as CurrencyCode);
-                setCurrencySymbol(SUPPORTED_CURRENCIES[profile.currency_code as CurrencyCode].symbol);
-            }
+            // No usable currency means the default, never the last account's.
+            const code = profile?.currency_code && SUPPORTED_CURRENCIES[profile.currency_code as CurrencyCode]
+                ? profile.currency_code as CurrencyCode
+                : DEFAULT_CURRENCY;
+            setCurrencyCodeState(code);
+            setCurrencySymbol(SUPPORTED_CURRENCIES[code].symbol);
         } catch (error) {
             console.error('Error fetching currency:', error);
         } finally {
@@ -150,12 +167,77 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         fetchCurrency();
     }, [fetchCurrency]);
 
+    // This provider is mounted once, at the root, so it has to follow the
+    // account itself: every new user signs in after launch, and a sign-out
+    // then sign-in can be someone else. INITIAL_SESSION repeats what the mount
+    // read covers. TOKEN_REFRESHED fires often, so it only reads when no read
+    // has landed for this account yet (the launch read failed or ran offline).
+    useEffect(() => {
+        const showDefault = () => {
+            readSeq.current += 1;
+            shownFor.current = null;
+            setCurrencyCodeState(DEFAULT_CURRENCY);
+            setCurrencySymbol(SUPPORTED_CURRENCIES[DEFAULT_CURRENCY].symbol);
+        };
+        const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+            const userId = session?.user?.id ?? null;
+            if (event === 'SIGNED_OUT') {
+                showDefault();
+                return;
+            }
+            // Not awaited: supabase-js holds its auth lock while this callback
+            // runs, and getSession() inside fetchCurrency waits for that lock.
+            if (event === 'SIGNED_IN' || event === 'USER_UPDATED') {
+                // Someone else signing in over a live session: never show them
+                // the last account's currency, even if their read then fails.
+                if (shownFor.current && shownFor.current !== userId) showDefault();
+                void fetchCurrency();
+            } else if (event === 'TOKEN_REFRESHED' && userId && shownFor.current !== userId) {
+                void fetchCurrency();
+            }
+        });
+        // The onboarding plan save writes currency_code after sign-in.
+        const unsubscribeProfile = subscribeToProfileChanges(() => { void fetchCurrency(); });
+        return () => {
+            subscription.unsubscribe();
+            unsubscribeProfile();
+        };
+    }, [fetchCurrency]);
+
     // Stable identity: reads only its `code` argument, module-level helpers, and
     // the (stable) state setters — never the currency state — so it never needs
     // to change. Keeping it stable lets the provider value memo below hold.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     const setCurrency = useCallback(async (code: CurrencyCode, opts?: { regionCode?: string; region?: string }) => {
         const newSymbol = SUPPORTED_CURRENCIES[code].symbol;
+        const shownBefore = shownCode.current;
+        let converted = false;
+        let saved = false;
+
+        // The new currency didn't reach the profile. The screen must say what
+        // is actually saved, and the user must hear about it.
+        const reportNotSaved = (savedCode: CurrencyCode | undefined) => {
+            if (converted) {
+                // Every balance is already in the new currency, so showing the old
+                // one would be wrong too. Choosing it again re-offers the
+                // conversion; Keep Original is what stops a second one.
+                Alert.alert(
+                    'Currency not saved',
+                    "Your balances were converted, but the new currency didn't save. Choose it again in Profile → Region and tap Keep Original, so nothing is converted twice.",
+                );
+                return;
+            }
+            const back = savedCode && SUPPORTED_CURRENCIES[savedCode] ? savedCode : shownBefore;
+            readSeq.current += 1;
+            setCurrencyCodeState(back);
+            setCurrencySymbol(SUPPORTED_CURRENCIES[back].symbol);
+            // A failed response doesn't prove the write failed: ask the profile.
+            void fetchCurrency();
+            Alert.alert(
+                'Currency not changed',
+                "We couldn't save your new currency, so nothing changed. Check your connection and try again.",
+            );
+        };
 
         try {
             const { data: { session } } = await supabase.auth.getSession();
@@ -203,6 +285,7 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                     if (wantsConvert) {
                         try {
                             await convertAllBalances(user.id, oldCode, code, rate, profile);
+                            converted = true;
                             setConversionVersion(v => v + 1);
                         } catch (e) {
                             console.error('Currency conversion failed:', e);
@@ -228,7 +311,9 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 // amount is in; new rows are stamped with the new currency.
             }
 
-            // Optimistic local update
+            // Optimistic local update. A read already in flight started before
+            // this switch, so it must not overwrite it.
+            readSeq.current += 1;
             setCurrencyCodeState(code);
             setCurrencySymbol(newSymbol);
 
@@ -249,16 +334,22 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 region_updated_at: new Date().toISOString(),
             };
             if (opts?.region != null) profilePatch.region = opts.region;
-            const { error } = await supabase
-                .from('profiles')
-                .update(profilePatch)
-                .eq('id', user.id);
-
+            // Setting the same values twice is harmless, so one retry before
+            // telling the user; it also covers a write that landed but whose
+            // response was lost.
+            const writeCurrency = () => supabase.from('profiles').update(profilePatch).eq('id', user.id);
+            let { error } = await writeCurrency();
+            if (error) ({ error } = await writeCurrency());
             if (error) {
                 console.error('Error updating currency in Supabase:', error);
-            } else {
-                rememberWalletCurrency(user.id, code);
+                reportNotSaved(oldCode);
+                return;
             }
+            saved = true;
+            // A read that began before the write landed may still hold the old value.
+            readSeq.current += 1;
+            shownFor.current = user.id;
+            rememberWalletCurrency(user.id, code);
 
             // Re-resolve the region so RegionProvider → useUserRegion → useRegionTax
             // recompute and the tax card switches to the new region (or unmounts if
@@ -266,8 +357,7 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             resolveRegion().catch(() => { /* region refresh is best-effort */ });
         } catch (error) {
             console.error('Error setting currency:', error);
-            setCurrencyCodeState(code);
-            setCurrencySymbol(newSymbol);
+            if (!saved) reportNotSaved(undefined);
         }
     }, []);
 

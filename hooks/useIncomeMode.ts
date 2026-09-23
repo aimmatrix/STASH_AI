@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { Analytics, setIncomeModeProperty } from '../lib/analytics';
+import { subscribeToProfileChanges } from '../lib/profileEvents';
 import { supabase } from '../lib/supabase';
 import {
     deriveIncomeMode,
@@ -122,6 +123,11 @@ export const IncomeModeProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         });
         return () => subscription.unsubscribe();
     }, [refresh]);
+
+    // The onboarding plan save writes income_mode after sign-in, when this has
+    // already read the column default ('unset', which behaves as salary). Without
+    // a re-read a new student got payday copy and features until a restart.
+    useEffect(() => subscribeToProfileChanges(() => { void refresh(); }), [refresh]);
 
     // Reads `incomeMode` only to report the `from` value on the change event, so it
     // is intentionally in the dep array.
