@@ -288,7 +288,10 @@ function parseScanImages(payload: unknown): { ok: true; imageParts: { inlineData
 // the merchant check), so a free scan whose rows the app would all drop is
 // refunded instead of leaving the student with "nothing found" and a spent
 // scan. Self-contained on purpose: __tests__/geminiProxyGuards.test.ts runs it
-// against parseScanResult on the same inputs.
+// against parseScanResult on the same inputs, so the two cannot drift.
+// Deliberate deviation from BUILD_SPEC §6 W9, which refunds only when
+// `transactions.length <= 0`: this also refunds when every row is one the app
+// drops. The 'ai:scan:free:month' bucket in the gate still bounds the loop.
 function countUsableScanRows(result: string): number {
     const MAX_AMOUNT = 1_000_000; // lib/scanParsing.ts MAX_SCAN_AMOUNT
     let parsed: unknown;
@@ -320,17 +323,6 @@ function countUsableScanRows(result: string): number {
 const OPEN_BANKING_ENABLED = Deno.env.get('OPEN_BANKING_ENABLED') === 'true';
 const OB_LINE = `- CONNECTED ACCOUNTS (Pro): Live UK bank linking via TrueLayer. Profile → Connected Accounts (or /connected-accounts deep link). Tap "Connect a bank", pick your bank, sign in via the secure browser, approve. Stash auto-pulls balances + the last 90 days of transactions. Tap the refresh icon to re-sync; tap Disconnect to revoke. Bank consent expires every 90 days (PSD2) — you'll see a warning when it's close, just reconnect.`;
 const NO_OB_LINE = '- YOUR ACCOUNTS: Stash does not connect to banks right now. Add accounts and cards by hand: Profile → Connected accounts → "Add another account", "Track a credit card manually" or "Track a debit card manually". To log spending fast, type it, or screenshot your banking app (Scan). If asked about linking a bank, Open Banking or auto-sync, say it is not available yet.';
-
-// ── Atlas APP KNOWLEDGE: facts that are only true on the new client ─────────
-// The free screenshot scan and the default 8:30pm reminder ship in the
-// runtime-2.2.6 OTA and native 2.2.7. Older binaries still wrap the scanner in
-// ProGate and set no default reminder, and this function is deployed before
-// either client ships. Set UK_ACTIVATION_KNOWLEDGE_ENABLED=true once 2.2.7 is
-// the minimum build. Until then Atlas keeps the old wording, which is true on
-// every binary.
-const UK_ACTIVATION_KNOWLEDGE_ENABLED = Deno.env.get('UK_ACTIVATION_KNOWLEDGE_ENABLED') === 'true';
-const FREE_SCAN_FACT = ' Every account gets one free screenshot scan (plus one while signing up); after that screenshot scanning is part of Stash Pro. Typing a spend is always free.';
-const DEFAULT_REMINDER_FACT = ' New accounts get a daily logging reminder at 8:30pm; change it or turn it off in Profile → Notifications → Daily logging reminder.';
 
 // ── Model fallback ───────────────────────────────────────────────────────────
 // generateWithModelFallback now lives in ../_shared/geminiCall.ts so that
@@ -636,6 +628,16 @@ Deno.serve(async (req: Request) => {
                     getCorsHeaders(req),
                 );
                 if (loopLimited) {
+                    if (loopLimited.status === 429) {
+                        // Over the loop cap: five free scans this window read
+                        // nothing usable and were handed back. This one stays
+                        // SPENT (no refund), so get_free_scan_allowance reads 0
+                        // and the app stops offering the scanner, and it is
+                        // answered like any used-up free scan, not with the
+                        // helper's "wait a moment" 429 (the window is 30 days).
+                        return json({ error: 'free_scan_used', code: 'pro_required' }, 402, req);
+                    }
+                    // The limiter itself is unavailable (503): transient, hand it back.
                     await refundFreeScan();
                     return loopLimited;
                 }
@@ -1688,7 +1690,7 @@ APP KNOWLEDGE (Stash AI features — use this for "how do I", "where is", "why i
 - STASH PRO: Monthly or yearly. Unlocks Audit tab, Subscription Audit, Monthly Recap, AI Whisper refresh, unlimited Atlas chat, unlimited goals, Pro shake-to-quick-expense, advanced simulations. Manage / cancel: iOS Settings → Apple ID → Subscriptions, OR in-app Profile → Manage Subscription.
 - BIOMETRIC LOCK: Profile → Privacy → Face ID / Touch ID lock. Toggle off if you don't want it. Lock fires on cold-start and when app returns from background.
 - SHAKE-TO-LOG: Profile → Shake to log expense. Sensitivity is tuned (3 spikes ≥ 1.7G in 700ms). Free users get a notification only on shake; Pro users get the in-app modal.
-- NOTIFICATIONS: Bill reminders fire 48h and 24h before due. Trial-end reminders fire 3 days + 1 day before. Toggle in Profile → Notifications, or iOS Settings → Stash AI → Notifications.${UK_ACTIVATION_KNOWLEDGE_ENABLED ? DEFAULT_REMINDER_FACT : ''}
+- NOTIFICATIONS: Bill reminders fire 48h and 24h before due. Trial-end reminders fire 3 days + 1 day before. Toggle in Profile → Notifications, or iOS Settings → Stash AI → Notifications. New accounts get a daily logging reminder at 8:30pm; change it or turn it off in Profile → Notifications → Daily logging reminder.
 - CURRENCY: Profile → Currency. Atlas uses your configured currency for all replies. Live exchange rates are fetched on demand for currency conversion questions.
 - PULL-TO-REFRESH: Swipe down on the Dashboard to refresh balances. For Pro users this also fetches a fresh AI Whisper insight. Free users can pull-to-refresh without any unwanted paywall popup.
 - DATA / PRIVACY: All data stored in Supabase, encrypted in transit. Delete-account button in Profile permanently removes data. Privacy policy + Terms linked from Profile and the paywall.${ukTaxHelperInstruction}
@@ -1706,7 +1708,7 @@ ${OPEN_BANKING_ENABLED ? OB_LINE : NO_OB_LINE}
 - CHALLENGES: Friends tab → Challenges. Money challenges with friends from templates — e.g. "Make it last" (everyone stretches a set amount and races to keep it alive longest).
 - FAMILY & CHORES: the Family card on the Dashboard (deep link stashai://family). Parents assign chores with pocket-money values, kids submit a photo as proof, and approving a chore moves the pocket money automatically. Running a family (assigning/approving) is part of Pro. Family can also be added straight from the Friends tab ("Add as family" on a friend) — no invite code needed.
 - FAMILY MONITORING: inside the Family card → a member's Monitoring row. With the family member's explicit consent, a parent sees their weekly/monthly spending TOTALS and category breakdown — never individual transactions — and can set weekly or monthly spending limits (overall or per category) with push alerts at 80% and 100%. The monitored member sees exactly what is shared, their limits with how much is left, and can stop sharing any time. Spend in other currencies is shown separately, not converted. Parent side is Pro; the member side is free.
-- SCAN EXPENSES: Dashboard → the "Scan" pill on the "Your money" action row. The user photographs or screenshots bank-app transactions and the AI extracts them into tracked transactions for review before saving.${UK_ACTIVATION_KNOWLEDGE_ENABLED ? FREE_SCAN_FACT : ''}
+- SCAN EXPENSES: Dashboard → the "Scan" pill on the "Your money" action row. The user photographs or screenshots bank-app transactions and the AI extracts them into tracked transactions for review before saving. Every account gets one free screenshot scan (plus one while signing up); after that screenshot scanning is part of Stash Pro. Typing a spend is always free.
 - FEATURE TOUR: Profile → App settings → "See what Stash can do" — a swipeable deck of headline features where every card deep-links straight into trying that feature.${promoNote}
 
 TROUBLESHOOTING (use this when the user reports a problem):

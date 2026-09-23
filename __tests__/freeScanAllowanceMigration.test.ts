@@ -107,6 +107,20 @@ describe('free scan allowance migration', () => {
         expect(raw).toContain('/auth/v1/signup');
         expect(raw).toContain('free_scan_used');
     });
+
+    it('makes the executed PGlite smoke a pre-apply step that cannot pass on a skip', () => {
+        const pre = raw.indexOf('-- ── Before applying: execute this file in PGlite');
+        expect(pre).toBeGreaterThan(-1);
+        expect(pre).toBeLessThan(raw.indexOf('-- ── Verify after applying'));
+        expect(raw).toContain('--   REQUIRE_SQL_SMOKE=1 \\');
+        expect(raw).toContain('npx jest __tests__/freeScanAllowanceMigration.test.ts');
+    });
+
+    it('explains why the no-profile allowance row does not add up', () => {
+        // (used 0, cap 1, remaining 0): consume_free_scan refuses that account.
+        expect(raw).toContain('used_count + remaining <> cap_count');
+        expect(raw).toContain('lib/scanAllowance.ts reads only remaining and');
+    });
 });
 
 /**
@@ -120,9 +134,13 @@ describe('free scan allowance migration', () => {
  *   PGLITE_MODULE=<scratch>/node_modules/@electric-sql/pglite/dist/index.js \
  *     npx jest __tests__/freeScanAllowanceMigration.test.ts
  * It runs in a child node process because PGlite is ESM + WASM.
+ * A plain `npx jest` skips it. REQUIRE_SQL_SMOKE=1 (the migration header's
+ * pre-apply step) makes a missing PGLITE_MODULE a FAILURE instead of a skip,
+ * so the SQL cannot be "verified" without actually being executed.
  */
 const PGLITE_MODULE = process.env.PGLITE_MODULE;
-const describeDb = PGLITE_MODULE ? describe : describe.skip;
+const SQL_SMOKE_REQUIRED = process.env.REQUIRE_SQL_SMOKE === '1';
+const describeDb = PGLITE_MODULE || SQL_SMOKE_REQUIRED ? describe : describe.skip;
 
 // Mirrors the live shapes the migration touches (pulled 2026-09-23).
 const STUB_SQL = `
@@ -225,6 +243,13 @@ try {
 
 describeDb('free scan allowance migration (PGlite smoke)', () => {
     it('executes and behaves as specified', () => {
+        if (!PGLITE_MODULE) {
+            throw new Error(
+                'REQUIRE_SQL_SMOKE=1 but PGLITE_MODULE is not set, so the migration SQL was never executed. '
+                + 'Install PGlite to a scratch dir (npm install --prefix <scratch> --ignore-scripts @electric-sql/pglite) '
+                + 'and set PGLITE_MODULE=<scratch>/node_modules/@electric-sql/pglite/dist/index.js.',
+            );
+        }
         const res = spawnSync(process.execPath, ['--input-type=module', '-e', SMOKE], {
             encoding: 'utf8',
             timeout: 90_000,

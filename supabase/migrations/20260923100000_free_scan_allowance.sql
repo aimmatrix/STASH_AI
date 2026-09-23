@@ -9,7 +9,11 @@
 -- The anonymous onboarding session and the real account are different ids,
 -- which gives a new student "1 while signing up + 1 after sign-up". Pro users
 -- never reach consume_free_scan (the proxy checks reconcileProEntitlement
--- first). The proxy refunds the scan when it reads no transactions or throws.
+-- first). The proxy refunds the scan when it reads nothing the app will show
+-- (no rows, or only rows lib/scanParsing.ts drops) or throws. It does NOT
+-- refund once the 'ai:scan:free:month' loop cap (5 allowed scans per 30 days)
+-- trips: that scan stays spent and the proxy answers 402 free_scan_used, so
+-- get_free_scan_allowance reads 0 and the app stops offering the scanner.
 -- Stored in the existing free_action_usage ledger as action
 -- 'scan_free_lifetime' with reset_at NULL, and never reset. consume_free_action
 -- (the rolling 24h meter) is NOT redefined or called for this action.
@@ -71,6 +75,17 @@
 -- never become a free vision call), has no Pro bypass (the proxy decides Pro),
 -- and never resets. NOTE: consume_free_action treats reset_at NULL as an
 -- expired window, so it must never be pointed at 'scan_free_lifetime'.
+--
+-- ── Before applying: execute this file in PGlite (required, not optional) ──
+-- The jest text guards cannot catch a syntax or plpgsql runtime error, and the
+-- PGlite smoke in __tests__/freeScanAllowanceMigration.test.ts is skipped
+-- unless PGLITE_MODULE is set. REQUIRE_SQL_SMOKE=1 turns that skip into a
+-- failure, so the run below cannot pass without actually executing the SQL:
+--   npm install --prefix "$SCRATCH" --ignore-scripts @electric-sql/pglite
+--   REQUIRE_SQL_SMOKE=1 \
+--   PGLITE_MODULE="$SCRATCH/node_modules/@electric-sql/pglite/dist/index.js" \
+--     npx jest __tests__/freeScanAllowanceMigration.test.ts
+--   # PASS = every test passed and 0 skipped. Do not apply on a skip.
 --
 -- ── Verify after applying (read-only) ──────────────────────────────────────
 --   select version, name from supabase_migrations.schema_migrations
@@ -254,7 +269,11 @@ grant execute on function public.refund_free_scan(uuid) to service_role;
 -- a parameter, so nobody can read another user's row). (0, cap, cap) when the
 -- caller has never scanned. remaining = 0 when the caller has no profiles row,
 -- the same rule consume_free_scan fails closed on, so the app and the server
--- agree. Informational only: gemini-proxy is the authority, and Pro is decided
+-- agree. That row is (0, cap, 0), so used_count + remaining <> cap_count for
+-- this one case, on purpose (BUILD_SPEC §7 wrote "(0, cap, cap) when there's
+-- no row" before this rule): lib/scanAllowance.ts reads only remaining and
+-- cap_count, and used_count stays the true ledger count (nothing was spent).
+-- Informational only: gemini-proxy is the authority, and Pro is decided
 -- client-side from the entitlement, not from this.
 create or replace function public.get_free_scan_allowance()
 returns table (used_count integer, cap_count integer, remaining integer)

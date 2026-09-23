@@ -150,11 +150,20 @@ describe('gemini proxy boundary guards', () => {
             expect(gate).toContain("return json({ error: 'free_scan_used', code: 'pro_required' }, 402, req);");
         });
 
-        it('bounds the refund loop with a monthly bucket and refunds when it trips', () => {
+        it('bounds the refund loop with a monthly bucket; over the cap the scan stays spent and answers 402', () => {
             expect(gate).toContain("{ bucket: 'ai:scan:free:month', limit: 5, windowSecs: 30 * 24 * 3600 }");
-            const loop = gate.indexOf('if (loopLimited) {');
-            expect(loop).toBeGreaterThan(-1);
-            expect(gate.slice(loop, loop + 120)).toContain('await refundFreeScan();');
+            const loop = blockFrom(gate, gate.indexOf('if (loopLimited) {'));
+            // Over the cap (the helper's 429): a final "free scan used", never the
+            // helper's "wait a moment" 429 with Retry-After 60 for a 30-day window,
+            // and NO refund, so get_free_scan_allowance reads 0 and the app stops
+            // offering a scan the server would keep refusing.
+            const overCap = blockFrom(loop, loop.indexOf('if (loopLimited.status === 429) {'));
+            expect(overCap).toContain("return json({ error: 'free_scan_used', code: 'pro_required' }, 402, req);");
+            expect(overCap).not.toContain('refundFreeScan');
+            expect(overCap).not.toContain('return loopLimited');
+            // Only a limiter outage (503, transient) hands the scan back.
+            const rest = loop.slice(loop.indexOf(overCap) + overCap.length);
+            expect(rest).toMatch(/await refundFreeScan\(\);\s*return loopLimited;/);
         });
 
         it('refunds a scan with nothing the app will show, at the end of the scan case', () => {
@@ -234,19 +243,22 @@ describe('gemini proxy boundary guards', () => {
             expect(source.split('Tap "Connect a bank"').length - 1).toBe(1);
         });
 
-        it('states the free scan and the default reminder only behind UK_ACTIVATION_KNOWLEDGE_ENABLED', () => {
-            // Old binaries paywall the scanner and set no default reminder, and
-            // this function deploys before the new client ships: default off.
-            expect(source).toContain("const UK_ACTIVATION_KNOWLEDGE_ENABLED = Deno.env.get('UK_ACTIVATION_KNOWLEDGE_ENABLED') === 'true';");
+        it('states the free scan and the default reminder unconditionally (BUILD_SPEC §6 W9)', () => {
             const scanFact = 'Every account gets one free screenshot scan (plus one while signing up); after that screenshot scanning is part of Stash Pro. Typing a spend is always free.';
             const reminderFact = 'New accounts get a daily logging reminder at 8:30pm; change it or turn it off in Profile → Notifications → Daily logging reminder.';
-            expect(source).toContain(`const FREE_SCAN_FACT = ' ${scanFact}';`);
-            expect(source).toContain(`const DEFAULT_REMINDER_FACT = ' ${reminderFact}';`);
-            // Only in the gated constants, never inline in the prompt.
+            // Appended to the existing SCAN EXPENSES and NOTIFICATIONS lines, once each.
+            expect(source).toContain(`for review before saving. ${scanFact}\n`);
+            expect(source).toContain(`or iOS Settings → Stash AI → Notifications. ${reminderFact}\n`);
             expect(source.split(scanFact).length - 1).toBe(1);
             expect(source.split(reminderFact).length - 1).toBe(1);
-            expect(source).toContain("for review before saving.${UK_ACTIVATION_KNOWLEDGE_ENABLED ? FREE_SCAN_FACT : ''}");
-            expect(source).toContain("iOS Settings → Stash AI → Notifications.${UK_ACTIVATION_KNOWLEDGE_ENABLED ? DEFAULT_REMINDER_FACT : ''}");
+            // No deploy-time switch hides them: a switch nobody is told to flip
+            // would ship an Atlas that never states either fact.
+            expect(source).not.toContain('UK_ACTIVATION_KNOWLEDGE_ENABLED');
+            const scanLine = source.split('\n').find((l) => l.startsWith('- SCAN EXPENSES:')) ?? '';
+            const notifLine = source.split('\n').find((l) => l.startsWith('- NOTIFICATIONS:')) ?? '';
+            expect(scanLine).toContain(scanFact);
+            expect(notifLine).toContain(reminderFact);
+            expect(`${scanLine}${notifLine}`).not.toContain('${');
         });
     });
 
