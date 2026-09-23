@@ -619,9 +619,10 @@ function UsernameGateMount() {
  * backgrounded. So a request made while locked (a reminder tap, a widget or
  * Siri link) would put a working expense form over "Vault Locked". The request
  * stays in RootLayoutNav's state, so the sheet opens as soon as the vault
- * unlocks (a sheet that was open when the vault re-locked comes back empty:
- * it resets on open). Must render inside <BiometricVault>, which provides the
- * flag.
+ * unlocks. The lock only SUSPENDS a sheet (hidden, `visible` untouched): the
+ * sheets reset their form when `visible` turns true, so a draft typed before
+ * a trip to the banking app is still there after Face ID. Must render inside
+ * <BiometricVault>, which provides the flag.
  */
 export function VaultGatedEntryModals({
   quickExpenseVisible,
@@ -637,8 +638,8 @@ export function VaultGatedEntryModals({
   const unlocked = useVaultUnlocked();
   return (
     <>
-      <QuickExpenseModal visible={quickExpenseVisible && unlocked} onClose={onCloseQuickExpense} />
-      <QuickSubscriptionModal visible={quickSubscriptionVisible && unlocked} onClose={onCloseQuickSubscription} />
+      <QuickExpenseModal visible={quickExpenseVisible} suspended={!unlocked} onClose={onCloseQuickExpense} />
+      <QuickSubscriptionModal visible={quickSubscriptionVisible} suspended={!unlocked} onClose={onCloseQuickSubscription} />
     </>
   );
 }
@@ -987,9 +988,12 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
   // 14 days land at sign-up (option A, 2026-09-17); the referrer's reward is
   // claimed separately on the referee's first activation. Cheap no-op without
   // a pending code; also retries a redemption that failed offline.
+  // Never on the anonymous onboarding-scan session: it would grant the days to
+  // that throwaway id and clear the code before the real account exists.
+  const referralUserId = user && user.is_anonymous !== true ? user.id : null;
   useEffect(() => {
-    if (user) void redeemPendingReferral();
-  }, [user]);
+    if (referralUserId) void redeemPendingReferral();
+  }, [referralUserId]);
 
   if (isLoading) {
     // Branded loading state. Continues the splash's final frame (the Stash mark

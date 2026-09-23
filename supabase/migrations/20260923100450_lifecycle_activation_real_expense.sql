@@ -18,15 +18,23 @@
 --        atlas_messages_this_month, which resets monthly.
 --      • email is only returned for a CONFIRMED, non-suppressed address, and
 --        the email-only cohort disjunct requires a confirmed address too.
+--      • internal accounts (profiles.is_internal, migration 20260923100200:
+--        owner, QA, demo) are left out, as that column's comment promises, so
+--        they get no lifecycle push or email and never land in
+--        lifecycle_messages (the message-effect metric reads it).
 --    Signature, DEFAULT, LANGUAGE sql, STABLE SECURITY DEFINER and
 --    SET search_path TO '' are unchanged. RETURNS TABLE changes, so this is a
 --    DROP + CREATE (CREATE OR REPLACE cannot change a return type); nothing
 --    depends on the function (checked: no views, no SQL-body references, no
 --    cron job calls it directly; lifecycle-push calls it over RPC).
 --
--- ORDER (BUILD_SPEC §7): apply 20260923100400 and deploy the NEW lifecycle-push
--- first. Under the OLD lifecycle-push this stricter `activated` would start
--- firing d2_no_aha and email_d1_setup at almost every new user.
+-- ORDER (BUILD_SPEC §7): apply 20260923100200 and 20260923100400, and deploy
+-- the NEW lifecycle-push, first. Under the OLD lifecycle-push this stricter
+-- `activated` would start firing d2_no_aha and email_d1_setup at almost every
+-- new user. This file was numbered 20260923100300 until the cross-review; it
+-- now sorts after 100400 so an apply-in-version-order pass at least gets the
+-- two migrations the right way round. Nothing orders the deploy for you:
+-- never apply this in a bulk pass before the new lifecycle-push is live.
 --
 -- Read-only sanity check (2026-09-23, 18-day onboarded cohort): 8 users;
 -- has_expense 1; old activated 7; new activated 1.
@@ -188,6 +196,7 @@ AS $function$
     JOIN auth.users u ON u.id = p.id
     LEFT JOIN public.user_notification_prefs np ON np.user_id = p.id
     WHERE p.has_completed_onboarding = true
+      AND NOT p.is_internal
       AND (
             -- Onboarding drip cohort (UNCHANGED): first ~18 days since signup.
             p.created_at > p_now - interval '18 days'

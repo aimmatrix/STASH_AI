@@ -135,6 +135,40 @@ export async function restoreLoggingReminder(userId: string): Promise<void> {
 }
 
 /**
+ * Home focus. Past the first days: restore what is stored, and create nothing
+ * (D4: an existing account keeps the one-off check-in). In the first days:
+ * the sign-up default. The sign-up reminder step lives in local state after
+ * the profile is already marked onboarded, so an app killed on that step (or
+ * behind its "Allow notifications" dialog) reopens on Home with no reminder;
+ * this sets it up there. `askQuiet` only asks iOS for provisional permission,
+ * which shows no pop-up; Android is never asked. Never throws.
+ */
+export async function syncLoggingReminderOnHome(
+    userId: string,
+    opts: { inFirstDays: boolean },
+): Promise<void> {
+    try {
+        if (opts.inFirstDays) {
+            await ensureDefaultLoggingReminder(userId, { askQuiet: true });
+        } else {
+            await restoreLoggingReminder(userId);
+        }
+        // Re-send the stored time to the profile. A save made before migration
+        // 20260923100100 existed failed without caching, and the foreground
+        // sync never sends minutes, so without this the column stays empty.
+        // The sync skips when its cache already holds the same values.
+        const stored = await loadLoggingReminder(userId);
+        if (stored) {
+            void syncNotificationStateToProfile(userId, {
+                reminderMinutes: stored.enabled ? stored.hour * 60 + stored.minute : null,
+            });
+        }
+    } catch {
+        // best-effort: the next focus tries again
+    }
+}
+
+/**
  * The sign-up default. A stored choice (on or off) always wins and is only
  * restored. Otherwise, with `askQuiet`, request iOS provisional permission (no
  * pop-up); when the result can deliver, store and schedule 20:30.

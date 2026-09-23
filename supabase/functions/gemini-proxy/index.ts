@@ -8,6 +8,7 @@ import { parseShoppingPlan, parseShoppingProposal, parseShoppingProposalForConte
 import { GoogleGenerativeAI } from "npm:@google/generative-ai";
 import { AuthError, authErrorResponse, reconcileProEntitlement, requireAuthenticatedUser } from '../_shared/auth.ts';
 import { assertUserRateLimit } from '../_shared/userRateLimit.ts';
+import { clientIpFrom, deriveIpSalt, hashIpForRateLimit } from '../_shared/clientIp.ts';
 import { executeNearbyFoodSearch, NEARBY_FOOD_TOOL, type NearbyPlacesData } from './nearby.ts';
 import { isNearbyFoodRequest, NEARBY_LOCATION_RULES } from '../_shared/nearbyIntent.ts';
 import { resolveNearbyHalal, type HalalProfileReader } from '../_shared/nearbyHalal.ts';
@@ -253,6 +254,14 @@ const ALLOWED_SCAN_MIMES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'ima
 const MAX_SCAN_IMAGES = 6;
 // ~5 MB binary per image once base64-decoded (base64 inflates 4/3).
 const MAX_SCAN_IMAGE_B64_CHARS = 7_000_000;
+
+let ipSaltMemo: string | null = null;
+/** Salt for hashing client IPs into rate-limit keys (_shared/clientIp.ts). */
+async function rateLimitIpSalt(): Promise<string> {
+    if (ipSaltMemo) return ipSaltMemo;
+    ipSaltMemo = await deriveIpSalt(Deno.env.get('RATE_LIMIT_IP_SALT'), Deno.env.get('SUPABASE_SERVICE_ROLE_KEY'));
+    return ipSaltMemo;
+}
 
 function parseScanImages(payload: unknown): { ok: true; imageParts: { inlineData: { mimeType: string; data: string } }[] } | { ok: false; error: string } {
     const images = payload && typeof payload === 'object' && !Array.isArray(payload)
@@ -576,26 +585,31 @@ Deno.serve(async (req: Request) => {
         // free_scan_cap() lifetime scans per auth user id (the anonymous
         // onboarding session and the real account are different ids, so a
         // new student gets one while signing up and one after). The images are
-        // validated BEFORE the scan is consumed, anonymous sessions are also
-        // capped per IP (fresh anonymous ids are free to mint), and the
-        // monthly bucket bounds the refund-on-empty loop.
+        // validated BEFORE the scan is consumed, every free scan is also
+        // capped per client IP (fresh anonymous ids are free to mint, and
+        // email sign-ups are auto-confirmed), and the monthly bucket bounds
+        // the refund-on-empty loop.
         if (action === 'scan_transactions') {
             const scanIsPro = await reconcileProEntitlement(authContext.serviceClient, authContext.user.id);
             if (!scanIsPro) {
                 const images = parseScanImages(payload);
                 if (!images.ok) return json({ error: images.error }, 400, req);
-                if (authContext.user.is_anonymous === true) {
-                    const ip = (req.headers.get('x-forwarded-for') ?? '').split(',')[0].trim();
-                    if (ip) {
-                        const limited = await assertUserRateLimit(
-                            authContext.serviceClient,
-                            `anon-ip:${ip}`,
-                            [{ bucket: 'ai:scan:anon-ip:hour', limit: 40, windowSecs: 3600 }],
-                            getCorsHeaders(req),
-                        );
-                        if (limited) return limited;
-                    }
-                }
+                // A burst limit first: students behind one campus or carrier
+                // NAT scan spread over an hour without tripping it, while a
+                // script minting accounts is held to a trickle. The key is a
+                // salted hash, so no raw IP lands in edge_rate_limits or the
+                // limiter's log. No IP header at all shares one bucket.
+                const ip = clientIpFrom(req.headers) ?? 'unknown';
+                const ipLimited = await assertUserRateLimit(
+                    authContext.serviceClient,
+                    `scan-ip:${await hashIpForRateLimit(ip, await rateLimitIpSalt())}`,
+                    [
+                        { bucket: 'ai:scan:free-ip:min', limit: 6, windowSecs: 60 },
+                        { bucket: 'ai:scan:free-ip:hour', limit: 120, windowSecs: 3600 },
+                    ],
+                    getCorsHeaders(req),
+                );
+                if (ipLimited) return ipLimited;
                 const { data: rows, error } = await authContext.serviceClient
                     .rpc('consume_free_scan', { p_user_id: authContext.user.id });
                 const row = Array.isArray(rows) ? rows[0] : null;

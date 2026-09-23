@@ -50,7 +50,7 @@ describe('SpendTodayScreen', () => {
         const ui = render(<SpendTodayScreen {...props} />);
         expect(ui.getByText('What did you spend today?')).toBeTruthy();
         expect(ui.getByText(/Screenshot your banking app/)).toBeTruthy();
-        expect(ui.getByText(/deletes the screenshots/)).toBeTruthy();
+        expect(ui.getByText(/the screenshots are deleted/)).toBeTruthy();
 
         fireEvent.press(ui.getByLabelText('Choose screenshots'));
         expect(props.onScan).toHaveBeenCalledTimes(1);
@@ -86,7 +86,7 @@ describe('SpendTodayScreen', () => {
         const props = screenProps({ scanAvailable: false, message: 'Your free scan has been used. Type it instead.' });
         const ui = render(<SpendTodayScreen {...props} />);
         expect(ui.queryByLabelText('Choose screenshots')).toBeNull();
-        expect(ui.queryByText(/deletes the screenshots/)).toBeNull();
+        expect(ui.queryByText(/the screenshots are deleted/)).toBeNull();
         // Typed spends are always dated today, so the copy never invites yesterday's.
         expect(ui.getByText('Type what you spent today.')).toBeTruthy();
         expect(ui.getByText('Your free scan has been used. Type it instead.')).toBeTruthy();

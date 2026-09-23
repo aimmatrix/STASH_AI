@@ -29,8 +29,11 @@ arm (Resend) is **inert until you provide a key**.
 - Push touches (habit only, **zero promo** in week 1, **quiet first days**):
   `d1_log` (20–44h, nothing logged yet, sent only 08:00–10:59 UTC so "yesterday" is
   true and it never stacks with the 8:30pm logging reminder; tap target `log`),
-  `d1_audit` (has logged an expense), `d6_checkin`, `d8_winback`. `d0_intro`,
-  `d0_solon` and `d2_no_aha` were removed in the UK activation build (D15).
+  `d1_audit` (has logged an expense AND is Pro: a free account's audit tab is an
+  upgrade card), `d6_checkin` and `d8_winback` (both only for people who have logged:
+  their copy talks about the week's and Atlas's view of their spending; the inactivity
+  rung `inactive_21d` likewise). `d0_intro`, `d0_solon` and `d2_no_aha` were removed in
+  the UK activation build (D15).
 - Email touches (gated on `RESEND_API_KEY`), one sequence per audience, each email
   at least 7 days after the last so the marketing cap never starves one:
 
@@ -40,8 +43,11 @@ arm (Resend) is **inert until you provide a key**.
   | Logging, free (`has_expense`, `not_pro`) | `email_d3_trial` (the one promo) | `email_d7_invite` | — |
   | Logging, Pro (`has_expense`) | — | `email_d7_invite` | — |
 
-  `email_d3_no_log` and `email_d14_winback` ask for a first log (CTA →
-  `https://stashai.co.uk/log-today`); `email_d14_winback`'s old "Atlas noticed a few
+  `email_d3_no_log` and `email_d14_winback` ask for a first log. `email_d3_no_log`'s CTA
+  is `https://stashai.co.uk/log-today`; `email_d14_winback` keeps the site home until
+  2.2.7 is the minimum build (older binaries have no `log-today` route; runbook §8).
+  `email_d3_trial` talks about the daily number and logging (English only until it is
+  re-translated). `email_d14_winback`'s old "Atlas noticed a few
   things in your spending" copy was replaced because its audience has no spending,
   and it is English-only until a translation is checked against that. `email_d7_invite`
   keeps its historical key but now starts at day 11 and needs `has_expense`: at
@@ -51,7 +57,7 @@ arm (Resend) is **inert until you provide a key**.
   `email:welcome` only; the drip's `email_welcome` and `email_d1_setup` were
   removed (D8).
 - `no_expense` / `has_expense` read the cohort's `has_expense` column (migration
-  `20260923100300`). Until it is applied the column is missing and every touch that
+  `20260923100450`). Until it is applied the column is missing and every touch that
   needs it stays off (fail closed).
 - Email goes through `../_shared/email.ts` (`sendRawProductEmail`, `claimed: true`):
   suppression, consent, confirmed address, the **7-day marketing cap**
@@ -60,7 +66,10 @@ arm (Resend) is **inert until you provide a key**.
   `email:welcome` is exempt from the cap, and so are the retired `email_welcome` and
   `email_d1_setup` rows, so people who got them from the old drip just before the
   deploy still get their day-3 email. A `capped`, `send_failed`, `disabled` or
-  `no_unsubscribe` result releases the claim so a later hourly run can retry. Any
+  `no_unsubscribe` result releases the claim so a later hourly run can retry. A
+  `suppressed`, `opted_out`, `unconfirmed` or `unsendable` result keeps the claim (the
+  touch is spent) but clears its `email_class`, so it neither holds the 7-day cap nor
+  counts as a send. The cohort leaves out `profiles.is_internal` accounts. Any
   gate lookup that fails (suppression, consent, confirmation, cap) is `send_failed`,
   never `suppressed`/`opted_out`, so a flaky read never spends a touch.
 - Copy lives in `../_shared/lifecycleTouches.ts`, localized by `profiles.language`
@@ -136,7 +145,7 @@ arm (Resend) is **inert until you provide a key**.
    `provider_message_id`, `opened_at`, `clicked_at`, the classify trigger, backfill).
 2. Deploy `lifecycle-push`, `lifecycle-unsubscribe` and `resend-webhook`
    (all `verify_jwt = false`).
-3. Only then apply `20260923100300_lifecycle_activation_real_expense`. Applied under
+3. Only then apply `20260923100450_lifecycle_activation_real_expense`. Applied under
    the OLD `lifecycle-push`, its stricter `activated` would fire `d2_no_aha` and
    `email_d1_setup` at almost every new user.
 4. Check: `select count(*) filter (where has_expense), count(*) from public.get_lifecycle_cohort(now(), false);`

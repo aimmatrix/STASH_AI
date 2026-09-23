@@ -287,11 +287,29 @@ describe('pickTransactionScreenshotsWithStatus', () => {
         await expect(actual.pickTransactionScreenshotsWithStatus()).rejects.toThrow('Could not read');
     });
 
-    it('keeps the first six', async () => {
+    it('deletes every cache copy before throwing on an oversized screenshot', async () => {
+        mockLaunchLibrary.mockResolvedValueOnce({ canceled: false, assets: [
+            asset('ok'), asset('huge', { base64: 'A'.repeat(7_000_001) }), asset('never-read'),
+        ] });
+        await expect(actual.pickTransactionScreenshotsWithStatus()).rejects.toThrow('too large');
+        const deleted = mockDeleteAsync.mock.calls.map((c) => c[0]).sort();
+        expect(deleted).toEqual(['ok', 'huge', 'never-read'].map((n) => `${CACHE}ImagePicker/${n}.jpg`).sort());
+    });
+
+    it('deletes every cache copy when reading one from disk throws', async () => {
+        mockReadAsString.mockRejectedValueOnce(new Error('EIO'));
+        mockLaunchLibrary.mockResolvedValueOnce({ canceled: false, assets: [asset('ok'), asset('broken', { base64: null })] });
+        await expect(actual.pickTransactionScreenshotsWithStatus()).rejects.toThrow('EIO');
+        expect(mockDeleteAsync.mock.calls.map((c) => c[0]).sort())
+            .toEqual([`${CACHE}ImagePicker/broken.jpg`, `${CACHE}ImagePicker/ok.jpg`]);
+    });
+
+    it('keeps the first six and deletes the copies of the rest', async () => {
         const names = ['1', '2', '3', '4', '5', '6', '7', '8'];
         mockLaunchLibrary.mockResolvedValue({ canceled: false, assets: names.map(n => asset(n)) });
         const res = await actual.pickTransactionScreenshotsWithStatus();
         expect(res.status === 'picked' && res.images.map(i => i.base64)).toEqual(names.slice(0, 6).map(n => `b64-${n}`));
+        expect(mockDeleteAsync.mock.calls.map((c) => c[0])).toEqual([`${CACHE}ImagePicker/7.jpg`, `${CACHE}ImagePicker/8.jpg`]);
     });
 
     it('the legacy picker returns the images, or [] for anything else', async () => {

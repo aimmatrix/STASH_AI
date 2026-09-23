@@ -8,7 +8,7 @@
 --
 -- NEEDS two staged migrations to be applied:
 --   20260923100200_profiles_is_internal        → profiles.is_internal
---   20260923100300_lifecycle_activation_real_expense → public.is_real_expense()
+--   20260923100450_lifecycle_activation_real_expense → public.is_real_expense()
 -- is_internal is seeded by that migration and kept current by its trigger for
 -- accounts whose email matches the internal rule. A test account with any other
 -- address (or none) counts as a real sign-up until it is flagged by hand (see

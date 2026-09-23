@@ -349,7 +349,7 @@ describe('AuthContext anonymous sessions (UK activation W4)', () => {
         expect(posthog.identify).toHaveBeenCalledWith('user-a', expect.anything());
         expect(registerPushToken).toHaveBeenCalledWith('user-a');
         await waitFor(() => {
-            expect(recordActiveDay).toHaveBeenCalled();
+            expect(recordActiveDay).toHaveBeenCalledWith(expect.objectContaining({ userId: 'user-a' }));
             expect(syncNotificationStateToProfile).toHaveBeenCalledWith('user-a');
         });
     });

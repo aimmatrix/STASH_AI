@@ -64,7 +64,7 @@ export async function shouldShowPmfSurvey(userId: string): Promise<boolean> {
     const activatedAt = await readActivatedAt();
     if (!activatedAt) return false;
     if (Date.now() - activatedAt.getTime() < ACTIVATED_MIN_AGE_MS) return false;
-    if (!(await hasEnoughActiveDays())) return false;
+    if (!(await hasEnoughActiveDays(undefined, { userId }))) return false;
 
     // hasSeenNudge fails CLOSED (returns true → "seen") on any error, so a
     // brief Supabase blip suppresses the survey rather than risking a re-show.

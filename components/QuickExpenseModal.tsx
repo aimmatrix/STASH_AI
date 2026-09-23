@@ -86,11 +86,18 @@ import 'react-native-get-random-values';
 import { v4 as uuidv4 } from 'uuid';
 
 interface QuickExpenseModalProps {
+    /** The open request. The form resets each time this turns true. */
     visible: boolean;
     onClose: () => void;
+    /**
+     * Hide the sheet without closing it (the biometric vault re-locked while
+     * it was open). The typed draft survives; it shows again when this clears.
+     */
+    suspended?: boolean;
 }
 
-export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) {
+export function QuickExpenseModal({ visible, onClose, suspended = false }: QuickExpenseModalProps) {
+    const shown = visible && !suspended;
     const { user } = useAuth();
     // Custom name for the manual balance ("Wallet" until the user names it).
     const walletLabel = getWalletDisplayName(useWalletDisplayName(user?.id));
@@ -165,11 +172,11 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
     }, [visible]);
 
     useEffect(() => {
-        if (!visible) return;
+        if (!shown) return;
         // Give the overlay animation time to finish before focusing.
         const timer = setTimeout(() => amountRef.current?.focus(), 350);
         return () => clearTimeout(timer);
-    }, [visible]);
+    }, [shown]);
 
     // Same "Pay from" options as the Add Transaction sheet — Quick Expense
     // used to silently spend from the wallet only, which made the two
@@ -484,7 +491,7 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
 
     return (
         <ScreenOverlay
-            visible={visible}
+            visible={shown}
             animationType="slide"
             onRequestClose={handleClose}
             testID="quick-expense-overlay"

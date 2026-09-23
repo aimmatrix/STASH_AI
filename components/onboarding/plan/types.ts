@@ -97,6 +97,12 @@ export interface PlanDraft {
     spends?: PlanSpend[];
     /** True once the server has consumed (or refused) this draft's onboarding scan; hides the scan button for good. */
     spendScanUsed?: boolean;
+    /**
+     * Rows the onboarding scan returned that are still under review (no image
+     * data). The scan is spent once they exist, so they are kept until Add or
+     * close, and a resumed draft on the spend step reopens the review.
+     */
+    pendingSpendRows?: import('../../../lib/scanParsing').ScannedTransaction[];
     /** Every spend id ever handed to savePlan; lets a retry delete rows the student has since removed. */
     spendIdsSent?: string[];
     /** Set by handleBeforeAuth; the save screen auto-saves when a real session lands, even after a navigator remount. */

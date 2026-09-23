@@ -19,12 +19,13 @@ import { AppState } from 'react-native';
 import { useAuth } from '../context/AuthContext';
 import { useInFirstDays } from '../hooks/useInFirstDays';
 import {
-    ACTIVE_DAYS_KEY,
+    ESTABLISHED_ACCOUNT_DAYS,
     FIRST_DAYS_MS,
     MIN_ACTIVE_DAYS_FOR_ASKS,
     getActiveDayCount,
     hasEnoughActiveDays,
     isInFirstDays,
+    activeDaysKey,
     localDayKey,
     recordActiveDay,
 } from '../lib/firstDaysGate';
@@ -59,55 +60,88 @@ describe('localDayKey', () => {
 });
 
 describe('active days', () => {
+    const A = { userId: 'user-a', createdAt: '2026-09-20T12:00:00.000Z' };
+    const NEW_ACCOUNT_NOW = Date.parse('2026-09-24T12:00:00.000Z');
+
     it('counts two opens on the same day as one', async () => {
-        await recordActiveDay(new Date(2026, 8, 23, 9));
-        await recordActiveDay(new Date(2026, 8, 23, 21));
+        await recordActiveDay(A, new Date(2026, 8, 23, 9));
+        await recordActiveDay(A, new Date(2026, 8, 23, 21));
         await expect(getActiveDayCount()).resolves.toBe(1);
-        await recordActiveDay(new Date(2026, 8, 24, 9));
+        await recordActiveDay(A, new Date(2026, 8, 24, 9));
         await expect(getActiveDayCount()).resolves.toBe(2);
+        await expect(getActiveDayCount('user-a')).resolves.toBe(2);
     });
 
-    it('keeps only the newest 30 distinct days', async () => {
-        for (let i = 0; i < 35; i++) await recordActiveDay(new Date(2026, 7, 1 + i, 12));
-        const days: string[] = JSON.parse(mockStorage[ACTIVE_DAYS_KEY]);
+    it('keeps only the newest 30 distinct days, per user', async () => {
+        for (let i = 0; i < 35; i++) await recordActiveDay(A, new Date(2026, 7, 1 + i, 12));
+        const days: string[] = JSON.parse(mockStorage[activeDaysKey('user-a')]);
         expect(days).toHaveLength(30);
         expect(days[0]).toBe(localDayKey(new Date(2026, 7, 35, 12)));
         expect(days).not.toContain('2026-08-01');
         await expect(getActiveDayCount()).resolves.toBe(30);
     });
 
-    it('needs MIN_ACTIVE_DAYS_FOR_ASKS distinct days', async () => {
+    it('needs MIN_ACTIVE_DAYS_FOR_ASKS distinct days for a new account', async () => {
         expect(MIN_ACTIVE_DAYS_FOR_ASKS).toBe(5);
-        for (let i = 0; i < 4; i++) await recordActiveDay(new Date(2026, 8, 1 + i, 12));
+        for (let i = 0; i < 4; i++) await recordActiveDay(A, new Date(2026, 8, 1 + i, 12));
+        await expect(hasEnoughActiveDays(undefined, { now: NEW_ACCOUNT_NOW })).resolves.toBe(false);
+        await recordActiveDay(A, new Date(2026, 8, 10, 12));
+        await expect(hasEnoughActiveDays(undefined, { now: NEW_ACCOUNT_NOW })).resolves.toBe(true);
+        await expect(hasEnoughActiveDays(6, { now: NEW_ACCOUNT_NOW })).resolves.toBe(false);
+    });
+
+    it('a new account on a device an older account used starts from zero', async () => {
+        const B = { userId: 'user-b', createdAt: '2026-09-23T08:00:00.000Z' };
+        for (let i = 0; i < 6; i++) await recordActiveDay(A, new Date(2026, 8, 1 + i, 12));
+        await recordActiveDay(B, new Date(2026, 8, 23, 12));
+        await expect(getActiveDayCount()).resolves.toBe(1);
+        await expect(hasEnoughActiveDays(undefined, { now: NEW_ACCOUNT_NOW })).resolves.toBe(false);
+        await expect(hasEnoughActiveDays(undefined, { userId: 'user-a', now: NEW_ACCOUNT_NOW })).resolves.toBe(true);
+    });
+
+    it('an established, activated account is past the gate on its first counted day', async () => {
+        expect(ESTABLISHED_ACCOUNT_DAYS).toBe(14);
+        const old = { userId: 'user-old', createdAt: '2026-05-01T10:00:00.000Z' };
+        const now = Date.parse('2026-09-26T12:00:00.000Z');
+        await recordActiveDay(old, new Date(2026, 8, 26, 12));
+        // Not activated on this install: still counted like a new account.
+        await expect(hasEnoughActiveDays(undefined, { now })).resolves.toBe(false);
+        mockStorage['analytics:activated_v1'] = '2026-05-02T10:00:00.000Z';
+        await expect(hasEnoughActiveDays(undefined, { now })).resolves.toBe(true);
+        await expect(hasEnoughActiveDays(undefined, { userId: 'user-old', now })).resolves.toBe(true);
+        // 13 days old is not established yet.
+        await expect(hasEnoughActiveDays(undefined, { now: Date.parse(old.createdAt) + 13 * 24 * 3600 * 1000 })).resolves.toBe(false);
+    });
+
+    it('is closed with no recorded account', async () => {
+        mockStorage['analytics:activated_v1'] = '2026-05-02T10:00:00.000Z';
         await expect(hasEnoughActiveDays()).resolves.toBe(false);
-        await recordActiveDay(new Date(2026, 8, 10, 12));
-        await expect(hasEnoughActiveDays()).resolves.toBe(true);
-        await expect(hasEnoughActiveDays(6)).resolves.toBe(false);
+        await expect(getActiveDayCount()).resolves.toBe(0);
     });
 
     it('fails closed on a storage error', async () => {
-        mockStorage[ACTIVE_DAYS_KEY] = JSON.stringify(['2026-09-01', '2026-09-02', '2026-09-03', '2026-09-04', '2026-09-05']);
+        for (let i = 0; i < 5; i++) await recordActiveDay(A, new Date(2026, 8, 1 + i, 12));
         (AsyncStorage.getItem as jest.Mock).mockRejectedValueOnce(new Error('io'));
-        await expect(hasEnoughActiveDays()).resolves.toBe(false);
+        await expect(hasEnoughActiveDays(undefined, { now: NEW_ACCOUNT_NOW })).resolves.toBe(false);
         (AsyncStorage.getItem as jest.Mock).mockRejectedValueOnce(new Error('io'));
         await expect(getActiveDayCount()).resolves.toBe(0);
     });
 
     it('treats corrupt storage as zero and recovers on the next open', async () => {
-        mockStorage[ACTIVE_DAYS_KEY] = 'not json';
-        await expect(getActiveDayCount()).resolves.toBe(0);
-        await recordActiveDay(new Date(2026, 8, 23, 12));
+        mockStorage[activeDaysKey('user-a')] = 'not json';
+        await expect(getActiveDayCount('user-a')).resolves.toBe(0);
+        await recordActiveDay(A, new Date(2026, 8, 23, 12));
         await expect(getActiveDayCount()).resolves.toBe(1);
     });
 
     it('ignores junk entries', async () => {
-        mockStorage[ACTIVE_DAYS_KEY] = JSON.stringify(['2026-09-01', 7, 'yesterday', '2026-09-01']);
-        await expect(getActiveDayCount()).resolves.toBe(1);
+        mockStorage[activeDaysKey('user-a')] = JSON.stringify(['2026-09-01', 7, 'yesterday', '2026-09-01']);
+        await expect(getActiveDayCount('user-a')).resolves.toBe(1);
     });
 
     it('recordActiveDay never throws', async () => {
         (AsyncStorage.setItem as jest.Mock).mockRejectedValueOnce(new Error('disk full'));
-        await expect(recordActiveDay(new Date(2026, 8, 23))).resolves.toBeUndefined();
+        await expect(recordActiveDay(A, new Date(2026, 8, 23))).resolves.toBeUndefined();
     });
 });
 

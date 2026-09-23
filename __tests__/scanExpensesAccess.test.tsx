@@ -35,6 +35,11 @@ const mockGateRenders: boolean[] = [];
 const mockPick = jest.fn();
 const mockScan = jest.fn();
 const mockApply = jest.fn();
+const mockDeleteCopies = jest.fn(async (_uris: readonly unknown[]) => {});
+const mockMarkSpent = jest.fn(async (_userId: string) => {});
+jest.mock('../lib/scanAllowance', () => ({
+    markScanAllowanceSpent: (userId: string) => mockMarkSpent(userId),
+}));
 
 jest.mock('expo-router', () => ({
     useRouter: () => ({ replace: mockReplace, push: mockPush, back: mockBack, canGoBack: () => mockCanGoBack }),
@@ -84,6 +89,7 @@ jest.mock('../lib/scanTransactions', () => ({
     readCapturedScreenshots: jest.fn(async () => []),
     scanTransactionScreenshots: (...args: unknown[]) => mockScan(...args),
     applyScannedTransactions: (...args: unknown[]) => mockApply(...args),
+    deletePickerCacheCopies: (uris: readonly unknown[]) => mockDeleteCopies(uris),
 }));
 
 import ScanExpensesScreen from '../app/scan-expenses';
@@ -433,10 +439,13 @@ describe('scan attempts by a free account', () => {
             mockAccess = { loading: false, isPro: false, freeLeft: 0, canScan: false };
         });
         mockOpenPaywall.mockImplementationOnce(() => { order.push('paywall'); });
+        mockMarkSpent.mockImplementationOnce(async () => { order.push('cached 0'); });
         mockScan.mockRejectedValueOnce(new Error('PRO_REQUIRED'));
         await renderScreen();
         await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
-        expect(order).toEqual(['refresh', 'paywall']);
+        // 0 left is cached before the re-read, so a failing re-read cannot bring back "1 free scan left" later.
+        expect(order).toEqual(['cached 0', 'refresh', 'paywall']);
+        expect(mockMarkSpent).toHaveBeenCalledWith('u1');
         expect(mockOpenPaywall).toHaveBeenCalledWith('scanReceipts');
         expect(alertSpy).not.toHaveBeenCalled();
         // Back on the pick step, which is now behind the lock card.
@@ -452,6 +461,43 @@ describe('scan attempts by a free account', () => {
         expect(mockOpenPaywall).toHaveBeenCalledWith('scanReceipts');
         expect(screen.getByText(UNLOCK)).toBeTruthy();
         expect(screen.queryByText('1 free scan left')).toBeNull();
+    });
+});
+
+describe('picked screenshots are deleted from the cache on every path', () => {
+    const deleted = () => mockDeleteCopies.mock.calls.map((c) => c[0]);
+
+    it('after a scan that found rows', async () => {
+        await renderScreen();
+        await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
+        expect(mockScan).toHaveBeenCalled();
+        expect(deleted()).toEqual([[SHOT.uri]]);
+    });
+
+    it('after an empty scan', async () => {
+        mockScan.mockResolvedValueOnce([]);
+        await renderScreen();
+        await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
+        expect(deleted()).toEqual([[SHOT.uri]]);
+    });
+
+    it('after a failed scan', async () => {
+        mockScan.mockRejectedValueOnce(new Error('RATE_LIMIT'));
+        await renderScreen();
+        await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
+        expect(deleted()).toEqual([[SHOT.uri]]);
+    });
+
+    it('when handed over to quick add while the picker was open', async () => {
+        mockParams = { from: 'log' };
+        let finishPick: (shots: unknown[]) => void = () => {};
+        mockPick.mockImplementationOnce(() => new Promise((resolve) => { finishPick = resolve; }));
+        const view = await renderScreen();
+        await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
+        await rerenderWith(view, { loading: false, isPro: false, freeLeft: 0, canScan: false });
+        await act(async () => { finishPick([SHOT]); });
+        expect(mockScan).not.toHaveBeenCalled();
+        expect(deleted()).toEqual([[SHOT.uri]]);
     });
 });
 

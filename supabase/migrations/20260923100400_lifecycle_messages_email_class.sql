@@ -4,13 +4,16 @@
 -- never `supabase db push`)
 -- ============================================================================
 -- Additive only. Apply this FIRST (BUILD_SPEC §7 step 3), then deploy
--- lifecycle-push, lifecycle-unsubscribe and resend-webhook, then 100300.
+-- lifecycle-push, lifecycle-unsubscribe and resend-webhook, then 100450.
 --
 -- • email_class: 'marketing' | 'transactional' for channel = 'email' rows.
 --   _shared/email.ts's 7-day marketing cap counts rows WHERE
 --   email_class = 'marketing'. The class is set by the BEFORE INSERT trigger
 --   below from the touch key, so rows written by functions that have not been
 --   redeployed yet are classified too, and existing rows are backfilled.
+--   After this, an email row with a NULL class is a lifecycle-push claim that
+--   was kept although nothing was sent (suppressed, opted out, unconfirmed):
+--   lifecycle-push clears the class so the cap and the metrics skip it.
 -- • provider_message_id: Resend's email id, written by _shared/email.ts after a
 --   send; resend-webhook matches email.opened / email.clicked events on it.
 -- • opened_at / clicked_at: first open / first click (resend-webhook).

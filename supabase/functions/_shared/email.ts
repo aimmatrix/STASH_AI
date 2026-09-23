@@ -19,7 +19,7 @@ import {
 } from './emailTemplates.ts';
 import { isSendableAddress } from './emailValidation.ts';
 import {
-    SEND_LOG_ON_CONFLICT, capIgnoredTouchKeys, capWindowStartIso, postgrestInList,
+    SEND_LOG_ON_CONFLICT, capIgnoredTouchKeys, capWindowStartIso, isMissingColumnError, postgrestInList,
     resendTagValue, runPreSendChecks, sendLogRow,
     type CheckAnswer, type SendResult,
 } from './emailPolicy.ts';
@@ -182,6 +182,11 @@ async function isMarketingCapped(supabase: SupabaseClient, userId: string, touch
         .gt('sent_at', capWindowStartIso(Date.now()))
         .not('touch_key', 'in', postgrestInList(capIgnoredTouchKeys(touchKey)))
         .limit(1);
+    // The one lookup error that is not a refusal: see isMissingColumnError.
+    if (isMissingColumnError(error)) {
+        console.warn('[email] email_class missing (migration 20260923100400 not applied): marketing cap not enforced');
+        return false;
+    }
     if (error) {
         console.error('[email] frequency-cap check failed, refusing to send:', error.message);
         return null;

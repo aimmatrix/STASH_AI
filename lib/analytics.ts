@@ -71,9 +71,16 @@ export function identifyUser(
  * (see hooks/useIncomeMode.ts) rather than at sign-in, because the mode lives on
  * the profile and isn't known at identify time.
  */
-export function setIncomeModeProperty(userId: string, incomeMode: string): void {
+export function setIncomeModeProperty(
+  user: { id: string; is_anonymous?: boolean | null },
+  incomeMode: string,
+): void {
+  // Never identify the throwaway anonymous session the onboarding spend scan
+  // signs in: it would bind this device's PostHog person (and the AppsFlyer
+  // customer id) to that id, and the real account's identify could not merge.
+  if (user.is_anonymous === true) return;
   try {
-    identifyUser(userId, { income_mode: incomeMode });
+    identifyUser(user.id, { income_mode: incomeMode });
   } catch {
     // Analytics must never crash the app
   }
@@ -171,15 +178,18 @@ export const Analytics = {
   emailChangeRequested: () => track('email_change_requested'),
 
   // Onboarding
-  onboardingStarted: () => track('onboarding_started'),
+  // Every onboarding_* event carries flow_version: an OTA keeps $app_version
+  // at 2.2.6, so it is the only way to read the v6 flow's completion alone.
+  onboardingStarted: () => track('onboarding_started', { flow_version: ONBOARDING_FLOW_VERSION }),
   onboardingCompleted: (props?: { living_situation: string; primary_goal: string }) =>
-    track('onboarding_completed', props),
+    track('onboarding_completed', { ...props, flow_version: ONBOARDING_FLOW_VERSION }),
   onboardingStepCompleted: (step: string) =>
-    track('onboarding_step_completed', { step }),
+    track('onboarding_step_completed', { step, flow_version: ONBOARDING_FLOW_VERSION }),
   onboardingMoneySourcesSelected: (props: { sources: string[]; derived_mode: string }) =>
     track('onboarding_money_sources_selected', {
       sources: props.sources,
       derived_mode: props.derived_mode,
+      flow_version: ONBOARDING_FLOW_VERSION,
     }),
   // ── v5 deferred-auth funnel (2026-08-26) ──────────────────────────────────
   // Signup moved to the END of onboarding; these fill in the pre-wall funnel.

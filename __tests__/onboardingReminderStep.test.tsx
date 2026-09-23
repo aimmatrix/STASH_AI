@@ -147,11 +147,13 @@ describe('ReminderStep', () => {
         expect(ui.getByText(H1)).toBeTruthy();
     });
 
-    test('Android (no quiet level) asks to allow so the reminder can be set', async () => {
+    test('Android (no quiet level) asks to allow so the reminder can be set, without promising one', async () => {
         ensureDefault.mockResolvedValue('none');
         const { ui } = await renderStep();
         await waitFor(() => expect(ui.getByText(NONE_BODY)).toBeTruthy());
-        expect(ui.getByText(H1)).toBeTruthy();
+        // Nothing is scheduled in this state, so the heading is a question.
+        expect(ui.getByText(/Want a reminder at .+ to log today\?/)).toBeTruthy();
+        expect(ui.queryByText(H1)).toBeNull();
         expect(registerPushToken).not.toHaveBeenCalled();
     });
 

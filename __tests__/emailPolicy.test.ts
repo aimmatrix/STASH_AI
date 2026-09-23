@@ -20,6 +20,7 @@ import {
     capWindowStartIso,
     classifyEmailTouch,
     isCapExempt,
+    isMissingColumnError,
     lifecycleEmailClaimAction,
     postgrestInList,
     resendTagValue,
@@ -241,10 +242,25 @@ describe('lifecycleEmailClaimAction', () => {
         'no_unsubscribe', 'disabled', 'already_sent', 'capped', 'unconfirmed',
     ];
 
-    it('keeps the claim when the touch is spent', () => {
-        for (const r of ['sent', 'suppressed', 'opted_out', 'unsendable', 'unconfirmed'] as SendResult[]) {
+    it('keeps the claim when the touch went out', () => {
+        for (const r of ['sent', 'already_sent'] as SendResult[]) {
             expect(lifecycleEmailClaimAction(r)).toBe('keep');
         }
+    });
+
+    it('keeps the claim but marks it unsent when nothing went out and nothing can', () => {
+        // Otherwise the trigger's 'marketing' class would hold the 7-day cap
+        // on the user's other marketing email and count as a send.
+        for (const r of ['suppressed', 'opted_out', 'unsendable', 'unconfirmed'] as SendResult[]) {
+            expect(lifecycleEmailClaimAction(r)).toBe('keep_unsent');
+        }
+    });
+
+    it('lifecycle-push nulls the class of an unsent claim, which the cap query never counts', () => {
+        const push = readFileSync(join(__dirname, '../supabase/functions/lifecycle-push/index.ts'), 'utf8');
+        expect(push).toContain("claimAction === 'keep_unsent'");
+        expect(push).toContain(".update({ email_class: null }).eq('id', claimId)");
+        expect(EMAIL_TS).toContain(".eq('email_class', 'marketing')");
     });
 
     it('releases the claim when a later run may succeed', () => {
@@ -254,7 +270,27 @@ describe('lifecycleEmailClaimAction', () => {
     });
 
     it('answers for every result', () => {
-        for (const r of ALL) expect(['keep', 'release']).toContain(lifecycleEmailClaimAction(r));
+        for (const r of ALL) expect(['keep', 'keep_unsent', 'release']).toContain(lifecycleEmailClaimAction(r));
+    });
+});
+
+describe('isMissingColumnError (email_class before migration 100400)', () => {
+    it('recognises Postgres 42703 and the PostgREST message', () => {
+        expect(isMissingColumnError({ code: '42703', message: 'column lifecycle_messages.email_class does not exist' })).toBe(true);
+        expect(isMissingColumnError({ message: 'column lifecycle_messages.email_class does not exist' })).toBe(true);
+    });
+
+    it('treats every other error as a failed lookup', () => {
+        expect(isMissingColumnError({ code: '57014', message: 'statement timeout' })).toBe(false);
+        expect(isMissingColumnError({ code: 'PGRST301', message: 'JWT expired' })).toBe(false);
+        expect(isMissingColumnError(null)).toBe(false);
+    });
+
+    it('the cap check reads a missing column as not capped, and any other error as a refusal', () => {
+        const cap = EMAIL_TS.slice(EMAIL_TS.indexOf('async function isMarketingCapped'));
+        const body = cap.slice(0, cap.indexOf('\n}\n'));
+        expect(body).toMatch(/if \(isMissingColumnError\(error\)\) \{[\s\S]*?return false;/);
+        expect(body.indexOf('isMissingColumnError(error)')).toBeLessThan(body.indexOf('return null;'));
     });
 });
 
@@ -365,5 +401,30 @@ describe('every transactional sender in supabase/functions is covered', () => {
         for (const key of transactionalTouchKeys()) {
             expect({ key, cls: classifyEmailTouch(`${key}x`) }).toEqual({ key, cls: 'transactional' });
         }
+    });
+});
+
+describe('adhoc-email dry run reports what the real send would do', () => {
+    const ADHOC = readFileSync(join(__dirname, '../supabase/functions/adhoc-email/index.ts'), 'utf8');
+    const dry = ADHOC.slice(ADHOC.indexOf('if (body.dry_run) {'), ADHOC.indexOf('if (preview) {'));
+
+    it('runs the same cap query as the gate, for marketing campaigns that are not exempt', () => {
+        expect(dry).toContain("const checkCap = isMarketing && !isCapExempt(campaign.touchKey);");
+        expect(dry).toContain(".eq('email_class', 'marketing')");
+        expect(dry).toContain(".gt('sent_at', capWindowStartIso(Date.now()))");
+        expect(dry).toContain(".not('touch_key', 'in', postgrestInList(capIgnoredTouchKeys(campaign.touchKey)))");
+    });
+
+    it('checks marketing consent too, and leaves capped and opted-out people out of would_send', () => {
+        expect(dry).toContain("supabase.from('user_notification_prefs').select('user_id, notify_lifecycle_email')");
+        expect(dry).toMatch(/const blocked = \(r: Recipient\) =>\s+suppressed\.has\(r\.email!\.toLowerCase\(\)\) \|\| alreadySent\.has\(r\.id\) \|\| optedOut\.has\(r\.id\) \|\| capped\.has\(r\.id\);/);
+        expect(dry).toContain('.filter((r) => !blocked(r))');
+        expect(dry).toContain('would_be_capped:');
+        expect(dry).toContain('opted_out:');
+    });
+
+    it('fails the dry run on a lookup error instead of overstating would_send', () => {
+        expect(dry).toContain("return json({ error: 'dry_run_consent_lookup_failed'");
+        expect(dry).toContain("if (capRes.error && !isMissingColumnError(capRes.error)) {");
     });
 });

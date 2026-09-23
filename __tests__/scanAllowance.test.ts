@@ -19,7 +19,13 @@ import { act, renderHook, waitFor } from '@testing-library/react-native';
 import { useAuth } from '../context/AuthContext';
 import { useProStatus } from '../context/ProStatusContext';
 import { useScanAccess } from '../hooks/useScanAccess';
-import { readCachedScanAllowance, refreshScanAllowance, scanAllowanceKey } from '../lib/scanAllowance';
+import {
+    SCAN_ALLOWANCE_CACHE_TTL_MS,
+    markScanAllowanceSpent,
+    readCachedScanAllowance,
+    refreshScanAllowance,
+    scanAllowanceKey,
+} from '../lib/scanAllowance';
 import { supabase } from '../lib/supabase';
 
 const rpc = supabase.rpc as jest.Mock;
@@ -55,10 +61,18 @@ describe('refreshScanAllowance', () => {
         await expect(refreshScanAllowance('u1')).resolves.toMatchObject({ remaining: 1, cap: 1 });
     });
 
-    it('falls back to the cache when the RPC errors (e.g. missing before the migration)', async () => {
-        mockStorage[scanAllowanceKey('u1')] = JSON.stringify({ remaining: 1, cap: 1, fetchedAt: '2026-09-22T10:00:00.000Z' });
-        rpc.mockResolvedValueOnce({ data: null, error: { code: 'PGRST202', message: 'Could not find the function' } });
-        await expect(refreshScanAllowance('u1')).resolves.toEqual({ remaining: 1, cap: 1, fetchedAt: '2026-09-22T10:00:00.000Z' });
+    it('falls back to a fresh cache on a transient RPC error', async () => {
+        const fetchedAt = new Date(Date.now() - 60_000).toISOString();
+        mockStorage[scanAllowanceKey('u1')] = JSON.stringify({ remaining: 1, cap: 1, fetchedAt });
+        rpc.mockResolvedValueOnce({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } });
+        await expect(refreshScanAllowance('u1')).resolves.toEqual({ remaining: 1, cap: 1, fetchedAt });
+    });
+
+    it.each(['PGRST202', '42883'])('a missing allowance function (%s: before the migration, or after its rollback) is 0 left, and replaces a cached 1', async (code) => {
+        mockStorage[scanAllowanceKey('u1')] = JSON.stringify({ remaining: 1, cap: 1, fetchedAt: new Date().toISOString() });
+        rpc.mockResolvedValueOnce({ data: null, error: { code, message: 'Could not find the function' } });
+        await expect(refreshScanAllowance('u1')).resolves.toMatchObject({ remaining: 0 });
+        await expect(readCachedScanAllowance('u1')).resolves.toMatchObject({ remaining: 0 });
     });
 
     it('falls back to the cache when the RPC throws, and to null with no cache', async () => {
@@ -98,8 +112,32 @@ describe('readCachedScanAllowance', () => {
     });
 
     it('never returns another user\'s cache', async () => {
-        mockStorage[scanAllowanceKey('u1')] = JSON.stringify({ remaining: 1, cap: 1, fetchedAt: 'x' });
+        mockStorage[scanAllowanceKey('u1')] = JSON.stringify({ remaining: 1, cap: 1, fetchedAt: new Date().toISOString() });
         await expect(readCachedScanAllowance('u2')).resolves.toBeNull();
+    });
+
+    it('does not trust a count older than the TTL, or one with no readable time', async () => {
+        const at = Date.parse('2026-09-23T12:00:00.000Z');
+        mockStorage[scanAllowanceKey('u1')] = JSON.stringify({ remaining: 1, cap: 1, fetchedAt: new Date(at).toISOString() });
+        await expect(readCachedScanAllowance('u1', at + SCAN_ALLOWANCE_CACHE_TTL_MS)).resolves.toMatchObject({ remaining: 1 });
+        await expect(readCachedScanAllowance('u1', at + SCAN_ALLOWANCE_CACHE_TTL_MS + 1)).resolves.toBeNull();
+        mockStorage[scanAllowanceKey('u1')] = JSON.stringify({ remaining: 1, cap: 1, fetchedAt: 'x' });
+        await expect(readCachedScanAllowance('u1')).resolves.toBeNull();
+    });
+});
+
+describe('markScanAllowanceSpent', () => {
+    it('caches 0 left at once, keeping the cap', async () => {
+        mockStorage[scanAllowanceKey('u1')] = JSON.stringify({ remaining: 1, cap: 1, fetchedAt: new Date().toISOString() });
+        await markScanAllowanceSpent('u1');
+        await expect(readCachedScanAllowance('u1')).resolves.toMatchObject({ remaining: 0, cap: 1 });
+    });
+
+    it('works with no cache, and never throws on a storage error', async () => {
+        await markScanAllowanceSpent('u2');
+        await expect(readCachedScanAllowance('u2')).resolves.toMatchObject({ remaining: 0 });
+        (AsyncStorage.setItem as jest.Mock).mockRejectedValueOnce(new Error('disk full'));
+        await expect(markScanAllowanceSpent('u3')).resolves.toBeUndefined();
     });
 });
 
@@ -133,7 +171,7 @@ describe('useScanAccess', () => {
     });
 
     it('settles on a cache hit, then the live read wins', async () => {
-        mockStorage[scanAllowanceKey('u1')] = JSON.stringify({ remaining: 1, cap: 1, fetchedAt: 'x' });
+        mockStorage[scanAllowanceKey('u1')] = JSON.stringify({ remaining: 1, cap: 1, fetchedAt: new Date().toISOString() });
         let resolveRpc: (v: unknown) => void = () => {};
         rpc.mockReturnValueOnce(new Promise((r) => { resolveRpc = r; }));
         const { result } = renderHook(() => useScanAccess());

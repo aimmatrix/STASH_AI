@@ -54,7 +54,7 @@ describe('decideNotificationRoute', () => {
         [{}, 'typed'],
         [{ action: '' }, 'typed'],
         [{ action: 'upgrade' }, 'none'],
-        [{ action: 'streak_reminder' }, 'none'],
+        [{ action: 'streak_reminder' }, 'log'],
         [null, 'none'],
         [undefined, 'none'],
         ['scan_expenses', 'none'],
@@ -108,6 +108,14 @@ describe('createResponseHandler', () => {
             { action: 'scan_expenses', kind: 'logging_reminder', cold_start: true, destination: 'quick_add' },
         ]);
         expect(deps.openQuickAdd).not.toHaveBeenCalled();
+    });
+
+    it('routes the streak nudge to the log target, like the 8:30pm reminder', async () => {
+        const { deps, tracked } = makeDeps({ openLog: jest.fn(async () => 'scanner' as const) });
+        createResponseHandler(deps).handle(response('streak_reminder', 7, { action: 'streak_reminder' }), false);
+        await flushPromises();
+        expect(deps.openLog).toHaveBeenCalledTimes(1);
+        expect(tracked).toEqual([{ action: 'streak_reminder', kind: 'streak_reminder', cold_start: false, destination: 'scanner' }]);
     });
 
     it('falls back to quick add when opening the log target fails', async () => {

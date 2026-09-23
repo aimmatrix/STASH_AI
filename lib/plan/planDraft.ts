@@ -17,9 +17,26 @@ import { isStarterAmounts } from './planBudgetBuilder';
 import { targetEndDate } from './planMath';
 import { MAX_PLAN_SPENDS, isValidPlanSpend } from './planSpend';
 import { TXN_EXTERNAL_ID_PREFIX } from '../txnIdempotency';
+import type { ScannedTransaction } from '../scanParsing';
 
 /** Retry bookkeeping only; a student never gets near this many spend ids. */
 const MAX_SPEND_IDS_SENT = 200;
+/** Same ceiling as scanParsing's MAX_ROWS. */
+const MAX_PENDING_SPEND_ROWS = 60;
+
+/** A scanned row kept for review across a restart; anything malformed is dropped. */
+function isPendingSpendRow(row: unknown): row is ScannedTransaction {
+    if (!row || typeof row !== 'object') return false;
+    const r = row as Record<string, unknown>;
+    return typeof r.id === 'string' && r.id.length > 0 &&
+        typeof r.merchant === 'string' &&
+        typeof r.amount === 'number' && Number.isFinite(r.amount) && r.amount > 0 &&
+        (r.direction === 'expense' || r.direction === 'income') &&
+        typeof r.dateISO === 'string' && planDate(r.dateISO) !== null &&
+        typeof r.category === 'string' &&
+        typeof r.confidence === 'number' && Number.isFinite(r.confidence) &&
+        typeof r.duplicate === 'boolean';
+}
 
 /**
  * Mirrors `clampCreatorCode` in lib/creatorPromo. Deliberately duplicated: that
@@ -84,6 +101,15 @@ export async function readPlanDraft(): Promise<PlanDraft | null> {
         if (parsed.buildBudget !== undefined && typeof parsed.buildBudget !== 'boolean') return null;
         if (parsed.categoryBudget !== undefined && !isStarterAmounts(parsed.categoryBudget)) return null;
         if (parsed.budgetText !== undefined && typeof parsed.budgetText !== 'string') return null;
+        // D18 removed the money step's budget question. A draft saved before
+        // that can still hold a custom budget the student can no longer see or
+        // change, and the old buildBudget default, which would route the save
+        // through the budget builder. Only a budget the builder produced
+        // (categoryBudget, which sets budgetText with it) survives.
+        if (!parsed.categoryBudget) {
+            parsed.budgetText = undefined;
+            parsed.buildBudget = false;
+        }
         if (!['last', 'aside', 'control'].includes(parsed.goal ?? '')) parsed.goal = 'last';
         // Two fields every screen dereferences without checking.
         if (typeof parsed.screen !== 'string' || typeof parsed.endDate !== 'string') return null;
@@ -111,6 +137,16 @@ export async function readPlanDraft(): Promise<PlanDraft | null> {
             }).slice(0, MAX_PLAN_SPENDS)
             : [];
         parsed.spendScanUsed = parsed.spendScanUsed === true;
+        const rawPending: unknown = parsed.pendingSpendRows;
+        const pending = Array.isArray(rawPending)
+            ? rawPending.filter(isPendingSpendRow).slice(0, MAX_PENDING_SPEND_ROWS).map((row) => ({
+                ...row,
+                duplicateReason: row.duplicateReason === 'batch' || row.duplicateReason === 'history' ? row.duplicateReason : null,
+                isSubscription: row.isSubscription === true,
+                suggestedCycle: row.suggestedCycle ?? null,
+            }))
+            : [];
+        parsed.pendingSpendRows = pending.length > 0 ? pending : undefined;
         // Ids are appended attempt by attempt, so keep the NEWEST distinct
         // ones: those most likely landed on a recent attempt and have since
         // been removed, which is what savePlan's stale delete needs them for.

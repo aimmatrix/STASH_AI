@@ -127,9 +127,19 @@ test('a bad creator code is clamped, never a reason to discard the whole draft',
     expect((await readPlanDraft())?.balanceText).toBe('420');
 });
 
-test('keeps the goal and chosen budget through signup and resume', async () => {
-    await writePlanDraft({ ...emptyDraft(defaults), goal: 'aside', balanceText: '1000', budgetText: '400' });
-    expect(await readPlanDraft()).toMatchObject({ goal: 'aside', balanceText: '1000', budgetText: '400' });
+test('keeps the goal through signup and resume', async () => {
+    await writePlanDraft({ ...emptyDraft(defaults), goal: 'aside', balanceText: '1000' });
+    expect(await readPlanDraft()).toMatchObject({ goal: 'aside', balanceText: '1000' });
+});
+
+test('a v1 draft saved before D18 with a custom budget: the hidden budget and the builder detour are dropped', async () => {
+    // The money step's budget question is gone, so nothing could show or
+    // change this amount, yet it would keep money aside in the daily number.
+    mockMemoryStore.set(PLAN_DRAFT_KEY, JSON.stringify({ ...emptyDraft(defaults), screen: 'reveal',
+        balanceText: '1000', budgetText: '400', buildBudget: true }));
+    const read = await readPlanDraft();
+    expect(read).toMatchObject({ screen: 'reveal', balanceText: '1000', buildBudget: false });
+    expect(read?.budgetText).toBeUndefined();
 });
 
 
@@ -179,8 +189,10 @@ describe('spend step fields', () => {
         mockMemoryStore.set(PLAN_DRAFT_KEY, JSON.stringify(legacy));
         const read = await readPlanDraft();
         expect(read).not.toBeNull();
-        expect(read).toMatchObject({ balanceText: '800', buildBudget: true, spends: [], spendScanUsed: false,
+        // buildBudget was the old default; without a built budget it is off (D18).
+        expect(read).toMatchObject({ balanceText: '800', buildBudget: false, spends: [], spendScanUsed: false,
             spendIdsSent: [], autoSaveOnSignIn: false });
+        expect(read?.pendingSpendRows).toBeUndefined();
     });
 
     it('drops malformed spends one by one and keeps the draft', async () => {
@@ -234,5 +246,37 @@ describe('spend step fields', () => {
 
         mockMemoryStore.set(PLAN_DRAFT_KEY, JSON.stringify({ ...emptyDraft(defaults), spendIdsSent: 'local:a' }));
         expect((await readPlanDraft())?.spendIdsSent).toEqual([]);
+    });
+});
+
+describe('scanned rows still under review', () => {
+    const row = (over: Record<string, unknown> = {}) => ({
+        id: 'scan-1', merchant: 'Pret', amount: 4.2, direction: 'expense', dateISO: '2026-09-07',
+        category: 'Food', confidence: 0.9, duplicate: false, duplicateReason: null,
+        isSubscription: false, suggestedCycle: null, ...over,
+    });
+
+    it('survive a restart (the scan is already spent)', async () => {
+        const rows = [row(), row({ id: 'scan-2', merchant: 'Tesco', duplicate: true, duplicateReason: 'batch' })];
+        await writePlanDraft({ ...emptyDraft(defaults), screen: 'spend', spendScanUsed: true,
+            pendingSpendRows: rows as never });
+        const read = await readPlanDraft();
+        expect(read?.spendScanUsed).toBe(true);
+        expect(read?.pendingSpendRows).toEqual(rows);
+        // No image data is ever part of a row.
+        expect(JSON.stringify(read)).not.toMatch(/base64|data:image/);
+    });
+
+    it('drops malformed rows one by one, and an empty list reads as none', async () => {
+        const good = row();
+        mockMemoryStore.set(PLAN_DRAFT_KEY, JSON.stringify({ ...emptyDraft(defaults), screen: 'spend',
+            pendingSpendRows: [null, good, row({ id: '' }), row({ amount: 0 }), row({ amount: 'x' }),
+                row({ direction: 'sideways' }), row({ dateISO: '2026-02-31' }), row({ confidence: null })] }));
+        expect((await readPlanDraft())?.pendingSpendRows).toEqual([good]);
+
+        mockMemoryStore.set(PLAN_DRAFT_KEY, JSON.stringify({ ...emptyDraft(defaults), pendingSpendRows: [] }));
+        expect((await readPlanDraft())?.pendingSpendRows).toBeUndefined();
+        mockMemoryStore.set(PLAN_DRAFT_KEY, JSON.stringify({ ...emptyDraft(defaults), pendingSpendRows: { evil: true } }));
+        expect((await readPlanDraft())?.pendingSpendRows).toBeUndefined();
     });
 });

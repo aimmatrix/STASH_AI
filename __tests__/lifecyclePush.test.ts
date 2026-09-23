@@ -64,12 +64,19 @@ describe('selectDueTouches — push windows', () => {
         expect(due[0].target).toBe('log');
     });
 
-    it('has_expense: true gets d1_audit and never d1_log', () => {
+    it('has_expense: true gets d1_audit (Pro only) and never d1_log', () => {
         for (const age of [20, 24, 30, 43.9, 47]) {
-            const k = keys(selectDueTouches(at({ account_age_hours: age, has_expense: true }), { channel: 'push', nowUtcHour: DAY }));
+            const k = keys(selectDueTouches(at({ account_age_hours: age, has_expense: true, is_pro: true }), { channel: 'push', nowUtcHour: DAY }));
             expect(k).not.toContain('d1_log');
             expect(k).toEqual(age >= 24 ? ['d1_audit'] : []);
         }
+    });
+
+    it('never tells a free account its Strategic Audit is ready (it would open an upgrade card)', () => {
+        for (const age of [24, 30, 47]) {
+            expect(keys(selectDueTouches(at({ account_age_hours: age, has_expense: true, is_pro: false }), { channel: 'push', nowUtcHour: DAY }))).toEqual([]);
+        }
+        expect(PUSH_TOUCHES.find((t) => t.key === 'd1_audit')!.requires).toEqual(expect.arrayContaining(['is_pro', 'has_expense']));
     });
 
     it('has_expense undefined (cohort column missing) gets neither d1_log nor d1_audit', () => {
@@ -104,19 +111,26 @@ describe('selectDueTouches — push windows', () => {
         expect(keys(selectDueTouches(u, { channel: 'push', nowUtcHour: DAY, sentKeys: ['d1_log'] }))).toEqual([]);
     });
 
-    it('fires the weekly check-in around day 6', () => {
-        expect(keys(selectDueTouches(at({ account_age_hours: 150 }), { channel: 'push', nowUtcHour: DAY }))).toEqual(['d6_checkin']);
+    it('fires the weekly check-in around day 6, for people who have logged', () => {
+        expect(keys(selectDueTouches(at({ account_age_hours: 150, has_expense: true }), { channel: 'push', nowUtcHour: DAY }))).toEqual(['d6_checkin']);
+        expect(keys(selectDueTouches(at({ account_age_hours: 150, has_expense: false }), { channel: 'push', nowUtcHour: DAY }))).toEqual([]);
+        expect(keys(selectDueTouches(at({ account_age_hours: 150 }), { channel: 'push', nowUtcHour: DAY }))).toEqual([]);
+    });
+
+    it('d8_winback ("Atlas looked over your spending") never goes to someone who has logged nothing', () => {
+        expect(keys(selectDueTouches(at({ account_age_hours: 240, has_expense: false }), { channel: 'push', nowUtcHour: DAY }))).toEqual([]);
+        expect(keys(selectDueTouches(at({ account_age_hours: 240, has_expense: true }), { channel: 'push', nowUtcHour: DAY }))).toEqual(['d8_winback']);
     });
 
     it('NEVER backfills the whole sequence — an old account only matches its current window', () => {
         // A 240h (10-day) account is past every early window; it should ONLY get
         // the D8–D14 win-back, not the D0 intro burst. This is the anti-backfill
         // guarantee for the infra rollout.
-        expect(keys(selectDueTouches(at({ account_age_hours: 240 }), { channel: 'push', nowUtcHour: DAY }))).toEqual(['d8_winback']);
+        expect(keys(selectDueTouches(at({ account_age_hours: 240, has_expense: true }), { channel: 'push', nowUtcHour: DAY }))).toEqual(['d8_winback']);
     });
 
     it('gates push to daytime UTC hours', () => {
-        const u = at({ account_age_hours: 150 }); // d6_checkin window
+        const u = at({ account_age_hours: 150, has_expense: true }); // d6_checkin window
         expect(keys(selectDueTouches(u, { channel: 'push', nowUtcHour: 3 }))).toEqual([]);   // 3am — quiet
         expect(keys(selectDueTouches(u, { channel: 'push', nowUtcHour: 23 }))).toEqual([]);  // 11pm — quiet
         expect(keys(selectDueTouches(u, { channel: 'push', nowUtcHour: 8 }))).toEqual(['d6_checkin']); // 8am — ok
@@ -132,7 +146,7 @@ describe('selectDueTouches — inactivity win-back ladder', () => {
     const DAY = 10; // a daytime UTC hour
     // An established (40-day-old) account, dormant by `days_inactive`.
     const dormant = (daysInactive: number) =>
-        at({ account_age_hours: 40 * 24, days_inactive: daysInactive });
+        at({ account_age_hours: 40 * 24, days_inactive: daysInactive, has_expense: true });
 
     it('is OFF by default — no inactivity touch unless includeInactivity is set', () => {
         expect(keys(selectDueTouches(dormant(3), { channel: 'push', nowUtcHour: DAY }))).toEqual([]);
@@ -149,6 +163,13 @@ describe('selectDueTouches — inactivity win-back ladder', () => {
         expect(keys(selectDueTouches(dormant(119), opts))).toEqual(['inactive_21d']);
     });
 
+    it('inactive_21d ("Atlas looked over your spending") skips someone who never logged', () => {
+        const opts = { channel: 'push' as const, nowUtcHour: DAY, includeInactivity: true };
+        expect(keys(selectDueTouches(at({ account_age_hours: 40 * 24, days_inactive: 30, has_expense: false }), opts))).toEqual([]);
+        // The copy-neutral rungs still reach them.
+        expect(keys(selectDueTouches(at({ account_age_hours: 40 * 24, days_inactive: 3, has_expense: false }), opts))).toEqual(['inactive_2d']);
+    });
+
     it('does not fire below 2 days idle or past the 120-day ceiling', () => {
         const opts = { channel: 'push' as const, nowUtcHour: DAY, includeInactivity: true };
         expect(keys(selectDueTouches(dormant(1.9), opts))).toEqual([]);
@@ -158,7 +179,7 @@ describe('selectDueTouches — inactivity win-back ladder', () => {
     it('never overlaps onboarding — a still-onboarding dormant user gets the onboarding touch, not the ladder', () => {
         // 10-day-old account (240h) below the 18-day inactivity floor, dormant 3d.
         // It should ONLY match its onboarding window (d8_winback), never inactive_2d.
-        const onboardingAge = at({ account_age_hours: 240, days_inactive: 3 });
+        const onboardingAge = at({ account_age_hours: 240, days_inactive: 3, has_expense: true });
         expect(keys(selectDueTouches(onboardingAge, { channel: 'push', nowUtcHour: DAY, includeInactivity: true }))).toEqual(['d8_winback']);
     });
 
@@ -230,7 +251,7 @@ describe('email touches and the 7-day marketing cap', () => {
 
     /**
      * Can a user who got `a` later satisfy `b`? has_expense only goes false →
-     * true, and has_expense implies activated (migration 20260923100300), so
+     * true, and has_expense implies activated (migration 20260923100450), so
      * someone who got a has_expense touch can never later be no_expense or
      * not_activated. Anything else can change between the two.
      */
@@ -375,9 +396,10 @@ describe('copy', () => {
 
     it('preserves brand names and {name} across all locales', () => {
         for (const lang of ['en', ...SUPPORTED]) {
-            // Solon stays "Solon" everywhere except Arabic (سولون).
+            // The trial email is English-only until it is re-translated.
             const trial = getEmailCopy('email_d3_trial', lang, at({ nickname: 'Sam' }))!;
-            expect(trial.body.join(' ')).toMatch(lang === 'ar' ? /سولون/ : /Solon/);
+            expect(trial).toEqual(getEmailCopy('email_d3_trial', 'en', at({ nickname: 'Sam' })));
+            expect(trial.body.join(' ')).toMatch(/Atlas/);
             // The invite email interpolates the name (no leftover placeholder)
             // and keeps Stash in Latin in every locale.
             const invite = getEmailCopy('email_d7_invite', lang, at({ nickname: 'Sam' }))!;
@@ -385,6 +407,14 @@ describe('copy', () => {
             expect(invite.heading).not.toContain('{name}');
             expect(`${invite.subject} ${invite.body.join(' ')} ${trial.subject} ${trial.body.join(' ')}`).toContain('Stash');
         }
+    });
+
+    it('email_d3_trial talks about what a free student has seen, not a free audit or Solon', () => {
+        const c = getEmailCopy('email_d3_trial', 'en', baseUser)!;
+        const text = [c.subject, c.heading, ...c.body, c.cta].join(' ');
+        expect(text).not.toMatch(/Solon/);
+        expect(text).not.toMatch(/free Strategic Audit|health score/i);
+        expect(text).toMatch(/daily number/);
     });
 
     it('keeps brand names untranslated', () => {

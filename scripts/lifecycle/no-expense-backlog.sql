@@ -8,13 +8,17 @@
 -- each invoking statement, so anyone who logged an expense, unsubscribed or
 -- bounced since the dry run drops out by construction.
 --
--- Needs: migrations 20260923100200, 20260923100300, 20260923100500 applied,
+-- Needs: migrations 20260923100200, 20260923100450, 20260923100500 applied,
 -- and adhoc-email redeployed with the `no_expense_backlog` campaign.
 --
 -- Dates (D7):
 --   8 Oct  dry run: run everything below AS-IS (dry_run = true). Review each
---          response's would_send, unconfirmed, suppressed and sample_copy.
---   9 Oct  send: change 'dry_run', true to 'dry_run', false in each chunk and
+--          response's would_send, would_be_capped, opted_out, unconfirmed,
+--          suppressed and sample_copy. would_send already leaves out the
+--          capped and opted-out ids, as the real send would.
+--   9 Oct  gate: 2.2.7 is live (runbook §6: the iTunes lookup says 2.2.7+),
+--          because the email says "Update the app". Otherwise hold.
+--          send: change 'dry_run', true to 'dry_run', false in each chunk and
 --          run the chunks in order, reading each response before the next.
 --          (103 of the ~200 get the 1 Oct win-back; the 7-day marketing cap
 --          lifts 8 Oct 10:00 UTC, so sending on 9 Oct avoids 'capped' skips.)

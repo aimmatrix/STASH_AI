@@ -1,5 +1,5 @@
 import { ShoppingListsCard } from '../../components/ShoppingListsCard';
-import { restoreLoggingReminder } from '../../lib/loggingReminder';
+import { syncLoggingReminderOnHome } from '../../lib/loggingReminder';
 import { isGoalPastDue } from '../../lib/goalDeadlines';
 import type { RunwayState } from '../../lib/runway';
 import { withDeadline } from '../../lib/withDeadline';
@@ -1740,8 +1740,13 @@ export default function DashboardScreen() {
     });
   }, [subscribeTransactionChanges, fetchPendingReviewCount]);
   useFocusEffect(useCallback(() => {
-    if (user?.id) void restoreLoggingReminder(user.id).catch(() => {});
-  }, [user?.id]));
+    if (!user?.id) return;
+    // In the first days this also sets up the sign-up default reminder, for an
+    // account whose app was killed on the sign-up reminder step. That step's
+    // completion also stamps What's New seen, so stamp it here too.
+    void syncLoggingReminderOnHome(user.id, { inFirstDays });
+    if (inFirstDays) void markWhatsNewSeen();
+  }, [user?.id, inFirstDays]));
 
   useFocusEffect(useCallback(() => { Analytics.dashboardViewed(); }, []));
   // Trigger a TL sync on dashboard focus, throttled to once per 5 minutes.

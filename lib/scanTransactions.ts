@@ -94,20 +94,34 @@ export async function pickTransactionScreenshotsWithStatus(): Promise<PickScreen
         allowsMultipleSelection: true,
         selectionLimit: MAX_SCAN_SCREENSHOTS,
     });
-    if (result.canceled || !result.assets?.length) return { status: 'cancelled' };
+    if (result.canceled || !result.assets?.length) {
+        await deletePickerCacheCopies((result.assets ?? []).map((a) => a.uri));
+        return { status: 'cancelled' };
+    }
 
+    // The picker has already copied every asset into the cache directory.
+    // Anything past the limit is never read, so it goes now; on a read
+    // failure every copy goes before the error reaches the caller (which
+    // never sees these URIs).
+    const kept = result.assets.slice(0, MAX_SCAN_SCREENSHOTS);
+    await deletePickerCacheCopies(result.assets.slice(MAX_SCAN_SCREENSHOTS).map((a) => a.uri));
     const picked: PickedScreenshot[] = [];
-    for (const asset of result.assets.slice(0, MAX_SCAN_SCREENSHOTS)) {
-        const base64 = asset.base64 ?? await readBase64(asset.uri);
-        if (!base64) throw new Error('Could not read a selected screenshot.');
-        if (base64.length > MAX_IMAGE_B64_CHARS) {
-            throw new Error('One of the screenshots is too large (max ~5MB each).');
+    try {
+        for (const asset of kept) {
+            const base64 = asset.base64 ?? await readBase64(asset.uri);
+            if (!base64) throw new Error('Could not read a selected screenshot.');
+            if (base64.length > MAX_IMAGE_B64_CHARS) {
+                throw new Error('One of the screenshots is too large (max ~5MB each).');
+            }
+            picked.push({
+                uri: asset.uri,
+                base64,
+                mimeType: asset.mimeType ?? 'image/jpeg',
+            });
         }
-        picked.push({
-            uri: asset.uri,
-            base64,
-            mimeType: asset.mimeType ?? 'image/jpeg',
-        });
+    } catch (err) {
+        await deletePickerCacheCopies(kept.map((a) => a.uri));
+        throw err;
     }
     return { status: 'picked', images: picked };
 }

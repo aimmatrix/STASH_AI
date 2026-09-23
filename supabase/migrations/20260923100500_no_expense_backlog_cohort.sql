@@ -8,7 +8,7 @@
 -- SQL statement that invokes adhoc-email's `no_expense_backlog` campaign, so
 -- the ids are re-checked at send time by construction.
 --
--- Needs 20260923100200 (profiles.is_internal, W8) and 20260923100300
+-- Needs 20260923100200 (profiles.is_internal, W8) and 20260923100450
 -- (public.is_real_expense) applied first; creating it without them fails.
 --
 -- Nothing to roll back to (new function). ROLLBACK:

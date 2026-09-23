@@ -28,7 +28,7 @@ export const ONBOARDING_SPEND_UI_STRINGS = [
     'What did you spend today?',
     'Screenshot your banking app: Monzo, Starling, Revolut, Santander or any bank. Up to 6.',
     'Type what you spent today.',
-    'Stash reads the payments, then deletes the screenshots. We keep only the amount, merchant and date.',
+    'Stash’s AI reads the payments, then the screenshots are deleted. We keep the amount, merchant, date and category.',
     'Privacy',
     'Remove {merchant}',
     'Total {amount}',
@@ -55,7 +55,7 @@ export const ONBOARDING_SPEND_UI_STRINGS = [
     // Scan problems
     'Your free scan has been used. Type it instead.',
     "We couldn't find spending from today or yesterday in those screenshots. Type it instead.",
-    'Scanning is busy. Try again in a minute, or type it instead.',
+    'Scanning is busy right now. Type it instead, or try again later.',
     "We couldn't read those screenshots. Try again, or type it instead.",
     "We couldn't start the scan. Check your connection and try again, or type it instead.",
     "Scanning isn't available on this phone. Type it instead.",
@@ -92,8 +92,8 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         'Screenshot your banking app: Monzo, Starling, Revolut, Santander or any bank. Up to 6.':
             'التقط لقطة شاشة لتطبيق البنك: Monzo أو Starling أو Revolut أو Santander أو أي بنك. حتى 6.',
         'Type what you spent today.': 'اكتب ما أنفقته اليوم.',
-        'Stash reads the payments, then deletes the screenshots. We keep only the amount, merchant and date.':
-            'يقرأ Stash المدفوعات ثم يحذف لقطات الشاشة. نحتفظ فقط بالمبلغ والتاجر والتاريخ.',
+        'Stash’s AI reads the payments, then the screenshots are deleted. We keep the amount, merchant, date and category.':
+            'يقرأ الذكاء الاصطناعي في Stash المدفوعات، ثم تُحذف لقطات الشاشة. نحتفظ بالمبلغ والتاجر والتاريخ والفئة.',
         'Privacy': 'الخصوصية',
         'Remove {merchant}': 'إزالة {merchant}',
         'Total {amount}': 'الإجمالي {amount}',
@@ -118,8 +118,8 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         'Your free scan has been used. Type it instead.': 'تم استخدام المسح المجاني. اكتبه بدلًا من ذلك.',
         "We couldn't find spending from today or yesterday in those screenshots. Type it instead.":
             'لم نجد إنفاقًا من اليوم أو أمس في لقطات الشاشة هذه. اكتبه بدلًا من ذلك.',
-        'Scanning is busy. Try again in a minute, or type it instead.':
-            'المسح مشغول الآن. حاول مرة أخرى بعد دقيقة، أو اكتبه بدلًا من ذلك.',
+        'Scanning is busy right now. Type it instead, or try again later.':
+            'المسح مشغول الآن. اكتبه بدلًا من ذلك، أو حاول مرة أخرى لاحقًا.',
         "We couldn't read those screenshots. Try again, or type it instead.":
             'تعذّر علينا قراءة لقطات الشاشة هذه. حاول مرة أخرى، أو اكتبه بدلًا من ذلك.',
         "Scanning isn't available on this phone. Type it instead.": 'المسح غير متاح على هذا الهاتف. اكتبه بدلًا من ذلك.',
@@ -163,8 +163,8 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         'Screenshot your banking app: Monzo, Starling, Revolut, Santander or any bank. Up to 6.':
             'Mach Screenshots deiner Banking-App: Monzo, Starling, Revolut, Santander oder jede andere Bank. Bis zu 6.',
         'Type what you spent today.': 'Gib ein, was du heute ausgegeben hast.',
-        'Stash reads the payments, then deletes the screenshots. We keep only the amount, merchant and date.':
-            'Stash liest die Zahlungen und löscht dann die Screenshots. Wir behalten nur Betrag, Händler und Datum.',
+        'Stash’s AI reads the payments, then the screenshots are deleted. We keep the amount, merchant, date and category.':
+            'Die KI von Stash liest die Zahlungen, danach werden die Screenshots gelöscht. Wir behalten Betrag, Händler, Datum und Kategorie.',
         'Privacy': 'Datenschutz',
         'Remove {merchant}': '{merchant} entfernen',
         'Total {amount}': 'Gesamt {amount}',
@@ -189,8 +189,8 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         'Your free scan has been used. Type it instead.': 'Dein kostenloser Scan ist aufgebraucht. Tipp es lieber ein.',
         "We couldn't find spending from today or yesterday in those screenshots. Type it instead.":
             'Wir haben in diesen Screenshots keine Ausgaben von heute oder gestern gefunden. Tipp sie lieber ein.',
-        'Scanning is busy. Try again in a minute, or type it instead.':
-            'Das Scannen ist gerade ausgelastet. Versuch es in einer Minute erneut oder tipp es ein.',
+        'Scanning is busy right now. Type it instead, or try again later.':
+            'Das Scannen ist gerade ausgelastet. Tipp es ein oder versuch es später erneut.',
         "We couldn't read those screenshots. Try again, or type it instead.":
             'Wir konnten diese Screenshots nicht lesen. Versuch es erneut oder tipp es ein.',
         "Scanning isn't available on this phone. Type it instead.":
@@ -235,8 +235,8 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         'Screenshot your banking app: Monzo, Starling, Revolut, Santander or any bank. Up to 6.':
             'Haz capturas de tu app del banco: Monzo, Starling, Revolut, Santander o cualquier banco. Hasta 6.',
         'Type what you spent today.': 'Escribe lo que gastaste hoy.',
-        'Stash reads the payments, then deletes the screenshots. We keep only the amount, merchant and date.':
-            'Stash lee los pagos y luego borra las capturas. Solo guardamos el importe, el comercio y la fecha.',
+        'Stash’s AI reads the payments, then the screenshots are deleted. We keep the amount, merchant, date and category.':
+            'La IA de Stash lee los pagos y luego se borran las capturas. Guardamos el importe, el comercio, la fecha y la categoría.',
         'Privacy': 'Privacidad',
         'Remove {merchant}': 'Quitar {merchant}',
         'Total {amount}': 'Total: {amount}',
@@ -261,8 +261,8 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         'Your free scan has been used. Type it instead.': 'Ya has usado tu escaneo gratis. Escríbelo a mano.',
         "We couldn't find spending from today or yesterday in those screenshots. Type it instead.":
             'No encontramos gastos de hoy ni de ayer en esas capturas. Escríbelos a mano.',
-        'Scanning is busy. Try again in a minute, or type it instead.':
-            'El escaneo está ocupado. Inténtalo de nuevo en un minuto o escríbelo a mano.',
+        'Scanning is busy right now. Type it instead, or try again later.':
+            'El escaneo está ocupado ahora mismo. Escríbelo a mano o inténtalo más tarde.',
         "We couldn't read those screenshots. Try again, or type it instead.":
             'No pudimos leer esas capturas. Inténtalo de nuevo o escríbelo a mano.',
         "Scanning isn't available on this phone. Type it instead.":
@@ -307,8 +307,8 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         'Screenshot your banking app: Monzo, Starling, Revolut, Santander or any bank. Up to 6.':
             "Fais des captures d'écran de ton appli bancaire : Monzo, Starling, Revolut, Santander ou toute autre banque. Jusqu'à 6.",
         'Type what you spent today.': "Saisis ce que tu as dépensé aujourd'hui.",
-        'Stash reads the payments, then deletes the screenshots. We keep only the amount, merchant and date.':
-            "Stash lit les paiements, puis supprime les captures d'écran. Nous ne gardons que le montant, le commerçant et la date.",
+        'Stash’s AI reads the payments, then the screenshots are deleted. We keep the amount, merchant, date and category.':
+            "L'IA de Stash lit les paiements, puis les captures d'écran sont supprimées. Nous gardons le montant, le commerçant, la date et la catégorie.",
         'Privacy': 'Confidentialité',
         'Remove {merchant}': 'Retirer {merchant}',
         'Total {amount}': 'Total : {amount}',
@@ -333,8 +333,8 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         'Your free scan has been used. Type it instead.': 'Ton scan gratuit a été utilisé. Saisis-le plutôt.',
         "We couldn't find spending from today or yesterday in those screenshots. Type it instead.":
             "Nous n'avons trouvé aucune dépense d'aujourd'hui ou d'hier sur ces captures d'écran. Saisis-les plutôt.",
-        'Scanning is busy. Try again in a minute, or type it instead.':
-            'Le scan est surchargé. Réessaie dans une minute, ou saisis-le plutôt.',
+        'Scanning is busy right now. Type it instead, or try again later.':
+            'Le scan est surchargé pour le moment. Saisis-le plutôt, ou réessaie plus tard.',
         "We couldn't read those screenshots. Try again, or type it instead.":
             "Nous n'avons pas pu lire ces captures d'écran. Réessaie, ou saisis-le plutôt.",
         "Scanning isn't available on this phone. Type it instead.":
@@ -379,8 +379,8 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         'Screenshot your banking app: Monzo, Starling, Revolut, Santander or any bank. Up to 6.':
             'Fai uno screenshot della tua app bancaria: Monzo, Starling, Revolut, Santander o qualsiasi banca. Fino a 6.',
         'Type what you spent today.': 'Scrivi quanto hai speso oggi.',
-        'Stash reads the payments, then deletes the screenshots. We keep only the amount, merchant and date.':
-            "Stash legge i pagamenti, poi elimina gli screenshot. Conserviamo solo l'importo, l'esercente e la data.",
+        'Stash’s AI reads the payments, then the screenshots are deleted. We keep the amount, merchant, date and category.':
+            "L'IA di Stash legge i pagamenti, poi gli screenshot vengono eliminati. Conserviamo l'importo, l'esercente, la data e la categoria.",
         'Privacy': 'Informativa privacy',
         'Remove {merchant}': 'Rimuovi {merchant}',
         'Total {amount}': 'Totale {amount}',
@@ -405,8 +405,8 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         'Your free scan has been used. Type it instead.': 'Hai già usato la tua scansione gratuita. Scrivilo invece.',
         "We couldn't find spending from today or yesterday in those screenshots. Type it instead.":
             'Non abbiamo trovato spese di oggi o di ieri in questi screenshot. Scrivile invece.',
-        'Scanning is busy. Try again in a minute, or type it instead.':
-            'La scansione è occupata. Riprova tra un minuto o scrivilo invece.',
+        'Scanning is busy right now. Type it instead, or try again later.':
+            'La scansione è occupata in questo momento. Scrivilo invece, o riprova più tardi.',
         "We couldn't read those screenshots. Try again, or type it instead.":
             'Non siamo riusciti a leggere questi screenshot. Riprova o scrivilo invece.',
         "Scanning isn't available on this phone. Type it instead.":
@@ -451,8 +451,8 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         'Screenshot your banking app: Monzo, Starling, Revolut, Santander or any bank. Up to 6.':
             'Maak screenshots van je bankapp: Monzo, Starling, Revolut, Santander of elke andere bank. Tot 6.',
         'Type what you spent today.': 'Typ wat je vandaag hebt uitgegeven.',
-        'Stash reads the payments, then deletes the screenshots. We keep only the amount, merchant and date.':
-            'Stash leest de betalingen en verwijdert daarna de screenshots. We bewaren alleen het bedrag, de winkel en de datum.',
+        'Stash’s AI reads the payments, then the screenshots are deleted. We keep the amount, merchant, date and category.':
+            'De AI van Stash leest de betalingen, daarna worden de screenshots verwijderd. We bewaren het bedrag, de winkel, de datum en de categorie.',
         'Privacy': 'Privacybeleid',
         'Remove {merchant}': '{merchant} verwijderen',
         'Total {amount}': 'Totaal {amount}',
@@ -477,8 +477,8 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         'Your free scan has been used. Type it instead.': 'Je gratis scan is gebruikt. Typ het liever in.',
         "We couldn't find spending from today or yesterday in those screenshots. Type it instead.":
             'We vonden in die screenshots geen uitgaven van vandaag of gisteren. Typ ze liever in.',
-        'Scanning is busy. Try again in a minute, or type it instead.':
-            'Scannen is even druk. Probeer het over een minuut opnieuw, of typ het in.',
+        'Scanning is busy right now. Type it instead, or try again later.':
+            'Scannen is nu even druk. Typ het in, of probeer het later opnieuw.',
         "We couldn't read those screenshots. Try again, or type it instead.":
             'We konden die screenshots niet lezen. Probeer het opnieuw, of typ het in.',
         "Scanning isn't available on this phone. Type it instead.":
@@ -523,8 +523,8 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         'Screenshot your banking app: Monzo, Starling, Revolut, Santander or any bank. Up to 6.':
             'Bankacılık uygulamanın ekran görüntüsünü al: Monzo, Starling, Revolut, Santander veya herhangi bir banka. En fazla 6.',
         'Type what you spent today.': 'Bugün harcadığını yaz.',
-        'Stash reads the payments, then deletes the screenshots. We keep only the amount, merchant and date.':
-            'Stash ödemeleri okur, ardından ekran görüntülerini siler. Yalnızca tutarı, işyerini ve tarihi saklarız.',
+        'Stash’s AI reads the payments, then the screenshots are deleted. We keep the amount, merchant, date and category.':
+            "Stash'in yapay zekâsı ödemeleri okur, ardından ekran görüntüleri silinir. Tutarı, işyerini, tarihi ve kategoriyi saklarız.",
         'Privacy': 'Gizlilik',
         'Remove {merchant}': 'Kaldır: {merchant}',
         'Total {amount}': 'Toplam {amount}',
@@ -549,8 +549,8 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         'Your free scan has been used. Type it instead.': 'Ücretsiz taramanı kullandın. Bunun yerine yaz.',
         "We couldn't find spending from today or yesterday in those screenshots. Type it instead.":
             'Bu ekran görüntülerinde bugüne veya düne ait harcama bulamadık. Bunun yerine yaz.',
-        'Scanning is busy. Try again in a minute, or type it instead.':
-            'Tarama şu an yoğun. Bir dakika sonra tekrar dene ya da bunun yerine yaz.',
+        'Scanning is busy right now. Type it instead, or try again later.':
+            'Tarama şu an yoğun. Bunun yerine yaz ya da daha sonra tekrar dene.',
         "We couldn't read those screenshots. Try again, or type it instead.":
             'Bu ekran görüntülerini okuyamadık. Tekrar dene ya da bunun yerine yaz.',
         "Scanning isn't available on this phone. Type it instead.": 'Bu telefonda tarama kullanılamıyor. Bunun yerine yaz.',

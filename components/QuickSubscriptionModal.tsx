@@ -64,11 +64,18 @@ const CYCLE_OPTIONS: { label: string; value: 'weekly' | 'biweekly' | 'monthly' |
 ];
 
 interface QuickSubscriptionModalProps {
+    /** The open request. The form resets each time this turns true. */
     visible: boolean;
     onClose: () => void;
+    /**
+     * Hide the sheet without closing it (the biometric vault re-locked while
+     * it was open). The typed draft survives; it shows again when this clears.
+     */
+    suspended?: boolean;
 }
 
-export function QuickSubscriptionModal({ visible, onClose }: QuickSubscriptionModalProps) {
+export function QuickSubscriptionModal({ visible, onClose, suspended = false }: QuickSubscriptionModalProps) {
+    const shown = visible && !suspended;
     const { user } = useAuth();
     const { currencySymbol, currencyCode } = useCurrency();
     const [siriSheetOpen, setSiriSheetOpen] = useState(false);
@@ -118,9 +125,14 @@ export function QuickSubscriptionModal({ visible, onClose }: QuickSubscriptionMo
             fresh.setDate(fresh.getDate() + 7);
             setTrialEndDate(fresh);
             setLoading(false);
-            setTimeout(() => merchantRef.current?.focus(), 350);
         }
     }, [visible]);
+
+    useEffect(() => {
+        if (!shown) return;
+        const timer = setTimeout(() => merchantRef.current?.focus(), 350);
+        return () => clearTimeout(timer);
+    }, [shown]);
 
     const handleClose = () => {
         Keyboard.dismiss();
@@ -228,7 +240,7 @@ export function QuickSubscriptionModal({ visible, onClose }: QuickSubscriptionMo
 
     return (
         <ScreenOverlay
-            visible={visible}
+            visible={shown}
             animationType="slide"
             onRequestClose={handleClose}
             testID="quick-subscription-overlay"

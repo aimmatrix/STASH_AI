@@ -505,13 +505,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // mirrors its notification permission onto the profile: it changes in
     // Settings while the app is away, so every foreground re-checks it (the
     // sync skips unchanged values).
+    const userCreatedAt = user?.created_at ?? null;
     useEffect(() => {
         const uid = user?.id;
         if (!uid) return;
         const isReal = user?.is_anonymous !== true;
         const onActive = () => {
             if (!isReal) return;
-            void recordActiveDay();
+            void recordActiveDay({ userId: uid, createdAt: userCreatedAt });
             void syncNotificationStateToProfile(uid);
         };
         touchLastActive(uid).catch(() => {});
@@ -525,7 +526,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             onActive();
         });
         return () => sub.remove();
-    }, [user?.id, user?.is_anonymous]);
+    }, [user?.id, user?.is_anonymous, userCreatedAt]);
 
     const refreshProfile = useCallback(async () => {
         const userId = user?.id;

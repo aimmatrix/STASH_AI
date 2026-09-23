@@ -91,7 +91,7 @@ function nonEmptyString(value: unknown): string | null {
 }
 
 /**
- * action 'scan_expenses' | 'log_today' → log; 'quick_expense' → quick_add;
+ * action 'scan_expenses' | 'log_today' | 'streak_reminder' → log; 'quick_expense' → quick_add;
  * 'weekly_summary'; 'rate_app'; 'hourly_hours_prompt'; no action on an
  * object → typed; anything else → none.
  */
@@ -103,6 +103,8 @@ export function decideNotificationRoute(data: unknown): NotificationRoute {
     switch (action) {
         case 'scan_expenses':
         case 'log_today':
+        // The day-4+ streak nudge ("log something today to keep it alive").
+        case 'streak_reminder':
             return { kind: 'log' };
         case 'quick_expense':
             return { kind: 'quick_add' };

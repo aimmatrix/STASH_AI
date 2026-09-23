@@ -110,24 +110,31 @@ describe('gemini proxy boundary guards', () => {
             );
         });
 
-        it('caps anonymous sessions per IP at 40 an hour, before consuming', () => {
-            expect(gate).toMatch(/`anon-ip:\$\{ip\}`/);
-            expect(gate).toContain("{ bucket: 'ai:scan:anon-ip:hour', limit: 40, windowSecs: 3600 }");
-            expect(gate.indexOf('ai:scan:anon-ip:hour')).toBeLessThan(gate.indexOf("rpc('consume_free_scan'"));
+        it('caps every free scan per client IP with a burst limit, before consuming', () => {
+            expect(gate).toContain("{ bucket: 'ai:scan:free-ip:min', limit: 6, windowSecs: 60 }");
+            expect(gate).toContain("{ bucket: 'ai:scan:free-ip:hour', limit: 120, windowSecs: 3600 }");
+            expect(gate.indexOf('ai:scan:free-ip:min')).toBeLessThan(gate.indexOf("rpc('consume_free_scan'"));
+            // Not only anonymous sessions: email sign-ups are auto-confirmed.
+            expect(gate).not.toContain('is_anonymous');
+            // The IP comes from the forgery-resistant helper, never the first XFF hop.
+            expect(gate).toContain('clientIpFrom(req.headers)');
+            expect(gate).not.toContain("req.headers.get('x-forwarded-for')");
         });
 
-        it('keeps the whole free path inside `if (!scanIsPro)`, and the IP cap for anonymous users only', () => {
+        it('keys the IP bucket on a salted hash, never the raw address', () => {
+            expect(gate).toContain('`scan-ip:${await hashIpForRateLimit(ip, await rateLimitIpSalt())}`');
+            expect(gate).not.toMatch(/`[a-z-]+:\$\{ip\}`/);
+            expect(source).toContain("deriveIpSalt(Deno.env.get('RATE_LIMIT_IP_SALT'), Deno.env.get('SUPABASE_SERVICE_ROLE_KEY'))");
+        });
+
+        it('keeps the whole free path inside `if (!scanIsPro)`', () => {
             const notPro = blockFrom(gate, gate.indexOf('if (!scanIsPro) {'));
             // The Pro decision comes first, then everything that spends or limits.
             expect(gate.indexOf('const scanIsPro = await reconcileProEntitlement(')).toBeLessThan(gate.indexOf('if (!scanIsPro) {'));
-            for (const piece of ['parseScanImages(payload)', '`anon-ip:${ip}`', "rpc('consume_free_scan'", 'refundFreeScan = async', "bucket: 'ai:scan:free:month'"]) {
+            for (const piece of ['parseScanImages(payload)', 'hashIpForRateLimit(ip', "rpc('consume_free_scan'", 'refundFreeScan = async', "bucket: 'ai:scan:free:month'"]) {
                 expect(notPro).toContain(piece);
                 expect(gate.split(piece).length - 1).toBe(1);
             }
-            const anon = blockFrom(notPro, notPro.indexOf('if (authContext.user.is_anonymous === true) {'));
-            expect(anon).toContain('`anon-ip:${ip}`');
-            expect(anon).toContain("{ bucket: 'ai:scan:anon-ip:hour', limit: 40, windowSecs: 3600 }");
-            expect(anon).not.toContain('consume_free_scan');
             // Neither Pro nor any other action touches the free-scan machinery.
             const pro = gate.indexOf('} else if (PRO_ACTIONS.has(action)) {');
             expect(gate.slice(pro)).not.toContain('refundFreeScan');

@@ -205,20 +205,29 @@ export function resendTagValue(touchKey: string): string {
 /**
  * lifecycle-push claims a (user, touch, 'email') row BEFORE sending. What the
  * claim does next depends on the gate's answer:
- * - keep:    the touch is spent. Either it went out, or it never can for this
- *            address/consent state, so retrying hourly would be noise.
- * - release: nothing went out and a later run may succeed (transport failure,
- *            missing configuration, or the frequency cap lifting).
+ * - keep:        the touch went out (or already had).
+ * - keep_unsent: nothing went out and nothing ever can for this address or
+ *                consent state, so the touch is spent (retrying hourly would
+ *                be noise), but the row must not look like a send: the
+ *                insert trigger classified it 'marketing', which would hold
+ *                the 7-day cap on this user's other marketing email and count
+ *                in every send metric. lifecycle-push sets its email_class to
+ *                NULL, which neither the cap nor the metrics count.
+ * - release:     nothing went out and a later run may succeed (transport
+ *                failure, missing configuration, or the frequency cap lifting).
  */
-export function lifecycleEmailClaimAction(result: SendResult): 'keep' | 'release' {
+export type LifecycleClaimAction = 'keep' | 'keep_unsent' | 'release';
+
+export function lifecycleEmailClaimAction(result: SendResult): LifecycleClaimAction {
     switch (result) {
         case 'sent':
+        case 'already_sent':
+            return 'keep';
         case 'suppressed':
         case 'opted_out':
         case 'unsendable':
         case 'unconfirmed':
-        case 'already_sent':
-            return 'keep';
+            return 'keep_unsent';
         case 'send_failed':
         case 'disabled':
         case 'no_unsubscribe':
@@ -229,4 +238,17 @@ export function lifecycleEmailClaimAction(result: SendResult): 'keep' | 'release
             return unhandled;
         }
     }
+}
+
+/**
+ * The cap query filters on lifecycle_messages.email_class, which only exists
+ * once migration 20260923100400 is applied. A function redeployed from main
+ * before that must not fail every marketing send closed: a missing column
+ * (Postgres 42703) reads as "not capped", which is how every send behaved
+ * before the cap existed. Any other lookup error still refuses the send.
+ */
+export function isMissingColumnError(error: { code?: unknown; message?: unknown } | null | undefined): boolean {
+    if (!error) return false;
+    if (error.code === '42703') return true;
+    return typeof error.message === 'string' && /column .*email_class.* does not exist/i.test(error.message);
 }

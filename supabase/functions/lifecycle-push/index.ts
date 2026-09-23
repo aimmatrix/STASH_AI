@@ -51,11 +51,16 @@ const ALLOWED_ORIGINS = [
 const APP_OPEN_URL = 'https://stashai.co.uk';
 
 // Touches whose CTA lands on a specific page of the site rather than its home.
-// /log-today opens the app's log-entry route (marketing-site/log-today.html).
-// Both are "log your first spend" asks to people who have logged nothing.
+// /log-today opens the app's stashai://log-today route
+// (marketing-site/log-today.html). Binaries without that route (2.2.5 and
+// older, which never get the runtime-2.2.6 OTA, and a 2.2.6 install still on
+// its embedded bundle) show "This screen doesn't exist." for it.
+// email_d3_no_log goes out 68-96h after sign-up, to people who have opened
+// the app since the OTA, so it can use the route. email_d14_winback reaches
+// accounts up to 17 days old, many of them on 2.2.5, so it keeps the site
+// home until 2.2.7 is the minimum build (runbook §8 moves it with the AASA).
 const EMAIL_CTA_PATHS: Record<string, string> = {
     email_d3_no_log: '/log-today',
-    email_d14_winback: '/log-today',
 };
 
 function buildEmailCtaUrl(touchKey: string): string {
@@ -194,6 +199,16 @@ async function claimTouch(
 async function releaseClaim(serviceClient: SupabaseClient, claimId: string): Promise<void> {
     const { error } = await serviceClient.from('lifecycle_messages').delete().eq('id', claimId);
     if (error) console.error('[lifecycle-push] claim rollback failed:', error);
+}
+
+/**
+ * The touch is spent but nothing went out (suppressed, opted out, unconfirmed,
+ * unsendable). The insert trigger classified the claim 'marketing'; a NULL
+ * class keeps it out of the 7-day cap and out of every send metric.
+ */
+async function markClaimUnsent(serviceClient: SupabaseClient, claimId: string): Promise<void> {
+    const { error } = await serviceClient.from('lifecycle_messages').update({ email_class: null }).eq('id', claimId);
+    if (error) console.error('[lifecycle-push] marking an unsent claim failed:', error);
 }
 
 // ─── Push ─────────────────────────────────────────────────────────────────────
@@ -387,10 +402,14 @@ async function trySendEmail(
     }
 
     // Keep the claim when the touch is spent (sent, or it can never go to this
-    // address); release it when a later run may succeed (transport failure,
+    // address, marked unsent so it counts as neither a send nor toward the
+    // cap); release it when a later run may succeed (transport failure,
     // missing configuration, or the frequency cap lifting).
-    if (lifecycleEmailClaimAction(result) === 'release') {
+    const claimAction = lifecycleEmailClaimAction(result);
+    if (claimAction === 'release') {
         if (claim.claimId) await releaseClaim(serviceClient, claim.claimId);
+    } else if (claimAction === 'keep_unsent') {
+        if (claim.claimId) await markClaimUnsent(serviceClient, claim.claimId);
     }
     if (result === 'sent') {
         summary.email_sent += 1;

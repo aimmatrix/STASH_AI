@@ -263,7 +263,10 @@ export async function redeemPendingReferral(): Promise<void> {
     let userId: string | null = null;
     try {
       const { data: { user } } = await supabase.auth.getUser();
-      userId = user?.id ?? null;
+      // The onboarding spend scan runs on a throwaway anonymous session. A
+      // redeem there would grant the days to that id and burn the code, so
+      // the real account (signed in moments later) would never get them.
+      userId = user && user.is_anonymous !== true ? user.id : null;
     } catch {
       return;
     }
@@ -326,7 +329,8 @@ export async function claimReferrerRewardOnce(): Promise<void> {
     let userId: string | null = null;
     try {
       const { data: { user } } = await supabase.auth.getUser();
-      userId = user?.id ?? null;
+      // Never on the anonymous onboarding session (see redeemPendingReferral).
+      userId = user && user.is_anonymous !== true ? user.id : null;
     } catch {
       return;
     }

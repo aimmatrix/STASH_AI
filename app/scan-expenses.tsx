@@ -28,6 +28,7 @@ import { useCurrency } from '../context/CurrencyContext';
 import { useNetwork } from '../context/NetworkContext';
 import { useStashCamera } from '../components/StashCamera';
 import { useScanAccess } from '../hooks/useScanAccess';
+import { markScanAllowanceSpent } from '../lib/scanAllowance';
 import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 import { requestQuickExpenseOpen } from '../lib/quickExpenseEvents';
 import { accountDisplayLabel, fetchBankAccountOptions, type BankAccountOption } from '../lib/accountOptions';
@@ -35,6 +36,7 @@ import { getWalletDisplayName, useWalletDisplayName } from '../lib/walletName';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { type ScannedTransaction, looksLikeSubscription, normalizeMerchant, totalOutgoing } from '../lib/scanParsing';
 import {
+    deletePickerCacheCopies,
     applyScannedTransactions, MAX_SCAN_SCREENSHOTS, pickTransactionScreenshots, readCapturedScreenshots,
     scanTransactionScreenshots, type ApplyResult, type PickedScreenshot,
 } from '../lib/scanTransactions';
@@ -170,6 +172,11 @@ export default function ScanExpensesScreen() {
         const isPro = accessIsPro;
         const freeLeftBefore = freeLeft;
         let attempted = false;
+        // Every file the picker or camera wrote to the cache directory for this
+        // scan. The screen promises screenshots are discarded, so the finally
+        // below deletes them on every path: success, nothing found, an error,
+        // or the hand-off to quick add.
+        let cacheUris: string[] = [];
         try {
             // Camera path is for a paper statement or another phone's screen;
             // the library path stays the fast route for your own screenshots.
@@ -181,10 +188,12 @@ export default function ScanExpensesScreen() {
                     maxShots: MAX_SCAN_SCREENSHOTS,
                     footnote: 'Photos are read, then discarded — never stored',
                 });
+                cacheUris = shots.map((shot) => shot.uri);
                 if (shots.length === 0) return;
                 picked = await readCapturedScreenshots(shots);
             } else {
                 picked = await pickTransactionScreenshots();
+                cacheUris = picked.map((p) => p.uri);
             }
             // Handed over to quick add while the picker was open: drop it.
             if (picked.length === 0 || leavingRef.current) return;
@@ -225,6 +234,8 @@ export default function ScanExpensesScreen() {
                 // today" arrival the hand-off to quick add (the paywall is a
                 // root modal, so it stays on top while this screen pops).
                 setFreeLeftCeiling(0);
+                // Cached too: the ceiling above lives only while this screen does.
+                await markScanAllowanceSpent(user.id);
                 await refreshAccess();
                 openPaywall('scanReceipts');
                 return;
@@ -232,6 +243,8 @@ export default function ScanExpensesScreen() {
             // The server refunds a scan that failed.
             if (attempted && !isPro) void refreshAccess();
             Alert.alert('Scan failed', scanErrorMessage(err));
+        } finally {
+            void deletePickerCacheCopies(cacheUris);
         }
     }, [user, isOnline, currencyCode, openCamera, accessIsPro, freeLeft, refreshAccess, openPaywall]);
 

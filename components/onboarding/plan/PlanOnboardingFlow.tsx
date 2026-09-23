@@ -128,7 +128,7 @@ type SheetName = 'locale' | 'addup' | 'date' | 'payment' | 'scan' | 'how' | 'spe
 const SPEND_SCAN_MESSAGES = {
     pro_required: 'Your free scan has been used. Type it instead.',
     empty: "We couldn't find spending from today or yesterday in those screenshots. Type it instead.",
-    busy: 'Scanning is busy. Try again in a minute, or type it instead.',
+    busy: 'Scanning is busy right now. Type it instead, or try again later.',
     auth: "We couldn't read those screenshots. Try again, or type it instead.",
     unreadable: "We couldn't read those screenshots. Try again, or type it instead.",
     // The session could not be made, so no picker opened and no screenshot was
@@ -201,10 +201,13 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     // Debounced persistence: every keystroke changes the draft, but the plan
     // only has to survive a crash, not every character.
     const writeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    /** Set before a patch that must reach disk at once (scanned rows: the scan is already spent). */
+    const flushDraftNow = useRef(false);
     useEffect(() => {
         if (!draft || finished.current) return;
         if (writeTimer.current) clearTimeout(writeTimer.current);
-        if (draft.screen === 'save') {
+        if (draft.screen === 'save' || flushDraftNow.current) {
+            flushDraftNow.current = false;
             void writePlanDraft(draft);
             return;
         }
@@ -219,7 +222,9 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
             if (!prev) return prev;
             const affectsBudget = (['balanceText', 'budgetText', 'endDate', 'payments', 'paymentsMode', 'currencyCode'] as const)
                 .some(key => key in changes && changes[key] !== prev[key]);
-            return { ...prev, ...(affectsBudget ? { categoryBudget: undefined } : {}), ...changes, updatedAt: new Date().toISOString() };
+            // budgetText only ever comes from the budget builder now (D18), so it
+            // goes with the categoryBudget it was computed from.
+            return { ...prev, ...(affectsBudget ? { categoryBudget: undefined, budgetText: undefined } : {}), ...changes, updatedAt: new Date().toISOString() };
         });
     }, []);
 
@@ -282,6 +287,19 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
      * wherever they went.
      */
     const spendScanRun = useRef(0);
+    // A draft resumed with scanned rows still under review (the app was killed
+    // on the review sheet): the scan is already spent, so reopen the review.
+    const pendingReviewChecked = useRef(false);
+    useEffect(() => {
+        if (!draft || pendingReviewChecked.current) return;
+        pendingReviewChecked.current = true;
+        const rows = draft.pendingSpendRows;
+        if (!rows?.length || draft.screen !== 'spend') return;
+        setSpendRows(rows);
+        setSpendIncluded(new Set(rows.filter(defaultIncluded).map((row) => row.id)));
+        setSpendPhase('review');
+        setSheet('spendscan');
+    }, [draft]);
     /**
      * The screen on the last render. A backstop for the run token: any other
      * way off the spend step (a resumed day moving the plan back to the date)
@@ -512,7 +530,10 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
             if (!mounted.current) return;
 
             if (res.kind === 'rows') {
-                patch({ spendScanUsed: true });
+                // The server kept the free scan: the rows reach disk now, so a
+                // kill on the review sheet does not lose them.
+                flushDraftNow.current = true;
+                patch({ spendScanUsed: true, pendingSpendRows: res.rows });
                 setSpendRows(res.rows);
                 setSpendIncluded(new Set(res.rows.filter(defaultIncluded).map((row) => row.id)));
                 setSpendPhase('review');
@@ -554,6 +575,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
         if (!draft) return;
         patch({
             spends: mergeSpends(draft.spends ?? [], scannedToSpends(spendRows, spendIncluded, today), 'replace_scanned'),
+            pendingSpendRows: undefined,
         });
         setSpendMessage(null);
         setSheet(null);
@@ -1013,7 +1035,10 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                     return next;
                 })}
                 onAdd={addScannedSpends}
-                onClose={() => setSheet(null)}
+                onClose={() => {
+                    setSheet(null);
+                    patch({ pendingSpendRows: undefined });
+                }}
             />
 
             <TypeSpendSheet

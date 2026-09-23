@@ -52,7 +52,7 @@ import {
   recordPmfResponse,
   dismissPmfSurvey,
 } from '../lib/pmfSurvey';
-import { ACTIVE_DAYS_KEY } from '../lib/firstDaysGate';
+import { ACTIVE_DAYS_ACCOUNT_KEY, activeDaysKey } from '../lib/firstDaysGate';
 
 const ACTIVATED_KEY = 'analytics:activated_v1';
 const USER_ID = 'user-123';
@@ -61,7 +61,9 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** Distinct local days the app was opened (lib/firstDaysGate reads these). */
 async function seedActiveDays(count: number) {
   const days = Array.from({ length: count }, (_, i) => `2026-09-${String(10 + i).padStart(2, '0')}`);
-  await AsyncStorage.setItem(ACTIVE_DAYS_KEY, JSON.stringify(days));
+  await AsyncStorage.setItem(activeDaysKey(USER_ID), JSON.stringify(days));
+  // A new account (created today), so the count decides, not account age.
+  await AsyncStorage.setItem(ACTIVE_DAYS_ACCOUNT_KEY, JSON.stringify({ userId: USER_ID, createdAt: new Date().toISOString() }));
 }
 
 beforeEach(async () => {
@@ -115,7 +117,7 @@ describe('shouldShowPmfSurvey', () => {
   it('returns false when no active days were ever recorded (fails closed)', async () => {
     const tenDaysAgo = new Date(Date.now() - 10 * DAY_MS).toISOString();
     await AsyncStorage.setItem(ACTIVATED_KEY, tenDaysAgo);
-    await AsyncStorage.removeItem(ACTIVE_DAYS_KEY);
+    await AsyncStorage.removeItem(activeDaysKey(USER_ID));
     expect(await shouldShowPmfSurvey(USER_ID)).toBe(false);
   });
 

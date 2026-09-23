@@ -113,8 +113,9 @@ describe('app/_layout.tsx guards', () => {
         // One mount each, inside the gated host.
         expect(layout.match(/<QuickExpenseModal\b/g)).toHaveLength(1);
         expect(layout.match(/<QuickSubscriptionModal\b/g)).toHaveLength(1);
-        expect(layout).toContain('<QuickExpenseModal visible={quickExpenseVisible && unlocked}');
-        expect(layout).toContain('<QuickSubscriptionModal visible={quickSubscriptionVisible && unlocked}');
+        // Locked = suspended (hidden), never visible=false: that would reset the draft.
+        expect(layout).toContain('<QuickExpenseModal visible={quickExpenseVisible} suspended={!unlocked}');
+        expect(layout).toContain('<QuickSubscriptionModal visible={quickSubscriptionVisible} suspended={!unlocked}');
         expect(layout).toContain('const unlocked = useVaultUnlocked();');
         // The host reads the vault's context, so it must render inside <BiometricVault>.
         expect(layout).toMatch(/const modal = \(\s*<>\s*<VaultGatedEntryModals\b/);
@@ -218,6 +219,7 @@ describe('VaultGatedEntryModals: no quick add over the vault lock card', () => {
         onCloseQuickSubscription: () => void;
     };
     const mockVault = { unlocked: false };
+    const mockSheetProps: Record<string, { visible: boolean; suspended?: boolean }> = {};
     let Host: React.ComponentType<HostProps>;
 
     beforeAll(() => {
@@ -253,10 +255,11 @@ describe('VaultGatedEntryModals: no quick add over the vault lock card', () => {
             BiometricVault: () => null,
             useVaultUnlocked: () => mockVault.unlocked,
         }));
-        const sheet = (testID: string) => ({ visible }: { visible: boolean }) => {
+        const sheet = (testID: string) => ({ visible, suspended }: { visible: boolean; suspended?: boolean }) => {
             const R = jest.requireActual<typeof import('react')>('react');
             const { View } = jest.requireActual<typeof import('react-native')>('react-native');
-            return visible ? R.createElement(View, { testID }) : null;
+            mockSheetProps[testID] = { visible, suspended };
+            return visible && !suspended ? R.createElement(View, { testID }) : null;
         };
         jest.doMock('../components/QuickExpenseModal', () => ({ QuickExpenseModal: sheet('quick-expense-overlay') }));
         jest.doMock('../components/QuickSubscriptionModal', () => ({ QuickSubscriptionModal: sheet('quick-subscription-overlay') }));
@@ -293,6 +296,15 @@ describe('VaultGatedEntryModals: no quick add over the vault lock card', () => {
         view.rerender(React.createElement(Host, props({ quickSubscriptionVisible: true })));
         expect(view.queryByTestId('quick-expense-overlay')).toBeNull();
         expect(view.queryByTestId('quick-subscription-overlay')).toBeNull();
+        // Suspended, not closed: `visible` (the open request, which resets the
+        // form when it turns true) never flips, so the typed draft survives.
+        expect(mockSheetProps['quick-expense-overlay']).toEqual({ visible: true, suspended: true });
+        expect(mockSheetProps['quick-subscription-overlay']).toEqual({ visible: true, suspended: true });
+
+        mockVault.unlocked = true;
+        view.rerender(React.createElement(Host, props({ quickSubscriptionVisible: true })));
+        expect(view.getByTestId('quick-expense-overlay')).toBeTruthy();
+        expect(mockSheetProps['quick-expense-overlay']).toEqual({ visible: true, suspended: false });
     });
 
     it('shows nothing that was not requested', () => {

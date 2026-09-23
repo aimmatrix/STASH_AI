@@ -143,6 +143,33 @@ describe('QuickExpenseModal', () => {
         expect(nameInput().props.value).toBe('Lunch');
     });
 
+    it('keeps the typed draft when the vault locks and unlocks (suspended, not closed)', async () => {
+        const onClose = jest.fn();
+        const view = render(<QuickExpenseModal visible onClose={onClose} />);
+        await screen.findByText('Costa Coffee');
+        fireEvent.changeText(amountInput(), '7.20');
+        fireEvent.changeText(nameInput(), 'Greggs');
+
+        // App backgrounded (to check the banking app): the vault re-locks.
+        view.rerender(<QuickExpenseModal visible suspended onClose={onClose} />);
+        expect(screen.queryByTestId('quick-expense-overlay')).toBeNull();
+
+        // Back, Face ID passes: the same draft is there.
+        view.rerender(<QuickExpenseModal visible suspended={false} onClose={onClose} />);
+        await act(async () => {});
+        expect(screen.getByTestId('quick-expense-overlay')).toBeTruthy();
+        expect(amountInput().props.value).toBe('7.20');
+        expect(nameInput().props.value).toBe('Greggs');
+        expect(onClose).not.toHaveBeenCalled();
+
+        // A fresh open request still starts clean.
+        view.rerender(<QuickExpenseModal visible={false} onClose={onClose} />);
+        view.rerender(<QuickExpenseModal visible onClose={onClose} />);
+        await act(async () => {});
+        expect(amountInput().props.value).toBe('');
+        expect(nameInput().props.value).toBe('');
+    });
+
     it('logs the scan tap before handing off to the scanner', async () => {
         await open();
         fireEvent.press(screen.getByRole('button', { name: 'Scan bank app' }));

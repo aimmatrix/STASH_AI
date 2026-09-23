@@ -160,7 +160,11 @@ export function ReminderStep({ onFinish }: ReminderStepProps) {
             <ScrollView style={p.scroll} contentContainerStyle={p.scrollContent} showsVerticalScrollIndicator={false}>
                 <View style={p.stack10}>
                     <Text style={p.h1} translate={false}>
-                        {tf('We’ll remind you at {time} to log today.', { '{time}': time })}
+                        {state === 'quiet'
+                            // Quiet permission: the reminder is already scheduled.
+                            ? tf('We’ll remind you at {time} to log today.', { '{time}': time })
+                            // Nothing can be delivered yet, so nothing is scheduled.
+                            : tf('Want a reminder at {time} to log today?', { '{time}': time })}
                     </Text>
                     <Text style={p.body16}>
                         {state === 'quiet'

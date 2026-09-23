@@ -156,7 +156,7 @@ export function SpendTodayScreen({
                     <Rise delay={riseDelay(1)}>
                         <View style={p.stack8}>
                             <Text style={p.meta}>
-                                Stash reads the payments, then deletes the screenshots. We keep only the amount, merchant and date.
+                                Stash’s AI reads the payments, then the screenshots are deleted. We keep the amount, merchant, date and category.
                             </Text>
                             <Text
                                 style={[p.labelAccent, styles.privacyLink]}

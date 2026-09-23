@@ -40,6 +40,7 @@ import {
     loadLoggingReminder,
     restoreLoggingReminder,
     saveLoggingReminder,
+    syncLoggingReminderOnHome,
 } from '../lib/loggingReminder';
 import { syncNotificationStateToProfile } from '../lib/notificationPermission';
 import { registerPushToken, refreshPushTokenIfGranted, resetPushRefreshThrottleForTests } from '../lib/notificationService';
@@ -242,6 +243,72 @@ describe('ensureDefaultLoggingReminder', () => {
         const AsyncStorage = require('@react-native-async-storage/async-storage').default;
         (AsyncStorage.getItem as jest.Mock).mockRejectedValueOnce(new Error('disk'));
         await expect(ensureDefaultLoggingReminder('a', { askQuiet: true })).resolves.toBe('none');
+    });
+});
+
+describe('syncLoggingReminderOnHome', () => {
+    it('first days, killed on the sign-up reminder step: Home sets up the quiet 20:30 default', async () => {
+        getPerms.mockResolvedValue(NONE);
+        requestPerms.mockImplementationOnce(async () => {
+            getPerms.mockResolvedValue(QUIET);
+            return QUIET;
+        });
+        await syncLoggingReminderOnHome('a', { inFirstDays: true });
+        // Provisional only: no pop-up on Home.
+        expect(requestPerms).toHaveBeenCalledTimes(1);
+        expect(requestPerms).toHaveBeenCalledWith({ ios: { allowAlert: true, allowBadge: true, allowSound: true, allowProvisional: true } });
+        expect(await loadLoggingReminder('a')).toEqual({ enabled: true, hour: 20, minute: 30, source: 'default' });
+    });
+
+    it('first days with a stored choice: keeps it (including off)', async () => {
+        storage['logging-reminder:v1:a'] = JSON.stringify({ enabled: false, hour: 20, minute: 30 });
+        getPerms.mockResolvedValue(QUIET);
+        await syncLoggingReminderOnHome('a', { inFirstDays: true });
+        expect(schedule).not.toHaveBeenCalled();
+        expect(requestPerms).not.toHaveBeenCalled();
+        expect((await loadLoggingReminder('a'))?.enabled).toBe(false);
+    });
+
+    it('past the first days: restores only, never creates a reminder or asks (D4)', async () => {
+        getPerms.mockResolvedValue(NONE);
+        await syncLoggingReminderOnHome('a', { inFirstDays: false });
+        expect(requestPerms).not.toHaveBeenCalled();
+        expect(schedule).not.toHaveBeenCalled();
+        expect(await loadLoggingReminder('a')).toBeNull();
+    });
+
+    it('never throws', async () => {
+        const AsyncStorage = require('@react-native-async-storage/async-storage').default;
+        (AsyncStorage.getItem as jest.Mock).mockRejectedValueOnce(new Error('disk'));
+        await expect(syncLoggingReminderOnHome('a', { inFirstDays: false })).resolves.toBeUndefined();
+    });
+
+    it('re-sends the stored time to the profile (a save before migration 100100 never reached it)', async () => {
+        storage['logging-reminder:v1:a'] = JSON.stringify({ enabled: true, hour: 20, minute: 30 });
+        getPerms.mockResolvedValue(QUIET);
+        await syncLoggingReminderOnHome('a', { inFirstDays: false });
+        expect(syncNotificationStateToProfile).toHaveBeenCalledWith('a', { reminderMinutes: 20 * 60 + 30 });
+
+        (syncNotificationStateToProfile as jest.Mock).mockClear();
+        storage['logging-reminder:v1:a'] = JSON.stringify({ enabled: false, hour: 20, minute: 30 });
+        await syncLoggingReminderOnHome('a', { inFirstDays: false });
+        expect(syncNotificationStateToProfile).toHaveBeenCalledWith('a', { reminderMinutes: null });
+    });
+
+    it('sends no minutes when nothing is stored', async () => {
+        getPerms.mockResolvedValue(NONE);
+        await syncLoggingReminderOnHome('a', { inFirstDays: false });
+        expect(syncNotificationStateToProfile).not.toHaveBeenCalled();
+    });
+});
+
+describe('Home wires the first-days reminder (static)', () => {
+    it('calls syncLoggingReminderOnHome with inFirstDays on focus', () => {
+        const fs = require('fs') as typeof import('fs');
+        const path = require('path') as typeof import('path');
+        const home = fs.readFileSync(path.join(__dirname, '..', 'app', '(tabs)', 'index.tsx'), 'utf8');
+        expect(home).toContain('void syncLoggingReminderOnHome(user.id, { inFirstDays });');
+        expect(home).not.toMatch(/restoreLoggingReminder\(/);
     });
 });
 

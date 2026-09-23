@@ -35,7 +35,7 @@ export type LifecycleChannel = 'push' | 'email';
  * no_expense / has_expense read CohortUser.has_expense with a strict
  * comparison, so both fail closed while the cohort does not return the column.
  */
-export type TouchRequirement = 'not_activated' | 'not_pro' | 'has_email' | 'no_expense' | 'has_expense';
+export type TouchRequirement = 'not_activated' | 'not_pro' | 'is_pro' | 'has_email' | 'no_expense' | 'has_expense';
 
 /**
  * Where a tapped push should land the user (mapped to routes client-side).
@@ -92,7 +92,7 @@ export interface CohortUser {
     /**
      * True when the user has logged at least one real expense
      * (public.is_real_expense). Optional: the cohort only returns it once
-     * migration 20260923100300 is applied; until then it is undefined and every
+     * migration 20260923100450 is applied; until then it is undefined and every
      * no_expense / has_expense touch stays off.
      */
     has_expense?: boolean;
@@ -110,12 +110,17 @@ export const PUSH_TOUCHES: LifecycleTouch[] = [
     // UTC only, so "yesterday" is true for a UK user and it never lands next to
     // the 8:30pm logging reminder. The 24h window always contains that slot.
     { key: 'd1_log', channel: 'push', minAgeHours: 20, maxAgeHours: 44, requires: ['no_expense'], target: 'log', sendHoursUtc: [8, 11] },
-    // D1 — the Strategic Audit is ready (only once there is spending to audit).
-    { key: 'd1_audit', channel: 'push', minAgeHours: 24, maxAgeHours: 48, requires: ['has_expense'], target: 'audit' },
-    // D6–7 — the weekly money check-in (strongest week-1 habit hook).
-    { key: 'd6_checkin', channel: 'push', minAgeHours: 132, maxAgeHours: 168, target: 'weekly' },
-    // D8–D14 — dormant win-back.
-    { key: 'd8_winback', channel: 'push', minAgeHours: 192, maxAgeHours: 360, target: 'atlas' },
+    // D1 — the Strategic Audit is ready: only once there is spending to
+    // audit, and only for Pro. A free account that taps it gets an "Upgrade
+    // for Live Insights" card, not an audit: a Pro upsell in the first 72h.
+    { key: 'd1_audit', channel: 'push', minAgeHours: 24, maxAgeHours: 48, requires: ['has_expense', 'is_pro'], target: 'audit' },
+    // D6–7 — the weekly money check-in (strongest week-1 habit hook). Only
+    // for people who have logged: "see how this week went" has nothing
+    // behind it otherwise.
+    { key: 'd6_checkin', channel: 'push', minAgeHours: 132, maxAgeHours: 168, requires: ['has_expense'], target: 'weekly' },
+    // D8–D14 — dormant win-back. Its copy says Atlas looked over their
+    // spending, so it only goes to people who have logged some.
+    { key: 'd8_winback', channel: 'push', minAgeHours: 192, maxAgeHours: 360, requires: ['has_expense'], target: 'atlas' },
 ];
 
 // ─── Inactivity win-back ladder (days_inactive-keyed) ────────────────────────
@@ -139,7 +144,8 @@ const INACTIVITY_AGE_CEILING_HOURS = 100 * 365 * 24; // effectively +∞ on age
 export const INACTIVITY_TOUCHES: LifecycleTouch[] = [
     { key: 'inactive_2d', channel: 'push', minAgeHours: INACTIVITY_AGE_FLOOR_HOURS, maxAgeHours: INACTIVITY_AGE_CEILING_HOURS, minInactiveDays: 2, maxInactiveDays: 7, target: 'dashboard' },
     { key: 'inactive_7d', channel: 'push', minAgeHours: INACTIVITY_AGE_FLOOR_HOURS, maxAgeHours: INACTIVITY_AGE_CEILING_HOURS, minInactiveDays: 7, maxInactiveDays: 21, target: 'dashboard' },
-    { key: 'inactive_21d', channel: 'push', minAgeHours: INACTIVITY_AGE_FLOOR_HOURS, maxAgeHours: INACTIVITY_AGE_CEILING_HOURS, minInactiveDays: 21, maxInactiveDays: 120, target: 'audit' },
+    // "Atlas looked over your spending": only for people who have logged.
+    { key: 'inactive_21d', channel: 'push', minAgeHours: INACTIVITY_AGE_FLOOR_HOURS, maxAgeHours: INACTIVITY_AGE_CEILING_HOURS, minInactiveDays: 21, maxInactiveDays: 120, requires: ['has_expense'], target: 'audit' },
 ];
 
 // The welcome is NOT here: send-account-email's trigger welcome
@@ -155,7 +161,7 @@ export const INACTIVITY_TOUCHES: LifecycleTouch[] = [
 //   • logging free user (has_expense, not_pro):  d3_trial (68h)   → d7_invite (264h)
 //   • logging Pro user (has_expense):                                d7_invite (264h)
 // A day-3 email sent as late as 95h holds the cap until 263h, hence 264h.
-// has_expense implies activated (migration 20260923100300), so d7_invite and
+// has_expense implies activated (migration 20260923100450), so d7_invite and
 // d14_winback never go to the same user. lifecyclePush.test.ts walks every
 // pair against the cap and fails if a touch becomes unreachable.
 export const EMAIL_TOUCHES: LifecycleTouch[] = [
@@ -181,6 +187,7 @@ function meetsRequirements(touch: LifecycleTouch, user: CohortUser): boolean {
     for (const req of touch.requires ?? []) {
         if (req === 'not_activated' && user.activated) return false;
         if (req === 'not_pro' && user.is_pro) return false;
+        if (req === 'is_pro' && !user.is_pro) return false;
         if (req === 'has_email' && !user.email) return false;
         // Strict comparisons: undefined (column not yet returned) fails both.
         if (req === 'no_expense' && user.has_expense !== false) return false;
@@ -334,12 +341,16 @@ const EMAIL_COPY_EN: Record<string, EmailCopy> = {
         ],
         cta: "Log today's spending",
     },
+    // Goes to free users who are logging (has_expense, not_pro). What they
+    // have seen is their daily number and logging; a free account never gets
+    // a Strategic Audit (it sees an upgrade card), and Solon is frozen.
+    // English only until the translations are redone for this copy.
     email_d3_trial: {
         subject: 'Your Stash Pro trial — here\'s what you\'d unlock',
         heading: '{name}, here\'s what Pro adds',
         body: [
-            'Your free Strategic Audit gave you a money health score. Stash Pro turns that into an everyday team: unlimited Atlas chats, Solon voice calls whenever you want, and deeper audits.',
-            'Start your free trial and keep your AI money team on call.',
+            "You're logging what you spend, and Stash keeps your daily number up to date. Pro adds more: scan your banking app whenever you like, ask Atlas anything about your money, and get a Strategic Audit of where it goes.",
+            'Start your free trial and see what it adds.',
         ],
         cta: 'Start free trial',
     },
@@ -353,7 +364,7 @@ const EMAIL_COPY_EN: Record<string, EmailCopy> = {
         cta: 'Invite a friend',
     },
     // Goes only to not_activated users: no real expense and no Atlas message
-    // (migration 20260923100300). There is no spending to talk about, so the
+    // (migration 20260923100450). There is no spending to talk about, so the
     // copy asks for a first log. English only until a translation is checked
     // against that rule (lifecyclePush.test.ts enforces it).
     email_d14_winback: {
@@ -382,7 +393,6 @@ const LOCALIZED = JSON.parse(String.raw`{
 "d8_winback": {"title":"Atlas detectó un par de cosas","body":"Han pasado unos días. Atlas revisó tus gastos: ven a ver lo que encontró."}
 },
 "email": {
-"email_d3_trial": {"subject":"Tu prueba de Stash Pro: esto es lo que desbloquearías","heading":"{name}, esto es lo que añade Pro","body":["Tu Strategic Audit gratuito te dio una puntuación de salud financiera. Stash Pro lo convierte en un equipo para el día a día: chats ilimitados con Atlas, llamadas de voz con Solon cuando quieras y auditorías más profundas.","Empieza tu prueba gratis y mantén a tu equipo de finanzas con IA siempre disponible."],"cta":"Empezar prueba gratis"},
 "email_d7_invite": {"subject":"Una semana ya: mantén el ritmo (y trae a alguien)","heading":"Buen trabajo esta semana, {name}","body":["Has empezado a crear un hábito con tu dinero, que es lo más difícil. Sigue con tu repaso semanal y verás la diferencia en menos de un mes.","Ahorrar es más divertido en compañía. Invita a alguien a una meta compartida y ambos conseguís 14 días de Pro."],"cta":"Invitar a alguien"}
 }
 },
@@ -393,7 +403,6 @@ const LOCALIZED = JSON.parse(String.raw`{
 "d8_winback": {"title":"Atlas a repéré deux ou trois choses","body":"Ça fait quelques jours. Atlas a jeté un œil à tes dépenses — viens voir ce qu'il a trouvé."}
 },
 "email": {
-"email_d3_trial": {"subject":"Ton essai Stash Pro — voici ce que tu débloquerais","heading":"{name}, voici ce que Pro ajoute","body":["Ton Strategic Audit gratuit t'a donné un score de santé financière. Stash Pro en fait une équipe du quotidien : discussions illimitées avec Atlas, appels vocaux avec Solon quand tu veux, et des audits plus poussés.","Lance ton essai gratuit et garde ton équipe argent IA à portée de main."],"cta":"Démarrer l'essai gratuit"},
 "email_d7_invite": {"subject":"Une semaine déjà — garde le rythme (et amène un ami)","heading":"Beau travail cette semaine, {name}","body":["Tu as commencé à prendre une bonne habitude avec ton argent — le plus dur. Continue ton point hebdo et tu verras la différence en moins d'un mois.","Économiser, c'est plus sympa à deux. Invite un ami sur un objectif commun et vous gagnez chacun deux semaines de Pro."],"cta":"Inviter un ami"}
 }
 },
@@ -404,7 +413,6 @@ const LOCALIZED = JSON.parse(String.raw`{
 "d8_winback": {"title":"Atlas ist ein paar Sachen aufgefallen","body":"Es ist ein paar Tage her. Atlas hat sich deine Ausgaben angeschaut — komm vorbei und sieh, was dabei rauskam."}
 },
 "email": {
-"email_d3_trial": {"subject":"Deine Stash Pro-Testphase — das schaltest du frei","heading":"{name}, das bringt dir Pro","body":["Dein kostenloses Strategic Audit hat dir einen Score für deine finanzielle Gesundheit gegeben. Stash Pro macht daraus ein Team für jeden Tag: unbegrenzte Atlas-Chats, Solon-Anrufe, wann immer du willst, und tiefere Audits.","Starte deine kostenlose Testphase und halt dein KI-Geldteam in Bereitschaft."],"cta":"Kostenlose Testphase starten"},
 "email_d7_invite": {"subject":"Eine Woche geschafft — bleib dran (und bring jemanden mit)","heading":"Stark gemacht diese Woche, {name}","body":["Du hast angefangen, eine Geld-Gewohnheit aufzubauen — der schwerste Teil. Bleib bei deinem wöchentlichen Check-in dran, und du siehst den Unterschied schon innerhalb eines Monats.","Sparen macht zu zweit mehr Spaß. Lad jemanden zu einem gemeinsamen Ziel ein, und ihr bekommt beide 14 Tage Pro."],"cta":"Jemanden einladen"}
 }
 },
@@ -415,7 +423,6 @@ const LOCALIZED = JSON.parse(String.raw`{
 "d8_winback": {"title":"Atlas ha notato un paio di cose","body":"Sono passati alcuni giorni. Atlas ha dato un'occhiata alle tue spese: vieni a vedere cosa ha trovato."}
 },
 "email": {
-"email_d3_trial": {"subject":"La tua prova di Stash Pro: ecco cosa sbloccheresti","heading":"{name}, ecco cosa aggiunge Pro","body":["Il tuo Strategic Audit gratuito ti ha dato un punteggio di salute finanziaria. Stash Pro lo trasforma in un team di tutti i giorni: chat illimitate con Atlas, chiamate vocali con Solon quando vuoi e audit più approfonditi.","Inizia la tua prova gratuita e tieni il tuo team AI per i soldi sempre a disposizione."],"cta":"Inizia la prova gratuita"},
 "email_d7_invite": {"subject":"Una settimana insieme: non mollare (e porta un amico)","heading":"Ottimo lavoro questa settimana, {name}","body":["Hai iniziato a costruire un'abitudine con i soldi, cioè la parte più difficile. Continua con il tuo check-in settimanale e vedrai la differenza nel giro di un mese.","Risparmiare è più divertente in compagnia. Invita un amico a un obiettivo condiviso e ricevete entrambi 14 giorni di Pro."],"cta":"Invita un amico"}
 }
 },
@@ -426,7 +433,6 @@ const LOCALIZED = JSON.parse(String.raw`{
 "d8_winback": {"title":"Atlas zag een paar dingen","body":"Het is een paar dagen geleden. Atlas heeft naar je uitgaven gekeken — kom kijken wat het vond."}
 },
 "email": {
-"email_d3_trial": {"subject":"Je Stash Pro-proefperiode — dit zou je ontgrendelen","heading":"{name}, dit voegt Pro toe","body":["Je gratis Strategic Audit gaf je een money health score. Stash Pro maakt daar een dagelijks team van: onbeperkt chatten met Atlas, Solon-belgesprekken wanneer je wilt, en diepere audits.","Start je gratis proefperiode en houd je AI-geldteam paraat."],"cta":"Start gratis proefperiode"},
 "email_d7_invite": {"subject":"Eén week onderweg — houd de vaart erin (en neem een vriend mee)","heading":"Goed bezig deze week, {name}","body":["Je bent begonnen met een geldgewoonte op te bouwen — het moeilijkste deel. Houd je wekelijkse geldmoment vol en je ziet binnen een maand het verschil.","Sparen is leuker samen. Nodig een vriend uit voor een gedeeld doel en jullie krijgen allebei 14 dagen Pro."],"cta":"Nodig een vriend uit"}
 }
 },
@@ -437,7 +443,6 @@ const LOCALIZED = JSON.parse(String.raw`{
 "d8_winback": {"title":"Atlas birkaç şey fark etti","body":"Birkaç gün oldu. Atlas harcamalarına göz attı — ne bulduğuna gel bak."}
 },
 "email": {
-"email_d3_trial": {"subject":"Stash Pro denemen — neleri açacağın burada","heading":"{name}, Pro'nun eklediği şeyler burada","body":["Ücretsiz Strategic Audit'in sana bir para sağlığı puanı verdi. Stash Pro bunu her güne yayılan bir ekibe dönüştürür: sınırsız Atlas sohbeti, istediğin zaman Solon sesli aramaları ve daha derin denetimler.","Ücretsiz denemeni başlat ve AI para ekibini her an yanında tut."],"cta":"Ücretsiz denemeyi başlat"},
 "email_d7_invite": {"subject":"Bir hafta doldu — ivmeni koru (ve bir arkadaşını getir)","heading":"Bu hafta harika iş, {name}","body":["Bir para alışkanlığı kurmaya başladın — en zor kısmı. Haftalık kontrolünü sürdür, bir ay içinde farkı göreceksin.","Biriyle birikim yapmak daha keyifli. Bir arkadaşını ortak bir hedefe davet et, ikiniz de 14 gün Pro kazanın."],"cta":"Bir arkadaşını davet et"}
 }
 },
@@ -448,7 +453,6 @@ const LOCALIZED = JSON.parse(String.raw`{
 "d8_winback": {"title":"لاحظ Atlas بعض الأمور","body":"مرّت بضعة أيام. راجع Atlas مصروفاتك — تعال لترى ما وجده."}
 },
 "email": {
-"email_d3_trial": {"subject":"تجربتك المجانية لـ Stash Pro — إليك ما ستحصل عليه","heading":"يا {name}، إليك ما يضيفه Pro","body":["منحك تدقيقك الاستراتيجي المجاني درجة لصحتك المالية. ويحوّل Stash Pro ذلك إلى فريق يرافقك كل يوم: محادثات غير محدودة مع Atlas، ومكالمات صوتية مع سولون متى شئت، وعمليات تدقيق أعمق.","ابدأ تجربتك المجانية وأبقِ فريقك المالي الذكي رهن إشارتك."],"cta":"ابدأ التجربة المجانية"},
 "email_d7_invite": {"subject":"مرّ أسبوع — حافظ على الزخم (وادعُ صديقًا)","heading":"عمل رائع هذا الأسبوع يا {name}","body":["لقد بدأت بناء عادة مالية — وهذا أصعب جزء. واظب على مراجعتك الأسبوعية وسترى الفرق خلال شهر.","الادخار أمتع مع رفيق. ادعُ صديقًا إلى هدف مشترك وسيحصل كلاكما على 14 يومًا من Pro."],"cta":"ادعُ صديقًا"}
 }
 }

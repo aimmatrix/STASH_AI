@@ -14,7 +14,11 @@ Standing rules for every step:
   dashboard SQL editor). **Never `supabase db push`**: 221 local migrations have no
   remote row, so a push replays history against prod.
 - Functions deploy with `supabase functions deploy <name> --project-ref inilmwnucqhxdnznlidt`.
-  `verify_jwt = false` for every function touched here is pinned in `supabase/config.toml`.
+  Each one gets the `verify_jwt` value pinned in `supabase/config.toml`: `false` for every
+  function deployed below except `notify-friend-request`, `notify-split-bill-invite` and
+  `splitbill-create`, which are pinned `true` (matching live). A function with no block
+  there falls back to `verify_jwt = true`, so never redeploy an unpinned one from this
+  runbook (`winback-adhoc-7d` is unpinned, live `false`, and deliberately not redeployed).
 - OTA only through `npm run ota:prepare` / `npm run ota:publish` (`docs/deploy/ota-safety.md`).
   Never bare `eas update`, never `source .env`.
 - Verification SQL is read-only; run it through MCP `execute_sql` (project
@@ -30,10 +34,13 @@ Standing rules for every step:
 | D0 | `fallbackToCacheTimeout` for 2.2.7 | unchanged (0) | the `/ship` step (4.2) |
 | D7 | Backlog email date | Thu 9 Oct | step 6 |
 | D9 | Record email opens (tracking pixel) or clicks only | clicks only | Resend setting, step 3.3 |
-| **N1 (ship blocker)** | D16 removed the tracking (ATT) prompt, but the native config still declares tracking: `app.json` privacy manifest `NSPrivacyTracking: true` + the AppsFlyer `NSPrivacyTrackingDomains`, `NSUserTrackingUsageDescription`, and the `expo-tracking-transparency` plugin in `app.config.js`. On iOS 17+, requests to declared tracking domains are blocked unless ATT was granted, so AppsFlyer attribution from new installs is expected to stop (existing 2.2.6 binaries included, once the OTA lands). Declaring tracking and never asking is also a common App Review rejection. Choose: **(a)** stop declaring tracking in 2.2.7 (remove `NSPrivacyTracking`/`NSPrivacyTrackingDomains`, the usage string and the plugin, and update the App Store privacy answers), or **(b)** undo D16 (one line in `lib/appsflyer.ts`, see its header). `__tests__/appsflyerNativeGuard.test.ts` fails as soon as `app.json` says 2.2.7 until one is done. | (neither) | step 4.2 |
+| **N1 (ship blocker for 2.2.7)** | D16 removed the tracking (ATT) prompt, but the native config still declares tracking: `app.json` privacy manifest `NSPrivacyTracking: true` + the AppsFlyer `NSPrivacyTrackingDomains`, `NSUserTrackingUsageDescription`, and the `expo-tracking-transparency` plugin in `app.config.js`. On iOS 17+, requests to declared tracking domains are blocked unless ATT was granted. The OTA does not change this for fresh 2.2.6 installs: their first launch runs the embedded bundle, which still shows the prompt (§0.1, D16). It bites the **2.2.7 build**, where no launch ever asks: AppsFlyer attribution from 2.2.7 installs is expected to stop, and declaring tracking without asking is a common App Review rejection. Choose: **(a)** stop declaring tracking in 2.2.7 (remove `NSPrivacyTracking`/`NSPrivacyTrackingDomains`, the usage string and the plugin, and update the App Store privacy answers), or **(b)** undo D16 (one line in `lib/appsflyer.ts`, see its header). `__tests__/appsflyerNativeGuard.test.ts` fails as soon as `app.json` says 2.2.7 until one is done. | (neither) | step 4.2 |
 | N2 | Plan accounts see the runway card and widget tip under the plan card (two numbers on Home). W5 kept them (Phase 4 "one number" is out of scope). | both shown | Home |
 | N3 | A free account's quick add still shows the **receipt** scan card, which opens the paywall (receipt scanning stays Pro), next to the free bank-app screenshot scan. Keep or remove? | kept | quick add |
 | N4 | Sign off the W4 reminder departures and W6's "Bank sync ends {date}" note (BUILD_SPEC Appendix A.2) | built | reminders, Your accounts |
+| **D6 (before 1 Oct)** | Per-university / per-society source links (PLAN 0.6 `?src=`), for campus sharing from about 1 Oct. Not built: AppsFlyer OneLink matching without tracking is untested (Appendix B). As built, every campus sign-up counts as `organic`, so "double down on the sources whose students log" cannot be done per university. **Fallback with no new tech:** issue one creator code per university or society through the existing creator-code path (the save screen's `CreatorPromoCard` already records `acquisition_source` / `acquisition_ref`), named so the university is readable (e.g. `UCL1`), and read them from `creator_promo_redemptions`. | not built | campus sharing, step 7 |
+| N5 | An existing account with a real session that never finished onboarding (28 pre-18 May accounts with no username, plus the "trapped" class) spends its one lifetime free scan on the onboarding spend step, so after onboarding the scanner is locked for it. Choose: **(a)** accept (built), or **(b)** a server-side onboarding allowance for accounts with `has_completed_onboarding = false` (a change to `consume_free_scan` before 100000 is applied). | (a) | the spend step |
+| N6 | Per-IP ceiling on free scans (anonymous and real, non-Pro), keyed on a salted hash of the Cloudflare client IP: **6 a minute and 120 an hour** per IP (was 40 an hour, anonymous only). Campus Wi-Fi and carrier NAT put many students behind one IP; the minute limit holds a script minting accounts to a trickle. Change the two numbers in `gemini-proxy` (`ai:scan:free-ip:*`) before step 2.3 if you want others. A 429 shows "Scanning is busy right now. Type it instead, or try again later." Optional secret `RATE_LIMIT_IP_SALT` (else derived from the service key). | 6/min, 120/h | step 2.3 |
 
 ### 0.2 Merge the branch into main
 The branch sits on `599c205c`. If `main` has not moved, the merge is a fast-forward.
@@ -59,6 +66,14 @@ Check the merged tree did not change dependencies:
 ```bash
 git diff --quiet 599c205c -- package.json package-lock.json && echo "deps unchanged"
 ```
+
+**Between the merge and step 3.3.1, deploy nothing that imports `_shared/email.ts` and run
+no "apply everything outstanding" or "deploy everything" pass** (no `/deploy` sweep).
+Apply the migrations one by one, by name, in the order below. The lifecycle cohort
+migration is numbered `20260923100450` so it sorts after 100400, but nothing in a bulk
+pass waits for the new lifecycle-push deploy it needs. An email-gate function redeployed
+before 100400 no longer fails every marketing send (a missing `email_class` column reads
+as "not capped" and is logged), but it runs without the 7-day cap until 100400 lands.
 
 ---
 
@@ -96,6 +111,7 @@ where n.nspname = 'public'
 ```
 
 ### 2.3 Deploy gemini-proxy
+Decide N6 (the per-IP numbers) first.
 ```bash
 deno check supabase/functions/gemini-proxy/index.ts   # add --unstable on Deno 1.x
 supabase functions deploy gemini-proxy --project-ref inilmwnucqhxdnznlidt
@@ -123,18 +139,21 @@ update public.profiles
  where id = '<PROBE_UID>';
 select is_pro, referral_pro_until from public.profiles where id = '<PROBE_UID>';  -- false, null
 ```
-Then POST one screenshot (`PROBE_IMG` = a real bank-app screenshot; without it a 1x1 PNG
-is sent, which must still return 200 with no rows and is refunded):
+Then POST one screenshot. The 1x1 PNG sent when `PROBE_IMG` is unset is enough for the
+gate: it must return 200 with no rows, and is refunded. `PROBE_IMG` is optional and only
+adds an extraction check; use a made-up or test-account screenshot, never your own
+banking. Everything is written to a private temp dir that the clean-up step deletes.
 ```bash
+PROBE_DIR=$(mktemp -d)
 if [ -n "$PROBE_IMG" ]; then IMG_B64=$(base64 < "$PROBE_IMG" | tr -d '\n'); MIME=$(file -b --mime-type "$PROBE_IMG");
 else IMG_B64='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg=='; MIME=image/png; fi
 printf '{"action":"scan_transactions","payload":{"images":[{"data":"%s","mimeType":"%s"}],"currencyCode":"GBP","todayISO":"%s"}}' \
-  "$IMG_B64" "$MIME" "$(date +%F)" > /tmp/stash-scan-probe.json
-curl -sS -o /tmp/stash-scan-probe.out -w 'HTTP %{http_code}\n' -X POST \
+  "$IMG_B64" "$MIME" "$(date +%F)" > "$PROBE_DIR/probe.json"; unset IMG_B64
+curl -sS -o "$PROBE_DIR/probe.out" -w 'HTTP %{http_code}\n' -X POST \
   "$SUPABASE_URL/functions/v1/gemini-proxy" \
   -H "Authorization: Bearer $TOKEN" -H "apikey: $ANON_KEY" -H 'Content-Type: application/json' \
-  --data-binary @/tmp/stash-scan-probe.json
-head -c 600 /tmp/stash-scan-probe.out; echo
+  --data-binary @"$PROBE_DIR/probe.json"
+head -c 600 "$PROBE_DIR/probe.out"; echo
 ```
 - **PASS = HTTP 200.** 503 `quota_check_unavailable` = migration not applied. 402
   "Pro subscription required" = the old gemini-proxy is still live.
@@ -146,7 +165,8 @@ head -c 600 /tmp/stash-scan-probe.out; echo
    where user_id = '<PROBE_UID>' and action = 'scan_free_lifetime';
   -- real screenshot: used = 1, reset_at null. 1x1 PNG: used = 0. No row = Pro path, redo after 1 Oct.
   ```
-- Delete the probe user afterwards (dashboard → Authentication → Users).
+- Clean up: `rm -rf "$PROBE_DIR"; unset TOKEN SESSION PROBE_DIR`, then delete the probe user
+  (dashboard → Authentication → Users).
 
 ### 2.5 On a spare simulator (never the demo sim; never sign out on it)
 Confirm Metro serves this tree first: `lsof -a -p <metro-pid> -d cwd`. A fresh
@@ -159,7 +179,7 @@ Rollback: redeploy the previous gemini-proxy first, then the DROPs in the migrat
 
 ## 3. Profile columns, internal flag, lifecycle (W4, W8, W10)
 
-### 3.1 Apply `20260923100100_profiles_notification_state` (any time)
+### 3.1 Apply `20260923100100_profiles_notification_state` (before the 26 Sep OTA)
 ```sql
 select column_name, data_type from information_schema.columns
  where table_schema = 'public' and table_name = 'profiles'
@@ -168,8 +188,10 @@ select column_name, privilege_type from information_schema.column_privileges
  where table_schema = 'public' and table_name = 'profiles' and grantee = 'authenticated'
    and column_name in ('notification_state','notification_state_at','logging_reminder_minutes');  -- 3 x UPDATE
 ```
-The client swallows "column does not exist" until this is applied, so order against the
-OTA does not matter.
+**Apply this before the 26 Sep OTA** (a gate in step 4.1). Until it exists, every profile
+write of the new columns fails. The app now re-sends the stored reminder time on each
+Home visit, so a reminder saved in that gap reaches `logging_reminder_minutes` later, but
+do not rely on that.
 
 ### 3.2 `20260923100200_profiles_is_internal` (count first, then apply)
 Count the seed (read-only, expect about 17):
@@ -195,8 +217,31 @@ A test account with any other address (or none) is flagged by hand:
 `update public.profiles set is_internal = true where id = '<uuid>';`
 
 ### 3.3 Lifecycle: **27 or 29 Sep** (not the 28/30 promo-expiry days), before 1 Oct
-Order matters. Applying 100300 under the old lifecycle-push fires `d2_no_aha` and
-`email_d1_setup` at almost every new user.
+Order matters. Applying 100450 under the old lifecycle-push fires `d2_no_aha` and
+`email_d1_setup` at almost every new user. 100200 (3.2) must already be applied: the
+cohort leaves out `is_internal` accounts.
+
+**Hard gate first: the marketing site with `/log-today` is live (3.5).** The new
+lifecycle-push links `email_d3_no_log` to `https://stashai.co.uk/log-today`, which 404s
+today. Each touch goes out once per user, and the first hourly run after the deploy mails
+everyone already in the day-3 window, so a run against a 404 can never be re-sent.
+Deploy the site first, and do not continue until:
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' https://stashai.co.uk/log-today       # 200
+curl -sS https://stashai.co.uk/log-today | grep -c 'Open Stash'                   # >= 1
+```
+
+**The 28 and 30 Sep promo-expiry pushes.** Once lifecycle-push is live, `d1_log` goes out
+every morning 08:00–10:59 UTC to accounts 20–44h old with nothing logged. On 28 and 30 Sep
+fire promo-expiry **after 11:00 UTC** so nobody gets both the same morning (PLAN: nothing
+stacked on those pushes). Going live on 29 Sep leaves only the 30 Sep send to time.
+
+Execute 100450 and 100500 in PGlite first, as in 2.1 (PASS = 0 skipped):
+```bash
+REQUIRE_SQL_SMOKE=1 PGLITE_MODULE="$SCRATCH/node_modules/@electric-sql/pglite/dist/index.js" \
+  npx jest __tests__/lifecycleMigrations.test.ts
+```
+
 1. Apply `20260923100400_lifecycle_messages_email_class`. Verify:
    ```sql
    select column_name from information_schema.columns
@@ -212,10 +257,13 @@ Order matters. Applying 100300 under the old lifecycle-push fires `d2_no_aha` an
      supabase functions deploy $f --project-ref inilmwnucqhxdnznlidt
    done
    ```
-3. Apply `20260923100300_lifecycle_activation_real_expense`.
+3. Apply `20260923100450_lifecycle_activation_real_expense` (numbered 100300 before the
+   cross-review: same SQL, new version, so it sorts after 100400).
 4. Check (must happen before the promo ends, or no-expense users get the trial pitch from 1 Oct):
    ```sql
    select count(*) filter (where has_expense), count(*) from public.get_lifecycle_cohort(now(), false);
+   select count(*) from public.get_lifecycle_cohort(now(), false) c
+     join public.profiles p on p.id = c.user_id where p.is_internal;   -- 0
    select public.is_real_expense('expense', 'Food', false), public.is_real_expense('expense', 'Initial Setup', false);  -- t, f
    ```
 5. **Resend** (same window): subscribe the webhook to `email.clicked` (plus `email.opened`
@@ -235,19 +283,23 @@ already classified by the 100400 trigger):
 ```bash
 for f in adhoc-email delete-user finish-signup-email notify-friend-request notify-split-bill-invite \
          promo-announce-email review-ask-email revenuecat-webhook send-account-email splitbill-create \
-         tips-announce-email winback-monthly winback-adhoc-7d winback-feedback; do
+         tips-announce-email winback-monthly winback-feedback; do
   supabase functions deploy $f --project-ref inilmwnucqhxdnznlidt || break
 done
 ```
+`winback-adhoc-7d` is left out on purpose: it is a one-off that has already sent, and it
+has no `supabase/config.toml` block, so a plain deploy would switch it to
+`verify_jwt = true` and the gateway would reject its cron bearer with 401.
 `notify-split-bill-invite` and `splitbill-create` fail `deno check` with type errors that
 were already on `599c205c` (unchanged files; see BUILD_SPEC Appendix A.2). They deploy
 today with those errors; do not let the check block this loop.
 
-### 3.5 Marketing site (same window)
+### 3.5 Marketing site (**before 3.3**: it is that step's gate)
 Deploy `marketing-site/` (the new `log-today.html` plus the `vercel.json` and `_redirects`
 rewrites; **no AASA change**) **from a copy outside git**: the `@gmial.com` author email
 makes `vercel --prod` hang silently.
 ```bash
+curl -s -o /dev/null -w '%{http_code}\n' https://stashai.co.uk/log-today       # 200
 curl -sS https://stashai.co.uk/log-today | grep -c 'Open Stash'        # >= 1
 curl -sS https://stashai.co.uk/.well-known/apple-app-site-association | grep -c log-today   # 0 in this release
 ```
@@ -267,7 +319,26 @@ Check that your own usage disappears from the dashboards.
 ## 4. The app
 
 ### 4.1 **26 Sep: OTA to runtime 2.2.6** (while `app.json` still says 2.2.6)
-Follow `docs/deploy/ota-safety.md` exactly. Gate: step 2.4 has passed.
+Follow `docs/deploy/ota-safety.md` exactly. Gates: step 2.4 has passed, 3.1 (100100) is
+applied, and **the W11 simulator checks (step 0 below) have passed on this commit.**
+
+0. **W11 simulator checks** (BUILD_SPEC §6 W11 step 6; §8: "done" means these pass). On a
+   spare simulator, never the demo sim and never signing out on a shared one, with Metro's
+   cwd confirmed as this tree (`lsof -a -p <metro-pid> -d cwd`). Each needs a new account
+   or a sign-in, which writes to the prod database:
+   - the new flow with Nothing yet, typed, and a scan (after 2.3 the scan works once;
+     before it, "Your free scan has been used. Type it instead.", no paywall)
+   - kill and resume on the spend step, and kill on the scan review (the review reopens)
+   - Apple or email sign-up auto-saves the plan
+   - the reminder step in the quiet state; kill the app on the reminder step and reopen:
+     Home, with the 8:30pm reminder scheduled
+   - no username form after completion
+   - day 0 has no popups and the Home card reads "a day"
+   - no connect buttons in Your accounts
+   - `stashai:///log-today` routes to the scanner or quick add
+   - `/scan-expenses` spinner, lock and `from=log` states
+   - quick add: type a merchant, background the app, come back through Face ID: the
+     draft is still there
 1. Confirm the live store version is still 2.2.6 (pass `&country=`):
    ```bash
    curl -s 'https://itunes.apple.com/lookup?id=6760971684&country=gb' | python3 -c 'import sys,json; print(json.load(sys.stdin)["results"][0]["version"])'
@@ -280,7 +351,8 @@ Follow `docs/deploy/ota-safety.md` exactly. Gate: step 2.4 has passed.
    - quiet notification permission with no pop-up in onboarding; no Photos or tracking prompt
    - the 8:30pm reminder arrives
    - tapping it from a killed app minutes later opens quick add or the scanner (never a paywall)
-   - declining the full prompt after quiet permission shows the reminders-off banner from day 3
+   - the reminders-off banner is hidden for the first 72h, so check it on an account more
+     than 3 days old: deny notifications in iOS Settings, reopen, and the banner shows
    - cold launch, background/foreground, sign-in/onboarding
 5. Publish with the exact `npm run ota:publish -- <dir> "<msg>"` command `ota:prepare` printed.
 6. Verify the served update id, channel, runtime and manifest `extra`; check a cold launch
@@ -299,23 +371,39 @@ Fresh installs from 1 Oct run the embedded bundle on first launch (§0.1), so wi
 ---
 
 ## 5. 1 Oct: watch
-JSMCC starts. Watch `onboarding_step_viewed` (flow `v6_uk_spend`), `onboarding_spends_saved`,
-`logging_reminder_set` and `notification_opened` in PostHog (project 156279).
+JSMCC starts. Watch `onboarding_started` / `onboarding_completed` and `onboarding_step_viewed`
+(all with `flow_version = v6_uk_spend`), `onboarding_spends_saved`, `logging_reminder_set`
+and `notification_opened` in PostHog (project 156279). The 8:30pm reminder is local, so
+its only signal is `notification_opened` with `kind = logging_reminder` (taps, not logs).
+
+From 48h after the lifecycle deploy, read each lifecycle message's effect with
+`scripts/metrics/lifecycle_message_effect.sql` through MCP `execute_sql` (`{{SINCE}}` =
+the deploy date): sent, opened, clicked, and how many recipients logged a real expense
+within 48 hours, by touch, channel and market (PLAN Phase 3's done-when).
 
 ---
 
 ## 6. Backlog email (W10): 8 Oct dry run, 9 Oct send (D7)
-Needs 100200, 100300 and `20260923100500_no_expense_backlog_cohort` applied, and
+Needs 100200, 100450 and `20260923100500_no_expense_backlog_cohort` applied, and
 adhoc-email redeployed with the `no_expense_backlog` campaign (step 3.4).
 1. Apply `20260923100500_no_expense_backlog_cohort`. Verify:
-   `select count(*) from public.get_no_expense_backlog(now());` (about 205 on 23 Sep, fewer as people log).
+   `select count(*) from public.get_no_expense_backlog(now());`. Do not compare it with a
+   fixed number: the same rule read live gave 220 on 23 Sep (before `is_internal`), and it
+   grows daily as accounts pass 18 days and shrinks as people log. Use today's count.
 2. **8 Oct:** run `scripts/lifecycle/no-expense-backlog.sql` as-is (`dry_run` true), one
    statement at a time. Step 0 prints the per-chunk counts: each must be 100 or fewer
    (split a range at its midpoint if not). Review each response's `would_send`,
-   `unconfirmed`, `suppressed` and `sample_copy` (about 197 expected in total).
-3. **9 Oct:** change `'dry_run', true` to `'dry_run', false` in each chunk and run the
+   `would_be_capped` (another marketing email inside the 7-day cap; the 1 Oct win-back's
+   cap lifts on 8 Oct around 10:00 UTC, so it should be empty by 9 Oct), `opted_out`,
+   `unconfirmed`, `suppressed` and `sample_copy`.
+3. **9 Oct, gate:** the email says "Update the app", so 2.2.7 must be live first:
+   ```bash
+   curl -s 'https://itunes.apple.com/lookup?id=6760971684&country=gb' | python3 -c 'import sys,json; print(json.load(sys.stdin)["results"][0]["version"])'   # 2.2.7 or later
+   ```
+   Anything older (2.2.7 still in review): hold the send.
+4. **9 Oct:** change `'dry_run', true` to `'dry_run', false` in each chunk and run the
    chunks in order, reading each `net._http_response` before the next.
-4. Verify:
+5. Verify:
    ```sql
    select count(*) from public.lifecycle_messages where touch_key = 'adhoc:no_expense_backlog:2026-10';
    ```
@@ -327,33 +415,33 @@ adhoc-email redeployed with the `no_expense_backlog` campaign (step 3.4).
 ## 7. 13 Oct: the week-1 number
 Run `scripts/metrics/uk_activation_week1.sql` through MCP `execute_sql`, both statements,
 with `{{SINCE}}` replaced. Compare against the 23 Sep baseline in its header: UK 26
-sign-ups / 1 with 2+ days = 3.8% (all markets 251 / 5 / 3).
+sign-ups / 1 with 2+ days = 3.8% (all markets 251 / 5 / 3). Then
+`scripts/metrics/lifecycle_message_effect.sql` for which messages were followed by a log
+(the backlog email's row is `adhoc:no_expense_backlog:2026-10`).
 
 ---
 
 ## 8. When 2.2.7 is the minimum build
 - Add `"/log-today", "/log-today/*"` to the AASA file and redeploy the site, so email links
   open the app directly.
+- In the same change, point `email_d14_winback` at `/log-today` too (`EMAIL_CTA_PATHS` in
+  `supabase/functions/lifecycle-push/index.ts`) and redeploy lifecycle-push. Until then it
+  links to the site home: its audience reaches back to accounts on 2.2.5, whose binary has
+  no `log-today` route and shows "This screen doesn't exist." for it.
 - Raise `min_supported_ios_build` in `public.app_config` (see
   `docs/deploy/reach-repair-2026-09-21.md` §6).
 
 ---
 
 ## Owed, not done in the build
-- **W11 sim checks (BUILD_SPEC §6 W11 step 6)** were not run by the build agent: every one
-  of them needs a new account or a sign-in on a simulator that writes to the prod database.
-  On a spare sim, with Metro's cwd confirmed as this tree:
-  - the new flow with Nothing yet, typed, and scan (before the gemini-proxy deploy the scan
-    shows "Your free scan has been used. Type it instead.", no paywall)
-  - kill and resume on the spend step
-  - Apple or email sign-up auto-saves the plan
-  - the reminder step in the quiet state
-  - no username form after completion
-  - day 0 has no popups and the Home card reads "a day"
-  - no connect buttons in Your accounts
-  - `stashai:///log-today` routes to the scanner or quick add
-  - `/scan-expenses` spinner, lock and `from=log` states
+- **W11 sim checks** were not run by the build agents (each needs a new account or a
+  sign-in on a simulator that writes to the prod database). They are now step 4.1.0, a
+  gate on the OTA.
 - The release-device checks in W4 and W7 (step 4.1).
+- `analyze-bank-statement` still keys its IP rate limit on the raw first `x-forwarded-for`
+  hop (pre-existing; this runbook does not deploy it). gemini-proxy now uses
+  `_shared/clientIp.ts` (hashed, forgery-resistant); move analyze-bank-statement to it the
+  next time it ships.
 - Not built on purpose: the Phase 4 Home redesign, skipping the reminder on days already
   logged, a server kill switch on `*-auth-url`, renaming Profile "Connected accounts",
   Atlas chat coach marks, `?src=` and university links (D6, Appendix B), Android.

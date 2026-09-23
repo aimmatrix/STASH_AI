@@ -26,6 +26,9 @@
 import { assertCronAuth } from '../_shared/cronAuth.ts';
 import { createServiceClient, sendRawProductEmail, type SendResult } from '../_shared/email.ts';
 import type { EmailClass } from '../_shared/emailTemplates.ts';
+import {
+    capIgnoredTouchKeys, capWindowStartIso, isCapExempt, isMissingColumnError, postgrestInList,
+} from '../_shared/emailPolicy.ts';
 
 const FN_NAME = 'adhoc-email';
 const APP_URL = 'https://stashai.co.uk';
@@ -271,16 +274,46 @@ Deno.serve(async (req: Request) => {
     const sendable = recipients.filter((r) => r.confirmed && !!r.email);
     const unconfirmed = recipients.filter((r) => !r.confirmed || !r.email).map((r) => r.id);
 
-    // ── Dry run: the resolved list, plus the live suppression/once state ──
+    // ── Dry run: the resolved list, plus the live state the send gate checks ──
+    // Suppression and the once guard for every campaign; for marketing also
+    // consent and the 7-day marketing cap (same query as _shared/email.ts's
+    // isMarketingCapped), so would_send is who the real send would reach.
     if (body.dry_run) {
         const emails = sendable.map((r) => r.email!.toLowerCase());
-        const [{ data: supp }, { data: prior }] = await Promise.all([
+        const sendableIds = sendable.map((r) => r.id);
+        const isMarketing = campaign.emailClass === 'marketing';
+        const checkCap = isMarketing && !isCapExempt(campaign.touchKey);
+        const none = Promise.resolve({ data: [] as Record<string, unknown>[], error: null });
+        const [{ data: supp }, { data: prior }, prefsRes, capRes] = await Promise.all([
             supabase.from('email_suppressions').select('email').in('email', emails),
             supabase.from('lifecycle_messages').select('user_id')
-                .eq('touch_key', campaign.touchKey).eq('channel', 'email').in('user_id', sendable.map((r) => r.id)),
+                .eq('touch_key', campaign.touchKey).eq('channel', 'email').in('user_id', sendableIds),
+            isMarketing
+                ? supabase.from('user_notification_prefs').select('user_id, notify_lifecycle_email').in('user_id', sendableIds)
+                : none,
+            checkCap
+                ? supabase.from('lifecycle_messages').select('user_id')
+                    .eq('channel', 'email')
+                    .eq('email_class', 'marketing')
+                    .gt('sent_at', capWindowStartIso(Date.now()))
+                    .not('touch_key', 'in', postgrestInList(capIgnoredTouchKeys(campaign.touchKey)))
+                    .in('user_id', sendableIds)
+                : none,
         ]);
+        if (prefsRes.error) {
+            return json({ error: 'dry_run_consent_lookup_failed', detail: prefsRes.error.message }, 500);
+        }
+        if (capRes.error && !isMissingColumnError(capRes.error)) {
+            return json({ error: 'dry_run_cap_lookup_failed', detail: capRes.error.message }, 500);
+        }
         const suppressed = new Set((supp ?? []).map((s) => (s.email as string).toLowerCase()));
         const alreadySent = new Set((prior ?? []).map((p) => p.user_id as string));
+        const optedOut = new Set((prefsRes.data ?? [])
+            .filter((p) => p.notify_lifecycle_email === false)
+            .map((p) => p.user_id as string));
+        const capped = new Set(capRes.error ? [] : (capRes.data ?? []).map((p) => p.user_id as string));
+        const blocked = (r: Recipient) =>
+            suppressed.has(r.email!.toLowerCase()) || alreadySent.has(r.id) || optedOut.has(r.id) || capped.has(r.id);
         return json({
             dry_run: true,
             campaign: body.campaign,
@@ -290,10 +323,15 @@ Deno.serve(async (req: Request) => {
             missing,
             unconfirmed,
             would_send: sendable
-                .filter((r) => !suppressed.has(r.email!.toLowerCase()) && !alreadySent.has(r.id))
+                .filter((r) => !blocked(r))
                 .map((r) => ({ id: r.id, email: r.email, greeting: greeting(r) })),
             suppressed: sendable.filter((r) => suppressed.has(r.email!.toLowerCase())).map((r) => r.id),
             already_sent: sendable.filter((r) => alreadySent.has(r.id)).map((r) => r.id),
+            opted_out: sendable.filter((r) => optedOut.has(r.id)).map((r) => r.id),
+            // Another counted marketing email inside the cap window: the real
+            // send answers 'capped' for these until it lifts.
+            would_be_capped: sendable.filter((r) => capped.has(r.id)).map((r) => r.id),
+            cap_checked: checkCap && !capRes.error,
             sample_copy: sendable[0] ? campaign.build(sendable[0]) : null,
         });
     }

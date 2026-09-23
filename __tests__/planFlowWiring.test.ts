@@ -238,6 +238,36 @@ describe('PlanOnboardingFlow spend step', () => {
         await waitFor(() => expect(lastWritten().spends?.map((s) => s.merchant)).toEqual(['Pret']));
     });
 
+    it('writes the scanned rows to the draft at once, so a kill on the review keeps them', async () => {
+        mockScanSpend.mockResolvedValue({ kind: 'rows', rows: [scannedRow()] });
+        const ui = await renderFlow(storedDraft());
+        fireEvent.press(ui.getByLabelText('Choose screenshots'));
+        await waitFor(() => ui.getByText('Pret'));
+        // Written without the debounce: the scan is already spent.
+        await waitFor(() => expect(lastWritten().pendingSpendRows?.map((r) => r.merchant)).toEqual(['Pret']));
+        expect(lastWritten().spendScanUsed).toBe(true);
+    });
+
+    it('a draft resumed with rows under review reopens the review, and Add clears them', async () => {
+        const ui = await renderFlow(storedDraft({ spendScanUsed: true, pendingSpendRows: [scannedRow()] }));
+        await waitFor(() => ui.getByText('Pret'));
+        fireEvent.press(ui.getByLabelText('Add this one'));
+        await waitFor(() => ui.getByLabelText('See my daily number'));
+        await waitFor(() => expect(lastWritten().spends?.map((s) => s.merchant)).toEqual(['Pret']));
+        expect(lastWritten().pendingSpendRows).toBeUndefined();
+    });
+
+    it('None of these clears the rows under review', async () => {
+        const ui = await renderFlow(storedDraft({ spendScanUsed: true, pendingSpendRows: [scannedRow()] }));
+        await waitFor(() => ui.getByLabelText('None of these'));
+        fireEvent.press(ui.getByLabelText('None of these'));
+        await waitFor(() => expect(mockWrite).toHaveBeenCalled());
+        await waitFor(() => expect(lastWritten().pendingSpendRows).toBeUndefined());
+        expect(lastWritten().spends ?? []).toEqual([]);
+        // The scan stays spent: no button to try again.
+        expect(ui.queryByLabelText('Choose screenshots')).toBeNull();
+    });
+
     it('never blames screenshots when the scan cannot even start', async () => {
         mockPrepare.mockResolvedValue(false);
         const ui = await renderFlow(storedDraft());

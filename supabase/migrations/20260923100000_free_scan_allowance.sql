@@ -129,21 +129,24 @@
 --   --    where id = '<PROBE_UID>';
 --   --   select is_pro, referral_pro_until from public.profiles where id = '<PROBE_UID>';
 --   --   -- expect: false, null. If is_pro is still true, run the probe after 1 Oct.
---   # 2. One small screenshot. PROBE_IMG = a real bank-app screenshot (PNG/JPEG,
---   #    < 5 MB) to also exercise extraction; without it a 1x1 PNG is sent,
---   #    which must still return 200 with {"transactions":[]} (and is refunded).
+--   # 2. One small screenshot. The 1x1 PNG below is enough for the gate: it
+--   #    must return 200 with {"transactions":[]} (and is refunded). PROBE_IMG
+--   #    (a PNG/JPEG < 5 MB) is optional and only adds an extraction check; use
+--   #    a made-up or test-account screenshot, never your own banking. The
+--   #    files live in a private temp dir that step 6 deletes.
+--   PROBE_DIR=$(mktemp -d)
 --   if [ -n "$PROBE_IMG" ]; then IMG_B64=$(base64 < "$PROBE_IMG" | tr -d '\n'); MIME=$(file -b --mime-type "$PROBE_IMG");
 --   else IMG_B64='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg=='; MIME=image/png; fi
 --   printf '{"action":"scan_transactions","payload":{"images":[{"data":"%s","mimeType":"%s"}],"currencyCode":"GBP","todayISO":"%s"}}' \
---     "$IMG_B64" "$MIME" "$(date +%F)" > /tmp/stash-scan-probe.json
+--     "$IMG_B64" "$MIME" "$(date +%F)" > "$PROBE_DIR/probe.json"; unset IMG_B64
 --   # 3. POST it. PASS = HTTP 200 (NOT 402). 503 quota_check_unavailable = this
 --   #    migration is not applied; 402 "Pro subscription required" = the old
 --   #    gemini-proxy is still deployed.
---   curl -sS -o /tmp/stash-scan-probe.out -w 'HTTP %{http_code}\n' -X POST \
+--   curl -sS -o "$PROBE_DIR/probe.out" -w 'HTTP %{http_code}\n' -X POST \
 --     "$SUPABASE_URL/functions/v1/gemini-proxy" \
 --     -H "Authorization: Bearer $TOKEN" -H "apikey: $ANON_KEY" -H 'Content-Type: application/json' \
---     --data-binary @/tmp/stash-scan-probe.json
---   head -c 600 /tmp/stash-scan-probe.out; echo
+--     --data-binary @"$PROBE_DIR/probe.json"
+--   head -c 600 "$PROBE_DIR/probe.out"; echo
 --   # 4. With a real screenshot (>= 1 row read), a SECOND identical POST must
 --   #    return HTTP 402 {"error":"free_scan_used","code":"pro_required"}.
 --   # 5. Ledger check (read-only SQL via MCP execute_sql; substitute the id).
@@ -152,8 +155,11 @@
 --   --    where user_id = '<PROBE_UID>' and action = 'scan_free_lifetime';
 --   --   -- real screenshot: used = 1, reset_at NULL. 1x1 PNG: used = 0 (refunded).
 --   --   -- NO ROW = the request took the Pro path (see 1b); the probe did not count.
---   # 6. Afterwards delete the probe user in the dashboard (Authentication →
---   #    Users → <PROBE_UID>) so it doesn't count as an anonymous sign-up.
+--   # 6. Clean up: the probe files (they hold the image and any rows read) and
+--   #    the session token, then delete the probe user in the dashboard
+--   #    (Authentication → Users → <PROBE_UID>) so it doesn't count as an
+--   #    anonymous sign-up.
+--   rm -rf "$PROBE_DIR"; unset TOKEN SESSION PROBE_DIR
 --
 -- ── Rollback ────────────────────────────────────────────────────────────────
 -- Redeploy the previous gemini-proxy FIRST (it lists scan_transactions in

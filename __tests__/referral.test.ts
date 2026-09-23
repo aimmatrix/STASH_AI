@@ -206,6 +206,22 @@ describe('redeemPendingReferral', () => {
     expect(await AsyncStorage.getItem(PENDING_KEY)).toBe('ABCD2345');
   });
 
+  it('never redeems on the anonymous onboarding-scan session, and keeps the code for the real account', async () => {
+    await AsyncStorage.setItem(PENDING_KEY, 'ABCD2345');
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'anon-1', is_anonymous: true } } });
+    supabase.rpc.mockResolvedValue({ data: granted, error: null });
+
+    await redeemPendingReferral();
+    expect(supabase.rpc).not.toHaveBeenCalled();
+    expect(await AsyncStorage.getItem(PENDING_KEY)).toBe('ABCD2345');
+
+    // The real account signs in: the same code now redeems for it.
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'u1', is_anonymous: false } } });
+    await redeemPendingReferral();
+    expect(supabase.rpc).toHaveBeenCalledWith('redeem_referral', { p_code: 'ABCD2345' });
+    expect(invalidateServerGrantCache).toHaveBeenCalledWith('u1');
+  });
+
   it('retries within the SAME session after a transient profile_pending (does not latch)', async () => {
     await AsyncStorage.setItem(PENDING_KEY, 'ABCD2345');
     supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'u1' } } });
@@ -298,6 +314,13 @@ describe('claimReferrerRewardOnce', () => {
     supabase.auth.getUser.mockResolvedValue({ data: { user: null } });
     await claimReferrerRewardOnce();
     expect(supabase.rpc).not.toHaveBeenCalled();
+  });
+
+  it('never claims on the anonymous onboarding-scan session', async () => {
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'anon-1', is_anonymous: true } } });
+    await claimReferrerRewardOnce();
+    expect(supabase.rpc).not.toHaveBeenCalled();
+    expect(await AsyncStorage.getItem('referral:referrer_claimed:anon-1')).toBeNull();
   });
 });
 
