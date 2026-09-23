@@ -100,10 +100,8 @@ export default function ScanExpensesScreen() {
     const { isPro: accessIsPro, refresh: refreshAccess } = access;
     const { from } = useLocalSearchParams<{ from?: string }>();
     const fromLog = from === 'log';
-    // A "log today" arrival is decided once, when access first settles: no
-    // access → quick add. Never re-decided, so using the free scan mid-flow
-    // doesn't bounce the user out of their review.
-    const [arrivalSettled, setArrivalSettled] = useState(!fromLog);
+    // Set when a scan is actually sent (a free scan may be spent from here on).
+    const [scanStarted, setScanStarted] = useState(false);
     const leavingRef = useRef(false);
 
     const [step, setStep] = useState<Step>('pick');
@@ -121,16 +119,22 @@ export default function ScanExpensesScreen() {
     /** Ids of prepared rows already inserted — survives failed save retries. */
     const [insertedIds, setInsertedIds] = useState<Set<string>>(new Set());
 
+    // A "log today" arrival without access hands over to quick add. It stays
+    // armed until a scan is sent, not just until access first settles: that
+    // first read can be the cached allowance (or a Pro status) that the live
+    // read then takes away. Once a scan is sent, spending the free scan never
+    // bounces the user out of their review.
+    const handOffToQuickAdd = fromLog && !scanStarted && step === 'pick' && !access.loading && !access.canScan;
     useEffect(() => {
-        if (arrivalSettled || access.loading || leavingRef.current) return;
-        if (access.canScan) {
-            setArrivalSettled(true);
-            return;
-        }
+        if (!handOffToQuickAdd || leavingRef.current) return;
         leavingRef.current = true;
-        router.replace('/(tabs)');
+        // Pop back to the screen underneath (usually Home) rather than
+        // replacing: a replace would mount a second copy of the tabs. A cold
+        // deep link has nothing underneath, so it lands on Home instead.
+        if (router.canGoBack()) router.back();
+        else router.replace('/(tabs)');
         requestQuickExpenseOpen();
-    }, [arrivalSettled, access.loading, access.canScan, router]);
+    }, [handOffToQuickAdd, router]);
 
     useEffect(() => {
         if (!user?.id) return;
@@ -174,12 +178,14 @@ export default function ScanExpensesScreen() {
             } else {
                 picked = await pickTransactionScreenshots();
             }
-            if (picked.length === 0) return;
+            // Handed over to quick add while the picker was open: drop it.
+            if (picked.length === 0 || leavingRef.current) return;
             setScreenshots(picked);
             setStep('scanning');
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
 
             attempted = true;
+            setScanStarted(true);
             const scanned = await scanTransactionScreenshots(user.id, picked, currencyCode);
             // A free scan was spent, or refunded when nothing was found.
             if (!isPro) void refreshAccess();
@@ -373,9 +379,9 @@ export default function ScanExpensesScreen() {
 
     const activePickerRow = pickerRow ? rows.find((r) => r.id === pickerRow.id) ?? null : null;
 
-    // Pro/allowance unread, or a "log today" arrival still being decided: a
-    // neutral spinner, never a flash of the lock card.
-    const accessPending = step === 'pick' && (access.loading || !arrivalSettled);
+    // Pro/allowance unread, or a "log today" arrival on its way to quick add:
+    // a neutral spinner, never a flash of the lock card.
+    const accessPending = step === 'pick' && (access.loading || handOffToQuickAdd);
     // Once a scan has started the gate stays open, so spending the free scan
     // never swaps the review for the lock card.
     const scanOpen = access.canScan || step !== 'pick';
@@ -709,9 +715,13 @@ export default function ScanExpensesScreen() {
                         <Pressable style={styles.primaryBtn} onPress={() => router.back()} accessibilityRole="button">
                             <Text style={styles.primaryBtnText}>Done</Text>
                         </Pressable>
-                        <Pressable style={styles.secondaryBtn} onPress={resetForAnotherScan} accessibilityRole="button">
-                            <Text style={styles.secondaryBtnText}>Scan more screenshots</Text>
-                        </Pressable>
+                        {/* Only while another scan is possible: a spent free scan
+                            would turn this into a lock card. */}
+                        {access.canScan && (
+                            <Pressable style={styles.secondaryBtn} onPress={resetForAnotherScan} accessibilityRole="button">
+                                <Text style={styles.secondaryBtnText}>Scan more screenshots</Text>
+                            </Pressable>
+                        )}
                     </ScrollView>
                 )}
             </ProGate>

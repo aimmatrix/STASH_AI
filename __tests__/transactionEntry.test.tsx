@@ -100,12 +100,24 @@ describe('expense entry', () => {
         expect(mockPush).not.toHaveBeenCalled();
     });
 
-    it('unlocked: a free scan left keeps the scan cards and no Pro link', async () => {
+    it('Pro: both scan cards', async () => {
+        mockOnline = true;
+        const screen = render(<TransactionBottomSheet onTransactionAdded={jest.fn()} />);
+        await act(async () => {});
+        expect(screen.getByRole('button', { name: 'Scan bank app' })).toBeTruthy();
+        expect(screen.getByRole('button', { name: 'Scan receipt' })).toBeTruthy();
+    });
+
+    // Review 2026-09-23: receipt scanning is Pro only, so a free account never
+    // sees a "Scan receipt" card that opens straight to the paywall next to
+    // the free bank-app scan.
+    it('unlocked: a free scan left keeps the bank-app card only, and no Pro link', async () => {
         mockOnline = true;
         mockScanAccess = { loading: false, isPro: false, freeLeft: 1, canScan: true };
         const screen = render(<TransactionBottomSheet onTransactionAdded={jest.fn()} />);
         await act(async () => {});
         expect(screen.queryByText('Tired of typing? Screenshot it with Pro')).toBeNull();
+        expect(screen.queryByText('Scan receipt')).toBeNull();
         fireEvent.press(screen.getByRole('button', { name: 'Scan bank app' }));
         expect(mockPush).toHaveBeenCalledWith('/scan-expenses');
         expect(mockOpenGlobalPaywall).not.toHaveBeenCalled();

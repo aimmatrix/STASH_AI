@@ -150,12 +150,23 @@ describe('QuickExpenseModal', () => {
         expect(screen.queryByText('Tired of typing? Screenshot it with Pro')).toBeNull();
     });
 
-    it('a free account with a free scan left keeps the scan cards', async () => {
+    // Review 2026-09-23: receipt scanning is Pro only, so a free account never
+    // sees a "Scan receipt" card that opens straight to the paywall next to
+    // the free bank-app scan.
+    it('a free account with a free scan left gets the bank-app card only, and no Pro link', async () => {
         mockScanAccess = { loading: false, isPro: false, freeLeft: 1, canScan: true };
         await open();
+        expect(screen.queryByText('Scan receipt')).toBeNull();
+        expect(screen.queryByText('Tired of typing? Screenshot it with Pro')).toBeNull();
         fireEvent.press(screen.getByRole('button', { name: 'Scan bank app' }));
         expect(mockPush).toHaveBeenCalledWith('/scan-expenses');
         expect(mockOpenGlobalPaywall).not.toHaveBeenCalled();
+    });
+
+    it('keeps the receipt card while scan access is still loading', async () => {
+        mockScanAccess = { loading: true, isPro: false, freeLeft: null, canScan: false };
+        await open();
+        expect(screen.getByRole('button', { name: 'Scan receipt' })).toBeTruthy();
     });
 
     // 2026-09-23: free scan used → no scan cards, only the Pro link, which

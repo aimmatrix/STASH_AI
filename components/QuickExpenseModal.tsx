@@ -100,6 +100,10 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
     // way to a quiet Pro link. Unknown (still loading) keeps today's cards.
     const scanAccess = useScanAccess();
     const scanLocked = !scanAccess.loading && !scanAccess.canScan;
+    // Receipt scanning is Pro only (the free scan covers bank-app screenshots),
+    // so a free account never gets a card that opens straight to the paywall.
+    // Unknown (still loading) keeps today's card.
+    const offerReceiptScan = scanAccess.loading || scanAccess.isPro;
     // This sheet stays mounted all session, so re-read the allowance on each
     // open: a scan used (or refunded) since launch must show up here.
     const scanAccessRef = useRef(scanAccess);
@@ -533,7 +537,7 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
                         }}
                         amountRef={amountRef}
                         saved={saved}
-                        onScanReceipt={receipt.run}
+                        onScanReceipt={offerReceiptScan ? receipt.run : undefined}
                         receiptStatus={receipt.status}
                         receiptRunId={receipt.runId}
                         recents={visibleRecents.length > 0 ? (

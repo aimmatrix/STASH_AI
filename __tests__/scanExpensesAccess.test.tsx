@@ -6,11 +6,14 @@
  *   - access unread → a neutral spinner, never a flash of the lock card;
  *   - a free scan left → the pick step, with a "free scans left" line;
  *   - none left → the Pro lock card;
- *   - `?from=log` (the "log today" reminder) without access → quick add, and
- *     the lock card is never shown on the way;
+ *   - `?from=log` (the "log today" reminder) without access → back to the
+ *     screen underneath plus quick add, and the lock card is never shown on
+ *     the way — including when the first (cached) read said "can scan" and a
+ *     later read took it away before any scan was sent;
  *   - the server saying PRO_REQUIRED to a free account → re-read the
  *     allowance and open the paywall (an explicit attempt), no error alert;
- *   - spending the free scan never swaps the review for the lock card.
+ *   - spending the free scan never swaps the review for the lock card, and
+ *     the done step offers "Scan more" only while another scan is possible.
  */
 import React from 'react';
 import { Alert } from 'react-native';
@@ -19,6 +22,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-
 const mockReplace = jest.fn();
 const mockPush = jest.fn();
 const mockBack = jest.fn();
+let mockCanGoBack = true;
 let mockParams: { from?: string } = {};
 const mockOpenPaywall = jest.fn();
 const mockRequestQuickExpenseOpen = jest.fn();
@@ -26,9 +30,10 @@ const mockRefresh = jest.fn(async () => {});
 let mockAccess = { loading: false, isPro: false, freeLeft: 1 as number | null, canScan: true };
 const mockPick = jest.fn();
 const mockScan = jest.fn();
+const mockApply = jest.fn();
 
 jest.mock('expo-router', () => ({
-    useRouter: () => ({ replace: mockReplace, push: mockPush, back: mockBack }),
+    useRouter: () => ({ replace: mockReplace, push: mockPush, back: mockBack, canGoBack: () => mockCanGoBack }),
     useLocalSearchParams: () => mockParams,
 }));
 jest.mock('expo-haptics', () => ({
@@ -64,7 +69,7 @@ jest.mock('../lib/scanTransactions', () => ({
     pickTransactionScreenshots: () => mockPick(),
     readCapturedScreenshots: jest.fn(async () => []),
     scanTransactionScreenshots: (...args: unknown[]) => mockScan(...args),
-    applyScannedTransactions: jest.fn(),
+    applyScannedTransactions: (...args: unknown[]) => mockApply(...args),
 }));
 
 import ScanExpensesScreen from '../app/scan-expenses';
@@ -76,15 +81,22 @@ const ROW = {
 };
 const UNLOCK = 'Unlock with Pro';
 const CHOOSE = 'Choose screenshots to scan';
+const SCAN_MORE = 'Scan more screenshots';
+const APPLIED = {
+    inserted: 1, queued: 0, rejected: 0, failed: 0, walletDelta: 4.2, lastError: null,
+    savedRows: [{ merchant: 'Tesco', amount: 4.2, direction: 'expense' }],
+};
 
 let alertSpy: jest.SpyInstance;
 
 beforeEach(() => {
     jest.clearAllMocks();
     mockParams = {};
+    mockCanGoBack = true;
     mockAccess = { loading: false, isPro: false, freeLeft: 1, canScan: true };
     mockPick.mockResolvedValue([SHOT]);
     mockScan.mockResolvedValue([ROW]);
+    mockApply.mockResolvedValue(APPLIED);
     alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
 });
 
@@ -136,28 +148,86 @@ describe('scanner access', () => {
     });
 });
 
+async function rerenderWith(view: ReturnType<typeof render>, access: typeof mockAccess) {
+    mockAccess = access;
+    view.rerender(<ScanExpensesScreen />);
+    await act(async () => {});
+}
+
 describe('?from=log', () => {
-    it('without access: hands over to quick add and never shows the lock card', async () => {
+    it('without access: goes back to the screen underneath, opens quick add, never shows the lock card', async () => {
         mockParams = { from: 'log' };
         mockAccess = { loading: false, isPro: false, freeLeft: 0, canScan: false };
         await renderScreen();
-        expect(mockReplace).toHaveBeenCalledWith('/(tabs)');
+        // Back, not replace: a replace would mount a second copy of the tabs.
+        expect(mockBack).toHaveBeenCalledTimes(1);
+        expect(mockReplace).not.toHaveBeenCalled();
         expect(mockRequestQuickExpenseOpen).toHaveBeenCalledTimes(1);
         expect(screen.queryByText(UNLOCK)).toBeNull();
         expect(screen.getByTestId('scan-access-pending')).toBeTruthy();
+    });
+
+    it('a cold deep link with nothing underneath lands on Home instead', async () => {
+        mockParams = { from: 'log' };
+        mockCanGoBack = false;
+        mockAccess = { loading: false, isPro: false, freeLeft: 0, canScan: false };
+        await renderScreen();
+        expect(mockReplace).toHaveBeenCalledWith('/(tabs)');
+        expect(mockBack).not.toHaveBeenCalled();
+        expect(mockRequestQuickExpenseOpen).toHaveBeenCalledTimes(1);
+    });
+
+    // Review 2026-09-23: the first read is often the cached allowance; the live
+    // read can then say 0 (free scan used on another device, or a post-scan
+    // refresh that never landed). The hand-off must still happen.
+    it('a stale "can scan" read later taken away before any scan: hands over, no lock card', async () => {
+        mockParams = { from: 'log' };
+        const view = await renderScreen();
+        expect(screen.getByLabelText(CHOOSE)).toBeTruthy();
+        expect(mockBack).not.toHaveBeenCalled();
+        await rerenderWith(view, { loading: false, isPro: false, freeLeft: 0, canScan: false });
+        expect(mockBack).toHaveBeenCalledTimes(1);
+        expect(mockRequestQuickExpenseOpen).toHaveBeenCalledTimes(1);
+        expect(screen.queryByText(UNLOCK)).toBeNull();
+        await rerenderWith(view, { loading: false, isPro: false, freeLeft: 0, canScan: false });
+        expect(mockBack).toHaveBeenCalledTimes(1);
+        expect(mockRequestQuickExpenseOpen).toHaveBeenCalledTimes(1);
+    });
+
+    it('a Pro status that lapses on arrival hands over too', async () => {
+        mockParams = { from: 'log' };
+        mockAccess = { loading: false, isPro: true, freeLeft: null, canScan: true };
+        const view = await renderScreen();
+        await rerenderWith(view, { loading: false, isPro: false, freeLeft: null, canScan: false });
+        expect(mockBack).toHaveBeenCalledTimes(1);
+        expect(mockRequestQuickExpenseOpen).toHaveBeenCalledTimes(1);
+        expect(screen.queryByText(UNLOCK)).toBeNull();
+    });
+
+    it('handed over while the picker was open: the picked screenshots are dropped, nothing is scanned', async () => {
+        mockParams = { from: 'log' };
+        let finishPick: (shots: unknown[]) => void = () => {};
+        mockPick.mockImplementationOnce(() => new Promise((resolve) => { finishPick = resolve; }));
+        const view = await renderScreen();
+        await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
+        await rerenderWith(view, { loading: false, isPro: false, freeLeft: 0, canScan: false });
+        expect(mockBack).toHaveBeenCalledTimes(1);
+        await act(async () => { finishPick([SHOT]); });
+        expect(mockScan).not.toHaveBeenCalled();
+        expect(mockRefresh).not.toHaveBeenCalled();
     });
 
     it('waits for access to settle before deciding, then hands over once', async () => {
         mockParams = { from: 'log' };
         mockAccess = { loading: true, isPro: false, freeLeft: null, canScan: false };
         const view = await renderScreen();
-        expect(mockReplace).not.toHaveBeenCalled();
+        expect(mockBack).not.toHaveBeenCalled();
         mockAccess = { loading: false, isPro: false, freeLeft: null, canScan: false };
         view.rerender(<ScanExpensesScreen />);
         await act(async () => {});
         view.rerender(<ScanExpensesScreen />);
         await act(async () => {});
-        expect(mockReplace).toHaveBeenCalledTimes(1);
+        expect(mockBack).toHaveBeenCalledTimes(1);
         expect(mockRequestQuickExpenseOpen).toHaveBeenCalledTimes(1);
         expect(screen.queryByText(UNLOCK)).toBeNull();
     });
@@ -165,6 +235,7 @@ describe('?from=log', () => {
     it('with a free scan left: stays on the scanner', async () => {
         mockParams = { from: 'log' };
         await renderScreen();
+        expect(mockBack).not.toHaveBeenCalled();
         expect(mockReplace).not.toHaveBeenCalled();
         expect(mockRequestQuickExpenseOpen).not.toHaveBeenCalled();
         expect(screen.getByLabelText(CHOOSE)).toBeTruthy();
@@ -178,7 +249,9 @@ describe('?from=log', () => {
         await renderScreen();
         await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
         await waitFor(() => expect(screen.getByText(/Found 1 transaction/)).toBeTruthy());
+        expect(mockBack).not.toHaveBeenCalled();
         expect(mockReplace).not.toHaveBeenCalled();
+        expect(mockRequestQuickExpenseOpen).not.toHaveBeenCalled();
     });
 });
 
@@ -192,6 +265,22 @@ describe('scan attempts by a free account', () => {
         expect(mockScan).toHaveBeenCalledWith('u1', [SHOT], 'GBP');
         expect(mockRefresh).toHaveBeenCalledTimes(1);
         await waitFor(() => expect(screen.getByText(/Found 1 transaction/)).toBeTruthy());
+        expect(screen.queryByText(UNLOCK)).toBeNull();
+    });
+
+    // Review 2026-09-23: after the one free scan, "Scan more" would only lead
+    // to the lock card, so the done step keeps just its primary exit.
+    it('the done step drops "Scan more" once the free scan is spent', async () => {
+        mockRefresh.mockImplementationOnce(async () => {
+            mockAccess = { loading: false, isPro: false, freeLeft: 0, canScan: false };
+        });
+        await renderScreen();
+        await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
+        await waitFor(() => expect(screen.getByText(/Found 1 transaction/)).toBeTruthy());
+        await act(async () => { fireEvent.press(screen.getByLabelText('Add 1 transactions')); });
+        await waitFor(() => expect(mockApply).toHaveBeenCalledTimes(1));
+        expect(screen.getByText('Done')).toBeTruthy();
+        expect(screen.queryByText(SCAN_MORE)).toBeNull();
         expect(screen.queryByText(UNLOCK)).toBeNull();
     });
 
@@ -257,5 +346,14 @@ describe('scan attempts by a Pro member', () => {
         await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
         await waitFor(() => expect(screen.getByText(/Found 1 transaction/)).toBeTruthy());
         expect(mockRefresh).not.toHaveBeenCalled();
+    });
+
+    it('the done step keeps "Scan more", which goes back to the pick step', async () => {
+        await renderScreen();
+        await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
+        await waitFor(() => expect(screen.getByText(/Found 1 transaction/)).toBeTruthy());
+        await act(async () => { fireEvent.press(screen.getByLabelText('Add 1 transactions')); });
+        await act(async () => { fireEvent.press(await screen.findByText(SCAN_MORE)); });
+        expect(screen.getByLabelText(CHOOSE)).toBeTruthy();
     });
 });

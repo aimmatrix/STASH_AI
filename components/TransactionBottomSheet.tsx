@@ -102,6 +102,10 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
         // give way to a quiet Pro link. Unknown (still loading) keeps the cards.
         const scanAccess = useScanAccess();
         const scanLocked = !scanAccess.loading && !scanAccess.canScan;
+        // Receipt scanning is Pro only (the free scan covers bank-app screenshots),
+        // so a free account never gets a card that opens straight to the paywall.
+        // Unknown (still loading) keeps today's card.
+        const offerReceiptScan = scanAccess.loading || scanAccess.isPro;
 
         const loadBankAccounts = useCallback(async () => {
             if (!user?.id) {
@@ -591,7 +595,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                         openPicker={openPicker}
                         onOpenPickerChange={setOpenPicker}
                         saved={saved}
-                        onScanReceipt={receipt.run}
+                        onScanReceipt={offerReceiptScan ? receipt.run : undefined}
                         receiptStatus={receipt.status}
                         receiptRunId={receipt.runId}
                     >
