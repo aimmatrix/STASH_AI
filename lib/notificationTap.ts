@@ -1,0 +1,289 @@
+/**
+ * Notification tap routing, kept free of native imports so it can be unit
+ * tested. `app/_layout.tsx` owns the side effects and passes them in as
+ * `TapDeps`; this module decides what a tap means, makes sure each tap is
+ * handled once, and holds taps that arrive before sign-in.
+ *
+ * Why this exists (UK activation, 2026-09-23):
+ * - The cold-start pickup used to drop any response whose notification was
+ *   delivered more than 30s earlier. `notification.date` is the DELIVERY time,
+ *   so tapping the 8:30pm reminder a few minutes later did nothing. Instead,
+ *   each handled response is cleared (`clearLast`) and remembered by key, so a
+ *   stale response can't be routed twice.
+ * - A launch tap arrives through both the cold-start pickup and the listener;
+ *   the key once-gate handles it once.
+ * - A tap that lands before auth restores is queued and routed on `flush()`.
+ * - "Log today" taps go to the log-entry target (scanner or quick add), never
+ *   a paywall.
+ */
+
+export type NotificationRoute =
+    | { kind: 'log' }
+    | { kind: 'quick_add' }
+    | { kind: 'weekly_summary' }
+    | { kind: 'rate_app' }
+    | { kind: 'hourly_hours_prompt' }
+    | { kind: 'typed' }
+    | { kind: 'none' };
+
+export interface TapDeps {
+    /** The signed-in, non-anonymous user id, or null. */
+    getUserId(): string | null;
+    /** Opens the log-entry target and resolves to where it went. */
+    openLog(): Promise<'scanner' | 'quick_add'>;
+    openQuickAdd(): void;
+    markWeeklyRecap(): void;
+    openReview(): void;
+    hourlyPrompt(): void;
+    /**
+     * Routes a `data.type` push. May return (or resolve to) the destination it
+     * chose, e.g. a lifecycle push with target 'log'; otherwise 'typed' is
+     * tracked.
+     */
+    typed(data: Record<string, unknown>): void | string | Promise<string | void>;
+    clearLast(): void;
+    track(p: { action: string; kind: string; cold_start: boolean; destination: string }): void;
+}
+
+export interface ResponseHandler {
+    handle(response: unknown, coldStart: boolean): void;
+    flush(): void;
+}
+
+const MAX_QUEUED = 5;
+const MAX_REMEMBERED = 50;
+const MAX_LABEL = 40;
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+    return value !== null && typeof value === 'object' && !Array.isArray(value)
+        ? (value as Record<string, unknown>)
+        : null;
+}
+
+function clip(value: string): string {
+    return value.length > MAX_LABEL ? value.slice(0, MAX_LABEL) : value;
+}
+
+function nonEmptyString(value: unknown): string | null {
+    return typeof value === 'string' && value.length > 0 ? value : null;
+}
+
+/**
+ * action 'scan_expenses' | 'log_today' → log; 'quick_expense' → quick_add;
+ * 'weekly_summary'; 'rate_app'; 'hourly_hours_prompt'; no action on an
+ * object → typed; anything else → none.
+ */
+export function decideNotificationRoute(data: unknown): NotificationRoute {
+    const d = asRecord(data);
+    if (!d) return { kind: 'none' };
+    const action = d.action;
+    if (action === undefined || action === null || action === '') return { kind: 'typed' };
+    switch (action) {
+        case 'scan_expenses':
+        case 'log_today':
+            return { kind: 'log' };
+        case 'quick_expense':
+            return { kind: 'quick_add' };
+        case 'weekly_summary':
+            return { kind: 'weekly_summary' };
+        case 'rate_app':
+            return { kind: 'rate_app' };
+        case 'hourly_hours_prompt':
+            return { kind: 'hourly_hours_prompt' };
+        default:
+            return { kind: 'none' };
+    }
+}
+
+/** `${identifier}:${date}`. A daily reminder reuses its identifier, so the delivery date tells the days apart. */
+export function notificationResponseKey(r: { notification: { date: number; request: { identifier: string } } }): string {
+    return `${r.notification.request.identifier}:${r.notification.date}`;
+}
+
+/**
+ * What sent the notification, for analytics:
+ * 'daily-log:*' → 'logging_reminder'; 'daily_checkin' → 'checkin';
+ * data.type 'lifecycle' → `lifecycle:${touch}`; else data.action ?? data.type ?? 'unknown'.
+ * Clipped to 40 characters.
+ */
+export function notificationKind(identifier: string, data: unknown): string {
+    if (typeof identifier === 'string' && identifier.startsWith('daily-log:')) return 'logging_reminder';
+    if (identifier === 'daily_checkin') return 'checkin';
+    const d = asRecord(data);
+    if (d?.type === 'lifecycle') return clip(`lifecycle:${nonEmptyString(d.touch) ?? 'unknown'}`);
+    return clip(nonEmptyString(d?.action) ?? nonEmptyString(d?.type) ?? 'unknown');
+}
+
+interface ParsedResponse {
+    key: string;
+    identifier: string;
+    data: unknown;
+}
+
+function parseResponse(response: unknown): ParsedResponse | null {
+    const notification = asRecord(asRecord(response)?.notification);
+    const request = asRecord(notification?.request);
+    if (!notification || !request) return null;
+    const identifier = typeof request.identifier === 'string' ? request.identifier : '';
+    const date = typeof notification.date === 'number' && Number.isFinite(notification.date) ? notification.date : 0;
+    return {
+        key: notificationResponseKey({ notification: { date, request: { identifier } } }),
+        identifier,
+        data: asRecord(request.content)?.data ?? null,
+    };
+}
+
+function isThenable(value: unknown): value is PromiseLike<unknown> {
+    return !!value && typeof (value as { then?: unknown }).then === 'function';
+}
+
+/**
+ * handle(): no user → queue (max 5, deduped by key); otherwise process.
+ * flush(): process the queue once there is a user.
+ * Process: once-gate (remembers the last 50 keys) → deps.clearLast() → route →
+ * track once the destination is known. Never throws.
+ */
+export function createResponseHandler(deps: TapDeps): ResponseHandler {
+    const remembered: string[] = [];
+    const rememberedSet = new Set<string>();
+    let queue: { parsed: ParsedResponse; coldStart: boolean }[] = [];
+
+    const attempt = (fn: () => void) => {
+        try {
+            fn();
+        } catch {
+            // A failed side effect must not stop the tap being tracked.
+        }
+    };
+
+    const currentUserId = (): string | null => {
+        try {
+            return deps.getUserId();
+        } catch {
+            return null;
+        }
+    };
+
+    const remember = (key: string) => {
+        rememberedSet.add(key);
+        remembered.push(key);
+        while (remembered.length > MAX_REMEMBERED) {
+            const evicted = remembered.shift();
+            if (evicted !== undefined) rememberedSet.delete(evicted);
+        }
+    };
+
+    const process = ({ parsed, coldStart }: { parsed: ParsedResponse; coldStart: boolean }) => {
+        if (rememberedSet.has(parsed.key)) return;
+        remember(parsed.key);
+        attempt(() => deps.clearLast());
+
+        const data = parsed.data;
+        const base = {
+            action: clip(nonEmptyString(asRecord(data)?.action) ?? 'none'),
+            kind: notificationKind(parsed.identifier, data),
+            cold_start: coldStart,
+        };
+        // Not named `track`: __tests__/analyticsFeatures.test.ts reads any
+        // track('<literal>') call as an event name; these are destinations.
+        const trackOpened = (destination: unknown) => {
+            const where = nonEmptyString(destination) ?? 'none';
+            attempt(() => deps.track({ ...base, destination: clip(where) }));
+        };
+
+        const route = decideNotificationRoute(data);
+        switch (route.kind) {
+            case 'log': {
+                let opened: Promise<'scanner' | 'quick_add'>;
+                try {
+                    opened = deps.openLog();
+                } catch (err) {
+                    opened = Promise.reject(err);
+                }
+                Promise.resolve(opened).then(
+                    (target) => trackOpened(target),
+                    () => {
+                        // Unknown or error means quick add, never a paywall.
+                        attempt(() => deps.openQuickAdd());
+                        trackOpened('quick_add');
+                    },
+                );
+                return;
+            }
+            case 'quick_add':
+                attempt(() => deps.openQuickAdd());
+                trackOpened('quick_add');
+                return;
+            case 'weekly_summary':
+                attempt(() => deps.markWeeklyRecap());
+                trackOpened('weekly_recap');
+                return;
+            case 'rate_app':
+                attempt(() => deps.openReview());
+                trackOpened('review');
+                return;
+            case 'hourly_hours_prompt':
+                attempt(() => deps.hourlyPrompt());
+                trackOpened('hourly_prompt');
+                return;
+            case 'typed': {
+                let result: unknown;
+                try {
+                    result = deps.typed(asRecord(data) ?? {});
+                } catch {
+                    result = undefined;
+                }
+                if (isThenable(result)) {
+                    result.then(
+                        (dest) => trackOpened(nonEmptyString(dest) ?? 'typed'),
+                        () => trackOpened('typed'),
+                    );
+                } else {
+                    trackOpened(nonEmptyString(result) ?? 'typed');
+                }
+                return;
+            }
+            default:
+                trackOpened('none');
+        }
+    };
+
+    return {
+        handle(response: unknown, coldStart: boolean) {
+            const parsed = parseResponse(response);
+            if (!parsed || rememberedSet.has(parsed.key)) return;
+            if (!currentUserId()) {
+                if (queue.some((item) => item.parsed.key === parsed.key)) return;
+                queue.push({ parsed, coldStart });
+                if (queue.length > MAX_QUEUED) queue = queue.slice(queue.length - MAX_QUEUED);
+                return;
+            }
+            process({ parsed, coldStart });
+        },
+        flush() {
+            if (queue.length === 0 || !currentUserId()) return;
+            const pending = queue;
+            queue = [];
+            pending.forEach(process);
+        },
+    };
+}
+
+/**
+ * A TapDeps that forwards every call to `ref.current` at call time, so one
+ * handler (and its once-gate and queue) can outlive re-renders while still
+ * calling the latest callbacks.
+ */
+export function forwardTapDeps(ref: { readonly current: TapDeps }): TapDeps {
+    return {
+        getUserId: () => ref.current.getUserId(),
+        openLog: () => ref.current.openLog(),
+        openQuickAdd: () => ref.current.openQuickAdd(),
+        markWeeklyRecap: () => ref.current.markWeeklyRecap(),
+        openReview: () => ref.current.openReview(),
+        hourlyPrompt: () => ref.current.hourlyPrompt(),
+        typed: (data) => ref.current.typed(data),
+        clearLast: () => ref.current.clearLast(),
+        track: (p) => ref.current.track(p),
+    };
+}

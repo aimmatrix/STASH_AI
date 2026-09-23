@@ -1,0 +1,261 @@
+import {
+    createResponseHandler,
+    decideNotificationRoute,
+    forwardTapDeps,
+    notificationKind,
+    notificationResponseKey,
+    type TapDeps,
+} from '../lib/notificationTap';
+
+type TrackCall = { action: string; kind: string; cold_start: boolean; destination: string };
+
+function response(identifier: string, date: number, data: unknown) {
+    return { notification: { date, request: { identifier, content: { data } } } };
+}
+
+function makeDeps(overrides: Partial<TapDeps> = {}) {
+    let userId: string | null = 'user-1';
+    const tracked: TrackCall[] = [];
+    const deps = {
+        getUserId: jest.fn(() => userId),
+        openLog: jest.fn(async () => 'scanner' as const),
+        openQuickAdd: jest.fn(),
+        markWeeklyRecap: jest.fn(),
+        openReview: jest.fn(),
+        hourlyPrompt: jest.fn(),
+        typed: jest.fn(),
+        clearLast: jest.fn(),
+        track: jest.fn((p: TrackCall) => { tracked.push(p); }),
+        ...overrides,
+    };
+    return {
+        deps,
+        tracked,
+        setUser(id: string | null) { userId = id; },
+    };
+}
+
+const flushPromises = () => new Promise((resolve) => setImmediate(resolve));
+
+describe('decideNotificationRoute', () => {
+    it.each([
+        [{ action: 'scan_expenses' }, 'log'],
+        [{ action: 'log_today' }, 'log'],
+        [{ action: 'quick_expense' }, 'quick_add'],
+        [{ action: 'weekly_summary' }, 'weekly_summary'],
+        [{ action: 'rate_app' }, 'rate_app'],
+        [{ action: 'hourly_hours_prompt' }, 'hourly_hours_prompt'],
+        [{ type: 'card_due', accountId: 'a' }, 'typed'],
+        [{ type: 'lifecycle', touch: 'd1_log', target: 'log' }, 'typed'],
+        [{}, 'typed'],
+        [{ action: '' }, 'typed'],
+        [{ action: 'upgrade' }, 'none'],
+        [{ action: 'streak_reminder' }, 'none'],
+        [null, 'none'],
+        [undefined, 'none'],
+        ['scan_expenses', 'none'],
+        [[{ action: 'scan_expenses' }], 'none'],
+    ])('%j → %s', (data, kind) => {
+        expect(decideNotificationRoute(data).kind).toBe(kind);
+    });
+});
+
+describe('notificationKind', () => {
+    it('names the logging reminder and the legacy check-in by identifier', () => {
+        expect(notificationKind('daily-log:abc', { action: 'scan_expenses' })).toBe('logging_reminder');
+        expect(notificationKind('daily_checkin', { action: 'scan_expenses' })).toBe('checkin');
+    });
+
+    it('names lifecycle pushes by touch', () => {
+        expect(notificationKind('x', { type: 'lifecycle', touch: 'd1_log' })).toBe('lifecycle:d1_log');
+        expect(notificationKind('x', { type: 'lifecycle' })).toBe('lifecycle:unknown');
+    });
+
+    it('falls back to action, then type, then unknown, clipped to 40', () => {
+        expect(notificationKind('x', { action: 'rate_app', type: 'ignored' })).toBe('rate_app');
+        expect(notificationKind('x', { type: 'card_due' })).toBe('card_due');
+        expect(notificationKind('x', null)).toBe('unknown');
+        expect(notificationKind('x', { type: 'y'.repeat(60) })).toHaveLength(40);
+        expect(notificationKind('x', { type: 'lifecycle', touch: 't'.repeat(60) })).toHaveLength(40);
+    });
+});
+
+it('notificationResponseKey is identifier:date', () => {
+    expect(notificationResponseKey({ notification: { date: 1700000000, request: { identifier: 'daily-log:u' } } }))
+        .toBe('daily-log:u:1700000000');
+});
+
+describe('createResponseHandler', () => {
+    it('routes a reminder tap to the log target and tracks the destination after it resolves', async () => {
+        let resolveLog!: (t: 'scanner' | 'quick_add') => void;
+        const { deps, tracked } = makeDeps({
+            openLog: jest.fn(() => new Promise<'scanner' | 'quick_add'>((r) => { resolveLog = r; })),
+        });
+        const handler = createResponseHandler(deps);
+        handler.handle(response('daily-log:user-1', 100, { action: 'scan_expenses' }), true);
+
+        expect(deps.clearLast).toHaveBeenCalledTimes(1);
+        expect(deps.openLog).toHaveBeenCalledTimes(1);
+        expect(tracked).toEqual([]);
+
+        resolveLog('quick_add');
+        await flushPromises();
+        expect(tracked).toEqual([
+            { action: 'scan_expenses', kind: 'logging_reminder', cold_start: true, destination: 'quick_add' },
+        ]);
+        expect(deps.openQuickAdd).not.toHaveBeenCalled();
+    });
+
+    it('falls back to quick add when opening the log target fails', async () => {
+        const { deps, tracked } = makeDeps({ openLog: jest.fn(async () => { throw new Error('offline'); }) });
+        createResponseHandler(deps).handle(response('daily_checkin', 5, { action: 'scan_expenses' }), false);
+        await flushPromises();
+        expect(deps.openQuickAdd).toHaveBeenCalledTimes(1);
+        expect(tracked).toEqual([{ action: 'scan_expenses', kind: 'checkin', cold_start: false, destination: 'quick_add' }]);
+    });
+
+    it('tracks every branch with its destination', async () => {
+        const { deps, tracked } = makeDeps();
+        const handler = createResponseHandler(deps);
+        handler.handle(response('a', 1, { action: 'quick_expense' }), false);
+        handler.handle(response('b', 1, { action: 'weekly_summary' }), false);
+        handler.handle(response('c', 1, { action: 'rate_app' }), false);
+        handler.handle(response('d', 1, { action: 'hourly_hours_prompt' }), false);
+        handler.handle(response('e', 1, { type: 'card_due', accountId: 'acc' }), false);
+        handler.handle(response('f', 1, { action: 'upgrade' }), false);
+        handler.handle(response('g', 1, { action: 'log_today' }), false);
+        await flushPromises();
+
+        expect(deps.openQuickAdd).toHaveBeenCalledTimes(1);
+        expect(deps.markWeeklyRecap).toHaveBeenCalledTimes(1);
+        expect(deps.openReview).toHaveBeenCalledTimes(1);
+        expect(deps.hourlyPrompt).toHaveBeenCalledTimes(1);
+        expect(deps.typed).toHaveBeenCalledWith({ type: 'card_due', accountId: 'acc' });
+        expect(deps.openLog).toHaveBeenCalledTimes(1);
+        expect(deps.clearLast).toHaveBeenCalledTimes(7);
+        expect(tracked.map((t) => [t.kind, t.destination])).toEqual([
+            ['quick_expense', 'quick_add'],
+            ['weekly_summary', 'weekly_recap'],
+            ['rate_app', 'review'],
+            ['hourly_hours_prompt', 'hourly_prompt'],
+            ['card_due', 'typed'],
+            ['upgrade', 'none'],
+            ['log_today', 'scanner'],
+        ]);
+        expect(tracked[4].action).toBe('none');
+    });
+
+    it('uses the destination a typed handler resolves to (lifecycle target log)', async () => {
+        const { deps, tracked } = makeDeps({ typed: jest.fn(async () => 'quick_add') });
+        createResponseHandler(deps).handle(
+            response('push-1', 9, { type: 'lifecycle', touch: 'd1_log', target: 'log' }),
+            true,
+        );
+        await flushPromises();
+        expect(tracked).toEqual([{ action: 'none', kind: 'lifecycle:d1_log', cold_start: true, destination: 'quick_add' }]);
+    });
+
+    it('still tracks when a side effect throws', () => {
+        const { deps, tracked } = makeDeps({
+            openReview: jest.fn(() => { throw new Error('native'); }),
+            clearLast: jest.fn(() => { throw new Error('unavailable'); }),
+        });
+        createResponseHandler(deps).handle(response('r', 1, { action: 'rate_app' }), false);
+        expect(tracked).toHaveLength(1);
+        expect(tracked[0].destination).toBe('review');
+    });
+
+    it('handles the launch tap once when both the cold-start pickup and the listener deliver it', async () => {
+        const { deps, tracked } = makeDeps();
+        const handler = createResponseHandler(deps);
+        const tap = response('daily-log:user-1', 42, { action: 'scan_expenses' });
+        handler.handle(tap, false);
+        handler.handle(tap, true);
+        await flushPromises();
+        expect(deps.openLog).toHaveBeenCalledTimes(1);
+        expect(tracked).toHaveLength(1);
+    });
+
+    it('treats the same daily reminder on another day as a new tap', async () => {
+        const { deps } = makeDeps();
+        const handler = createResponseHandler(deps);
+        handler.handle(response('daily-log:user-1', 1000, { action: 'scan_expenses' }), false);
+        handler.handle(response('daily-log:user-1', 1000 + 86400, { action: 'scan_expenses' }), false);
+        await flushPromises();
+        expect(deps.openLog).toHaveBeenCalledTimes(2);
+    });
+
+    it('remembers the last 50 keys and evicts the oldest', () => {
+        const { deps } = makeDeps();
+        const handler = createResponseHandler(deps);
+        for (let i = 0; i < 51; i += 1) handler.handle(response(`n${i}`, 1, { action: 'rate_app' }), false);
+        expect(deps.openReview).toHaveBeenCalledTimes(51);
+
+        // n50 is still remembered; n0 was evicted, so it routes again.
+        handler.handle(response('n50', 1, { action: 'rate_app' }), false);
+        expect(deps.openReview).toHaveBeenCalledTimes(51);
+        handler.handle(response('n0', 1, { action: 'rate_app' }), false);
+        expect(deps.openReview).toHaveBeenCalledTimes(52);
+    });
+
+    it('queues taps until a user is signed in, then routes them on flush', async () => {
+        const { deps, tracked, setUser } = makeDeps();
+        setUser(null);
+        const handler = createResponseHandler(deps);
+        const tap = response('daily-log:user-1', 7, { action: 'scan_expenses' });
+        handler.handle(tap, true);
+        handler.handle(tap, false); // same tap via the listener: deduped in the queue
+        handler.flush(); // still no user: stays queued
+
+        expect(deps.openLog).not.toHaveBeenCalled();
+        expect(deps.clearLast).not.toHaveBeenCalled();
+        expect(tracked).toEqual([]);
+
+        setUser('user-1');
+        handler.flush();
+        await flushPromises();
+        expect(deps.openLog).toHaveBeenCalledTimes(1);
+        expect(deps.clearLast).toHaveBeenCalledTimes(1);
+        expect(tracked).toEqual([
+            { action: 'scan_expenses', kind: 'logging_reminder', cold_start: true, destination: 'scanner' },
+        ]);
+
+        handler.flush();
+        await flushPromises();
+        expect(deps.openLog).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps at most 5 queued taps, dropping the oldest', () => {
+        const { deps, setUser } = makeDeps();
+        setUser(null);
+        const handler = createResponseHandler(deps);
+        for (let i = 0; i < 7; i += 1) handler.handle(response(`q${i}`, 1, { action: 'rate_app' }), false);
+        setUser('user-1');
+        handler.flush();
+        expect(deps.openReview).toHaveBeenCalledTimes(5);
+        const kinds = (deps.clearLast as jest.Mock).mock.calls.length;
+        expect(kinds).toBe(5);
+    });
+
+    it('ignores responses without a notification request', () => {
+        const { deps, tracked } = makeDeps();
+        const handler = createResponseHandler(deps);
+        handler.handle(null, true);
+        handler.handle({ notification: {} }, true);
+        handler.handle('nope', false);
+        expect(deps.clearLast).not.toHaveBeenCalled();
+        expect(tracked).toEqual([]);
+    });
+});
+
+it('forwardTapDeps calls whatever the ref holds at call time', async () => {
+    const first = makeDeps();
+    const second = makeDeps();
+    const ref: { current: TapDeps } = { current: first.deps };
+    const handler = createResponseHandler(forwardTapDeps(ref));
+    ref.current = second.deps;
+    handler.handle(response('z', 1, { action: 'quick_expense' }), false);
+    expect(first.deps.openQuickAdd).not.toHaveBeenCalled();
+    expect(second.deps.openQuickAdd).toHaveBeenCalledTimes(1);
+    expect(second.tracked).toHaveLength(1);
+});
