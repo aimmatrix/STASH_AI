@@ -3,15 +3,18 @@
  *
  * components/onboarding/ReminderStep.tsx — the last sign-up step (PLAN step 7,
  * decision D14). Pins:
- *   - on mount it records the ask, then sets up the quiet default reminder and,
- *     once quiet can deliver, registers the push token (AuthContext's sign-in
- *     attempt ran before quiet permission existed)
+ *   - on mount it sets up the quiet default reminder and, once quiet can
+ *     deliver, registers the push token (AuthContext's sign-in attempt ran
+ *     before quiet permission existed). The ask counts against Home's
+ *     pre-prompt budget only when answered (Allow / Not now), so an app killed
+ *     on this step can still be offered the full ask on Home
  *   - quiet (or Android 'none') renders one "Allow notifications" button and a
  *     quiet "Not now", under the spec headline
  *   - full or denied has nothing to offer: it tracks 'skipped' and finishes
- *   - an account past its first days (a returning user whose savePlan found
- *     it already onboarded) or with a reminder already stored finishes at once
- *     without asking or scheduling anything (D4)
+ *   - a returning user whose savePlan found the account already onboarded
+ *     (planSaved false) or one with a reminder already stored finishes at once
+ *     without asking or scheduling anything (D4); account age plays no part,
+ *     so a weeks-old half-onboarded account that finishes the plan is asked
  *   - Allow asks for full permission, keeps the reminder, registers the push
  *     token, mirrors the state, then finishes; a decline never registers
  *   - Not now finishes and never prompts; a quiet user still has a push token
@@ -70,6 +73,8 @@ jest.mock('../lib/notificationPermission', () => ({
     requestFullPermission: jest.fn(),
     syncNotificationStateToProfile: jest.fn(async () => undefined),
 }));
+// Only so the Android case below can load the real permission mapping.
+jest.mock('../lib/supabase', () => ({ supabase: {} }));
 jest.mock('../lib/notificationPrePromptState', () => ({ recordPrepromptShown: jest.fn(async () => undefined) }));
 jest.mock('../lib/notificationService', () => ({
     registerPushToken: jest.fn(async () => true),
@@ -114,23 +119,22 @@ describe('ReminderStep', () => {
     const QUIET_BODY = 'Allow notifications so the reminder shows on your lock screen. You can change the time in Profile.';
     const NONE_BODY = 'Allow notifications so we can remind you.';
 
-    async function renderStep() {
+    async function renderStep(planSaved = true) {
         const onFinish = jest.fn();
-        const ui = render(<ReminderStep onFinish={onFinish} />);
+        const ui = render(<ReminderStep planSaved={planSaved} onFinish={onFinish} />);
         return { ui, onFinish };
     }
 
-    test('quiet permission renders the step, after recording the ask and setting up the quiet default', async () => {
+    test('quiet permission renders the step after setting up the quiet default', async () => {
         const { ui, onFinish } = await renderStep();
         await waitFor(() => expect(ui.getByText(H1)).toBeTruthy());
 
         expect(ui.getByText(QUIET_BODY)).toBeTruthy();
         expect(ui.getByLabelText('Allow notifications')).toBeTruthy();
         expect(ui.getByLabelText('Not now')).toBeTruthy();
-        expect(recordPrepromptShown).toHaveBeenCalledTimes(1);
         expect(ensureDefault).toHaveBeenCalledWith('u1', { askQuiet: true });
-        expect((recordPrepromptShown as jest.Mock).mock.invocationCallOrder[0])
-            .toBeLessThan(ensureDefault.mock.invocationCallOrder[0]);
+        // Not counted until the student answers: a kill here keeps Home's ask.
+        expect(recordPrepromptShown).not.toHaveBeenCalled();
         expect(onFinish).not.toHaveBeenCalled();
         expect(requestFull).not.toHaveBeenCalled();
         expect(registerPushToken).toHaveBeenCalledWith('u1');
@@ -171,19 +175,40 @@ describe('ReminderStep', () => {
     // the account already onboarded (a returning user signing in on the save
     // screen). An existing account keeps its one-off check-in.
     test.each([
-        ['an account past its first days', () => { mockAuth.user = { id: 'u1', is_anonymous: false, created_at: '2026-01-10T12:00:00Z' }; }],
-        ['an account with no created_at', () => { mockAuth.user = { id: 'u1', is_anonymous: false }; }],
-        ['a reminder already stored on this device', () => { load.mockResolvedValue({ enabled: false, hour: 7, minute: 45 }); }],
-    ])('%s finishes at once without asking or scheduling', async (_label, arrange) => {
+        ['a returning user whose savePlan wrote nothing', false, () => {}],
+        ['a reminder already stored on this device', true, () => { load.mockResolvedValue({ enabled: false, hour: 7, minute: 45 }); }],
+    ] as const)('%s finishes at once without asking or scheduling', async (_label, planSaved, arrange) => {
         arrange();
         getState.mockResolvedValue('full');
-        const { ui, onFinish } = await renderStep();
+        const { ui, onFinish } = await renderStep(planSaved);
         await waitFor(() => expect(onFinish).toHaveBeenCalledTimes(1));
         expect(track).toHaveBeenCalledWith({ action: 'skipped', state: 'full' });
         expect(recordPrepromptShown).not.toHaveBeenCalled();
         expect(ensureDefault).not.toHaveBeenCalled();
         expect(registerPushToken).not.toHaveBeenCalled();
         expect(ui.queryByLabelText('Allow notifications')).toBeNull();
+    });
+
+    test.each([
+        ['weeks old (half-onboarded, now finishing the plan)', '2026-01-10T12:00:00Z'],
+        ['with no created_at', undefined],
+    ])('an account %s whose plan was just saved still gets the reminder and the ask', async (_label, createdAt) => {
+        mockAuth.user = { id: 'u1', is_anonymous: false, created_at: createdAt };
+        const { ui, onFinish } = await renderStep(true);
+        await waitFor(() => expect(ui.getByLabelText('Allow notifications')).toBeTruthy());
+        expect(ensureDefault).toHaveBeenCalledWith('u1', { askQuiet: true });
+        expect(onFinish).not.toHaveBeenCalled();
+    });
+
+    test('Android 13+ never-asked (denied + canAskAgain) is offered the OS dialog, not skipped', async () => {
+        const { permissionStateOf } = jest.requireActual('../lib/notificationPermission') as typeof import('../lib/notificationPermission');
+        const androidNeverAsked = permissionStateOf({ status: 'denied', granted: false, canAskAgain: true } as never);
+        ensureDefault.mockResolvedValue(androidNeverAsked);
+        const { ui, onFinish } = await renderStep();
+        await waitFor(() => expect(ui.getByLabelText('Allow notifications')).toBeTruthy());
+        expect(onFinish).not.toHaveBeenCalled();
+        await act(async () => { fireEvent.press(ui.getByLabelText('Allow notifications')); });
+        expect(requestFull).toHaveBeenCalledTimes(1);
     });
 
     test('Allow asks for full permission, keeps the reminder, registers the push token and finishes', async () => {
@@ -198,6 +223,9 @@ describe('ReminderStep', () => {
         expect(registerPushToken).toHaveBeenCalledWith('u1');
         expect(syncNotificationStateToProfile).toHaveBeenCalledWith('u1');
         expect(track).toHaveBeenCalledWith({ action: 'allow', state: 'full' });
+        expect(recordPrepromptShown).toHaveBeenCalledTimes(1);
+        expect((recordPrepromptShown as jest.Mock).mock.invocationCallOrder[0])
+            .toBeLessThan(requestFull.mock.invocationCallOrder[0]);
     });
 
     test('declining the OS prompt still finishes, without a second push token or reminder setup', async () => {
@@ -224,6 +252,7 @@ describe('ReminderStep', () => {
         expect(onFinish).toHaveBeenCalledTimes(1);
         expect(track).toHaveBeenCalledWith({ action: 'not_now', state: 'quiet' });
         expect(requestFull).not.toHaveBeenCalled();
+        expect(recordPrepromptShown).toHaveBeenCalledTimes(1);
         // Lifecycle pushes (d1_log) read push_tokens: a quiet user who taps
         // "Not now" must not wait for the next foreground to be reachable.
         expect(registerPushToken).toHaveBeenCalledTimes(1);
@@ -233,7 +262,7 @@ describe('ReminderStep', () => {
     test('no user finishes once and touches nothing', async () => {
         mockAuth.user = null;
         const { ui, onFinish } = await renderStep();
-        ui.rerender(<ReminderStep onFinish={onFinish} />);
+        ui.rerender(<ReminderStep planSaved onFinish={onFinish} />);
         await waitFor(() => expect(onFinish).toHaveBeenCalledTimes(1));
         expect(recordPrepromptShown).not.toHaveBeenCalled();
         expect(ensureDefault).not.toHaveBeenCalled();

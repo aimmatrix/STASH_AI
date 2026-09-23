@@ -50,7 +50,10 @@ describe('SpendTodayScreen', () => {
         const ui = render(<SpendTodayScreen {...props} />);
         expect(ui.getByText('What did you spend today?')).toBeTruthy();
         expect(ui.getByText(/Screenshot your banking app/)).toBeTruthy();
-        expect(ui.getByText(/the screenshots are deleted/)).toBeTruthy();
+        expect(ui.getByText(/doesn’t keep your screenshots/)).toBeTruthy();
+        // Only the picker's cache copies are deleted; the originals stay in
+        // Photos, so the line must never say the screenshots are deleted.
+        expect(ui.queryByText(/deleted/)).toBeNull();
 
         fireEvent.press(ui.getByLabelText('Choose screenshots'));
         expect(props.onScan).toHaveBeenCalledTimes(1);
@@ -86,7 +89,7 @@ describe('SpendTodayScreen', () => {
         const props = screenProps({ scanAvailable: false, message: 'Your free scan has been used. Type it instead.' });
         const ui = render(<SpendTodayScreen {...props} />);
         expect(ui.queryByLabelText('Choose screenshots')).toBeNull();
-        expect(ui.queryByText(/the screenshots are deleted/)).toBeNull();
+        expect(ui.queryByText(/doesn’t keep your screenshots/)).toBeNull();
         // Typed spends are always dated today, so the copy never invites yesterday's.
         expect(ui.getByText('Type what you spent today.')).toBeTruthy();
         expect(ui.getByText('Your free scan has been used. Type it instead.')).toBeTruthy();

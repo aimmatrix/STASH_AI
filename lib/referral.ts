@@ -24,11 +24,12 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Alert, Share } from 'react-native';
 import { supabase } from './supabase';
-import { Analytics } from './analytics';
+import { Analytics, setPersonProps } from './analytics';
 import { invalidateServerGrantCache } from './serverGrant';
 import { buildAddFriendLinks } from './shareProfile';
 import { notifySubscriptionsChanged } from './subscriptionEvents';
 import { translateUiString } from './i18n/translationStore';
+import { promptForUsername } from './usernamePrompt';
 
 export const REFERRAL_REWARD_DAYS = 14;
 
@@ -309,6 +310,10 @@ export async function redeemPendingReferral(): Promise<void> {
       invalidateServerGrantCache(userId);
       notifySubscriptionsChanged();
       Analytics.referralRedeemed({ reward_days: rewardDays, referrer_rewarded: false, source });
+      // PLAN 0.6 source split. Set once: a creator code (CreatorPromoCard
+      // sets 'creator' outright) wins, as in scripts/metrics/uk_activation_week1.sql.
+      // No acquisition_source at all reads as organic.
+      setPersonProps({}, { acquisition_source: 'referral' });
       await emitReferralGranted({ proUntil, rewardDays });
     }
   } finally {
@@ -373,6 +378,43 @@ export async function claimReferrerRewardOnce(): Promise<void> {
   }
 }
 
+async function readMyUsername(): Promise<string | null> {
+  try {
+    // getSession, not getUser: identity only, and getUser is a network call
+    // that reads as signed out on any fetch failure.
+    const { data: auth } = await supabase.auth.getSession();
+    const user = auth?.session?.user;
+    if (!user) return null;
+    const { data } = await supabase
+      .from('profiles')
+      .select('username')
+      .eq('id', user.id)
+      .maybeSingle();
+    return (data?.username as string | null) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The username an invite link is built from. With none, ask for one now
+ * (lib/usernamePrompt: sign-up no longer does, D17) and carry on with the
+ * share once it is saved. Null = no share: the person closed the form, or
+ * there is nowhere to show it, in which case the old explanation shows.
+ */
+async function usernameForShare(username: string | null | undefined): Promise<string | null> {
+  if (username) return username;
+  const result = await promptForUsername();
+  if (result === 'saved') return readMyUsername();
+  if (result === 'unavailable') {
+    Alert.alert(
+      translateUiString('Set a username first'),
+      translateUiString("You need a username so friends know who they're adding."),
+    );
+  }
+  return null;
+}
+
 /**
  * Share a referral invite. Leads with the "invite a friend to a shared goal"
  * value prop + the mutual 14-day Pro reward, and embeds the link in the message
@@ -387,19 +429,13 @@ export async function shareInvite(
   nickname: string | null | undefined,
   context: ReferralContext = 'profile',
 ): Promise<void> {
-  if (!username) {
-    Alert.alert(
-      translateUiString('Set a username first'),
-      translateUiString("You need a username so friends know who they're adding."),
-    );
-    return;
-  }
-
   if (_shareInFlight) return; // a double-tap must not stack two share sheets
   _shareInFlight = true;
   try {
+  const shareUsername = await usernameForShare(username);
+  if (!shareUsername) return;
   const code = await getMyReferralCode();
-  const { webLink } = buildAddFriendLinks(username, code);
+  const { webLink } = buildAddFriendLinks(shareUsername, code);
 
   const lead = translateUiString(
     'Save money together on Stash AI — invite a friend to a shared goal and you both get 14 days of Pro, free. \u{1F91D}',
@@ -446,13 +482,8 @@ export async function shareSummerInvite(): Promise<void> {
     // fall through to the username guard
   }
 
-  if (!username) {
-    Alert.alert(
-      translateUiString('Set a username first'),
-      translateUiString("You need a username so friends know who they're adding."),
-    );
-    return;
-  }
+  username = await usernameForShare(username);
+  if (!username) return;
 
   const { webLink } = buildAddFriendLinks(username, code);
   const lead = translateUiString(
@@ -496,13 +527,8 @@ export async function shareGiveawayInvite(): Promise<void> {
     // fall through to the username guard
   }
 
-  if (!username) {
-    Alert.alert(
-      translateUiString('Set a username first'),
-      translateUiString("You need a username so friends know who they're adding."),
-    );
-    return;
-  }
+  username = await usernameForShare(username);
+  if (!username) return;
 
   const { webLink } = buildAddFriendLinks(username, code);
   const lead = translateUiString(

@@ -24,8 +24,10 @@
 // paywall nudges — never in the push drip's first week.
 //
 // QUIET FIRST DAYS (UK activation, 2026-09): nothing is pushed in the first
-// ~20 hours. The only first-days push is d1_log, sent in a morning slot so
-// "yesterday" is true and it never stacks with the 8:30pm logging reminder.
+// ~20 hours. The only first-days push is d1_log, sent in a morning slot so it
+// never stacks with the 8:30pm logging reminder. Its copy never says
+// "yesterday": quick add stamps an entry now and has no date control, so
+// yesterday's spending logged from it would land on today.
 // ============================================================================
 
 export type LifecycleChannel = 'push' | 'email';
@@ -106,9 +108,10 @@ export interface CohortUser {
 // hourly cron + daytime gate always finds a slot inside the window.
 
 export const PUSH_TOUCHES: LifecycleTouch[] = [
-    // D1 morning — nothing logged yet: ask for yesterday's spending. 08:00–10:59
-    // UTC only, so "yesterday" is true for a UK user and it never lands next to
-    // the 8:30pm logging reminder. The 24h window always contains that slot.
+    // D1 morning — nothing logged yet: ask them to log what they spent. 08:00–10:59
+    // UTC only, so it never lands next to the 8:30pm logging reminder. The
+    // copy names no day: the tap can open quick add, which dates an entry now.
+    // The 24h window always contains that slot.
     { key: 'd1_log', channel: 'push', minAgeHours: 20, maxAgeHours: 44, requires: ['no_expense'], target: 'log', sendHoursUtc: [8, 11] },
     // D1 — the Strategic Audit is ready: only once there is spending to
     // audit, and only for Pro. A free account that taps it gets an "Upgrade
@@ -216,6 +219,39 @@ function inInactivityBand(touch: LifecycleTouch, daysInactive: number): boolean 
     return daysInactive >= touch.minInactiveDays && daysInactive < max;
 }
 
+// ─── Email CTA paths ────────────────────────────────────────────────────────
+// Touches whose CTA lands on a specific page of the site rather than its home.
+// /log-today opens the app's stashai://log-today route
+// (marketing-site/log-today.html). Binaries without that route (2.2.5 and
+// older, which never get the runtime-2.2.6 OTA, and a 2.2.6 install still on
+// its embedded bundle) show "This screen doesn't exist." for it.
+// email_d14_winback reaches accounts up to 17 days old, many of them on 2.2.5,
+// so it keeps the site home until 2.2.7 is the minimum build (runbook §8
+// moves it with the AASA).
+export const EMAIL_CTA_PATHS: Record<string, string> = {
+    email_d3_no_log: '/log-today',
+};
+
+// email_d3_no_log goes out 68-96h after sign-up. Nothing guarantees that an
+// account signed up before the OTA (or on a fresh install whose first session
+// ran the embedded bundle) has the route by then, and the touch goes out once.
+// So /log-today is used only for accounts created on or after this instant:
+// the 26 Sep OTA plus two days. Anyone older gets the site home. If the OTA
+// date moves, move this to the new date plus two days BEFORE deploying
+// lifecycle-push (runbook 3.3).
+export const LOG_TODAY_ROUTE_SIGNUPS_FROM = '2026-09-28T00:00:00Z';
+
+/** PURE. The path after the site origin for a touch's email CTA ('' = the site home). */
+export function emailCtaPath(touchKey: string, accountAgeHours: number, now: Date): string {
+    const path = EMAIL_CTA_PATHS[touchKey];
+    if (!path) return '';
+    if (path === '/log-today') {
+        const createdMs = now.getTime() - accountAgeHours * 3_600_000;
+        if (!(createdMs >= Date.parse(LOG_TODAY_ROUTE_SIGNUPS_FROM))) return '';
+    }
+    return path;
+}
+
 export interface SelectOptions {
     channel: LifecycleChannel;
     /** Touch keys already recorded as sent for this user+channel. */
@@ -303,7 +339,7 @@ type EmailCatalog = Record<string, Record<string, EmailCopy>>;
 const PUSH_COPY_EN: Record<string, PushCopy> = {
     d1_log: {
         title: 'Takes 10 seconds',
-        body: "Log yesterday's spending.",
+        body: 'Log what you spent.',
     },
     d1_audit: {
         title: 'Your Strategic Audit is ready',

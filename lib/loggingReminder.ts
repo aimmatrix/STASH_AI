@@ -141,15 +141,21 @@ export async function restoreLoggingReminder(userId: string): Promise<void> {
  * the profile is already marked onboarded, so an app killed on that step (or
  * behind its "Allow notifications" dialog) reopens on Home with no reminder;
  * this sets it up there. `askQuiet` only asks iOS for provisional permission,
- * which shows no pop-up; Android is never asked. Never throws.
+ * which shows no pop-up; Android is never asked. When the device can deliver,
+ * the push token is registered too (lifecycle pushes need it). Never throws.
  */
 export async function syncLoggingReminderOnHome(
     userId: string,
     opts: { inFirstDays: boolean },
 ): Promise<void> {
     try {
+        let registerPush = false;
         if (opts.inFirstDays) {
-            await ensureDefaultLoggingReminder(userId, { askQuiet: true });
+            // Quiet permission can first arrive here (an app killed on the
+            // sign-up reminder step, or onboarding on a binary's embedded
+            // bundle), after AuthContext's sign-in registration found none. The
+            // first-days push (d1_log) reads push_tokens, so register below.
+            registerPush = canDeliver(await ensureDefaultLoggingReminder(userId, { askQuiet: true }));
         } else {
             await restoreLoggingReminder(userId);
         }
@@ -162,6 +168,14 @@ export async function syncLoggingReminderOnHome(
             void syncNotificationStateToProfile(userId, {
                 reminderMinutes: stored.enabled ? stored.hour * 60 + stored.minute : null,
             });
+        }
+        if (registerPush) {
+            // Required lazily: lib/notificationService lazy-imports this module.
+            // Throttled per user, and it writes nothing for an anonymous or
+            // other session.
+            // eslint-disable-next-line @typescript-eslint/no-require-imports
+            const { refreshPushTokenIfGranted } = require('./notificationService') as typeof import('./notificationService');
+            await refreshPushTokenIfGranted(userId);
         }
     } catch {
         // best-effort: the next focus tries again

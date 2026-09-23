@@ -16,6 +16,7 @@ import { touchLastActive } from '../lib/lastActive';
 import { recordActiveDay } from '../lib/firstDaysGate';
 import { syncNotificationStateToProfile } from '../lib/notificationPermission';
 import { posthog } from '../lib/posthog';
+import { registerDeviceMarket } from '../lib/analyticsTraits';
 import { Analytics, trackSignUpIfNew } from '../lib/analytics';
 import { resetSolonCharacterStore } from '../hooks/useSolonCharacter';
 import { invalidate as invalidateSWRCache } from '../lib/cache/persistentCache';
@@ -246,23 +247,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
         const warmAuthenticatedServices = (authUser: User) => {
             // An anonymous session (onboarding scan, pre-sign-up) is a throwaway
-            // id: identifying it would split the person in PostHog, and a push
-            // token on it would target an account nobody can sign back into.
-            // Both run once the session becomes a real account.
-            const isReal = authUser.is_anonymous !== true;
-            if (isReal) {
-                try {
-                    // Identify by user id only — never send email/PII to PostHog.
-                    posthog.identify(authUser.id, {
-                        $set_once: { first_seen_at: authUser.created_at },
-                    });
-                } catch {
-                    // Analytics must not block startup.
-                }
+            // id: identifying it would split the person in PostHog, a push
+            // token on it would target an account nobody can sign back into, a
+            // RevenueCat customer for it is never used, and "active now" on it
+            // would keep an abandoned id looking alive. All of these run once
+            // the session becomes a real account.
+            if (authUser.is_anonymous === true) return;
+            try {
+                // Identify by user id only — never send email/PII to PostHog.
+                posthog.identify(authUser.id, {
+                    $set_once: { first_seen_at: authUser.created_at },
+                });
+            } catch {
+                // Analytics must not block startup.
             }
 
             initRevenueCat(authUser.id).catch(() => {});
-            if (isReal) registerPushToken(authUser.id).catch(() => {});
+            registerPushToken(authUser.id).catch(() => {});
             // Record "active now" so the lifecycle win-back cron knows this user
             // isn't dormant. Debounced (6h) + best-effort — see lib/lastActive.
             touchLastActive(authUser.id).catch(() => {});
@@ -440,6 +441,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                         } catch {
                             // Analytics must not block auth state cleanup.
                         }
+                        // reset() clears super properties; the device's market stays.
+                        registerDeviceMarket();
                     }
                     try {
                         resetProSyncState();
@@ -508,10 +511,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const userCreatedAt = user?.created_at ?? null;
     useEffect(() => {
         const uid = user?.id;
-        if (!uid) return;
-        const isReal = user?.is_anonymous !== true;
+        // The anonymous scan session records nothing (see warmAuthenticatedServices).
+        if (!uid || user?.is_anonymous === true) return;
         const onActive = () => {
-            if (!isReal) return;
             void recordActiveDay({ userId: uid, createdAt: userCreatedAt });
             void syncNotificationStateToProfile(uid);
         };

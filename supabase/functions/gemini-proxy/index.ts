@@ -8,7 +8,7 @@ import { parseShoppingPlan, parseShoppingProposal, parseShoppingProposalForConte
 import { GoogleGenerativeAI } from "npm:@google/generative-ai";
 import { AuthError, authErrorResponse, reconcileProEntitlement, requireAuthenticatedUser } from '../_shared/auth.ts';
 import { assertUserRateLimit } from '../_shared/userRateLimit.ts';
-import { clientIpFrom, deriveIpSalt, hashIpForRateLimit } from '../_shared/clientIp.ts';
+import { clientIpFrom, deriveIpSalt, hashIpForRateLimit, rateLimitKeyForIp } from '../_shared/clientIp.ts';
 import { executeNearbyFoodSearch, NEARBY_FOOD_TOOL, type NearbyPlacesData } from './nearby.ts';
 import { isNearbyFoodRequest, NEARBY_LOCATION_RULES } from '../_shared/nearbyIntent.ts';
 import { resolveNearbyHalal, type HalalProfileReader } from '../_shared/nearbyHalal.ts';
@@ -594,22 +594,6 @@ Deno.serve(async (req: Request) => {
             if (!scanIsPro) {
                 const images = parseScanImages(payload);
                 if (!images.ok) return json({ error: images.error }, 400, req);
-                // A burst limit first: students behind one campus or carrier
-                // NAT scan spread over an hour without tripping it, while a
-                // script minting accounts is held to a trickle. The key is a
-                // salted hash, so no raw IP lands in edge_rate_limits or the
-                // limiter's log. No IP header at all shares one bucket.
-                const ip = clientIpFrom(req.headers) ?? 'unknown';
-                const ipLimited = await assertUserRateLimit(
-                    authContext.serviceClient,
-                    `scan-ip:${await hashIpForRateLimit(ip, await rateLimitIpSalt())}`,
-                    [
-                        { bucket: 'ai:scan:free-ip:min', limit: 6, windowSecs: 60 },
-                        { bucket: 'ai:scan:free-ip:hour', limit: 120, windowSecs: 3600 },
-                    ],
-                    getCorsHeaders(req),
-                );
-                if (ipLimited) return ipLimited;
                 const { data: rows, error } = await authContext.serviceClient
                     .rpc('consume_free_scan', { p_user_id: authContext.user.id });
                 const row = Array.isArray(rows) ? rows[0] : null;
@@ -634,6 +618,30 @@ Deno.serve(async (req: Request) => {
                         console.warn('[gemini-proxy] refund_free_scan threw', e instanceof Error ? e.message : String(e));
                     }
                 };
+                // The per-IP burst limit, AFTER the allowance: only a scan
+                // that is actually allowed uses the shared IP budget, so a
+                // spent account's cheap 402s can't lock out every other
+                // student behind the same campus or carrier NAT. Students
+                // there scan spread over an hour without tripping it, while a
+                // script minting accounts is held to a trickle. The key is a
+                // salted hash of the address (an IPv6 address's /64), so no
+                // raw IP lands in edge_rate_limits or the limiter's log. No IP
+                // header at all shares one bucket. Over the limit (or the
+                // limiter down), the scan is handed back.
+                const ip = rateLimitKeyForIp(clientIpFrom(req.headers) ?? 'unknown');
+                const ipLimited = await assertUserRateLimit(
+                    authContext.serviceClient,
+                    `scan-ip:${await hashIpForRateLimit(ip, await rateLimitIpSalt())}`,
+                    [
+                        { bucket: 'ai:scan:free-ip:min', limit: 6, windowSecs: 60 },
+                        { bucket: 'ai:scan:free-ip:hour', limit: 120, windowSecs: 3600 },
+                    ],
+                    getCorsHeaders(req),
+                );
+                if (ipLimited) {
+                    await refundFreeScan();
+                    return ipLimited;
+                }
                 // Counts only allowed scans: bounds the refund-on-empty loop.
                 const loopLimited = await assertUserRateLimit(
                     authContext.serviceClient,

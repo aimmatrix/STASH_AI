@@ -9,9 +9,56 @@ test('an old binary never imports the SDK event emitter', async () => {
  expect(mockSdkImport).not.toHaveBeenCalled();
 });
 
-// D16 (BUILD_SPEC 2026-09-23): no App Tracking Transparency prompt. It popped
-// over the Welcome screen at splash end; the SDK must still init and start.
-test('a working SDK inits and starts without ever asking for tracking', async () => {
+// D16 (BUILD_SPEC 2026-09-23) follows the BINARY: a binary past
+// LAST_TRACKING_DECLARED_NATIVE_VERSION never asks for tracking; one that
+// still declares it (every binary up to 2.2.6) keeps asking, or its AppsFlyer
+// traffic is blocked on iOS 17+. The SDK must init and start either way.
+function makeSdk() {
+ return {
+  enableDebug: jest.fn().mockResolvedValue(undefined),
+  init: jest.fn().mockResolvedValue(undefined),
+  registerSessionReadyListener: jest.fn((onReady: () => void) => { onReady(); return Promise.resolve(); }),
+  start: jest.fn().mockResolvedValue(undefined),
+  logEvent: jest.fn().mockResolvedValue(undefined),
+  setCustomerUserId: jest.fn().mockResolvedValue(undefined),
+ };
+}
+
+test.each([
+ ['2.2.6', true],
+ ['2.2.5', true],
+ ['2.2.7', false],
+ ['3.0', false],
+ [null, false],
+])('a %s binary asks for tracking: %s (and starts the SDK)', async (nativeVersion, asks) => {
+ jest.useFakeTimers();
+ try {
+  const sdk = makeSdk();
+  const att = {
+   getTrackingPermissionsAsync: jest.fn().mockResolvedValue({ status: 'undetermined', canAskAgain: true }),
+   requestTrackingPermissionsAsync: jest.fn().mockResolvedValue({ status: 'granted' }),
+  };
+  mockTurboGet.mockReturnValue({});
+  // A fresh lib/appsflyer per case: its init promise is module state.
+  jest.resetModules();
+  let init: () => Promise<void> = async () => {};
+  jest.isolateModules(() => {
+   jest.doMock('react-native-appsflyer', () => ({ __esModule: true, default: sdk }));
+   jest.doMock('expo-tracking-transparency', () => att);
+   jest.doMock('expo-application', () => ({ nativeApplicationVersion: nativeVersion }));
+   // eslint-disable-next-line @typescript-eslint/no-require-imports
+   init = (require('../lib/appsflyer') as typeof import('../lib/appsflyer')).initAppsFlyer;
+  });
+  await expect(init()).resolves.toBeUndefined();
+  expect(sdk.start).toHaveBeenCalledTimes(1);
+  expect(att.requestTrackingPermissionsAsync).toHaveBeenCalledTimes(asks ? 1 : 0);
+ } finally {
+  mockTurboGet.mockReturnValue(null);
+  jest.useRealTimers();
+ }
+});
+
+test('a working SDK inits and starts without asking when the binary version is unreadable', async () => {
  jest.useFakeTimers();
  try {
   const sdk = {
@@ -27,10 +74,13 @@ test('a working SDK inits and starts without ever asking for tracking', async ()
    requestTrackingPermissionsAsync: jest.fn().mockResolvedValue({ status: 'granted' }),
   };
   mockTurboGet.mockReturnValue({});
+  // A fresh lib/appsflyer per case: its init promise is module state.
+  jest.resetModules();
   let init: () => Promise<void> = async () => {};
   jest.isolateModules(() => {
    jest.doMock('react-native-appsflyer', () => ({ __esModule: true, default: sdk }));
    jest.doMock('expo-tracking-transparency', () => att);
+   jest.doMock('expo-application', () => { throw new Error('no expo-application in this binary'); });
    // eslint-disable-next-line @typescript-eslint/no-require-imports
    init = (require('../lib/appsflyer') as typeof import('../lib/appsflyer')).initAppsFlyer;
   });
@@ -49,10 +99,10 @@ test('a working SDK inits and starts without ever asking for tracking', async ()
 // manifest's NSPrivacyTracking and the AppsFlyer NSPrivacyTrackingDomains). On
 // iOS 17+ requests to declared tracking domains fail unless ATT was granted, so
 // declaring tracking while never asking blocks attribution, and is a common App
-// Review rejection. An OTA can't change the shipped 2.2.6 binary's native
-// config, so this bites at the first native build that embeds this bundle: once
-// app.json's version is past 2.2.6, either stop declaring tracking or restore
-// the prompt (one line in lib/appsflyer.ts initAppsFlyer).
+// Review rejection. The app asks exactly on binaries up to
+// LAST_TRACKING_DECLARED_NATIVE_VERSION (2.2.6), so an OTA to the shipped
+// binary stays consistent. The first native build past it never asks, so it
+// must stop declaring tracking (or the constant is raised to undo D16).
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const fs = require('fs') as typeof import('fs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -106,24 +156,41 @@ test('the tracking-call detector sees a call, not the kept helper or a comment',
  expect(asksForTracking('      await requestTrackingPermission();', lib)).toBe(true);
  expect(asksForTracking('att.requestTrackingPermissionsAsync();', lib)).toBe(false);
  expect(asksForTracking('await requestTrackingPermissionsAsync();', path.join('app', 'x.tsx'))).toBe(true);
- // The helper is still in lib/appsflyer.ts (D16's flip is one line), and nothing calls it.
- expect(fs.readFileSync(path.join(root, lib), 'utf8')).toMatch(/export async function requestTrackingPermission\(/);
- expect(appCodeAsksForTracking()).toEqual([]);
+ // The only caller is initAppsFlyer, and only behind binaryDeclaresTracking.
+ const src = fs.readFileSync(path.join(root, lib), 'utf8');
+ expect(src).toMatch(/export async function requestTrackingPermission\(/);
+ expect(appCodeAsksForTracking()).toEqual([lib]);
+ const calls = (stripComments(src).match(/^.*\brequestTrackingPermission\s*\(\s*\).*$/gm) ?? [])
+  .filter((line) => !/function\s+requestTrackingPermission\s*\(/.test(line));
+ expect(calls).toEqual([
+  expect.stringMatching(/if \(binaryDeclaresTracking\(readNativeAppVersion\(\)\)\) await requestTrackingPermission\(\);/),
+ ]);
 });
 
-test('a native build past 2.2.6 does not declare tracking unless the app asks for it', () => {
+test('the native config matches the binary-gated ATT prompt (D16)', () => {
+ const { LAST_TRACKING_DECLARED_NATIVE_VERSION } = jest.requireActual('../lib/appsflyer') as typeof import('../lib/appsflyer');
  const expo = JSON.parse(fs.readFileSync(path.join(root, 'app.json'), 'utf8')).expo;
  const manifest = expo.ios?.privacyManifests ?? {};
+ // The plugin line, not a mention in a comment.
+ const config = stripComments(fs.readFileSync(path.join(root, 'app.config.js'), 'utf8'));
  const declared = {
   NSPrivacyTracking: manifest.NSPrivacyTracking === true,
   NSPrivacyTrackingDomains: Array.isArray(manifest.NSPrivacyTrackingDomains) ? manifest.NSPrivacyTrackingDomains : [],
+  NSUserTrackingUsageDescription: typeof expo.ios?.infoPlist?.NSUserTrackingUsageDescription === 'string',
+  plugin: /['"]expo-tracking-transparency['"]/.test(config),
  };
- const asks = appCodeAsksForTracking().length > 0;
- if (asks) {
-  // Asking without the purpose string in the binary is not an option.
-  expect(typeof expo.ios?.infoPlist?.NSUserTrackingUsageDescription).toBe('string');
+ if (compareVersions(String(expo.version), LAST_TRACKING_DECLARED_NATIVE_VERSION) <= 0) {
+  // This binary asks, so it needs the purpose string it asks with (asking
+  // without it crashes iOS) and the native module that asks.
+  expect(declared.NSUserTrackingUsageDescription).toBe(true);
+  expect(declared.plugin).toBe(true);
   return;
  }
- if (compareVersions(String(expo.version), '2.2.6') <= 0) return;
- expect(declared).toEqual({ NSPrivacyTracking: false, NSPrivacyTrackingDomains: [] });
+ // A build past it never asks, so it must not declare tracking either: remove
+ // app.json ios.privacyManifests.NSPrivacyTracking (or set it false) and
+ // NSPrivacyTrackingDomains, ios.infoPlist.NSUserTrackingUsageDescription, and
+ // the 'expo-tracking-transparency' plugin in app.config.js (the plugin writes
+ // a default usage string back), and update the App Store privacy answers.
+ // Or raise LAST_TRACKING_DECLARED_NATIVE_VERSION to undo D16.
+ expect(declared).toEqual({ NSPrivacyTracking: false, NSPrivacyTrackingDomains: [], NSUserTrackingUsageDescription: false, plugin: false });
 });

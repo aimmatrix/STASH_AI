@@ -260,6 +260,31 @@ describe('syncLoggingReminderOnHome', () => {
         expect(await loadLoggingReminder('a')).toEqual({ enabled: true, hour: 20, minute: 30, source: 'default' });
     });
 
+    it('first days: quiet permission granted on Home registers the push token (d1_log needs it)', async () => {
+        resetPushRefreshThrottleForTests();
+        const supabase = mockedSupabase as unknown as { auth: { getSession: jest.Mock }; from: jest.Mock };
+        const upsert = jest.fn().mockResolvedValue({ error: null });
+        supabase.from.mockReturnValue({ upsert });
+        supabase.auth.getSession.mockResolvedValue({ data: { session: { user: { id: 'a', is_anonymous: false } } } });
+        getPerms.mockResolvedValue(NONE);
+        requestPerms.mockImplementationOnce(async () => {
+            getPerms.mockResolvedValue(QUIET);
+            return QUIET;
+        });
+        await syncLoggingReminderOnHome('a', { inFirstDays: true });
+        expect(upsert).toHaveBeenCalledWith(expect.objectContaining({ user_id: 'a', token: 'ExponentPushToken[test]' }), { onConflict: 'user_id,token' });
+    });
+
+    it('first days with no deliverable permission: registers no push token', async () => {
+        resetPushRefreshThrottleForTests();
+        const supabase = mockedSupabase as unknown as { auth: { getSession: jest.Mock }; from: jest.Mock };
+        supabase.auth.getSession.mockResolvedValue({ data: { session: { user: { id: 'a', is_anonymous: false } } } });
+        getPerms.mockResolvedValue(NONE);
+        requestPerms.mockResolvedValueOnce(NONE);
+        await syncLoggingReminderOnHome('a', { inFirstDays: true });
+        expect(Notifications.getExpoPushTokenAsync).not.toHaveBeenCalled();
+    });
+
     it('first days with a stored choice: keeps it (including off)', async () => {
         storage['logging-reminder:v1:a'] = JSON.stringify({ enabled: false, hour: 20, minute: 30 });
         getPerms.mockResolvedValue(QUIET);

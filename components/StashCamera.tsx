@@ -38,6 +38,7 @@ import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { accent, border, surface, text } from '../constants/designTokens';
 import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
+import { deletePickerCacheCopies } from '../lib/pickerCache';
 
 const t = translateUiString;
 
@@ -146,6 +147,8 @@ async function pickFromLibrary(limit: number): Promise<CapturedShot[]> {
             selectionLimit: limit,
         });
         if (result.canceled || !result.assets?.length) return [];
+        // Copies past the limit are never used: delete them now.
+        void deletePickerCacheCopies(result.assets.slice(limit).map((a) => a.uri));
         return result.assets
             .slice(0, limit)
             .map((a) => ({ uri: a.uri, width: a.width, height: a.height }));
@@ -215,6 +218,39 @@ function LiveCamera({ module: cam, ...props }: StashCameraProps & { module: Came
     const singleShot = maxShots <= 1;
     const atLimit = shots.length >= maxShots;
 
+    // Every photo and library copy this camera holds that the caller has not
+    // been handed. They sit in the app's cache, and the scan screens promise a
+    // photo is never kept, so one that is removed, retaken, cancelled or
+    // dropped past the page limit is deleted here. What the caller receives
+    // is the caller's to delete.
+    const held = useRef<Set<string>>(new Set());
+    const delivered = useRef(false);
+    const hold = useCallback((list: readonly CapturedShot[]) => {
+        for (const shot of list) held.current.add(shot.uri);
+    }, []);
+    const discard = useCallback((list: readonly CapturedShot[]) => {
+        const uris = list.map((shot) => shot.uri);
+        for (const uri of uris) held.current.delete(uri);
+        void deletePickerCacheCopies(uris);
+    }, []);
+    const deliver = useCallback((list: CapturedShot[]) => {
+        delivered.current = true;
+        const kept = new Set(list.map((shot) => shot.uri));
+        void deletePickerCacheCopies([...held.current].filter((uri) => !kept.has(uri)));
+        held.current.clear();
+        onDone(list);
+    }, [onDone]);
+    const cancel = useCallback(() => {
+        const uris = [...held.current];
+        held.current.clear();
+        void deletePickerCacheCopies(uris);
+        onCancel();
+    }, [onCancel]);
+    // Closed any other way (the modal's back gesture, the screen unmounting).
+    useEffect(() => () => {
+        if (!delivered.current) void deletePickerCacheCopies([...held.current]);
+    }, []);
+
     useEffect(() => {
         if (permission && !permission.granted && permission.canAskAgain) void requestPermission();
     }, [permission, requestPermission]);
@@ -226,6 +262,7 @@ function LiveCamera({ module: cam, ...props }: StashCameraProps & { module: Came
             const photo = await cameraRef.current.takePictureAsync({ quality: 0.7 });
             if (!photo?.uri) return;
             const shot: CapturedShot = { uri: photo.uri, width: photo.width, height: photo.height };
+            hold([shot]);
             if (singleShot) {
                 setConfirming(shot);
             } else {
@@ -237,22 +274,29 @@ function LiveCamera({ module: cam, ...props }: StashCameraProps & { module: Came
         } finally {
             setCapturing(false);
         }
-    }, [atLimit, capturing, singleShot]);
+    }, [atLimit, capturing, hold, singleShot]);
 
     const handleLibrary = useCallback(async () => {
         const remaining = Math.max(1, maxShots - shots.length);
         const picked = await pickFromLibrary(remaining);
         if (!picked.length) return;
+        hold(picked);
         if (singleShot) {
+            if (confirming) discard([confirming]);
             setConfirming(picked[0]);
+            discard(picked.slice(1));
         } else {
-            setShots((prev) => [...prev, ...picked].slice(0, maxShots));
+            const next = [...shots, ...picked];
+            setShots(next.slice(0, maxShots));
+            discard(next.slice(maxShots));
         }
-    }, [maxShots, shots.length, singleShot]);
+    }, [confirming, discard, hold, maxShots, shots, singleShot]);
 
     const removeShot = useCallback((index: number) => {
+        const removed = shots[index];
+        if (removed) discard([removed]);
         setShots((prev) => prev.filter((_, i) => i !== index));
-    }, []);
+    }, [discard, shots]);
 
     // ── No camera permission ─────────────────────────────────────────────────
     // Covers the not-yet-asked case too: the effect above puts the OS dialog up
@@ -268,9 +312,9 @@ function LiveCamera({ module: cam, ...props }: StashCameraProps & { module: Came
                 allowLibrary={allowLibrary}
                 onLibrary={async () => {
                     const picked = await pickFromLibrary(Math.max(1, maxShots));
-                    if (picked.length) onDone(picked);
+                    if (picked.length) deliver(picked);
                 }}
-                onCancel={onCancel}
+                onCancel={cancel}
                 footnote={footnote}
             />
         );
@@ -285,7 +329,7 @@ function LiveCamera({ module: cam, ...props }: StashCameraProps & { module: Came
                 <TopBar
                     insetTop={insets.top}
                     label={subject}
-                    onCancel={onCancel}
+                    onCancel={cancel}
                     flashOn={flashOn}
                     onToggleFlash={null}
                 />
@@ -297,7 +341,7 @@ function LiveCamera({ module: cam, ...props }: StashCameraProps & { module: Came
                         {confirmNote ? <Text style={styles.panelBody}>{confirmNote}</Text> : null}
                         <Pressable
                             style={styles.btnPrimary}
-                            onPress={() => onDone([confirming])}
+                            onPress={() => deliver([confirming])}
                             accessibilityRole="button"
                             accessibilityLabel={t(CONFIRM_ACTION[mode])}
                             testID="stash-camera-use"
@@ -307,7 +351,10 @@ function LiveCamera({ module: cam, ...props }: StashCameraProps & { module: Came
                         </Pressable>
                         <Pressable
                             style={styles.btnGhost}
-                            onPress={() => setConfirming(null)}
+                            onPress={() => {
+                                discard([confirming]);
+                                setConfirming(null);
+                            }}
                             accessibilityRole="button"
                             accessibilityLabel={t('Retake')}
                             testID="stash-camera-retake"
@@ -357,7 +404,7 @@ function LiveCamera({ module: cam, ...props }: StashCameraProps & { module: Came
             <TopBar
                 insetTop={insets.top}
                 label={chipLabel}
-                onCancel={onCancel}
+                onCancel={cancel}
                 flashOn={flashOn}
                 onToggleFlash={() => setFlashOn((f) => !f)}
             />
@@ -420,7 +467,7 @@ function LiveCamera({ module: cam, ...props }: StashCameraProps & { module: Came
                     {!singleShot && shots.length > 0 ? (
                         <Pressable
                             style={styles.doneBtn}
-                            onPress={() => onDone(shots)}
+                            onPress={() => deliver(shots)}
                             hitSlop={10}
                             accessibilityRole="button"
                             accessibilityLabel={t('Done')}

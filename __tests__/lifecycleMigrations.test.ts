@@ -83,6 +83,11 @@ describe('100450 lifecycle cohort: real-expense activation', () => {
         expect(body).toMatch(/AND u\.email IS NOT NULL\s+AND u\.email_confirmed_at IS NOT NULL/);
     });
 
+    it('does not count a device that said "Don\'t Allow" as a push user', () => {
+        const body = functionBodies(M100450).find((b) => b.includes('AS has_expense'))!;
+        expect(body).toMatch(/COALESCE\(np\.notify_lifecycle, true\)\s+AND COALESCE\(p\.notification_state, 'full'\) <> 'denied'\s+AND EXISTS \(SELECT 1 FROM public\.push_tokens pt WHERE pt\.user_id = p\.id\)\s+\) AS has_push/);
+    });
+
     it('leaves internal accounts out of the cohort, in the live function only', () => {
         const body = functionBodies(M100450).find((b) => b.includes('AS has_expense'))!;
         expect(body).toMatch(/WHERE p\.has_completed_onboarding = true\s+AND NOT p\.is_internal\s/);
@@ -193,7 +198,7 @@ const LIFECYCLE_STUB_SQL = `
         has_completed_onboarding boolean default false, created_at timestamptz not null default now(),
         last_active_at timestamptz, language text, full_name text, nickname text, currency_symbol text,
         is_pro boolean default false, is_internal boolean not null default false,
-        atlas_messages_this_month integer default 0);
+        atlas_messages_this_month integer default 0, notification_state text);
     create table public.user_notification_prefs(user_id uuid primary key, notify_lifecycle boolean,
         notify_lifecycle_email boolean);
     create table public.push_tokens(user_id uuid, token text);
@@ -261,6 +266,16 @@ try {
     assert.equal(byId[id(6)].email, null);
     assert.equal(Object.keys(cohort[0]).at(-1), 'has_expense');
 
+    // has_push: a token counts unless the device said "Don't Allow".
+    await db.query("insert into public.push_tokens(user_id, token) values ($1, 't1'), ($2, 't2'), ($3, 't4')", [id(1), id(2), id(4)]);
+    await db.query("update public.profiles set notification_state = 'denied' where id = $1", [id(2)]);
+    await db.query("update public.profiles set notification_state = 'quiet' where id = $1", [id(4)]);
+    const push = Object.fromEntries((await q('select user_id, has_push from public.get_lifecycle_cohort(now(), false)')).map((r) => [r.user_id, r.has_push]));
+    assert.equal(push[id(1)], true);   // token, state not reported yet
+    assert.equal(push[id(2)], false);  // token, denied
+    assert.equal(push[id(4)], true);   // token, quiet
+    assert.equal(push[id(5)], false);  // no token
+
     // ── get_no_expense_backlog ──
     await user(20, { ageDays: 25 });                              // in
     await user(21, { ageDays: 25 }); await spend(21);             // logged: out
@@ -312,3 +327,73 @@ describeDb('lifecycle migrations 100450 + 100500 (PGlite smoke)', () => {
     }, 120_000);
 });
 
+
+describe('scripts/lifecycle/no-expense-backlog.sql', () => {
+    const backlog = readFileSync(join(__dirname, '../scripts/lifecycle/no-expense-backlog.sql'), 'utf8');
+
+    it('reads each chunk\'s own pg_net response by request id, never the newest row', () => {
+        const code = backlog.split('\n').filter((l) => !l.trimStart().startsWith('--')).join('\n');
+        expect(code.match(/timeout_milliseconds := 300000\) as request_id;/g) ?? []).toHaveLength(4);
+        expect(code.match(/from net\._http_response where id = <request_id>;/g) ?? []).toHaveLength(4);
+        expect(code).not.toMatch(/order by created desc/i);
+    });
+});
+
+const EMAIL_CLASS_SMOKE = `
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const { PGlite } = await import(process.env.PGLITE_URL);
+const db = new PGlite();
+const q = async (text, params) => (await db.query(text, params)).rows.map((r) => ({ ...r }));
+try {
+    await db.exec(\`
+        create role anon; create role authenticated; create role service_role bypassrls;
+        create table public.lifecycle_messages(id uuid primary key default gen_random_uuid(),
+            user_id uuid not null, touch_key text not null, channel text not null,
+            sent_at timestamptz not null default now());
+        insert into public.lifecycle_messages(user_id, touch_key, channel) values
+            (gen_random_uuid(), 'email_d14_winback', 'email'),
+            (gen_random_uuid(), 'friend_request:1', 'email'),
+            (gen_random_uuid(), 'd1_log', 'push');
+    \`);
+    const sql = readFileSync(process.env.MIGRATION_PATH, 'utf8');
+    await db.exec(sql);
+    const first = await q("select touch_key, email_class from public.lifecycle_messages order by touch_key");
+    assert.deepEqual(first.map((r) => r.email_class), [null, 'marketing', 'transactional']);
+
+    // After go-live, lifecycle-push keeps a claim with nothing sent as NULL.
+    await db.exec("update public.lifecycle_messages set email_class = null where touch_key = 'email_d14_winback'");
+    // A re-run must not turn it back into 'marketing'.
+    await db.exec(sql);
+    const again = await q("select email_class from public.lifecycle_messages where touch_key = 'email_d14_winback'");
+    assert.equal(again[0].email_class, null);
+    // The trigger still classifies new rows.
+    await db.exec("insert into public.lifecycle_messages(user_id, touch_key, channel) values (gen_random_uuid(), 'adhoc:no_expense_backlog:2026-10', 'email')");
+    const fresh = await q("select email_class from public.lifecycle_messages where touch_key = 'adhoc:no_expense_backlog:2026-10'");
+    assert.equal(fresh[0].email_class, 'marketing');
+    console.log('PASS email_class smoke');
+} finally {
+    await db.close();
+}
+`;
+
+describeDb('migration 100400 (PGlite smoke)', () => {
+    it('backfills on the first apply only, so a re-run keeps "claim kept, nothing sent" rows NULL', () => {
+        if (!PGLITE_MODULE) {
+            throw new Error('REQUIRE_SQL_SMOKE=1 but PGLITE_MODULE is not set, so the migration SQL was never executed.');
+        }
+        const res = spawnSync(process.execPath, ['--input-type=module', '-e', EMAIL_CLASS_SMOKE], {
+            encoding: 'utf8',
+            timeout: 90_000,
+            env: {
+                ...process.env,
+                PGLITE_URL: pathToFileURL(PGLITE_MODULE as string).href,
+                MIGRATION_PATH: join(__dirname, '../supabase/migrations/20260923100400_lifecycle_messages_email_class.sql'),
+            },
+        });
+        if (res.status !== 0) {
+            throw new Error(`smoke failed (exit ${res.status})\n${res.stdout}\n${res.stderr}`);
+        }
+        expect(res.stdout).toContain('PASS email_class smoke');
+    }, 120_000);
+});

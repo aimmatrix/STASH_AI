@@ -18,6 +18,23 @@ export async function getBiometricLockEnabled(): Promise<boolean> {
     }
 }
 
+/**
+ * 'on' / 'off' = chosen in Profile → Preferences; 'default' = never chosen.
+ * The vault treats 'default' as on, except during a quiet start
+ * (lib/vaultLockPolicy.ts). A read error reads as 'default'.
+ */
+export type BiometricLockSetting = 'on' | 'off' | 'default';
+
+export async function getBiometricLockSetting(): Promise<BiometricLockSetting> {
+    try {
+        const v = await AsyncStorage.getItem(BIOMETRIC_LOCK_KEY);
+        if (v === null) return 'default';
+        return v === '1' ? 'on' : 'off';
+    } catch {
+        return 'default';
+    }
+}
+
 export async function setBiometricLockEnabled(enabled: boolean): Promise<void> {
     try {
         await AsyncStorage.setItem(BIOMETRIC_LOCK_KEY, enabled ? '1' : '0');

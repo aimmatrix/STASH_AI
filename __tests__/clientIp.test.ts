@@ -4,7 +4,7 @@
  * stores only a salted hash of it.
  */
 import { webcrypto } from 'crypto';
-import { clientIpFrom, deriveIpSalt, hashIpForRateLimit } from '../supabase/functions/_shared/clientIp';
+import { clientIpFrom, deriveIpSalt, hashIpForRateLimit, rateLimitKeyForIp } from '../supabase/functions/_shared/clientIp';
 
 beforeAll(() => {
     if (!(globalThis as { crypto?: { subtle?: unknown } }).crypto?.subtle) {
@@ -32,6 +32,37 @@ describe('clientIpFrom', () => {
     it('is null with no header', () => {
         expect(clientIpFrom(h({}))).toBeNull();
         expect(clientIpFrom(h({ 'x-forwarded-for': ' , ' }))).toBeNull();
+    });
+});
+
+describe('rateLimitKeyForIp', () => {
+    it('keeps IPv4 as it is', () => {
+        expect(rateLimitKeyForIp('203.0.113.9')).toBe('203.0.113.9');
+        expect(rateLimitKeyForIp(' 203.0.113.9 ')).toBe('203.0.113.9');
+    });
+
+    it('folds every address in one IPv6 /64 into one key', () => {
+        const a = rateLimitKeyForIp('2001:db8:1234:5678:aaaa:bbbb:cccc:dddd');
+        expect(a).toBe('2001:db8:1234:5678::/64');
+        expect(rateLimitKeyForIp('2001:0db8:1234:5678::1')).toBe(a);
+        expect(rateLimitKeyForIp('2001:DB8:1234:5678:0:0:0:ffff')).toBe(a);
+        expect(rateLimitKeyForIp('[2001:db8:1234:5678::2]')).toBe(a);
+        expect(rateLimitKeyForIp('2001:db8:1234:5678::3%en0')).toBe(a);
+        expect(rateLimitKeyForIp('2001:db8:1234:5679::1')).not.toBe(a);
+        expect(rateLimitKeyForIp('2001:db8::1')).toBe('2001:db8:0:0::/64');
+        expect(rateLimitKeyForIp('::1')).toBe('0:0:0:0::/64');
+    });
+
+    it('reads an IPv4-mapped IPv6 address as the IPv4 address', () => {
+        expect(rateLimitKeyForIp('::ffff:203.0.113.9')).toBe('203.0.113.9');
+        expect(rateLimitKeyForIp('0:0:0:0:0:ffff:203.0.113.9')).toBe('203.0.113.9');
+    });
+
+    it('returns anything unparseable as given, lower-cased', () => {
+        expect(rateLimitKeyForIp('unknown')).toBe('unknown');
+        expect(rateLimitKeyForIp('1::2::3')).toBe('1::2::3');
+        expect(rateLimitKeyForIp('zz:1:2:3:4:5:6:7')).toBe('zz:1:2:3:4:5:6:7');
+        expect(rateLimitKeyForIp('1:2:3:4:5:6:7')).toBe('1:2:3:4:5:6:7');
     });
 });
 

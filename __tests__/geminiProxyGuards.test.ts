@@ -110,15 +110,23 @@ describe('gemini proxy boundary guards', () => {
             );
         });
 
-        it('caps every free scan per client IP with a burst limit, before consuming', () => {
+        it('caps every allowed free scan per client IP with a burst limit, refunding over the limit', () => {
             expect(gate).toContain("{ bucket: 'ai:scan:free-ip:min', limit: 6, windowSecs: 60 }");
             expect(gate).toContain("{ bucket: 'ai:scan:free-ip:hour', limit: 120, windowSecs: 3600 }");
-            expect(gate.indexOf('ai:scan:free-ip:min')).toBeLessThan(gate.indexOf("rpc('consume_free_scan'"));
+            // After the allowance: a request refused with 402 anyway never
+            // uses the IP budget other students behind the same NAT share.
+            expect(gate.indexOf('ai:scan:free-ip:min')).toBeGreaterThan(gate.indexOf("if (!row.allowed) return json({ error: 'free_scan_used'"));
+            expect(gate.indexOf('ai:scan:free-ip:min')).toBeGreaterThan(gate.indexOf('refundFreeScan = async'));
+            expect(gate.indexOf('ai:scan:free-ip:min')).toBeLessThan(gate.indexOf("bucket: 'ai:scan:free:month'"));
+            // Over the limit (or the limiter down) hands the scan back.
+            expect(gate).toMatch(/if \(ipLimited\) \{\s*await refundFreeScan\(\);\s*return ipLimited;\s*\}/);
             // Not only anonymous sessions: email sign-ups are auto-confirmed.
             expect(gate).not.toContain('is_anonymous');
             // The IP comes from the forgery-resistant helper, never the first XFF hop.
             expect(gate).toContain('clientIpFrom(req.headers)');
             expect(gate).not.toContain("req.headers.get('x-forwarded-for')");
+            // An IPv6 caller is one bucket per /64, not per address.
+            expect(gate).toContain("const ip = rateLimitKeyForIp(clientIpFrom(req.headers) ?? 'unknown');");
         });
 
         it('keys the IP bucket on a salted hash, never the raw address', () => {

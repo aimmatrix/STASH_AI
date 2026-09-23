@@ -1,11 +1,19 @@
 /**
  * One vocabulary for notification permission across the app:
  *
- *   none   → never asked (or unknown / unsupported / web)
+ *   none   → never asked, or the OS dialog can still appear (or unknown /
+ *            unsupported / web)
  *   quiet  → iOS provisional or ephemeral: delivered silently to Notification
  *            Centre, no pop-up was ever shown
  *   full   → granted
  *   denied → the user said no (only Settings can undo it)
+ *
+ * Android 13+ reports an app that has never asked for POST_NOTIFICATIONS (or
+ * was refused once) as status 'denied' with canAskAgain true. The OS dialog
+ * is still available there, so that is 'none', not 'denied': every caller
+ * that asks on 'none' (the sign-up reminder step, the reminder editor, the
+ * bill and subscription reminders) shows it. iOS reports canAskAgain false
+ * for every real denial.
  *
  * `full` and `quiet` can both deliver a scheduled reminder.
  *
@@ -28,6 +36,7 @@ const IOS_STATUS_EPHEMERAL = 4;
 type PermissionLike = {
     status?: string;
     granted?: boolean;
+    canAskAgain?: boolean | null;
     ios?: { status?: number | null } | null;
 } | null | undefined;
 
@@ -41,7 +50,7 @@ export function permissionStateOf(p: PermissionLike): NotificationPermissionStat
     if (p.granted === true || p.status === 'granted') return 'full';
     const iosStatus = p.ios?.status;
     if (iosStatus === IOS_STATUS_PROVISIONAL || iosStatus === IOS_STATUS_EPHEMERAL) return 'quiet';
-    if (p.status === 'denied') return 'denied';
+    if (p.status === 'denied') return p.canAskAgain === true ? 'none' : 'denied';
     return 'none';
 }
 

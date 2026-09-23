@@ -99,7 +99,9 @@ describe('app/_layout.tsx guards', () => {
     it('syncs the scan allowance and analytics traits once per real user, keyed on id and is_anonymous', () => {
         expect(depsOfEffectContaining('refreshScanAllowance(userId)')).toBe('[userId, userIsAnonymous]');
         expect(layout).toContain('syncAnalyticsTraits(userId)');
-        expect(layout).toMatch(/if \(userIsAnonymous \|\| realUserSyncedForRef\.current === userId\) return;/);
+        // Nothing (timezone included) is written for the anonymous scan session.
+        expect(layout).toMatch(/if \(!userId \|\| userIsAnonymous\) return;\s*if \(timezoneSyncedForRef\.current !== userId\)/);
+        expect(layout).toMatch(/if \(realUserSyncedForRef\.current === userId\) return;/);
     });
 
     it('gates the username form through shouldShowUsernameGate (D17), only after the server confirms the username', () => {

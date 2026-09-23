@@ -20,7 +20,11 @@
 --     a send. An email row with email_class NULL is a lifecycle claim kept
 --     although nothing went out (suppressed, opted out, unconfirmed): left out.
 --   * opened needs Resend open tracking (the pixel, D9: clicks only is the
---     recommendation), so expect 0 there unless it was turned on.
+--     recommendation), so expect 0 there unless it was turned on. It is
+--     email-only: a push "open" is a tap, and taps are only in PostHog. Read
+--     PostHog `lifecycle_push_tapped` broken down by `touch` (Trends, unique
+--     users, the same dates) next to the push rows here (PLAN Phase 3's
+--     "opened" for pushes).
 --   * logged_48h = a real expense with recorded_at in [sent_at, sent_at + 48h).
 --     recorded_at, never created_at: scans backdate created_at. Not causal:
 --     read each touch against its own audience. The no_expense touches (d1_log,

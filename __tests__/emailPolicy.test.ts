@@ -323,6 +323,13 @@ describe('migration 100400 mirrors the TypeScript lists', () => {
         expect(MIGRATION_100400).toMatch(/IF NEW\.channel = 'email' AND NEW\.email_class IS NULL THEN/);
         expect(MIGRATION_100400).toMatch(/BEFORE INSERT ON public\.lifecycle_messages/);
         expect(MIGRATION_100400).toMatch(/UPDATE public\.lifecycle_messages\s+SET email_class = public\.lifecycle_message_email_class\(touch_key\)\s+WHERE channel = 'email'/);
+        // The backfill runs on the first apply only: after lifecycle-push is
+        // live, NULL = "claim kept, nothing sent", and a re-run must keep it.
+        const backfill = MIGRATION_100400.indexOf('UPDATE public.lifecycle_messages');
+        const guard = MIGRATION_100400.lastIndexOf("tgname = 'trg_lifecycle_messages_classify'", backfill);
+        expect(guard).toBeGreaterThan(-1);
+        expect(MIGRATION_100400.slice(guard - 200, backfill)).toMatch(/IF NOT EXISTS \(\s+SELECT 1 FROM pg_trigger/);
+        expect(backfill).toBeLessThan(MIGRATION_100400.indexOf('CREATE TRIGGER trg_lifecycle_messages_classify'));
     });
 });
 
@@ -421,6 +428,12 @@ describe('adhoc-email dry run reports what the real send would do', () => {
         expect(dry).toContain('.filter((r) => !blocked(r))');
         expect(dry).toContain('would_be_capped:');
         expect(dry).toContain('opted_out:');
+    });
+
+    it('lists ids, never email addresses (the body lands in net._http_response)', () => {
+        const wouldSend = dry.slice(dry.indexOf('would_send: sendable'), dry.indexOf('suppressed: sendable'));
+        expect(wouldSend).toContain('.map((r) => ({ id: r.id, greeting: greeting(r) }))');
+        expect(wouldSend).not.toMatch(/email:/);
     });
 
     it('fails the dry run on a lookup error instead of overstating would_send', () => {

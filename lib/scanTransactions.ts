@@ -19,6 +19,7 @@ import { enqueue, flushQueueSafe, isPermanentFailure, type OfflineTransaction } 
 import { flagDuplicates, parseScanResult, duplicateFetchSinceISO, type ScanDirection, type ScannedTransaction } from './scanParsing';
 import { advanceSubscriptionIfMatch } from './subscriptionBilling';
 import { maybeSweepRoundupBatch } from './roundupSweep';
+import { deletePickerCacheCopies } from './pickerCache';
 import { supabase } from './supabase';
 import { STATEMENT_SCAN_SOURCE } from './transactionSource';
 import { isDuplicateTxnInsertError, mintTxnExternalId, txnExternalIdForLocalId } from './txnIdempotency';
@@ -52,23 +53,8 @@ async function readBase64(uri: string): Promise<string> {
     return FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 });
 }
 
-/**
- * Best-effort delete of the copies the image picker made in the app's cache
- * directory. Anything outside it (a camera-roll original, a document) is never
- * touched. Never throws: the OS clears the cache directory eventually.
- */
-export async function deletePickerCacheCopies(uris: readonly (string | null | undefined)[]): Promise<void> {
-    const cacheDir = FileSystem.cacheDirectory;
-    if (!cacheDir) return;
-    await Promise.all(uris.map(async (uri) => {
-        if (typeof uri !== 'string' || !uri.startsWith(cacheDir)) return;
-        try {
-            await FileSystem.deleteAsync(uri, { idempotent: true });
-        } catch {
-            /* best-effort */
-        }
-    }));
-}
+// Lives in lib/pickerCache (the camera needs it without the scan pipeline).
+export { deletePickerCacheCopies };
 
 export type PickScreenshotsStatus =
     | { status: 'picked'; images: PickedScreenshot[] }

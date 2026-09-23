@@ -23,12 +23,17 @@ arm (Resend) is **inert until you provide a key**.
 - Designed for an **hourly** cron. Each run pulls the cohort (onboarded users < 18
   days old, not opted out), then per user sends **one** due push (windowed by account
   age, daytime-UTC-gated, deduped via `lifecycle_messages`) and any due emails.
+- **Dry run:** POST `{"dry_run": true}` (optionally `"utc_hour": 9` to preview a push
+  slot) with the cron bearer and it returns `due`: user ids, channel and touch key for
+  everything that would go out, with nothing claimed, sent or pruned. The cron's own body
+  (`job`, `scheduled_at`) never sets it. Runbook: docs/deploy/uk-activation-2026-09.md 3.3.
 - Touches are **windowed by account age**, so rolling this out does NOT backfill the
   whole sequence to existing users — a 10-day-old account only matches the D8–D14
   win-back, never the D0 intro.
 - Push touches (habit only, **zero promo** in week 1, **quiet first days**):
-  `d1_log` (20–44h, nothing logged yet, sent only 08:00–10:59 UTC so "yesterday" is
-  true and it never stacks with the 8:30pm logging reminder; tap target `log`),
+  `d1_log` (20–44h, nothing logged yet, sent only 08:00–10:59 UTC so it never stacks
+  with the 8:30pm logging reminder; "Log what you spent.", never "yesterday", because
+  quick add dates an entry now; tap target `log`),
   `d1_audit` (has logged an expense AND is Pro: a free account's audit tab is an
   upgrade card), `d6_checkin` and `d8_winback` (both only for people who have logged:
   their copy talks about the week's and Atlas's view of their spending; the inactivity

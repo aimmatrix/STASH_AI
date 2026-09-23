@@ -1,7 +1,7 @@
 -- UK activation, week 1: of the people who signed up, how many logged a real
 -- expense on day 0, and how many logged on 2+ distinct local days in their
 -- first 7 days (days 0–6). READ-ONLY. Run through Supabase MCP execute_sql
--- (project inilmwnucqhxdnznlidt), one statement at a time.
+-- (project inilmwnucqhxdnznlidt), one statement at a time (three statements).
 --
 -- Replace {{SINCE}} with a quoted date, e.g. '2026-04-15'. Only sign-ups at
 -- least 7 days old count, so every row has had its full first week.
@@ -49,7 +49,9 @@
 --     together.
 --   * Source: a creator promo redemption → 'creator'; else a referral
 --     (profiles.referred_by or a referral_redemptions row) → 'referral'; else
---     'organic'.
+--     'organic'. Statement 3 splits 'creator' by the code redeemed
+--     (creator_promo_codes.code), so a per-university or per-society code
+--     (the runbook's D6 fallback, e.g. UCL1) reads on its own.
 --   * Day index uses recorded_at, never created_at: scans backdate created_at.
 --     Local days use the profile timezone, Europe/London when unknown. Only a
 --     name Postgres recognises (pg_timezone_names) is used for the local day:
@@ -125,3 +127,41 @@ select signup_day, market, count(*) as signups, count(*) filter (where day0) as 
        count(*) filter (where w1_days >= 2) as w1_2plus,
        round(100.0 * count(*) filter (where w1_days >= 2) / nullif(count(*), 0), 1) as pct_w1_2plus
 from per_user group by signup_day, market order by signup_day, market;
+
+-- 3. Creator codes: the same measures per code redeemed (one row per code; a
+--    user who redeemed two codes counts under each). PLAN 0.6 "double down on
+--    the sources whose students log": a university code is one row here.
+with signups as (
+  select u.id, u.created_at, coalesce(z.tz_ok, 'Europe/London') as tz,
+    case when g.tz in ('Europe/London','Europe/Belfast','Europe/Jersey','Europe/Guernsey','Europe/Isle_of_Man') then 'uk'
+         when g.tz is not null then 'other'
+         when g.region = 'GB' then 'uk' when g.region is not null then 'other'
+         when g.currency is not null and g.currency <> 'GBP' then 'other' else 'unknown' end as market
+  from auth.users u
+  join public.profiles p on p.id = u.id
+  cross join lateral (select nullif(btrim(p.timezone), '') as tz,
+                             nullif(upper(btrim(p.region_code)), '') as region,
+                             nullif(upper(btrim(p.currency_code)), '') as currency) g
+  cross join lateral (select case when exists (select 1 from pg_timezone_names n where n.name = g.tz)
+                                  then g.tz end as tz_ok) z
+  where not coalesce(u.is_anonymous, false)
+    and not p.is_internal
+    and u.created_at >= {{SINCE}} and u.created_at < now() - interval '7 days'),
+coded as (
+  select distinct s.id, s.created_at, s.tz, s.market, c.code as source_ref
+  from signups s
+  join public.creator_promo_redemptions r on r.user_id = s.id
+  join public.creator_promo_codes c on c.id = r.code_id),
+logs as (
+  select s.id, (t.recorded_at at time zone s.tz)::date as local_day,
+         (t.recorded_at at time zone s.tz)::date - (s.created_at at time zone s.tz)::date as day_index
+  from (select distinct id, created_at, tz from coded) s join public.transactions t on t.user_id = s.id
+  where public.is_real_expense(t.type, t.category, t.is_sample)),
+per_user as (
+  select c.id, c.source_ref, c.market, coalesce(bool_or(l.day_index = 0), false) as day0,
+         count(distinct l.local_day) filter (where l.day_index between 0 and 6) as w1_days
+  from coded c left join logs l on l.id = c.id group by 1, 2, 3)
+select source_ref, market, count(*) as signups, count(*) filter (where day0) as day0_loggers,
+       count(*) filter (where w1_days >= 2) as w1_2plus,
+       round(100.0 * count(*) filter (where w1_days >= 2) / nullif(count(*), 0), 1) as pct_w1_2plus
+from per_user group by source_ref, market order by signups desc, source_ref, market;

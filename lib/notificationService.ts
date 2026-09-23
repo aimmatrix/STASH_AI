@@ -227,6 +227,19 @@ async function hasPermission(): Promise<boolean> {
     return supportsLocalNotifications() && canDeliver(await getNotificationPermissionState());
 }
 
+/**
+ * Full permission only: the bar for a notification that shows an amount, a
+ * merchant or a budget percentage. Quiet (iOS provisional) permission is asked
+ * for silently at sign-up and in a new account's first days, so its
+ * notifications land in Notification Centre, on the lock-screen history, for
+ * someone who never saw an OS prompt. It covers the amount-free ones (the
+ * logging reminder, check-ins, goal reached); money details wait until the
+ * person has said yes to notifications.
+ */
+async function hasFullPermission(): Promise<boolean> {
+    return supportsLocalNotifications() && (await getNotificationPermissionState()) === 'full';
+}
+
 // ─── Payday ─────────────────────────────────────────────────────────────────
 
 /**
@@ -252,7 +265,7 @@ export async function schedulePaydayMidnightNotification(
     currencySymbol: string,
 ): Promise<void> {
     try {
-        if (!(await hasPermission())) return;
+        if (!(await hasFullPermission())) return;
 
         // Cancel any existing payday notification so we always have exactly one
         await Notifications.cancelScheduledNotificationAsync(ID.PAYDAY).catch(() => {});
@@ -299,7 +312,7 @@ export async function schedulePaydayNotification(
     currencySymbol: string,
 ): Promise<void> {
     try {
-        if (!(await hasPermission())) return;
+        if (!(await hasFullPermission())) return;
 
         await Notifications.scheduleNotificationAsync({
             identifier: ID.PAYDAY,
@@ -468,7 +481,7 @@ export async function scheduleSolonFlagNotification(params: {
     currencyCode?: string | null;
 }): Promise<void> {
     try {
-        if (!(await hasPermission())) return;
+        if (!(await hasFullPermission())) return;
 
         let formatted: string;
         try {
@@ -703,8 +716,9 @@ export async function scheduleWeeklySummaryNotification(): Promise<void> {
 
         // Attempt to build a numeric body; errors are swallowed so the
         // scheduling always completes with the generic fallback at worst.
+        // Numbers only under full permission (see hasFullPermission).
         try {
-            const summary = await computeWeeklyPushSummary();
+            const summary = (await hasFullPermission()) ? await computeWeeklyPushSummary() : null;
             if (summary) {
                 const numeric = buildWeeklyPushBody(summary);
                 if (numeric) body = numeric;
@@ -999,7 +1013,7 @@ export async function scheduleBudgetWarning(
     percentage: number,
 ): Promise<void> {
     try {
-        if (!(await hasPermission())) return;
+        if (!(await hasFullPermission())) return;
 
         // Check 24h cooldown
         const cooldowns = await getCooldowns();
@@ -1041,7 +1055,7 @@ export async function scheduleBankTransactionNotification(
     currencySymbol: string,
 ): Promise<void> {
     try {
-        if (!(await hasPermission())) return;
+        if (!(await hasFullPermission())) return;
 
         const sign = amount < 0 ? '-' : '+';
         const absAmount = Math.abs(amount);

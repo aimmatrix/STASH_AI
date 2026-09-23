@@ -28,7 +28,7 @@ export const ONBOARDING_SPEND_UI_STRINGS = [
     'What did you spend today?',
     'Screenshot your banking app: Monzo, Starling, Revolut, Santander or any bank. Up to 6.',
     'Type what you spent today.',
-    'Stash’s AI reads the payments, then the screenshots are deleted. We keep the amount, merchant, date and category.',
+    'Stash’s AI reads the payments. Stash doesn’t keep your screenshots, only the amount, merchant, date and category.',
     'Privacy',
     'Remove {merchant}',
     'Total {amount}',
@@ -92,8 +92,8 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         'Screenshot your banking app: Monzo, Starling, Revolut, Santander or any bank. Up to 6.':
             'التقط لقطة شاشة لتطبيق البنك: Monzo أو Starling أو Revolut أو Santander أو أي بنك. حتى 6.',
         'Type what you spent today.': 'اكتب ما أنفقته اليوم.',
-        'Stash’s AI reads the payments, then the screenshots are deleted. We keep the amount, merchant, date and category.':
-            'يقرأ الذكاء الاصطناعي في Stash المدفوعات، ثم تُحذف لقطات الشاشة. نحتفظ بالمبلغ والتاجر والتاريخ والفئة.',
+        'Stash’s AI reads the payments. Stash doesn’t keep your screenshots, only the amount, merchant, date and category.':
+            'يقرأ الذكاء الاصطناعي في Stash المدفوعات. لا يحتفظ Stash بلقطات شاشتك، بل بالمبلغ والتاجر والتاريخ والفئة فقط.',
         'Privacy': 'الخصوصية',
         'Remove {merchant}': 'إزالة {merchant}',
         'Total {amount}': 'الإجمالي {amount}',
@@ -163,8 +163,8 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         'Screenshot your banking app: Monzo, Starling, Revolut, Santander or any bank. Up to 6.':
             'Mach Screenshots deiner Banking-App: Monzo, Starling, Revolut, Santander oder jede andere Bank. Bis zu 6.',
         'Type what you spent today.': 'Gib ein, was du heute ausgegeben hast.',
-        'Stash’s AI reads the payments, then the screenshots are deleted. We keep the amount, merchant, date and category.':
-            'Die KI von Stash liest die Zahlungen, danach werden die Screenshots gelöscht. Wir behalten Betrag, Händler, Datum und Kategorie.',
+        'Stash’s AI reads the payments. Stash doesn’t keep your screenshots, only the amount, merchant, date and category.':
+            'Die KI von Stash liest die Zahlungen. Stash behält deine Screenshots nicht, nur Betrag, Händler, Datum und Kategorie.',
         'Privacy': 'Datenschutz',
         'Remove {merchant}': '{merchant} entfernen',
         'Total {amount}': 'Gesamt {amount}',
@@ -235,8 +235,8 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         'Screenshot your banking app: Monzo, Starling, Revolut, Santander or any bank. Up to 6.':
             'Haz capturas de tu app del banco: Monzo, Starling, Revolut, Santander o cualquier banco. Hasta 6.',
         'Type what you spent today.': 'Escribe lo que gastaste hoy.',
-        'Stash’s AI reads the payments, then the screenshots are deleted. We keep the amount, merchant, date and category.':
-            'La IA de Stash lee los pagos y luego se borran las capturas. Guardamos el importe, el comercio, la fecha y la categoría.',
+        'Stash’s AI reads the payments. Stash doesn’t keep your screenshots, only the amount, merchant, date and category.':
+            'La IA de Stash lee los pagos. Stash no guarda tus capturas, solo el importe, el comercio, la fecha y la categoría.',
         'Privacy': 'Privacidad',
         'Remove {merchant}': 'Quitar {merchant}',
         'Total {amount}': 'Total: {amount}',
@@ -307,8 +307,8 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         'Screenshot your banking app: Monzo, Starling, Revolut, Santander or any bank. Up to 6.':
             "Fais des captures d'écran de ton appli bancaire : Monzo, Starling, Revolut, Santander ou toute autre banque. Jusqu'à 6.",
         'Type what you spent today.': "Saisis ce que tu as dépensé aujourd'hui.",
-        'Stash’s AI reads the payments, then the screenshots are deleted. We keep the amount, merchant, date and category.':
-            "L'IA de Stash lit les paiements, puis les captures d'écran sont supprimées. Nous gardons le montant, le commerçant, la date et la catégorie.",
+        'Stash’s AI reads the payments. Stash doesn’t keep your screenshots, only the amount, merchant, date and category.':
+            "L'IA de Stash lit les paiements. Stash ne garde pas tes captures d'écran, seulement le montant, le commerçant, la date et la catégorie.",
         'Privacy': 'Confidentialité',
         'Remove {merchant}': 'Retirer {merchant}',
         'Total {amount}': 'Total : {amount}',
@@ -379,8 +379,8 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         'Screenshot your banking app: Monzo, Starling, Revolut, Santander or any bank. Up to 6.':
             'Fai uno screenshot della tua app bancaria: Monzo, Starling, Revolut, Santander o qualsiasi banca. Fino a 6.',
         'Type what you spent today.': 'Scrivi quanto hai speso oggi.',
-        'Stash’s AI reads the payments, then the screenshots are deleted. We keep the amount, merchant, date and category.':
-            "L'IA di Stash legge i pagamenti, poi gli screenshot vengono eliminati. Conserviamo l'importo, l'esercente, la data e la categoria.",
+        'Stash’s AI reads the payments. Stash doesn’t keep your screenshots, only the amount, merchant, date and category.':
+            "L'IA di Stash legge i pagamenti. Stash non conserva i tuoi screenshot, solo l'importo, l'esercente, la data e la categoria.",
         'Privacy': 'Informativa privacy',
         'Remove {merchant}': 'Rimuovi {merchant}',
         'Total {amount}': 'Totale {amount}',
@@ -451,8 +451,8 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         'Screenshot your banking app: Monzo, Starling, Revolut, Santander or any bank. Up to 6.':
             'Maak screenshots van je bankapp: Monzo, Starling, Revolut, Santander of elke andere bank. Tot 6.',
         'Type what you spent today.': 'Typ wat je vandaag hebt uitgegeven.',
-        'Stash’s AI reads the payments, then the screenshots are deleted. We keep the amount, merchant, date and category.':
-            'De AI van Stash leest de betalingen, daarna worden de screenshots verwijderd. We bewaren het bedrag, de winkel, de datum en de categorie.',
+        'Stash’s AI reads the payments. Stash doesn’t keep your screenshots, only the amount, merchant, date and category.':
+            'De AI van Stash leest de betalingen. Stash bewaart je screenshots niet, alleen het bedrag, de winkel, de datum en de categorie.',
         'Privacy': 'Privacybeleid',
         'Remove {merchant}': '{merchant} verwijderen',
         'Total {amount}': 'Totaal {amount}',
@@ -523,8 +523,8 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         'Screenshot your banking app: Monzo, Starling, Revolut, Santander or any bank. Up to 6.':
             'Bankacılık uygulamanın ekran görüntüsünü al: Monzo, Starling, Revolut, Santander veya herhangi bir banka. En fazla 6.',
         'Type what you spent today.': 'Bugün harcadığını yaz.',
-        'Stash’s AI reads the payments, then the screenshots are deleted. We keep the amount, merchant, date and category.':
-            "Stash'in yapay zekâsı ödemeleri okur, ardından ekran görüntüleri silinir. Tutarı, işyerini, tarihi ve kategoriyi saklarız.",
+        'Stash’s AI reads the payments. Stash doesn’t keep your screenshots, only the amount, merchant, date and category.':
+            "Stash'in yapay zekâsı ödemeleri okur. Stash ekran görüntülerini saklamaz; yalnızca tutarı, işyerini, tarihi ve kategoriyi saklar.",
         'Privacy': 'Gizlilik',
         'Remove {merchant}': 'Kaldır: {merchant}',
         'Total {amount}': 'Toplam {amount}',

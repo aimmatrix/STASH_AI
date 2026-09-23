@@ -13,6 +13,8 @@ import {
     PUSH_TOUCHES,
     EMAIL_TOUCHES,
     INACTIVITY_TOUCHES,
+    LOG_TODAY_ROUTE_SIGNUPS_FROM,
+    emailCtaPath,
     type CohortUser,
     type LifecycleTouch,
 } from '../supabase/functions/_shared/lifecycleTouches';
@@ -434,7 +436,7 @@ describe('copy', () => {
     });
 
     it('has the agreed English copy for the new touches', () => {
-        expect(getPushCopy('d1_log', 'en', baseUser)).toEqual({ title: 'Takes 10 seconds', body: "Log yesterday's spending." });
+        expect(getPushCopy('d1_log', 'en', baseUser)).toEqual({ title: 'Takes 10 seconds', body: 'Log what you spent.' });
         expect(getEmailCopy('email_d3_no_log', 'en', baseUser)).toEqual({
             subject: "We noticed you haven't logged anything yet",
             heading: 'Your first log takes 10 seconds',
@@ -514,5 +516,73 @@ describe('catalog integrity', () => {
         expect(isPushSendableHour(8)).toBe(true);
         expect(isPushSendableHour(20)).toBe(true);
         expect(isPushSendableHour(21)).toBe(false);
+    });
+});
+
+describe('emailCtaPath (the email CTA page)', () => {
+    const from = Date.parse(LOG_TODAY_ROUTE_SIGNUPS_FROM);
+    const now = new Date(from + 80 * 3_600_000);
+
+    it('links email_d3_no_log to /log-today only for accounts created once the route is sure to be there', () => {
+        // Created exactly at, and after, the cut-off.
+        expect(emailCtaPath('email_d3_no_log', 80, now)).toBe('/log-today');
+        expect(emailCtaPath('email_d3_no_log', 70, now)).toBe('/log-today');
+        // Created before it (a pre-OTA sign-up still in the 68-96h window): the site home.
+        expect(emailCtaPath('email_d3_no_log', 81, now)).toBe('');
+        expect(emailCtaPath('email_d3_no_log', 90, new Date(from))).toBe('');
+    });
+
+    it('sends every other touch to the site home', () => {
+        expect(emailCtaPath('email_d14_winback', 1, now)).toBe('');
+        expect(emailCtaPath('email_d1_setup', 1, now)).toBe('');
+    });
+
+    it('is wired into lifecycle-push with the run clock', () => {
+        const fs = jest.requireActual('fs') as typeof import('fs');
+        const path = jest.requireActual('path') as typeof import('path');
+        const src = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'functions', 'lifecycle-push', 'index.ts'), 'utf8');
+        expect(src).toContain('ctaUrl: buildEmailCtaUrl(touch.key, user.account_age_hours, now),');
+        expect(src).toContain('await trySendEmail(serviceClient, user, touch, summary, now);');
+        expect(src).toContain('${emailCtaPath(touchKey, accountAgeHours, now)}');
+    });
+});
+
+describe('marketing-site/log-today.html (the 72h email\'s page)', () => {
+    const fs = jest.requireActual('fs') as typeof import('fs');
+    const path = jest.requireActual('path') as typeof import('path');
+    const html = fs.readFileSync(path.join(__dirname, '..', 'marketing-site', 'log-today.html'), 'utf8');
+    const script = html.slice(html.lastIndexOf('<script>'), html.lastIndexOf('</script>'));
+
+    it('never jumps to the App Store on its own (desktop mail, or iOS still asking "Open in Stash?")', () => {
+        expect(script).not.toMatch(/setTimeout/);
+        expect(script).not.toMatch(/apps\.apple\.com/);
+        // The store link stays on the page for anyone who needs it.
+        expect(html).toContain('<a class="store-link" href="https://apps.apple.com/app/id6760971684"');
+    });
+
+    it('opens the app only on a tap, and only on a phone', () => {
+        expect(script).toContain("var isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent || '');");
+        expect(script).toMatch(/openBtn\.addEventListener\('click', function \(\) \{\s*window\.location\.href = DEEP_LINK;/);
+        expect(html).toContain('id="desktop-note" hidden');
+        expect(html).toContain('[hidden] { display: none !important; }');
+    });
+});
+
+describe('lifecycle-push dry run (runbook 3.3 preview before the cron is re-enabled)', () => {
+    const fs = jest.requireActual('fs') as typeof import('fs');
+    const path = jest.requireActual('path') as typeof import('path');
+    const src = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'functions', 'lifecycle-push', 'index.ts'), 'utf8');
+    const job = src.slice(src.indexOf('async function runLifecycleJob('), src.indexOf('async function trySendPush('));
+
+    it('is opted into only by an explicit dry_run: true body (the cron posts job + scheduled_at)', () => {
+        expect(src).toContain('if (body && body.dry_run === true) {');
+        expect(src).toContain('const summary = await runLifecycleJob(serviceClient, options);');
+    });
+
+    it('lists due touches as ids and keys, and never claims, sends or prunes', () => {
+        expect(job).toMatch(/if \(!dryRun\) \{\s*try \{\s*const sweep = await sweepPushReceipts/);
+        expect(job).toMatch(/if \(touch && dryRun\) \{\s*summary\.due!\.push\(\{ user_id: user\.user_id, channel: 'push', touch: touch\.key \}\);\s*\} else if \(touch\) \{\s*await trySendPush/);
+        expect(job).toMatch(/if \(dryRun\) summary\.due!\.push\(\{ user_id: user\.user_id, channel: 'email', touch: touch\.key \}\);\s*else await trySendEmail/);
+        expect(job).not.toMatch(/due!\.push\([^)]*email:/);
     });
 });

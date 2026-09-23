@@ -322,9 +322,11 @@ Deno.serve(async (req: Request) => {
             internal_skipped: ids.length - candidates.length,
             missing,
             unconfirmed,
+            // Ids, never addresses: this body is stored in net._http_response
+            // (pg_net callers) and read into operator transcripts.
             would_send: sendable
                 .filter((r) => !blocked(r))
-                .map((r) => ({ id: r.id, email: r.email, greeting: greeting(r) })),
+                .map((r) => ({ id: r.id, greeting: greeting(r) })),
             suppressed: sendable.filter((r) => suppressed.has(r.email!.toLowerCase())).map((r) => r.id),
             already_sent: sendable.filter((r) => alreadySent.has(r.id)).map((r) => r.id),
             opted_out: sendable.filter((r) => optedOut.has(r.id)).map((r) => r.id),

@@ -31,6 +31,8 @@ import { AuthProvider, useAuth } from '../context/AuthContext';
 import { recordActiveDay } from '../lib/firstDaysGate';
 import { syncNotificationStateToProfile } from '../lib/notificationPermission';
 import { registerPushToken } from '../lib/notificationService';
+import { touchLastActive } from '../lib/lastActive';
+import { initRevenueCat } from '../lib/subscription';
 import { claimDraft } from '../lib/onboardingDraft';
 import { posthog } from '../lib/posthog';
 import { isPasswordRecoveryInProgress } from '../lib/recoveryFlow';
@@ -348,6 +350,8 @@ describe('AuthContext anonymous sessions (UK activation W4)', () => {
 
         expect(posthog.identify).toHaveBeenCalledWith('user-a', expect.anything());
         expect(registerPushToken).toHaveBeenCalledWith('user-a');
+        expect(initRevenueCat).toHaveBeenCalledWith('user-a');
+        expect(touchLastActive).toHaveBeenCalledWith('user-a');
         await waitFor(() => {
             expect(recordActiveDay).toHaveBeenCalledWith(expect.objectContaining({ userId: 'user-a' }));
             expect(syncNotificationStateToProfile).toHaveBeenCalledWith('user-a');
@@ -362,6 +366,9 @@ describe('AuthContext anonymous sessions (UK activation W4)', () => {
         expect(registerPushToken).not.toHaveBeenCalled();
         expect(recordActiveDay).not.toHaveBeenCalled();
         expect(syncNotificationStateToProfile).not.toHaveBeenCalled();
+        // No RevenueCat customer and no "active now" for the throwaway id.
+        expect(initRevenueCat).not.toHaveBeenCalled();
+        expect(touchLastActive).not.toHaveBeenCalled();
     });
 
     it('signing out of an anonymous session keeps the analytics id so pre-sign-up events merge', async () => {

@@ -27,7 +27,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import React from 'react';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
-import { PlanOnboardingFlow } from '../components/onboarding/plan/PlanOnboardingFlow';
+import { PlanOnboardingFlow, __resetPlanScreenTracking } from '../components/onboarding/plan/PlanOnboardingFlow';
 import type { PlanDraft } from '../components/onboarding/plan/types';
 import { emptyDraft } from '../lib/plan/planDraft';
 import { addDaysIso, todayIso } from '../lib/plan/planMath';
@@ -194,6 +194,7 @@ const PICKED = { kind: 'picked', images: [{ uri: 'file:///cache/a.jpg' }] };
 
 beforeEach(() => {
     jest.clearAllMocks();
+    __resetPlanScreenTracking();
     mockSession = null;
     mockPrepare.mockResolvedValue(true);
     mockPick.mockResolvedValue(PICKED);
@@ -383,6 +384,21 @@ describe('PlanOnboardingFlow step tracking', () => {
     });
 });
 
+describe('PlanOnboardingFlow step tracking across a remount', () => {
+    it('a sign-in that remounts the flow on the save screen does not count the save screen twice', async () => {
+        const first = await renderFlow(storedDraft({ screen: 'save', paymentsMode: 'later' }));
+        await waitFor(() => expect(mockAnalytics.signupPromptViewed).toHaveBeenCalledTimes(1));
+        expect(mockAnalytics.onboardingStepViewed).toHaveBeenCalledTimes(1);
+        // The real session lands and the app root flips into the Face ID
+        // vault: the navigator remounts and the draft resumes on 'save'.
+        first.unmount();
+        await renderFlow(storedDraft({ screen: 'save', paymentsMode: 'later' }));
+        await act(async () => { await Promise.resolve(); });
+        expect(mockAnalytics.signupPromptViewed).toHaveBeenCalledTimes(1);
+        expect(mockAnalytics.onboardingStepViewed).toHaveBeenCalledTimes(1);
+    });
+});
+
 describe('PlanOnboardingFlow date step', () => {
     it("I'm not sure moves on to the spend step with a four-week target", async () => {
         const ui = await renderFlow(storedDraft({ screen: 'date', dateMode: 'target' }));
@@ -401,8 +417,19 @@ describe('PlanOnboardingFlow save after sign-in', () => {
         const onComplete = jest.fn();
         await renderFlow(storedDraft({ screen: 'save', autoSaveOnSignIn: true, paymentsMode: 'later' }), onComplete);
         await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1));
+        // The reminder step reads this: true = the plan was written to this account.
+        expect(onComplete).toHaveBeenCalledWith(true);
         expect(mockSavePlan).toHaveBeenCalledTimes(1);
         expect(mockSavePlan).toHaveBeenCalledWith('user-1', expect.objectContaining({ spendIdsSent: [] }), expect.anything());
+    });
+
+    it('tells the reminder step when the account was already onboarded (savePlan false)', async () => {
+        mockSession = REAL;
+        mockSavePlan.mockResolvedValue(false);
+        const onComplete = jest.fn();
+        await renderFlow(storedDraft({ screen: 'save', autoSaveOnSignIn: true, paymentsMode: 'later' }), onComplete);
+        await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1));
+        expect(onComplete).toHaveBeenCalledWith(false);
     });
 
     it('counts only the spends savePlan keeps', async () => {

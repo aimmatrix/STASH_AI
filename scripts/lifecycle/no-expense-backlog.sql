@@ -19,7 +19,8 @@
 --   9 Oct  gate: 2.2.7 is live (runbook §6: the iTunes lookup says 2.2.7+),
 --          because the email says "Update the app". Otherwise hold.
 --          send: change 'dry_run', true to 'dry_run', false in each chunk and
---          run the chunks in order, reading each response before the next.
+--          run the chunks in order, reading each response (by its
+--          request_id) before the next.
 --          (103 of the ~200 get the 1 Oct win-back; the 7-day marketing cap
 --          lifts 8 Oct 10:00 UTC, so sending on 9 Oct avoids 'capped' skips.)
 --
@@ -67,9 +68,12 @@ select net.http_post(
     (select coalesce(jsonb_agg(user_id order by user_id), '[]'::jsonb)
        from public.get_no_expense_backlog(now())
       where user_id < '40000000-0000-0000-0000-000000000000')),
-  timeout_milliseconds := 300000);
--- then, once it has finished:
-select status_code, content::text from net._http_response order by created desc limit 1;
+  timeout_milliseconds := 300000) as request_id;
+-- then read THIS chunk's response by the request_id the call returned (other
+-- pg_net cron jobs write to the same table all hour). No row yet = still
+-- running (about 90s for 100 ids): re-run the read until it appears.
+select status_code, timed_out, error_msg, content::text
+from net._http_response where id = <request_id>;
 
 -- ─── 2. Chunk 2: 40000000-… up to 80000000-… ────────────────────────────────
 select net.http_post(
@@ -80,9 +84,12 @@ select net.http_post(
        from public.get_no_expense_backlog(now())
       where user_id >= '40000000-0000-0000-0000-000000000000'
         and user_id <  '80000000-0000-0000-0000-000000000000')),
-  timeout_milliseconds := 300000);
--- then, once it has finished:
-select status_code, content::text from net._http_response order by created desc limit 1;
+  timeout_milliseconds := 300000) as request_id;
+-- then read THIS chunk's response by the request_id the call returned (other
+-- pg_net cron jobs write to the same table all hour). No row yet = still
+-- running (about 90s for 100 ids): re-run the read until it appears.
+select status_code, timed_out, error_msg, content::text
+from net._http_response where id = <request_id>;
 
 -- ─── 3. Chunk 3: 80000000-… up to c0000000-… ────────────────────────────────
 select net.http_post(
@@ -93,9 +100,12 @@ select net.http_post(
        from public.get_no_expense_backlog(now())
       where user_id >= '80000000-0000-0000-0000-000000000000'
         and user_id <  'c0000000-0000-0000-0000-000000000000')),
-  timeout_milliseconds := 300000);
--- then, once it has finished:
-select status_code, content::text from net._http_response order by created desc limit 1;
+  timeout_milliseconds := 300000) as request_id;
+-- then read THIS chunk's response by the request_id the call returned (other
+-- pg_net cron jobs write to the same table all hour). No row yet = still
+-- running (about 90s for 100 ids): re-run the read until it appears.
+select status_code, timed_out, error_msg, content::text
+from net._http_response where id = <request_id>;
 
 -- ─── 4. Chunk 4: c0000000-… and above ───────────────────────────────────────
 select net.http_post(
@@ -105,9 +115,12 @@ select net.http_post(
     (select coalesce(jsonb_agg(user_id order by user_id), '[]'::jsonb)
        from public.get_no_expense_backlog(now())
       where user_id >= 'c0000000-0000-0000-0000-000000000000')),
-  timeout_milliseconds := 300000);
--- then, once it has finished:
-select status_code, content::text from net._http_response order by created desc limit 1;
+  timeout_milliseconds := 300000) as request_id;
+-- then read THIS chunk's response by the request_id the call returned (other
+-- pg_net cron jobs write to the same table all hour). No row yet = still
+-- running (about 90s for 100 ids): re-run the read until it appears.
+select status_code, timed_out, error_msg, content::text
+from net._http_response where id = <request_id>;
 
 -- ─── After the 9 Oct send (read-only) ───────────────────────────────────────
 -- select count(*) from public.lifecycle_messages where touch_key = 'adhoc:no_expense_backlog:2026-10';

@@ -29,6 +29,7 @@ import { assertCronAuth } from '../_shared/cronAuth.ts';
 import {
     type CohortUser,
     type LifecycleTouch,
+    emailCtaPath,
     getEmailCopy,
     getPushCopy,
     selectDueTouches,
@@ -50,26 +51,15 @@ const ALLOWED_ORIGINS = [
 
 const APP_OPEN_URL = 'https://stashai.co.uk';
 
-// Touches whose CTA lands on a specific page of the site rather than its home.
-// /log-today opens the app's stashai://log-today route
-// (marketing-site/log-today.html). Binaries without that route (2.2.5 and
-// older, which never get the runtime-2.2.6 OTA, and a 2.2.6 install still on
-// its embedded bundle) show "This screen doesn't exist." for it.
-// email_d3_no_log goes out 68-96h after sign-up, to people who have opened
-// the app since the OTA, so it can use the route. email_d14_winback reaches
-// accounts up to 17 days old, many of them on 2.2.5, so it keeps the site
-// home until 2.2.7 is the minimum build (runbook §8 moves it with the AASA).
-const EMAIL_CTA_PATHS: Record<string, string> = {
-    email_d3_no_log: '/log-today',
-};
-
-function buildEmailCtaUrl(touchKey: string): string {
+// The CTA's page: _shared/lifecycleTouches.ts emailCtaPath (EMAIL_CTA_PATHS,
+// and the sign-up date before which /log-today falls back to the site home).
+function buildEmailCtaUrl(touchKey: string, accountAgeHours: number, now: Date): string {
     const params = new URLSearchParams({
         utm_source: 'lifecycle',
         utm_medium: 'email',
         utm_campaign: touchKey,
     });
-    return `${APP_OPEN_URL}${EMAIL_CTA_PATHS[touchKey] ?? ''}?${params.toString()}`;
+    return `${APP_OPEN_URL}${emailCtaPath(touchKey, accountAgeHours, now)}?${params.toString()}`;
 }
 
 function getCorsHeaders(req?: Request) {
@@ -237,6 +227,20 @@ interface RunSummary {
     receipts_checked: number;
     tokens_pruned: number;
     errors: string[];
+    /**
+     * Dry run only: every touch that is due, as ids and touch keys (never an
+     * address). Nothing is claimed, sent or pruned. An email listed here still
+     * goes through the send gate (cap, consent, suppression) on a real run.
+     */
+    dry_run?: boolean;
+    due?: Array<{ user_id: string; channel: 'push' | 'email'; touch: string }>;
+}
+
+interface RunOptions {
+    /** List what is due instead of sending it (runbook 3.3 preview). */
+    dryRun?: boolean;
+    /** Dry run only: the UTC hour to preview push slots for (default: now). */
+    utcHour?: number;
 }
 
 // Inactivity win-back ladder kill-switch. OFF by default: with this unset the
@@ -250,26 +254,33 @@ function isInactivityEnabled(): boolean {
     return v === 'true' || v === '1';
 }
 
-async function runLifecycleJob(serviceClient: SupabaseClient): Promise<RunSummary> {
+async function runLifecycleJob(serviceClient: SupabaseClient, opts: RunOptions = {}): Promise<RunSummary> {
+    const dryRun = opts.dryRun === true;
     const now = new Date();
-    const nowUtcHour = now.getUTCHours();
+    const nowUtcHour = dryRun && Number.isInteger(opts.utcHour) && opts.utcHour! >= 0 && opts.utcHour! <= 23
+        ? opts.utcHour!
+        : now.getUTCHours();
     const inactivityEnabled = isInactivityEnabled();
     const summary: RunSummary = {
         cohort: 0, push_sent: 0, email_sent: 0, email_results: {}, skipped: 0,
         email_enabled: false, inactivity_enabled: inactivityEnabled,
         receipts_checked: 0, tokens_pruned: 0, errors: [],
+        ...(dryRun ? { dry_run: true, due: [] } : {}),
     };
 
     // Reconcile earlier sends before this run: fetch Expo receipts for
     // tickets ≥15 min old (from ALL notify-* functions, which record into
     // push_tickets via the shared sender) and prune DeviceNotRegistered
-    // tokens. Best-effort — a sweep failure never blocks the drip.
-    try {
-        const sweep = await sweepPushReceipts(serviceClient);
-        summary.receipts_checked = sweep.checked;
-        summary.tokens_pruned += sweep.pruned;
-    } catch (err) {
-        summary.errors.push(`receipt sweep: ${getErrorMessage(err)}`);
+    // tokens. Best-effort — a sweep failure never blocks the drip. A dry run
+    // changes nothing, so it skips this too.
+    if (!dryRun) {
+        try {
+            const sweep = await sweepPushReceipts(serviceClient);
+            summary.receipts_checked = sweep.checked;
+            summary.tokens_pruned += sweep.pruned;
+        } catch (err) {
+            summary.errors.push(`receipt sweep: ${getErrorMessage(err)}`);
+        }
     }
 
     const cohort = await fetchCohort(serviceClient, now.toISOString(), inactivityEnabled);
@@ -300,16 +311,19 @@ async function runLifecycleJob(serviceClient: SupabaseClient): Promise<RunSummar
         if (user.has_push && tokens.length > 0) {
             const duePush = selectDueTouches(user, { channel: 'push', sentKeys: pushSentKeys, nowUtcHour, includeInactivity: inactivityEnabled });
             const touch = duePush[0];
-            if (touch) {
+            if (touch && dryRun) {
+                summary.due!.push({ user_id: user.user_id, channel: 'push', touch: touch.key });
+            } else if (touch) {
                 await trySendPush(serviceClient, user, touch, tokens, summary);
             }
         }
 
         // ── Email (may be more than one, but windows make that rare) ────────
-        if (emailEnabled && user.email) {
+        if ((emailEnabled || dryRun) && user.email) {
             const dueEmail = selectDueTouches(user, { channel: 'email', sentKeys: emailSentKeys });
             for (const touch of dueEmail) {
-                await trySendEmail(serviceClient, user, touch, summary);
+                if (dryRun) summary.due!.push({ user_id: user.user_id, channel: 'email', touch: touch.key });
+                else await trySendEmail(serviceClient, user, touch, summary, now);
             }
         }
     }
@@ -362,6 +376,8 @@ async function trySendEmail(
     user: CohortUser,
     touch: LifecycleTouch,
     summary: RunSummary,
+    /** The run's clock: the cohort's account_age_hours is relative to it. */
+    now: Date,
 ): Promise<void> {
     if (!user.email) return;
     const claim = await claimTouch(serviceClient, user.user_id, touch.key, 'email');
@@ -388,7 +404,7 @@ async function trySendEmail(
             heading: copy.heading,
             paragraphs: copy.body,
             cta: copy.cta,
-            ctaUrl: buildEmailCtaUrl(touch.key),
+            ctaUrl: buildEmailCtaUrl(touch.key, user.account_age_hours, now),
             touchKey: touch.key,
             emailClass: 'marketing',
             // The claim row above is the dedupe; the gate refreshes it on send.
@@ -429,8 +445,20 @@ Deno.serve(async (req: Request) => {
         const unauthorized = await assertCronAuth(req, 'LIFECYCLE_CRON_SECRET', 'lifecycle-push');
         if (unauthorized) return unauthorized;
 
+        // The cron posts no options. `{"dry_run": true}` (optionally with
+        // "utc_hour") lists what is due without claiming or sending anything.
+        let options: RunOptions = {};
+        try {
+            const body = await req.json() as { dry_run?: unknown; utc_hour?: unknown } | null;
+            if (body && body.dry_run === true) {
+                options = { dryRun: true, utcHour: typeof body.utc_hour === 'number' ? body.utc_hour : undefined };
+            }
+        } catch {
+            // No or non-JSON body: a normal run.
+        }
+
         const serviceClient = createServiceClient();
-        const summary = await runLifecycleJob(serviceClient);
+        const summary = await runLifecycleJob(serviceClient, options);
         return json(summary, 200, req);
     } catch (err) {
         const message = getErrorMessage(err);

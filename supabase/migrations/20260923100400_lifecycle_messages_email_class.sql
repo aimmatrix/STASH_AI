@@ -10,7 +10,8 @@
 --   _shared/email.ts's 7-day marketing cap counts rows WHERE
 --   email_class = 'marketing'. The class is set by the BEFORE INSERT trigger
 --   below from the touch key, so rows written by functions that have not been
---   redeployed yet are classified too, and existing rows are backfilled.
+--   redeployed yet are classified too, and existing rows are backfilled on
+--   the first apply only (a re-run skips the backfill, see below).
 --   After this, an email row with a NULL class is a lifecycle-push claim that
 --   was kept although nothing was sent (suppressed, opted out, unconfirmed):
 --   lifecycle-push clears the class so the cap and the metrics skip it.
@@ -118,17 +119,31 @@ BEGIN
 END
 $$;
 
+-- ─── Backfill existing email rows: the FIRST apply only ─────────────────────
+-- Runs only while the trigger below does not exist yet. Once the new
+-- lifecycle-push is live, a NULL class means "claim kept, nothing sent", and
+-- the cap and the effect metric rely on it, so a re-run of this file must
+-- never turn those rows back into 'marketing'.
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_trigger
+        WHERE tgrelid = 'public.lifecycle_messages'::regclass
+          AND tgname = 'trg_lifecycle_messages_classify'
+    ) THEN
+        UPDATE public.lifecycle_messages
+        SET email_class = public.lifecycle_message_email_class(touch_key)
+        WHERE channel = 'email'
+          AND email_class IS NULL;
+    END IF;
+END
+$$;
+
 DROP TRIGGER IF EXISTS trg_lifecycle_messages_classify ON public.lifecycle_messages;
 CREATE TRIGGER trg_lifecycle_messages_classify
     BEFORE INSERT ON public.lifecycle_messages
     FOR EACH ROW
     EXECUTE FUNCTION public.lifecycle_messages_classify();
-
--- ─── Backfill existing email rows ───────────────────────────────────────────
-UPDATE public.lifecycle_messages
-SET email_class = public.lifecycle_message_email_class(touch_key)
-WHERE channel = 'email'
-  AND email_class IS NULL;
 
 -- ─── Indexes ────────────────────────────────────────────────────────────────
 -- The cap query: user + channel + recent sent_at.

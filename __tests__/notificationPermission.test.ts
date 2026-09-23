@@ -72,6 +72,10 @@ describe('permissionStateOf', () => {
         [{ granted: false, status: 'undetermined', ios: null }, 'none'],
         [{ granted: false, status: 'denied', ios: { status: 1 } }, 'denied'],
         [{ status: 'denied' }, 'denied'],
+        [{ status: 'denied', canAskAgain: false }, 'denied'],
+        // Android 13+: never asked (or refused once) is 'denied' + canAskAgain,
+        // and the OS dialog can still appear.
+        [{ status: 'denied', granted: false, canAskAgain: true }, 'none'],
         [{ status: 'undetermined' }, 'none'],
     ])('%j → %s', (input, expected) => {
         expect(permissionStateOf(input as never)).toBe(expected);
@@ -150,9 +154,19 @@ describe('requestFullPermission', () => {
         expect(requestPerms).toHaveBeenCalledWith();
     });
 
+    it('shows the Android 13 dialog for a never-asked app (denied + canAskAgain)', async () => {
+        platform.OS = 'android';
+        getPerms.mockResolvedValue({ status: 'denied', granted: false, canAskAgain: true });
+        requestPerms.mockResolvedValueOnce({ status: 'granted', granted: true, canAskAgain: true });
+        await expect(getNotificationPermissionState()).resolves.toBe('none');
+        await expect(requestFullPermission()).resolves.toBe('full');
+        expect(requestPerms).toHaveBeenCalledWith();
+    });
+
     it.each([
         [{ status: 'granted', granted: true }, 'full'],
         [{ status: 'denied', granted: false }, 'denied'],
+        [{ status: 'denied', granted: false, canAskAgain: false }, 'denied'],
     ])('does not prompt when already decided (%j)', async (perms, expected) => {
         getPerms.mockResolvedValue(perms);
         await expect(requestFullPermission()).resolves.toBe(expected);

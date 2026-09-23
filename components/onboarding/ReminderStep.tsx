@@ -10,13 +10,20 @@
 // means the step finishes without rendering. Android has no quiet level: the
 // state stays 'none' until "Allow" shows the Android 13 prompt.
 //
-// Only a NEW account gets here with something to do (D4: existing accounts
-// keep the one-off check-in). PlanOnboardingFlow also completes through this
-// step when savePlan finds the account already onboarded (a returning user
-// who signed in on the save screen), so an account past its first days
-// (lib/firstDaysGate) finishes at once without asking or scheduling anything.
-// So does an account that already has a reminder stored on this device: its
-// choice stands, and Home's focus restore reschedules it.
+// Only an account that has just finished onboarding gets here with something
+// to do (D4: accounts that were already onboarded keep the one-off check-in).
+// PlanOnboardingFlow also completes through this step when savePlan finds the
+// account already onboarded (a returning user who signed in on the save
+// screen); it passes `planSaved = false` and the step finishes at once without
+// asking or scheduling anything. So does an account that already has a
+// reminder stored on this device: its choice stands, and Home's focus restore
+// reschedules it. Account age plays no part: a half-onboarded account from
+// weeks ago that finishes the plan now gets the reminder and the ask like a
+// new one (it is also outside the lifecycle cohort's 18 days).
+//
+// The step counts against Home's pre-prompt budget only once the student
+// answers it (Allow or Not now). An app killed on this step reopens on Home,
+// which sets up the quiet reminder and can still offer the full ask once.
 //
 // Departures from BUILD_SPEC §6 W4.6/W4.7, listed for the W11 runbook and
 // the user's sign-off:
@@ -37,7 +44,6 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { useAuth } from '../../context/AuthContext';
 import { Analytics } from '../../lib/analytics';
-import { isInFirstDays } from '../../lib/firstDaysGate';
 import { DEFAULT_REMINDER, ensureDefaultLoggingReminder, loadLoggingReminder } from '../../lib/loggingReminder';
 import {
     canDeliver,
@@ -54,6 +60,8 @@ import { tf } from './plan/ui/format';
 import { planStyles as p } from './plan/ui/planStyles';
 
 export interface ReminderStepProps {
+    /** savePlan's answer: false = the account was already onboarded, nothing to set up. */
+    planSaved: boolean;
     onFinish(): void;
 }
 
@@ -67,11 +75,10 @@ function trackStep(action: Action, state: NotificationPermissionState) {
     }
 }
 
-export function ReminderStep({ onFinish }: ReminderStepProps) {
+export function ReminderStep({ planSaved, onFinish }: ReminderStepProps) {
     const { user } = useAuth();
     // An anonymous session never owns a reminder or a push token.
     const userId = user && user.is_anonymous !== true ? user.id : undefined;
-    const createdAt = user?.created_at;
     const [state, setState] = useState<NotificationPermissionState | null>(null);
     const [busy, setBusy] = useState(false);
 
@@ -90,11 +97,10 @@ export function ReminderStep({ onFinish }: ReminderStepProps) {
         if (!userId) { finish(); return; }
         let alive = true;
         (async () => {
-            // Nothing to set up: an account past its first days (D4), or one
-            // whose reminder choice is already stored on this device.
-            const alreadySet = isInFirstDays(createdAt)
-                ? (await loadLoggingReminder(userId).catch(() => null)) !== null
-                : true;
+            // Nothing to set up: an account that was already onboarded (D4),
+            // or one whose reminder choice is already stored on this device.
+            const alreadySet = !planSaved
+                || (await loadLoggingReminder(userId).catch(() => null)) !== null;
             if (alreadySet) {
                 const current = await getNotificationPermissionState();
                 if (!alive) return;
@@ -102,9 +108,6 @@ export function ReminderStep({ onFinish }: ReminderStepProps) {
                 finish();
                 return;
             }
-            // This screen is the notification ask; count it against the same
-            // budget as Home's pre-prompt so the two never double up.
-            await recordPrepromptShown();
             const s = await ensureDefaultLoggingReminder(userId, { askQuiet: true });
             // Quiet permission arrived after AuthContext's sign-in attempt, so
             // register now; lifecycle pushes read push_tokens.
@@ -122,13 +125,16 @@ export function ReminderStep({ onFinish }: ReminderStepProps) {
             if (alive) finish();
         });
         return () => { alive = false; };
-    }, [userId, createdAt, finish]);
+    }, [userId, planSaved, finish]);
 
     const allow = useCallback(async () => {
         if (!userId || busy) return;
         setBusy(true);
         let s: NotificationPermissionState = state ?? 'none';
         try {
+            // This screen is the notification ask; once answered it counts
+            // against Home's pre-prompt budget so the two never double up.
+            await recordPrepromptShown();
             s = await requestFullPermission();
             if (canDeliver(s)) {
                 // A no-op restore when the quiet default is already stored;
@@ -147,6 +153,7 @@ export function ReminderStep({ onFinish }: ReminderStepProps) {
     const notNow = useCallback(() => {
         if (busy) return;
         trackStep('not_now', state ?? 'none');
+        void recordPrepromptShown().catch(() => {});
         finish();
     }, [busy, state, finish]);
 

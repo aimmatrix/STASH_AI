@@ -23,9 +23,9 @@
  * person, which merges into whoever signs up next on it.
  */
 
-import * as Localization from 'expo-localization';
 import { setPersonProps } from './analytics';
 import { marketFor } from './market';
+import { posthog } from './posthog';
 import { supabase } from './supabase';
 import { getDeviceTimezone } from './timezoneSync';
 
@@ -72,6 +72,10 @@ async function readProfileTraits(userId: string): Promise<ProfileTraits | null> 
 
 function deviceRegionCode(): string | null {
     try {
+        // Required here, not at the top: AuthContext imports this module, and
+        // a native module at import time would load in everything that does.
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const Localization = require('expo-localization') as typeof import('expo-localization');
         return present(Localization.getLocales()[0]?.regionCode);
     } catch {
         return null;
@@ -93,6 +97,28 @@ export async function syncAnalyticsTraits(userId: string): Promise<void> {
             market,
             ...(typeof profile?.is_internal === 'boolean' ? { is_internal: profile.is_internal } : {}),
         });
+    } catch {
+        // Analytics must never crash the app.
+    }
+}
+
+/**
+ * The DEVICE's market as a PostHog super property, `market_device`, sent with
+ * every event from now on. `market` above is a person property set only after
+ * a real sign-in, so people who quit onboarding before the save screen never
+ * get one; the onboarding funnel ("which screen people quit on", UK sign-ups
+ * only) is split by this instead. Device only (timezone, then locale region),
+ * the same table as marketFor. Registered at launch (app/_layout.tsx) and
+ * again after posthog.reset() clears super properties (AuthContext sign-out).
+ * Never throws.
+ */
+export function registerDeviceMarket(): void {
+    try {
+        const market_device = marketFor({ timezone: getDeviceTimezone(), regionCode: deviceRegionCode() });
+        const pending = posthog.register({ market_device }) as unknown;
+        if (pending && typeof (pending as Promise<void>).catch === 'function') {
+            (pending as Promise<void>).catch(() => {});
+        }
     } catch {
         // Analytics must never crash the app.
     }

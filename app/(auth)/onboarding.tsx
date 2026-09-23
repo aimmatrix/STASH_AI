@@ -11,11 +11,12 @@ import { markWhatsNewSeen } from '../../lib/whatsNew';
 const OnboardingScreen = () => {
     const router = useRouter();
     // The plan is saved to a real account before 'remind': the reminder step
-    // sets up the daily 8:30pm reminder for a NEW account, then lands on Home.
-    // PlanOnboardingFlow also completes here when the account had already
-    // finished onboarding (savePlan returned false); ReminderStep finishes at
-    // once for an account past its first days, so D4 holds.
+    // sets up the daily 8:30pm reminder for the account that just finished
+    // onboarding, then lands on Home. PlanOnboardingFlow also completes here
+    // when the account had already finished onboarding (savePlan returned
+    // false); ReminderStep finishes at once for that one, so D4 holds.
     const [step, setStep] = useState<'plan' | 'remind'>('plan');
+    const [planSaved, setPlanSaved] = useState(false);
     const { setHasCompletedOnboarding } = useAuth();
 
     const handleComplete = () => {
@@ -44,8 +45,8 @@ const OnboardingScreen = () => {
                 // (Math.max(insets.bottom, 34)). BUILD_SPEC §6 W4.6 wrote all
                 // edges, which would pad the home indicator twice; a single
                 // bottom inset here is intended, not a regression.
-                ? <SafeAreaView style={{ flex: 1 }} edges={['top']}><ReminderStep onFinish={handleComplete} /></SafeAreaView>
-                : <PlanOnboardingFlow onComplete={() => setStep('remind')} />}
+                ? <SafeAreaView style={{ flex: 1 }} edges={['top']}><ReminderStep planSaved={planSaved} onFinish={handleComplete} /></SafeAreaView>
+                : <PlanOnboardingFlow onComplete={(saved) => { setPlanSaved(saved); setStep('remind'); }} />}
         </View>
     );
 };

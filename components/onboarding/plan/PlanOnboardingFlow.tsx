@@ -138,8 +138,26 @@ const SPEND_SCAN_MESSAGES = {
 } as const;
 
 export interface PlanOnboardingFlowProps {
-    /** Called once the plan is on the server and the draft has been cleared. */
-    onComplete: () => void;
+    /**
+     * Called once the plan is on the server and the draft has been cleared.
+     * `saved` is savePlan's answer: false = the account had already finished
+     * onboarding (a returning user who signed in on the save screen), so
+     * nothing was written.
+     */
+    onComplete: (saved: boolean) => void;
+}
+
+/**
+ * The screen the last step-viewed event was sent for, kept outside the
+ * component. The sign-in that lands on the save screen flips the app root
+ * into the Face ID vault, which remounts this flow; the resumed 'save' screen
+ * must not count a second onboarding_step_viewed / signup_prompt_viewed.
+ */
+let lastTrackedScreen: PlanScreen | null = null;
+
+/** Test hook: forget the last tracked screen. */
+export function __resetPlanScreenTracking(): void {
+    lastTrackedScreen = null;
 }
 
 export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
@@ -238,12 +256,11 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     // so forward moves that patched the screen directly were never counted and
     // the funnel only saw people going back. revealInfo is refreshed on every
     // render below, so the reveal event describes the number actually shown.
-    const tracked = useRef<PlanScreen | null>(null);
     const revealInfo = useRef({ framing: 'missing', has_rent: false, has_overdraft: false, has_spends: false });
     useEffect(() => {
         const s = draft?.screen;
-        if (!s || tracked.current === s) return;
-        tracked.current = s;
+        if (!s || lastTrackedScreen === s) return;
+        lastTrackedScreen = s;
         try {
             Analytics.onboardingStepViewed({ step: s, index: PLAN_SCREEN_ORDER.indexOf(s), pre_auth: s !== 'save' });
             if (s === 'reveal') Analytics.onboardingRevealViewed(revealInfo.current);
@@ -629,7 +646,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                 void bumpLoggingStreak(userId).catch(() => { /* best-effort */ });
             }
             try { Analytics.onboardingCompleted(); } catch { /* best-effort */ }
-            onComplete();
+            onComplete(saved);
         } catch {
             setSaveFailed(true);
         } finally {

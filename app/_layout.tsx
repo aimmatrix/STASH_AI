@@ -14,6 +14,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Linking, Modal, Platform, View } from 'react-native';
 import { UsernameForm } from '../components/UsernameGate';
+import { UsernamePromptHost } from '../components/UsernamePromptHost';
 import { InvitesBanner } from '../components/InvitesBanner';
 import { GoalInviteCard } from '../components/GoalInviteCard';
 import { presentGoalInviteCard } from '../lib/goalInviteStore';
@@ -53,6 +54,7 @@ import { AuthTimeoutBanner } from '../components/AuthTimeoutBanner';
 import { AuthProvider, useAuth } from '../context/AuthContext';
 import { BiometricUnlockProvider, useBiometricUnlock } from '../context/BiometricUnlockContext';
 import { useInAppChatNotifier } from '../hooks/useInAppChatNotifier';
+import { useInFirstDays } from '../hooks/useInFirstDays';
 import { CurrencyProvider } from '../context/CurrencyContext';
 import { IncomeModeProvider } from '../hooks/useIncomeMode';
 import { LanguageProvider } from '../context/LanguageContext';
@@ -80,7 +82,7 @@ import {
 } from '../lib/notificationTap';
 import { shouldShowUsernameGate } from '../lib/usernameGate';
 import { refreshScanAllowance } from '../lib/scanAllowance';
-import { syncAnalyticsTraits } from '../lib/analyticsTraits';
+import { registerDeviceMarket, syncAnalyticsTraits } from '../lib/analyticsTraits';
 import "../global.css";
 // Storage key for a pending split-bill invite. Read by app/join-split/[code]
 // or the split-bill list screen after auth completes.
@@ -645,7 +647,13 @@ export function VaultGatedEntryModals({
 }
 
 function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
-  const { isLoading, user } = useAuth();
+  const { isLoading, user, hasCompletedOnboarding } = useAuth();
+  // The Face ID vault's default lock waits out onboarding and the first 72h
+  // (lib/vaultLockPolicy): no prompt on the save or reminder step. Unknown
+  // onboarding state (null while the profile loads) is not quiet, so an
+  // established account never shows its content before the lock.
+  const inFirstDays = useInFirstDays();
+  const vaultQuietStart = hasCompletedOnboarding === false || inFirstDays;
   const { notifyUnlock } = useBiometricUnlock();
   useInAppChatNotifier();
   // Effects key on these, never on the `user` object (re-issued on every token
@@ -753,12 +761,14 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
   const timezoneSyncedForRef = useRef<string | null>(null);
   const realUserSyncedForRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!userId) return;
+    // An anonymous (onboarding scan) session writes nothing to its profile:
+    // the throwaway id is left behind at sign-up.
+    if (!userId || userIsAnonymous) return;
     if (timezoneSyncedForRef.current !== userId) {
       timezoneSyncedForRef.current = userId;
       syncProfileTimezone(userId).catch(() => {});
     }
-    if (userIsAnonymous || realUserSyncedForRef.current === userId) return;
+    if (realUserSyncedForRef.current === userId) return;
     realUserSyncedForRef.current = userId;
     refreshScanAllowance(userId).catch(() => {});
     syncAnalyticsTraits(userId).catch(() => {});
@@ -1071,6 +1081,10 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
         onCloseQuickSubscription={() => setQuickSubscriptionVisible(false)}
       />
       <RoundupToast />
+      {/* An invite share with no username asks for one here (D17 moved the
+          ask from sign-up to the first share; lib/usernamePrompt.ts). Real
+          accounts only: the anonymous scan session never shares. */}
+      {realUserId ? <UsernamePromptHost /> : null}
     </>
   );
 
@@ -1080,7 +1094,7 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
   const vaulted = !!user && user.is_anonymous !== true;
   if (vaulted) {
     return (
-      <BiometricVault splashFinished={splashFinished} onUnlock={notifyUnlock}>
+      <BiometricVault splashFinished={splashFinished} onUnlock={notifyUnlock} quietStart={vaultQuietStart}>
         {content}
         {modal}
       </BiometricVault>
@@ -1099,6 +1113,10 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
     </>
   );
 }
+
+// Before any screen mounts, so the first onboarding event already carries
+// market_device (lib/analyticsTraits). Never throws.
+registerDeviceMarket();
 
 export default function RootLayout() {
   // Fonts load in parallel behind the animated splash; we no longer gate any

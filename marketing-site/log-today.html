@@ -84,6 +84,8 @@ h1 { font-family: var(--display); font-weight: 600; letter-spacing: -0.02em; fon
 .btn-block:hover { transform: translateY(-2px); box-shadow: 0 16px 44px rgba(16,185,129,0.4), inset 0 1px 0 rgba(255,255,255,0.28); }
 .btn-block:active { transform: scale(0.98); }
 
+[hidden] { display: none !important; }
+
 .store-link { font-size: 0.9rem; color: var(--ink-2); text-decoration: underline; text-underline-offset: 3px; padding: 8px 4px; }
 .store-link:hover { color: var(--em-bright); }
 
@@ -122,6 +124,8 @@ footer nav a:hover { color: var(--em-bright); }
 
     <!-- The one action. Never fired automatically: only a tap opens the app. -->
     <button class="btn-block" id="open-app-btn" type="button">Open Stash</button>
+    <!-- Desktop mail: the app link can only open on a phone. -->
+    <p class="subhead" id="desktop-note" hidden>Open this email on your phone to go straight to Stash.</p>
 
     <a class="store-link" href="https://apps.apple.com/app/id6760971684" rel="noopener">Get Stash on the App Store</a>
   </div>
@@ -141,28 +145,21 @@ footer nav a:hover { color: var(--em-bright); }
 <script>
   (function () {
     var DEEP_LINK = 'stashai://log-today';
-    var STORE_URL = 'https://apps.apple.com/app/id6760971684';
-    var fallbackTimer = null;
-
-    // If the app opened, this page is hidden: cancel the App Store fallback.
-    function cancelFallback() {
-      if (fallbackTimer !== null) { clearTimeout(fallbackTimer); fallbackTimer = null; }
-    }
-    document.addEventListener('visibilitychange', function () { if (document.hidden) cancelFallback(); });
-    window.addEventListener('pagehide', cancelFallback);
-
+    // No automatic App Store jump. A timer cannot tell "the app is not
+    // installed" from "iOS is still showing its Open in Stash? sheet", and the
+    // store's Open button starts the app at its root, not here. The store link
+    // is on the page for anyone who needs it.
+    // Same test as reset-password.html: on desktop the app link can never open.
+    var isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent || '');
     var openBtn = document.getElementById('open-app-btn');
+    if (!isMobile) {
+      if (openBtn) openBtn.hidden = true;
+      var note = document.getElementById('desktop-note');
+      if (note) note.hidden = false;
+      return;
+    }
     if (openBtn) {
       openBtn.addEventListener('click', function () {
-        cancelFallback();
-        var clickedAt = Date.now();
-        // Still here after 1.5s means the app did not open: go to the App Store.
-        // The elapsed-time check skips the jump when the timer only fires after
-        // the visitor comes back from the app (timers pause in the background).
-        fallbackTimer = setTimeout(function () {
-          fallbackTimer = null;
-          if (!document.hidden && Date.now() - clickedAt < 2500) window.location.href = STORE_URL;
-        }, 1500);
         window.location.href = DEEP_LINK;
       });
     }

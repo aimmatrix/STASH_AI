@@ -23,21 +23,22 @@
  *  - SDK 7 uses manual startup: init() → registerSessionReadyListener() →
  *    start() from inside that callback. start() is what actually sends the
  *    install/session.
- *  - No App Tracking Transparency prompt (BUILD_SPEC D16, 2026-09-23). It used
- *    to pop over the Welcome screen at splash end; there is no paid acquisition
- *    to optimise, so the SDK starts without the IDFA. The helper below is kept,
- *    not called, so undoing D16 is one line: `await requestTrackingPermission();`
- *    in initAppsFlyer, right after init() and before the start() promise (plus
- *    flipping the D16 tests in __tests__/appsflyerNativeGuard.test.ts).
- *    The native config is NOT in this file and still declares tracking:
- *    app.json's privacy manifest (NSPrivacyTracking, the AppsFlyer
- *    NSPrivacyTrackingDomains) and app.config.js's expo-tracking-transparency
- *    plugin. On iOS 17+, requests to declared tracking domains fail unless ATT
- *    was granted, so with the prompt gone, AppsFlyer traffic from a binary that
- *    embeds this bundle is expected to be blocked (verify on a release device);
- *    declaring tracking without asking is also a common App Review rejection. appsflyerNativeGuard fails once
- *    app.json's version moves past 2.2.6 (the first native build that embeds
- *    this bundle) until the two agree.
+ *  - App Tracking Transparency (BUILD_SPEC D16, 2026-09-23) follows the
+ *    BINARY, never the bundle. A binary whose native config declares tracking
+ *    (app.json's privacy manifest NSPrivacyTracking + the AppsFlyer
+ *    NSPrivacyTrackingDomains, NSUserTrackingUsageDescription, and
+ *    app.config.js's expo-tracking-transparency plugin) must ask: on iOS 17+
+ *    requests to declared tracking domains fail unless ATT was granted, and
+ *    declaring tracking without asking is a common App Review rejection.
+ *    Every binary up to LAST_TRACKING_DECLARED_NATIVE_VERSION (2.2.6) declares
+ *    it, so an OTA of this bundle to those binaries keeps asking. That costs
+ *    nothing: their embedded bundle already asked at first launch, so the
+ *    call returns the stored answer without a prompt. D16 (no prompt) takes
+ *    effect from the first native build past it, which must stop declaring
+ *    tracking: __tests__/appsflyerNativeGuard.test.ts fails once app.json's
+ *    version is past LAST_TRACKING_DECLARED_NATIVE_VERSION while the privacy
+ *    manifest still declares tracking. Undoing D16 = raise the constant and
+ *    keep the declaration.
  *  - Events fired before start() are queued (bounded) and flushed on start,
  *    so a conversion during a cold-start race is not silently dropped.
  *  - Nothing in here may throw into a caller. Attribution failing is never a
@@ -136,8 +137,47 @@ function warn(message: string, err?: unknown): void {
 // ─── ATT ─────────────────────────────────────────────────────────────────────
 
 /**
- * Ask for App Tracking Transparency. NOT CALLED today (D16: no tracking prompt);
- * kept so restoring the prompt is one line in initAppsFlyer. Asking needs
+ * The newest native app version whose binary still declares tracking (see the
+ * header). The shipped 2.2.6 binary does; D16 drops the declaration, and the
+ * prompt, from the next native build.
+ */
+export const LAST_TRACKING_DECLARED_NATIVE_VERSION = '2.2.6';
+
+/** Negative, zero or positive, like a comparator. Dotted numeric versions only. */
+function compareVersions(a: string, b: string): number {
+  const pa = a.split('.').map(Number);
+  const pb = b.split('.').map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (d !== 0) return d;
+  }
+  return 0;
+}
+
+/**
+ * PURE. Does the running binary declare tracking, so AppsFlyer needs the ATT
+ * answer? Unknown or malformed versions read as no (a real build always has
+ * one; never prompt from a binary that may lack the purpose string).
+ */
+export function binaryDeclaresTracking(nativeVersion: string | null | undefined): boolean {
+  if (typeof nativeVersion !== 'string' || !/^\d+(\.\d+)*$/.test(nativeVersion.trim())) return false;
+  return compareVersions(nativeVersion.trim(), LAST_TRACKING_DECLARED_NATIVE_VERSION) <= 0;
+}
+
+/** CFBundleShortVersionString of the running binary (not the OTA bundle). Null when unreadable. */
+function readNativeAppVersion(): string | null {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const Application = require('expo-application') as { nativeApplicationVersion?: string | null };
+    return Application?.nativeApplicationVersion ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Ask for App Tracking Transparency. Called from initAppsFlyer only on a
+ * binary that declares tracking (binaryDeclaresTracking). Asking needs
  * NSUserTrackingUsageDescription in the binary being asked from.
  *
  * Resolves immediately (without prompting) when the user has already answered,
@@ -166,8 +206,9 @@ export async function requestTrackingPermission(): Promise<'granted' | 'denied' 
 /**
  * Idempotent. Safe to call from more than one place and on every mount.
  *
- * Call it once the app is interactive rather than at module load. It never
- * shows a system prompt (D16).
+ * Call it once the app is interactive rather than at module load. It asks for
+ * tracking only on a binary that declares it (see the header); the binaries
+ * that do already asked at first launch, so in practice no prompt shows.
  */
 export function initAppsFlyer(): Promise<void> {
   if (initPromise) return initPromise;
@@ -190,6 +231,10 @@ export function initAppsFlyer(): Promise<void> {
       if (__DEV__) await instance.enableDebug({ enabled: true });
 
       await instance.init({ devKey: devKey!, appId: appId! });
+
+      // D16 follows the binary: one that declares tracking must ask, or its
+      // AppsFlyer traffic is blocked (iOS 17+) and App Review can reject it.
+      if (binaryDeclaresTracking(readNativeAppVersion())) await requestTrackingPermission();
 
       await new Promise<void>((resolve) => {
         let settled = false;

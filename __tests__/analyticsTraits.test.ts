@@ -32,7 +32,12 @@ jest.mock('expo-localization', () => ({
     getLocales: () => mockLocales(),
 }));
 
-import { syncAnalyticsTraits } from '../lib/analyticsTraits';
+const mockRegister = jest.fn();
+jest.mock('../lib/posthog', () => ({
+    posthog: { register: (...args: unknown[]) => mockRegister(...args) },
+}));
+
+import { registerDeviceMarket, syncAnalyticsTraits } from '../lib/analyticsTraits';
 
 function profileReturns(result: { data: unknown; error: unknown }) {
     mockMaybeSingle.mockResolvedValue(result);
@@ -182,5 +187,39 @@ describe('syncAnalyticsTraits', () => {
                 .toBeLessThan(mockGetSession.mock.invocationCallOrder[0]);
             expect(mockSetPersonProps).toHaveBeenCalledWith({ market: 'uk', is_internal: false });
         });
+    });
+});
+
+describe('registerDeviceMarket (market_device super property)', () => {
+    it('registers the device market so pre-sign-up onboarding events carry it', () => {
+        mockTimezone.mockReturnValue('Europe/London');
+        registerDeviceMarket();
+        expect(mockRegister).toHaveBeenCalledWith({ market_device: 'uk' });
+    });
+
+    it('falls back to the locale region, then unknown', () => {
+        mockTimezone.mockReturnValue(null);
+        mockLocales.mockReturnValue([{ regionCode: 'GB' }]);
+        registerDeviceMarket();
+        expect(mockRegister).toHaveBeenLastCalledWith({ market_device: 'uk' });
+        mockLocales.mockReturnValue([]);
+        registerDeviceMarket();
+        expect(mockRegister).toHaveBeenLastCalledWith({ market_device: 'unknown' });
+    });
+
+    it('never throws', () => {
+        mockRegister.mockImplementationOnce(() => { throw new Error('storage'); });
+        expect(() => registerDeviceMarket()).not.toThrow();
+        mockRegister.mockReturnValueOnce(Promise.reject(new Error('async')));
+        expect(() => registerDeviceMarket()).not.toThrow();
+    });
+
+    it('is registered before any screen mounts and again after a sign-out reset', () => {
+        const fs = jest.requireActual('fs') as typeof import('fs');
+        const path = jest.requireActual('path') as typeof import('path');
+        const layout = fs.readFileSync(path.join(__dirname, '..', 'app', '_layout.tsx'), 'utf8');
+        expect(layout).toMatch(/\nregisterDeviceMarket\(\);\n\nexport default function RootLayout\(\)/);
+        const auth = fs.readFileSync(path.join(__dirname, '..', 'context', 'AuthContext.tsx'), 'utf8');
+        expect(auth).toMatch(/posthog\.reset\(\);[\s\S]{0,400}registerDeviceMarket\(\);/);
     });
 });

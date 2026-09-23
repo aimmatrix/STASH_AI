@@ -8,7 +8,8 @@ import { invokeAuthedFunction } from '../lib/functionAuth';
 import { checkAndProcessPayday, PaydayResult, submitHourlyHours } from '../lib/paydayTrigger';
 import { PaydaySuccessModal } from './PaydaySuccessModal';
 import { HourlyHoursModal } from './HourlyHoursModal';
-import { getBiometricLockEnabled, onBiometricLockChange } from '../lib/biometricPrefs';
+import { getBiometricLockSetting, onBiometricLockChange, type BiometricLockSetting } from '../lib/biometricPrefs';
+import { vaultLockApplies } from '../lib/vaultLockPolicy';
 import { authenticateOwner } from '../lib/ownerAuthentication';
 import { useIncomeMode } from '../hooks/useIncomeMode';
 import { onHourlyHoursPrompt } from '../lib/hourlyPayPromptEvents';
@@ -22,15 +23,31 @@ interface BiometricVaultProps {
     splashFinished: boolean;
     /** Called once each time the vault transitions from locked → unlocked. */
     onUnlock?: () => void;
+    /**
+     * The account is still onboarding or in its first 72h
+     * (lib/vaultLockPolicy.isVaultQuietStart). The default lock waits it out:
+     * no Face ID prompt on the save or reminder step, or in front of a
+     * first-week reminder tap. A lock chosen in Profile still applies.
+     */
+    quietStart?: boolean;
 }
 
-export function BiometricVault({ children, splashFinished, onUnlock }: BiometricVaultProps) {
-    const [isLocked, setIsLocked] = useState(true);
-    const [hasBiometrics, setHasBiometrics] = useState(false);
+export function BiometricVault({ children, splashFinished, onUnlock, quietStart = false }: BiometricVaultProps) {
+    // A quiet start mounts unlocked, so the lock card never flashes over the
+    // onboarding save screen while the preference loads.
+    const [isLocked, setIsLocked] = useState(() => !quietStart);
+    // null until the hardware check has answered.
+    const [hasBiometrics, setHasBiometrics] = useState<boolean | null>(null);
     const { hidePaydayFeatures, loading: incomeModeLoading } = useIncomeMode();
-    // FIX (BUG-26-8): user preference for biometric lock. When false, the
-    // vault never locks even if hardware + enrolment are available.
-    const [lockPrefEnabled, setLockPrefEnabled] = useState<boolean>(true);
+    // FIX (BUG-26-8): user preference for biometric lock. 'off' means the
+    // vault never locks even if hardware + enrolment are available; null
+    // while it loads.
+    const [lockSetting, setLockSetting] = useState<BiometricLockSetting | null>(null);
+    const lockPrefEnabled = vaultLockApplies(lockSetting, quietStart);
+    // The launch check (prompt or unlock) runs once. A lock that starts to
+    // apply later in the session (the quiet start ends) waits for the next
+    // background → active instead of prompting mid-screen.
+    const launchChecked = useRef(false);
     const appState = useRef(AppState.currentState);
     const wasBackgrounded = useRef(false);
     const paydayChecked = useRef(false);
@@ -132,9 +149,9 @@ export function BiometricVault({ children, splashFinished, onUnlock }: Biometric
     // When the user toggles it off from Preferences, the vault unlocks
     // immediately so they don't have to quit/relaunch.
     useEffect(() => {
-        getBiometricLockEnabled().then(setLockPrefEnabled);
+        getBiometricLockSetting().then(setLockSetting);
         const unsub = onBiometricLockChange((enabled) => {
-            setLockPrefEnabled(enabled);
+            setLockSetting(enabled ? 'on' : 'off');
             if (!enabled) setIsLocked(false);
         });
         return unsub;
@@ -154,6 +171,7 @@ export function BiometricVault({ children, splashFinished, onUnlock }: Biometric
             if (hasHardware && isEnrolled) {
                 setHasBiometrics(true);
             } else {
+                setHasBiometrics(false);
                 setIsLocked(false);
             }
         })();
@@ -161,16 +179,26 @@ export function BiometricVault({ children, splashFinished, onUnlock }: Biometric
     }, []);
 
     // Trigger the FaceID prompt once the splash has finished AND biometric
-    // hardware is available AND the user preference is enabled.
+    // hardware is available AND the lock applies. Waits for the preference to
+    // load, so a user who turned the lock off is never prompted at launch.
     useEffect(() => {
-        if (!splashFinished) return;
-        if (!hasBiometrics) return;
-        if (!lockPrefEnabled) {
+        if (launchChecked.current) return;
+        if (!splashFinished || hasBiometrics === null || lockSetting === null) return;
+        launchChecked.current = true;
+        if (!hasBiometrics || !lockPrefEnabled) {
             setIsLocked(false);
             return;
         }
+        setIsLocked(true);
         authenticate();
-    }, [splashFinished, hasBiometrics, lockPrefEnabled]);
+    // The ref makes this run once, however often the deps change.
+    }, [splashFinished, hasBiometrics, lockSetting, lockPrefEnabled]);
+
+    // The lock stopped applying (turned off in Profile, or the profile load
+    // showed an account that has not finished onboarding): lift it.
+    useEffect(() => {
+        if (lockSetting !== null && !lockPrefEnabled) setIsLocked(false);
+    }, [lockSetting, lockPrefEnabled]);
 
     // Trigger payday check + onUnlock callback when vault unlocks.
     // The payday credit + reveal only make sense for users whose money arrives on a

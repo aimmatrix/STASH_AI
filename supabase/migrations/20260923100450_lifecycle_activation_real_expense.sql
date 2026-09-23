@@ -22,14 +22,21 @@
 --        owner, QA, demo) are left out, as that column's comment promises, so
 --        they get no lifecycle push or email and never land in
 --        lifecycle_messages (the message-effect metric reads it).
+--      • has_push is false when profiles.notification_state = 'denied'
+--        (migration 20260923100100): the sign-up reminder step registers a
+--        token under quiet permission, before the student answers the full
+--        ask, and a "Don't Allow" leaves that token behind. A push to it is
+--        never shown but would be recorded as sent.
 --    Signature, DEFAULT, LANGUAGE sql, STABLE SECURITY DEFINER and
 --    SET search_path TO '' are unchanged. RETURNS TABLE changes, so this is a
 --    DROP + CREATE (CREATE OR REPLACE cannot change a return type); nothing
 --    depends on the function (checked: no views, no SQL-body references, no
 --    cron job calls it directly; lifecycle-push calls it over RPC).
 --
--- ORDER (BUILD_SPEC §7): apply 20260923100200 and 20260923100400, and deploy
--- the NEW lifecycle-push, first. Under the OLD lifecycle-push this stricter
+-- ORDER (BUILD_SPEC §7): apply 20260923100100, 20260923100200 and
+-- 20260923100400, and deploy the NEW lifecycle-push, first (the body reads
+-- profiles.notification_state and profiles.is_internal, so the CREATE fails
+-- without 100100 and 100200). Under the OLD lifecycle-push this stricter
 -- `activated` would start firing d2_no_aha and email_d1_setup at almost every
 -- new user. This file was numbered 20260923100300 until the cross-review; it
 -- now sorts after 100400 so an apply-in-version-order pass at least gets the
@@ -160,8 +167,13 @@ AS $function$
         p.nickname,
         p.currency_symbol,
         COALESCE(p.is_pro, false) AS is_pro,
+        -- A device that said "Don't Allow" keeps its push token (it was
+        -- registered under quiet permission, before the choice), but a push
+        -- to it never displays: not a push user (profiles.notification_state,
+        -- 20260923100100; NULL = not reported yet, so still counted).
         (
             COALESCE(np.notify_lifecycle, true)
+            AND COALESCE(p.notification_state, 'full') <> 'denied'
             AND EXISTS (SELECT 1 FROM public.push_tokens pt WHERE pt.user_id = p.id)
         ) AS has_push,
         -- Activated = logged a real expense, or asked Atlas something.
