@@ -332,7 +332,14 @@ export default function Profile() {
             // changed), then persists currency + the COUNTRY's region_code + the
             // display region, and re-resolves the region tax card.
             const selected = countryByValue(nextRegion);
-            await setCurrencyContext(code as CurrencyCode, { regionCode: selected?.code, region: nextRegion });
+            const switched = await setCurrencyContext(code as CurrencyCode, { regionCode: selected?.code, region: nextRegion });
+            if (!switched) {
+                // Nothing changed, and setCurrencyContext has already said why.
+                setRegion(previous.region);
+                setCurrencyCode(previous.currencyCode);
+                setCurrencySymbol(previous.currencySymbol);
+                return;
+            }
             await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         } catch {
             setRegion(previous.region);

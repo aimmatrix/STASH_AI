@@ -9,10 +9,12 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    "Couldn't get today's rate": "تعذّر الحصول على سعر اليوم",
+    "We need the exchange rate to switch your currency, so nothing changed. Please try again in a minute.": "نحتاج إلى سعر الصرف لتغيير عملتك، لذلك لم يتغير شيء. يرجى المحاولة مرة أخرى بعد دقيقة.",
+    "Your balances were converted, but the new currency didn't save. Stash will finish saving it next time it opens.": "تم تحويل أرصدتك، لكن العملة الجديدة لم تُحفظ. سيُكمل Stash حفظها عند فتحه في المرة القادمة.",
     "Currency not changed": "لم تتغير العملة",
     "We couldn't save your new currency, so nothing changed. Check your connection and try again.": "تعذّر حفظ عملتك الجديدة، لذلك لم يتغير شيء. تحقّق من اتصالك وحاول مرة أخرى.",
     "Currency not saved": "لم تُحفظ العملة",
-    "Your balances were converted, but the new currency didn't save. Choose it again in Profile → Region and tap Keep Original, so nothing is converted twice.": "تم تحويل أرصدتك، لكن العملة الجديدة لم تُحفظ. اخترها مرة أخرى من الملف الشخصي → المنطقة واضغط «الإبقاء على الأصل» حتى لا يتم التحويل مرتين.",
     "Keep Original": "الإبقاء على الأصل",
     // Add-expense redesign — 2026-09-19
     "Scan bank app": "مسح تطبيق البنك",
@@ -3226,10 +3228,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "أنت مدين بمبلغ {amount}",
   },
   "de": {
+    "Couldn't get today's rate": "Tageskurs nicht verfügbar",
+    "We need the exchange rate to switch your currency, so nothing changed. Please try again in a minute.": "Wir brauchen den Wechselkurs, um deine Währung zu ändern, daher hat sich nichts geändert. Bitte versuch es in einer Minute erneut.",
+    "Your balances were converted, but the new currency didn't save. Stash will finish saving it next time it opens.": "Deine Salden wurden umgerechnet, aber die neue Währung wurde nicht gespeichert. Stash speichert sie beim nächsten Öffnen fertig.",
     "Currency not changed": "Währung nicht geändert",
     "We couldn't save your new currency, so nothing changed. Check your connection and try again.": "Wir konnten deine neue Währung nicht speichern, daher hat sich nichts geändert. Prüfe deine Verbindung und versuch es erneut.",
     "Currency not saved": "Währung nicht gespeichert",
-    "Your balances were converted, but the new currency didn't save. Choose it again in Profile → Region and tap Keep Original, so nothing is converted twice.": "Deine Salden wurden umgerechnet, aber die neue Währung wurde nicht gespeichert. Wähle sie unter Profil → Region erneut und tippe auf „Original behalten“, damit nichts doppelt umgerechnet wird.",
     "Keep Original": "Original behalten",
     // Add-expense redesign — 2026-09-19
     "Scan bank app": "Banking-App scannen",
@@ -6448,10 +6452,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Du schuldest {amount}",
   },
   "fr": {
+    "Couldn't get today's rate": "Impossible d'obtenir le taux du jour",
+    "We need the exchange rate to switch your currency, so nothing changed. Please try again in a minute.": "Nous avons besoin du taux de change pour changer votre devise, donc rien n'a changé. Réessayez dans une minute.",
+    "Your balances were converted, but the new currency didn't save. Stash will finish saving it next time it opens.": "Vos soldes ont été convertis, mais la nouvelle devise n'a pas été enregistrée. Stash terminera l'enregistrement à sa prochaine ouverture.",
     "Currency not changed": "Devise inchangée",
     "We couldn't save your new currency, so nothing changed. Check your connection and try again.": "Nous n'avons pas pu enregistrer votre nouvelle devise, donc rien n'a changé. Vérifiez votre connexion et réessayez.",
     "Currency not saved": "Devise non enregistrée",
-    "Your balances were converted, but the new currency didn't save. Choose it again in Profile → Region and tap Keep Original, so nothing is converted twice.": "Vos soldes ont été convertis, mais la nouvelle devise n'a pas été enregistrée. Choisissez-la à nouveau dans Profil → Région et touchez « Garder l'original » pour que rien ne soit converti deux fois.",
     "Keep Original": "Garder l'original",
     // Add-expense redesign — 2026-09-19
     "Scan bank app": "Scanner l'appli bancaire",
@@ -9671,10 +9677,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Vous devez {amount}",
   },
   "es": {
+    "Couldn't get today's rate": "No pudimos obtener el tipo de hoy",
+    "We need the exchange rate to switch your currency, so nothing changed. Please try again in a minute.": "Necesitamos el tipo de cambio para cambiar tu moneda, así que no cambió nada. Vuelve a intentarlo en un minuto.",
+    "Your balances were converted, but the new currency didn't save. Stash will finish saving it next time it opens.": "Tus saldos se convirtieron, pero la nueva moneda no se guardó. Stash terminará de guardarla la próxima vez que se abra.",
     "Currency not changed": "Moneda sin cambiar",
     "We couldn't save your new currency, so nothing changed. Check your connection and try again.": "No pudimos guardar tu nueva moneda, así que no cambió nada. Revisa tu conexión y vuelve a intentarlo.",
     "Currency not saved": "Moneda no guardada",
-    "Your balances were converted, but the new currency didn't save. Choose it again in Profile → Region and tap Keep Original, so nothing is converted twice.": "Tus saldos se convirtieron, pero la nueva moneda no se guardó. Elígela de nuevo en Perfil → Región y toca «Mantener original» para que nada se convierta dos veces.",
     "Keep Original": "Mantener original",
     // Add-expense redesign — 2026-09-19
     "Scan bank app": "Escanear app del banco",
@@ -12894,10 +12902,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Debes {amount}",
   },
   "it": {
+    "Couldn't get today's rate": "Impossibile ottenere il cambio di oggi",
+    "We need the exchange rate to switch your currency, so nothing changed. Please try again in a minute.": "Ci serve il tasso di cambio per cambiare la tua valuta, quindi non è cambiato nulla. Riprova tra un minuto.",
+    "Your balances were converted, but the new currency didn't save. Stash will finish saving it next time it opens.": "I tuoi saldi sono stati convertiti, ma la nuova valuta non è stata salvata. Stash finirà di salvarla alla prossima apertura.",
     "Currency not changed": "Valuta non modificata",
     "We couldn't save your new currency, so nothing changed. Check your connection and try again.": "Non siamo riusciti a salvare la nuova valuta, quindi non è cambiato nulla. Controlla la connessione e riprova.",
     "Currency not saved": "Valuta non salvata",
-    "Your balances were converted, but the new currency didn't save. Choose it again in Profile → Region and tap Keep Original, so nothing is converted twice.": "I tuoi saldi sono stati convertiti, ma la nuova valuta non è stata salvata. Sceglila di nuovo in Profilo → Regione e tocca «Mantieni originale», così nulla viene convertito due volte.",
     "Keep Original": "Mantieni originale",
     // Add-expense redesign — 2026-09-19
     "Scan bank app": "Scansiona l'app della banca",
@@ -16116,10 +16126,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Devi {amount}",
   },
   "nl": {
+    "Couldn't get today's rate": "Koers van vandaag niet beschikbaar",
+    "We need the exchange rate to switch your currency, so nothing changed. Please try again in a minute.": "We hebben de wisselkoers nodig om je valuta te wijzigen, dus er is niets veranderd. Probeer het over een minuut opnieuw.",
+    "Your balances were converted, but the new currency didn't save. Stash will finish saving it next time it opens.": "Je saldi zijn omgerekend, maar de nieuwe valuta is niet opgeslagen. Stash maakt het opslaan af wanneer het de volgende keer opent.",
     "Currency not changed": "Valuta niet gewijzigd",
     "We couldn't save your new currency, so nothing changed. Check your connection and try again.": "We konden je nieuwe valuta niet opslaan, dus er is niets veranderd. Controleer je verbinding en probeer het opnieuw.",
     "Currency not saved": "Valuta niet opgeslagen",
-    "Your balances were converted, but the new currency didn't save. Choose it again in Profile → Region and tap Keep Original, so nothing is converted twice.": "Je saldi zijn omgerekend, maar de nieuwe valuta is niet opgeslagen. Kies hem opnieuw via Profiel → Regio en tik op 'Origineel behouden', zodat niets twee keer wordt omgerekend.",
     "Keep Original": "Origineel behouden",
     // Add-expense redesign — 2026-09-19
     "Scan bank app": "Bank-app scannen",
@@ -19339,10 +19351,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Je moet {amount} betalen",
   },
   "tr": {
+    "Couldn't get today's rate": "Bugünün kuru alınamadı",
+    "We need the exchange rate to switch your currency, so nothing changed. Please try again in a minute.": "Para birimini değiştirmek için döviz kuruna ihtiyacımız var, bu yüzden hiçbir şey değişmedi. Bir dakika sonra tekrar dene.",
+    "Your balances were converted, but the new currency didn't save. Stash will finish saving it next time it opens.": "Bakiyelerin dönüştürüldü ama yeni para birimi kaydedilmedi. Stash bir sonraki açılışta kaydetmeyi tamamlayacak.",
     "Currency not changed": "Para birimi değişmedi",
     "We couldn't save your new currency, so nothing changed. Check your connection and try again.": "Yeni para birimini kaydedemedik, bu yüzden hiçbir şey değişmedi. Bağlantını kontrol et ve tekrar dene.",
     "Currency not saved": "Para birimi kaydedilmedi",
-    "Your balances were converted, but the new currency didn't save. Choose it again in Profile → Region and tap Keep Original, so nothing is converted twice.": "Bakiyelerin dönüştürüldü ama yeni para birimi kaydedilmedi. Profil → Bölge'den tekrar seç ve iki kez dönüştürülmemesi için 'Orijinali koru'ya dokun.",
     "Keep Original": "Orijinali koru",
     // Add-expense redesign — 2026-09-19
     "Scan bank app": "Banka uygulamasını tara",

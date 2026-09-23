@@ -7,6 +7,8 @@
  * a currency the database never saved, until the next launch put the old one
  * back without a word. Worse after an accepted Convert: every balance was
  * already in the new currency, so re-choosing it offered the conversion again.
+ * And with no exchange rate (API down or slow), the switch went ahead anyway and
+ * relabelled every balance: £1,000 became ₦1,000.
  */
 import { act, render, waitFor } from '@testing-library/react-native';
 import React from 'react';
@@ -24,6 +26,8 @@ const profileRow: Record<string, any> = {
 /** Outcome of each currency write (a profiles update carrying currency_code), in order. */
 const mockCurrencyWrites: ('ok' | 'fail' | 'lost')[] = [];
 const mockCurrencyWriteCalls: Record<string, any>[] = [];
+/** When set, profile reads fail (offline). */
+const mockProfileRead = { fails: false };
 
 function mockMakeBuilder(table: string) {
     const builder: any = {
@@ -33,7 +37,9 @@ function mockMakeBuilder(table: string) {
         gt: jest.fn(() => builder),
         order: jest.fn(() => builder),
         limit: jest.fn(() => builder),
-        single: jest.fn(async () => ({ data: table === 'profiles' ? { ...profileRow } : null, error: null })),
+        single: jest.fn(async () => (mockProfileRead.fails
+            ? { data: null, error: { message: 'network request failed' } }
+            : { data: table === 'profiles' ? { ...profileRow } : null, error: null })),
         update: jest.fn((payload: Record<string, any>) => {
             if (table !== 'profiles' || !('currency_code' in payload)) return builder;
             mockCurrencyWriteCalls.push(payload);
@@ -68,11 +74,14 @@ jest.mock('../lib/exchangeRates', () => ({ getExchangeRate: jest.fn(async () => 
 jest.mock('../lib/regionService', () => ({ resolveRegion: jest.fn(async () => undefined) }));
 
 import { CurrencyProvider, useCurrency } from '../context/CurrencyContext';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { getExchangeRate } from '../lib/exchangeRates';
+import { clearPendingCurrencySwitch, readPendingCurrencySwitch, writePendingCurrencySwitch } from '../lib/pendingCurrencySwitch';
 import { knownWalletCurrency } from '../lib/walletCurrency';
 
 type SetCurrency = ReturnType<typeof useCurrency>['setCurrency'];
 
-async function mountProvider() {
+async function mountProvider(expectShown = 'GBP') {
     let setCurrency: SetCurrency | null = null;
     const Probe = () => {
         const ctx = useCurrency();
@@ -85,8 +94,8 @@ async function mountProvider() {
         </CurrencyProvider>,
     );
     // The mount read has landed once the remembered currency is primed.
-    await waitFor(() => expect(knownWalletCurrency('user-1')).toBe('GBP'));
-    return { shown: () => ui.getByTestId('code').props.children as string, setCurrency: () => setCurrency! };
+    await waitFor(() => expect(knownWalletCurrency('user-1')).toBe(expectShown));
+    return { ...ui, shown: () => ui.getByTestId('code').props.children as string, setCurrency: () => setCurrency! };
 }
 
 /** Answers the conversion prompt with `choice` and records every other alert's title. */
@@ -94,17 +103,22 @@ function answerConvertPrompt(choice: 'Convert' | 'Keep Original') {
     const titles: string[] = [];
     jest.spyOn(Alert, 'alert').mockImplementation((title, _msg, buttons) => {
         const match = (buttons as any[] | undefined)?.find((b) => b.text === choice);
-        if (match) match.onPress?.();
-        else titles.push(title);
+        if (match) {
+            titles.push('(conversion offered)');
+            match.onPress?.();
+        } else titles.push(title);
     });
     return titles;
 }
 
-beforeEach(() => {
+beforeEach(async () => {
     jest.restoreAllMocks();
+    await AsyncStorage.clear();
+    (getExchangeRate as jest.Mock).mockImplementation(async () => 2000);
     profileRow.currency_code = 'GBP';
     mockCurrencyWrites.length = 0;
     mockCurrencyWriteCalls.length = 0;
+    mockProfileRead.fails = false;
 });
 
 describe('setCurrency when the currency write fails', () => {
@@ -113,11 +127,13 @@ describe('setCurrency when the currency write fails', () => {
         mockCurrencyWrites.push('fail', 'fail');
         const { shown, setCurrency } = await mountProvider();
 
-        await act(async () => { await setCurrency()('NGN'); });
+        let switched: boolean | undefined;
+        await act(async () => { switched = await setCurrency()('NGN'); });
 
+        expect(switched).toBe(false);
         expect(mockCurrencyWriteCalls).toHaveLength(2);
         await waitFor(() => expect(shown()).toBe('GBP'));
-        expect(alerts).toEqual(['Currency not changed']);
+        expect(alerts).toEqual(['(conversion offered)', 'Currency not changed']);
         expect(knownWalletCurrency('user-1')).toBe('GBP');
     });
 
@@ -133,17 +149,21 @@ describe('setCurrency when the currency write fails', () => {
         expect(knownWalletCurrency('user-1')).toBe('NGN');
     });
 
-    it('after a conversion, retries once, keeps the converted currency shown and warns against converting twice', async () => {
+    it('after a conversion, retries once, keeps the converted currency shown and says it will finish saving', async () => {
         const alerts = answerConvertPrompt('Convert');
         mockCurrencyWrites.push('fail', 'fail');
         const { shown, setCurrency } = await mountProvider();
 
-        await act(async () => { await setCurrency()('NGN'); });
+        let switched: boolean | undefined;
+        await act(async () => { switched = await setCurrency()('NGN'); });
 
         expect(mockCurrencyWriteCalls).toHaveLength(2);
-        // The balances are in naira now; showing £ would be wrong as well.
+        // The balances are in naira now; showing £ would be wrong as well, and
+        // new rows must be stamped naira too.
         expect(shown()).toBe('NGN');
-        expect(alerts).toEqual(['Currency not saved']);
+        expect(switched).toBe(true);
+        expect(knownWalletCurrency('user-1')).toBe('NGN');
+        expect(alerts).toEqual(['(conversion offered)', 'Currency not saved']);
     });
 
     it('a retry that lands after a conversion finishes the switch quietly', async () => {
@@ -154,8 +174,107 @@ describe('setCurrency when the currency write fails', () => {
         await act(async () => { await setCurrency()('NGN'); });
 
         expect(shown()).toBe('NGN');
-        expect(alerts).toEqual([]);
+        expect(alerts).toEqual(['(conversion offered)']);
         expect(profileRow.currency_code).toBe('NGN');
         expect(knownWalletCurrency('user-1')).toBe('NGN');
+    });
+});
+
+describe('a converted switch whose currency write never landed', () => {
+    async function convertButFailToSave() {
+        const alerts = answerConvertPrompt('Convert');
+        mockCurrencyWrites.push('fail', 'fail');
+        const ui = await mountProvider();
+        await act(async () => { await ui.setCurrency()('NGN'); });
+        await waitFor(async () => expect(await readPendingCurrencySwitch('user-1')).toMatchObject({ from: 'GBP', to: 'NGN' }));
+        return { ...ui, alerts };
+    }
+
+    it('is finished by the next launch, which shows the converted currency meanwhile', async () => {
+        const first = await convertButFailToSave();
+        first.unmount();
+        expect(profileRow.currency_code).toBe('GBP');
+
+        // Next launch: the profile still says GBP, but the balances are naira.
+        const next = await mountProvider('NGN');
+        expect(next.shown()).toBe('NGN');
+        await waitFor(() => expect(profileRow.currency_code).toBe('NGN'));
+        await waitFor(async () => expect(await readPendingCurrencySwitch('user-1')).toBeNull());
+    });
+
+    it('choosing the currency again saves it without offering a second conversion', async () => {
+        const { alerts, setCurrency } = await convertButFailToSave();
+        alerts.length = 0;
+
+        await act(async () => { await setCurrency()('NGN'); });
+
+        expect(alerts).toEqual([]);
+        expect(profileRow.currency_code).toBe('NGN');
+        expect(await readPendingCurrencySwitch('user-1')).toBeNull();
+    });
+
+    it('choosing a third currency converts from the one the balances are in', async () => {
+        const { alerts, setCurrency } = await convertButFailToSave();
+        alerts.length = 0;
+        (getExchangeRate as jest.Mock).mockClear();
+
+        await act(async () => { await setCurrency()('USD'); });
+
+        expect(getExchangeRate).toHaveBeenCalledWith('NGN', 'USD');
+        expect(profileRow.currency_code).toBe('USD');
+        expect(await readPendingCurrencySwitch('user-1')).toBeNull();
+    });
+});
+
+describe('setCurrency without an exchange rate', () => {
+    it('changes nothing and says why, rather than relabelling every balance', async () => {
+        const alerts = answerConvertPrompt('Convert');
+        (getExchangeRate as jest.Mock).mockImplementation(async () => null);
+        const { shown, setCurrency } = await mountProvider();
+
+        let switched: boolean | undefined;
+        await act(async () => { switched = await setCurrency()('NGN'); });
+
+        expect(switched).toBe(false);
+        expect(alerts).toEqual(["Couldn't get today's rate"]);
+        expect(mockCurrencyWriteCalls).toHaveLength(0);
+        expect(shown()).toBe('GBP');
+    });
+});
+
+describe('setCurrency when the current currency cannot be read', () => {
+    it('writes nothing, since it cannot tell whether balances need converting', async () => {
+        const alerts = answerConvertPrompt('Convert');
+        const { shown, setCurrency } = await mountProvider();
+        mockProfileRead.fails = true;
+
+        let switched: boolean | undefined;
+        await act(async () => { switched = await setCurrency()('NGN'); });
+
+        expect(switched).toBe(false);
+        expect(alerts).toEqual(['Currency not changed']);
+        expect(mockCurrencyWriteCalls).toHaveLength(0);
+        expect(shown()).toBe('GBP');
+    });
+});
+
+describe('the pending-switch record', () => {
+    it('is dropped when the profile no longer says what it was recorded against', async () => {
+        await writePendingCurrencySwitch('user-1', { from: 'EUR', to: 'USD', patch: { currency_code: 'USD' } });
+        const { shown } = await mountProvider();
+
+        expect(shown()).toBe('GBP');
+        await waitFor(async () => expect(await readPendingCurrencySwitch('user-1')).toBeNull());
+        expect(mockCurrencyWriteCalls).toHaveLength(0);
+    });
+
+    it('a late finish only clears the record it sent, never a newer one', async () => {
+        const older = { from: 'GBP', to: 'EUR', patch: { currency_code: 'EUR' } };
+        const newer = { from: 'GBP', to: 'NGN', patch: { currency_code: 'NGN' } };
+        await writePendingCurrencySwitch('user-1', newer);
+
+        await clearPendingCurrencySwitch('user-1', older);
+
+        expect(await readPendingCurrencySwitch('user-1')).toEqual(newer);
     });
 });
