@@ -1,10 +1,41 @@
 import fs from 'fs';
 import path from 'path';
+import * as ts from 'typescript';
+import { parseScanResult } from '../lib/scanParsing';
 
 const source = fs.readFileSync(
     path.join(process.cwd(), 'supabase/functions/gemini-proxy/index.ts'),
     'utf8',
 );
+
+/**
+ * The `{ … }` block that opens at the first `{` at or after `from`, matched by
+ * brace depth while skipping strings, template literals and comments, so a
+ * test can assert what sits INSIDE a branch rather than merely after it.
+ */
+function blockFrom(src: string, from: number): string {
+    expect(from).toBeGreaterThan(-1);
+    const open = src.indexOf('{', from);
+    expect(open).toBeGreaterThan(-1);
+    let depth = 0;
+    for (let i = open; i < src.length; i++) {
+        const c = src[i];
+        if (c === '/' && src[i + 1] === '/') {
+            i = src.indexOf('\n', i);
+            if (i === -1) break;
+        } else if (c === '/' && src[i + 1] === '*') {
+            i = src.indexOf('*/', i + 2) + 1;
+        } else if (c === "'" || c === '"' || c === '`') {
+            for (i++; i < src.length && src[i] !== c; i++) if (src[i] === '\\') i++;
+        } else if (c === '{') {
+            depth++;
+        } else if (c === '}') {
+            depth--;
+            if (depth === 0) return src.slice(from, i + 1);
+        }
+    }
+    throw new Error('unbalanced block');
+}
 
 describe('gemini proxy boundary guards', () => {
     it('authenticates before parsing a potentially large request body', () => {
@@ -85,6 +116,35 @@ describe('gemini proxy boundary guards', () => {
             expect(gate.indexOf('ai:scan:anon-ip:hour')).toBeLessThan(gate.indexOf("rpc('consume_free_scan'"));
         });
 
+        it('keeps the whole free path inside `if (!scanIsPro)`, and the IP cap for anonymous users only', () => {
+            const notPro = blockFrom(gate, gate.indexOf('if (!scanIsPro) {'));
+            // The Pro decision comes first, then everything that spends or limits.
+            expect(gate.indexOf('const scanIsPro = await reconcileProEntitlement(')).toBeLessThan(gate.indexOf('if (!scanIsPro) {'));
+            for (const piece of ['parseScanImages(payload)', '`anon-ip:${ip}`', "rpc('consume_free_scan'", 'refundFreeScan = async', "bucket: 'ai:scan:free:month'"]) {
+                expect(notPro).toContain(piece);
+                expect(gate.split(piece).length - 1).toBe(1);
+            }
+            const anon = blockFrom(notPro, notPro.indexOf('if (authContext.user.is_anonymous === true) {'));
+            expect(anon).toContain('`anon-ip:${ip}`');
+            expect(anon).toContain("{ bucket: 'ai:scan:anon-ip:hour', limit: 40, windowSecs: 3600 }");
+            expect(anon).not.toContain('consume_free_scan');
+            // Neither Pro nor any other action touches the free-scan machinery.
+            const pro = gate.indexOf('} else if (PRO_ACTIONS.has(action)) {');
+            expect(gate.slice(pro)).not.toContain('refundFreeScan');
+            expect(gate.slice(pro)).not.toContain('consume_free_scan');
+        });
+
+        it('arms the refund only once consume_free_scan has actually spent the scan', () => {
+            const notPro = blockFrom(gate, gate.indexOf('if (!scanIsPro) {'));
+            const arm = notPro.indexOf('refundFreeScan = async');
+            expect(notPro.indexOf('if (error || !row) {')).toBeLessThan(arm);
+            expect(notPro.indexOf("if (!row.allowed) return json({ error: 'free_scan_used'")).toBeLessThan(arm);
+            expect(notPro.indexOf("rpc('consume_free_scan'")).toBeLessThan(arm);
+            // Armed in exactly one place in the whole function.
+            expect(source.split('refundFreeScan = async').length - 1).toBe(1);
+            expect(source).toContain('let refundFreeScan: (() => Promise<void>) | null = null;');
+        });
+
         it('fails closed on an RPC error and answers a spent scan with 402 free_scan_used', () => {
             expect(gate).toContain("return json({ error: 'quota_check_unavailable' }, 503, req);");
             expect(gate).toContain("return json({ error: 'free_scan_used', code: 'pro_required' }, 402, req);");
@@ -97,13 +157,62 @@ describe('gemini proxy boundary guards', () => {
             expect(gate.slice(loop, loop + 120)).toContain('await refundFreeScan();');
         });
 
-        it('refunds an empty or unparseable scan at the end of the scan case', () => {
+        it('refunds a scan with nothing the app will show, at the end of the scan case', () => {
             const start = source.indexOf("case 'scan_transactions':");
             const body = source.slice(start, source.indexOf('\n            case ', start + 10));
-            expect(body).toContain('parseScanImages(payload)');
+            expect(body).toContain('if (!parsedScan.ok) return json({ error: parsedScan.error }, 400, req);');
             expect(body).toContain('timeout: GEMINI_VISION_TIMEOUT_MS');
-            expect(body).toMatch(/const t = JSON\.parse\(result\)\.transactions;/);
-            expect(body).toMatch(/if \(n <= 0\) await refundFreeScan\(\);/);
+            // One refund, after the model call, keyed on the rows the app keeps.
+            expect(body.split('refundFreeScan').length - 1).toBe(2);
+            expect(body).toContain('if (refundFreeScan && countUsableScanRows(result) === 0) await refundFreeScan();');
+            expect(body.indexOf('countUsableScanRows(result)')).toBeGreaterThan(body.indexOf('result = scanRaw'));
+        });
+
+        describe('countUsableScanRows matches the app parser', () => {
+            const fnStart = source.indexOf('function countUsableScanRows(result: string): number {');
+            const fnSource = blockFrom(source, fnStart);
+            const js = ts.transpileModule(fnSource, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
+            const countUsableScanRows = new Function(`${js}\nreturn countUsableScanRows;`)() as (r: string) => number;
+            const today = '2026-09-23';
+
+            it('is module scope and uses the same amount ceiling as lib/scanParsing.ts', () => {
+                expect(fnStart).toBeGreaterThan(-1);
+                expect(fnStart).toBeLessThan(source.indexOf('Deno.serve(async (req: Request)'));
+                const client = fs.readFileSync(path.join(process.cwd(), 'lib/scanParsing.ts'), 'utf8');
+                const clientMax = client.match(/const MAX_SCAN_AMOUNT = ([\d_]+);/)?.[1];
+                expect(clientMax).toBeDefined();
+                expect(fnSource).toContain(`const MAX_AMOUNT = ${clientMax};`);
+            });
+
+            const row = (merchant: unknown, amount: unknown) => ({ merchant, amount, direction: 'expense', date: today });
+            const cases: [string, string][] = [
+                ['empty list', '{"transactions":[]}'],
+                ['one good row', JSON.stringify({ transactions: [row('Tesco', 4.5)] })],
+                ['numeric string amount', JSON.stringify({ transactions: [row('Greggs', '3.10')] })],
+                ['negative amount (sign carried by direction)', JSON.stringify({ transactions: [row('Pret', -6)] })],
+                ['tiny amount', JSON.stringify({ transactions: [row('Coffee', 0.001)] })],
+                ['at the ceiling', JSON.stringify({ transactions: [row('Rent', 1_000_000)] })],
+                ['every row dropped by the app', JSON.stringify({ transactions: [
+                    row('', 5), row('   ', 5), row(7, 5), row('Tesco', 0), row('Tesco', 'abc'),
+                    row('Tesco', null), row('Tesco', 1_000_000.01), { amount: 5 }, { merchant: 'Tesco' }, null, 'Tesco £5', 5,
+                ] })],
+                ['a mix', JSON.stringify({ transactions: [row('', 5), row('Boots', 12.99), row('Tesco', 0), row('Aldi', '8')] })],
+                ['bare array', JSON.stringify([row('Lidl', 2)])],
+                ['object without transactions', JSON.stringify(row('Lidl', 2))],
+                ['transactions not a list', '{"transactions":{"merchant":"Lidl","amount":2}}'],
+                ['unparseable', 'not json'],
+                ['truncated', '{"transactions":[{"merchant":"Tesco","amount":4'],
+            ];
+
+            it.each(cases)('%s', (_label, result) => {
+                expect(countUsableScanRows(result)).toBe(parseScanResult(result, today).length);
+            });
+
+            it('refunds the reviewer case: raw rows present, none usable', () => {
+                const result = JSON.stringify({ transactions: [row('', 5), row('Tesco', null)] });
+                expect(JSON.parse(result).transactions).toHaveLength(2);
+                expect(countUsableScanRows(result)).toBe(0);
+            });
         });
 
         it('refunds the free scan in the final catch', () => {
@@ -125,9 +234,19 @@ describe('gemini proxy boundary guards', () => {
             expect(source.split('Tap "Connect a bank"').length - 1).toBe(1);
         });
 
-        it('tells Atlas about the free scan and the default reminder', () => {
-            expect(source).toContain('Every account gets one free screenshot scan (plus one while signing up); after that screenshot scanning is part of Stash Pro. Typing a spend is always free.');
-            expect(source).toContain('New accounts get a daily logging reminder at 8:30pm; change it or turn it off in Profile → Notifications → Daily logging reminder.');
+        it('states the free scan and the default reminder only behind UK_ACTIVATION_KNOWLEDGE_ENABLED', () => {
+            // Old binaries paywall the scanner and set no default reminder, and
+            // this function deploys before the new client ships: default off.
+            expect(source).toContain("const UK_ACTIVATION_KNOWLEDGE_ENABLED = Deno.env.get('UK_ACTIVATION_KNOWLEDGE_ENABLED') === 'true';");
+            const scanFact = 'Every account gets one free screenshot scan (plus one while signing up); after that screenshot scanning is part of Stash Pro. Typing a spend is always free.';
+            const reminderFact = 'New accounts get a daily logging reminder at 8:30pm; change it or turn it off in Profile → Notifications → Daily logging reminder.';
+            expect(source).toContain(`const FREE_SCAN_FACT = ' ${scanFact}';`);
+            expect(source).toContain(`const DEFAULT_REMINDER_FACT = ' ${reminderFact}';`);
+            // Only in the gated constants, never inline in the prompt.
+            expect(source.split(scanFact).length - 1).toBe(1);
+            expect(source.split(reminderFact).length - 1).toBe(1);
+            expect(source).toContain("for review before saving.${UK_ACTIVATION_KNOWLEDGE_ENABLED ? FREE_SCAN_FACT : ''}");
+            expect(source).toContain("iOS Settings → Stash AI → Notifications.${UK_ACTIVATION_KNOWLEDGE_ENABLED ? DEFAULT_REMINDER_FACT : ''}");
         });
     });
 

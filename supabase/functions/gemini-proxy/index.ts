@@ -283,6 +283,36 @@ function parseScanImages(payload: unknown): { ok: true; imageParts: { inlineData
     return { ok: true, imageParts };
 }
 
+// How many rows of a scan_transactions result the app will actually show.
+// Mirrors lib/scanParsing.ts parseScanResult's row filter (sanitizeAmount and
+// the merchant check), so a free scan whose rows the app would all drop is
+// refunded instead of leaving the student with "nothing found" and a spent
+// scan. Self-contained on purpose: __tests__/geminiProxyGuards.test.ts runs it
+// against parseScanResult on the same inputs.
+function countUsableScanRows(result: string): number {
+    const MAX_AMOUNT = 1_000_000; // lib/scanParsing.ts MAX_SCAN_AMOUNT
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(result);
+    } catch {
+        return 0;
+    }
+    const txs = parsed && typeof parsed === 'object' ? (parsed as { transactions?: unknown }).transactions : undefined;
+    const list: unknown[] = Array.isArray(parsed) ? parsed : Array.isArray(txs) ? txs : [];
+    let n = 0;
+    for (const item of list) {
+        if (!item || typeof item !== 'object') continue;
+        const r = item as { amount?: unknown; merchant?: unknown };
+        const amount = typeof r.amount === 'number' ? r.amount : typeof r.amount === 'string' ? parseFloat(r.amount) : NaN;
+        if (!Number.isFinite(amount)) continue;
+        const abs = Math.abs(amount);
+        if (abs <= 0 || abs > MAX_AMOUNT) continue;
+        if (typeof r.merchant !== 'string' || !r.merchant.trim()) continue;
+        n++;
+    }
+    return n;
+}
+
 // ── Atlas APP KNOWLEDGE: bank linking ───────────────────────────────────────
 // Open Banking is hidden in the app (Decision 3). Unless the function is
 // explicitly re-enabled, Atlas must not walk anyone through a "Connect a bank"
@@ -290,6 +320,17 @@ function parseScanImages(payload: unknown): { ok: true; imageParts: { inlineData
 const OPEN_BANKING_ENABLED = Deno.env.get('OPEN_BANKING_ENABLED') === 'true';
 const OB_LINE = `- CONNECTED ACCOUNTS (Pro): Live UK bank linking via TrueLayer. Profile → Connected Accounts (or /connected-accounts deep link). Tap "Connect a bank", pick your bank, sign in via the secure browser, approve. Stash auto-pulls balances + the last 90 days of transactions. Tap the refresh icon to re-sync; tap Disconnect to revoke. Bank consent expires every 90 days (PSD2) — you'll see a warning when it's close, just reconnect.`;
 const NO_OB_LINE = '- YOUR ACCOUNTS: Stash does not connect to banks right now. Add accounts and cards by hand: Profile → Connected accounts → "Add another account", "Track a credit card manually" or "Track a debit card manually". To log spending fast, type it, or screenshot your banking app (Scan). If asked about linking a bank, Open Banking or auto-sync, say it is not available yet.';
+
+// ── Atlas APP KNOWLEDGE: facts that are only true on the new client ─────────
+// The free screenshot scan and the default 8:30pm reminder ship in the
+// runtime-2.2.6 OTA and native 2.2.7. Older binaries still wrap the scanner in
+// ProGate and set no default reminder, and this function is deployed before
+// either client ships. Set UK_ACTIVATION_KNOWLEDGE_ENABLED=true once 2.2.7 is
+// the minimum build. Until then Atlas keeps the old wording, which is true on
+// every binary.
+const UK_ACTIVATION_KNOWLEDGE_ENABLED = Deno.env.get('UK_ACTIVATION_KNOWLEDGE_ENABLED') === 'true';
+const FREE_SCAN_FACT = ' Every account gets one free screenshot scan (plus one while signing up); after that screenshot scanning is part of Stash Pro. Typing a spend is always free.';
+const DEFAULT_REMINDER_FACT = ' New accounts get a daily logging reminder at 8:30pm; change it or turn it off in Profile → Notifications → Daily logging reminder.';
 
 // ── Model fallback ───────────────────────────────────────────────────────────
 // generateWithModelFallback now lives in ../_shared/geminiCall.ts so that
@@ -1647,7 +1688,7 @@ APP KNOWLEDGE (Stash AI features — use this for "how do I", "where is", "why i
 - STASH PRO: Monthly or yearly. Unlocks Audit tab, Subscription Audit, Monthly Recap, AI Whisper refresh, unlimited Atlas chat, unlimited goals, Pro shake-to-quick-expense, advanced simulations. Manage / cancel: iOS Settings → Apple ID → Subscriptions, OR in-app Profile → Manage Subscription.
 - BIOMETRIC LOCK: Profile → Privacy → Face ID / Touch ID lock. Toggle off if you don't want it. Lock fires on cold-start and when app returns from background.
 - SHAKE-TO-LOG: Profile → Shake to log expense. Sensitivity is tuned (3 spikes ≥ 1.7G in 700ms). Free users get a notification only on shake; Pro users get the in-app modal.
-- NOTIFICATIONS: Bill reminders fire 48h and 24h before due. Trial-end reminders fire 3 days + 1 day before. Toggle in Profile → Notifications, or iOS Settings → Stash AI → Notifications. New accounts get a daily logging reminder at 8:30pm; change it or turn it off in Profile → Notifications → Daily logging reminder.
+- NOTIFICATIONS: Bill reminders fire 48h and 24h before due. Trial-end reminders fire 3 days + 1 day before. Toggle in Profile → Notifications, or iOS Settings → Stash AI → Notifications.${UK_ACTIVATION_KNOWLEDGE_ENABLED ? DEFAULT_REMINDER_FACT : ''}
 - CURRENCY: Profile → Currency. Atlas uses your configured currency for all replies. Live exchange rates are fetched on demand for currency conversion questions.
 - PULL-TO-REFRESH: Swipe down on the Dashboard to refresh balances. For Pro users this also fetches a fresh AI Whisper insight. Free users can pull-to-refresh without any unwanted paywall popup.
 - DATA / PRIVACY: All data stored in Supabase, encrypted in transit. Delete-account button in Profile permanently removes data. Privacy policy + Terms linked from Profile and the paywall.${ukTaxHelperInstruction}
@@ -1665,7 +1706,7 @@ ${OPEN_BANKING_ENABLED ? OB_LINE : NO_OB_LINE}
 - CHALLENGES: Friends tab → Challenges. Money challenges with friends from templates — e.g. "Make it last" (everyone stretches a set amount and races to keep it alive longest).
 - FAMILY & CHORES: the Family card on the Dashboard (deep link stashai://family). Parents assign chores with pocket-money values, kids submit a photo as proof, and approving a chore moves the pocket money automatically. Running a family (assigning/approving) is part of Pro. Family can also be added straight from the Friends tab ("Add as family" on a friend) — no invite code needed.
 - FAMILY MONITORING: inside the Family card → a member's Monitoring row. With the family member's explicit consent, a parent sees their weekly/monthly spending TOTALS and category breakdown — never individual transactions — and can set weekly or monthly spending limits (overall or per category) with push alerts at 80% and 100%. The monitored member sees exactly what is shared, their limits with how much is left, and can stop sharing any time. Spend in other currencies is shown separately, not converted. Parent side is Pro; the member side is free.
-- SCAN EXPENSES: Dashboard → the "Scan" pill on the "Your money" action row. The user photographs or screenshots bank-app transactions and the AI extracts them into tracked transactions for review before saving. Every account gets one free screenshot scan (plus one while signing up); after that screenshot scanning is part of Stash Pro. Typing a spend is always free.
+- SCAN EXPENSES: Dashboard → the "Scan" pill on the "Your money" action row. The user photographs or screenshots bank-app transactions and the AI extracts them into tracked transactions for review before saving.${UK_ACTIVATION_KNOWLEDGE_ENABLED ? FREE_SCAN_FACT : ''}
 - FEATURE TOUR: Profile → App settings → "See what Stash can do" — a swipeable deck of headline features where every card deep-links straight into trying that feature.${promoNote}
 
 TROUBLESHOOTING (use this when the user reports a problem):
@@ -2726,12 +2767,7 @@ ${merchantList}`;
                 };
 
                 const parsedScan = parseScanImages(payload);
-                if (!parsedScan.ok) {
-                    // Unreachable for a free scan (the gate validated first), but
-                    // never keep a consumed scan behind a 400.
-                    if (refundFreeScan) await refundFreeScan();
-                    return json({ error: parsedScan.error }, 400, req);
-                }
+                if (!parsedScan.ok) return json({ error: parsedScan.error }, 400, req);
                 const imageParts = parsedScan.imageParts;
 
                 const today = typeof todayISO === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(todayISO)
@@ -2785,16 +2821,10 @@ Rules:
                 const sLast = scanRaw.lastIndexOf('}');
                 if (sFirst !== -1 && sLast > sFirst) scanRaw = scanRaw.slice(sFirst, sLast + 1);
                 result = scanRaw || '{"transactions":[]}';
-                // A free scan that read no transactions (or unparseable JSON)
-                // is handed back: the student never pays for an empty read.
-                if (refundFreeScan) {
-                    let n = -1;
-                    try {
-                        const t = JSON.parse(result).transactions;
-                        n = Array.isArray(t) ? t.length : -1;
-                    } catch { /* unparseable → refund */ }
-                    if (n <= 0) await refundFreeScan();
-                }
+                // A free scan that reads nothing the app will show (no rows,
+                // only rows it drops, or unparseable JSON) is handed back: the
+                // student never pays for an empty read.
+                if (refundFreeScan && countUsableScanRows(result) === 0) await refundFreeScan();
                 break;
             }
 

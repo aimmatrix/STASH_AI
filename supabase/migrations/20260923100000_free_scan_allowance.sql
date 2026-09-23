@@ -31,7 +31,14 @@
 --   Rows today: action 'chat' only (19 rows). No 'scan_free_lifetime' rows.
 -- Anonymous users get a profiles row from on_auth_user_created/handle_new_user
 -- (live: 5 of 5 anonymous users have one), so the "no profiles row → fail
--- closed" branch below does not block onboarding.
+-- closed" branch below does not block onboarding. The only accounts with no
+-- profiles row are 5 non-anonymous legacy sign-ups (created 27 Feb–19 Mar
+-- 2026, no sign-in since 1 Sep). For them BOTH consume_free_scan and
+-- get_free_scan_allowance say "no free scan", so the app never offers a scan
+-- the server then refuses.
+-- Default function ACL here (pg_default_acl, role postgres, schema public):
+-- {postgres=X/postgres, service_role=X/postgres}, plus the built-in PUBLIC
+-- EXECUTE that each function below revokes.
 -- rate_limit_hit(text,text,integer,integer) takes a text p_ip and keeps 31
 -- days of windows, so the proxy's 'anon-ip:<ip>' key and 30-day bucket work.
 --
@@ -74,7 +81,9 @@
 --    where n.nspname = 'public'
 --      and p.proname in ('free_scan_cap','consume_free_scan','refund_free_scan','get_free_scan_allowance');
 --   -- consume/refund ACL: postgres + service_role only.
---   -- get_free_scan_allowance ACL: postgres + authenticated (no anon, no =X/ PUBLIC entry).
+--   -- get_free_scan_allowance ACL: postgres + service_role + authenticated
+--   --   (no anon, no =X/ PUBLIC entry). service_role comes from the default ACL.
+--   -- free_scan_cap ACL: postgres + service_role + authenticated (no anon, no PUBLIC).
 --
 -- ── Hard gate after deploying gemini-proxy: the anonymous scan probe ────────
 -- (Runbook step "After W9". Run from a shell; nothing here is sent anywhere
@@ -91,11 +100,14 @@
 --   # 1b. BEFORE 2026-10-01 00:00 UTC ONLY: the all-Pro promo makes every new
 --   #     account Pro, anonymous ones included (promo_grant_on_signup sets
 --   #     is_pro, period_end and referral_pro_until to 1 Oct; live 2026-09-23:
---   #     4 of 4 recent anonymous users are Pro). The probe would then pass on
---   #     the PRO path and prove nothing about the free path. Demote the probe
---   #     user first (a prod WRITE, on the throwaway probe row only; clearing
---   #     referral_pro_until is required or protect_referral_pro_window puts
---   #     Pro straight back):
+--   #     all 5 anonymous users created in the last 30 days are Pro). The
+--   #     probe would then pass on the PRO path and prove nothing about the
+--   #     free path. Demote the probe user first (a prod WRITE, on the
+--   #     throwaway probe row only, shown to the user and run only with their
+--   #     approval; clearing referral_pro_until is required or
+--   #     protect_referral_pro_window puts Pro straight back. Checked against
+--   #     the live profiles triggers 2026-09-23: a fresh probe row has no
+--   #     creator/family/points/retention window, so nothing else re-grants):
 --   --   update public.profiles
 --   --      set referral_pro_until = null, is_pro = false,
 --   --          subscription_current_period_end = now() - interval '1 minute'
@@ -163,7 +175,9 @@ declare
     v_used integer;
 begin
     -- Fail CLOSED on bad input or a missing profile: unlike the rolling C8
-    -- meters, a miss here would hand out a free vision call.
+    -- meters, a miss here would hand out a free vision call. Answered like a
+    -- spent scan (the proxy's 402) on purpose: get_free_scan_allowance reports
+    -- remaining = 0 for the same accounts, so the app never offers this scan.
     if p_user_id is null then
         return query select false, 0, v_cap;
         return;
@@ -238,8 +252,10 @@ grant execute on function public.refund_free_scan(uuid) to service_role;
 
 -- What the app shows: the caller's own allowance, keyed on auth.uid() (never
 -- a parameter, so nobody can read another user's row). (0, cap, cap) when the
--- caller has never scanned. Informational only: gemini-proxy is the authority,
--- and Pro is decided client-side from the entitlement, not from this.
+-- caller has never scanned. remaining = 0 when the caller has no profiles row,
+-- the same rule consume_free_scan fails closed on, so the app and the server
+-- agree. Informational only: gemini-proxy is the authority, and Pro is decided
+-- client-side from the entitlement, not from this.
 create or replace function public.get_free_scan_allowance()
 returns table (used_count integer, cap_count integer, remaining integer)
 language sql
@@ -247,10 +263,15 @@ stable
 security definer
 set search_path = ''
 as $$
-    select coalesce(fau.used, 0)::integer                                        as used_count,
-           public.free_scan_cap()                                                as cap_count,
-           greatest(public.free_scan_cap() - coalesce(fau.used, 0), 0)::integer as remaining
+    select coalesce(fau.used, 0)::integer as used_count,
+           public.free_scan_cap()         as cap_count,
+           case
+               when pr.id is null then 0
+               else greatest(public.free_scan_cap() - coalesce(fau.used, 0), 0)
+           end::integer                   as remaining
       from (select auth.uid() as uid) me
+      left join public.profiles pr
+        on pr.id = me.uid
       left join public.free_action_usage fau
         on fau.user_id = me.uid
        and fau.action = 'scan_free_lifetime'
