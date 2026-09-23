@@ -3,8 +3,9 @@
 // Which ElevenLabs voice each Solon character speaks in. Lives here rather than
 // inside tts-stream so it can be tested without booting the server, and so the
 // lockstep with SOLON_CHARACTER_IDS is enforced by a test instead of by hope:
-// a character with no entry here silently falls back to the plain OpenAI voice,
-// which is the exact robotic delivery this feature exists to replace.
+// a character with no entry here silently falls back to plain Solon's voice,
+// which loses the character this feature exists for. Plain Solon's own voice
+// (SOLON_ELEVEN_TTS) lives here too; tts-stream/route.ts decides who speaks.
 
 import { SOLON_CHARACTER_IDS, type SolonCharacter } from './solonCharacters.ts';
 
@@ -87,6 +88,40 @@ export const ELEVEN_MODEL_READALOUD = 'eleven_multilingual_v2';
 // 128kbps mp3: the client pipeline decodes mp3 already, so the ElevenLabs
 // branch changes the bytes' origin and nothing about how they are played.
 export const ELEVEN_OUTPUT_FORMAT = 'mp3_44100_128';
+// Plain Solon's CALL turns: 22.05 kHz mono mp3 at 32 kbps, a quarter of the
+// bytes. Every shipped client downloads each chunk whole before it plays
+// (lib/voice/tts.ts `res.arrayBuffer()`), so on a slow mobile link the body is
+// part of the wait. Measured 2026-09-23 on one 104-char line: 27 KB vs 87 KB,
+// same time to first byte. It is still audio/mpeg (MPEG-2 layer III), which
+// expo-av plays on iOS and Android. Characters keep 128 kbps: their voices are
+// screen-recorded for social posts, where fidelity is the point.
+export const ELEVEN_OUTPUT_FORMAT_CALL_LEAN = 'mp3_22050_32';
+
+// ── Plain Solon (no character) ──────────────────────────────────────────────
+// Every shipped client (2.2.3 → HEAD) asks for OpenAI voice 'onyx' for plain
+// Solon (lib/voice/tts.ts PERSONA_VOICES.solon). tts-stream treats that voice
+// as "plain Solon" and, unless SOLON_DEFAULT_TTS=openai, speaks it here instead:
+// OpenAI tts-1 measured p50 1.8-2.25 s to first byte in prod (ai_calls), against
+// 0.2-0.36 s for ElevenLabs turbo, and 'onyx' was the most robotic voice in the
+// app for the users who never picked a character (most of them).
+export const SOLON_OPENAI_VOICE = 'onyx';
+
+// Brian — ElevenLabs PREMADE voice ("Deep, Resonant and Comforting", middle
+// aged, American). Calm, deep, clear, and the closest in register to the 'onyx'
+// voice existing users know, so the change reads as "Solon sounds better", not
+// "Solon is someone else". Premade voices resolve for ANY ElevenLabs account, so
+// unlike the library voices above a key rotation cannot silently break it.
+// Alternates (premade, same property), kept so a swap is one line:
+//   Daniel  onwK4e9ZLuTAKqWW03F9  (British, steady broadcaster; more formal)
+//   George  JBFqnCBsd6RMkjVDRZzb  (British, warm storyteller)
+//   Eric    cjVigY5qzO86Huf0OWal  (American, smooth, "conversational")
+// Settings: steadier than the characters (Solon is the calm one) but below the
+// flat, synthetic range; a touch of speed because a deep voice drags at 1.0.
+export const SOLON_ELEVEN_TTS: CharacterTts = {
+  provider: 'eleven',
+  voiceId: 'nPczCjzI2devNBz1zQrb',
+  settings: { stability: 0.5, similarity_boost: 0.8, style: 0.15, use_speaker_boost: true, speed: 1.06 },
+};
 
 /** Characters that must have a voice — everything except plain Solon. */
 export const VOICED_CHARACTERS = SOLON_CHARACTER_IDS.filter(

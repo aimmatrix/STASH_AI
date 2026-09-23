@@ -355,6 +355,69 @@ export function classifyVoiceError(err: unknown): {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Session checks — a network blip must never read as "signed out".
+//
+// supabase.auth.getUser() is a NETWORK call that resolves user:null on any
+// fetch failure, and the voice pipeline used to call it on every turn. The null
+// became "Sign in required", classifyVoiceError made that a FATAL auth error,
+// and one dropped packet hung the call up with "Session expired — sign out and
+// back in." These helpers decide "signed out" only from definitive evidence.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** What the device can prove about the user's session right now. */
+export type VoiceSessionState = 'signed_in' | 'signed_out' | 'unknown';
+
+/**
+ * True only for an auth error that PROVES there is no usable session: supabase
+ * rejected the refresh token (4xx from the auth server) or there is no session
+ * to use at all. Network failures (AuthRetryableFetchError, status 0/5xx),
+ * timeouts, and anything unrecognised are NOT definitive — they retry.
+ * Duck-typed on name/status so it never needs supabase-js at test time.
+ */
+export function isDefinitiveAuthError(error: unknown): boolean {
+    if (error == null || typeof error !== 'object') return false;
+    const e = error as { name?: unknown; status?: unknown; __isAuthError?: unknown };
+    if (e.name === 'AuthSessionMissingError') return true;
+    if (e.name === 'AuthRetryableFetchError') return false;
+    if (e.name !== 'AuthApiError' && e.__isAuthError !== true) return false;
+    const status = typeof e.status === 'number' ? e.status : null;
+    return status != null && status >= 400 && status < 500 && status !== 408 && status !== 429;
+}
+
+/**
+ * Classify one read of the local session (getSession / refreshSession).
+ *   - the read itself threw or timed out     → 'unknown' (retry)
+ *   - a session came back                    → 'signed_in'
+ *   - no session and no error                → 'signed_out' (nothing stored)
+ *   - no session, definitive auth error      → 'signed_out'
+ *   - no session, network/unknown error      → 'unknown' (retry)
+ */
+export function classifySessionRead(read: {
+    hasSession: boolean;
+    error?: unknown;
+    failed?: boolean;
+}): VoiceSessionState {
+    if (read.failed) return 'unknown';
+    if (read.hasSession) return 'signed_in';
+    if (read.error == null) return 'signed_out';
+    return isDefinitiveAuthError(read.error) ? 'signed_out' : 'unknown';
+}
+
+/**
+ * An auth-classified voice error only ends the call when the session check
+ * agrees the user is signed out. Otherwise (the session is fine, or the check
+ * itself hit the same blip) it becomes an ordinary transient retry, which the
+ * call's consecutive-error budget still bounds.
+ */
+export function reconcileAuthClassification(
+    classification: { kind: VoiceErrorKind; fatal: boolean; message: string },
+    session: VoiceSessionState,
+): { kind: VoiceErrorKind; fatal: boolean; message: string } {
+    if (classification.kind !== 'auth' || session === 'signed_out') return classification;
+    return { kind: 'transient', fatal: false, message: 'Connection hiccup — trying again.' };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Streaming-playback + UX pure helpers (offline-testable; no native imports).
 // These drive the chunked-TTS captions, the orb, haptics, no-speech caps,
 // and adaptive endpointing from the screen while staying unit-testable.
@@ -523,6 +586,131 @@ export function shouldEndpoint(args: {
     // Longer explanations need MORE thinking time, even after a loud syllable.
     const hold = isLong ? ENDPOINT_HOLD_LONG_MS : ENDPOINT_HOLD_SHORT_MS;
     return args.msSinceLastSpeech >= hold;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Completion check — a finished QUESTION does not wait out the thinking hold.
+//
+// The 2.2 s / 3 s hold above exists so thinking pauses survive, and it is the
+// biggest fixed wait in a turn. There is no live transcript (Whisper runs after
+// the clip ends), so the check works on a clip: after ENDPOINT_EARLY_CHECK_MS of
+// silence the recorder stops, that clip is transcribed (Groq p50 ~160 ms) while
+// the mic reopens at once. If the words read as a complete question and the
+// user has not started talking again, it goes to Solon now. Otherwise the
+// reopened mic waits out the REST of the original hold and anything said is
+// stitched onto the first clip — so a pause mid-thought still survives, and the
+// total wait is never longer than before (the first clip's transcript is
+// already done by then).
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Silence after which the clip is checked for a complete question. */
+export const ENDPOINT_EARLY_CHECK_MS = 1200;
+/** Below this much speech the full hold applies (too little to judge). */
+export const ENDPOINT_EARLY_MIN_UTTERANCE_MS = 500;
+
+/** Time to check the clip early (only when it could have ended with a question). */
+export function shouldCheckEarly(args: {
+    elapsedMs: number;
+    msSinceLastSpeech: number;
+    hadSpeech: boolean;
+    utteranceLenMs: number;
+}): boolean {
+    if (!args.hadSpeech) return false;
+    if (args.elapsedMs < ENDPOINT_MIN_MS) return false;
+    if (args.utteranceLenMs < ENDPOINT_EARLY_MIN_UTTERANCE_MS) return false;
+    return args.msSinceLastSpeech >= ENDPOINT_EARLY_CHECK_MS;
+}
+
+/** The part of the original hold still owed after the early check. */
+export function earlyContinuationWindowMs(utteranceLenMs: number): number {
+    const hold = utteranceLenMs >= ENDPOINT_LONG_UTTERANCE_MS ? ENDPOINT_HOLD_LONG_MS : ENDPOINT_HOLD_SHORT_MS;
+    return Math.max(0, hold - ENDPOINT_EARLY_CHECK_MS);
+}
+
+/**
+ * Words a sentence does not end on. A clip whose last word is one of these was
+ * cut mid-thought even if Whisper closed it with a question mark.
+ */
+const DANGLING_LAST_WORDS = new Set([
+    'a', 'an', 'the', 'and', 'or', 'but', 'so', 'because', 'cause', 'like', 'if', 'then', 'than',
+    'to', 'for', 'of', 'with', 'on', 'in', 'at', 'from', 'by', 'about', 'my', 'your', 'our',
+    'um', 'uh', 'er', 'erm', 'hmm', 'mm',
+]);
+const QUESTION_MARKS = /[?？؟]$/u;
+const CLOSING_WRAP = /["'”’»)\]]+$/u;
+
+/**
+ * True when a transcript reads as a finished QUESTION: it ends in a question
+ * mark (Whisper punctuates by prosody and meaning), has at least three words,
+ * and does not end on a dangling word or a trailing "...". Deliberately narrow:
+ * statements keep the full hold, because Whisper closes a cut-off statement
+ * with a full stop just as happily as a finished one.
+ */
+export function looksLikeCompleteQuestion(text: string | null | undefined): boolean {
+    if (typeof text !== 'string') return false;
+    const t = text.trim().replace(CLOSING_WRAP, '').trim();
+    if (!QUESTION_MARKS.test(t)) return false;
+    const body = t.replace(/[?？؟]+$/u, '').trim();
+    if (/(\.\.\.|…)$/u.test(body)) return false;
+    const words = body.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w));
+    if (words.length < 3) return false;
+    const last = words[words.length - 1]!.toLowerCase().replace(/[^\p{L}\p{N}']/gu, '');
+    return !DANGLING_LAST_WORDS.has(last);
+}
+
+/**
+ * Stitch the early clip's transcript and the continuation's. Whisper closes a
+ * cut clip with a full stop ("I want a new phone." + "for my sister."), so a
+ * trailing '.'/',' is dropped when the second part carries on in lower case.
+ */
+export function joinTranscripts(first: string, second: string): string {
+    const a = first.trim();
+    const b = second.trim();
+    if (!a) return b;
+    if (!b) return a;
+    const carriesOn = /^[\p{Ll}\p{N}]/u.test(b);
+    const head = carriesOn ? a.replace(/[.,…]+$/u, '') : a;
+    return `${head} ${b}`;
+}
+
+/** One clip's STT result, as the completion check sees it. */
+export type EarlyClipStt =
+    | { ok: true; value: { text: string } & WhisperConfidenceMeta }
+    | { ok: false; error: unknown };
+
+export type EarlyTurnOutcome =
+    | { kind: 'transcript'; transcript: { text: string } & WhisperConfidenceMeta }
+    | { kind: 'empty' }
+    | { kind: 'error'; error: unknown };
+
+function usableClip(clip: EarlyClipStt | null): clip is { ok: true; value: { text: string } & WhisperConfidenceMeta } {
+    return !!clip && clip.ok
+        && !isBlankTranscript(clip.value.text)
+        && !looksLikeSilenceHallucination(clip.value.text, clip.value);
+}
+
+/**
+ * Decide what the turn is from the early clip (`first`) and the continuation
+ * clip (`second`, null when the user said nothing more). Both halves were
+ * already filtered for blank/hallucinated text, so a stitched transcript
+ * carries no confidence meta (null = "no data", never "confident").
+ */
+export function combineEarlyTurn(first: EarlyClipStt, second: EarlyClipStt | null): EarlyTurnOutcome {
+    const a = usableClip(first) ? first.value : null;
+    const b = usableClip(second) ? second.value : null;
+    if (a && b) {
+        return {
+            kind: 'transcript',
+            transcript: { text: joinTranscripts(a.text, b.text), no_speech_prob: null, avg_logprob: null },
+        };
+    }
+    if (a) return { kind: 'transcript', transcript: a };
+    if (b) return { kind: 'transcript', transcript: b };
+    // Nothing usable. Surface an STT failure (the error path retries) rather
+    // than silently re-listening, so a dead network is not mistaken for silence.
+    if (!first.ok) return { kind: 'error', error: first.error };
+    if (second && !second.ok) return { kind: 'error', error: second.error };
+    return { kind: 'empty' };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

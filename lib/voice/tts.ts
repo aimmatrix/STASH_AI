@@ -20,13 +20,12 @@ import { registerExpensePlaybackProbe } from './expenseAudioGuard';
 import * as FileSystem from 'expo-file-system/legacy';
 import { Audio } from 'expo-av';
 
-import { supabase } from '../supabase';
 import { uint8ArrayToBase64 } from '../base64';
-import { getFunctionAuthHeaders } from '../functionAuth';
 
 import { checkVoiceTtsBudget, commitVoiceTtsUsage } from './types';
 import { splitIntoSpeakableChunks } from './ttsChunker';
 import { playbackCaptionProgress, runChunkedPlayback, type ChunkPlayer } from './ttsPipeline';
+import { getVoiceIdentity } from './voiceSession';
 
 const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL!;
 const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY!;
@@ -36,14 +35,16 @@ const OPENAI_TTS_MAX_CHARS = 4096;
 /**
  * Who is speaking. Solon (the live call) and Atlas (read-aloud) had the SAME
  * voice, so the call sounded like the chat feature reading out loud rather than
- * someone on the phone. 'onyx' is the lower, calmer OpenAI voice and reads as a
- * person; Atlas keeps 'alloy', the voice read-aloud shipped with, so nothing
- * about the existing feature changes. Model stays 'tts-1' for BOTH — it has the
- * lowest time-to-first-byte and the call's first chunk is on the critical path
- * (tts-1-hd is slower to synthesize, never "better" here).
+ * someone on the phone. Atlas keeps 'alloy', the voice read-aloud shipped with.
  *
- * tts-stream validates the resolved voice against OpenAI's list and falls back
- * to 'alloy' if this client ever ships a voice the deployed function rejects.
+ * 'onyx' is now a PERSONA MARKER as much as a voice: every shipped build sends
+ * voice 'onyx' for plain Solon, and tts-stream routes exactly that to Solon's
+ * ElevenLabs voice (SOLON_DEFAULT_TTS, default 'elevenlabs'; see
+ * supabase/functions/tts-stream/route.ts). OpenAI tts-1 'onyx' measured p50
+ * 1.8-2.25 s to first byte against 0.2-0.36 s for ElevenLabs turbo, so the
+ * switch is server-side and reaches old builds too. With SOLON_DEFAULT_TTS=
+ * 'openai' (or no ElevenLabs key) the server speaks OpenAI 'onyx' as before.
+ * Keep sending 'onyx' for Solon: changing it would change the routing.
  */
 export type VoicePersona = 'atlas' | 'solon';
 
@@ -73,9 +74,8 @@ function resolveVoice(options: { voice?: string; persona?: VoicePersona }): stri
 // FIRST_MAX is generous enough that a normal opening sentence is never split
 // mid-sentence (which would add a jarring break); MAX is large so the remainder
 // is usually one synth. The remainder is prefetched during the first chunk's
-// playback, so the single seam is near-gapless. (tts-1 is already the lowest-
-// time-to-first-byte OpenAI voice model — do NOT "upgrade" to tts-1-hd for
-// latency; hd is SLOWER to synthesize.)
+// playback, so the single seam is near-gapless. (If the server ever speaks
+// OpenAI again, keep 'tts-1': tts-1-hd is SLOWER to synthesize.)
 const CHUNK_FIRST_MAX_CHARS = 140;
 const CHUNK_MAX_CHARS = 600;
 
@@ -107,6 +107,20 @@ let activeSound: Audio.Sound | null = null;
 const VOICE_HTTP_TIMEOUT_MS = 30_000;
 
 let activeLocalUri: string | null = null;
+
+/**
+ * The message a chunked synth rejects with when stopVoicePlayback cancelled it.
+ * Never shown: a cancelled utterance resolves quietly (see playVoiceTtsChunked).
+ */
+const VOICE_SYNTH_CANCELLED = 'Voice synthesis cancelled.';
+
+// In-flight CHUNKED synth requests. stopVoicePlayback aborts them, so a
+// cancelled utterance (the user tapped the orb, or the thinking filler the
+// moment the real reply is ready) settles at once instead of finishing a
+// download nobody will hear — and can never land a temp file in pendingPaths
+// after the stop that was meant to clear it. Read-aloud's single-blob path is
+// deliberately not registered (its behaviour is unchanged).
+const inflightChunkSynths = new Set<{ controller: AbortController; cancelled: boolean }>();
 
 // ── Chunked playback state (playVoiceTtsChunked) ────────────────────────────
 // A monotonic session token; bumping it aborts any in-flight chunked pipeline.
@@ -146,6 +160,7 @@ async function synthesizeToFile(
   model: string,
   voiceCall: boolean,
   character?: string,
+  opts: { abortOnStop?: boolean } = {},
 ): Promise<string> {
   // One deadline covering the request AND the body read. Without it a socket
   // that connects and then stalls mid-body hangs forever: fetch's promise has
@@ -153,6 +168,8 @@ async function synthesizeToFile(
   // 'speaking' with no audio and no error. 'timed out' in the message is what
   // classifyVoiceError reads to make this a RETRY rather than a hang-up.
   const controller = new AbortController();
+  const inflight = { controller, cancelled: false };
+  if (opts.abortOnStop) inflightChunkSynths.add(inflight);
   const timer = setTimeout(() => controller.abort(), VOICE_HTTP_TIMEOUT_MS);
   let buf: ArrayBuffer;
   try {
@@ -190,13 +207,17 @@ async function synthesizeToFile(
 
     buf = await res.arrayBuffer();
   } catch (err) {
+    if (inflight.cancelled) throw new Error(VOICE_SYNTH_CANCELLED);
     if (controller.signal.aborted) {
       throw new Error('Voice synthesis timed out. Trying again.');
     }
     throw err;
   } finally {
     clearTimeout(timer);
+    inflightChunkSynths.delete(inflight);
   }
+  // Stopped after the body landed: write nothing, register nothing.
+  if (inflight.cancelled) throw new Error(VOICE_SYNTH_CANCELLED);
 
   if (buf.byteLength === 0) {
     throw new Error('Empty audio response');
@@ -251,8 +272,14 @@ export async function stopVoicePlayback(): Promise<void> {
 }
 
 async function stopVoicePlaybackInternal(): Promise<void> {
-  // Abort any chunked pipeline first so it stops scheduling more chunks.
+  // Abort any chunked pipeline first so it stops scheduling more chunks, and
+  // cut its in-flight synth requests so it settles now rather than later.
   chunkSession += 1;
+  for (const inflight of inflightChunkSynths) {
+    inflight.cancelled = true;
+    inflight.controller.abort();
+  }
+  inflightChunkSynths.clear();
   let hadAny = false;
 
   // Single-blob slot.
@@ -351,10 +378,11 @@ async function playVoiceTtsInternal(text: string, options: PlayVoiceTtsOptions):
   if (!trimmed) return;
 
   const input = trimmed.slice(0, OPENAI_TTS_MAX_CHARS);
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) throw new Error('Sign in required for read-aloud.');
+  // Local session, not a getUser() network call: a blip must not read as
+  // "signed out" (see lib/voice/voiceSession.ts).
+  const identity = await getVoiceIdentity('Sign in required for read-aloud.');
 
-  const budget = await checkVoiceTtsBudget(user.id, input.length);
+  const budget = await checkVoiceTtsBudget(identity.userId, input.length);
   if (!budget.allowed) {
     throw new Error(budget.reason);
   }
@@ -369,12 +397,11 @@ async function playVoiceTtsInternal(text: string, options: PlayVoiceTtsOptions):
     await setPlaybackOnlyMode();
   }
 
-  const auth = await getFunctionAuthHeaders();
   // keepRecordingMode is set only by the Solon voice call → use it as the
   // voice_call signal so the free-call window applies there but not read-aloud.
   const path = await synthesizeToFile(
     input,
-    auth,
+    identity.headers,
     resolveVoice(options),
     options.model ?? 'tts-1',
     options.keepRecordingMode === true,
@@ -396,7 +423,7 @@ async function playVoiceTtsInternal(text: string, options: PlayVoiceTtsOptions):
     activeSound = sound;
     activeLocalUri = path;
     pendingPaths.delete(path);
-    await commitVoiceTtsUsage(user.id, input.length);
+    await commitVoiceTtsUsage(identity.userId, input.length);
   } catch (e) {
     pendingPaths.delete(path);
     await FileSystem.deleteAsync(path, { idempotent: true }).catch(() => {});
@@ -425,6 +452,13 @@ export type PlayVoiceTtsChunkedOptions = PlayVoiceTtsOptions & {
    * the "Lost the connection mid-sentence" line instead of going silently quiet.
    */
   onTruncated?: (info: { truncated: true; spokenChunks: number; totalChunks: number }) => void;
+  /**
+   * Checked once, synchronously, right before this utterance takes the player.
+   * True → return WITHOUT speaking, stopping anything, or owing an end-signal.
+   * The call's thinking filler uses it: if the real reply is ready while the
+   * filler is still setting up, the filler must not start (or stop the reply).
+   */
+  skipIf?: () => boolean;
 };
 
 interface ChunkHandle {
@@ -475,8 +509,8 @@ async function playVoiceTtsChunkedInternal(text: string, options: PlayVoiceTtsCh
     return;
   }
 
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) throw new Error('Sign in required for read-aloud.');
+  const identity = await getVoiceIdentity('Sign in required for read-aloud.');
+  const userId = identity.userId;
 
   // Whole-reply budget gate. The pipeline prefetches ALL chunks concurrently, so
   // each per-chunk checkVoiceTtsBudget races the same pre-commit snapshot and the
@@ -485,11 +519,12 @@ async function playVoiceTtsChunkedInternal(text: string, options: PlayVoiceTtsCh
   // whole utterance if it would exceed the cap — mirroring the single-blob
   // playVoiceTts path. The per-chunk commit stays as the real ledger write.
   const totalChars = chunks.reduce((sum, sentence) => sum + sentence.length, 0);
-  const budget = await checkVoiceTtsBudget(user.id, totalChars);
+  const budget = await checkVoiceTtsBudget(userId, totalChars);
   if (!budget.allowed) {
     throw new Error(budget.reason);
   }
 
+  if (options.skipIf?.()) return;
   await stopVoicePlayback();
   await pruneOldTtsTempFiles();
 
@@ -497,7 +532,7 @@ async function playVoiceTtsChunkedInternal(text: string, options: PlayVoiceTtsCh
     await setPlaybackOnlyMode();
   }
 
-  const auth = await getFunctionAuthHeaders();
+  const auth = identity.headers;
   const voice = resolveVoice(options);
   const model = options.model ?? 'tts-1';
 
@@ -506,6 +541,10 @@ async function playVoiceTtsChunkedInternal(text: string, options: PlayVoiceTtsCh
   // would stay Pro-only.
   const voiceCall = options.keepRecordingMode === true;
 
+  // No await between this check and claiming the session: a caller that set
+  // its skip flag and then called stopVoicePlayback() is guaranteed that this
+  // utterance either never starts or is cancelled by that stop.
+  if (options.skipIf?.()) return;
   const session = ++chunkSession;
   // This utterance now owes exactly one terminal end-signal (fired by natural
   // completion OR by stopVoicePlayback on interrupt, whichever comes first).
@@ -514,12 +553,22 @@ async function playVoiceTtsChunkedInternal(text: string, options: PlayVoiceTtsCh
 
   const player: ChunkPlayer<ChunkHandle> = {
     preload: async (_index, sentence) => {
-      const budget = await checkVoiceTtsBudget(user.id, sentence.length);
+      const budget = await checkVoiceTtsBudget(userId, sentence.length);
       if (!budget.allowed) throw new Error(budget.reason);
-      const synthesize = () => synthesizeToFile(sentence, auth, voice, model, voiceCall, options.character);
+      const synthesize = () => synthesizeToFile(sentence, auth, voice, model, voiceCall, options.character, {
+        abortOnStop: true,
+      });
       const path = options.cacheGreeting
         ? await cachedGreetingAudio({ text: sentence, voice, model, character: options.character ?? 'solon' }, synthesize)
         : await synthesize();
+      if (isCancelled()) {
+        // Stopped while this chunk was synthesizing (e.g. a cached greeting
+        // copy): never register it, so a later stop can't mistake it for live
+        // audio and fire a stray end-signal.
+        pendingPaths.delete(path);
+        await FileSystem.deleteAsync(path, { idempotent: true }).catch(() => {});
+        throw new Error(VOICE_SYNTH_CANCELLED);
+      }
       pendingPaths.add(path);
 
       try {
@@ -544,6 +593,11 @@ async function playVoiceTtsChunkedInternal(text: string, options: PlayVoiceTtsCh
           },
         );
         pendingPaths.delete(path); // the sound now owns the file
+        if (isCancelled()) {
+          try { await sound.unloadAsync(); } catch { /* ignore */ }
+          await FileSystem.deleteAsync(path, { idempotent: true }).catch(() => {});
+          throw new Error(VOICE_SYNTH_CANCELLED);
+        }
         chunkRegistry.set(sound, { uri: path, settle });
         return { sound, uri: path, finished, chars: sentence.length };
       } catch (e) {
@@ -568,7 +622,7 @@ async function playVoiceTtsChunkedInternal(text: string, options: PlayVoiceTtsCh
         const timer = setTimeout(resolve, chunkBackstopMs(h.chars));
         void h.finished.then(() => { clearTimeout(timer); resolve(); });
       }),
-    commit: async (_index, sentence) => { await commitVoiceTtsUsage(user.id, sentence.length); },
+    commit: async (_index, sentence) => { await commitVoiceTtsUsage(userId, sentence.length); },
     dispose: async (h) => {
       const meta = chunkRegistry.get(h.sound);
       chunkRegistry.delete(h.sound);
@@ -609,7 +663,13 @@ async function playVoiceTtsChunkedInternal(text: string, options: PlayVoiceTtsCh
       // Natural end → fire the single owed end-signal (idempotent: a prior
       // interrupt would already have fired + cleared it).
       onAllEnd: fireChunkEnd,
-    }).then(settleResolve, settleReject);
+    }).then(settleResolve, (e) => {
+      // A chunk-0 failure AFTER this utterance was stopped is the stop itself
+      // (its synth was aborted), not a fault: resolve quietly, exactly like a
+      // cancel that lands after chunk 0 has started.
+      if (isCancelled()) settleResolve();
+      else settleReject(e);
+    });
   });
 }
 

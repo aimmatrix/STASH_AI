@@ -1,8 +1,9 @@
 // supabase/functions/tts-stream/index.ts
-// Pro-only TTS proxy — streams MP3 chunks to the client. Plain Solon/Atlas
-// speech comes from OpenAI; a Solon CHARACTER comes from ElevenLabs, whose
-// voices are the reason the feature exists (the steered OpenAI voices read as
-// synthetic, which kills a bit built on sounding like a real person).
+// Pro-only TTS proxy — streams MP3 to the client. Who speaks is decided in
+// ./route.ts: a Solon CHARACTER and plain Solon speak through ElevenLabs (turbo
+// on a call, sub-second to first byte), Atlas read-aloud through OpenAI. If
+// ElevenLabs fails before any audio, the same request falls back to OpenAI, so
+// a provider hiccup costs the voice, never the reply.
 
 import { AuthError, authErrorResponse, requireProUser, requireSolonVoiceAccess } from '../_shared/auth.ts';
 import { releaseVoiceUsage, reserveVoiceUsage } from '../_shared/voiceUsage.ts';
@@ -10,11 +11,11 @@ import { parseJsonBody, ttsStreamBody } from '../_shared/validation.ts';
 import { classifyAiError, recordAiCall } from '../_shared/aiTelemetry.ts';
 import { TimeoutError } from '../_shared/withTimeout.ts';
 import {
-  CHARACTER_TTS,
-  ELEVEN_MODEL_CALL,
-  ELEVEN_MODEL_READALOUD,
-  ELEVEN_OUTPUT_FORMAT,
-} from '../_shared/characterVoices.ts';
+  type ElevenTtsTarget,
+  type OpenAiTtsTarget,
+  parseSolonDefaultTts,
+  resolveTtsRoute,
+} from './route.ts';
 
 const ALLOWED_ORIGINS = [
   'https://stashai.co.uk',
@@ -23,38 +24,22 @@ const ALLOWED_ORIGINS = [
   'http://localhost:19006',
 ];
 
-// The OpenAI TTS voice list. An unrecognised voice is NOT an error — it falls
-// back to DEFAULT_VOICE, so a client shipping a new persona ahead of a redeploy
-// still speaks (in the old voice) instead of failing the turn.
-const ALLOWED_VOICES = new Set(['alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer']);
-// gpt-4o-mini-tts is reachable ONLY through a character (CHARACTER_TTS below):
-// the spend reservation is per-char, so the pricier model must not be a free
-// client choice.
-const ALLOWED_MODELS = new Set(['tts-1', 'tts-1-hd']);
 const MAX_INPUT_CHARS = 4096;
 
-// Solon characters (profiles.solon_character; lib/solonCharacter.ts). The
-// client sends only the id; the voice, model and steering text live HERE so a
-// client can never inject arbitrary instructions into the speech model.
-// gpt-4o-mini-tts is the only OpenAI model that honours `instructions`
-// (tts-1 silently ignores them) — it costs ~1s more time-to-first-byte, which
-// the character voice is worth and the plain Solon call is not, so 'solon'
-// (and any unknown id) stays on the caller's tts-1 path untouched.
-// Persona → voice resolution lives CLIENT-side (PERSONA_VOICES in
-// lib/voice/tts.ts: solon → 'onyx', atlas → 'alloy'); the client sends the
-// resolved `voice` and this function is the validating gate. Anything not on
-// OpenAI's list falls back to the shipped default rather than 400-ing a turn
-// mid-call.
-const DEFAULT_VOICE = 'alloy';
-
-// tts-1 has the lowest time-to-first-byte of the OpenAI voices and the call's
-// first chunk is on the critical path, so 20s is far past any healthy synthesis.
+// Time allowed for the provider's response HEADERS (what a call turn waits on).
+// OpenAI tts-1 is the slow one (prod p50 1.8-2.25 s, p90 ~2.8 s); 20 s is far
+// past any healthy synthesis. ElevenLabs gets a tighter budget because a
+// timeout there is not the end — the request falls back to OpenAI, and both
+// must fit inside the client's 30 s deadline (lib/voice/tts.ts). Turbo (calls)
+// measured 0.2-2.6 s; multilingual_v2 (read-aloud) 2.7-5.9 s on 315 chars.
 const OPENAI_TTS_TIMEOUT_MS = 20_000;
+const ELEVEN_CALL_HEADERS_TIMEOUT_MS = 6_000;
+const ELEVEN_READALOUD_HEADERS_TIMEOUT_MS = 12_000;
 // Once the headers land the body used to stream with NO deadline at all: a
 // half-open upstream socket held the edge invocation (and the caller's voice
 // turn) open until the platform killed it, with the reservation already kept.
 // 30s is ~5x the longest healthy full synthesis of a 4096-char input.
-const OPENAI_TTS_STREAM_DEADLINE_MS = 30_000;
+const TTS_STREAM_DEADLINE_MS = 30_000;
 
 function getCorsHeaders(req?: Request) {
   const origin = req?.headers.get('Origin') ?? '';
@@ -70,6 +55,101 @@ const jsonErr = (message: string, status: number, req?: Request) =>
     status,
     headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' },
   });
+
+type Target = ElevenTtsTarget | OpenAiTtsTarget;
+
+type UpstreamOpened = {
+  ok: true;
+  response: Response & { body: ReadableStream<Uint8Array> };
+  /** Clears the header + stream watchdogs; call once the pipe settles. */
+  clearWatchdogs: () => void;
+};
+type UpstreamFailed = {
+  ok: false;
+  errorClass: string;
+  status?: number;
+  /** What the client sees if this was the last attempt (unchanged wording). */
+  clientMessage: string;
+};
+
+function providerLabel(target: Target): string {
+  return target.provider === 'elevenlabs' ? 'ElevenLabs' : 'OpenAI';
+}
+
+/**
+ * Open one provider stream. ONE controller covers headers AND body: it is
+ * cleared only when the pipe finishes, so a stalled stream is aborted rather
+ * than left hanging (a timer cleared the moment the headers arrived is exactly
+ * the window that used to have no watchdog).
+ */
+async function openUpstream(
+  target: Target,
+  text: string,
+  keys: { openai: string; eleven: string | undefined },
+  headersTimeoutMs: number,
+): Promise<UpstreamOpened | UpstreamFailed> {
+  const controller = new AbortController();
+  let streamSettled = false;
+  const headersTimer = setTimeout(() => controller.abort(), headersTimeoutMs);
+  const streamTimer = setTimeout(() => {
+    if (!streamSettled) {
+      console.error('[tts-stream] upstream body exceeded the stream deadline — aborting');
+      controller.abort();
+    }
+  }, TTS_STREAM_DEADLINE_MS);
+  const clearWatchdogs = () => {
+    streamSettled = true;
+    clearTimeout(headersTimer);
+    clearTimeout(streamTimer);
+  };
+
+  let res: Response;
+  try {
+    res = target.provider === 'elevenlabs'
+      ? await fetch(
+        `https://api.elevenlabs.io/v1/text-to-speech/${target.voiceId}/stream?output_format=${target.outputFormat}`,
+        {
+          method: 'POST',
+          headers: { 'xi-api-key': keys.eleven ?? '', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text, model_id: target.model, voice_settings: target.settings }),
+          signal: controller.signal,
+        },
+      )
+      : await fetch('https://api.openai.com/v1/audio/speech', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${keys.openai}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: target.model,
+          voice: target.voice,
+          input: text,
+          response_format: 'mp3',
+          stream: true,
+        }),
+        signal: controller.signal,
+      });
+    clearTimeout(headersTimer);
+  } catch (e) {
+    clearWatchdogs();
+    const err = (e as { name?: string })?.name === 'AbortError'
+      ? new TimeoutError(`${providerLabel(target).toLowerCase()} tts`, headersTimeoutMs)
+      : e;
+    console.error(`[tts-stream] ${providerLabel(target)} fetch failed:`, err instanceof Error ? err.message : String(err));
+    return { ok: false, errorClass: classifyAiError(err), clientMessage: 'TTS provider unavailable' };
+  }
+
+  if (!res.ok || !res.body) {
+    clearWatchdogs();
+    const errBody = await res.text().catch(() => '');
+    console.error(`[tts-stream] ${providerLabel(target)} error:`, res.status, errBody.slice(0, 500));
+    return {
+      ok: false,
+      errorClass: res.status === 429 ? 'rate_limit' : 'provider',
+      status: res.status,
+      clientMessage: errBody || `${providerLabel(target)} error ${res.status}`,
+    };
+  }
+  return { ok: true, response: res as UpstreamOpened['response'], clearWatchdogs };
+}
 
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: getCorsHeaders(req) });
@@ -97,133 +177,75 @@ Deno.serve(async (req: Request) => {
     let keepReservation = false;
 
     try {
-    const clientVoice = typeof body.voice === 'string' && ALLOWED_VOICES.has(body.voice)
-      ? body.voice
-      : DEFAULT_VOICE;
-    const clientModel = typeof body.model === 'string' && ALLOWED_MODELS.has(body.model)
-      ? body.model
-      : 'tts-1';
-    // Object.hasOwn: a client sending 'constructor' must not walk the prototype.
-    const characterTts = typeof body.character === 'string' && Object.hasOwn(CHARACTER_TTS, body.character)
-      ? CHARACTER_TTS[body.character]
-      : undefined;
-    const character = characterTts ? body.character : 'solon';
-    // A character needs the ElevenLabs key; without it (secret unset, or a
-    // rotation to an account that lacks these voices) fall back to the plain
-    // OpenAI voice rather than failing the turn — the user still hears words.
-    const elevenKey = Deno.env.get('ELEVENLABS_API_KEY');
-    const useEleven = !!characterTts && !!elevenKey;
-    if (characterTts && !elevenKey) {
+    const elevenKey = Deno.env.get('ELEVENLABS_API_KEY') || undefined;
+    const route = resolveTtsRoute(body, {
+      solonDefaultTts: parseSolonDefaultTts(Deno.env.get('SOLON_DEFAULT_TTS')),
+      hasElevenKey: !!elevenKey,
+    });
+    if (route.characterWithoutKey) {
+      // Without the key (secret unset, or a rotation to an account that lacks
+      // these voices) the plain OpenAI voice still speaks the words.
       console.error('[tts-stream] character requested but ELEVENLABS_API_KEY is unset — falling back to OpenAI');
     }
     const isCall = body.voice_call === true;
-    const model = useEleven
-      ? (isCall ? ELEVEN_MODEL_CALL : ELEVEN_MODEL_READALOUD)
-      : clientModel;
-    const voice = useEleven ? characterTts!.voiceId : clientVoice;
 
-    const startedAt = Date.now();
-    const telemetry = (ok: boolean, errorClass?: string, meta?: Record<string, unknown>) => {
+    let opened: UpstreamOpened | null = null;
+    let lastFailure: UpstreamFailed | null = null;
+    for (let i = 0; i < route.attempts.length; i += 1) {
+      const target = route.attempts[i] as Target;
+      const startedAt = Date.now();
+      const result = await openUpstream(
+        target,
+        text,
+        { openai: apiKey, eleven: elevenKey },
+        target.provider === 'elevenlabs'
+          ? (isCall ? ELEVEN_CALL_HEADERS_TIMEOUT_MS : ELEVEN_READALOUD_HEADERS_TIMEOUT_MS)
+          : OPENAI_TTS_TIMEOUT_MS,
+      );
+      // Time-to-first-byte per attempt, which is what the call actually waits on.
       recordAiCall(authCtx.serviceClient, {
         userId: authCtx.user.id,
         action: 'tts',
-        model,
-        provider: useEleven ? 'elevenlabs' : 'openai',
+        model: target.model,
+        provider: target.provider,
         latencyMs: Date.now() - startedAt,
-        ok,
-        errorClass: ok ? null : (errorClass ?? 'other'),
+        ok: result.ok,
+        errorClass: result.ok ? null : result.errorClass,
         promptChars: text.length,
-        meta: { voice, voice_call: body.voice_call === true, character, ...(meta ?? {}) },
+        meta: {
+          voice: target.provider === 'elevenlabs' ? target.voiceId : target.voice,
+          voice_call: isCall,
+          character: route.character,
+          route: route.kind,
+          ...(target.provider === 'elevenlabs' ? { output_format: target.outputFormat } : {}),
+          ...(i > 0 ? { fallback: true } : {}),
+          ...(!result.ok && result.status ? { status: result.status } : {}),
+        },
       });
-    };
-
-    // ONE controller for the whole exchange — headers AND body. It is cleared
-    // only when the pipe finishes, so a stalled stream is aborted rather than
-    // left hanging (fetchWithTimeout cleared its timer the moment the headers
-    // arrived, which is exactly the window that had no watchdog).
-    const controller = new AbortController();
-    let streamSettled = false;
-    const headersTimer = setTimeout(() => controller.abort(), OPENAI_TTS_TIMEOUT_MS);
-    const streamTimer = setTimeout(() => {
-      if (!streamSettled) {
-        console.error('[tts-stream] upstream body exceeded the stream deadline — aborting');
-        controller.abort();
+      if (result.ok) {
+        opened = result;
+        break;
       }
-    }, OPENAI_TTS_STREAM_DEADLINE_MS);
-    const clearWatchdogs = () => {
-      streamSettled = true;
-      clearTimeout(headersTimer);
-      clearTimeout(streamTimer);
-    };
-
-    let openAi: Response;
-    try {
-      // Both branches return a streaming audio/mpeg body, so everything below
-      // this point — the watchdogs, the pipe, the silent-failure refund — is
-      // provider-agnostic and untouched.
-      openAi = useEleven
-        ? await fetch(
-          `https://api.elevenlabs.io/v1/text-to-speech/${characterTts!.voiceId}/stream?output_format=${ELEVEN_OUTPUT_FORMAT}`,
-          {
-            method: 'POST',
-            headers: {
-              'xi-api-key': elevenKey!,
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-              text,
-              model_id: model,
-              voice_settings: characterTts!.settings,
-            }),
-            signal: controller.signal,
-          },
-        )
-        : await fetch('https://api.openai.com/v1/audio/speech', {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${apiKey}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            model,
-            voice,
-            input: text,
-            response_format: 'mp3',
-            stream: true,
-          }),
-          signal: controller.signal,
-        });
-      clearTimeout(headersTimer);
-    } catch (e) {
-      clearWatchdogs();
-      const err = (e as { name?: string })?.name === 'AbortError'
-        ? new TimeoutError(useEleven ? 'elevenlabs tts' : 'openai tts', OPENAI_TTS_TIMEOUT_MS)
-        : e;
-      // Includes TimeoutError. The reservation is released by the finally block
-      // below (keepReservation is still false), so a hung provider never bills.
-      console.error(`[tts-stream] ${useEleven ? 'ElevenLabs' : 'OpenAI'} fetch failed:`, err instanceof Error ? err.message : String(err));
-      telemetry(false, classifyAiError(err));
-      return jsonErr('TTS provider unavailable', 502, req);
+      lastFailure = result;
+      if (i < route.attempts.length - 1) {
+        console.warn(`[tts-stream] ${providerLabel(target)} failed (${result.errorClass}) — falling back to OpenAI`);
+      }
     }
 
-    if (!openAi.ok || !openAi.body) {
-      clearWatchdogs();
-      const errBody = await openAi.text();
-      console.error(`[tts-stream] ${useEleven ? 'ElevenLabs' : 'OpenAI'} error:`, openAi.status, errBody);
-      telemetry(false, openAi.status === 429 ? 'rate_limit' : 'provider', { status: openAi.status });
-      return jsonErr(errBody || `${useEleven ? 'ElevenLabs' : 'OpenAI'} error ${openAi.status}`, 502, req);
+    if (!opened) {
+      // The reservation is released by the finally block below (keepReservation
+      // is still false), so a failed or hung provider never bills.
+      return jsonErr(lastFailure?.clientMessage ?? 'TTS provider unavailable', 502, req);
     }
 
-    // Headers are in; the body streams to the client from here. Record the
-    // time-to-first-byte, which is what the call actually waits on.
-    telemetry(true);
     keepReservation = true;
+    const { clearWatchdogs } = opened;
 
     // The reservation is kept on the optimistic assumption that audio follows.
     // If the upstream dies before a SINGLE byte reaches the client, the user
     // heard nothing and must not be billed for it — the outer finally has
     // already run by then, so the refund happens here.
-    const reader = openAi.body.getReader();
+    const reader = opened.response.body.getReader();
     let bytesStreamed = 0;
     let released = false;
     const releaseIfSilent = async () => {

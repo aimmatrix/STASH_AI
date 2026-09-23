@@ -6,11 +6,11 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import { Audio } from 'expo-av';
 
-import { supabase } from '../supabase';
-import { getFunctionAuthHeaders } from '../functionAuth';
 import { getCachedLanguage } from '../languageService';
 import type { WhisperConfidenceMeta } from '../voiceTurnLogic';
 import { setExpenseAudioActivity } from './expenseAudioGuard';
+import { createSpeechRecording } from './recordingOptions';
+import { getVoiceIdentity } from './voiceSession';
 
 import {
   checkVoiceSttBudget,
@@ -74,8 +74,9 @@ export async function startVoiceRecording(maxDurationMs: number, onMaxDuration?:
     await prepareVoiceAudioSession();
     if (generation !== recordingGeneration) throw new Error('Recording cancelled');
 
-    const { recording } = await Audio.Recording.createAsync(
-      Audio.RecordingOptionsPresets.HIGH_QUALITY,
+    // 16 kHz mono speech preset: Whisper resamples to that anyway, so the
+    // upload is a quarter of the old 44.1 kHz stereo clip.
+    const { recording } = await createSpeechRecording(
       (status) => {
         if (!status.isRecording) return;
         if (status.durationMillis >= maxDurationMs) {
@@ -227,13 +228,15 @@ export async function transcribeAudioDetailed(
   voiceCall = false,
   options?: TranscribeOptions,
 ): Promise<WhisperTranscription> {
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) throw new Error('Sign in required for voice transcription.');
+  // Identity AND bearer from the local session (no per-turn getUser() network
+  // call). Only a device with no usable session gets the fatal "Sign in
+  // required"; a network blip here is a transient retry.
+  const identity = await getVoiceIdentity('Sign in required for voice transcription.');
 
   // The edge contract requires a positive duration. Quota accounting itself is
   // server-authoritative and uses decoded bytes; this remains a UX budget hint.
   const ms = Math.min(Math.max(1, durationMs), VOICE_MAX_CLIP_MS);
-  const budget = await checkVoiceSttBudget(user.id, ms);
+  const budget = await checkVoiceSttBudget(identity.userId, ms);
   if (!budget.allowed) {
     throw new Error(budget.reason);
   }
@@ -244,7 +247,6 @@ export async function transcribeAudioDetailed(
     encoding: FileSystem.EncodingType.Base64,
   });
 
-  const auth = await getFunctionAuthHeaders();
   const language = resolveSttLanguage(options);
   const prompt = buildVocabularyHint(options?.vocabularyHints);
 
@@ -260,7 +262,7 @@ export async function transcribeAudioDetailed(
     res = await fetch(`${supabaseUrl}/functions/v1/whisper-stt`, {
       method: 'POST',
       headers: {
-        ...auth,
+        ...identity.headers,
         apikey: supabaseAnonKey,
         'Content-Type': 'application/json',
         'x-client-info': 'stash-ai-voice',
@@ -308,7 +310,7 @@ export async function transcribeAudioDetailed(
   }
 
   const text = typeof payload.text === 'string' ? payload.text.trim() : '';
-  await commitVoiceSttUsage(user.id, ms);
+  await commitVoiceSttUsage(identity.userId, ms);
 
   return {
     text,

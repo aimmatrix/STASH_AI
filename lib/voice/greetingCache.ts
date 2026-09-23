@@ -3,7 +3,9 @@ import * as Crypto from 'expo-crypto';
 
 // Only fixed public greetings belong here, never financial replies. Bump the
 // version when server voice mappings change. Text includes the language.
-const VERSION = 'v1';
+// v2 (2026-09-23): tts-stream speaks plain Solon ('onyx') through ElevenLabs,
+// so a v1 greeting would open the call in the old OpenAI voice.
+const VERSION = 'v2';
 let sequence = 0;
 
 export async function cachedGreetingAudio(
