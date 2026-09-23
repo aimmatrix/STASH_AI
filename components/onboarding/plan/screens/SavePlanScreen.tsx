@@ -283,7 +283,7 @@ export function SavePlanScreen({
                     </View>
 
                     <View style={p.stack10}>
-                        <Text style={p.h1}>Keep your week in view.</Text>
+                        <Text style={p.h1}>Keep your daily number.</Text>
                         {signedIn ? (
                             <Text style={p.body16} translate={false}>
                                 {tf(
@@ -366,11 +366,11 @@ export function SavePlanScreen({
                                         Stash is for people aged 13 and over.
                                     </Text>
                                     <Text style={p.label}>
-                                        You can&apos;t create an account yet. Your weekly estimate stays on
+                                        You can&apos;t create an account yet. Your daily number stays on
                                         the previous screen for as long as you keep the app open.
                                     </Text>
                                     <PlanButton
-                                        title="Back to my week"
+                                        title="Back to my number"
                                         onPress={() => { if (!busyOrSaving) onViewPlan(); }}
                                         variant="quiet"
                                         style={styles.confirmQuiet}

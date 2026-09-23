@@ -52,6 +52,9 @@ test('the summary reads as a daily number until the date', () => {
     expect(ui.getByText('£12.50')).toBeTruthy();
     expect(ui.getByText('a day until 5 October')).toBeTruthy();
     expect(ui.queryByText(/\/ week/)).toBeNull();
+    // One unit on the screen: the heading under a daily summary is about the daily number.
+    expect(ui.getByText('Keep your daily number.')).toBeTruthy();
+    expect(ui.queryByText(/your week/)).toBeNull();
 });
 
 test('shortfall summary shows a shortfall instead of an empty daily amount', () => {

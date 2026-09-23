@@ -3,6 +3,7 @@ import { Keyboard, Platform } from 'react-native';
 import { act, fireEvent, render } from '@testing-library/react-native';
 import { KeyboardDone } from '../components/onboarding/plan/ui/KeyboardDone';
 import { DateToReachScreen } from '../components/onboarding/plan/screens/DateToReachScreen';
+import { HowSheet } from '../components/onboarding/plan/sheets/HowSheet';
 
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 
@@ -63,4 +64,46 @@ test('a picked date shows it and Continue moves on', () => {
     expect(props.onContinue).toHaveBeenCalledTimes(1);
     fireEvent.press(ui.getByLabelText('Change the date'));
     expect(props.onPickDate).toHaveBeenCalledTimes(1);
+});
+
+// The reveal shows one number (D18), so its explanation is one sum ending on
+// it: what you have, less what is due, left, divided by the days, each day.
+// A daily row under "Each week" read as week ÷ days, which is not the sum.
+describe('HowSheet', () => {
+    const howProps = (over: Partial<React.ComponentProps<typeof HowSheet>> = {}) => ({
+        visible: true, onClose: jest.fn(), balanceLabel: '£400', dueLabel: '−£120', leftLabel: '£280',
+        daysLabel: '28 days', dailyLabel: '£10', onEditMoney: jest.fn(), onEditPayments: jest.fn(),
+        onEditDate: jest.fn(), ...over,
+    });
+
+    it('explains the daily number only, top to bottom', () => {
+        const ui = render(<HowSheet {...howProps()} />);
+        for (const row of ['Money you have now', 'Upcoming payments', 'Left', 'Divided by', 'Each day']) {
+            expect(ui.getByText(row)).toBeTruthy();
+        }
+        expect(ui.getByText('28 days')).toBeTruthy();
+        expect(ui.getByText('£10')).toBeTruthy();
+        expect(ui.queryByText('Each week')).toBeNull();
+        expect(ui.queryByText('Your budget')).toBeNull();
+        // The daily figure is floored to the penny, not the pound.
+        expect(ui.queryByText(/nearest pound/)).toBeNull();
+        expect(ui.getByText(/^Rounded down, never up\./)).toBeTruthy();
+    });
+
+    it('names a legacy kept-aside budget for what it is', () => {
+        const ui = render(<HowSheet {...howProps({ keptAside: true })} />);
+        expect(ui.getByText('Your budget')).toBeTruthy();
+        expect(ui.queryByText('Money you have now')).toBeNull();
+    });
+
+    it('lets each input be changed in one tap', () => {
+        const props = howProps();
+        const ui = render(<HowSheet {...props} />);
+        fireEvent.press(ui.getByText('Money you have now'));
+        fireEvent.press(ui.getByText('Upcoming payments'));
+        fireEvent.press(ui.getByText('Divided by'));
+        expect(props.onEditMoney).toHaveBeenCalledTimes(1);
+        expect(props.onEditPayments).toHaveBeenCalledTimes(1);
+        expect(props.onEditDate).toHaveBeenCalledTimes(1);
+    });
 });

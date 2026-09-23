@@ -14,9 +14,81 @@
  *    there is an account.
  *  - runSave hands savePlan every spend id ever sent, so a retry can delete
  *    rows the student removed after a failed first save.
+ *
+ * The second half renders the real flow with its storage, scan, save and auth
+ * seams mocked, and checks what the student actually gets: which scan outcomes
+ * use up the free scan, that a stray backdrop tap never loses scanned rows,
+ * that a scan still starting is dropped when the student moves on, that
+ * Nothing yet and a typed spend reach the reveal, that I'm not sure moves on
+ * to the spend step, and that a draft saved before Apple/Google sign-in saves
+ * itself when the real session lands.
  */
 import { readFileSync } from 'fs';
 import { join } from 'path';
+import React from 'react';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+import { PlanOnboardingFlow } from '../components/onboarding/plan/PlanOnboardingFlow';
+import type { PlanDraft } from '../components/onboarding/plan/types';
+import { emptyDraft } from '../lib/plan/planDraft';
+import { addDaysIso, todayIso } from '../lib/plan/planMath';
+import type { ScannedTransaction } from '../lib/scanParsing';
+
+const mockRead = jest.fn();
+const mockWrite = jest.fn(async (_draft: unknown) => {});
+jest.mock('../lib/plan/planDraft', () => ({
+    ...jest.requireActual('../lib/plan/planDraft'),
+    readPlanDraft: () => mockRead(),
+    writePlanDraft: (draft: unknown) => mockWrite(draft),
+    clearPlanDraft: async () => {},
+}));
+const mockPrepare = jest.fn();
+const mockPick = jest.fn();
+const mockScanSpend = jest.fn();
+jest.mock('../lib/plan/spendScan', () => ({
+    prepareSpendScan: () => mockPrepare(),
+    pickSpendScreenshots: () => mockPick(),
+    scanSpendScreenshots: (...args: unknown[]) => mockScanSpend(...args),
+}));
+const mockDeleteCopies = jest.fn(async (_uris: readonly unknown[]) => {});
+jest.mock('../lib/scanTransactions', () => ({
+    deletePickerCacheCopies: (uris: readonly unknown[]) => mockDeleteCopies(uris),
+}));
+jest.mock('../lib/plan/statementScan', () => ({
+    ensureScanSession: jest.fn(async () => {}),
+    pickStatementFiles: jest.fn(async () => null),
+    scanStatements: jest.fn(),
+}));
+const mockSavePlan = jest.fn();
+jest.mock('../lib/plan/planPersist', () => ({ savePlan: (...args: unknown[]) => mockSavePlan(...args) }));
+let mockSession: unknown = null;
+jest.mock('../context/AuthContext', () => ({
+    useAuth: () => ({ session: mockSession, signUp: jest.fn(), signInWithApple: jest.fn(), signInWithGoogle: jest.fn() }),
+}));
+jest.mock('../context/ProStatusContext', () => ({ openGlobalPaywall: jest.fn() }));
+jest.mock('expo-router', () => ({ useRouter: () => ({ replace: jest.fn(), push: jest.fn() }) }));
+const mockAnalytics: Record<string, jest.Mock> = {};
+jest.mock('../lib/analytics', () => ({
+    Analytics: new Proxy({}, {
+        get: (_target, key: string) => (mockAnalytics[key] ??= jest.fn()),
+    }),
+    markActivatedOnce: (...args: unknown[]) => mockMarkActivated(...args),
+}));
+const mockMarkActivated = jest.fn(async (..._args: unknown[]) => {});
+const mockBumpStreak = jest.fn(async (..._args: unknown[]) => {});
+jest.mock('../lib/loggingStreak', () => ({ bumpLoggingStreak: (...args: unknown[]) => mockBumpStreak(...args) }));
+jest.mock('../lib/timezoneSync', () => ({ getDeviceTimezone: () => 'Europe/London' }));
+jest.mock('../lib/regionDetector', () => ({ detectDefaultCurrency: () => ({ code: 'GBP', symbol: '£' }) }));
+jest.mock('../lib/supabase', () => ({
+    supabase: { auth: { signOut: jest.fn(async () => ({ error: null })), resend: jest.fn(async () => ({ error: null })) } },
+}));
+jest.mock('../lib/referral', () => ({ getPendingReferralCode: async () => null, capturePendingReferralCode: jest.fn() }));
+jest.mock('../components/CreatorPromoCard', () => ({ CreatorPromoCard: () => null }));
+jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
+jest.mock('expo-apple-authentication', () => ({
+    AppleAuthenticationButton: () => null,
+    AppleAuthenticationButtonType: { CONTINUE: 'CONTINUE' },
+    AppleAuthenticationButtonStyle: { WHITE: 'WHITE' },
+}));
 
 const source = readFileSync(join(__dirname, '../components/onboarding/plan/PlanOnboardingFlow.tsx'), 'utf8');
 
@@ -80,5 +152,264 @@ describe('PlanOnboardingFlow wiring', () => {
     it('keeps the order other guards slice on', () => {
         expect(source.indexOf('const handleLogIn')).toBeLessThan(source.indexOf('const handleBeforeAuth'));
         expect(source).toContain('const runSave = useCallback');
+    });
+});
+
+/* ------------------------------------------------------------------ behaviour */
+
+const TODAY = todayIso();
+
+function storedDraft(over: Partial<PlanDraft> = {}): PlanDraft {
+    return {
+        ...emptyDraft({ currencyCode: 'GBP', currencySymbol: '£', languageCode: 'en', today: TODAY }),
+        screen: 'spend',
+        balanceText: '280',
+        endDate: addDaysIso(TODAY, 28),
+        dateMode: 'date',
+        ...over,
+    };
+}
+
+function scannedRow(over: Partial<ScannedTransaction> = {}): ScannedTransaction {
+    return {
+        id: 'r1', merchant: 'Pret', amount: 5.2, direction: 'expense', dateISO: TODAY, category: 'Food',
+        confidence: 0.9, duplicate: false, duplicateReason: null, isSubscription: false, suggestedCycle: null, ...over,
+    };
+}
+
+/** The draft the flow last handed to storage. */
+function lastWritten(): PlanDraft {
+    const calls = mockWrite.mock.calls;
+    return calls[calls.length - 1][0] as PlanDraft;
+}
+
+async function renderFlow(draft: PlanDraft, onComplete = jest.fn()) {
+    mockRead.mockResolvedValue(draft);
+    const ui = render(React.createElement(PlanOnboardingFlow, { onComplete }));
+    await waitFor(() => expect(ui.toJSON()).not.toBeNull());
+    return ui;
+}
+
+const PICKED = { kind: 'picked', images: [{ uri: 'file:///cache/a.jpg' }] };
+
+beforeEach(() => {
+    jest.clearAllMocks();
+    mockSession = null;
+    mockPrepare.mockResolvedValue(true);
+    mockPick.mockResolvedValue(PICKED);
+});
+
+describe('PlanOnboardingFlow spend step', () => {
+    it.each([
+        ['rows', { kind: 'rows', rows: [scannedRow()] }, true],
+        ['empty, rows read', { kind: 'empty', consumed: true }, true],
+        ['empty, nothing read', { kind: 'empty', consumed: false }, false],
+        ['pro_required', { kind: 'error', code: 'pro_required' }, true],
+        ['busy', { kind: 'error', code: 'busy' }, false],
+        ['auth', { kind: 'error', code: 'auth' }, false],
+        ['unreadable', { kind: 'error', code: 'unreadable' }, false],
+    ] as const)('a %s scan %s the free scan', async (outcome, result, used) => {
+        mockScanSpend.mockResolvedValue(result);
+        const ui = await renderFlow(storedDraft());
+        fireEvent.press(ui.getByLabelText('Choose screenshots'));
+        await waitFor(() => expect(mockScanSpend).toHaveBeenCalledTimes(1));
+        if (result.kind === 'rows') {
+            await waitFor(() => ui.getByLabelText('None of these'));
+            fireEvent.press(ui.getByLabelText('None of these'));
+        }
+        await waitFor(() => expect(Boolean(lastWritten().spendScanUsed)).toBe(used));
+        expect(ui.queryByLabelText('Choose screenshots') === null).toBe(used);
+        expect(mockAnalytics.onboardingSpendScanFinished).toHaveBeenCalledWith(
+            expect.objectContaining({ outcome: result.kind === 'error' ? result.code : result.kind }),
+        );
+    });
+
+    it('keeps the scanned rows through a stray backdrop tap', async () => {
+        mockScanSpend.mockResolvedValue({ kind: 'rows', rows: [scannedRow()] });
+        const ui = await renderFlow(storedDraft());
+        fireEvent.press(ui.getByLabelText('Choose screenshots'));
+        await waitFor(() => ui.getByText('Pret'));
+        // The free scan is already spent: the backdrop must not throw the rows away.
+        fireEvent.press(ui.getByLabelText('Close'));
+        expect(ui.getByText('Pret')).toBeTruthy();
+        fireEvent.press(ui.getByLabelText('Add this one'));
+        await waitFor(() => ui.getByLabelText('See my daily number'));
+        expect(ui.getByText('Pret')).toBeTruthy();
+        await waitFor(() => expect(lastWritten().spends?.map((s) => s.merchant)).toEqual(['Pret']));
+    });
+
+    it('never blames screenshots when the scan cannot even start', async () => {
+        mockPrepare.mockResolvedValue(false);
+        const ui = await renderFlow(storedDraft());
+        fireEvent.press(ui.getByLabelText('Choose screenshots'));
+        await waitFor(() => ui.getByText(/couldn't start the scan/));
+        expect(ui.queryByText(/couldn't read those screenshots/)).toBeNull();
+        expect(mockPick).not.toHaveBeenCalled();
+        // Nothing was used, so the button is still there to try again.
+        expect(ui.getByLabelText('Choose screenshots')).toBeTruthy();
+    });
+
+    it('drops a scan that is still starting when the student types instead', async () => {
+        let finishPrepare: (ok: boolean) => void = () => {};
+        mockPrepare.mockImplementationOnce(() => new Promise<boolean>((resolve) => { finishPrepare = resolve; }));
+        const ui = await renderFlow(storedDraft());
+        fireEvent.press(ui.getByLabelText('Choose screenshots'));
+        await waitFor(() => expect(mockPrepare).toHaveBeenCalledTimes(1));
+        // The quiet way out works while the sign-in is still pending…
+        fireEvent.press(ui.getByLabelText('Type it instead'));
+        expect(ui.getByLabelText('How much?')).toBeTruthy();
+        // …and the picker never opens over it when the sign-in lands late.
+        await act(async () => { finishPrepare(true); });
+        expect(mockPick).not.toHaveBeenCalled();
+        expect(ui.getByLabelText('How much?')).toBeTruthy();
+        expect(mockAnalytics.onboardingSpendScanFinished).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'cancelled' }));
+    });
+
+    it('drops a scan that is still starting when the student goes back', async () => {
+        let finishPrepare: (ok: boolean) => void = () => {};
+        mockPrepare.mockImplementationOnce(() => new Promise<boolean>((resolve) => { finishPrepare = resolve; }));
+        const ui = await renderFlow(storedDraft());
+        fireEvent.press(ui.getByLabelText('Choose screenshots'));
+        await waitFor(() => expect(mockPrepare).toHaveBeenCalledTimes(1));
+        fireEvent.press(ui.getByLabelText('Back'));
+        await waitFor(() => ui.getByText('When does your next student loan land?'));
+        await act(async () => { finishPrepare(true); });
+        expect(mockPick).not.toHaveBeenCalled();
+        expect(ui.getByText('When does your next student loan land?')).toBeTruthy();
+    });
+
+    it('Nothing yet lands on the reveal with no spent line, payments later', async () => {
+        const ui = await renderFlow(storedDraft());
+        fireEvent.press(ui.getByLabelText('Nothing yet'));
+        await waitFor(() => ui.getByText("Here's your number."));
+        expect(ui.queryByText(/You spent/)).toBeNull();
+        expect(mockAnalytics.onboardingSpendSkipped).toHaveBeenCalledTimes(1);
+        await waitFor(() => expect(lastWritten()).toMatchObject({ screen: 'reveal', paymentsMode: 'later', spends: [] }));
+    });
+
+    it('a typed £4.50 reaches the reveal as what was spent today', async () => {
+        const ui = await renderFlow(storedDraft({ spendScanUsed: true }));
+        fireEvent.press(ui.getByLabelText('Type it instead'));
+        fireEvent.changeText(ui.getByLabelText('How much?'), '4.50');
+        fireEvent.press(ui.getByLabelText('Add spending'));
+        await waitFor(() => ui.getByLabelText('See my daily number'));
+        fireEvent.press(ui.getByLabelText('See my daily number'));
+        await waitFor(() => ui.getByText("Here's your number."));
+        // The amount is bidi-isolated (⁦£‎4.50⁩), so match around the marks.
+        expect(ui.getByText(/^You spent .*4\.50\W* today$/)).toBeTruthy();
+        await waitFor(() => expect(lastWritten()).toMatchObject({ screen: 'reveal', paymentsMode: 'later' }));
+    });
+});
+
+describe('PlanOnboardingFlow spend step, leaving it', () => {
+    it('never keeps screenshots picked for a scan the student has left', async () => {
+        let finishPick: (value: unknown) => void = () => {};
+        mockPick.mockImplementationOnce(() => new Promise((resolve) => { finishPick = resolve; }));
+        const ui = await renderFlow(storedDraft());
+        fireEvent.press(ui.getByLabelText('Choose screenshots'));
+        await waitFor(() => expect(mockPick).toHaveBeenCalledTimes(1));
+        fireEvent.press(ui.getByLabelText('Back'));
+        await waitFor(() => ui.getByText('When does your next student loan land?'));
+        await act(async () => { finishPick(PICKED); });
+        expect(mockScanSpend).not.toHaveBeenCalled();
+        expect(mockDeleteCopies).toHaveBeenCalledWith(['file:///cache/a.jpg']);
+        expect(ui.getByText('When does your next student loan land?')).toBeTruthy();
+    });
+
+    it('drops a scan problem once the student has moved on', async () => {
+        mockScanSpend.mockResolvedValue({ kind: 'empty', consumed: false });
+        const ui = await renderFlow(storedDraft());
+        fireEvent.press(ui.getByLabelText('Choose screenshots'));
+        await waitFor(() => ui.getByText(/couldn't find spending/));
+        fireEvent.press(ui.getByLabelText('Nothing yet'));
+        await waitFor(() => ui.getByText("Here's your number."));
+        fireEvent.press(ui.getByLabelText('Back'));
+        await waitFor(() => ui.getByText('What did you spend today?'));
+        expect(ui.queryByText(/couldn't find spending/)).toBeNull();
+    });
+});
+
+describe('PlanOnboardingFlow step tracking', () => {
+    it('counts the move from spend to the reveal once, with what the reveal shows', async () => {
+        const ui = await renderFlow(storedDraft({ spendScanUsed: true }));
+        await waitFor(() => expect(mockAnalytics.onboardingStepViewed).toHaveBeenCalledTimes(1));
+        expect(mockAnalytics.onboardingStepViewed).toHaveBeenLastCalledWith({ step: 'spend', index: 3, pre_auth: true });
+
+        fireEvent.press(ui.getByLabelText('Type it instead'));
+        fireEvent.changeText(ui.getByLabelText('How much?'), '4.50');
+        fireEvent.press(ui.getByLabelText('Add spending'));
+        await waitFor(() => ui.getByLabelText('See my daily number'));
+        // Adding a spend re-renders the step; it is not a new screen.
+        expect(mockAnalytics.onboardingStepViewed).toHaveBeenCalledTimes(1);
+
+        fireEvent.press(ui.getByLabelText('See my daily number'));
+        await waitFor(() => ui.getByText("Here's your number."));
+        expect(mockAnalytics.onboardingStepViewed).toHaveBeenCalledTimes(2);
+        expect(mockAnalytics.onboardingStepViewed).toHaveBeenLastCalledWith({ step: 'reveal', index: 4, pre_auth: true });
+        expect(mockAnalytics.onboardingRevealViewed).toHaveBeenCalledTimes(1);
+        expect(mockAnalytics.onboardingRevealViewed).toHaveBeenCalledWith(
+            expect.objectContaining({ framing: 'estimate', has_spends: true }),
+        );
+    });
+});
+
+describe('PlanOnboardingFlow date step', () => {
+    it("I'm not sure moves on to the spend step with a four-week target", async () => {
+        const ui = await renderFlow(storedDraft({ screen: 'date', dateMode: 'target' }));
+        fireEvent.press(ui.getByText("I'm not sure"));
+        await waitFor(() => ui.getByText('What did you spend today?'));
+        await waitFor(() => expect(lastWritten()).toMatchObject({ screen: 'spend', dateMode: 'target' }));
+    });
+});
+
+describe('PlanOnboardingFlow save after sign-in', () => {
+    const REAL = { user: { id: 'user-1', is_anonymous: false, email: 'student@example.com' } };
+
+    it('saves with no extra tap when Apple/Google sign-in lands after a remount', async () => {
+        mockSession = REAL;
+        mockSavePlan.mockResolvedValue(true);
+        const onComplete = jest.fn();
+        await renderFlow(storedDraft({ screen: 'save', autoSaveOnSignIn: true, paymentsMode: 'later' }), onComplete);
+        await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1));
+        expect(mockSavePlan).toHaveBeenCalledTimes(1);
+        expect(mockSavePlan).toHaveBeenCalledWith('user-1', expect.objectContaining({ spendIdsSent: [] }), expect.anything());
+    });
+
+    it('counts only the spends savePlan keeps', async () => {
+        mockSession = REAL;
+        mockSavePlan.mockResolvedValue(true);
+        const onComplete = jest.fn();
+        const typed = { merchant: 'Food & groceries', category: 'Food', dateISO: TODAY, source: 'typed' as const };
+        await renderFlow(storedDraft({
+            screen: 'save', autoSaveOnSignIn: true, paymentsMode: 'later',
+            // A 0 row (isValidPlanSpend refuses it, so the save drops it) next to a real one.
+            spends: [{ ...typed, id: 'local:zero', amount: 0 }, { ...typed, id: 'local:real', amount: 4.5 }],
+        }), onComplete);
+        await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1));
+        expect(mockAnalytics.onboardingSpendsSaved).toHaveBeenCalledWith({ count: 1, scanned: 0, typed: 1 });
+        expect(mockMarkActivated).toHaveBeenCalledWith('transaction_logged');
+        expect(mockBumpStreak).toHaveBeenCalledWith('user-1');
+    });
+
+    it('logs nothing when every spend is one savePlan drops', async () => {
+        mockSession = REAL;
+        mockSavePlan.mockResolvedValue(true);
+        const onComplete = jest.fn();
+        await renderFlow(storedDraft({
+            screen: 'save', autoSaveOnSignIn: true, paymentsMode: 'later',
+            spends: [{ id: 'local:zero', merchant: 'Food & groceries', amount: 0, category: 'Food', dateISO: TODAY, source: 'typed' }],
+        }), onComplete);
+        await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1));
+        expect(mockAnalytics.onboardingSpendsSaved?.mock.calls.length ?? 0).toBe(0);
+        expect(mockMarkActivated).not.toHaveBeenCalled();
+        expect(mockBumpStreak).not.toHaveBeenCalled();
+    });
+
+    it('waits for the button when the student is simply signed in', async () => {
+        mockSession = REAL;
+        mockSavePlan.mockResolvedValue(true);
+        const ui = await renderFlow(storedDraft({ screen: 'save', paymentsMode: 'later' }));
+        await waitFor(() => ui.getByText('Save my plan'));
+        expect(mockSavePlan).not.toHaveBeenCalled();
     });
 });

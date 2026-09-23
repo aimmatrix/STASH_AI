@@ -97,7 +97,7 @@ export function RevealScreen({
                         <Rise>
                             <View style={[p.card, styles.heroCard]}>
                                 <Text style={p.bodyStrong}>
-                                    We can&apos;t work out a weekly amount without today&apos;s balance.
+                                    We can&apos;t work out your daily number without today&apos;s balance.
                                 </Text>
                                 <Text style={p.label} translate={false}>
                                     {tf(

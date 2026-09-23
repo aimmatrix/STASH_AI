@@ -27,7 +27,7 @@ export const ONBOARDING_SPEND_UI_STRINGS = [
     // Spend step
     'What did you spend today?',
     'Screenshot your banking app: Monzo, Starling, Revolut, Santander or any bank. Up to 6.',
-    'Type what you spent today or yesterday.',
+    'Type what you spent today.',
     'Stash reads the payments, then deletes the screenshots. We keep only the amount, merchant and date.',
     'Privacy',
     'Remove {merchant}',
@@ -57,8 +57,10 @@ export const ONBOARDING_SPEND_UI_STRINGS = [
     "We couldn't find spending from today or yesterday in those screenshots. Type it instead.",
     'Scanning is busy. Try again in a minute, or type it instead.',
     "We couldn't read those screenshots. Try again, or type it instead.",
+    "We couldn't start the scan. Check your connection and try again, or type it instead.",
     "Scanning isn't available on this phone. Type it instead.",
-    "You've used your free statement check. Add what you pay below.",
+    "You've used your free statement check. Tap Add a payment to add what you pay.",
+    "We couldn't check a statement just now. Tap Add a payment, or try again in a minute.",
     // Reveal and save
     'You spent {amount} today',
     'You spent {amount} since yesterday',
@@ -67,7 +69,12 @@ export const ONBOARDING_SPEND_UI_STRINGS = [
     'Add rent or bills',
     'Change rent or bills',
     'a day until {date}',
-    '{daily} a day',
+    'Each day',
+    "Rounded down, never up. Payments you've already made aren't counted, and money you expect later isn't added until it arrives.",
+    'Keep your daily number.',
+    "You can't create an account yet. Your daily number stays on the previous screen for as long as you keep the app open.",
+    'Back to my number',
+    "We can't work out your daily number without today's balance.",
     // Money, date, payments (D18)
     "How much is in your bank right now? Include what's left of your loan.",
     'Money you have now',
@@ -84,7 +91,7 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         'What did you spend today?': 'ماذا أنفقت اليوم؟',
         'Screenshot your banking app: Monzo, Starling, Revolut, Santander or any bank. Up to 6.':
             'التقط لقطة شاشة لتطبيق البنك: Monzo أو Starling أو Revolut أو Santander أو أي بنك. حتى 6.',
-        'Type what you spent today or yesterday.': 'اكتب ما أنفقته اليوم أو أمس.',
+        'Type what you spent today.': 'اكتب ما أنفقته اليوم.',
         'Stash reads the payments, then deletes the screenshots. We keep only the amount, merchant and date.':
             'يقرأ Stash المدفوعات ثم يحذف لقطات الشاشة. نحتفظ فقط بالمبلغ والتاجر والتاريخ.',
         'Privacy': 'الخصوصية',
@@ -116,8 +123,10 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         "We couldn't read those screenshots. Try again, or type it instead.":
             'تعذّر علينا قراءة لقطات الشاشة هذه. حاول مرة أخرى، أو اكتبه بدلًا من ذلك.',
         "Scanning isn't available on this phone. Type it instead.": 'المسح غير متاح على هذا الهاتف. اكتبه بدلًا من ذلك.',
-        "You've used your free statement check. Add what you pay below.":
-            'لقد استخدمت فحص كشف الحساب المجاني. أضف ما تدفعه أدناه.',
+        "You've used your free statement check. Tap Add a payment to add what you pay.":
+            'لقد استخدمت فحص كشف الحساب المجاني. اضغط «إضافة دفعة» لتضيف ما تدفعه.',
+        "We couldn't check a statement just now. Tap Add a payment, or try again in a minute.":
+            'تعذّر علينا فحص كشف الحساب الآن. اضغط «إضافة دفعة»، أو حاول مرة أخرى بعد دقيقة.',
         'You spent {amount} today': 'أنفقت {amount} اليوم',
         'You spent {amount} since yesterday': 'أنفقت {amount} منذ أمس',
         'until {date}': 'حتى {date}',
@@ -125,7 +134,9 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         'Add rent or bills': 'أضف الإيجار أو الفواتير',
         'Change rent or bills': 'غيّر الإيجار أو الفواتير',
         'a day until {date}': 'في اليوم حتى {date}',
-        '{daily} a day': '{daily} في اليوم',
+        'Each day': 'كل يوم',
+        "Rounded down, never up. Payments you've already made aren't counted, and money you expect later isn't added until it arrives.":
+            'يُقرَّب دائمًا إلى الأسفل، لا إلى الأعلى. المدفوعات التي قمت بها بالفعل لا تُحتسب، والمال الذي تتوقعه لاحقًا لا يُضاف حتى يصل.',
         "How much is in your bank right now? Include what's left of your loan.":
             'كم لديك في البنك الآن؟ أضف ما تبقى من قرضك.',
         'Money you have now': 'المال الذي لديك الآن',
@@ -136,12 +147,22 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         "Your daily number covers anything you don't add here, such as food.":
             'يغطي رقمك اليومي كل ما لا تضيفه هنا، مثل الطعام.',
         'Show my daily number': 'أظهر رقمي اليومي',
+        "We couldn't start the scan. Check your connection and try again, or type it instead.":
+            'تعذّر علينا بدء المسح. تحقّق من اتصالك وحاول مرة أخرى، أو اكتبه بدلًا من ذلك.',
+        'Keep your daily number.':
+            'احتفظ برقمك اليومي.',
+        "You can't create an account yet. Your daily number stays on the previous screen for as long as you keep the app open.":
+            'لا يمكنك إنشاء حساب بعد. يبقى رقمك اليومي في الشاشة السابقة طالما أبقيت التطبيق مفتوحًا.',
+        'Back to my number':
+            'العودة إلى رقمي',
+        "We can't work out your daily number without today's balance.":
+            'لا يمكننا حساب رقمك اليومي دون رصيد اليوم.',
     },
     de: {
         'What did you spend today?': 'Was hast du heute ausgegeben?',
         'Screenshot your banking app: Monzo, Starling, Revolut, Santander or any bank. Up to 6.':
             'Mach Screenshots deiner Banking-App: Monzo, Starling, Revolut, Santander oder jede andere Bank. Bis zu 6.',
-        'Type what you spent today or yesterday.': 'Gib ein, was du heute oder gestern ausgegeben hast.',
+        'Type what you spent today.': 'Gib ein, was du heute ausgegeben hast.',
         'Stash reads the payments, then deletes the screenshots. We keep only the amount, merchant and date.':
             'Stash liest die Zahlungen und löscht dann die Screenshots. Wir behalten nur Betrag, Händler und Datum.',
         'Privacy': 'Datenschutz',
@@ -174,8 +195,10 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
             'Wir konnten diese Screenshots nicht lesen. Versuch es erneut oder tipp es ein.',
         "Scanning isn't available on this phone. Type it instead.":
             'Scannen ist auf diesem Handy nicht verfügbar. Tipp es lieber ein.',
-        "You've used your free statement check. Add what you pay below.":
-            'Du hast deinen kostenlosen Kontoauszug-Check schon genutzt. Trag unten ein, was du zahlst.',
+        "You've used your free statement check. Tap Add a payment to add what you pay.":
+            'Du hast deinen kostenlosen Kontoauszug-Check schon genutzt. Tippe auf „Zahlung hinzufügen“, um einzutragen, was du zahlst.',
+        "We couldn't check a statement just now. Tap Add a payment, or try again in a minute.":
+            'Wir konnten gerade keinen Kontoauszug prüfen. Tippe auf „Zahlung hinzufügen“ oder versuch es in einer Minute erneut.',
         'You spent {amount} today': 'Du hast heute {amount} ausgegeben',
         'You spent {amount} since yesterday': 'Du hast seit gestern {amount} ausgegeben',
         'until {date}': 'bis {date}',
@@ -183,7 +206,9 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         'Add rent or bills': 'Miete oder Rechnungen hinzufügen',
         'Change rent or bills': 'Miete oder Rechnungen ändern',
         'a day until {date}': 'pro Tag bis {date}',
-        '{daily} a day': '{daily} pro Tag',
+        'Each day': 'Pro Tag',
+        "Rounded down, never up. Payments you've already made aren't counted, and money you expect later isn't added until it arrives.":
+            'Immer abgerundet, nie aufgerundet. Bereits getätigte Zahlungen werden nicht mitgezählt, und Geld, das du später erwartest, wird erst hinzugefügt, wenn es eintrifft.',
         "How much is in your bank right now? Include what's left of your loan.":
             'Wie viel ist gerade auf deinem Konto? Zähl mit, was von deinem Darlehen übrig ist.',
         'Money you have now': 'Geld, das du jetzt hast',
@@ -194,12 +219,22 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         "Your daily number covers anything you don't add here, such as food.":
             'Dein Tagesbetrag deckt alles ab, was du hier nicht einträgst, zum Beispiel Essen.',
         'Show my daily number': 'Meinen Tagesbetrag zeigen',
+        "We couldn't start the scan. Check your connection and try again, or type it instead.":
+            'Wir konnten den Scan nicht starten. Prüf deine Verbindung und versuch es erneut, oder tipp es ein.',
+        'Keep your daily number.':
+            'Behalte deinen Tagesbetrag.',
+        "You can't create an account yet. Your daily number stays on the previous screen for as long as you keep the app open.":
+            'Du kannst noch kein Konto erstellen. Dein Tagesbetrag bleibt auf dem vorherigen Bildschirm, solange du die App geöffnet lässt.',
+        'Back to my number':
+            'Zurück zu meinem Betrag',
+        "We can't work out your daily number without today's balance.":
+            'Ohne deinen heutigen Kontostand können wir deinen Tagesbetrag nicht berechnen.',
     },
     es: {
         'What did you spend today?': '¿Qué has gastado hoy?',
         'Screenshot your banking app: Monzo, Starling, Revolut, Santander or any bank. Up to 6.':
             'Haz capturas de tu app del banco: Monzo, Starling, Revolut, Santander o cualquier banco. Hasta 6.',
-        'Type what you spent today or yesterday.': 'Escribe lo que gastaste hoy o ayer.',
+        'Type what you spent today.': 'Escribe lo que gastaste hoy.',
         'Stash reads the payments, then deletes the screenshots. We keep only the amount, merchant and date.':
             'Stash lee los pagos y luego borra las capturas. Solo guardamos el importe, el comercio y la fecha.',
         'Privacy': 'Privacidad',
@@ -232,8 +267,10 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
             'No pudimos leer esas capturas. Inténtalo de nuevo o escríbelo a mano.',
         "Scanning isn't available on this phone. Type it instead.":
             'El escaneo no está disponible en este teléfono. Escríbelo a mano.',
-        "You've used your free statement check. Add what you pay below.":
-            'Ya has usado tu revisión gratis de extracto. Añade abajo lo que pagas.',
+        "You've used your free statement check. Tap Add a payment to add what you pay.":
+            'Ya has usado tu revisión gratis de extracto. Toca «Añadir un pago» para añadir lo que pagas.',
+        "We couldn't check a statement just now. Tap Add a payment, or try again in a minute.":
+            'No pudimos revisar un extracto ahora mismo. Toca «Añadir un pago» o inténtalo de nuevo en un minuto.',
         'You spent {amount} today': 'Hoy has gastado {amount}',
         'You spent {amount} since yesterday': 'Has gastado {amount} desde ayer',
         'until {date}': 'hasta el {date}',
@@ -241,7 +278,9 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         'Add rent or bills': 'Añadir alquiler o facturas',
         'Change rent or bills': 'Cambiar alquiler o facturas',
         'a day until {date}': 'al día hasta el {date}',
-        '{daily} a day': '{daily} al día',
+        'Each day': 'Cada día',
+        "Rounded down, never up. Payments you've already made aren't counted, and money you expect later isn't added until it arrives.":
+            'Siempre redondeado hacia abajo, nunca hacia arriba. Los pagos que ya hiciste no se cuentan, y el dinero que esperas más adelante no se suma hasta que llega.',
         "How much is in your bank right now? Include what's left of your loan.":
             '¿Cuánto tienes ahora mismo en el banco? Incluye lo que te queda del préstamo.',
         'Money you have now': 'Dinero que tienes ahora',
@@ -252,12 +291,22 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         "Your daily number covers anything you don't add here, such as food.":
             'Tu cifra diaria cubre todo lo que no añadas aquí, como la comida.',
         'Show my daily number': 'Mostrar mi cifra diaria',
+        "We couldn't start the scan. Check your connection and try again, or type it instead.":
+            'No pudimos iniciar el escaneo. Revisa tu conexión e inténtalo de nuevo, o escríbelo a mano.',
+        'Keep your daily number.':
+            'Guarda tu cifra diaria.',
+        "You can't create an account yet. Your daily number stays on the previous screen for as long as you keep the app open.":
+            'Todavía no puedes crear una cuenta. Tu cifra diaria se queda en la pantalla anterior mientras mantengas la app abierta.',
+        'Back to my number':
+            'Volver a mi cifra',
+        "We can't work out your daily number without today's balance.":
+            'No podemos calcular tu cifra diaria sin el saldo de hoy.',
     },
     fr: {
         'What did you spend today?': "Qu'as-tu dépensé aujourd'hui ?",
         'Screenshot your banking app: Monzo, Starling, Revolut, Santander or any bank. Up to 6.':
             "Fais des captures d'écran de ton appli bancaire : Monzo, Starling, Revolut, Santander ou toute autre banque. Jusqu'à 6.",
-        'Type what you spent today or yesterday.': "Saisis ce que tu as dépensé aujourd'hui ou hier.",
+        'Type what you spent today.': "Saisis ce que tu as dépensé aujourd'hui.",
         'Stash reads the payments, then deletes the screenshots. We keep only the amount, merchant and date.':
             "Stash lit les paiements, puis supprime les captures d'écran. Nous ne gardons que le montant, le commerçant et la date.",
         'Privacy': 'Confidentialité',
@@ -290,8 +339,10 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
             "Nous n'avons pas pu lire ces captures d'écran. Réessaie, ou saisis-le plutôt.",
         "Scanning isn't available on this phone. Type it instead.":
             "Le scan n'est pas disponible sur ce téléphone. Saisis-le plutôt.",
-        "You've used your free statement check. Add what you pay below.":
-            'Tu as déjà utilisé ta vérification de relevé gratuite. Ajoute ce que tu paies ci-dessous.',
+        "You've used your free statement check. Tap Add a payment to add what you pay.":
+            'Tu as déjà utilisé ta vérification de relevé gratuite. Touche « Ajouter un paiement » pour ajouter ce que tu paies.',
+        "We couldn't check a statement just now. Tap Add a payment, or try again in a minute.":
+            "On n'a pas pu vérifier un relevé à l'instant. Touche « Ajouter un paiement » ou réessaie dans une minute.",
         'You spent {amount} today': "Tu as dépensé {amount} aujourd'hui",
         'You spent {amount} since yesterday': 'Tu as dépensé {amount} depuis hier',
         'until {date}': "jusqu'au {date}",
@@ -299,7 +350,9 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         'Add rent or bills': 'Ajouter loyer ou factures',
         'Change rent or bills': 'Modifier loyer ou factures',
         'a day until {date}': "par jour jusqu'au {date}",
-        '{daily} a day': '{daily} par jour',
+        'Each day': 'Par jour',
+        "Rounded down, never up. Payments you've already made aren't counted, and money you expect later isn't added until it arrives.":
+            "Toujours arrondi à l'inférieur, jamais au supérieur. Les paiements déjà effectués ne sont pas comptés, et l'argent attendu plus tard n'est ajouté qu'à son arrivée.",
         "How much is in your bank right now? Include what's left of your loan.":
             "Combien as-tu en banque en ce moment ? Compte ce qu'il reste de ton prêt.",
         'Money you have now': "L'argent que tu as maintenant",
@@ -310,12 +363,22 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         "Your daily number covers anything you don't add here, such as food.":
             "Ton montant quotidien couvre tout ce que tu n'ajoutes pas ici, comme la nourriture.",
         'Show my daily number': 'Afficher mon montant quotidien',
+        "We couldn't start the scan. Check your connection and try again, or type it instead.":
+            "Nous n'avons pas pu lancer le scan. Vérifie ta connexion et réessaie, ou saisis-le plutôt.",
+        'Keep your daily number.':
+            'Garde ton montant quotidien.',
+        "You can't create an account yet. Your daily number stays on the previous screen for as long as you keep the app open.":
+            "Tu ne peux pas encore créer de compte. Ton montant quotidien reste sur l'écran précédent tant que tu gardes l'appli ouverte.",
+        'Back to my number':
+            'Retour à mon montant',
+        "We can't work out your daily number without today's balance.":
+            "On ne peut pas calculer ton montant quotidien sans le solde d'aujourd'hui.",
     },
     it: {
         'What did you spend today?': 'Cosa hai speso oggi?',
         'Screenshot your banking app: Monzo, Starling, Revolut, Santander or any bank. Up to 6.':
             'Fai uno screenshot della tua app bancaria: Monzo, Starling, Revolut, Santander o qualsiasi banca. Fino a 6.',
-        'Type what you spent today or yesterday.': 'Scrivi quanto hai speso oggi o ieri.',
+        'Type what you spent today.': 'Scrivi quanto hai speso oggi.',
         'Stash reads the payments, then deletes the screenshots. We keep only the amount, merchant and date.':
             "Stash legge i pagamenti, poi elimina gli screenshot. Conserviamo solo l'importo, l'esercente e la data.",
         'Privacy': 'Informativa privacy',
@@ -348,8 +411,10 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
             'Non siamo riusciti a leggere questi screenshot. Riprova o scrivilo invece.',
         "Scanning isn't available on this phone. Type it instead.":
             'La scansione non è disponibile su questo telefono. Scrivilo invece.',
-        "You've used your free statement check. Add what you pay below.":
-            "Hai già usato il controllo gratuito dell'estratto conto. Aggiungi qui sotto cosa paghi.",
+        "You've used your free statement check. Tap Add a payment to add what you pay.":
+            "Hai già usato il controllo gratuito dell'estratto conto. Tocca «Aggiungi un pagamento» per aggiungere cosa paghi.",
+        "We couldn't check a statement just now. Tap Add a payment, or try again in a minute.":
+            'Non siamo riusciti a controllare un estratto conto proprio ora. Tocca «Aggiungi un pagamento» o riprova tra un minuto.',
         'You spent {amount} today': 'Oggi hai speso {amount}',
         'You spent {amount} since yesterday': 'Hai speso {amount} da ieri',
         'until {date}': 'fino al {date}',
@@ -357,7 +422,9 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         'Add rent or bills': 'Aggiungi affitto o bollette',
         'Change rent or bills': 'Modifica affitto o bollette',
         'a day until {date}': 'al giorno fino al {date}',
-        '{daily} a day': '{daily} al giorno',
+        'Each day': 'Ogni giorno',
+        "Rounded down, never up. Payments you've already made aren't counted, and money you expect later isn't added until it arrives.":
+            'Sempre arrotondato per difetto, mai per eccesso. I pagamenti che hai già fatto non vengono contati, e i soldi che aspetti più avanti non vengono aggiunti finché non arrivano.',
         "How much is in your bank right now? Include what's left of your loan.":
             'Quanto hai in banca adesso? Includi quello che resta del tuo prestito.',
         'Money you have now': 'Soldi che hai ora',
@@ -368,12 +435,22 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         "Your daily number covers anything you don't add here, such as food.":
             'La tua cifra giornaliera copre tutto ciò che non aggiungi qui, come il cibo.',
         'Show my daily number': 'Mostra la mia cifra giornaliera',
+        "We couldn't start the scan. Check your connection and try again, or type it instead.":
+            'Non siamo riusciti ad avviare la scansione. Controlla la connessione e riprova, o scrivilo invece.',
+        'Keep your daily number.':
+            'Tieni la tua cifra giornaliera.',
+        "You can't create an account yet. Your daily number stays on the previous screen for as long as you keep the app open.":
+            "Non puoi ancora creare un account. La tua cifra giornaliera resta nella schermata precedente finché tieni l'app aperta.",
+        'Back to my number':
+            'Torna alla mia cifra',
+        "We can't work out your daily number without today's balance.":
+            'Non possiamo calcolare la tua cifra giornaliera senza il saldo di oggi.',
     },
     nl: {
         'What did you spend today?': 'Wat heb je vandaag uitgegeven?',
         'Screenshot your banking app: Monzo, Starling, Revolut, Santander or any bank. Up to 6.':
             'Maak screenshots van je bankapp: Monzo, Starling, Revolut, Santander of elke andere bank. Tot 6.',
-        'Type what you spent today or yesterday.': 'Typ wat je vandaag of gisteren hebt uitgegeven.',
+        'Type what you spent today.': 'Typ wat je vandaag hebt uitgegeven.',
         'Stash reads the payments, then deletes the screenshots. We keep only the amount, merchant and date.':
             'Stash leest de betalingen en verwijdert daarna de screenshots. We bewaren alleen het bedrag, de winkel en de datum.',
         'Privacy': 'Privacybeleid',
@@ -406,8 +483,10 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
             'We konden die screenshots niet lezen. Probeer het opnieuw, of typ het in.',
         "Scanning isn't available on this phone. Type it instead.":
             'Scannen is niet beschikbaar op deze telefoon. Typ het liever in.',
-        "You've used your free statement check. Add what you pay below.":
-            'Je hebt je gratis afschriftcheck al gebruikt. Voeg hieronder toe wat je betaalt.',
+        "You've used your free statement check. Tap Add a payment to add what you pay.":
+            'Je hebt je gratis afschriftcheck al gebruikt. Tik op ‘Betaling toevoegen’ om toe te voegen wat je betaalt.',
+        "We couldn't check a statement just now. Tap Add a payment, or try again in a minute.":
+            'We konden nu geen afschrift controleren. Tik op ‘Betaling toevoegen’ of probeer het over een minuut opnieuw.',
         'You spent {amount} today': 'Je hebt vandaag {amount} uitgegeven',
         'You spent {amount} since yesterday': 'Je hebt sinds gisteren {amount} uitgegeven',
         'until {date}': 'tot {date}',
@@ -415,7 +494,9 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         'Add rent or bills': 'Huur of rekeningen toevoegen',
         'Change rent or bills': 'Huur of rekeningen wijzigen',
         'a day until {date}': 'per dag tot {date}',
-        '{daily} a day': '{daily} per dag',
+        'Each day': 'Per dag',
+        "Rounded down, never up. Payments you've already made aren't counted, and money you expect later isn't added until it arrives.":
+            'Altijd naar beneden afgerond, nooit naar boven. Betalingen die je al hebt gedaan tellen niet mee, en geld dat je later verwacht wordt pas meegeteld als het binnen is.',
         "How much is in your bank right now? Include what's left of your loan.":
             'Hoeveel staat er nu op je bank? Tel mee wat er over is van je lening.',
         'Money you have now': 'Geld dat je nu hebt',
@@ -426,12 +507,22 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         "Your daily number covers anything you don't add here, such as food.":
             'Je dagbedrag dekt alles wat je hier niet toevoegt, zoals eten.',
         'Show my daily number': 'Toon mijn dagbedrag',
+        "We couldn't start the scan. Check your connection and try again, or type it instead.":
+            'We konden de scan niet starten. Controleer je verbinding en probeer het opnieuw, of typ het in.',
+        'Keep your daily number.':
+            'Bewaar je dagbedrag.',
+        "You can't create an account yet. Your daily number stays on the previous screen for as long as you keep the app open.":
+            'Je kunt nog geen account maken. Je dagbedrag blijft op het vorige scherm staan zolang je de app open houdt.',
+        'Back to my number':
+            'Terug naar mijn bedrag',
+        "We can't work out your daily number without today's balance.":
+            'We kunnen je dagbedrag niet berekenen zonder het saldo van vandaag.',
     },
     tr: {
         'What did you spend today?': 'Bugün ne harcadın?',
         'Screenshot your banking app: Monzo, Starling, Revolut, Santander or any bank. Up to 6.':
             'Bankacılık uygulamanın ekran görüntüsünü al: Monzo, Starling, Revolut, Santander veya herhangi bir banka. En fazla 6.',
-        'Type what you spent today or yesterday.': 'Bugün ya da dün harcadığını yaz.',
+        'Type what you spent today.': 'Bugün harcadığını yaz.',
         'Stash reads the payments, then deletes the screenshots. We keep only the amount, merchant and date.':
             'Stash ödemeleri okur, ardından ekran görüntülerini siler. Yalnızca tutarı, işyerini ve tarihi saklarız.',
         'Privacy': 'Gizlilik',
@@ -463,8 +554,10 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         "We couldn't read those screenshots. Try again, or type it instead.":
             'Bu ekran görüntülerini okuyamadık. Tekrar dene ya da bunun yerine yaz.',
         "Scanning isn't available on this phone. Type it instead.": 'Bu telefonda tarama kullanılamıyor. Bunun yerine yaz.',
-        "You've used your free statement check. Add what you pay below.":
-            'Ücretsiz hesap özeti kontrolünü kullandın. Ödediklerini aşağıya ekle.',
+        "You've used your free statement check. Tap Add a payment to add what you pay.":
+            'Ücretsiz hesap özeti kontrolünü kullandın. Ödediklerini eklemek için "Ödeme ekle"ye dokun.',
+        "We couldn't check a statement just now. Tap Add a payment, or try again in a minute.":
+            'Şu an hesap özetini kontrol edemedik. "Ödeme ekle"ye dokun ya da bir dakika sonra tekrar dene.',
         'You spent {amount} today': 'Bugün {amount} harcadın',
         'You spent {amount} since yesterday': 'Dünden beri {amount} harcadın',
         'until {date}': '{date} tarihine kadar',
@@ -472,7 +565,9 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         'Add rent or bills': 'Kira veya fatura ekle',
         'Change rent or bills': 'Kira veya faturayı değiştir',
         'a day until {date}': '{date} tarihine kadar günde',
-        '{daily} a day': 'günde {daily}',
+        'Each day': 'Her gün',
+        "Rounded down, never up. Payments you've already made aren't counted, and money you expect later isn't added until it arrives.":
+            'Her zaman aşağı yuvarlanır, asla yukarı değil. Zaten yaptığın ödemeler sayılmaz ve ileride beklediğin para gelene kadar eklenmez.',
         "How much is in your bank right now? Include what's left of your loan.":
             'Şu an bankanda ne kadar var? Kredinden kalanı da dahil et.',
         'Money you have now': 'Şu an sahip olduğun para',
@@ -483,5 +578,15 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         "Your daily number covers anything you don't add here, such as food.":
             'Günlük tutarın, buraya eklemediğin her şeyi karşılar; örneğin yemek.',
         'Show my daily number': 'Günlük tutarımı göster',
+        "We couldn't start the scan. Check your connection and try again, or type it instead.":
+            'Taramayı başlatamadık. Bağlantını kontrol edip tekrar dene ya da bunun yerine yaz.',
+        'Keep your daily number.':
+            'Günlük tutarını sakla.',
+        "You can't create an account yet. Your daily number stays on the previous screen for as long as you keep the app open.":
+            'Henüz hesap oluşturamazsın. Günlük tutarın, uygulamayı açık tuttuğun sürece önceki ekranda kalır.',
+        'Back to my number':
+            'Tutarıma dön',
+        "We can't work out your daily number without today's balance.":
+            'Bugünkü bakiyen olmadan günlük tutarını hesaplayamayız.',
     },
 };

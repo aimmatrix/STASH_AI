@@ -6,20 +6,25 @@
  *   - nothing yet, scan available → Choose screenshots (+ Type it instead, Nothing yet)
  *   - nothing yet, scan used      → Type it instead (+ Nothing yet)
  *   - spends listed               → See my daily number (+ Add one by hand)
+ * The quiet ways out stay tappable while a scan is starting.
+ * SpendReviewSheet only closes through its own buttons: by review the free
+ * scan is spent and the rows exist nowhere else.
  * TypeSpendSheet only lets a real amount through (0 < amount <= 10,000,000),
- * and like every plan money input it never shows a "Done" confirm label and
- * never leaves its KeyboardAvoidingView without a behaviour.
+ * stays quiet while an amount is being typed, and like every plan money input
+ * it never shows a "Done" confirm label and never leaves its
+ * KeyboardAvoidingView without a behaviour.
  */
 import fs from 'fs';
 import path from 'path';
 import React from 'react';
-import { KeyboardAvoidingView, Linking } from 'react-native';
-import { fireEvent, render } from '@testing-library/react-native';
+import { AccessibilityInfo, KeyboardAvoidingView, Linking, Platform } from 'react-native';
+import { act, fireEvent, render } from '@testing-library/react-native';
 import { TextInput as AppTextInput } from '../components/TextInput';
 import { SpendTodayScreen, spendDayLabel } from '../components/onboarding/plan/screens/SpendTodayScreen';
 import { SpendReviewSheet } from '../components/onboarding/plan/sheets/SpendReviewSheet';
 import { TypeSpendSheet, typedSpendAmount } from '../components/onboarding/plan/sheets/TypeSpendSheet';
 import type { PlanSpend } from '../components/onboarding/plan/types';
+import { isValidPlanSpend, typedSpend } from '../lib/plan/planSpend';
 import type { ScannedTransaction } from '../lib/scanParsing';
 
 jest.mock('react-native-safe-area-context', () => ({
@@ -64,13 +69,17 @@ describe('SpendTodayScreen', () => {
         open.mockRestore();
     });
 
-    it('hides the quiet ways out and dims the button while a scan is starting', () => {
+    it('keeps the quiet ways out while a scan is starting; only the screenshot button is inert', () => {
+        // A stalled connection can hold the scan's sign-in for a minute. The
+        // student must still be able to type a spend or move on.
         const props = screenProps({ busy: true });
         const ui = render(<SpendTodayScreen {...props} />);
-        expect(ui.queryByLabelText('Type it instead')).toBeNull();
-        expect(ui.queryByLabelText('Nothing yet')).toBeNull();
         fireEvent.press(ui.getByLabelText('Choose screenshots'));
         expect(props.onScan).not.toHaveBeenCalled();
+        fireEvent.press(ui.getByLabelText('Type it instead'));
+        expect(props.onTypeInstead).toHaveBeenCalledTimes(1);
+        fireEvent.press(ui.getByLabelText('Nothing yet'));
+        expect(props.onNothingYet).toHaveBeenCalledTimes(1);
     });
 
     it('makes typing the one primary action once the scan is used', () => {
@@ -78,7 +87,8 @@ describe('SpendTodayScreen', () => {
         const ui = render(<SpendTodayScreen {...props} />);
         expect(ui.queryByLabelText('Choose screenshots')).toBeNull();
         expect(ui.queryByText(/deletes the screenshots/)).toBeNull();
-        expect(ui.getByText('Type what you spent today or yesterday.')).toBeTruthy();
+        // Typed spends are always dated today, so the copy never invites yesterday's.
+        expect(ui.getByText('Type what you spent today.')).toBeTruthy();
         expect(ui.getByText('Your free scan has been used. Type it instead.')).toBeTruthy();
 
         fireEvent.press(ui.getByLabelText('Type it instead'));
@@ -140,16 +150,52 @@ describe('SpendReviewSheet', () => {
         expect(props.onClose).not.toHaveBeenCalled();
     });
 
+    it('tells VoiceOver each scanning stage as it moves on', () => {
+        jest.useFakeTimers();
+        const os = Platform.OS;
+        Object.defineProperty(Platform, 'OS', { configurable: true, get: () => 'ios' });
+        const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => {});
+        try {
+            render(<SpendReviewSheet {...sheetProps({ phase: 'scanning' })} />);
+            expect(announce).toHaveBeenLastCalledWith('Reading your screenshots…');
+            act(() => { jest.advanceTimersByTime(8_000); });
+            expect(announce).toHaveBeenLastCalledWith('Finding each payment…');
+        } finally {
+            announce.mockRestore();
+            Object.defineProperty(Platform, 'OS', { configurable: true, get: () => os });
+            jest.useRealTimers();
+        }
+    });
+
+    it('keeps the found rows on a backdrop tap: only its own buttons close it', () => {
+        // By review the free scan is spent and these rows exist nowhere else.
+        const props = sheetProps();
+        const ui = render(<SpendReviewSheet {...props} />);
+        fireEvent.press(ui.getByLabelText('Close'));
+        expect(props.onClose).not.toHaveBeenCalled();
+        expect(ui.getByText('Pret')).toBeTruthy();
+        fireEvent.press(ui.getByLabelText('None of these'));
+        expect(props.onClose).toHaveBeenCalledTimes(1);
+    });
+
     it('adds only the ticked rows, and flags a likely repeat', () => {
         const props = sheetProps();
         const ui = render(<SpendReviewSheet {...props} />);
         expect(ui.getByText('Looks like a repeat')).toBeTruthy();
         fireEvent.press(ui.getByLabelText('Add this one'));
         expect(props.onAdd).toHaveBeenCalledTimes(1);
-        fireEvent.press(ui.getByLabelText('Tesco'));
+        fireEvent.press(ui.getByLabelText(/^Tesco,/));
         expect(props.onToggleRow).toHaveBeenCalledWith('r2');
         fireEvent.press(ui.getByLabelText('None of these'));
         expect(props.onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('reads each row in full to a screen reader: merchant, amount, day and a likely repeat', () => {
+        const ui = render(<SpendReviewSheet {...sheetProps()} />);
+        const pret = ui.getByRole('checkbox', { name: /^Pret,/ });
+        expect(pret.props.accessibilityLabel).toMatch(/^Pret, .*5\.20.*, Today$/);
+        const tesco = ui.getByRole('checkbox', { name: /^Tesco,/ });
+        expect(tesco.props.accessibilityLabel).toMatch(/^Tesco, .*5\.20.*, Today, Looks like a repeat$/);
     });
 
     it('has nothing to add when every row is unticked', () => {
@@ -171,7 +217,23 @@ describe('TypeSpendSheet', () => {
         expect(typedSpendAmount('10000000')).toBe(10_000_000);
     });
 
-    it('enables Add spending only on a valid amount, with Food chosen by default', () => {
+    it('judges the amount after the penny rounding typedSpend stores', () => {
+        // "0.004" is above zero but would be stored as a 0 spend the save drops.
+        expect(typedSpendAmount('0.004')).toBeNull();
+        expect(typedSpendAmount('0.005')).toBe(0.01);
+        expect(typedSpendAmount('4.499')).toBe(4.5);
+        expect(typedSpendAmount('10000000.004')).toBe(10_000_000);
+        expect(typedSpendAmount('10000000.009')).toBeNull();
+        // Whatever it accepts is a spend the plan keeps.
+        for (const raw of ['0.005', '0.01', '4.499', '10000000.004']) {
+            const amount = typedSpendAmount(raw);
+            expect(amount).not.toBeNull();
+            const spend = typedSpend({ amount: amount as number, category: 'Food', label: 'Food & groceries', today: '2026-09-23' });
+            expect(isValidPlanSpend(spend, '2026-09-23')).toBe(true);
+        }
+    });
+
+    it('adds only a valid amount, with Food chosen by default', () => {
         const onAdd = jest.fn();
         const ui = render(<TypeSpendSheet visible onClose={jest.fn()} currencySymbol="£" onAdd={onAdd} />);
         const input = ui.getByLabelText('How much?');
@@ -187,6 +249,26 @@ describe('TypeSpendSheet', () => {
         fireEvent.changeText(input, '4.50');
         fireEvent.press(ui.getByLabelText('Add spending'));
         expect(onAdd).toHaveBeenCalledWith({ amount: 4.5, category: 'Food', label: 'Food & groceries' });
+    });
+
+    it('stays quiet while an amount under 1 is typed; a refused press says why', () => {
+        const onAdd = jest.fn();
+        const ui = render(<TypeSpendSheet visible onClose={jest.fn()} currencySymbol="£" onAdd={onAdd} />);
+        const input = ui.getByLabelText('How much?');
+        // "0" and "0." are on the way to 0.80, not mistakes.
+        for (const partial of ['0', '0.', '0.8']) {
+            fireEvent.changeText(input, partial);
+            expect(ui.queryByText('Enter an amount, like 4.50')).toBeNull();
+        }
+        fireEvent.changeText(input, '');
+        // Dimmed but pressable, so the press can explain itself instead of doing nothing.
+        const add = ui.getByLabelText('Add spending');
+        expect(add.props.accessibilityState?.disabled).toBeFalsy();
+        fireEvent.press(add);
+        expect(onAdd).not.toHaveBeenCalled();
+        expect(ui.getByText('Enter an amount, like 4.50')).toBeTruthy();
+        fireEvent.changeText(input, '0.80');
+        expect(ui.queryByText('Enter an amount, like 4.50')).toBeNull();
     });
 
     it('stores the chosen chip', () => {

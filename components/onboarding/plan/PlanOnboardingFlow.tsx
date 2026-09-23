@@ -62,7 +62,9 @@ import {
 import { moneyKeptAside, parsePlanBudget } from '../../../lib/plan/planBudget';
 import { savePlan } from '../../../lib/plan/planPersist';
 import {
+    MAX_PLAN_SPENDS,
     defaultIncluded,
+    isValidPlanSpend,
     mergeSpends,
     scannedToSpends,
     spendSummary,
@@ -73,6 +75,7 @@ import {
     prepareSpendScan,
     scanSpendScreenshots,
 } from '../../../lib/plan/spendScan';
+import { deletePickerCacheCopies } from '../../../lib/scanTransactions';
 import {
     ensureScanSession,
     pickStatementFiles,
@@ -128,6 +131,9 @@ const SPEND_SCAN_MESSAGES = {
     busy: 'Scanning is busy. Try again in a minute, or type it instead.',
     auth: "We couldn't read those screenshots. Try again, or type it instead.",
     unreadable: "We couldn't read those screenshots. Try again, or type it instead.",
+    // The session could not be made, so no picker opened and no screenshot was
+    // chosen: never blame screenshots the student has not picked.
+    start: "We couldn't start the scan. Check your connection and try again, or type it instead.",
     unavailable: "Scanning isn't available on this phone. Type it instead.",
 } as const;
 
@@ -269,11 +275,31 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     /** The picker reported no photo library on this device; hide the button. */
     const [spendScanUnavailable, setSpendScanUnavailable] = useState(false);
     const spendBusyRef = useRef(false);
+    /**
+     * Bumped whenever a scan starts or is abandoned. A scan still starting (the
+     * anonymous sign-in has no timeout of its own) is abandoned when the
+     * student types, skips or goes back, so its picker never opens over
+     * wherever they went.
+     */
+    const spendScanRun = useRef(0);
+    /**
+     * The screen on the last render. A backstop for the run token: any other
+     * way off the spend step (a resumed day moving the plan back to the date)
+     * also stops a half-started scan.
+     */
+    const screenNow = useRef<PlanScreen | null>(null);
     const mounted = useRef(true);
     useEffect(() => {
         mounted.current = true;
         return () => { mounted.current = false; };
     }, []);
+
+    // A scan problem belongs to the spend step. Leaving it by any route (Back,
+    // Nothing yet, Continue, a sheet's edit link) must not bring an old error
+    // back under a screen that may no longer offer a scan.
+    useEffect(() => {
+        if (draft?.screen !== 'spend') setSpendMessage(null);
+    }, [draft?.screen]);
 
     // Save
     const saveInFlight = useRef(false);
@@ -364,9 +390,11 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                 case 'pro_required': {
                     // The first scan is free; later ones sit behind Pro. Before
                     // there is an account a paywall is a dead end (nothing to
-                    // buy it with), so say what to do instead.
+                    // buy it with), so say what to do instead. The message
+                    // renders under the statement offer, so it names the
+                    // "Add a payment" row above it rather than pointing down.
                     const anon = !session?.user || session.user.is_anonymous === true;
-                    if (anon) setScanBusyMessage(t("You've used your free statement check. Add what you pay below."));
+                    if (anon) setScanBusyMessage(t("You've used your free statement check. Tap Add a payment to add what you pay."));
                     else openGlobalPaywall('scoreBreakdown');
                     break;
                 }
@@ -384,7 +412,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                     // Not the file's fault: no session or an unexpected error.
                     // Never blame the statement — say what to do instead.
                     setScanBusyMessage(
-                        "We couldn't check a statement just now. Add what you pay below, or try again in a minute.",
+                        "We couldn't check a statement just now. Tap Add a payment, or try again in a minute.",
                     );
                     break;
             }
@@ -423,6 +451,8 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     const runSpendScan = useCallback(async () => {
         if (!draft || spendBusyRef.current) return;
         spendBusyRef.current = true;
+        const run = ++spendScanRun.current;
+        const abandoned = () => !mounted.current || run !== spendScanRun.current || screenNow.current !== 'spend';
         setSpendBusy(true);
         setSpendMessage(null);
         let started = Date.now();
@@ -442,14 +472,23 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
 
             // The session first, BEFORE the picker: a student must never choose
             // screenshots only to be told the scan could not start.
-            if (!(await prepareSpendScan())) {
-                if (mounted.current) setSpendMessage(SPEND_SCAN_MESSAGES.auth);
+            const ready = await prepareSpendScan();
+            // They typed, skipped or went back while it was starting.
+            if (abandoned()) { trackFinished('cancelled'); return; }
+            if (!ready) {
+                setSpendMessage(SPEND_SCAN_MESSAGES.start);
                 trackFinished('auth');
                 return;
             }
 
             const picked = await pickSpendScreenshots();
-            if (!mounted.current) return;
+            if (abandoned()) {
+                // Nothing is scanned off the spend step, and the picker's cache
+                // copies are never kept.
+                if (picked.kind === 'picked') void deletePickerCacheCopies(picked.images.map((img) => img.uri));
+                trackFinished('cancelled');
+                return;
+            }
             if (picked.kind === 'cancelled') { trackFinished('cancelled'); return; }
             if (picked.kind === 'unavailable') {
                 setSpendScanUnavailable(true);
@@ -495,10 +534,21 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
             setSpendMessage(SPEND_SCAN_MESSAGES[res.code]);
             trackFinished(res.code);
         } finally {
-            spendBusyRef.current = false;
-            if (mounted.current) setSpendBusy(false);
+            // An abandoned run already released the button; a newer run owns it now.
+            if (run === spendScanRun.current) {
+                spendBusyRef.current = false;
+                if (mounted.current) setSpendBusy(false);
+            }
         }
     }, [draft, today, patch]);
+
+    /** The student left a scan that was still starting: drop it and free the button. */
+    const abandonSpendScan = useCallback(() => {
+        if (!spendBusyRef.current) return;
+        spendScanRun.current += 1;
+        spendBusyRef.current = false;
+        setSpendBusy(false);
+    }, []);
 
     const addScannedSpends = useCallback(() => {
         if (!draft) return;
@@ -536,17 +586,22 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
         const sent = Array.from(new Set([...(draft.spendIdsSent ?? []), ...spends.map((s) => s.id)]));
         const toSave: PlanDraft = { ...draft, spendIdsSent: sent };
         patch({ spendIdsSent: sent });
+        const saveDay = todayIso();
+        // Count what savePlan actually writes: it drops any spend that fails
+        // the same check, so an invalid row must not count as a logged
+        // transaction, activate the account or start a streak.
+        const written = spends.filter((s) => isValidPlanSpend(s, saveDay)).slice(0, MAX_PLAN_SPENDS);
         try {
-            const saved = await savePlan(userId, toSave, { today: todayIso() });
+            const saved = await savePlan(userId, toSave, { today: saveDay });
             finished.current = true;
             if (writeTimer.current) clearTimeout(writeTimer.current);
             await clearPlanDraft().catch(() => { /* best-effort */ });
             // false = the account had already finished onboarding, so nothing
             // (spends included) was written; there is nothing to count.
-            if (saved && spends.length > 0) {
+            if (saved && written.length > 0) {
                 try {
-                    const scanned = spends.filter((s) => s.source === 'scan').length;
-                    Analytics.onboardingSpendsSaved({ count: spends.length, scanned, typed: spends.length - scanned });
+                    const scanned = written.filter((s) => s.source === 'scan').length;
+                    Analytics.onboardingSpendsSaved({ count: written.length, scanned, typed: written.length - scanned });
                 } catch { /* best-effort */ }
                 void markActivatedOnce('transaction_logged');
                 void bumpLoggingStreak(userId).catch(() => { /* best-effort */ });
@@ -622,6 +677,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     };
 
     const spends = draft.spends ?? [];
+    screenNow.current = draft.screen;
     // Read by the step-tracking effect, which runs after this render.
     revealInfo.current = {
         framing: result.kind,
@@ -631,13 +687,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     };
 
     const balanceLabel = balance === null ? NO_VALUE : formatMoney(balance, draft.currencySymbol);
-    const weeklyLabel = formatMoney(result.weekly, draft.currencySymbol);
     const dailyLabel = formatMoney(result.daily ?? null, draft.currencySymbol);
-    // Whole weeks read as weeks, anything else as days — translated here, not in the maths.
-    const period =
-        result.days > 0 && result.days % 7 === 0
-            ? tf(result.days === 7 ? '{count} week' : '{count} weeks', { '{count}': String(result.days / 7) })
-            : tf(result.days === 1 ? '{count} day' : '{count} days', { '{count}': String(result.days) });
 
     // "After the £680 in payments you added." / "You said nothing needs paying
     // before 5 October." / "Before any rent or bills — add them for a truer
@@ -668,6 +718,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     // payments question is no longer asked on the way, so an unanswered one
     // means "later": the number says it is before rent and bills.
     const leaveSpend = (extra: Partial<PlanDraft>) => {
+        abandonSpendScan();
         setSheet(null);
         patch({ ...extra, paymentsMode: draft.paymentsMode ?? 'later', screen: 'reveal' });
     };
@@ -741,14 +792,14 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                     busy={spendBusy}
                     message={spendMessage}
                     onScan={() => void runSpendScan()}
-                    onTypeInstead={() => setSheet('typespend')}
+                    onTypeInstead={() => { abandonSpendScan(); setSheet('typespend'); }}
                     onRemoveSpend={(id) => patch({ spends: spends.filter((s) => s.id !== id) })}
                     onNothingYet={() => {
                         try { Analytics.onboardingSpendSkipped(); } catch { /* best-effort */ }
                         leaveSpend({ spends: [] });
                     }}
                     onContinue={() => leaveSpend({})}
-                    onBack={() => goTo('date')}
+                    onBack={() => { abandonSpendScan(); goTo('date'); }}
                 />
             ) : null}
 
@@ -983,13 +1034,10 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                 visible={sheet === 'how'}
                 onClose={() => setSheet(null)}
                 balanceLabel={formatMoney(budget, draft.currencySymbol)}
+                keptAside={protectedAmount > 0}
                 dueLabel={dueRowLabel}
                 leftLabel={formatMoney(result.left, draft.currencySymbol)}
-                weeksLabel={Number.isInteger(result.weeks)
-                    ? period
-                    : tf('{days} days ÷ 7', { '{days}': String(result.days) })}
-                weeklyLabel={weeklyLabel}
-                daysLabel={tf('{days} days', { '{days}': String(result.days) })}
+                daysLabel={tf(result.days === 1 ? '{count} day' : '{count} days', { '{count}': String(result.days) })}
                 dailyLabel={dailyLabel}
                 onEditMoney={() => goTo('money')}
                 onEditPayments={() => goTo('payments')}

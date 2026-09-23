@@ -8,6 +8,11 @@
 // BORDER only (a shadow toggled on a View that holds a TextInput drops the iOS
 // keyboard), the keypad's Done bar is off (PlanSheet already owns one), and the
 // sheet's own KeyboardAvoidingView keeps the button above the pad.
+//
+// The field stays quiet while it is being typed: "0" and "0." are on the way
+// to 0.80, not mistakes. Only a press on "Add spending" without a usable
+// amount says what is wrong, and the button stays pressable (dimmed) so that
+// press can say it.
 
 import React, { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
@@ -25,10 +30,17 @@ import { planStyles as p } from '../ui/planStyles';
 /** The same ceiling isValidPlanSpend enforces. */
 export const MAX_TYPED_SPEND = 10_000_000;
 
-/** A typed amount the plan will accept: a number above 0 and at most 10,000,000. */
+/**
+ * A typed amount the plan will accept, rounded to the penny the way typedSpend
+ * stores it: at least 0.01 and at most 10,000,000 AFTER rounding. "0.004"
+ * would otherwise pass as above 0 and be stored as a 0 spend that
+ * isValidPlanSpend (and so the save) drops.
+ */
 export function typedSpendAmount(raw: string): number | null {
     const amount = parseMoneyInput(raw);
-    return Number.isFinite(amount) && amount > 0 && amount <= MAX_TYPED_SPEND ? amount : null;
+    if (!Number.isFinite(amount)) return null;
+    const minor = Math.round(amount * 100);
+    return minor >= 1 && minor <= MAX_TYPED_SPEND * 100 ? minor / 100 : null;
 }
 
 export interface TypeSpendSheetProps {
@@ -43,16 +55,19 @@ export function TypeSpendSheet({ visible, onClose, currencySymbol, onAdd }: Type
     const [amountText, setAmountText] = useState('');
     const [category, setCategory] = useState<StarterCategory>('Food');
     const [focused, setFocused] = useState(false);
+    /** "Add spending" was pressed without a usable amount. */
+    const [refused, setRefused] = useState(false);
 
     // A fresh sheet every time it opens: a half-typed amount is not an answer.
     React.useEffect(() => {
         if (!visible) return;
         setAmountText('');
         setCategory('Food');
+        setRefused(false);
     }, [visible]);
 
     const amount = typedSpendAmount(amountText);
-    const bad = amount === null && amountText.trim() !== '';
+    const bad = amount === null && refused;
     const chosen = STARTER_CATEGORIES.find((c) => c.category === category) ?? STARTER_CATEGORIES[0];
 
     return (
@@ -93,8 +108,11 @@ export function TypeSpendSheet({ visible, onClose, currencySymbol, onAdd }: Type
             <View style={p.stack8}>
                 <PlanButton
                     title="Add spending"
-                    onPress={() => { if (amount !== null) onAdd({ amount, category: chosen.category, label: chosen.label }); }}
-                    disabled={amount === null}
+                    onPress={() => {
+                        if (amount === null) { setRefused(true); return; }
+                        onAdd({ amount, category: chosen.category, label: chosen.label });
+                    }}
+                    off={amount === null}
                 />
                 <PlanButton title="Cancel" onPress={onClose} variant="quiet" />
             </View>

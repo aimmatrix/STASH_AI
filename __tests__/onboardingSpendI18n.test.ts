@@ -133,7 +133,9 @@ test('the spend step scan problems are the module strings', () => {
     const flow = read(`${PLAN}/PlanOnboardingFlow.tsx`);
     const block = flow.slice(flow.indexOf('const SPEND_SCAN_MESSAGES'), flow.indexOf('} as const;'));
     const messages = [...block.matchAll(/:\s*(['"])(.+?)\1,/g)].map(m => m[2]);
-    expect(messages.length).toBe(6);
+    // pro_required, empty, busy, auth, unreadable, start (the session could
+    // not be made, before any picker) and unavailable.
+    expect(messages.length).toBe(7);
     const mine = new Set<string>(ONBOARDING_SPEND_UI_STRINGS);
     for (const message of messages) expect({ message, known: mine.has(message) }).toEqual({ message, known: true });
 });

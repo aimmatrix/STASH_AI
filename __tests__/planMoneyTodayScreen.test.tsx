@@ -71,3 +71,12 @@ test('typing something unreadable explains itself without waiting for a refusal'
     const ui = render(<MoneyTodayScreen {...props({ balanceText: '1.2.3', balance: null })} />);
     expect(ui.getByText(/Enter an amount to continue/)).toBeTruthy();
 });
+
+// Nothing in the flow keeps money aside any more (D18 deleted the budget
+// question), so the "Keep some money aside" goal is not answered with a
+// promise no later step keeps.
+test('the aside goal gets the same promise as making money last', () => {
+    const ui = render(<MoneyTodayScreen {...props({ goal: 'aside' })} />);
+    expect(ui.getByText('Let’s make your money last.')).toBeTruthy();
+    expect(ui.queryByText(/leave some money for you/)).toBeNull();
+});

@@ -12,7 +12,9 @@
 //   spends in the list          → "See my daily number"
 //
 // "Nothing yet" is always a quiet way through: a student who has not spent
-// anything today is not blocked from their number.
+// anything today is not blocked from their number. It and "Type it instead"
+// stay tappable while a scan is starting (a slow connection can hold that for
+// a minute); the flow drops the half-started scan when either is pressed.
 //
 // The screenshots are read by the scanner and then deleted; only the amount,
 // merchant and date are kept, and the privacy line says so right under the
@@ -44,7 +46,7 @@ export interface SpendTodayScreenProps {
     spends: PlanSpend[];
     /** !draft.spendScanUsed — false hides the screenshot button for good. */
     scanAvailable: boolean;
-    /** A scan is being prepared (session, picker); the button is dimmed and inert. */
+    /** A scan is being prepared (session, picker); only the screenshot button is dimmed and inert. */
     busy: boolean;
     /** English source of the last scan problem, translated at render. */
     message: string | null;
@@ -105,7 +107,7 @@ export function SpendTodayScreen({
                                 Screenshot your banking app: Monzo, Starling, Revolut, Santander or any bank. Up to 6.
                             </Text>
                         ) : (
-                            <Text style={p.body16}>Type what you spent today or yesterday.</Text>
+                            <Text style={p.body16}>Type what you spent today.</Text>
                         )}
                         {message ? <Text style={p.labelDanger}>{message}</Text> : null}
                     </View>
@@ -177,13 +179,12 @@ export function SpendTodayScreen({
                 ) : offerScan ? (
                     <>
                         <PlanButton title="Choose screenshots" onPress={onScan} disabled={busy} />
-                        {/* Quiet ways out hide while the scan is being prepared. */}
-                        {busy ? null : (
-                            <View style={styles.quietRow}>
-                                <PlanButton title="Type it instead" onPress={onTypeInstead} variant="quiet" style={styles.quietButton} />
-                                <PlanButton title="Nothing yet" onPress={onNothingYet} variant="quiet" style={styles.quietButton} />
-                            </View>
-                        )}
+                        {/* The ways out stay while a scan is starting: a stalled
+                            connection must never leave only a dimmed button. */}
+                        <View style={styles.quietRow}>
+                            <PlanButton title="Type it instead" onPress={onTypeInstead} variant="quiet" style={styles.quietButton} />
+                            <PlanButton title="Nothing yet" onPress={onNothingYet} variant="quiet" style={styles.quietButton} />
+                        </View>
                     </>
                 ) : (
                     <>

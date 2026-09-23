@@ -22,6 +22,10 @@
 // question that used to follow it is gone (D18); the plan uses the whole
 // balance. Today's spending has already left that balance, so the spend step
 // shows it without taking it off a second time (D1 = A).
+//
+// With the budget question gone nothing keeps money aside any more, so the
+// "Keep some money aside" goal gets the same promise as "Make my money last"
+// rather than one no later step keeps.
 
 import React from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
@@ -93,7 +97,7 @@ export function MoneyTodayScreen({
                 >
                     <Rise>
                         <View style={p.stack10}>
-                            <Text style={p.h1}>{goal === 'aside' ? 'Let’s leave some money for you.' : goal === 'control' ? 'You choose what you spend.' : 'Let’s make your money last.'}</Text>
+                            <Text style={p.h1}>{goal === 'control' ? 'You choose what you spend.' : 'Let’s make your money last.'}</Text>
                             <Text style={p.body16}>How much is in your bank right now? Include what&apos;s left of your loan.</Text>
                         </View>
                     </Rise>
