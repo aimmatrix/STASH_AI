@@ -13,17 +13,23 @@
  *      hook-free wrapper, never an early return inside a component with hooks.
  *   5. The shipped config keeps it off, and Your accounts keeps the manual
  *      entry points plus sync and disconnect for the grandfathered connection (D10).
+ *   6. Rendered: the grandfathered connection's notes read right (the end date
+ *      filled in, no braces, never "reconnect"), the sync icon goes once the
+ *      consent has lapsed, and a sync that hits a lapsed consent never relays
+ *      the server's "please reconnect".
  */
 /* eslint-disable @typescript-eslint/no-require-imports -- modules load fresh per flag set inside jest.isolateModules */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import React from 'react';
-import { render } from '@testing-library/react-native';
+import { Alert } from 'react-native';
+import { act, fireEvent, render } from '@testing-library/react-native';
 import TrueLayerCallbackRoute from '../app/truelayer-callback';
 import EnableBankingCallbackRoute from '../app/enablebanking-callback';
 import EnableBankingConnectRoute from '../app/enablebanking-connect';
 import PlaidCallbackRoute from '../app/plaid-callback';
 import PlaidConnectRoute from '../app/plaid-connect';
+import ConnectedAccountsScreen from '../app/connected-accounts';
 
 // The route modules above load once, against this config: Open Banking off with
 // every provider flag on. load() below repoints the same mock object at its own
@@ -50,12 +56,47 @@ jest.mock('react-native-safe-area-context', () => {
     const { View } = require('react-native');
     return { SafeAreaView: View, useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }) };
 });
-jest.mock('../lib/supabase', () => ({ supabase: {} }));
+jest.mock('../lib/supabase', () => ({
+    supabase: { auth: { getUser: jest.fn(async () => ({ data: { user: null } })) } },
+}));
 jest.mock('../lib/banking/trueLayer', () => ({
     BankConnectError: class MockBankConnectError extends Error {},
     syncBankConnections: jest.fn(),
+    connectTrueLayer: jest.fn(),
+    disconnectBankConnection: jest.fn(),
+    creditUtilization: () => null,
+    formatBalance: () => '£0.00',
+    humanizeAccountType: (type: string | null) => type ?? '',
+    isCreditCard: () => false,
+    isDebitCard: () => false,
 }));
-jest.mock('../lib/banking/enableBanking', () => ({}));
+const mockSyncEnableBanking = jest.fn();
+jest.mock('../lib/banking/enableBanking', () => ({
+    syncEnableBanking: (...args: unknown[]) => mockSyncEnableBanking(...args),
+}));
+// Your accounts (rendered in section 6): one grandfathered connection, no accounts.
+let mockConnections: unknown[] = [];
+jest.mock('../hooks/useBankConnections', () => ({
+    useBankConnections: () => ({
+        connections: mockConnections,
+        accounts: [],
+        loading: false,
+        refreshing: false,
+        refresh: async () => {},
+    }),
+}));
+jest.mock('../lib/currencyAggregation', () => ({
+    bucketByCurrency: () => ({}),
+    formatMultiCurrencyTotal: () => '£0.00',
+    hasMixedCurrencies: () => false,
+    useExchangeRates: () => ({ rates: {} }),
+}));
+jest.mock('../components/MainAccountCard', () => ({ MainAccountCard: () => null }));
+jest.mock('../components/BankNameSheet', () => ({ BankNameSheet: () => null }));
+jest.mock('../components/ui/ActionButtons', () => ({
+    DeleteButton: ({ label }: { label: string }) =>
+        require('react').createElement(require('react-native').Text, null, label),
+}));
 jest.mock('../lib/banking/plaid', () => ({}));
 jest.mock('../context/ProStatusContext', () => ({ openGlobalPaywall: jest.fn() }));
 
@@ -220,10 +261,12 @@ describe('shipped config and Your accounts (D10)', () => {
         expect(src).toContain('<MainAccountCard');
         expect(src).toContain('onPress={() => handleSync(conn.id)}');
         expect(src).toContain('onPress={() => handleDisconnect(conn)}');
-        // Sync and disconnect are never gated on the master flag: the grandfathered
-        // Enable Banking connection keeps both until its consent lapses.
+        // Sync and disconnect never answer to a provider gate: the grandfathered
+        // Enable Banking connection keeps both. The master flag only rewords a
+        // consent-expired sync error (section 6 proves the sync still runs).
         const handlers = src.slice(src.indexOf('const handleSync'), src.indexOf('const renderConnection'));
-        expect(handlers).not.toMatch(/isOpenBankingEnabled|isEnableBankingEnabled|isFeatureAvailable/);
+        expect(handlers).not.toMatch(/isEnableBankingEnabled|isFeatureAvailable/);
+        expect(handlers.match(/isOpenBankingEnabled\(\)/g)).toHaveLength(1);
         // Connect entry points only render behind the provider getters.
         expect(src).toMatch(/\{isEnableBankingEnabled\(\) \? \(\s*<Pressable\s*onPress=\{\(\) => router\.push\('\/enablebanking-connect'/);
         expect(src).toMatch(/\{isPlaidEnabled\(\) \? \(\s*<Pressable\s*onPress=\{\(\) => router\.push\('\/plaid-connect'/);
@@ -234,5 +277,118 @@ describe('shipped config and Your accounts (D10)', () => {
         expect(src).toMatch(/openBankingOn\s*\?\s*'Consent expired — reconnect to keep syncing\.'\s*:\s*'Bank sync has ended\. Your past transactions stay in Stash\.'/);
         expect(src).toMatch(/\{openBankingOn \? \(\s*<Text style=\{styles\.warningText\}>\s*Bank consent expires/);
         expect(src).toContain("'Bank sync ends {date}. Your past transactions stay in Stash.'");
+    });
+});
+
+describe('Your accounts, rendered with Open Banking off (D10)', () => {
+    const DAY = 86_400_000;
+    const ENDED = 'Bank sync has ended. Your past transactions stay in Stash.';
+    let alertSpy: jest.SpyInstance;
+
+    function connection(overrides: Record<string, unknown>) {
+        return {
+            id: 'conn-1',
+            user_id: 'user-1',
+            provider: 'enable_banking',
+            institution_id: null,
+            institution_name: 'Monzo',
+            institution_logo_url: null,
+            status: 'active',
+            last_error: null,
+            last_error_at: null,
+            last_synced_at: null,
+            consent_expires_at: null,
+            sync_in_progress: false,
+            created_at: '2026-07-12T00:00:00Z',
+            updated_at: '2026-09-22T00:00:00Z',
+            ...overrides,
+        };
+    }
+
+    function renderScreen() {
+        return render(React.createElement(ConnectedAccountsScreen));
+    }
+
+    beforeEach(() => {
+        alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+        mockSyncEnableBanking.mockReset();
+    });
+    afterEach(() => {
+        alertSpy.mockRestore();
+        mockConnections = [];
+    });
+
+    it('a live consent in its last week shows the end date filled in, and keeps sync and disconnect', () => {
+        const expiry = new Date(Date.now() + 3 * DAY);
+        mockConnections = [connection({ consent_expires_at: expiry.toISOString() })];
+        const view = renderScreen();
+
+        const note = String(view.getByText(/^Bank sync ends /).props.children);
+        expect(note).toBe(
+            'Bank sync ends ' + expiry.toLocaleDateString('en-GB') + '. Your past transactions stay in Stash.',
+        );
+        expect(note).not.toMatch(/[{}]/);
+        expect(view.queryByText(/reconnect/i)).toBeNull();
+        expect(view.getByLabelText('Sync bank connection')).toBeTruthy();
+        expect(view.getByText('Disconnect')).toBeTruthy();
+        // Manual entry stays; every connect button is gone.
+        expect(view.getByText('Add another account')).toBeTruthy();
+        expect(view.queryByText(/Connect a bank/)).toBeNull();
+        view.unmount();
+    });
+
+    it('a lapsed consent on a row still marked active says sync has ended and drops the sync icon', () => {
+        mockConnections = [connection({ consent_expires_at: new Date(Date.now() - 3_600_000).toISOString() })];
+        const view = renderScreen();
+        expect(view.getByText(ENDED)).toBeTruthy();
+        expect(view.queryByText(/reconnect/i)).toBeNull();
+        expect(view.queryByLabelText('Sync bank connection')).toBeNull();
+        expect(view.getByText('Disconnect')).toBeTruthy();
+        view.unmount();
+    });
+
+    it('an expired connection says sync has ended and drops the sync icon', () => {
+        mockConnections = [
+            connection({ status: 'expired', consent_expires_at: new Date(Date.now() - 2 * DAY).toISOString() }),
+        ];
+        const view = renderScreen();
+        expect(view.getByText(ENDED)).toBeTruthy();
+        expect(view.queryByText(/reconnect/i)).toBeNull();
+        expect(view.queryByLabelText('Sync bank connection')).toBeNull();
+        expect(view.getByText('Disconnect')).toBeTruthy();
+        view.unmount();
+    });
+
+    it('a sync that hits a lapsed consent never relays "please reconnect"', async () => {
+        mockConnections = [connection({ consent_expires_at: new Date(Date.now() + 3 * DAY).toISOString() })];
+        mockSyncEnableBanking.mockResolvedValueOnce({
+            synced: 0,
+            failed: 1,
+            errors: [{ connectionId: 'conn-1', message: 'Consent expired — please reconnect.' }],
+            totals: { accounts: 0, transactions: 0 },
+        });
+        const view = renderScreen();
+        await act(async () => {
+            fireEvent.press(view.getByLabelText('Sync bank connection'));
+        });
+        expect(mockSyncEnableBanking).toHaveBeenCalledWith('conn-1');
+        expect(alertSpy).toHaveBeenCalledWith('Sync Issue', ENDED);
+        view.unmount();
+    });
+
+    it('any other sync error is shown as the server sent it', async () => {
+        mockConnections = [connection({ consent_expires_at: new Date(Date.now() + 30 * DAY).toISOString() })];
+        mockSyncEnableBanking.mockResolvedValueOnce({
+            synced: 0,
+            failed: 1,
+            errors: [{ connectionId: 'conn-1', message: 'The bank did not answer in time.' }],
+            totals: { accounts: 0, transactions: 0 },
+        });
+        const view = renderScreen();
+        await act(async () => {
+            fireEvent.press(view.getByLabelText('Sync bank connection'));
+        });
+        expect(alertSpy).toHaveBeenCalledWith('Sync Issue', 'The bank did not answer in time.');
+        view.unmount();
     });
 });

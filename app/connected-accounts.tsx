@@ -415,7 +415,15 @@ export default function ConnectedAccountsScreen() {
                 ? await syncEnableBanking(connectionId)
                 : await syncBankConnections(connectionId);
             if (result.failed > 0) {
-                Alert.alert('Sync Issue', result.errors[0]?.message ?? 'Sync failed.');
+                const message = result.errors[0]?.message ?? 'Sync failed.';
+                // Open Banking hidden (D10): a lapsed consent can't be renewed,
+                // so never pass on the server's "please reconnect".
+                Alert.alert(
+                    'Sync Issue',
+                    !isOpenBankingEnabled() && /consent expired/i.test(message)
+                        ? 'Bank sync has ended. Your past transactions stay in Stash.'
+                        : message,
+                );
             }
         } catch (err) {
             const msg = err instanceof Error ? err.message : 'Sync failed.';
@@ -557,6 +565,9 @@ export default function ConnectedAccountsScreen() {
         // more, so the consent notes say what happens instead of asking for one.
         const openBankingOn = isOpenBankingEnabled();
         const consentLapsed = !!consentExpiry && consentExpiry.getTime() <= Date.now();
+        // The sync functions only sync a live consent, so once it has lapsed the
+        // sync icon could only fail or do nothing: hide it.
+        const syncEnded = !openBankingOn && (consentLapsed || conn.status === 'expired');
 
         return (
             <View style={styles.card}>
@@ -618,7 +629,7 @@ export default function ConnectedAccountsScreen() {
                             ) : null}
                         </View>
                     </View>
-                    {isManualConnection ? null : isSyncing ? (
+                    {isManualConnection || syncEnded ? null : isSyncing ? (
                         <ActivityIndicator color={COLORS.emerald} size="small" />
                     ) : (
                         <Pressable onPress={() => handleSync(conn.id)} hitSlop={10} style={styles.iconBtn} accessibilityRole="button" accessibilityLabel="Sync bank connection">
@@ -660,7 +671,7 @@ export default function ConnectedAccountsScreen() {
                             <Text style={styles.warningText} translate={false}>
                                 {fillTokens(
                                     translateUiString('Bank sync ends {date}. Your past transactions stay in Stash.'),
-                                    { date: consentExpiry!.toLocaleDateString('en-GB') },
+                                    { '{date}': consentExpiry!.toLocaleDateString('en-GB') },
                                 )}
                             </Text>
                         )}

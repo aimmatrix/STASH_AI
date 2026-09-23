@@ -12,12 +12,14 @@ import Constants from 'expo-constants';
 interface FeatureFlags {
     /** Master switch for every Open Banking provider (TrueLayer, Enable Banking,
      *  Salt Edge, Plaid). Hidden per PLAN Decision 3 (22 Sep 2026): no UK bank
-     *  works in production, so the connect buttons, the provider routes and the
-     *  "link your bank" copy all go away while this is false. Each provider
+     *  works in production, so the connect buttons and the provider routes go
+     *  away while this is false, and a grandfathered connection's notes stop
+     *  asking for a reconnect. The static copy that offered bank linking (FAQ,
+     *  the empty Cards tile) was reworded for good, not per flag. Each provider
      *  getter ANDs this in, so the __DEV__ force-on no longer reaches the
      *  simulator either: the sim shows what users see. Existing connections keep
-     *  their list, sync and disconnect (D10). Restore = this true AND the
-     *  provider flag. */
+     *  their list, sync (until the consent lapses) and disconnect (D10).
+     *  Restore = this true AND the provider flag. */
     openBanking: boolean;
     /** TrueLayer "Connect a bank" flow. Must stay false until TL has approved
      *  the AISP production application — otherwise users see TL's "Testing

@@ -6,7 +6,7 @@
 // screens the answers point at, not here.
 //
 // Rendered by app/profile/faq.tsx (Profile → Frequently asked questions).
-// Translations: constants/i18n/profileScreensStrings.ts, except the two answers
+// Translations: constants/i18n/profileScreensStrings.ts, except the entries
 // reworded when Open Banking was hidden (constants/i18n/openBankingHideStrings.ts).
 
 export type FaqEntry = { q: string; a: string };
@@ -21,7 +21,7 @@ export const FAQ_SECTIONS: FaqSection[] = [
                 a: 'Stash shows how much you can safely spend until your next payday, after bills, subscriptions and savings. Add your balance, income and payments once, then log what you spend and Stash keeps the number honest.',
             },
             {
-                q: 'Do I need to link my bank?',
+                q: 'Does Stash need access to my bank?',
                 a: 'No. Everything works with a manual balance. Scanning a bank statement saves you typing. You can add accounts by hand under Money tools > Connected accounts.',
             },
             {
@@ -60,7 +60,7 @@ export const FAQ_SECTIONS: FaqSection[] = [
             },
             {
                 q: 'How do I track my student overdraft?',
-                a: 'Add it as an overdraft under Debts & overdraft. Enter how far into it you are and the interest rate, usually 0% while you study. Stash treats it as money owed and shows what the interest costs each month. If that account is also linked, track it in one place so it is not counted twice.',
+                a: 'Add it as an overdraft under Debts & overdraft. Enter how far into it you are and the interest rate, usually 0% while you study. Stash treats it as money owed and shows what the interest costs each month. If the same account is also under Connected accounts, track it in one place so it is not counted twice.',
             },
             {
                 q: 'What is the difference between avalanche and snowball?',

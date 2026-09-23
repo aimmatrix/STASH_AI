@@ -15,6 +15,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { FAQ_SECTIONS } from '../constants/faqContent';
 import { SUPPORTED_LANGUAGE_CODES } from '../constants/i18n/languages';
+import { fillTokens } from '../lib/i18n/translationStore';
 import {
     OPEN_BANKING_HIDE_TRANSLATIONS,
     OPEN_BANKING_HIDE_UI_STRINGS,
@@ -37,6 +38,9 @@ describe.each(NON_ENGLISH)('open banking hide copy is translated in %s', lang =>
         expect(translated).not.toBe(src);
         expect((translated.match(PLACEHOLDER) ?? []).sort()).toEqual((src.match(PLACEHOLDER) ?? []).sort());
         if (src.includes('Stash')) expect(translated).toContain('Stash');
+        // Filled the way the call site fills it (braced keys), nothing is left over.
+        const filled = fillTokens(translated, { '{date}': '10/10/2026' });
+        expect(filled).not.toMatch(/[{}]/);
     });
 
     it('has no keys outside the source list', () => {
@@ -46,20 +50,28 @@ describe.each(NON_ENGLISH)('open banking hide copy is translated in %s', lang =>
 });
 
 describe('source strings match what the UI renders', () => {
-    const faqAnswers = new Set(FAQ_SECTIONS.flatMap(s => s.entries.map(e => e.a)));
+    const faqEntries = FAQ_SECTIONS.flatMap(s => s.entries);
+    const faqAnswers = new Set(faqEntries.map(e => e.a));
+    const faqQuestions = new Set(faqEntries.map(e => e.q));
 
-    it('the two reworded FAQ answers are rendered verbatim', () => {
+    it('the reworded FAQ entries are rendered verbatim', () => {
+        expect(faqQuestions.has('Does Stash need access to my bank?')).toBe(true);
         expect(faqAnswers.has(
             'Yes. Scan a bank statement and Stash flags recurring charges. You confirm each one before it is tracked.',
+        )).toBe(true);
+        expect(faqAnswers.has(
+            'Add it as an overdraft under Debts & overdraft. Enter how far into it you are and the interest rate, usually 0% while you study. Stash treats it as money owed and shows what the interest costs each month. If the same account is also under Connected accounts, track it in one place so it is not counted twice.',
         )).toBe(true);
         expect(faqAnswers.has(
             "We do not sell your personal data. Stash can't move money. You can export or delete everything from Profile.",
         )).toBe(true);
     });
 
-    it('no FAQ answer still offers to link a bank or talks about bank connections', () => {
-        for (const answer of faqAnswers) {
-            expect(answer).not.toMatch(/link an account|link your bank|bank connections/i);
+    it('no FAQ question or answer still offers to link a bank or talks about bank connections', () => {
+        for (const entry of faqEntries) {
+            for (const text of [entry.q, entry.a]) {
+                expect(text).not.toMatch(/\blink(ed)? (an|my|your) (account|bank)|\blinked\b|bank connections/i);
+            }
         }
     });
 
