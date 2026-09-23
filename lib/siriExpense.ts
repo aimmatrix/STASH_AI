@@ -48,14 +48,22 @@ const askAgain = (currency: string) => `Say the amount and where, like ${example
 // A connector alone is not enough: merchants such as Five Guys and Marks and
 // Spencer are valid. The following phrase must also look like another amount
 // followed by its currency or a second shop delimiter.
-const SECONDARY_AMOUNT = `(?:(?:(?:[£€$₦₹¥₺]|${CURRENCY_WORD})\\s*)?\\d+(?:\\.\\d+)?|${NUMBER_WORD})(?:[\\s-]+(?:${NUMBER_WORD}|and))*`;
+const SECONDARY_AMOUNT = `(?:(?:(?:[£€$₦₹¥₺]|${CURRENCY_WORD})\\s*)?\\d+(?:\\.\\d+)?k?|${NUMBER_WORD})(?:[\\s-]+(?:${NUMBER_WORD}|and|k))*`;
 const SECOND_PURCHASE = new RegExp(
     `(?:\\b(?:and|then|plus|also|with|but)\\s+(?:(?:i\\s+)?(?:just\\s+)?(?:spent|paid)\\s+)?(?:another\\s+)?${SECONDARY_AMOUNT}(?:\\s+(?:${CURRENCY_WORD}|at|to|in|on|for)\\b|\\s*$)|[,;]\\s*(?:i\\s+)?(?:just\\s+)?(?:spent|paid)\\s+)`,
     'i',
 );
 // Any amount inside the shop or item text means a second purchase or a range
 // ("20 to 25 pounds at Tesco"): never guess which one was meant.
-const MONEY_INSIDE = new RegExp(`[£€$₦₹¥₺]\\s*\\d|\\d\\s*(?:${CURRENCY_WORD}|p|pence)\\b|\\b${NUMBER_WORD}(?:[\\s-]+${NUMBER_WORD})*\\s+${CURRENCY_WORD}\\b|[,;]\\s*\\d|[\\r\\n]`, 'i');
+// "2k" and "two k" are amounts too ("suya 2k and keke 1k"), though a 4K TV is not.
+// So is a bare price no shop is named after ("suya 2000 keke", "2k suya 500
+// keke"): three or more digits, thousands commas or pence. "Studio 54" and
+// "iPhone 15" keep their numbers.
+const MONEY_INSIDE = new RegExp(`[£€$₦₹¥₺]\\s*\\d|\\d\\s*(?:${CURRENCY_WORD}|p|pence)\\b|\\b${NUMBER_WORD}(?:[\\s-]+${NUMBER_WORD})*\\s+(?:${CURRENCY_WORD}|k)\\b|\\b\\d+(?:\\.\\d+)?\\s?k\\b(?!\\s*(?:tv|monitor|screen|display|video)\\b)|(?:^|\\s)(?:\\d{3,}|\\d{1,3}(?:,\\d{3})+|\\d+\\.\\d{1,2})(?=\\s|$)|[,;]\\s*\\d|[\\r\\n]`, 'i');
+// An amount beside a connector is a second purchase: "suya 2000 and keke",
+// "Greggs and 3 Costa", "suya and five hundred keke". Names like "Marks and
+// Spencer" and "coffee and a croissant" have no amount there.
+const AMOUNT_BY_CONNECTOR = new RegExp(`(?:\\d\\s*k?|\\b(?:hundred|thousand|million|grand|k))\\b\\s*(?:[,;&]|\\s(?:and|plus|then)\\s)|\\b(?:and|plus|then)\\s+[£€$₦₹¥₺]?\\s*\\d|(?:[,;&]|\\b(?:and|plus|then)\\b)\\s*(?:${NUMBER_WORD}[\\s-]+)*(?:hundred|thousand|million|grand|k)\\b`, 'i');
 const WEEKDAY = '(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)';
 const MONTH = '(?:january|february|march|april|may|june|july|august|september|october|november|december)';
 const NON_TODAY_REFERENCE = new RegExp(`\\b(?:yesterday|tomorrow|last\\s+(?:night|week|month|year|${WEEKDAY})|(?:on|this\\s+past)\\s+${WEEKDAY}|\\d{4}-\\d{2}-\\d{2}|(?:\\d+|one|two|three|four|five|six|seven|eight|nine|ten|a\\s+few|a\\s+couple\\s+of)\\s+(?:days?|weeks?|months?)\\s+ago|on\\s+(?:the\\s+)?(?:(?:\\d{1,2}(?:st|nd|rd|th)?\\s+(?:of\\s+)?)?${MONTH}(?:\\s+\\d{1,2}(?:st|nd|rd|th)?)?|\\d{1,2}(?:st|nd|rd|th)?\\s+(?:of\\s+)?${MONTH}))\\b`, 'i');
@@ -85,6 +93,13 @@ const MONEY_ITEM = new RegExp(`^(.+?)\\s+${ITEM}\\s+(.+)$`, 'i');
 // after "bought": "groceries at Tesco for £15", "lunch for £8 (at Pret)"
 const ITEM_PLACE_MONEY = new RegExp(`^(.+?)\\s+(?:at|in|from)\\s+(.+?)\\s+for\\s+(.+)$`, 'i');
 const ITEM_MONEY_PLACE = new RegExp(`^(.+?)\\s+for\\s+(.+?)(?:\\s+(?:at|in|from)\\s+(.+))?$`, 'i');
+// Money first with no preposition needs a digit, a currency or a scale word.
+const MONEY_MARKER = new RegExp(`\\d|[£€$₦₹¥₺]|\\b(?:${CURRENCY_WORD}|hundred|thousand|million|grand|k|fiver|tenner)\\b`, 'i');
+// ...and the name after it must not start with the rest of the amount ("naira",
+// "k", "50p", "one HUNDRED pence") or a preposition, which the readings above
+// already handle.
+const UNIT_OR_CONNECTOR = /^(?:pounds?|quid|sterling|euros?|us dollars|dollars?|bucks?|naira|rupees?|dirhams?|liras?|rials?|dalasi|yen|francs?|k|p|pence|cents?|hundred|thousand|million|grand|and|at|in|from|to|@|on|for|of)(?:\s|$)/i;
+const CODE_FIRST = /^(?:GBP|EUR|USD|CAD|AUD|NZD|JPY|INR|NGN|CHF|AED|TRY|OMR|EGP|GMD)\b/;
 
 function spokenInteger(text: string): number | null {
     const words = text.trim().toLowerCase().split(/[\s-]+/);
@@ -154,6 +169,14 @@ function numericAmount(text: string): number | null {
     // English speech: commas group thousands; never reinterpret an ambiguous 10,50.
     // Two decimals at most: the ledger stores pence, and "1.500" is not £1.50.
     if (/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(value)) return Number(value.replace(/,/g, ''));
+    // Thousands the way Nigerian prices are written and said: "3.5k", "2K", "two k".
+    const thousands = value.match(/^(.+?)\s*k$/i);
+    if (thousands) {
+        const base = /\d/.test(thousands[1])
+            ? (/^\d+(?:\.\d{1,3})?$/.test(thousands[1]) ? Number(thousands[1]) : null)
+            : spokenInteger(thousands[1]);
+        return base !== null && base > 0 && base < 1000 ? Math.round(base * 1000) : null;
+    }
     return spokenInteger(value);
 }
 
@@ -193,6 +216,8 @@ function parseMoney(span: string, home: string): { amount: number; currency: str
     if (slang) text = slang[1].toLowerCase() === 'tenner' ? '10 pounds' : '5 pounds';
     text = text.replace(/^(.+?)\s+grand$/i, '$1 thousand');
     text = text.replace(/^(\d[\d,]*(?:\.\d+)?)\s*([£€$₦₹¥₺])$/, '$2$1');
+    // Nigerians type naira as N: "N3,500", "n500". Only in a naira wallet, so N26 stays a name elsewhere.
+    if (home === 'NGN') text = text.replace(/^(?:n|naira)\s*(?=\d)/i, '₦');
 
     const currencies: string[] = [];
     const prefix = text.match(PREFIX);
@@ -262,7 +287,7 @@ function cleanName(raw: string | undefined, kind: 'place' | 'item'): string | nu
     if (kind === 'item') name = name.replace(/^(?:a|an|the|some|my|our|a bit of|a couple of)\s+/i, '');
     else name = name.replace(/^the\s+(?=[a-z])/, '');
     if (!name) return null;
-    if (MONEY_INSIDE.test(name) || SECOND_PURCHASE.test(name)) {
+    if (MONEY_INSIDE.test(name) || SECOND_PURCHASE.test(name) || AMOUNT_BY_CONNECTOR.test(name)) {
         throw new SiriInputError('One purchase at a time, please: one amount and one shop.');
     }
     if (name.length > 120 || /^(?:i|i['’]m|i['’]ve|we|you|he|she|they|it['’]s)\b/i.test(name)) return null;
@@ -321,6 +346,14 @@ function readings(phrase: string): Reading[] {
         out.push(shop && !bought
             ? { money: words.slice(split).join(' '), item: shop[1], place: shop[2] }
             : { money: words.slice(split).join(' '), [bought ? 'item' : 'place']: lead });
+    }
+    // Money first with no preposition: "₦3,500 bolt ride", "£4.50 Greggs", "3.5k bolt".
+    // The longest leading amount wins, so "200 naira pure water" keeps its naira.
+    // It must look like money, so "Five Guys" and "One Stop" stay shop names.
+    for (let split = words.length - 1; split >= 1; split--) {
+        const money = words.slice(0, split).join(' ');
+        const rest = words.slice(split).join(' ');
+        if (MONEY_MARKER.test(money) && !UNIT_OR_CONNECTOR.test(rest) && !CODE_FIRST.test(rest)) out.push({ money, item: rest });
     }
     return out;
 }

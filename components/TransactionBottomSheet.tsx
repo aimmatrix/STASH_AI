@@ -2,13 +2,16 @@ import { Disclosure } from './ui/Disclosure';
 import { ExpenseEntry, SAVED_HOLD_MS, type ExpenseInputComponent, type ExpensePicker } from './ExpenseEntry';
 import { useReceiptExpense } from '../hooks/useReceiptExpense';
 import { suggestCategory } from '../lib/categorySuggest';
+import { cacheCategory } from '../lib/merchantCategoryCache';
+import { fetchRecentMerchants, formatRecentAmount, rememberRecentMerchant, type RecentMerchant } from '../lib/recentMerchants';
+import { previewSpokenExpense } from '../lib/siriExpense';
 import BottomSheet from '@gorhom/bottom-sheet';
 import { BottomSheetTextInput } from './BottomSheetTextInput';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { Users } from 'lucide-react-native';
-import { forwardRef, useCallback, useEffect, useRef, useState } from 'react';
+import { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Keyboard, Platform, ScrollView, StyleSheet, View, type TextInput as RNTextInput } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
@@ -16,6 +19,7 @@ import { FeatureNudgeCard } from './FeatureNudgeCard';
 import { SiriShortcutSetupSheet } from './SiriShortcutSetupSheet';
 import { surface, text } from '../constants/designTokens';
 import { useAuth } from '../context/AuthContext';
+import { useCurrency } from '../context/CurrencyContext';
 import { useNetwork } from '../context/NetworkContext';
 import { useFeatureNudge } from '../hooks/useFeatureNudge';
 import { NUDGE_KEYS } from '../lib/featureNudges';
@@ -49,6 +53,16 @@ interface TransactionBottomSheetProps {
 // Account option shape + labels + fetch live in lib/accountOptions.ts,
 // shared with QuickExpenseModal and the screenshot scanner.
 
+// Where an expense goes until its name says otherwise.
+const DEFAULT_CATEGORY = 'Food';
+
+/** The category the name points to (recents → learned → keyword rules, as in Quick Expense), else the default. */
+function suggestedCategory(name: string, recents: RecentMerchant[]): Promise<string> {
+    return suggestCategory(name, recents)
+        .then((suggestion) => suggestion?.category ?? DEFAULT_CATEGORY)
+        .catch(() => DEFAULT_CATEGORY);
+}
+
 export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomSheetProps>(
     function TransactionBottomSheet({ onTransactionAdded, currencySymbol = '$', onAddMoney }, ref) {
         const scrollRef = useRef<ScrollView>(null);
@@ -56,7 +70,10 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
         const lastSheetIndex = useRef(-1);
         const [amount, setAmount] = useState('');
         const [merchant, setMerchant] = useState('');
-        const [selectedCategory, setSelectedCategory] = useState('Food');
+        const [selectedCategory, setSelectedCategory] = useState(DEFAULT_CATEGORY);
+        // Set once they pick a category themselves: the name stops choosing it.
+        const [categoryTouched, setCategoryTouched] = useState(false);
+        const [recentMerchants, setRecentMerchants] = useState<RecentMerchant[]>([]);
         const [moreWaysExpanded, setMoreWaysExpanded] = useState(false);
         const [openPicker, setOpenPicker] = useState<ExpensePicker | null>(null);
         const [saved, setSaved] = useState(false);
@@ -69,9 +86,6 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                 setMerchant(name);
                 setAmount(amountText);
                 Keyboard.dismiss();
-                void suggestCategory(name, []).then((suggestion) => {
-                    if (suggestion) setSelectedCategory(suggestion.category);
-                }).catch(() => {});
             },
         });
         /** Play the saved beat (button → tick) and hold it before closing. */
@@ -89,6 +103,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
         const router = useRouter();
         const insets = useSafeAreaInsets();
         const { user } = useAuth();
+        const { currencyCode } = useCurrency();
         // Custom name for the manual balance ("Wallet" until the user names it).
         const walletLabel = getWalletDisplayName(useWalletDisplayName(user?.id));
         const siriNudge = useFeatureNudge(NUDGE_KEYS.siriQuickExpense, {
@@ -114,14 +129,44 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
             void loadBankAccounts();
         }, [loadBankAccounts]);
 
+        // With the amount still empty, the name field takes the whole line:
+        // "3.5k bolt", "₦3,500 bolt ride", "£4.50 Greggs" (the voice grammar,
+        // so one purchase only). It fills both fields when they leave the name.
+        const typedLine = useMemo(
+            () => (amount.trim() ? null : previewSpokenExpense(merchant, currencyCode)),
+            [amount, merchant, currencyCode],
+        );
+        const splitTypedLine = () => {
+            if (!typedLine) return;
+            setAmount(formatRecentAmount(typedLine.amount));
+            setMerchant(typedLine.merchant);
+        };
+
+        // Pick the category from the name as they type, settling 250 ms after
+        // typing stops. A category they pick themselves always wins.
+        const suggestName = typedLine?.merchant ?? merchant;
+        const suggestSeq = useRef(0);
+        useEffect(() => {
+            if (categoryTouched) return;
+            const seq = ++suggestSeq.current;
+            const timer = setTimeout(() => {
+                void suggestedCategory(suggestName, recentMerchants).then((category) => {
+                    if (seq === suggestSeq.current) setSelectedCategory(category);
+                });
+            }, 250);
+            return () => clearTimeout(timer);
+        }, [suggestName, recentMerchants, categoryTouched]);
+
         const submitTransaction = async () => {
-            const amountValue = parseMoneyInput(amount);
+            const line = typedLine;
+            const amountValue = line ? line.amount : parseMoneyInput(amount);
+            const merchantName = (line ? line.merchant : merchant).trim();
             if (isNaN(amountValue) || amountValue <= 0) {
                 Alert.alert('Error', 'Please enter a valid amount');
                 return;
             }
 
-            if (!merchant.trim()) {
+            if (!merchantName) {
                 Alert.alert('Error', 'Please enter a merchant name');
                 return;
             }
@@ -132,6 +177,20 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
             }
 
             setLoading(true);
+            // The suggestion settles 250 ms after typing, so a quick Save asks
+            // for it directly instead of filing a stale category.
+            const category = categoryTouched ? selectedCategory : await suggestedCategory(merchantName, recentMerchants);
+            if (line) {
+                setAmount(formatRecentAmount(line.amount));
+                setMerchant(line.merchant);
+            }
+            setSelectedCategory(category);
+            // Teach the suggester and the Quick Expense chips: next time this
+            // name is typed, this category wins.
+            const learn = () => {
+                void cacheCategory(merchantName, category).catch(() => {});
+                try { setRecentMerchants(rememberRecentMerchant(user.id, merchantName, category, amountValue)); } catch { /* best effort */ }
+            };
 
             // ONE idempotency key per submit attempt, minted before the first
             // network call and reused by the offline-queue fallback (localId
@@ -158,8 +217,8 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                         localId: opId,
                         user_id: user.id,
                         amount: -amountValue,
-                        merchant: merchant.trim(),
-                        category: selectedCategory,
+                        merchant: merchantName,
+                        category,
                         type: 'expense',
                         created_at: new Date().toISOString(),
                         queued_at: new Date().toISOString(),
@@ -168,11 +227,13 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                     await refreshPendingCount();
                     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
 
+                    learn();
                     // Reset form
                     const stillOpen = await showSaved();
                     setAmount('');
                     setMerchant('');
-                    setSelectedCategory('Food');
+                    setSelectedCategory(DEFAULT_CATEGORY);
+                    setCategoryTouched(false);
                     setSelectedBankAccountId(null);
                     setLoading(false);
                     onTransactionAdded();
@@ -228,8 +289,8 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                     const transactionPayload = {
                         user_id: user.id,
                         amount: -amountValue, // Negative for spending
-                        merchant: merchant.trim(),
-                        category: selectedCategory,
+                        merchant: merchantName,
+                        category,
                         created_at: new Date().toISOString(),
                         external_id: externalId,
                         ...currencyCodeField(await resolveWalletCurrency(supabase, user.id)),
@@ -263,13 +324,15 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                         // the user explicitly ticked it, and dropping the
                         // handoff on this path would lose that intent (F5).
                         const dupHandoffToSplit = splitWithOthers;
-                        const dupHandoffMerchant = merchant.trim();
+                        const dupHandoffMerchant = merchantName;
                         const dupHandoffAmount = amountValue;
                         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+                        learn();
                         const stillOpen = await showSaved();
                         setAmount('');
                         setMerchant('');
-                        setSelectedCategory('Food');
+                        setSelectedCategory(DEFAULT_CATEGORY);
+                        setCategoryTouched(false);
                         setSelectedBankAccountId(null);
                         setSplitWithOthers(false);
                         setLoading(false);
@@ -309,21 +372,23 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                             localId: opId,
                             user_id: user.id,
                             amount: -amountValue,
-                            merchant: merchant.trim(),
-                            category: selectedCategory,
+                            merchant: merchantName,
+                            category,
                             created_at: new Date().toISOString(),
                             queued_at: new Date().toISOString(),
                         };
                         await enqueue(offlineTxn);
                         await refreshPendingCount();
                         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+                        learn();
                         const stillOpen = await showSaved();
                         setAmount('');
                         setMerchant('');
-                        setSelectedCategory('Food');
+                        setSelectedCategory(DEFAULT_CATEGORY);
+                        setCategoryTouched(false);
                         setSelectedBankAccountId(null);
                         setLoading(false);
-                        Analytics.transactionLogged({ category: selectedCategory, amount: amountValue, currency: currencySymbol });
+                        Analytics.transactionLogged({ category, amount: amountValue, currency: currencySymbol });
                         markActivatedOnce('transaction_logged').catch(() => {});
                         void bumpLoggingStreak(user?.id ?? '').catch(() => {});
                         // Logging a transaction is an activation value-moment — redeem any
@@ -384,28 +449,28 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                     }
                 }
 
-                Analytics.transactionLogged({ category: selectedCategory, amount: amountValue, currency: currencySymbol });
+                Analytics.transactionLogged({ category, amount: amountValue, currency: currencySymbol });
                 markActivatedOnce('transaction_logged').catch(() => {});
                 void bumpLoggingStreak(user?.id ?? '').catch(() => {});
                 void claimReferrerRewardOnce();
                 // ── Round-up sweep — shared across all expense surfaces, best-effort ──
-                void maybeSweepRoundup(user.id, amountValue, selectedCategory);
+                void maybeSweepRoundup(user.id, amountValue, category);
 
                 // Advance next_billing_date if merchant matches an existing subscription
                 // Bookkeeping must not delay a saved expense or turn its success
                 // into a retry prompt (which could create another expense).
-                const billingUpdate = advanceSubscriptionIfMatch(user.id, merchant.trim()).catch((error) => {
+                const billingUpdate = advanceSubscriptionIfMatch(user.id, merchantName).catch((error) => {
                     if (__DEV__) console.warn('[TxnSheet] subscription date update failed', error);
                 });
 
                 // Auto-add to subscriptions if category is "Subscriptions"
-                if (selectedCategory === 'Subscriptions') {
+                if (category === 'Subscriptions') {
                     await billingUpdate;
                     if (__DEV__) console.log('[TxnSheet] Category is Subscriptions — adding to subscriptions table...');
                     try {
                         const today = new Date();
                         const added = await confirmSubscription(
-                            merchant.trim(),
+                            merchantName,
                             amountValue,
                             'Subscriptions',
                             today.getDate(),
@@ -435,15 +500,17 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                 void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
 
                 // Capture pre-reset values for the optional split-bill handoff.
-                const handoffMerchant = merchant.trim();
+                const handoffMerchant = merchantName;
                 const handoffAmount = amountValue;
                 const shouldHandoffToSplit = splitWithOthers;
 
+                learn();
                 // Reset form
                 const stillOpen = await showSaved();
                 setAmount('');
                 setMerchant('');
-                setSelectedCategory('Food');
+                setSelectedCategory(DEFAULT_CATEGORY);
+                setCategoryTouched(false);
                 setSelectedBankAccountId(null);
                 setSplitWithOthers(false);
                 setLoading(false);
@@ -493,7 +560,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
         const handleSubmit = () => guardSubmit(submitTransaction);
 
         const parsedAmount = parseMoneyInput(amount);
-        const canSave = Number.isFinite(parsedAmount) && parsedAmount > 0 && !!merchant.trim();
+        const canSave = !!typedLine || (Number.isFinite(parsedAmount) && parsedAmount > 0 && !!merchant.trim());
 
         return (
             <>
@@ -512,6 +579,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                         receipt.reset();
                         openGenRef.current += 1;
                         scrollRef.current?.scrollTo({ y: 0, animated: false });
+                        if (user?.id) void fetchRecentMerchants(user.id).then(setRecentMerchants).catch(() => {});
                         // Amount first: bring the decimal pad up once the sheet has settled.
                         setTimeout(() => amountRef.current?.focus(), 350);
                     }
@@ -544,8 +612,12 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                         onAmountChange={setAmount}
                         merchant={merchant}
                         onMerchantChange={setMerchant}
+                        onMerchantEndEditing={splitTypedLine}
                         category={selectedCategory}
-                        onCategoryChange={setSelectedCategory}
+                        onCategoryChange={(name) => {
+                            setCategoryTouched(true);
+                            setSelectedCategory(name);
+                        }}
                         accounts={bankAccounts}
                         walletLabel={walletLabel}
                         selectedAccountId={selectedBankAccountId}

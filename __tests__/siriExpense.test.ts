@@ -76,7 +76,8 @@ describe('spoken expenses', () => {
         ['Stash it, £15 at Tesco', 15, 'Tesco', 'Food'],
         ['Hey Stash, I just spent £15 at Tesco', 15, 'Tesco', 'Food'],
         ['I spent £15 at Tesco on my card', 15, 'Tesco', 'Food'],
-        ['£15 in cash at the market', 15, 'Market', 'Other'],
+        // A market is where Nigerian students buy food (2026-09-23 keyword audit).
+        ['£15 in cash at the market', 15, 'Market', 'Food'],
         ['£15 at Tesco for groceries', 15, 'Tesco', 'Food'],
         ['£20 at Fish for Thought', 20, 'Fish for Thought', 'Other'],
         ['£20 at the pub', 20, 'Pub', 'Entertainment'],
@@ -189,5 +190,78 @@ describe('spoken expenses', () => {
                 }
             }
         }
+    });
+});
+
+// Every phrasing the 2026-09-22 logging audit (ai-map/logging_ai.md §3) found
+// failing, plus the multi-purchase refusals that must survive the new readings.
+describe('Nigerian and money-first phrasing', () => {
+    test.each([
+        // k shorthand, every form
+        ['3.5k on bolt', 3500, 'Bolt', 'Transport'],
+        ['2k for data', 2000, 'Data', 'Bills'],
+        ['I spent 2k on suya', 2000, 'Suya', 'Food'],
+        ['₦2k at Chicken Republic', 2000, 'Chicken Republic', 'Food'],
+        ['2K at Shoprite', 2000, 'Shoprite', 'Food'],
+        ['two k at Shoprite', 2000, 'Shoprite', 'Food'],
+        ['5k transfer to mum', 5000, 'Transfer to mum', 'Other'],
+        ['1.5k data', 1500, 'Data', 'Bills'],
+        ['MTN data 1.5k', 1500, 'MTN data', 'Bills'],
+        ['suya 2k', 2000, 'Suya', 'Food'],
+        // amount first, no preposition
+        ['₦3,500 bolt ride', 3500, 'Bolt ride', 'Transport'],
+        ['3,500 bolt', 3500, 'Bolt', 'Transport'],
+        ['3500 naira bolt', 3500, 'Bolt', 'Transport'],
+        ['200 naira pure water', 200, 'Pure water', 'Food'],
+        ['3.5k bolt', 3500, 'Bolt', 'Transport'],
+        // N for naira
+        ['N3500 for bolt', 3500, 'Bolt', 'Transport'],
+        ['N500 pure water', 500, 'Pure water', 'Food'],
+        ['n1,500 keke', 1500, 'Keke', 'Transport'],
+        ['N2k airtime', 2000, 'Airtime', 'Bills'],
+        // what already worked keeps working
+        ['Bolt ₦3,500', 3500, 'Bolt', 'Transport'],
+        ['3,500 naira on bolt', 3500, 'Bolt', 'Transport'],
+        ['two thousand naira at Shoprite', 2000, 'Shoprite', 'Food'],
+        ['NGN 3500 at Shoprite', 3500, 'Shoprite', 'Food'],
+    ])('NGN wallet: %s', (text, amount, merchant, category) => {
+        expect(parseSiriExpense(text as string, 'NGN')).toMatchObject({ amount, merchant, currency: 'NGN', category });
+    });
+    test.each([
+        ['£4.50 Greggs', 4.5, 'Greggs', 'Food'],
+        ['15 Tesco', 15, 'Tesco', 'Food'],
+        ['£3 coffee', 3, 'Coffee', 'Food'],
+        ['3.99 meal deal', 3.99, 'Meal deal', 'Food'],
+        ['£12 Five Guys', 12, 'Five Guys', 'Food'],
+        ['£5 One Stop', 5, 'One Stop', 'Other'],
+        ['£3 4K TV cable', 3, '4K TV cable', 'Other'],
+    ])('GBP wallet: %s', (text, amount, merchant, category) => {
+        expect(parseSiriExpense(text as string, 'GBP')).toMatchObject({ amount, merchant, currency: 'GBP', category });
+    });
+    it('reads N as naira only in a naira wallet', () => {
+        expect(parseSiriExpense('N26 £5', 'GBP')).toMatchObject({ amount: 5, merchant: 'N26' });
+        expect(() => parseSiriExpense('N500 pure water', 'GBP')).toThrow(SiriInputError);
+    });
+    it('never scales a k that is not an amount', () => {
+        expect(() => parseSiriExpense('1000k at Shoprite', 'NGN')).toThrow(SiriInputError);
+        expect(() => parseSiriExpense('1.2345k at Shoprite', 'NGN')).toThrow(SiriInputError);
+    });
+    test.each([
+        'suya 2k, keke 500', 'suya 2k and keke 1k', 'two k suya and five hundred keke',
+        'two k suya, five hundred keke', '2k suya 500 keke', 'suya 2000 keke 500',
+        '5k at Chicken Republic and 2k keke', '₦2,000 suya, ₦500 keke', '3.5k Bolt, 2k suya',
+        '₦500 at Spar and ₦300 at Shoprite',
+    ])('still refuses two purchases: %s', (text) => {
+        expect(() => parseSiriExpense(text, 'NGN')).toThrow('One purchase at a time');
+    });
+    it('refuses what it refused before', () => {
+        expect(() => parseSiriExpense('same as yesterday', 'NGN')).toThrow(SiriInputError);
+        expect(() => parseSiriExpense('N500', 'NGN')).toThrow('Where was that?');
+        expect(() => parseSiriExpense('10 pounds and one hundred pence at Tesco', 'GBP')).toThrow(SiriInputError);
+    });
+    it('keeps names with a number or a connector whole', () => {
+        expect(parseSiriExpense('£3 at Studio 54', 'GBP')).toMatchObject({ amount: 3, merchant: 'Studio 54' });
+        expect(parseSiriExpense('£5 coffee and a croissant', 'GBP')).toMatchObject({ amount: 5, merchant: 'Coffee and a croissant' });
+        expect(parseSiriExpense('₦1,500 9mobile data', 'NGN')).toMatchObject({ amount: 1500, merchant: '9mobile data', category: 'Bills' });
     });
 });

@@ -31,6 +31,8 @@ export type ExpenseEntryProps = {
     onAmountChange: (value: string) => void;
     merchant: string;
     onMerchantChange: (value: string) => void;
+    /** The name field lost focus: the dashboard sheet splits "3.5k bolt" typed there into amount and name. */
+    onMerchantEndEditing?: () => void;
     category: string;
     onCategoryChange: (name: string) => void;
     /** Linked / manual accounts. The "Pay from" row only shows when there is a choice. */
@@ -76,7 +78,7 @@ export type ExpenseInputComponent = ComponentType<ComponentProps<typeof TextInpu
 const WALLET_ID = null;
 
 export function ExpenseEntry({
-    currencySymbol, amount, onAmountChange, merchant, onMerchantChange, category, onCategoryChange,
+    currencySymbol, amount, onAmountChange, merchant, onMerchantChange, onMerchantEndEditing, category, onCategoryChange,
     accounts, walletLabel, selectedAccountId, onAccountChange, isOnline, loading, canSave, onSave,
     onScanBankApp, onScanReceipt, onSpeakExpense, recents, children, Input = TextInput, amountRef, saveOnNameSubmit = false,
     openPicker, onOpenPickerChange, saved = false, receiptStatus = 'idle', receiptRunId = 0,
@@ -162,6 +164,7 @@ export function ExpenseEntry({
                     accessibilityLabel={translateUiString('Expense name')}
                     returnKeyType="done"
                     onSubmitEditing={() => (saveOnNameSubmit && canSave ? onSave() : Keyboard.dismiss())}
+                    onEndEditing={onMerchantEndEditing}
                     maxLength={60}
                 />
                 {receiptStatus === 'done' && (

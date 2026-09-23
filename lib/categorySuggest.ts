@@ -4,12 +4,13 @@ import type { RecentMerchant } from './recentMerchants';
 import { inferCategoryFromMerchant } from './transactionEmoji';
 
 /**
- * Category suggestion for a typed merchant name in the Quick Expense sheet.
+ * Category suggestion for a typed merchant name in the Quick Expense sheet and
+ * the dashboard "+" sheet (TransactionBottomSheet).
  *
  * Signal order, strongest first:
  *   1. recent   — the user logged exactly this name before: reuse its category.
  *   2. learned  — merchantCategoryCache: their own past choice for this name
- *                 (written on every Quick Expense save) or an AI enrichment.
+ *                 (written on every save from either sheet) or an AI enrichment.
  *   3. recent   — a recent name that starts with what they've typed so far.
  *   4. rule     — keyword rules (costa → Food, uber → Transport, ...).
  */
