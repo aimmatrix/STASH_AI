@@ -9,9 +9,12 @@
  *   - the module holds no stray keys the UI never renders;
  *   - each source string is really what the plan card and the banner render
  *     (an edited literal would drop its translation);
- *   - the strings reused from other modules ("a day", "Open Settings") are
- *     translated there and not redeclared here (one module per source);
- *   - the retired weekly wording is gone from the plan card.
+ *   - the strings reused from other modules ("a day", "Short by", "Open
+ *     Settings", the plan period) are translated there and not redeclared
+ *     here (one module per source);
+ *   - the plan card says each thing once ("You can spend £X a day", "Short by
+ *     £X"), and the retired weekly wording is gone from it;
+ *   - the plan period is built from fixed templates, not a template literal.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -24,6 +27,8 @@ import { SUPPORTED_LANGUAGE_CODES } from '../constants/i18n/languages';
 import { SUPPLEMENTAL_TRANSLATIONS } from '../constants/i18n/supplementalStrings';
 
 const NON_ENGLISH = SUPPORTED_LANGUAGE_CODES.filter(c => c !== 'en');
+/** Owned by supplementalStrings.ts; the plan card and usePlanWeek reuse them. */
+const REUSED_SUPPLEMENTAL = ['Short by', 'Open Settings', '{count} week', '{count} weeks', '{count} day', '{count} days'];
 const PLACEHOLDER = /\{[a-zA-Z_]+\}/g;
 
 function source(file: string): string {
@@ -51,33 +56,54 @@ describe.each(NON_ENGLISH)('home activation copy is translated in %s', lang => {
         expect(Object.keys(dict).filter(k => !known.has(k))).toEqual([]);
     });
 
-    it('reuses "a day" and "Open Settings" from their own modules', () => {
+    it('reuses "a day", "Short by", "Open Settings" and the period templates from their own modules', () => {
         expect(FEEDBACK_TRANSLATIONS[lang]?.['a day']?.trim()).toBeTruthy();
-        expect(SUPPLEMENTAL_TRANSLATIONS[lang]?.['Open Settings']?.trim()).toBeTruthy();
+        for (const key of REUSED_SUPPLEMENTAL) {
+            const translated = SUPPLEMENTAL_TRANSLATIONS[lang]?.[key];
+            expect({ key, ok: !!translated?.trim() }).toEqual({ key, ok: true });
+            expect((translated?.match(PLACEHOLDER) ?? []).sort()).toEqual((key.match(PLACEHOLDER) ?? []).sort());
+        }
     });
 });
 
 test('the reused strings are not redeclared in this module', () => {
     const strings = new Set<string>(HOME_ACTIVATION_UI_STRINGS);
-    expect(strings.has('a day')).toBe(false);
-    expect(strings.has('Open Settings')).toBe(false);
+    for (const key of ['a day', ...REUSED_SUPPLEMENTAL]) expect({ key, redeclared: strings.has(key) }).toEqual({ key, redeclared: false });
 });
 
 describe('source strings match what the UI renders', () => {
     it('the plan card shows the daily number with these exact labels', () => {
         const card = source('components/plan/PlanWeekCard.tsx');
-        for (const literal of ['Your plan, at a glance.', 'Each day', 'Short this period', 'short by', 'a day']) {
+        for (const literal of ['Your plan, at a glance.', 'You can spend', 'Short by', 'a day']) {
             expect({ literal, rendered: card.includes(`'${literal}'`) || card.includes(`>${literal}<`) })
                 .toEqual({ literal, rendered: true });
         }
         expect(card).toContain('plan.daily');
     });
 
+    it('the plan card says each thing once', () => {
+        const card = source('components/plan/PlanWeekCard.tsx');
+        // "Each day ... £X a day" and "Short this period ... £X short by" read twice.
+        for (const retired of ["'Each day'", "'Short this period'", "'short by'"]) {
+            expect({ retired, present: card.includes(retired) }).toEqual({ retired, present: false });
+        }
+        // The unit only follows the daily number, never the shortfall amount.
+        expect(card).toMatch(/shortfall \? null : <Text[^>]*>a day<\/Text>/);
+    });
+
     it('the plan card no longer shows the weekly wording', () => {
         const card = source('components/plan/PlanWeekCard.tsx');
-        expect(card).not.toContain('Your week, at a glance.');
+        expect(card).not.toContain('>Your week, at a glance.<');
         expect(card).not.toContain("'/ week'");
         expect(card).not.toContain('formatMoney(plan.weekly');
+    });
+
+    it('the plan period comes from fixed templates, never a template literal', () => {
+        const hook = source('hooks/usePlanWeek.ts');
+        for (const template of ['{count} week', '{count} weeks', '{count} day', '{count} days']) {
+            expect({ template, used: hook.includes(`'${template}'`) }).toEqual({ template, used: true });
+        }
+        expect(hook).not.toMatch(/`[^`\n]*\$\{[^`\n]*\b(weeks?|days?)\b[^`\n]*`/);
     });
 
     it('the reminders-off banner renders these exact strings', () => {

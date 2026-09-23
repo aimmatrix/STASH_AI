@@ -85,10 +85,18 @@ export function ProWelcomeHost({ enabled }: { enabled: boolean }) {
         // Quiet first days (D5): an account under 72h is Pro through a promo or
         // gift, not a purchase, so "Welcome to Pro" would land as a surprise on
         // day 3. Retire the backfill for good; a real purchase still celebrates
-        // through the live/deferred triggers above.
+        // through the live/deferred triggers above. Latched once per session and
+        // written only while the celebration is still unseen, so it never
+        // overwrites an 'acted' row from a real purchase, and costs at most one
+        // DB write per account rather than one per launch.
         if (inFirstDays) {
+            if (backfillCheckedRef.current) return;
             backfillCheckedRef.current = true;
-            void markProWelcomeSeen(userId, 'dismissed').catch(() => {});
+            void shouldBackfillProWelcome(userId)
+                .then((due) => {
+                    if (due) void markProWelcomeSeen(userId, 'dismissed').catch(() => {});
+                })
+                .catch(() => {});
             return;
         }
         if (backfillCheckedRef.current || shownRef.current) return;

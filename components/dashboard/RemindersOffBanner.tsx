@@ -6,7 +6,11 @@
 // 14 days. Inline in the stack, never an overlay.
 //
 // Shows only when ALL hold:
-//   - notification permission is 'denied' (lib/notificationPermission);
+//   - notification permission is 'denied' (lib/notificationPermission) AND the
+//     OS won't let the app ask again. Android 13+ reports a never-asked app as
+//     denied (notifications stay off until POST_NOTIFICATIONS is granted) with
+//     canAskAgain true; that user should be asked in the app, not sent to
+//     Settings. iOS reports canAskAgain false for every real denial;
 //   - the caller isn't hiding it (`hidden`: the pre-prompt is up, or the
 //     account is in its quiet first days);
 //   - the user hasn't turned the reminder off themselves (a stored
@@ -19,6 +23,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from '@react-navigation/native';
 import { BellOff } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import * as Notifications from 'expo-notifications';
 import { AppState, Linking } from 'react-native';
 import { QUIET, QuietNotice } from './QuietCard';
 import { Analytics } from '../../lib/analytics';
@@ -50,6 +55,8 @@ export async function isRemindersOffBannerDue(userId: string, now: number = Date
     try {
         if (!userId) return false;
         if ((await getNotificationPermissionState()) !== 'denied') return false;
+        // Only a denial that Settings alone can undo (see the header).
+        if ((await Notifications.getPermissionsAsync())?.canAskAgain !== false) return false;
         const reminder = await loadLoggingReminder(userId);
         if (reminder?.enabled === false) return false;
         return now >= (await readHiddenUntil(userId));

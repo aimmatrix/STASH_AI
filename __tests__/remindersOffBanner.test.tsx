@@ -4,7 +4,9 @@
  * The "Reminders are off" card is the only way back for someone who denied
  * notifications, so it must show for exactly them: denied permission, a
  * reminder they never switched off, no active 14-day snooze, and the caller
- * not hiding it (pre-prompt up, or the account's quiet first days).
+ * not hiding it (pre-prompt up, or the account's quiet first days). "Denied"
+ * means only Settings can undo it: Android 13+ reports a never-asked app as
+ * denied with canAskAgain true, and that user must not be sent to Settings.
  */
 import React from 'react';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
@@ -15,6 +17,7 @@ const mockGetState = jest.fn();
 const mockLoadReminder = jest.fn();
 const mockShown = jest.fn();
 const mockTapped = jest.fn();
+const mockOsPermissions = jest.fn();
 
 jest.mock('lucide-react-native', () => new Proxy({}, { get: () => () => null }));
 jest.mock('../components/Text', () => ({ Text: jest.requireActual('react-native').Text }));
@@ -28,6 +31,9 @@ jest.mock('../lib/analytics', () => ({
 }));
 jest.mock('../lib/notificationPermission', () => ({
     getNotificationPermissionState: () => mockGetState(),
+}));
+jest.mock('expo-notifications', () => ({
+    getPermissionsAsync: () => mockOsPermissions(),
 }));
 jest.mock('../lib/loggingReminder', () => ({
     loadLoggingReminder: (userId: string) => mockLoadReminder(userId),
@@ -54,6 +60,8 @@ beforeEach(async () => {
     jest.clearAllMocks();
     await AsyncStorage.clear();
     mockGetState.mockResolvedValue('denied');
+    // iOS after "Don't Allow": denied, and the OS will never ask again.
+    mockOsPermissions.mockResolvedValue({ status: 'denied', granted: false, canAskAgain: false });
     mockLoadReminder.mockResolvedValue({ enabled: true, hour: 20, minute: 30 });
     appStateHandler = null;
     jest.spyOn(AppState, 'addEventListener').mockImplementation(((_type: string, handler: (s: string) => void) => {
@@ -95,6 +103,24 @@ describe('RemindersOffBanner', () => {
         const screen = await renderBanner();
         expect(screen.queryByText(TITLE)).toBeNull();
         expect(mockShown).not.toHaveBeenCalled();
+    });
+
+    it('stays hidden on Android 13+ for a user who was never asked (denied, canAskAgain true)', async () => {
+        mockOsPermissions.mockResolvedValue({ status: 'denied', granted: false, canAskAgain: true });
+        const screen = await renderBanner();
+        expect(screen.queryByText(TITLE)).toBeNull();
+        expect(mockShown).not.toHaveBeenCalled();
+    });
+
+    it('stays hidden when the OS permission read fails or has no canAskAgain', async () => {
+        mockOsPermissions.mockResolvedValue({ status: 'denied', granted: false });
+        const first = await renderBanner();
+        expect(first.queryByText(TITLE)).toBeNull();
+        first.unmount();
+
+        mockOsPermissions.mockRejectedValue(new Error('native module missing'));
+        const second = await renderBanner();
+        expect(second.queryByText(TITLE)).toBeNull();
     });
 
     it('stays hidden when the user switched the reminder off themselves', async () => {

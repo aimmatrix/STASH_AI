@@ -133,11 +133,12 @@ function hasSpendingData(
 
 export interface AIWhisperRef {
     /**
-     * Force-refresh the whisper. Pass `silent: true` for pull-to-refresh
-     * style triggers so free users don't see a paywall just for swiping
-     * down — the free-tier cap is handled quietly.
+     * Force-refresh the whisper (pull-to-refresh, a new or edited
+     * transaction). Pro only: a free user keeps today's cached insight and
+     * never gets a paywall from a refresh. Only the "Upgrade to Pro" tap
+     * opens it. Never rejects.
      */
-    fetchAIWhisper: (forceRefetch?: boolean, options?: { silent?: boolean }) => void;
+    fetchAIWhisper: (forceRefetch?: boolean) => Promise<void>;
 }
 
 export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardProps>(function AIWhisper({
@@ -301,18 +302,20 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
     );
 
     useImperativeHandle(ref, () => ({
-        fetchAIWhisper: async (forceRefetch = true, options?: { silent?: boolean }) => {
+        fetchAIWhisper: async (forceRefetch = true) => {
             if (forceRefetch) {
-                const { isPro } = await getSubscriptionStatus({ forceSync: true });
-                if (!isPro) {
-                    // FIX (BUG-26-4b): pull-to-refresh callers pass silent=true
-                    // so free users don't see an unexpected paywall when they
-                    // swipe to refresh the dashboard. The whisper will simply
-                    // keep serving today's cached insight.
-                    if (options?.silent) return;
-                    setPaywallVisible(true);
+                // A refresh is never a sales moment. This used to open the
+                // paywall unless the caller passed `silent`, and Home's realtime
+                // transactions listener didn't, so a free user's first "Add a
+                // spend" popped the paywall. A free user now just keeps today's
+                // cached insight.
+                let isPro = false;
+                try {
+                    ({ isPro } = await getSubscriptionStatus({ forceSync: true }));
+                } catch {
                     return;
                 }
+                if (!isPro) return;
             }
             fetchInsight(forceRefetch);
         }

@@ -303,6 +303,14 @@ const TILE_HYDRATE_TTL_MS = 24 * 60 * 60 * 1000;
 const GIVEAWAY_SNOOZE_PREFIX = 'giveaway.entry_snooze_until.';
 const GIVEAWAY_SNOOZE_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * Set by the day-0 hero when the coach walkthrough has to wait out the quiet
+ * first days (D5); cleared when the walkthrough opens.
+ */
+function walkthroughOwedKey(userId: string): string {
+  return `coach-walkthrough-owed:v1:${userId}`;
+}
+
 /** Calendar-day delta from today (local midnight) to due date ISO (date portion). */
 function daysUntilDue(iso: string): number {
   const part = iso.slice(0, 10);
@@ -617,9 +625,12 @@ export default function DashboardScreen() {
   const pmfVisibleRef = useRef(false);
   const { user, nickname } = useAuth();
   // Quiet first days (D5): accounts under 72h get no tours, walkthrough, roast,
-  // coach-style, auto weekly recap, bank-name sheet or shake prompt. Each guard
-  // below sits BEFORE its latch or seen-stamp, so the prompt is deferred to
-  // day 3, not burned.
+  // coach-style, auto weekly recap, bank-name sheet, shake prompt or dashboard
+  // hints. Each guard below sits BEFORE its latch or seen-stamp, so the prompt
+  // is deferred to day 3, not burned. The walkthrough is armed by the day-0
+  // hero, so it can't simply wait: the hero leaves a per-user "owed" flag
+  // (walkthroughOwedKey) that arms it on the first Home focus after 72h.
+  // __tests__/homeFirstDaysGuards.test.ts pins every guard.
   const inFirstDays = useInFirstDays();
   // incomeMode only changes the DEFAULT layout — non-salary users lead with the
   // runway + top-goal widgets, and mode `none` also hides income-centric ones.
@@ -817,9 +828,11 @@ export default function DashboardScreen() {
     return () => subscription.remove();
   }, [resetDashboardDrag]);
   // "Did you know you can edit your dashboard?" one-shot hint (U1). CTA
-  // enters editMode directly; dismiss retires it for good.
+  // enters editMode directly; dismiss retires it for good. Not in the quiet
+  // first days (D5): a disabled nudge is never marked seen, so it waits.
   const dashboardEditNudge = useFeatureNudge(NUDGE_KEYS.dashboardEditHint, {
     surface: 'dashboard_edit_hint',
+    enabled: !inFirstDays,
   });
   // "Make it yours" — the sliders button is the door to the colour swatches
   // and widget editing; nobody finds a door with no sign. Off once a colour
@@ -827,8 +840,9 @@ export default function DashboardScreen() {
   const heroColor = useSafeToSpendColor();
   const heroColourNudge = useFeatureNudge(NUDGE_KEYS.heroColourHintV1, {
     surface: 'hero_colour_hint',
-    // A plan student has no hero (planHomeReady) — no ring, no sliders.
-    enabled: heroColor === null && !planHomeReady,
+    // A plan student has no hero (planHomeReady) — no ring, no sliders. It
+    // also waits out the first days, like the edit hint it defers to.
+    enabled: heroColor === null && !planHomeReady && !inFirstDays,
   });
   // Picking a colour by any route counts as "found it": retire the hint so
   // it can't come back when they later reset to the default.
@@ -1041,29 +1055,52 @@ export default function DashboardScreen() {
   //
   //   1. NEW USERS ONLY — armed by FirstRunTutorial's onDone, which fires only
   //      when the hero actually plays. Existing users are never retro-toured.
+  //      The hero plays on day 0, inside the quiet first days (D5), so onDone
+  //      leaves a per-user "owed" flag instead and the first focused Home
+  //      after 72h arms it from that flag.
   //   2. FOCUSED ONLY — if we've already navigated to Atlas, isFocused is false
   //      and the tour never opens; losing focus later tears it down.
   //   3. NO STACKING — the same hasBlockingDashboardModal() gate every other
   //      secondary prompt uses, re-checked after the delay, not just before it.
+  //   4. ONCE PER SESSION — closing it changes the modal state, which re-runs
+  //      the arming effect; walkthroughArmedForRef stops that re-arming it
+  //      (CoachMarks would not restart, and a stuck `walkthroughActive` would
+  //      block every other prompt for the rest of the session).
   //
   // CoachMarks stamps its seen-state the moment it opens, so even a wedged
   // overlay can never replay on the next launch.
   const isFocused = useIsFocused();
   const isFocusedRef = useRef(isFocused);
   isFocusedRef.current = isFocused;
-  const [heroJustCompleted, setHeroJustCompleted] = useState(false);
+  const [walkthroughDueFor, setWalkthroughDueFor] = useState<string | null>(null);
+  const walkthroughArmedForRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!heroJustCompleted || !user?.id || inFirstDays) return;
-    if (walkthroughActiveRef.current) return;
+    if (!user?.id || inFirstDays || !isFocused) return;
+    const userId = user.id;
+    if (walkthroughArmedForRef.current === userId) return;
+    let cancelled = false;
+    AsyncStorage.getItem(walkthroughOwedKey(userId))
+      .then((owed) => {
+        if (!cancelled && owed === '1') setWalkthroughDueFor(userId);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [user?.id, inFirstDays, isFocused]);
+  useEffect(() => {
+    if (!user?.id || walkthroughDueFor !== user.id || inFirstDays) return;
+    const userId = user.id;
+    if (walkthroughArmedForRef.current === userId || walkthroughActiveRef.current) return;
     if (!isFocused || hasBlockingDashboardModal()) return;
     const timer = setTimeout(() => {
       // Re-check: the redirect may have fired during the delay.
       if (!isFocusedRef.current || hasBlockingDashboardModal()) return;
+      walkthroughArmedForRef.current = userId;
+      AsyncStorage.removeItem(walkthroughOwedKey(userId)).catch(() => {});
       walkthroughActiveRef.current = true;
       setWalkthroughActive(true);
     }, 600);
     return () => clearTimeout(timer);
-  }, [heroJustCompleted, user?.id, isFocused, hasBlockingDashboardModal, inFirstDays]);
+  }, [walkthroughDueFor, user?.id, isFocused, hasBlockingDashboardModal, inFirstDays]);
 
   // Navigating away mid-tour must unmount the Modal, not leave it over another
   // screen. CoachMarks already handles backgrounding; this covers navigation.
@@ -2001,11 +2038,13 @@ export default function DashboardScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data?.todaySpending, data?.dailyAllowance, user]);
 
-  // Realtime AI Whisper Updates — piggyback on the shared transactions channel
+  // Realtime AI Whisper Updates — piggyback on the shared transactions channel.
+  // Pro only: for a free user fetchAIWhisper returns quietly, so logging a
+  // spend never opens a paywall.
   useEffect(() => {
     return subscribeTransactionChanges((payload) => {
       if (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') {
-        aiWhisperRef.current?.fetchAIWhisper(true);
+        void aiWhisperRef.current?.fetchAIWhisper(true);
       }
     });
   }, [subscribeTransactionChanges]);
@@ -2911,12 +2950,9 @@ export default function DashboardScreen() {
                   // burst of pulls can't stack duplicate edge-function calls.
                   void fetchCashflowSummary(true).catch(() => {});
                   void fetchNetWorth(true).catch(() => {});
-                  // FIX (BUG-26-4b): pull-to-refresh also regenerates the AI
-                  // Whisper for Pro users. silent:true prevents the paywall
-                  // from popping on swipe for free users.
-                  void Promise.resolve(
-                    aiWhisperRef.current?.fetchAIWhisper(true, { silent: true }),
-                  ).catch(() => {});
+                  // Pull-to-refresh also regenerates the AI Whisper for Pro
+                  // users; a free user keeps today's insight, never a paywall.
+                  void aiWhisperRef.current?.fetchAIWhisper(true);
                 }}
                 tintColor="#10B981"
                 colors={['#10B981']}
@@ -3052,11 +3088,16 @@ export default function DashboardScreen() {
                 which is what keeps it out of the order/hidden sets and drops it
                 from already-saved layouts.) The widget self-gates its own body:
                 no runway yet => the empty-state card that starts one. */}
-            {user ? <RunwayWidget userId={user.id} onStateChange={setRunwaySnapshot} refreshToken={data} refreshing={refreshing} compact /> : null}
+            {/* A plan student already has their one number on the plan card
+                above (D3/D5). The runway's empty state would ask them to set
+                up a second, different plan ("Start a stretch"), so neither
+                the runway nor the widget tip that repeats its number shows
+                while the plan card is up. */}
+            {user && !planHomeReady ? <RunwayWidget userId={user.id} onStateChange={setRunwaySnapshot} refreshToken={data} refreshing={refreshing} compact /> : null}
 
             {/* Retention: the same number, on the Home Screen. Dismissable,
                 iOS 17+ only (the widget extension's floor), self-gating. */}
-            <HomeWidgetNudge ready={runwaySettled} onOpenHowTo={() => setWidgetHowToOpen(true)} />
+            {planHomeReady ? null : <HomeWidgetNudge ready={runwaySettled} onOpenHowTo={() => setWidgetHowToOpen(true)} />}
 
             {/* Compact shortcuts keep the dashboard's money overview in view. */}
             <ScrollView
@@ -3930,15 +3971,18 @@ export default function DashboardScreen() {
                 // Arms the coach-mark tour. FirstRunTutorial fires onDone ONLY
                 // when the hero actually plays, so this is a genuinely new user
                 // — the already-seen path sets firstRunReadyUserId directly and
-                // leaves this false.
-                setHeroJustCompleted(true);
+                // never arms it. In the quiet first days (D5) the tour is owed
+                // instead: stored per user and armed after 72h.
+                if (inFirstDays) AsyncStorage.setItem(walkthroughOwedKey(user.id), '1').catch(() => {});
+                else setWalkthroughDueFor(user.id);
               }}
             />
           )}
 
-          {/* Guided coach-mark walkthrough — the "show me how" tour. Runs after
-              the hero (new users) or once on mount (existing users). Spotlights
-              the real Safe-to-Spend ring, AI Whisper, and + button. */}
+          {/* Guided coach-mark walkthrough — the "show me how" tour. New users
+              only: after the hero, or on day 3 when the hero played in the
+              quiet first days. Spotlights the real Safe-to-Spend ring, AI
+              Whisper, and + button. */}
           {user && (
             <CoachMarks
               userId={user.id}

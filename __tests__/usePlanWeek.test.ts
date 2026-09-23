@@ -37,6 +37,7 @@ jest.mock('../lib/plan/planRecovery', () => ({
 
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 import { usePlanWeek } from '../hooks/usePlanWeek';
+import { setActiveTranslationLanguage } from '../lib/i18n/translationStore';
 import { addDaysIso, todayIso } from '../lib/plan/planMath';
 
 const MARKER = { userId: 'user-1', endDate: '2026-10-05', dateMode: 'date', savedAt: '2026-09-07T00:00:00.000Z', paymentsMode: 'none' };
@@ -136,6 +137,31 @@ describe('usePlanWeek', () => {
         expect(r.current.status).toBe('ready');
         expect(r.current.endDate).toBe(addDaysIso(todayIso(), 14));
         expect(r.current.periodLabel).toBe('2 weeks');
+    });
+
+    it('translates the period, singular and plural, for a non-English user', async () => {
+        // It lands in a translate={false} line on the card, so an English
+        // template literal here would show "Bis 5. Okt · 4 weeks".
+        setActiveTranslationLanguage('de');
+        try {
+            const r = await load();
+            expect(r.current.periodLabel).toBe('4 Wochen');
+
+            mockMarker.value = { ...MARKER, endDate: 'unset' };
+            mockProfile.row = profile({ next_payday: null, stretch_horizon_days: 1 });
+            const one = await load();
+            expect(one.current.periodLabel).toBe('1 Tag');
+
+            mockProfile.row = profile({ next_payday: null, stretch_horizon_days: 7 });
+            const week = await load();
+            expect(week.current.periodLabel).toBe('1 Woche');
+
+            mockProfile.row = profile({ next_payday: null, stretch_horizon_days: 10 });
+            const days = await load();
+            expect(days.current.periodLabel).toBe('10 Tage');
+        } finally {
+            setActiveTranslationLanguage('en');
+        }
     });
 
     it('is "none" with neither an end date nor a horizon', async () => {
