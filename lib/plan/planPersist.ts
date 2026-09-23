@@ -8,6 +8,12 @@
  * Everything here is idempotent: the UI shows "Account created · plan not
  * saved" on failure and calls savePlan again, so a partial first run must not
  * double a wallet or duplicate a bill.
+ *
+ * Spends from the spend step (D1 = A): the balance the student typed is what
+ * they have NOW, with those spends already taken off. The spends are written
+ * as expenses, and the Starting Balance row is balance + spends, so the ledger
+ * nets back to the typed balance. They never go through the scanner's apply
+ * path, which would take them off the wallet a second time.
  */
 
 import { moneyKeptAside, parsePlanBudget } from './planBudget';
@@ -19,6 +25,9 @@ import { categoryBudgetTotal, categoryTrackingLimits, isStarterAmounts, suggestC
 import { computePlan, daysBetweenIso } from './planMath';
 import { planDate } from '../plannedCashflows';
 import { savePlanHomeToServer } from './planRecovery';
+import { MAX_PLAN_SPENDS, isValidPlanSpend, spendsTotal } from './planSpend';
+import { STATEMENT_SCAN_SOURCE } from '../transactionSource';
+import { TXN_EXTERNAL_ID_PREFIX, isDuplicateTxnInsertError } from '../txnIdempotency';
 
 const STARTING_BALANCE_MERCHANT = 'Starting Balance';
 
@@ -44,6 +53,12 @@ export async function savePlan(
                 !Number.isFinite(payment.amount) || payment.amount <= 0 || payment.amount > 10000000) {
                 throw new Error('plan_save_failed');
             }
+        }
+        // A bad spend row is dropped, never a reason to fail the whole save.
+        const draftSpends = Array.isArray(draft.spends) ? draft.spends : [];
+        const spends = draftSpends.filter(s => isValidPlanSpend(s, today)).slice(0, MAX_PLAN_SPENDS);
+        if (spends.length !== draftSpends.length) {
+            console.warn('[planPersist] dropped invalid spends', { dropped: draftSpends.length - spends.length });
         }
 
         const plan = computePlan({ today, balance, protectedAmount, endDate: draft.endDate,
@@ -82,11 +97,18 @@ export async function savePlan(
             .from('transactions').select('id').eq('user_id', userId)
             .eq('merchant', STARTING_BALANCE_MERCHANT).limit(1);
         if (balanceReadError) throw balanceReadError;
+        // D1 = A: balance + spends, so after the spends below the ledger ends
+        // at the typed balance. Backdated to the earliest spend's day so it
+        // sorts before them in Activity.
+        const startingAmount = Math.round((balance + spendsTotal(spends)) * 100) / 100;
+        const earliestSpendDate = spends.reduce<string | null>(
+            (min, s) => (min === null || s.dateISO < min ? s.dateISO : min), null);
         const startingRow = {
-            amount: balance,
-            type: balance < 0 ? 'expense' : 'income',
+            amount: startingAmount,
+            type: startingAmount < 0 ? 'expense' : 'income',
             category: 'Initial Setup',
             is_verified: true,
+            ...(earliestSpendDate ? { created_at: new Date(`${earliestSpendDate}T00:00:00`).toISOString() } : {}),
             // The balance was typed in the currency this plan saves to the profile.
             ...currencyCodeField(draft.currencyCode),
         };
@@ -96,11 +118,57 @@ export async function savePlan(
             const { error } = await supabase.from('transactions').update(startingRow)
                 .eq('user_id', userId).eq('id', existingTx[0].id);
             if (error) throw error;
-        } else if (balance !== 0) {
+        } else if (startingAmount !== 0) {
             const { error } = await supabase.from('transactions').insert({
                 ...startingRow, user_id: userId, merchant: STARTING_BALANCE_MERCHANT,
             });
             if (error) throw error;
+        }
+
+        // ── Spends from the spend step ────────────────────────────────────
+        // Each spend carries the external_id minted when it entered the draft,
+        // so a retry inserts only what is missing. A spend the student removed
+        // after a failed save is deleted through spendIdsSent — only ids this
+        // draft minted, and only now that the completed-account guard passed.
+        const currentIds = new Set(spends.map(s => s.id));
+        const staleSpendIds = (draft.spendIdsSent ?? [])
+            .filter(id => typeof id === 'string' && id.startsWith(TXN_EXTERNAL_ID_PREFIX) && !currentIds.has(id));
+        if (staleSpendIds.length) {
+            const { error } = await supabase.from('transactions').delete()
+                .eq('user_id', userId).in('external_id', staleSpendIds);
+            if (error) throw error;
+        }
+        if (spends.length) {
+            const { data: have, error: readErr } = await supabase.from('transactions')
+                .select('external_id').eq('user_id', userId).in('external_id', spends.map(s => s.id));
+            if (readErr) throw readErr;
+            const present = new Set((have ?? []).map((r: { external_id: string | null }) => r.external_id));
+            const spendRows = spends.filter(s => !present.has(s.id)).map(s => ({
+                user_id: userId,
+                amount: -s.amount,
+                type: 'expense',
+                merchant: s.merchant.trim(),
+                category: s.category,
+                created_at: new Date(`${s.dateISO}T12:00:00`).toISOString(),
+                source: s.source === 'scan' ? STATEMENT_SCAN_SOURCE : 'manual',
+                external_id: s.id,
+                is_verified: true,
+                ...currencyCodeField(draft.currencyCode),
+            }));
+            if (spendRows.length) {
+                // Never upsert with onConflict: the dedup index is partial, so
+                // PostgREST's ON CONFLICT fails with 42P10. A lost response
+                // shows up as 23505 on retry; fall back to row by row so one
+                // already-landed row cannot block the rest.
+                const { error } = await supabase.from('transactions').insert(spendRows);
+                if (error) {
+                    if (!isDuplicateTxnInsertError(error, { sentExternalId: true })) throw error;
+                    for (const row of spendRows) {
+                        const { error: rowError } = await supabase.from('transactions').insert(row);
+                        if (rowError && !isDuplicateTxnInsertError(rowError, { sentExternalId: true })) throw rowError;
+                    }
+                }
+            }
         }
 
         // Save dated commitments without inventing a monthly recurrence. The

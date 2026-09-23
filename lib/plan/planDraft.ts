@@ -11,10 +11,15 @@
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { PLAN_DRAFT_KEY, type PlanDraft } from '../../components/onboarding/plan/types';
+import { PLAN_DRAFT_KEY, PLAN_SCREEN_ORDER, type PlanDraft } from '../../components/onboarding/plan/types';
 import { planDate } from '../plannedCashflows';
 import { isStarterAmounts } from './planBudgetBuilder';
 import { targetEndDate } from './planMath';
+import { MAX_PLAN_SPENDS, isValidPlanSpend } from './planSpend';
+import { TXN_EXTERNAL_ID_PREFIX } from '../txnIdempotency';
+
+/** Retry bookkeeping only; a student never gets near this many spend ids. */
+const MAX_SPEND_IDS_SENT = 200;
 
 /**
  * Mirrors `clampCreatorCode` in lib/creatorPromo. Deliberately duplicated: that
@@ -46,7 +51,9 @@ export function emptyDraft(defaults: {
         languageCode: defaults.languageCode,
         balanceText: '',
         goal: 'last',
-        buildBudget: true,
+        // The first session no longer builds a category budget (D18); the
+        // budget screen stays reachable from reveal's "Adjust my budget".
+        buildBudget: false,
         // Pre-seeded so the date screen always has something to render; the
         // student either accepts it ('target') or picks a real date ('date').
         endDate: targetEndDate(defaults.today),
@@ -58,6 +65,8 @@ export function emptyDraft(defaults: {
         signupAwaitingConfirm: false,
         signupEmail: '',
         creatorCode: '',
+        spends: [],
+        spendScanUsed: false,
         updatedAt: new Date().toISOString(),
     };
 }
@@ -78,7 +87,7 @@ export async function readPlanDraft(): Promise<PlanDraft | null> {
         if (!['last', 'aside', 'control'].includes(parsed.goal ?? '')) parsed.goal = 'last';
         // Two fields every screen dereferences without checking.
         if (typeof parsed.screen !== 'string' || typeof parsed.endDate !== 'string') return null;
-        if (!['welcome', 'money', 'date', 'payments', 'budget', 'reveal', 'save'].includes(parsed.screen) ||
+        if (!PLAN_SCREEN_ORDER.includes(parsed.screen) ||
             !planDate(parsed.endDate) || !['date', 'target'].includes(parsed.dateMode) ||
             typeof parsed.balanceText !== 'string' || typeof parsed.currencyCode !== 'string' ||
             typeof parsed.currencySymbol !== 'string' || typeof parsed.languageCode !== 'string' ||
@@ -88,6 +97,20 @@ export async function readPlanDraft(): Promise<PlanDraft | null> {
         if (parsed.payments.some(p => !p || typeof p.id !== 'string' || typeof p.name !== 'string' ||
             !Number.isFinite(p.amount) || p.amount <= 0 || !planDate(p.due) ||
             !['rent', 'bill', 'other'].includes(p.kind) || !['manual', 'statement'].includes(p.source))) return null;
+        // Spend-step fields. Legacy drafts have none of them, and a bad row is
+        // dropped on its own — never a reason to null the draft and lose the
+        // balance, dates and payments the student already typed.
+        const rawSpends: unknown = parsed.spends;
+        parsed.spends = Array.isArray(rawSpends)
+            ? rawSpends.filter((s: unknown) => isValidPlanSpend(s)).slice(0, MAX_PLAN_SPENDS)
+            : [];
+        parsed.spendScanUsed = parsed.spendScanUsed === true;
+        const rawIdsSent: unknown = parsed.spendIdsSent;
+        parsed.spendIdsSent = Array.isArray(rawIdsSent)
+            ? rawIdsSent.filter((x: unknown): x is string => typeof x === 'string' && x.startsWith(TXN_EXTERNAL_ID_PREFIX))
+                .slice(0, MAX_SPEND_IDS_SENT)
+            : [];
+        parsed.autoSaveOnSignIn = parsed.autoSaveOnSignIn === true;
         return parsed;
     } catch {
         return null;

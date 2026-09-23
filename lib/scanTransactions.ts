@@ -52,16 +52,22 @@ async function readBase64(uri: string): Promise<string> {
     return FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 });
 }
 
-/**
- * Multi-select screenshots from the photo library. Returns [] when cancelled
- * or permission is denied; throws when an image can't be read or is too large.
- */
-export async function pickTransactionScreenshots(): Promise<PickedScreenshot[]> {
-    const ImagePicker = loadImagePicker();
-    if (!ImagePicker) return [];
+export type PickScreenshotsStatus =
+    | { status: 'picked'; images: PickedScreenshot[] }
+    | { status: 'cancelled' }
+    | { status: 'unavailable' };
 
-    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) return [];
+/**
+ * Multi-select screenshots from the photo library, saying why nothing came
+ * back. No requestMediaLibraryPermissionsAsync call: the system photo picker
+ * (PHPicker on iOS 11+, the Android photo picker) runs out of process and
+ * needs no library permission, so there is no Photos prompt. A missing native
+ * module is 'unavailable'. Still throws when an image can't be read or is too
+ * large.
+ */
+export async function pickTransactionScreenshotsWithStatus(): Promise<PickScreenshotsStatus> {
+    const ImagePicker = loadImagePicker();
+    if (!ImagePicker) return { status: 'unavailable' };
 
     const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ImagePicker.MediaTypeOptions.Images,
@@ -70,7 +76,7 @@ export async function pickTransactionScreenshots(): Promise<PickedScreenshot[]> 
         allowsMultipleSelection: true,
         selectionLimit: MAX_SCAN_SCREENSHOTS,
     });
-    if (result.canceled || !result.assets?.length) return [];
+    if (result.canceled || !result.assets?.length) return { status: 'cancelled' };
 
     const picked: PickedScreenshot[] = [];
     for (const asset of result.assets.slice(0, MAX_SCAN_SCREENSHOTS)) {
@@ -85,7 +91,17 @@ export async function pickTransactionScreenshots(): Promise<PickedScreenshot[]> 
             mimeType: asset.mimeType ?? 'image/jpeg',
         });
     }
-    return picked;
+    return { status: 'picked', images: picked };
+}
+
+/**
+ * Multi-select screenshots from the photo library. Returns [] when cancelled
+ * or the picker is unavailable; throws when an image can't be read or is too
+ * large.
+ */
+export async function pickTransactionScreenshots(): Promise<PickedScreenshot[]> {
+    const res = await pickTransactionScreenshotsWithStatus();
+    return res.status === 'picked' ? res.images : [];
 }
 
 /**
