@@ -5,6 +5,9 @@ import { requireOptionalNativeModule } from 'expo-modules-core';
 
 interface PrivacyCoverNativeModule {
     setEnabled(enabled: boolean): void;
+    /** Keeps the cover (with its own unlock button) up while the vault is locked. */
+    setLocked(locked: boolean): void;
+    addListener(event: 'onUnlockPress', listener: () => void): { remove(): void };
 }
 
 // Optional so JS never throws at import time (Jest, Android, or a binary that

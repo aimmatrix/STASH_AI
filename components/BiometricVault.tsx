@@ -236,6 +236,17 @@ export function BiometricVault({ children, splashFinished, onUnlock, quietStart 
         return () => PrivacyCover?.setEnabled(false);
     }, [coverEnabled]);
 
+    // While locked the native cover stays up on return and carries its own
+    // unlock button, so an open <Modal> can't show through the lock screen.
+    useEffect(() => {
+        PrivacyCover?.setLocked(isLocked);
+    }, [isLocked]);
+    const authenticateRef = useRef<() => void>(() => {});
+    useEffect(() => {
+        const sub = PrivacyCover?.addListener('onUnlockPress', () => authenticateRef.current());
+        return () => sub?.remove();
+    }, []);
+
     // AppState listener for background/foreground
     useEffect(() => {
         const subscription = AppState.addEventListener('change', nextAppState => {
@@ -247,7 +258,13 @@ export function BiometricVault({ children, splashFinished, onUnlock, quietStart 
                 wasBackgrounded.current = true;
                 // Revoke financial-action access as soon as the app leaves the
                 // foreground, rather than leaving an unlocked context until resume.
-                if (hasBiometrics && lockPrefEnabled) setIsLocked(true);
+                if (hasBiometrics && lockPrefEnabled) {
+                    setIsLocked(true);
+                    // Directly, not via the effect: a quick return can beat
+                    // the re-render, and native drops the cover on becoming
+                    // active unless it knows the vault is locked.
+                    PrivacyCover?.setLocked(true);
+                }
             }
 
             if (nextAppState === 'active') {
@@ -338,6 +355,8 @@ export function BiometricVault({ children, splashFinished, onUnlock, quietStart 
             setAuthPending(false);
         }
     };
+
+    authenticateRef.current = authenticate;
 
     // FIX (BUG-26-3b): render children UNCONDITIONALLY. When the vault is
     // locked we draw the lock UI as an overlay on top, instead of swapping

@@ -7,14 +7,18 @@ import { AppState, AppStateStatus, Text } from 'react-native';
 import { act, render } from '@testing-library/react-native';
 
 const mockSetEnabled = jest.fn();
-let mockNativeCover: { setEnabled: typeof mockSetEnabled } | null = null;
+const mockSetLocked = jest.fn();
+let mockUnlockPress: (() => void) | null = null;
+type NativeCover = { setEnabled: jest.Mock; setLocked: jest.Mock; addListener: (e: string, cb: () => void) => { remove(): void } };
+let mockNativeCover: NativeCover | null = null;
 jest.mock('../modules/privacy-cover', () => ({
     get PrivacyCover() { return mockNativeCover; },
 }));
+const mockAuthenticateAsync = jest.fn();
 jest.mock('expo-local-authentication', () => ({
     hasHardwareAsync: jest.fn().mockResolvedValue(true),
     isEnrolledAsync: jest.fn().mockResolvedValue(true),
-    authenticateAsync: jest.fn().mockResolvedValue({ success: true }),
+    authenticateAsync: (...args: unknown[]) => mockAuthenticateAsync(...args),
 }));
 let mockLockPref = true;
 // null = follow mockLockPref ('on' / 'off'); 'default' = never chosen in Profile.
@@ -39,6 +43,9 @@ import { BiometricVault } from '../components/BiometricVault';
 let appStateListeners: ((s: AppStateStatus) => void)[] = [];
 beforeEach(() => {
     mockSetEnabled.mockReset();
+    mockSetLocked.mockReset();
+    mockUnlockPress = null;
+    mockAuthenticateAsync.mockReset().mockResolvedValue({ success: true });
     mockNativeCover = null;
     mockLockPref = true;
     mockLockSetting = null;
@@ -52,7 +59,7 @@ beforeEach(() => {
 afterEach(() => jest.restoreAllMocks());
 
 const emit = (state: AppStateStatus) => act(() => { appStateListeners.forEach(l => l(state)); });
-const flush = () => act(async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); });
+const flush = () => act(async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); });
 
 async function renderUnlockedVault(quietStart = false) {
     const utils = render(
@@ -84,7 +91,13 @@ describe('app-switcher cover (JS fallback, no native module)', () => {
 });
 
 describe('app-switcher cover (native module)', () => {
-    beforeEach(() => { mockNativeCover = { setEnabled: mockSetEnabled }; });
+    beforeEach(() => {
+        mockNativeCover = {
+            setEnabled: mockSetEnabled,
+            setLocked: mockSetLocked,
+            addListener: (_e, cb) => { mockUnlockPress = cb; return { remove: () => { mockUnlockPress = null; } }; },
+        };
+    });
 
     it('enables the native cover while the lock is on and leaves the JS cover off', async () => {
         const { queryByTestId } = await renderUnlockedVault();
@@ -101,6 +114,29 @@ describe('app-switcher cover (native module)', () => {
         expect(mockSetEnabled).toHaveBeenLastCalledWith(true);
         unmount();
         expect(mockSetEnabled).toHaveBeenLastCalledWith(false);
+    });
+
+    it('keeps the native cover locked over open modals until Face ID succeeds', async () => {
+        const { getByText } = await renderUnlockedVault();
+        expect(mockSetLocked).toHaveBeenLastCalledWith(false);
+
+        // Leaving tells native the vault is locked right away, not after a re-render.
+        emit('background');
+        expect(mockSetLocked).toHaveBeenLastCalledWith(true);
+
+        // Back in the app, Face ID is cancelled: the vault (and native cover) stay locked.
+        mockAuthenticateAsync.mockResolvedValueOnce({ success: false, error: 'user_cancel' });
+        emit('active');
+        await flush();
+        expect(getByText('Vault Locked')).toBeTruthy();
+        expect(mockSetLocked).toHaveBeenLastCalledWith(true);
+
+        // The cover's own unlock button runs the same Face ID flow.
+        expect(mockUnlockPress).not.toBeNull();
+        act(() => { mockUnlockPress!(); });
+        await flush();
+        expect(mockAuthenticateAsync).toHaveBeenCalledTimes(3);
+        expect(mockSetLocked).toHaveBeenLastCalledWith(false);
     });
 });
 
