@@ -46,6 +46,21 @@ export function normalizeLanguageCode(code: string | null | undefined): string {
 }
 
 /**
+ * The informal "you" the app's own copy uses in each UI language
+ * (__tests__/i18nInformalRegister.test.ts), so a reply does not switch to
+ * vous/Sie under a screen that says tu/du. Only the app's UI languages: in
+ * others, "informal" can mean a whole speech level, not just a pronoun.
+ */
+const INFORMAL_YOU: Record<string, string> = {
+    fr: '"tu", not "vous"',
+    de: '"du", not "Sie"',
+    es: '"tú", not "usted"',
+    it: '"tu", not "Lei"',
+    nl: '"je"/"jij", not "u"',
+    tr: '"sen", not "siz"',
+};
+
+/**
  * Returns the prompt suffix that makes the model answer in the user's
  * language. Empty string for English / unset. Unknown codes still get a
  * directive (by BCP-47 code) instead of silently falling back to English.
@@ -62,7 +77,12 @@ export function languageDirective(
     if (!normalized || normalized === 'en') return '';
     const name = LANGUAGE_NAMES[normalized] ?? `the language with code "${normalized}"`;
     const terms = ['currency symbols', 'monetary amounts', 'product names', ...keepTerms];
-    return `\n\nLANGUAGE: Respond ONLY in ${name}. Write all explanations and conversational text in ${name}. Keep the same natural, concise tone — do not become more formal or verbose in translation. Keep ${terms.join(', ')} and official financial/tax terms unchanged — do not translate those.`;
+    // A complaint letter to a firm is written for someone else to read, so
+    // the informal rule covers only what is said to the user.
+    const informal = INFORMAL_YOU[normalized]
+        ? ` Address the user as ${INFORMAL_YOU[normalized]}, like the app does. That is only for words addressed to the user: a letter or message the user will send to someone else keeps the register its reader expects.`
+        : '';
+    return `\n\nLANGUAGE: Respond ONLY in ${name}. Write all explanations and conversational text in ${name}. Keep the same natural, concise tone — do not become more formal or verbose in translation.${informal} Keep ${terms.join(', ')} and official financial/tax terms unchanged — do not translate those.`;
 }
 
 /**
