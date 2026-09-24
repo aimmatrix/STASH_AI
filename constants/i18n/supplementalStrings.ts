@@ -7235,7 +7235,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Split with housemates": "Partager avec les colocs",
     "Student support": "Aide étudiante",
     "You'll no longer share goals or split bills together. This can't be undone.": "Tu ne partageras plus d'objectifs ni de dépenses ensemble. Cette action est irréversible.",
-    "You're now friends with {name}": "Tu es maintenant amis avec {name}",
+    "You're now friends with {name}": "{name} et toi êtes maintenant amis",
     "You're offline": "Tu es hors ligne",
     "Your friends list will refresh as soon as you’re back online.": "Ta liste d'amis se mettra à jour dès que tu seras de nouveau en ligne.",
     "{in} in · {out} out": "{in} reçues · {out} envoyées",

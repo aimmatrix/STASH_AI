@@ -71,4 +71,12 @@ describe('Friends copy translation coverage', () => {
 
         expect(broken).toEqual([]);
     });
+
+    it('never pairs French "tu es" with the plural "amis"', () => {
+        // "Tu es maintenant amis avec {name}" was the tu rewrite of a vous
+        // sentence; friendship takes both people as the subject.
+        const table = AUTO_TRANSLATIONS.fr ?? {};
+        const mismatched = strings.filter((s) => /\btu es\b[^.!?]*\bamis\b/i.test(table[s] ?? ''));
+        expect(mismatched).toEqual([]);
+    });
 });
