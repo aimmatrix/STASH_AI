@@ -1059,6 +1059,17 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
       <Stack.Screen name="solon-bench" options={{ headerShown: false }} />
       <Stack.Screen name="solon-call" options={{ headerShown: false, presentation: 'modal', animation: 'slide_from_bottom' }} />
       <Stack.Screen name="add-friend/[username]" options={{ headerShown: false }} />
+      {/* A payment screenshot is a photo: black, edge to edge, fading in over
+          whatever opened it rather than sliding in like another page. */}
+      <Stack.Screen
+        name="split-bill/proof/[participantId]"
+        options={{
+          headerShown: false,
+          presentation: 'fullScreenModal',
+          animation: 'fade',
+          contentStyle: { backgroundColor: '#000000' },
+        }}
+      />
       <Stack.Screen name="+not-found" />
     </Stack>
   );

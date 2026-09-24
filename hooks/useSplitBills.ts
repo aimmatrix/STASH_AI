@@ -76,7 +76,11 @@ export function useSplitBills() {
             error: null,
         }));
 
-        const { data: { user } } = await supabase.auth.getUser();
+        // getSession reads the stored session. getUser is a network call that
+        // resolves to no user on any fetch failure, which blanked every bill
+        // (and the proof viewer, which mounts its own copy of this hook).
+        const { data: { session } } = await supabase.auth.getSession();
+        const user = session?.user;
         if (!user) {
             setState({
                 bills: [],
@@ -782,6 +786,45 @@ export function countPendingInvites(
     return n;
 }
 
+/** A payment someone says they made, waiting for the organiser to check it. */
+export interface ProofToCheck {
+    billId: string;
+    participantId: string;
+    /** The name the organiser gave this person on the bill. */
+    name: string;
+}
+
+/**
+ * Payments waiting for THIS user to confirm: on open bills they organised,
+ * someone sent a screenshot or said they paid (proof_status 'submitted') and
+ * their share isn't settled yet. Drives the "says they paid — tap to check"
+ * nudge on the dashboard card and the bills list, so a push that never showed
+ * (notifications off on the organiser's phone) can't leave a payment unseen.
+ *
+ * The organiser's own row is skipped: nobody confirms their own payment.
+ */
+export function listProofsToCheck(
+    bills: (DebtBill & { claim_mode?: string | null; finalized_at?: string | null })[],
+    participantsByBill: Record<string, SplitBillParticipant[]>,
+    userId: string | undefined,
+): ProofToCheck[] {
+    if (!userId) return [];
+    const out: ProofToCheck[] = [];
+    for (const bill of bills) {
+        if (bill.status !== 'open' || bill.creator_id !== userId) continue;
+        // Before a self-claim bill is finalized every screen hides Confirm on
+        // other people's rows (their figures can still move), so there is
+        // nothing to tap through to yet.
+        if (bill.claim_mode === 'self' && !bill.finalized_at) continue;
+        for (const p of participantsByBill[bill.id] ?? []) {
+            if (p.is_self || p.user_id === userId) continue;
+            if (p.proof_status !== 'submitted' || p.status === 'paid') continue;
+            out.push({ billId: bill.id, participantId: p.id, name: p.contact_name });
+        }
+    }
+    return out;
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Self-claim: live line items + claims for ONE bill
 // ─────────────────────────────────────────────────────────────────────────────
@@ -807,6 +850,10 @@ interface ClaimsState {
  * Pass `enabled=false` (e.g. for creator-assign bills) to skip all work.
  */
 export function useSplitBillClaims(billId: string | undefined, enabled: boolean) {
+    // Per-instance: the bill screen and the person screen stacked on it both
+    // read the same bill, and supabase.channel() dedupes by topic, so a shared
+    // name let the person screen's cleanup kill the bill screen's live claims.
+    const claimsTopic = useInstanceTopic(`split_claims_${billId ?? ''}`);
     const [state, setState] = useState<ClaimsState>({
         items: [],
         claims: [],
@@ -879,7 +926,7 @@ export function useSplitBillClaims(billId: string | undefined, enabled: boolean)
     useEffect(() => {
         if (!billId || !enabled) return;
         const channel = supabase
-            .channel(`split_claims_${billId}`)
+            .channel(claimsTopic)
             .on(
                 'postgres_changes',
                 { event: '*', schema: 'public', table: 'split_line_items', filter: `split_bill_id=eq.${billId}` },
@@ -902,7 +949,7 @@ export function useSplitBillClaims(billId: string | undefined, enabled: boolean)
             }
             supabase.removeChannel(channel);
         };
-    }, [billId, enabled, scheduleRefetch]);
+    }, [billId, enabled, scheduleRefetch, claimsTopic]);
 
     return { ...state, refresh: fetchClaims };
 }

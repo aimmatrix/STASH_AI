@@ -142,6 +142,34 @@ export function remainingOwedLocal(p: SplitBillParticipant): number {
 }
 
 /**
+ * What a payment claim waiting on the creditor is worth, in the BILL currency
+ * (both columns below are bill-denominated): the part payment the payer
+ * declared, otherwise everything still outstanding. That is the figure
+ * splitbill-mark-paid applies on Confirm, so a Confirm button can name it.
+ * Display only — the server does the real clamp.
+ */
+export function claimAmountBill(
+    p: Pick<SplitBillParticipant, 'pending_amount' | 'amount_owed' | 'amount_paid'>,
+): number {
+    const remaining = Math.max(0, Number(p.amount_owed || 0) - Number(p.amount_paid || 0));
+    const declared = Number(p.pending_amount || 0);
+    // apply_split_payment records the smaller of the two — a share edited down
+    // after the claim must not leave the button naming more than it records.
+    return declared > 0 ? Math.min(declared, remaining) : remaining;
+}
+
+/**
+ * The payment screenshot to show for this row, or null. A cash claim never
+ * carries one (nothing to photograph), so any proof_url on a cash row is left
+ * over from an earlier claim — a rejected screenshot or a past instalment —
+ * and must not sit next to Confirm as if it were evidence for this one.
+ */
+export function visibleProofPath(p: Pick<SplitBillParticipant, 'proof_url' | 'settle_rail'>): string | null {
+    if (!p.proof_url || p.settle_rail === 'cash') return null;
+    return p.proof_url;
+}
+
+/**
  * Error subclass that carries the structured server response so callers
  * (via hooks/useEdgeFunctionError) can route on `code` / `status` rather
  * than string-matching messages.
@@ -626,7 +654,8 @@ export async function pickProofScreenshot(): Promise<{ uri: string; mime: string
  * zero rows. The edge fn persists the reference so the creditor can reconcile.
  */
 export async function settleParticipant(input: {
-    billId: string; participantId: string; reference: string; settleRail?: SettleRail; image?: { uri: string; mime: string };
+    // 'cash' is a claim with no rail to open — splitbill-submit-proof accepts it.
+    billId: string; participantId: string; reference: string; settleRail?: SettleRail | 'cash'; image?: { uri: string; mime: string };
     /**
      * PARTIAL PAYMENTS. Amount being settled, in the PAYER's currency (the
      * figure the settle sheet shows). Omit to settle the whole remainder.

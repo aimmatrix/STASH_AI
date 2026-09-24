@@ -40,6 +40,7 @@ import {
     computeExposure,
     computeNetByPerson,
     exposureRatesUsable,
+    listProofsToCheck,
     netMinorInUserCurrency,
     personDisplayLabel,
     sumExposureInUserCurrency,
@@ -186,11 +187,19 @@ export default function SplitBillsHubScreen() {
         const paidCount = parts.filter((p) => p.status === 'paid').length;
         const isCreator = viewerId === bill.creator_id;
         const myRow = parts.find((p) => p.user_id === viewerId);
+        // Payments on this bill waiting for my Confirm. One of them goes
+        // straight to that person's screen, which is what "tap to check" says,
+        // stacked on the bill so Back and "See the whole bill" land there.
+        const toCheck = listProofsToCheck([bill], participantsByBill, viewerId);
+        const only = toCheck.length === 1 ? toCheck[0] : null;
 
         return (
             <Pressable
                 style={styles.billCard}
-                onPress={() => router.push(`/split-bill/${bill.id}`)}
+                onPress={() => {
+                    router.push(`/split-bill/${bill.id}`);
+                    if (only) router.push(`/split-bill/person/${only.participantId}?bill=${bill.id}` as never);
+                }}
                 accessibilityRole="button"
             >
                 <View style={styles.billHeader}>
@@ -226,6 +235,18 @@ export default function SplitBillsHubScreen() {
                         </Text>
                     )}
                 </View>
+                {toCheck.length > 0 && (
+                    // translate={false}: already localised, and it carries a name.
+                    <Text style={styles.toCheck} numberOfLines={1} translate={false}>
+                        {only
+                            ? fillTokens(translateUiString('{name} says they paid — tap to check'), {
+                                '{name}': only.name,
+                            })
+                            : fillTokens(translateUiString('{n} payments to check'), {
+                                '{n}': String(toCheck.length),
+                            })}
+                    </Text>
+                )}
             </Pressable>
         );
     };
@@ -586,6 +607,7 @@ const styles = StyleSheet.create({
     metaRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
     metaText: { color: C.muted, fontSize: 12 },
     youOwe: { color: C.amber, fontSize: 12, fontWeight: '500' },
+    toCheck: { color: C.emerald, fontSize: 13, fontWeight: '600', marginTop: 10 },
 
     iouButton: {
         flexDirection: 'row', alignItems: 'center', gap: 12,

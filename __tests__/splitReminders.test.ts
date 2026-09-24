@@ -1,3 +1,4 @@
+/* eslint-disable import/first */
 /**
  * Chase-due logic + the reminder share message.
  *
@@ -140,6 +141,11 @@ describe('the cap', () => {
 });
 
 describe('who is chaseable at all', () => {
+    it('never flags a row whose payment claim is waiting on the organiser', () => {
+        expect(due({ proof_status: 'submitted' })).toBe(false);
+        expect(due({ proof_status: 'rejected' })).toBe(true);
+    });
+
     it('never chases a settled row', () => {
         expect(due({ status: 'paid', amount_paid_local: 24 })).toBe(false);
     });
@@ -211,6 +217,11 @@ describe('canSendReminder — the button, which is NOT capped or timed', () => {
         expect(can({ status: 'paid', amount_paid_local: 24 })).toBe(false);
         expect(can({ is_self: true })).toBe(false);
         expect(can({}, { status: 'completed' })).toBe(false);
+    });
+
+    it('is hidden while their "I paid" waits on your Confirm, and back once you say you did not get it', () => {
+        expect(can({ proof_status: 'submitted' })).toBe(false);
+        expect(can({ proof_status: 'rejected' })).toBe(true);
     });
 });
 

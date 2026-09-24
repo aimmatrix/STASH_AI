@@ -27,6 +27,8 @@ const FILES = [
     path.join(__dirname, '..', 'app', 'split-bill', '[id].tsx'),
     path.join(__dirname, '..', 'app', 'split-bill', 'person', '[participantId].tsx'),
     path.join(__dirname, '..', 'components', 'SplitBillCard.tsx'),
+    path.join(__dirname, '..', 'app', 'split-bill', 'proof', '[participantId].tsx'),
+    path.join(__dirname, '..', 'components', 'SplitNotifyRow.tsx'),
 ];
 
 const LANGS = SUPPORTED_LANGUAGE_CODES.filter((code) => code !== 'en');

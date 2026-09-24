@@ -78,6 +78,15 @@ export function isUnsettled(p: SplitBillParticipant): boolean {
 }
 
 /**
+ * They say they've paid (a screenshot or "I've paid") and it's waiting on the
+ * organiser's Confirm. The next move is the organiser's, so there is nobody
+ * to chase: a reminder here would ask them to pay money they say they sent.
+ */
+function awaitsCreditor(p: SplitBillParticipant): boolean {
+    return p.proof_status === 'submitted';
+}
+
+/**
  * Should the UI HIGHLIGHT this participant as overdue a chase?
  *
  * This governs the badge only. It does NOT gate the button — the creator is an
@@ -99,6 +108,7 @@ export function isChaseDue(input: {
     // anyway is the wrong social default, and the bill screen already hides
     // every other action for declined rows — the two screens must agree.
     if (p.status === 'declined') return false;
+    if (awaitsCreditor(p)) return false;
     if (!isUnsettled(p)) return false;
     if (reminderCount(p) >= MAX_REMINDERS) return false;
 
@@ -130,6 +140,7 @@ export function canSendReminder(input: {
     if (p.is_self) return false;
     if (bill.status !== 'open') return false;
     if (p.status === 'declined') return false; // see isChaseDue
+    if (awaitsCreditor(p)) return false;
     return isUnsettled(p);
 }
 

@@ -23,6 +23,7 @@ import {
     computeNetByPerson,
     countPendingInvites,
     exposureRatesUsable,
+    listProofsToCheck,
     netMinorInUserCurrency,
     personDisplayLabel,
     sumExposureInUserCurrency,
@@ -57,6 +58,24 @@ function SplitBillCardBase({ userId, currencyCode }: Props) {
         () => countPendingInvites(bills, participantsByBill, userId),
         [bills, participantsByBill, userId],
     );
+
+    // Someone says they paid one of MY bills and it's waiting on my Confirm.
+    // The push for it only shows when notifications are on, so the card has
+    // to say it too — this is where the user actually looks every day.
+    const proofsToCheck = useMemo(
+        () => listProofsToCheck(bills, participantsByBill, userId),
+        [bills, participantsByBill, userId],
+    );
+    const needsAttention = pendingInviteCount > 0 || proofsToCheck.length > 0;
+    const proofLine = proofsToCheck.length === 0
+        ? null
+        : proofsToCheck.length === 1
+          ? fillTokens(translateUiString('{name} says they paid — tap to check'), {
+                '{name}': proofsToCheck[0].name,
+            })
+          : fillTokens(translateUiString('{n} payments to check — tap'), {
+                '{n}': String(proofsToCheck.length),
+            });
 
     // Same exposure, rolled up per counterparty instead of per bill, so the
     // tile can name the person who matters most ("Sara owes you £12"). Reads
@@ -146,16 +165,31 @@ function SplitBillCardBase({ userId, currencyCode }: Props) {
 
     return (
         <Pressable
-            style={[styles.card, pendingInviteCount > 0 && styles.cardHighlight]}
+            style={[styles.card, needsAttention && styles.cardHighlight]}
             // The hub: bills in flight, who owes you, and the three ways in
             // (scan / split manually / IOU). Per-friend netting is one tap
-            // further in, from the "Who owes you" section's See all.
-            onPress={() => router.push('/split-bill' as any)}
+            // further in, from the "Who owes you" section's See all. One
+            // payment to check goes straight to it: that's what "tap" promises.
+            // It opens on top of its bill, so Back and "See the whole bill"
+            // (which pops) land on the bill rather than back here.
+            onPress={() => {
+                // Only when it's the one thing waiting: with an invite too, the
+                // hub is where both are.
+                const only = proofsToCheck.length === 1 && pendingInviteCount === 0 ? proofsToCheck[0] : null;
+                if (!only) {
+                    router.push('/split-bill' as any);
+                    return;
+                }
+                router.push(`/split-bill/${only.billId}` as any);
+                router.push(`/split-bill/person/${only.participantId}?bill=${only.billId}` as any);
+            }}
             accessibilityRole="button"
             // Token templates rather than interpolated literals: a template
             // literal can never match the source-keyed table, so the label
             // shipped in English to every non-English screen-reader user.
-            accessibilityLabel={
+            // A payment waiting on the user leads, as it does visually.
+            accessibilityLabel={[
+                proofLine,
                 showAmounts && !fxPending
                     ? fillTokens(
                           translateUiString(
@@ -172,8 +206,8 @@ function SplitBillCardBase({ userId, currencyCode }: Props) {
                               ),
                               { '{n}': String(activeCount) },
                           )
-                        : translateUiString('Split bills: nothing being split yet. Tap to start one')
-            }
+                        : translateUiString('Split bills: nothing being split yet. Tap to start one'),
+            ].filter(Boolean).join('. ')}
         >
             <View style={styles.header}>
                 <Receipt color="#10B981" size={24} strokeWidth={1.5} />
@@ -191,6 +225,14 @@ function SplitBillCardBase({ userId, currencyCode }: Props) {
                     <ChevronRight size={12} color="#4B5563" />
                 </View>
             </View>
+
+            {proofLine ? (
+                // translate={false}: already localised, and it carries a name.
+                // Two lines: the card is half-width, and the tap hint is the point.
+                <Text style={styles.invitePrompt} numberOfLines={2} translate={false}>
+                    {proofLine}
+                </Text>
+            ) : null}
 
             {pendingInviteCount > 0 ? (
                 <Text style={styles.invitePrompt} numberOfLines={1}>

@@ -16,7 +16,7 @@ import {
     XCircle,
 } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Linking, Platform, RefreshControl, ScrollView, Share, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Platform, RefreshControl, ScrollView, Share, StyleSheet, View } from 'react-native';
 import { Pressable } from '../../components/Pressable';
 import { Text } from '../../components/Text';
 import { CopyButton, DeleteButton, ShareButton } from '../../components/ui/ActionButtons';
@@ -30,7 +30,6 @@ import {
     finalizeSplitBill,
     formatSplitAmount,
     formatSplitAmountIsolated,
-    getProofSignedUrl,
     markParticipantPaid,
     pickProofScreenshot,
     recordReminderSent,
@@ -38,6 +37,7 @@ import {
     remainingOwedLocal,
     settleParticipant,
     SplitBillParticipant,
+    visibleProofPath,
     type SplitPayment,
 } from '../../lib/splitBill';
 import { computeSplit } from '../../lib/splitMath';
@@ -57,6 +57,7 @@ import { SettleUpSheet, type SettleUpSheetRef, type SettleMethod } from '../../c
 import { paymentReference, railDisplayName } from '../../lib/settleRails';
 import { fetchCreditorMethods, type RevealedMethod } from '../../lib/paymentHandles';
 import PayMeCard from '../../components/PayMeCard';
+import { SplitNotifyRow } from '../../components/SplitNotifyRow';
 
 const C = {
     bg: '#111827', surface: '#1F2937', border: '#374151',
@@ -96,15 +97,16 @@ export default function SplitBillDetailScreen() {
         supabase.auth.getSession().then(({ data: { session } }) => setViewerId(session?.user?.id ?? null));
     }, []);
 
-    useEffect(() => { void loadPayments(); }, [loadPayments]);
-
     // Re-fetch every time the screen gains focus so back-navigation after a
     // delete (or any other mutation elsewhere) reflects the current state and
     // doesn't show a deleted bill from stale state.
     useFocusEffect(
         useCallback(() => {
             refresh();
-        }, [refresh]),
+            // A Confirm made in the proof viewer lands back here: its payment
+            // belongs in the history too, not only in the row.
+            void loadPayments();
+        }, [refresh, loadPayments]),
     );
 
     const bill = bills.find((b) => b.id === id);
@@ -434,6 +436,43 @@ export default function SplitBillDetailScreen() {
     };
 
     const handleMarkPaid = (p: SplitBillParticipant, method: 'cash' | 'pis') => {
+        // Only the organiser records money as received. A payer marking their
+        // OWN share paid in cash is a claim, so it goes where "I've paid" goes:
+        // the organiser gets a push and a Confirm. Sent to splitbill-mark-paid
+        // it was refused ("only the bill owner can confirm") and nobody heard.
+        if (!isCreator && bill && !!viewerId && p.user_id === viewerId) {
+            confirmAction(
+                translateUiString('Paid in cash?'),
+                translateUiString("We'll ask the organiser to confirm they got it."),
+                [
+                    { text: translateUiString('Cancel'), style: 'cancel' },
+                    {
+                        text: translateUiString('I paid in cash'),
+                        onPress: async () => {
+                            setActingId(p.id);
+                            try {
+                                await settleParticipant({
+                                    billId: bill.id,
+                                    participantId: p.id,
+                                    reference: p.payment_reference ?? paymentReference(bill.id, p.id),
+                                    settleRail: 'cash',
+                                });
+                                Analytics.settleSubmitted({ has_proof: false });
+                                await refresh();
+                            } catch (err) {
+                                Alert.alert(
+                                    translateUiString('Could not update'),
+                                    err instanceof Error ? err.message : translateUiString('Try again.'),
+                                );
+                            } finally {
+                                setActingId(null);
+                            }
+                        },
+                    },
+                ],
+            );
+            return;
+        }
         confirmAction(
             'Mark paid?',
             `Mark ${p.contact_name}'s share as paid (${method === 'cash' ? 'cash / outside the app' : 'via bank'})?`,
@@ -585,17 +624,31 @@ export default function SplitBillDetailScreen() {
         );
     };
 
-    const handleRejectProof = useCallback(async (p: SplitBillParticipant) => {
-        setActingId(p.id);
-        try {
-            await rejectParticipantProof(p.id);
-            Analytics.settleRejected();
-            await refresh();
-        } catch (err) {
-            Alert.alert('Failed', err instanceof Error ? err.message : 'Try again.');
-        } finally {
-            setActingId(null);
-        }
+    // Saying no sends the payer a push, so it takes one extra, deliberate tap.
+    const handleRejectProof = useCallback((p: SplitBillParticipant) => {
+        confirmAction(
+            translateUiString("Didn't get it?"),
+            translateUiString("We'll let them know it hasn't arrived."),
+            [
+                { text: translateUiString('Cancel'), style: 'cancel' },
+                {
+                    text: translateUiString('Tell them'),
+                    style: 'destructive',
+                    onPress: async () => {
+                        setActingId(p.id);
+                        try {
+                            await rejectParticipantProof(p.id);
+                            Analytics.settleRejected();
+                            await refresh();
+                        } catch (err) {
+                            Alert.alert('Failed', err instanceof Error ? err.message : 'Try again.');
+                        } finally {
+                            setActingId(null);
+                        }
+                    },
+                },
+            ],
+        );
     }, [refresh]);
 
     const handleConfirmProof = useCallback(async (p: SplitBillParticipant) => {
@@ -619,10 +672,12 @@ export default function SplitBillDetailScreen() {
         }
     }, [refresh, loadPayments]);
 
-    const handleViewProof = useCallback(async (proofPath: string) => {
-        const u = await getProofSignedUrl(proofPath);
-        if (u) Linking.openURL(u);
-    }, []);
+    // The screenshot opens in the app's own viewer, never the browser.
+    const handleViewProof = useCallback((p: SplitBillParticipant) => {
+        if (!bill) return;
+        const path = encodeURIComponent(visibleProofPath(p) ?? '');
+        router.push(`/split-bill/proof/${p.id}?bill=${bill.id}&path=${path}` as never);
+    }, [bill, router]);
 
     const handleOpenSettle = useCallback(async (p: SplitBillParticipant) => {
         if (!bill) return;
@@ -867,6 +922,18 @@ export default function SplitBillDetailScreen() {
                     directly under the total so it's the first thing the
                     creator sees while the bill is still collecting. */}
                 {isCreator && bill.status === 'open' && <PayMeCard />}
+
+                {/* Someone is waiting on money here, and the push that says it
+                    moved only shows if iOS has been asked. Hidden once it has. */}
+                {bill.status === 'open' && !!viewerId && (
+                    isCreator
+                        ? participants.some((p) => !p.is_self && p.user_id !== viewerId
+                            && p.status !== 'paid' && p.status !== 'declined')
+                        : participants.some((p) => p.user_id === viewerId
+                            && p.status !== 'paid' && p.status !== 'declined')
+                ) && (
+                    <SplitNotifyRow userId={viewerId} role={isCreator ? 'owed' : 'owing'} />
+                )}
 
                 <View style={styles.inviteCard}>
                     <Text style={styles.inviteLabel}>Invite code · share to let people join</Text>
@@ -1115,10 +1182,10 @@ export default function SplitBillDetailScreen() {
                                     >
                                         <Text style={styles.actionBtnPrimaryText}>{translateUiString('Confirm')}</Text>
                                     </Pressable>
-                                    {!!p.proof_url && (
+                                    {!!visibleProofPath(p) && (
                                         <Pressable
                                             style={[styles.actionBtn, isLoading && { opacity: 0.6 }]}
-                                            onPress={() => handleViewProof(p.proof_url!)}
+                                            onPress={() => handleViewProof(p)}
                                             disabled={isLoading}
                                             accessibilityRole="button"
                                             accessibilityLabel={translateUiString('View screenshot')}
@@ -1215,13 +1282,10 @@ export default function SplitBillDetailScreen() {
                                             ? <ActivityIndicator size="small" color={C.text} />
                                             : <Text style={styles.actionBtnUndoText}>Mark as unpaid</Text>}
                                     </Pressable>
-                                    {!!p.proof_url && (
+                                    {!!visibleProofPath(p) && (
                                         <Pressable
                                             style={styles.actionBtn}
-                                            onPress={async () => {
-                                                const u = await getProofSignedUrl(p.proof_url!);
-                                                if (u) Linking.openURL(u);
-                                            }}
+                                            onPress={() => handleViewProof(p)}
                                             accessibilityRole="button"
                                             accessibilityLabel={`${translateUiString('View payment proof from')} ${displayName}`}
                                         >

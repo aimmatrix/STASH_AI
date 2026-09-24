@@ -21,27 +21,29 @@
 //                      upload / part-payments live in exactly one place.
 
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import { ArrowLeft, Bell, CheckCircle2, XCircle } from 'lucide-react-native';
+import { ArrowLeft, Bell, CheckCircle2, ChevronRight, XCircle } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Linking, RefreshControl, ScrollView, Share, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Image, RefreshControl, ScrollView, Share, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Pressable } from '../../../components/Pressable';
 import SplitParticipantItems from '../../../components/SplitParticipantItems';
 import { Text } from '../../../components/Text';
 import { roundMoney } from '../../../constants/Currencies';
+import { useProofImageUrl } from '../../../hooks/useProofImageUrl';
 import { useSplitBillClaims, useSplitBills } from '../../../hooks/useSplitBills';
 import { Analytics } from '../../../lib/analytics';
 import { fillTokens, translateUiString } from '../../../lib/i18n/translationStore';
 import { safeGoBack } from '../../../lib/navigation';
 import { railDisplayName } from '../../../lib/settleRails';
 import {
+    claimAmountBill,
     formatSplitAmountIsolated,
-    getProofSignedUrl,
     markParticipantPaid,
     recordReminderSent,
     rejectParticipantProof,
     remainingOwedLocal,
+    visibleProofPath,
     type SplitBillParticipant,
 } from '../../../lib/splitBill';
 import { buildReminderMessage, canSendReminder, isChaseDue } from '../../../lib/splitReminders';
@@ -49,6 +51,7 @@ import { buildParticipantLines } from '../../../lib/splitBreakdown';
 import { computeSplit } from '../../../lib/splitMath';
 import { supabase } from '../../../lib/supabase';
 import { resolveDisplayName } from '../../../lib/userDisplay';
+import { confirmAction } from '../../../lib/webConfirm';
 
 const C = {
     bg: '#111827', surface: '#1F2937', border: '#374151',
@@ -76,7 +79,9 @@ export default function SplitBillPersonScreen() {
     const [acting, setActing] = useState(false);
 
     useEffect(() => {
-        supabase.auth.getUser().then(({ data: { user } }) => setViewerId(user?.id ?? null));
+        // getSession reads the stored session; getUser is a network call that
+        // resolves to no user on any fetch failure, hiding every action here.
+        supabase.auth.getSession().then(({ data: { session } }) => setViewerId(session?.user?.id ?? null));
     }, []);
 
     // Coming back from the assign / claim / settle flows must show the result,
@@ -186,27 +191,43 @@ export default function SplitBillPersonScreen() {
         }
     }, [participant, refresh]);
 
-    const handleRejectProof = useCallback(async () => {
+    // Saying no sends the payer a push, so it takes one extra, deliberate tap.
+    const handleRejectProof = useCallback(() => {
         if (!participant) return;
-        setActing(true);
-        try {
-            await rejectParticipantProof(participant.id);
-            Analytics.settleRejected();
-            await refresh();
-        } catch (err) {
-            Alert.alert(
-                translateUiString('Failed'),
-                err instanceof Error ? err.message : translateUiString('Try again.'),
-            );
-        } finally {
-            setActing(false);
-        }
+        confirmAction(
+            translateUiString("Didn't get it?"),
+            translateUiString("We'll let them know it hasn't arrived."),
+            [
+                { text: translateUiString('Cancel'), style: 'cancel' },
+                {
+                    text: translateUiString('Tell them'),
+                    style: 'destructive',
+                    onPress: async () => {
+                        setActing(true);
+                        try {
+                            await rejectParticipantProof(participant.id);
+                            Analytics.settleRejected();
+                            await refresh();
+                        } catch (err) {
+                            Alert.alert(
+                                translateUiString('Failed'),
+                                err instanceof Error ? err.message : translateUiString('Try again.'),
+                            );
+                        } finally {
+                            setActing(false);
+                        }
+                    },
+                },
+            ],
+        );
     }, [participant, refresh]);
 
-    const handleViewProof = useCallback(async (proofPath: string) => {
-        const u = await getProofSignedUrl(proofPath);
-        if (u) Linking.openURL(u);
-    }, []);
+    // The screenshot opens in the app's own viewer, never the browser.
+    const handleViewProof = useCallback(() => {
+        if (!participant) return;
+        const path = encodeURIComponent(visibleProofPath(participant) ?? '');
+        router.push(`/split-bill/proof/${participant.id}?bill=${billId}&path=${path}` as never);
+    }, [participant, billId, router]);
 
     // Chasing is a share sheet, not a push: the person who owes money usually
     // isn't an app user at all (user_id is NULL until they claim), so WhatsApp
@@ -315,6 +336,11 @@ export default function SplitBillPersonScreen() {
     const chaseDue = isChaseDue({ participant: p, bill, now: Date.now() });
 
     const amountOwed = showLiveFigure ? (shareByParticipant[p.id] ?? 0) : Number(p.amount_owed);
+    const proofPath = visibleProofPath(p);
+    const confirmLabel = fillTokens(
+        translateUiString('Confirm {amount} received'),
+        { '{amount}': formatSplitAmountIsolated(claimAmountBill(p), bill.currency) },
+    );
 
     return (
         <SafeAreaView style={styles.container} edges={['top']}>
@@ -357,14 +383,8 @@ export default function SplitBillPersonScreen() {
                         </Text>
                     )}
 
-                    {pendingProof && isCreator && Number(p.pending_amount || 0) > 0 && (
-                        <Text style={styles.pendingNote} translate={false}>
-                            {fillTokens(
-                                translateUiString('Says they paid {amount} — confirm to record it'),
-                                { '{amount}': formatSplitAmountIsolated(Number(p.pending_amount), bill.currency) },
-                            )}
-                        </Text>
-                    )}
+                    {/* The claimed amount lives on the Confirm button below,
+                        which names exactly what it will record. */}
                     {pendingProof && isCreator && (
                         <Text style={styles.pendingNote}>
                             {translateUiString("Says they've paid via")}{' '}
@@ -400,6 +420,14 @@ export default function SplitBillPersonScreen() {
                         </Text>
                     )}
                 </View>
+
+                {/* The screenshot is the evidence the decision below rests on,
+                    so it sits right under the amount, big enough to read at a
+                    glance. Only the organiser and the payer ever see it. */}
+                {!!proofPath && (isCreator || isMine) && (
+                    // Keyed by path: a new upload starts a fresh preview.
+                    <ProofPreview key={proofPath} proofPath={proofPath} onPress={handleViewProof} />
+                )}
 
                 {/* An IOU or hand-typed bill carries no receipt lines — the
                     amount above IS the whole story, so no empty items card. */}
@@ -478,37 +506,32 @@ export default function SplitBillPersonScreen() {
                     </Pressable>
                 )}
 
+                {/* One decision: the button names the exact amount it records,
+                    and "didn't get it" is a quiet link that steps aside while
+                    Confirm is working. The screenshot is the preview above. */}
                 {pendingProof && isCreator && !hideActions && (
-                    <View style={styles.approveRow}>
+                    <View>
                         <Pressable
-                            style={[styles.actionBtn, styles.actionBtnPrimary, styles.actionBtnFlex, acting && { opacity: 0.6 }]}
+                            style={[styles.actionBtn, styles.actionBtnPrimary, acting && { opacity: 0.6 }]}
                             onPress={handleConfirmProof}
                             disabled={acting}
                             accessibilityRole="button"
-                            accessibilityLabel={translateUiString('Confirm payment')}
+                            accessibilityLabel={confirmLabel}
                         >
-                            <Text style={styles.actionBtnPrimaryText}>{translateUiString('Confirm')}</Text>
+                            {acting
+                                ? <ActivityIndicator color={C.bg} />
+                                : <Text style={styles.actionBtnPrimaryText} translate={false}>{confirmLabel}</Text>}
                         </Pressable>
-                        {!!p.proof_url && (
+                        {!acting && (
                             <Pressable
-                                style={[styles.actionBtn, styles.actionBtnFlex, acting && { opacity: 0.6 }]}
-                                onPress={() => handleViewProof(p.proof_url!)}
-                                disabled={acting}
+                                style={styles.linkBtn}
+                                onPress={handleRejectProof}
                                 accessibilityRole="button"
-                                accessibilityLabel={translateUiString('View screenshot')}
+                                accessibilityLabel={translateUiString("I didn't get it")}
                             >
-                                <Text style={styles.actionBtnText}>{translateUiString('View screenshot')}</Text>
+                                <Text style={styles.linkBtnText}>{translateUiString("I didn't get it")}</Text>
                             </Pressable>
                         )}
-                        <Pressable
-                            style={[styles.actionBtn, styles.actionBtnFlex, acting && { opacity: 0.6 }]}
-                            onPress={handleRejectProof}
-                            disabled={acting}
-                            accessibilityRole="button"
-                            accessibilityLabel={translateUiString('Not received')}
-                        >
-                            <Text style={styles.actionBtnUndoText}>{translateUiString('Not received')}</Text>
-                        </Pressable>
                     </View>
                 )}
 
@@ -538,6 +561,55 @@ export default function SplitBillPersonScreen() {
                 </Pressable>
             </ScrollView>
         </SafeAreaView>
+    );
+}
+
+// Payment screenshots are nearly always tall phone captures. Starting from that
+// shape keeps the frame from jumping when the real proportions arrive.
+const PREVIEW_HEIGHT = 240;
+const PHONE_SCREENSHOT_ASPECT = 0.46;
+
+/**
+ * The payment screenshot, shown as itself rather than behind a button. The
+ * whole card opens the full-screen viewer, which owns zoom and retry, so a
+ * failed load here still leads somewhere useful.
+ */
+function ProofPreview({ proofPath, onPress }: { proofPath: string; onPress: () => void }) {
+    const { state } = useProofImageUrl(proofPath);
+    const [aspect, setAspect] = useState(PHONE_SCREENSHOT_ASPECT);
+    const [failed, setFailed] = useState(false);
+
+    return (
+        <Pressable
+            style={styles.proofCard}
+            onPress={onPress}
+            accessibilityRole="button"
+            accessibilityLabel={translateUiString('View payment screenshot')}
+        >
+            <View style={styles.proofFrame}>
+                {state.status === 'ready' && !failed ? (
+                    <Image
+                        source={{ uri: state.url }}
+                        style={[styles.proofImage, { aspectRatio: aspect }]}
+                        resizeMode="cover"
+                        onLoad={(e) => {
+                            const { width, height } = e.nativeEvent.source ?? {};
+                            if (width && height) setAspect(width / height);
+                        }}
+                        onError={() => setFailed(true)}
+                        accessible={false}
+                    />
+                ) : state.status === 'error' || failed ? (
+                    <Text style={styles.proofError}>{translateUiString("Couldn't load the screenshot.")}</Text>
+                ) : (
+                    <ActivityIndicator color={C.muted} />
+                )}
+            </View>
+            <View style={styles.proofFooter}>
+                <Text style={styles.proofLabel}>{translateUiString('Payment screenshot')}</Text>
+                <ChevronRight size={16} color={C.muted} />
+            </View>
+        </Pressable>
     );
 }
 
@@ -587,14 +659,27 @@ const styles = StyleSheet.create({
         paddingHorizontal: 12, paddingVertical: 12, borderRadius: 10,
         borderWidth: 1, borderColor: C.border, backgroundColor: C.surface,
     },
-    actionBtnFlex: { flex: 1 },
-    actionBtnPrimary: { backgroundColor: C.emerald, borderColor: C.emerald },
-    actionBtnPrimaryText: { color: C.bg, fontSize: 14, fontWeight: '700' },
+    actionBtnPrimary: { backgroundColor: C.emerald, borderColor: C.emerald, minHeight: 48 },
+    actionBtnPrimaryText: { color: C.bg, fontSize: 15, fontWeight: '700' },
     actionBtnText: { color: C.text, fontSize: 14, fontWeight: '500' },
-    actionBtnUndoText: { color: C.amber, fontSize: 13, fontWeight: '500' },
     actionBtnChase: { borderColor: C.amber },
     actionBtnChaseText: { color: C.amber, fontSize: 14, fontWeight: '600' },
-    approveRow: { flexDirection: 'row', gap: 8 },
     linkBtn: { alignItems: 'center', paddingVertical: 12, marginTop: 4 },
     linkBtnText: { color: C.muted, fontSize: 13, fontWeight: '500' },
+    proofCard: {
+        backgroundColor: C.surface, borderRadius: 14, overflow: 'hidden',
+        borderWidth: StyleSheet.hairlineWidth, borderColor: C.border,
+    },
+    // A darker well than the card, so the screenshot reads as a picture.
+    proofFrame: {
+        height: PREVIEW_HEIGHT + 32, paddingVertical: 16,
+        alignItems: 'center', justifyContent: 'center', backgroundColor: '#0B1220',
+    },
+    proofImage: { height: PREVIEW_HEIGHT, maxWidth: '100%', borderRadius: 10 },
+    proofError: { color: C.muted, fontSize: 13, textAlign: 'center', paddingHorizontal: 24 },
+    proofFooter: {
+        flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+        paddingHorizontal: 16, paddingVertical: 14,
+    },
+    proofLabel: { color: C.text, fontSize: 14, fontWeight: '600' },
 });

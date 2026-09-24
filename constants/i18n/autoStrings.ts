@@ -50,6 +50,7 @@ import { GIVEAWAY_TRANSLATIONS } from './giveawayStrings';
 import { CREDIT_HEALTH_TRANSLATIONS } from './creditHealthStrings';
 import { PROFILE_SCREENS_TRANSLATIONS } from './profileScreensStrings';
 import { SPLIT_PAY_TRANSLATIONS } from './splitPayStrings';
+import { SPLIT_PROOF_TRANSLATIONS } from './splitProofStrings';
 import { CREATOR_PROMO_TRANSLATIONS } from './creatorPromoStrings';
 import { REFERRAL_TRANSLATIONS } from './referralStrings';
 import { ONBOARDING_SPEND_TRANSLATIONS } from './onboardingSpendStrings';
@@ -235,6 +236,10 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     Object.assign(table, HOME_ACTIVATION_TRANSLATIONS[code]);
     // Open Banking hidden: Your accounts notes, FAQ and Cards tile (W6).
     Object.assign(table, OPEN_BANKING_HIDE_TRANSLATIONS[code]);
+    // Payment-screenshot proof flow (2026-09-24): the full-screen viewer, the
+    // person/bill screens' screenshot + cash self-report copy, the split-bill
+    // notification opt-in row, and the dashboard/list "tap to check" nudges.
+    Object.assign(table, SPLIT_PROOF_TRANSLATIONS[code]);
     return table;
 }
 
