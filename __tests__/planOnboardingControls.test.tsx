@@ -27,20 +27,22 @@ test('Done is available while a keypad is open and dismisses without submitting'
 });
 
 const dateProps = (over: Partial<React.ComponentProps<typeof DateToReachScreen>> = {}) => ({
-    picked: false, dateBig: '5 October 2026', dateSub: 'Monday · in 12 days',
+    picked: false, dateBig: 'Friday 30 October', dateSub: 'in 36 days',
     onPickDate: jest.fn(), onNotSure: jest.fn(), onBack: jest.fn(), onContinue: jest.fn(), ...over,
 });
 
 // D18: one question with one answer. The weeks slider and its weekly preview
-// are gone; until a date is picked, both the panel and the footer open the
-// calendar, and "I'm not sure" moves straight on with a four-week target.
+// are gone; until a date is picked, both the date row and the footer open the
+// calendar, and "Not sure?" moves straight on with a four-week target. The
+// question is about any money landing, not only a student loan.
 test('Pick the date opens the sheet', () => {
     const props = dateProps();
     const ui = render(<DateToReachScreen {...props} />);
-    expect(ui.getByText('When does your next student loan land?')).toBeTruthy();
+    expect(ui.getByText('When does your money land?')).toBeTruthy();
+    expect(ui.queryByText(/loan/)).toBeNull();
     expect(ui.queryByText('Each week before bills')).toBeNull();
 
-    // The panel and the footer button both read "Pick the date".
+    // The date row and the footer button both read "Pick the date".
     const picks = ui.getAllByLabelText('Pick the date');
     expect(picks).toHaveLength(2);
     for (const pick of picks) fireEvent.press(pick);
@@ -48,18 +50,18 @@ test('Pick the date opens the sheet', () => {
     expect(props.onContinue).not.toHaveBeenCalled();
 });
 
-test("I'm not sure advances", () => {
+test('Not sure advances with a four-week plan', () => {
     const props = dateProps();
     const ui = render(<DateToReachScreen {...props} />);
-    fireEvent.press(ui.getByText("I'm not sure"));
+    fireEvent.press(ui.getByText('Not sure? Plan for the next 4 weeks'));
     expect(props.onNotSure).toHaveBeenCalledTimes(1);
 });
 
 test('a picked date shows it and Continue moves on', () => {
     const props = dateProps({ picked: true });
     const ui = render(<DateToReachScreen {...props} />);
-    expect(ui.getByText('5 October 2026')).toBeTruthy();
-    expect(ui.getByText('Monday · in 12 days')).toBeTruthy();
+    expect(ui.getByText('Friday 30 October')).toBeTruthy();
+    expect(ui.getByText('in 36 days')).toBeTruthy();
     fireEvent.press(ui.getByLabelText('Continue'));
     expect(props.onContinue).toHaveBeenCalledTimes(1);
     fireEvent.press(ui.getByLabelText('Change the date'));

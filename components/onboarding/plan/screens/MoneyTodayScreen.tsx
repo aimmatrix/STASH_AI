@@ -18,21 +18,17 @@
 // 0 is a valid answer ("0 is fine if that's where you are"), so the Continue
 // gate tests for *unparseable*, never for falsy.
 //
-// One question: what is in the bank right now, loan included. The budget
-// question that used to follow it is gone (D18); the plan uses the whole
-// balance. Today's spending has already left that balance, so the spend step
-// shows it without taking it off a second time (D1 = A).
-//
-// With the budget question gone nothing keeps money aside any more, so the
-// "Keep some money aside" goal gets the same promise as "Make my money last"
-// rather than one no later step keeps.
+// One question: what is in the bank right now, and the question IS the
+// headline (every goal gets the same one; it no longer assumes a student
+// loan). The budget question that used to follow it is gone (D18); the plan
+// uses the whole balance. Today's spending has already left that balance, so
+// the spend step shows it without taking it off a second time (D1 = A).
 
 import React from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ChevronDown } from 'lucide-react-native';
 import { border, moneyFont, radius, surface, text as textToken } from '../../../../constants/designTokens';
-import type { PlanGoal } from '../types';
 import { Pressable } from '../../../Pressable';
 import { Text } from '../../../Text';
 import { TextInput } from '../../../TextInput';
@@ -46,7 +42,6 @@ export interface MoneyTodayScreenProps {
     currencySymbol: string;
     currencyCode: string;
     onOpenLocale: () => void;
-    goal?: PlanGoal;
     /** Raw text exactly as typed, so back navigation restores it verbatim. */
     balanceText: string;
     onChangeBalance: (raw: string) => void;
@@ -63,7 +58,6 @@ export function MoneyTodayScreen({
     currencySymbol,
     currencyCode,
     onOpenLocale,
-    goal,
     balanceText,
     onChangeBalance,
     balance,
@@ -97,28 +91,13 @@ export function MoneyTodayScreen({
                 >
                     <Rise>
                         <View style={p.stack10}>
-                            <Text style={p.h1}>{goal === 'control' ? 'You choose what you spend.' : 'Let’s make your money last.'}</Text>
-                            <Text style={p.body16}>How much is in your bank right now? Include what&apos;s left of your loan.</Text>
+                            <Text style={p.h1}>How much is in your bank right now?</Text>
+                            <Text style={p.body16}>Leave out any unused overdraft.</Text>
                         </View>
                     </Rise>
 
                     <Rise delay={riseDelay(1)}>
-                    <View style={p.stack8}>
-                        <View style={styles.labelRow}>
-                            <Text style={p.label}>Money you have now</Text>
-                            <Pressable
-                                onPress={onOpenLocale}
-                                hitSlop={10}
-                                style={styles.currencyChip}
-                                accessibilityRole="button"
-                                accessibilityLabel="Change currency"
-                            >
-                                <Text style={p.label} translate={false}>
-                                    {currencySymbol} {currencyCode}
-                                </Text>
-                                <ChevronDown size={12} color={textToken.primary} />
-                            </Pressable>
-                        </View>
+                    <View style={p.stack14}>
                         <View
                             style={[
                                 p.field,
@@ -140,14 +119,22 @@ export function MoneyTodayScreen({
                                 accessibilityLabel={t('Money you have now')}
                                 doneAccessory={false}
                             />
+                            <Pressable
+                                onPress={onOpenLocale}
+                                hitSlop={10}
+                                style={styles.currencyChip}
+                                accessibilityRole="button"
+                                accessibilityLabel="Change currency"
+                            >
+                                <Text style={p.labelPrimary} translate={false}>{currencyCode}</Text>
+                                <ChevronDown size={14} color={textToken.primary} />
+                            </Pressable>
                         </View>
                         {balanceBad ? (
                             <Text style={p.labelDanger}>
                                 Enter an amount to continue. 0 is fine if that&apos;s where you are.
                             </Text>
-                        ) : (
-                            <Text style={p.label}>Leave out any unused overdraft.</Text>
-                        )}
+                        ) : null}
                         <Pressable
                             onPress={onOpenAddUp}
                             hitSlop={10}
@@ -174,26 +161,22 @@ const styles = StyleSheet.create({
     // wrong for anyone whose phone region is not where their money is — a
     // student banking in GBP with an NG phone, say. The welcome chip already
     // offers the same sheet, but it is seen before the currency means
-    // anything. This repeats it next to the first amount they ever type.
-    labelRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: 12,
-    },
+    // anything. This repeats it inside the first amount they ever type.
     currencyChip: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 6,
-        height: 28,
-        paddingHorizontal: 10,
+        gap: 4,
+        height: 32,
+        paddingLeft: 10,
+        paddingRight: 8,
         borderRadius: radius.control,
         backgroundColor: surface.subtle,
         borderWidth: 1,
         borderColor: border.hairline,
     },
     symbol: { fontFamily: moneyFont, fontSize: 28, lineHeight: 34, color: textToken.secondary },
-    input: { fontFamily: moneyFont, fontSize: 30, lineHeight: 36 },
+    // Fills the field's height so a tap anywhere on it focuses the input.
+    input: { alignSelf: 'stretch', fontFamily: moneyFont, fontSize: 30, lineHeight: 36 },
     addUpLink: { alignSelf: 'flex-start', paddingTop: 2, paddingBottom: 2 },
 });
 

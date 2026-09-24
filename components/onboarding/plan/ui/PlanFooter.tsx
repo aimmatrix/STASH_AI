@@ -22,6 +22,7 @@ import {
 import { Pressable } from '../../../Pressable';
 import { Text } from '../../../Text';
 import { KeyboardDone } from './KeyboardDone';
+import { FIELD_GAP, FIELD_INSET } from './planStyles';
 
 /** Design's bottom inset for the home indicator. */
 export const FOOTER_BOTTOM = 34;
@@ -135,8 +136,9 @@ const styles = StyleSheet.create({
         borderWidth: 1,
         borderColor: 'transparent',
     },
-    buttonSpread: { justifyContent: 'space-between', paddingHorizontal: 16 },
-    spreadLead: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+    // Same grid as the fields: the label starts 16px in, border included.
+    buttonSpread: { justifyContent: 'space-between', paddingHorizontal: FIELD_INSET - 1 },
+    spreadLead: { flexDirection: 'row', alignItems: 'center', gap: FIELD_GAP },
     buttonOff: { opacity: 0.45 },
     label: { ...typeToken.button },
 });

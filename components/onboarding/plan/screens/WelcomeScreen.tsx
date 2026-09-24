@@ -4,12 +4,13 @@
 //
 // The three goals are EQUAL. They were once primary / secondary / grey, which
 // read as a ranking that does not exist — "make my money last" is not the right
-// answer, it is just the first one. They are identical rows now; the one you
-// tap lights up and carries a check for a beat before the flow moves, so the
-// tap is acknowledged on the screen you tapped rather than only by the next one
+// answer, it is just the first one. They are identical rows, left-aligned with
+// a chevron because a tap moves you on; the one you tap lights up and swaps its
+// chevron for a check for a beat before the flow moves, so the tap is
+// acknowledged on the screen you tapped rather than only by the next one
 // appearing.
 
-import { Check, ChevronDown } from 'lucide-react-native';
+import { Check, ChevronDown, ChevronRight } from 'lucide-react-native';
 import React from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -97,7 +98,7 @@ export function WelcomeScreen({
                 <Rise>
                     <View style={p.stack10}>
                         <Text style={p.h1Large}>What would you like help with?</Text>
-                        <Text style={p.body16}>Pick one. We’ll build your first plan around it.</Text>
+                        <Text style={p.body16}>Pick one. We&apos;ll build your plan around it.</Text>
                     </View>
                 </Rise>
                 <View style={p.stack10}>
@@ -107,10 +108,10 @@ export function WelcomeScreen({
                                 title={title}
                                 onPress={() => choose(goal)}
                                 variant={chosen === goal ? 'secondary' : 'grey'}
-                                spread={chosen === goal}
+                                spread
                                 trailing={chosen === goal
                                     ? <Check size={18} color={accent.light} strokeWidth={2.5} />
-                                    : undefined}
+                                    : <ChevronRight size={20} color={textToken.secondary} />}
                             />
                         </Rise>
                     ))}
@@ -118,9 +119,6 @@ export function WelcomeScreen({
             </ScrollView>
 
             <PlanFooter>
-                <Rise delay={riseDelay(4)}>
-                    <Text style={[p.label, p.center]}>Your plan first. An account later.</Text>
-                </Rise>
                 <Pressable
                     style={styles.loginRow}
                     onPress={onLogIn}
@@ -160,7 +158,7 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
         paddingHorizontal: 24,
         paddingVertical: 16,
-        gap: 28,
+        gap: 32,
     },
     loginRow: {
         flexDirection: 'row',

@@ -22,6 +22,13 @@ import {
 } from '../../../../constants/designTokens';
 import { AMBER_LINE, AMBER_TEXT, DANGER_TEXT } from './Alert';
 
+/** Where a field's icon starts, measured from its outer edge (border included). */
+export const FIELD_INSET = 16;
+/** Between a field's icon and its text. */
+export const FIELD_GAP = 12;
+/** A field's leading icon. */
+export const FIELD_ICON = 20;
+
 export const planStyles = StyleSheet.create({
     /* ---------------------------------------------------------- structure */
     screen: { flex: 1, backgroundColor: surface.screen },
@@ -111,13 +118,19 @@ export const planStyles = StyleSheet.create({
     tagText: { fontSize: 10, lineHeight: 14, fontWeight: '600', letterSpacing: 0.3 },
 
     /* ------------------------------------------------------------- fields */
+    /**
+     * Every field and field-shaped row shares one grid: with the 1px border,
+     * a 20px icon starts 16px in and the text starts 48px in (16 + 20 + 12).
+     * The code, email and password fields, the date row and the money field
+     * all line up on it, so nothing on a screen starts at its own offset.
+     */
     field: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 10,
+        gap: FIELD_GAP,
         height: control.height,
         borderRadius: radius.control,
-        paddingHorizontal: 16,
+        paddingHorizontal: FIELD_INSET - 1,
         backgroundColor: surface.card,
         borderWidth: 1,
         borderColor: border.hairline,
@@ -130,8 +143,17 @@ export const planStyles = StyleSheet.create({
     fieldFocus: { borderColor: 'rgba(16,185,129,0.6)' },
     fieldError: { borderColor: 'rgba(239,68,68,0.6)' },
     fieldInput: { flex: 1, minWidth: 0, color: textToken.bright },
-    /** The 64px currency field on Q1. */
-    fieldMoney: { height: 64, paddingHorizontal: 18 },
+    /**
+     * Typed text in a field: one size for email, password and code. It fills
+     * the box's height so a tap anywhere on the box focuses it (a centred
+     * 20pt input left dead bands that dropped the keyboard). No lineHeight —
+     * it shifts iOS input text.
+     */
+    fieldText: { alignSelf: 'stretch', fontSize: 16, fontWeight: '500', paddingHorizontal: 0, paddingVertical: 0 },
+    /** A field-shaped row with a second line (the date on Q2); grows with large text sizes. */
+    fieldTall: { height: 'auto', minHeight: 64, paddingVertical: 10 },
+    /** The 64px currency field on Q1; the right side holds the currency chip. */
+    fieldMoney: { height: 64, paddingRight: 11 },
 
     /* ------------------------------------------------------------ choices */
     checkbox: {

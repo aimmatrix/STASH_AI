@@ -49,8 +49,9 @@ describe('SpendTodayScreen', () => {
         const props = screenProps();
         const ui = render(<SpendTodayScreen {...props} />);
         expect(ui.getByText('What did you spend today?')).toBeTruthy();
-        expect(ui.getByText(/Screenshot your banking app/)).toBeTruthy();
-        expect(ui.getByText(/doesn’t keep your screenshots/)).toBeTruthy();
+        // Says that AI reads them, and that the screenshots are not kept.
+        expect(ui.getByText(/Stash's AI picks out what you spent/)).toBeTruthy();
+        expect(ui.getByText(/never the screenshot/)).toBeTruthy();
         // Only the picker's cache copies are deleted; the originals stay in
         // Photos, so the line must never say the screenshots are deleted.
         expect(ui.queryByText(/deleted/)).toBeNull();
@@ -64,7 +65,7 @@ describe('SpendTodayScreen', () => {
         expect(props.onContinue).not.toHaveBeenCalled();
     });
 
-    it('opens the privacy policy from the line under the button', () => {
+    it('opens the privacy policy from the privacy line under the question', () => {
         const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
         const ui = render(<SpendTodayScreen {...screenProps()} />);
         fireEvent.press(ui.getByText('Privacy'));

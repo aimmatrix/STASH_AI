@@ -295,10 +295,13 @@ export function AuthSocialButtons({
     onApple,
     onGoogle,
     disabled = false,
+    tall = false,
 }: {
     onApple: () => void;
     onGoogle: () => void;
     disabled?: boolean;
+    /** Full control height with button-size labels, to sit in a stack of 52px fields and buttons. */
+    tall?: boolean;
 }) {
     return (
         <View style={styles.social}>
@@ -307,12 +310,12 @@ export function AuthSocialButtons({
                     buttonType={AppleAuthentication.AppleAuthenticationButtonType.CONTINUE}
                     buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.WHITE}
                     cornerRadius={radius.control}
-                    style={styles.appleButton}
+                    style={[styles.appleButton, tall && styles.socialTall]}
                     onPress={onApple}
                 />
             ) : null}
             <Pressable
-                style={styles.googleButton}
+                style={[styles.googleButton, tall && styles.socialTall]}
                 onPress={onGoogle}
                 disabled={disabled}
                 accessibilityRole="button"
@@ -320,7 +323,7 @@ export function AuthSocialButtons({
                 accessibilityState={{ disabled }}
             >
                 <Text style={styles.googleGlyph}>G</Text>
-                <Text style={styles.googleLabel}>Continue with Google</Text>
+                <Text style={[styles.googleLabel, tall && styles.googleLabelTall]}>Continue with Google</Text>
             </Pressable>
         </View>
     );
@@ -553,6 +556,8 @@ const styles = StyleSheet.create({
         fontWeight: '600',
         color: textColor.primary,
     },
+    socialTall: { height: control.height },
+    googleLabelTall: { fontSize: typeScale.button.fontSize, lineHeight: typeScale.button.lineHeight },
 
     footer: {
         flexDirection: 'row',

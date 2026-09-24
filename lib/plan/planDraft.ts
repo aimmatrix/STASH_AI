@@ -68,8 +68,8 @@ export function emptyDraft(defaults: {
         languageCode: defaults.languageCode,
         balanceText: '',
         goal: 'last',
-        // The first session no longer builds a category budget (D18); the
-        // budget screen stays reachable from reveal's "Adjust my budget".
+        // The first session no longer builds a category budget (D18); only a
+        // draft that already built one reaches the builder, via reveal's Back.
         buildBudget: false,
         // Pre-seeded so the date screen always has something to render; the
         // student either accepts it ('target') or picks a real date ('date').

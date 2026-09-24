@@ -1,34 +1,37 @@
 // components/onboarding/plan/screens/DateToReachScreen.tsx
 //
-// Q2 of 3 — "When does your next student loan land?"
+// Q2 of 3 — "When does your money land?"
 //
-// One question with one answer: a date. Until one is picked, the panel and the
-// footer both say "Pick the date" and open the calendar. A student who does not
-// know taps "I'm not sure" and moves straight on with a four-week target
-// (dateMode 'target'); nothing on the next screens pretends that is a payday.
+// Worded for whatever the money is (a payday, a loan, an allowance), not only
+// a student loan. One question with one answer: a date. The date row is a
+// field on the same grid as the rest of the flow and ends in a chevron because
+// it opens the calendar. Until a date is picked, the row and the footer both
+// say "Pick the date". Someone who does not know taps "Not sure?" and moves
+// straight on with a four-week target (dateMode 'target'); nothing on the next
+// screens pretends that is a payday.
 //
 // The weeks slider and the weekly preview that used to sit here are gone (D18):
 // the number belongs on the reveal, once, not half-worked-out on every step.
 
-import { Calendar } from 'lucide-react-native';
+import { Calendar, ChevronRight } from 'lucide-react-native';
 import React from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { accent } from '../../../../constants/designTokens';
+import { accent, text as textToken, type as typeToken } from '../../../../constants/designTokens';
 import { Pressable } from '../../../Pressable';
 import { Text } from '../../../Text';
 import { PlanButton, PlanFooter } from '../ui/PlanFooter';
 import { StepHeader } from '../ui/StepHeader';
 import { Rise, riseDelay } from '../ui/Rise';
 import { t } from '../ui/format';
-import { planStyles as p } from '../ui/planStyles';
+import { FIELD_ICON, planStyles as p } from '../ui/planStyles';
 
 export interface DateToReachScreenProps {
     /** A real date was chosen (dateMode === 'date'), not the four-week default. */
     picked: boolean;
-    /** "5 October 2026" once picked; ignored until then. */
+    /** "Friday 30 October" once picked; ignored until then. */
     dateBig: string;
-    /** "Monday · in 28 days" once picked; ignored until then. */
+    /** "in 36 days" once picked; ignored until then. */
     dateSub: string;
     onPickDate: () => void;
     onNotSure: () => void;
@@ -59,41 +62,36 @@ export function DateToReachScreen({
             >
                 <Rise>
                     <View style={p.stack10}>
-                        <Text style={p.h1}>When does your next student loan land?</Text>
+                        <Text style={p.h1}>When does your money land?</Text>
                         <Text style={p.body16}>Your money needs to last until then.</Text>
                     </View>
                 </Rise>
 
                 <Rise delay={riseDelay(1)}>
-                <Pressable
-                    style={[p.panel, styles.datePanel]}
-                    onPress={onPickDate}
-                    accessibilityRole="button"
-                    accessibilityLabel={t(picked ? 'Change the date' : 'Pick the date')}
-                >
-                    <View style={p.iconTile}>
-                        <Calendar size={22} color={accent.light} strokeWidth={1.75} />
+                    <View style={p.stack14}>
+                        <Pressable
+                            style={[p.field, p.fieldTall]}
+                            onPress={onPickDate}
+                            accessibilityRole="button"
+                            accessibilityLabel={t(picked ? 'Change the date' : 'Pick the date')}
+                        >
+                            <Calendar size={FIELD_ICON} color={accent.light} strokeWidth={1.75} />
+                            <View style={p.rowFill}>
+                                <Text style={styles.date} translate={false}>{picked ? dateBig : t('Pick the date')}</Text>
+                                {picked ? <Text style={p.label} translate={false}>{dateSub}</Text> : null}
+                            </View>
+                            <ChevronRight size={FIELD_ICON} color={textToken.secondary} />
+                        </Pressable>
+                        <Pressable
+                            onPress={onNotSure}
+                            hitSlop={10}
+                            style={styles.link}
+                            accessibilityRole="button"
+                            accessibilityLabel="Not sure? Plan for the next 4 weeks"
+                        >
+                            <Text style={p.labelAccent}>Not sure? Plan for the next 4 weeks</Text>
+                        </Pressable>
                     </View>
-                    <View style={styles.dateText}>
-                        <Text style={p.label}>Next loan lands</Text>
-                        <Text style={p.moneyMedium} translate={false}>{picked ? dateBig : t('Pick the date')}</Text>
-                        {picked ? <Text style={p.meta} translate={false}>{dateSub}</Text> : null}
-                    </View>
-                    {picked ? <Text style={p.labelAccent}>Change</Text> : null}
-                </Pressable>
-                </Rise>
-
-                <Rise delay={riseDelay(2)}>
-                    <PlanButton
-                        title="I'm not sure"
-                        onPress={onNotSure}
-                        variant="grey"
-                        spread
-                        style={styles.notSure}
-                        trailing={
-                            <Text style={p.labelMuted}>Plan for the next 4 weeks</Text>
-                        }
-                    />
                 </Rise>
             </ScrollView>
 
@@ -105,15 +103,8 @@ export function DateToReachScreen({
 }
 
 const styles = StyleSheet.create({
-    datePanel: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 14,
-        paddingVertical: 18,
-        paddingHorizontal: 20,
-    },
-    dateText: { flex: 1, minWidth: 0, gap: 2 },
-    notSure: { height: 48 },
+    date: { ...typeToken.button, color: textToken.bright },
+    link: { alignSelf: 'flex-start', paddingVertical: 2 },
 });
 
 export default DateToReachScreen;

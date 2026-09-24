@@ -1,5 +1,5 @@
 import React from 'react';
-import { Text } from 'react-native';
+import { StyleSheet, Text, type StyleProp, type ViewStyle } from 'react-native';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import { readFileSync } from 'fs';
 import { join } from 'path';
@@ -52,8 +52,9 @@ test('the summary reads as a daily number until the date', () => {
     expect(ui.getByText('£12.50')).toBeTruthy();
     expect(ui.getByText('a day until 5 October')).toBeTruthy();
     expect(ui.queryByText(/\/ week/)).toBeNull();
-    // One unit on the screen: the heading under a daily summary is about the daily number.
-    expect(ui.getByText('Keep your daily number.')).toBeTruthy();
+    // Until the server confirms, the summary says the plan is not saved.
+    expect(ui.getByText('Not saved yet')).toBeTruthy();
+    expect(ui.getByText('Save your plan.')).toBeTruthy();
     expect(ui.queryByText(/your week/)).toBeNull();
 });
 
@@ -101,11 +102,47 @@ test('a code too short to be either kind stops signup without losing the plan', 
 test('the code field is one collapsed row until it is opened', () => {
     const ui = render(<SavePlanScreen {...props()} />);
     // Both asks used to be on screen at once; now neither is until asked for.
-    expect(ui.queryByLabelText('Your code')).toBeNull();
+    expect(ui.queryByLabelText('Friend or creator code')).toBeNull();
     expect(ui.queryByText('Have an invite code?')).toBeNull();
 
     fireEvent.press(ui.getByLabelText('Have a code?'));
-    expect(ui.getByLabelText('Your code')).toBeTruthy();
+    expect(ui.getByLabelText('Friend or creator code')).toBeTruthy();
+    expect(ui.getByText('From a friend, or a creator code for a free month of Pro.')).toBeTruthy();
+
+    // Closing it keeps what was typed on the row instead of hiding it.
+    fireEvent.press(ui.getByLabelText('Hide code'));
+    expect(ui.queryByLabelText('Friend or creator code')).toBeNull();
+    const typed = render(<SavePlanScreen {...props()} code="CREATOR01" />);
+    expect(typed.getByText('CREATOR01')).toBeTruthy();
+});
+
+// The 2026-09-24 alignment fix: the code, email and password fields are the
+// same box on the same grid, with no label above them at a third offset.
+test('the code, email and password fields share one box and carry no label above them', () => {
+    const ui = render(<SavePlanScreen {...props()} />);
+    fireEvent.press(ui.getByText('Continue with email'));
+    fireEvent.press(ui.getByLabelText('Have a code?'));
+
+    type Node = { props: { style?: StyleProp<ViewStyle> }; parent: Node | null };
+    // Walk up from the input to the bordered box that holds it.
+    const box = (label: string) => {
+        let node: Node | null = ui.getByLabelText(label) as unknown as Node;
+        while (node && !(StyleSheet.flatten(node.props.style)?.borderWidth)) node = node.parent;
+        const style = StyleSheet.flatten(node?.props.style) ?? {};
+        return { height: style.height, paddingHorizontal: style.paddingHorizontal, gap: style.gap, borderRadius: style.borderRadius };
+    };
+    const code = box('Friend or creator code');
+    expect(code.height).toBe(52);
+    expect(box('Email')).toEqual(code);
+    expect(box('Password')).toEqual(code);
+
+    for (const label of ['Your code', 'Password', 'Email']) {
+        expect(ui.queryByText(label)).toBeNull();
+    }
+    // One way back, and the account button is the footer's only primary action.
+    expect(ui.getByText('Use Apple or Google instead')).toBeTruthy();
+    expect(ui.getByText('Create account')).toBeTruthy();
+    expect(ui.queryByText('Continue with Google')).toBeNull();
 });
 
 test('an invite-shaped code is kept as a referral and released by the creator gate', async () => {
@@ -165,6 +202,18 @@ test('the auto-save latch is armed only AFTER the creator gate, never before it'
     expect(latch).toBeGreaterThan(gate);
 });
 
+test('choosing Under 13 after a failed sign-in leaves no dead retry behind', async () => {
+    mockSocial.mockResolvedValue({ error: { message: 'provider down' } });
+    const ui = render(<SavePlanScreen {...props()} />);
+    fireEvent.press(ui.getByText('Continue with Google'));
+    await waitFor(() => expect(ui.getByText('Try Google again')).toBeTruthy());
+
+    fireEvent.press(ui.getByText('Under 13?'));
+    expect(ui.getByText('Stash is for people aged 13 and over.')).toBeTruthy();
+    expect(ui.queryByText('Try Google again')).toBeNull();
+    expect(ui.queryByText(/Sign-in didn.t complete/)).toBeNull();
+});
+
 test('the under-13 escape blocks sign-up and can be taken back', () => {
     const input = props();
     const ui = render(<SavePlanScreen {...input} />);
@@ -173,7 +222,7 @@ test('the under-13 escape blocks sign-up and can be taken back', () => {
     expect(ui.getByText('Continue with Google')).toBeTruthy();
     expect(ui.getByText(/By continuing you confirm you.re 13 or over/)).toBeTruthy();
 
-    fireEvent.press(ui.getByText("I'm under 13"));
+    fireEvent.press(ui.getByText('Under 13?'));
     expect(ui.getByText('Stash is for people aged 13 and over.')).toBeTruthy();
     expect(ui.queryByText('Continue with Google')).toBeNull();
 

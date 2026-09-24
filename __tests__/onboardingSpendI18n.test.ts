@@ -1,16 +1,18 @@
 /**
  * __tests__/onboardingSpendI18n.test.ts
  *
- * The v6 onboarding copy (spend step, daily-number reveal, D18 rewording) must
- * be translated in every supported non-English language. Source-keyed i18n
- * fails silently (the English key renders), so this guards:
+ * The v6 onboarding copy (spend step, daily-number reveal, D18 rewording) and
+ * the 2026-09-24 simplified-onboarding copy (welcome goal picker, generalised
+ * money/date questions, shortened save-plan screen) must be translated in
+ * every supported non-English language. Source-keyed i18n fails silently (the
+ * English key renders), so this guards:
  *   - every source string has a non-empty, different translation in all 7;
  *   - {placeholders} survive verbatim and brand names are never translated;
  *   - the module holds no stray keys;
  *   - each source string is really rendered by one of the owning files (an
  *     edited literal would drop its translation);
- *   - every user-facing literal in the three new spend files is translated,
- *     either here or by an existing module;
+ *   - every user-facing literal in the new spend and simplified-onboarding
+ *     files is translated, either here or by an existing module;
  *   - no other registered module overrides these translations.
  */
 import { readFileSync } from 'node:fs';
@@ -40,13 +42,25 @@ const OWNERS = [
     `${PLAN}/screens/PaymentsScreen.tsx`,
     `${PLAN}/sheets/AddUpSheet.tsx`,
     `${PLAN}/sheets/HowSheet.tsx`,
+    `${PLAN}/screens/WelcomeScreen.tsx`,
+    `${PLAN}/ui/PlanField.tsx`,
     'lib/plan/planBudgetBuilder.ts',
 ];
-/** Files whose every capitalised literal must already be translatable. */
+/** Files whose every capitalised literal must already be translatable: the
+ * spend step files plus the screens simplified on 2026-09-24 (welcome goal
+ * picker, generalised money/date questions, and the shortened save-plan
+ * screen). */
 const NEW_FILES = [
     `${PLAN}/screens/SpendTodayScreen.tsx`,
     `${PLAN}/sheets/SpendReviewSheet.tsx`,
     `${PLAN}/sheets/TypeSpendSheet.tsx`,
+    `${PLAN}/screens/WelcomeScreen.tsx`,
+    `${PLAN}/screens/MoneyTodayScreen.tsx`,
+    `${PLAN}/screens/DateToReachScreen.tsx`,
+    `${PLAN}/screens/RevealScreen.tsx`,
+    `${PLAN}/screens/SavePlanScreen.tsx`,
+    `${PLAN}/ui/PlanField.tsx`,
+    `${PLAN}/ui/StepHeader.tsx`,
 ];
 
 function read(file: string): string {

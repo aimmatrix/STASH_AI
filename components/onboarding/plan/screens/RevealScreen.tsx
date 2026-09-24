@@ -9,46 +9,47 @@
 //               first, then the university's money advice service.
 //   estimate  — ONE number: what the student can spend a day until the date
 //               (D18). What they already spent today sits above it, so the
-//               number reads as "after that". If paymentsMode was 'later' the
-//               support line says the number is before rent and bills, and a
-//               quiet link goes to add them — an unknown was not silently
-//               treated as zero. No breakdown card, no second button: the
-//               sum lives in "How this is worked out" for anyone who asks.
+//               number reads as "after that". The card ends in one row with a
+//               chevron: "Add rent or bills · For a truer number" while
+//               paymentsMode is 'later' (an unknown was not silently treated
+//               as zero), or "Change rent or bills" with what was counted. No
+//               timeline, no breakdown card, no footnote: the sum lives in
+//               "How this is worked out" for anyone who asks.
 //
-// Motion: the hero card rises, the timeline fill grows once, and the daily
-// figure — the number the whole flow was building towards — counts up from
-// zero. All of it is skipped under Reduce Motion. Rise itself lives in
-// ui/Rise.tsx; every screen uses it now.
+// Motion: the hero card rises and the daily figure — the number the whole
+// flow was building towards — counts up from zero. Both are skipped under
+// Reduce Motion. Rise itself lives in ui/Rise.tsx; every screen uses it now.
 
+import { ChevronRight } from 'lucide-react-native';
 import React from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { accent, text as textToken } from '../../../../constants/designTokens';
+import { accent, border, text as textToken } from '../../../../constants/designTokens';
+import { Pressable } from '../../../Pressable';
 import { Text } from '../../../Text';
-import { STARTER_CATEGORIES, type StarterAmounts } from '../../../../lib/plan/planBudgetBuilder';
 import type { PlanResult } from '../types';
 import { PlanButton, PlanFooter } from '../ui/PlanFooter';
 import { StepHeader } from '../ui/StepHeader';
 import { Timeline } from '../ui/Timeline';
 import { formatMoney, formatNegativeMoney, t, tf } from '../ui/format';
-import { AMBER, planStyles as p } from '../ui/planStyles';
+import { AMBER, FIELD_ICON, planStyles as p } from '../ui/planStyles';
 import { MoneyCountUp } from '../ui/MoneyCountUp';
 import { Rise, RISE_STEP_MS } from '../ui/Rise';
 
 export interface RevealScreenProps {
     result: PlanResult;
-    categoryBudget?: StarterAmounts;
-    onEditCategoryBudget?: () => void;
     currencySymbol: string;
     /** "5 October". */
     endShort: string;
-    /** "until 5 October", translated. */
+    /** "until Friday 30 October", translated. */
     untilShort: string;
     /** "You spent £4.50 today", translated; null when nothing was logged. */
     spentLabel: string | null;
-    /** The one-line explanation under the hero number. */
-    supportLine: string;
-    /** Tick positions along the timeline, 0..1. */
+    /** Under the rent-or-bills row: "For a truer number" / "After the £680 in payments you added." */
+    billsLine: string;
+    /** "£40 stays outside your plan.", or null when nothing does. */
+    protectedLine: string | null;
+    /** Tick positions along the shortfall timeline, 0..1. */
     ticks: number[];
     onBack: () => void;
     onGoMoney: () => void;
@@ -61,13 +62,12 @@ export interface RevealScreenProps {
 
 export function RevealScreen({
     result,
-    categoryBudget,
-    onEditCategoryBudget,
     currencySymbol,
     endShort,
     untilShort,
     spentLabel,
-    supportLine,
+    billsLine,
+    protectedLine,
     ticks,
     onBack,
     onGoMoney,
@@ -178,7 +178,7 @@ export function RevealScreen({
                             {spentLabel ? <Text style={p.body16} translate={false}>{spentLabel}</Text> : null}
                         </View>
                         <Rise>
-                            <View style={[p.card, styles.heroCard, styles.heroCardWide]}>
+                            <View style={[p.card, styles.numberCard]}>
                                 <View style={styles.heroAmountRow}>
                                     <MoneyCountUp
                                         value={result.daily ?? null}
@@ -187,47 +187,36 @@ export function RevealScreen({
                                     />
                                     <Text style={styles.perDay}>a day</Text>
                                 </View>
-                                <Text style={p.bodyStrong} translate={false}>{untilShort}</Text>
-                                <Text style={p.labelPrimary} translate={false}>{supportLine}</Text>
-                                <Timeline
-                                    startLabel={t('Today')}
-                                    endLabel={endShort}
-                                    hasEnd
-                                    ticks={ticks}
-                                    animate
-                                />
+                                <Text style={[p.bodyStrong, styles.until]} translate={false}>{untilShort}</Text>
+                                {protectedLine ? <Text style={[p.label, styles.until]} translate={false}>{protectedLine}</Text> : null}
+                                <Pressable
+                                    style={styles.billsRow}
+                                    onPress={onGoPayments}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={result.beforeBills ? 'Add rent or bills' : 'Change rent or bills'}
+                                    // The label replaces the children for VoiceOver; the line under it is the hint.
+                                    accessibilityHint={billsLine}
+                                >
+                                    <View style={p.rowFill}>
+                                        <Text style={p.bodyStrong} translate={false}>
+                                            {t(result.beforeBills ? 'Add rent or bills' : 'Change rent or bills')}
+                                        </Text>
+                                        <Text style={p.label} translate={false}>{billsLine}</Text>
+                                    </View>
+                                    <ChevronRight size={FIELD_ICON} color={textToken.secondary} />
+                                </Pressable>
                             </View>
                         </Rise>
 
-                        <Text
-                            style={[p.labelAccent, styles.quietLink]}
-                            onPress={onGoPayments}
-                            accessibilityRole="button"
-                            translate={false}
-                        >
-                            {t(result.beforeBills ? 'Add rent or bills' : 'Change rent or bills')}
-                        </Text>
-
-                        {categoryBudget ? <View style={p.stack10}>
-                            <Text style={p.bodyStrong}>Your spending breakdown</Text>
-                            <Text style={p.label} translate={false}>{tf('For today to {date}', { '{date}': endShort })}</Text>
-                            <View style={[p.card, p.list]}>
-                                {STARTER_CATEGORIES.map(({ category, label }, index) => (
-                                    <BreakdownRow key={category} first={index === 0} label={label} value={formatMoney(categoryBudget[category], currencySymbol)} />
-                                ))}
-                            </View>
-                            {onEditCategoryBudget ? <PlanButton title="Adjust my budget" onPress={onEditCategoryBudget} variant="grey" /> : null}
-                        </View> : null}
-                        <Text style={p.label}>
-                            For food, everyday spending and anything else you haven&apos;t set aside.
-                        </Text>
-                        <Text
-                            style={[p.labelAccent, styles.quietLink]}
+                        <Pressable
                             onPress={onOpenHow}
+                            hitSlop={10}
+                            style={styles.quietLink}
                             accessibilityRole="button"
+                            accessibilityLabel="How this is worked out"
                         >
-                            How this is worked out
-                        </Text>
+                            <Text style={p.labelAccent}>How this is worked out</Text>
+                        </Pressable>
                     </>
                 ) : null}
             </ScrollView>
@@ -306,6 +295,18 @@ const styles = StyleSheet.create({
     heroSub: { fontSize: 15, lineHeight: 22, color: textToken.primary },
     heroAmountRow: { flexDirection: 'row', alignItems: 'baseline', gap: 10 },
     perDay: { fontSize: 15, lineHeight: 22, color: textToken.secondary },
+    // The number card: the rent-or-bills row is its last line, so no bottom padding.
+    numberCard: { paddingTop: 22, paddingHorizontal: 20 },
+    until: { marginTop: 6 },
+    billsRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        minHeight: 64,
+        marginTop: 18,
+        borderTopWidth: 1,
+        borderTopColor: border.divider,
+    },
     valueAmber: { color: AMBER.text },
     valueAccent: { color: accent.light },
     quietLink: { alignSelf: 'flex-start', paddingVertical: 8 },

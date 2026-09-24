@@ -10,10 +10,9 @@
 // checkbox, both of which had to be answered before the sign-in buttons came
 // alive. That is two forms in front of a decision the student already made on
 // the previous screen. It is now ONE sentence stating what continuing means,
-// sitting directly above the buttons, plus a quiet way out for anyone under 13
-// — so the affirmation is still explicit and still refusable, without gating.
-// Both must be set before ANY method — Apple included — is enabled. "No" shows
-// the ineligible card and leaves the estimate one screen back.
+// sitting directly under the buttons and ending in an "Under 13?" way out — so
+// the affirmation is still explicit and still refusable, without gating.
+// "Under 13?" shows the ineligible card and leaves the estimate one screen back.
 //
 // Codes: ONE field, labelled "Have a code?", collapsed until tapped. There were
 // two asks here — a five-part creator panel and a separate invite-code link —
@@ -21,43 +20,57 @@
 // verified without an account, so both are just held with the plan. See
 // captureCode for how the typed string is routed once there is one.
 //
+// Layout (2026-09-24): every field and button here shares one outer edge and
+// one inner grid (planStyles.field: icon 16px in, text 48px in). The closed
+// "Have a code?" row and the open code field are the same box, so opening it
+// moves nothing; there are no labels above fields to start at a third offset.
+// Apple, Google and "Continue with email" are three equal 52px buttons at the
+// bottom of the scroll content, not in the footer, so the keyboard never
+// squeezes the code field between them. The footer holds only the one primary
+// action a state has (Create account, Save my plan, a retry) and the log-in
+// line.
+//
 // One subtlety: the statement scan may have established an ANONYMOUS Supabase
 // session before we got here. Signing up on top of it would attach the plan to
 // the wrong identity, so `onBeforeAuth` signs it out first. The draft lives on
 // the device, so nothing is lost by doing so.
 
-import { ChevronDown, ChevronUp, Gift, Lock, Mail } from 'lucide-react-native';
-import React, { useState } from 'react';
+import { Check, ChevronDown, ChevronUp, Gift, Lock, Mail } from 'lucide-react-native';
+import React, { useRef, useState } from 'react';
 import { KeyboardAvoidingView, Linking, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { accent, text as textToken } from '../../../../constants/designTokens';
+import { accent, text as textToken, type as typeToken } from '../../../../constants/designTokens';
 import { LEGAL_URLS } from '../../../../constants/Legal';
 import { useAuth } from '../../../../context/AuthContext';
 import { Analytics } from '../../../../lib/analytics';
-import { friendlySignUpError, isValidEmail, isValidPassword } from '../../../../lib/authValidation';
+import { describePassword, friendlySignUpError, isValidEmail, isValidPassword } from '../../../../lib/authValidation';
 import { clampCodeInput } from '../../../../lib/plan/planDraft';
 import { supabase } from '../../../../lib/supabase';
 import { Pressable } from '../../../Pressable';
 import { Text } from '../../../Text';
+import type { TextInput } from '../../../TextInput';
 import {
-    AuthDivider,
     AuthError,
-    AuthField,
     AuthInlineLink,
     AuthSocialButtons,
 } from '../../../auth/AuthUI';
 import { AlertText, alertTextStyles, Alert as PlanAlert } from '../ui/Alert';
 import { PlanButton, PlanFooter } from '../ui/PlanFooter';
+import { PlanField } from '../ui/PlanField';
 import { StepHeader } from '../ui/StepHeader';
-import { tf } from '../ui/format';
-import { planStyles as p } from '../ui/planStyles';
+import { t, tf } from '../ui/format';
+import { FIELD_ICON, planStyles as p } from '../ui/planStyles';
 
 import { capturePendingReferralCode, getPendingReferralCode } from '../../../../lib/referral';
+
+/** Long enough for the keyboard's frame change to resize the body first. */
+const KEYBOARD_SETTLE_MS = Platform.OS === 'ios' ? 280 : 120;
 
 export interface SavePlanScreenProps {
     /** "£12.50" a day, or the shortfall — already formatted and bidi-isolated. */
     dailyLabel: string;
     shortfall?: boolean;
+    /** Rent and bills were skipped: the number is before them, and the summary says so. */
     beforeBills?: boolean;
     /** "5 October". */
     endShort: string;
@@ -126,7 +139,7 @@ export function SavePlanScreen({
 
     const [showCode, setShowCode] = useState(false);
     const [codeError, setCodeError] = useState<string | null>(null);
-    // Set only by the "I'm under 13" escape — continuing IS the affirmation.
+    // Set only by the "Under 13?" escape — continuing IS the affirmation.
     const [underAge, setUnderAge] = useState(false);
     const [showEmailForm, setShowEmailForm] = useState(false);
     // Seeded from the draft: the confirm card and Resend must still work after
@@ -142,6 +155,20 @@ export function SavePlanScreen({
 
     const gateOk = !underAge;
     const canSubmitEmail = gateOk && isValidEmail(email) && isValidPassword(password);
+    const passwordHint = describePassword(password);
+
+    // The field being typed in (or refused) moves to the top of what the
+    // keyboard leaves visible, once the keyboard has resized the body.
+    // Offsets are measured on direct children of the scroll content.
+    const scrollRef = useRef<ScrollView>(null);
+    const passwordRef = useRef<TextInput>(null);
+    const fieldsY = useRef(0);
+    const codeY = useRef(0);
+    const reveal = (y: React.MutableRefObject<number>) => () => {
+        const go = () => scrollRef.current?.scrollTo({ y: Math.max(0, y.current - 12), animated: true });
+        requestAnimationFrame(go);
+        setTimeout(go, KEYBOARD_SETTLE_MS);
+    };
 
     /**
      * One field, two kinds of code. Neither can be checked while signed out, so
@@ -163,10 +190,12 @@ export function SavePlanScreen({
         const typed = code.trim().toUpperCase();
         if (!typed) return true;
         if (typed.length < 4) {
-            // The error lives inside the drawer, so a refusal has to open it —
-            // otherwise sign-up just silently does nothing.
+            // The error lives inside the drawer, so a refusal has to open it
+            // and bring it into view — otherwise sign-up just silently does
+            // nothing, or says why somewhere under the keyboard.
             setShowCode(true);
             setCodeError('Codes are at least 4 characters. Check it, or leave it blank to continue.');
+            reveal(codeY)();
             return false;
         }
         setCodeError(null);
@@ -249,6 +278,95 @@ export function SavePlanScreen({
     };
 
     const busyOrSaving = busy !== null || saving;
+    // Signed out and not waiting on an email link: the sign-in choices show.
+    const choosing = !signedIn && !awaitingConfirm && !underAge;
+    const emailForm = choosing && showEmailForm;
+
+    // AuthError renders untranslated; the known messages are translated here
+    // and a raw provider message passes through unchanged.
+    const errorNode = error ? <AuthError message={t(error)} /> : null;
+
+    const codeBlock = (
+        <View
+            style={[p.stack8, !emailForm && styles.pushDown]}
+            onLayout={(e) => { codeY.current = e.nativeEvent.layout.y; }}
+        >
+            {showCode ? (
+                <PlanField
+                    icon={Gift}
+                    active
+                    error={!!codeError}
+                    value={code}
+                    onChangeText={(value: string) => {
+                        onChangeCode?.(clampCodeInput(value));
+                        setCodeError(null);
+                    }}
+                    placeholder="Friend or creator code"
+                    autoCapitalize="characters"
+                    autoCorrect={false}
+                    maxLength={32}
+                    editable={!busyOrSaving}
+                    returnKeyType="done"
+                    onFocus={reveal(codeY)}
+                    trailing={(
+                        <Pressable
+                            onPress={() => setShowCode(false)}
+                            hitSlop={12}
+                            accessibilityRole="button"
+                            accessibilityState={{ expanded: true }}
+                            accessibilityLabel="Hide code"
+                        >
+                            <ChevronUp size={FIELD_ICON} color={accent.light} />
+                        </Pressable>
+                    )}
+                />
+            ) : (
+                <Pressable
+                    style={p.field}
+                    onPress={() => setShowCode(true)}
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: false }}
+                    accessibilityLabel="Have a code?"
+                >
+                    <Gift size={FIELD_ICON} color={textToken.secondary} strokeWidth={1.75} />
+                    {code ? (
+                        <Text style={[p.rowFill, styles.fieldLabel]} translate={false} numberOfLines={1}>{code}</Text>
+                    ) : (
+                        <Text style={[p.rowFill, styles.fieldLabel]}>Have a code?</Text>
+                    )}
+                    <ChevronDown size={FIELD_ICON} color={textToken.secondary} />
+                </Pressable>
+            )}
+            {showCode ? (
+                <Text style={p.label}>From a friend, or a creator code for a free month of Pro.</Text>
+            ) : null}
+            {codeError ? <AuthError message={t(codeError)} /> : null}
+        </View>
+    );
+
+    const consentLine = (
+        <Text style={[p.meta, p.center, styles.consentLine]}>
+            By continuing you confirm you&apos;re 13 or over and agree to the{' '}
+            <AuthInlineLink onPress={() => void Linking.openURL(LEGAL_URLS.terms)}>
+                Terms of Service
+            </AuthInlineLink>
+            {' '}and{' '}
+            <AuthInlineLink onPress={() => void Linking.openURL(LEGAL_URLS.privacy)}>
+                Privacy Policy
+            </AuthInlineLink>.{' '}
+            <AuthInlineLink
+                onPress={() => {
+                    if (busyOrSaving) return;
+                    // A failed sign-in's alert and retry button mean nothing once under 13.
+                    setUnderAge(true);
+                    setAuthFailed(false);
+                    setError(null);
+                }}
+            >
+                Under 13?
+            </AuthInlineLink>
+        </Text>
+    );
 
     return (
         <View style={p.screen}>
@@ -260,6 +378,7 @@ export function SavePlanScreen({
                 behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
             >
                 <ScrollView
+                    ref={scrollRef}
                     style={p.scroll}
                     contentContainerStyle={[p.scrollContent, styles.content]}
                     keyboardShouldPersistTaps="handled"
@@ -267,23 +386,18 @@ export function SavePlanScreen({
                 >
                     {/* Summary — stays "not saved yet" until the server confirms. */}
                     <View style={[p.panel, styles.summary]}>
-                        <View style={styles.summaryText}>
-                            <Text style={p.label}>Your plan · not saved yet</Text>
-                            <View style={p.rowBaseline}>
-                                <Text style={p.moneyMedium} translate={false}>{dailyLabel}</Text>
-                                <Text style={[p.label, styles.summaryUnit]} translate={false}>
-                                    {shortfall ? tf('short by {date}', { '{date}': endShort }) : tf('a day until {date}', { '{date}': endShort })}
-                                </Text>
-                            </View>
-                            {beforeBills ? <Text style={p.labelAmber}>Before rent and bills</Text> : null}
+                        <Text style={p.label}>Not saved yet</Text>
+                        <View style={p.rowBaseline}>
+                            <Text style={p.moneyMedium} translate={false}>{dailyLabel}</Text>
+                            <Text style={[p.label, styles.summaryUnit]} translate={false}>
+                                {shortfall ? tf('short by {date}', { '{date}': endShort }) : tf('a day until {date}', { '{date}': endShort })}
+                            </Text>
                         </View>
-                        <Text style={p.labelAccent} onPress={() => { if (!busyOrSaving) onViewPlan(); }} accessibilityRole="button">
-                            View
-                        </Text>
+                        {beforeBills ? <Text style={p.labelAmber}>Before rent and bills</Text> : null}
                     </View>
 
                     <View style={p.stack10}>
-                        <Text style={p.h1}>Keep your daily number.</Text>
+                        <Text style={p.h1}>Save your plan.</Text>
                         {signedIn ? (
                             <Text style={p.body16} translate={false}>
                                 {tf(
@@ -292,9 +406,7 @@ export function SavePlanScreen({
                                 )}
                             </Text>
                         ) : (
-                            <Text style={p.body16}>
-                                Create an account to save your plan and update it as you go.
-                            </Text>
+                            <Text style={p.body16}>Create an account to keep it.</Text>
                         )}
                     </View>
 
@@ -358,154 +470,107 @@ export function SavePlanScreen({
                         </View>
                     ) : null}
 
-                    {!signedIn && !awaitingConfirm ? (
-                        <>
-                            {underAge ? (
-                                <View style={[p.card, styles.ineligibleCard]}>
-                                    <Text style={p.bodyStrong}>
-                                        Stash is for people aged 13 and over.
-                                    </Text>
-                                    <Text style={p.label}>
-                                        You can&apos;t create an account yet. Your daily number stays on
-                                        the previous screen for as long as you keep the app open.
-                                    </Text>
-                                    <PlanButton
-                                        title="Back to my number"
-                                        onPress={() => { if (!busyOrSaving) onViewPlan(); }}
-                                        variant="quiet"
-                                        style={styles.confirmQuiet}
-                                    />
-                                    <PlanButton
-                                        title="I'm 13 or over after all"
-                                        onPress={() => setUnderAge(false)}
-                                        variant="quiet"
-                                        style={styles.confirmQuiet}
-                                    />
-                                </View>
-                            ) : (
-                                <>
-                                    <View style={p.stack14}>
-                                        <Pressable
-                                            style={styles.codeRow}
-                                            onPress={() => setShowCode((open) => !open)}
-                                            accessibilityRole="button"
-                                            accessibilityState={{ expanded: showCode }}
-                                            accessibilityLabel="Have a code?"
-                                        >
-                                            <Gift size={18} color={showCode ? accent.light : textToken.secondary} strokeWidth={1.75} />
-                                            <View style={p.rowFill}>
-                                                <Text style={showCode ? p.labelAccent : p.labelPrimary}>Have a code?</Text>
-                                                {showCode ? null : (
-                                                    <Text style={p.meta}>From a friend, or a creator</Text>
-                                                )}
-                                            </View>
-                                            {showCode
-                                                ? <ChevronUp size={16} color={accent.light} />
-                                                : <ChevronDown size={16} color={textToken.secondary} />}
-                                        </Pressable>
-
-                                        {showCode ? (
-                                            <View style={p.stack8}>
-                                                <AuthField
-                                                    label="Your code"
-                                                    icon={Gift}
-                                                    value={code}
-                                                    onChangeText={(value: string) => {
-                                                        onChangeCode?.(clampCodeInput(value));
-                                                        setCodeError(null);
-                                                    }}
-                                                    placeholder="e.g. CREATOR01"
-                                                    autoCapitalize="characters"
-                                                    autoCorrect={false}
-                                                    maxLength={32}
-                                                    editable={!busyOrSaving}
-                                                />
-                                                <Text style={p.meta}>
-                                                    A friend&apos;s invite code, or a creator code for a free month of
-                                                    Pro. We&apos;ll work out which it is and keep it with your plan while
-                                                    you create your account.
-                                                </Text>
-                                                {codeError ? <AuthError message={codeError} /> : null}
-                                            </View>
-                                        ) : null}
-                                    </View>
-
-                                    <View style={styles.methods}>
-                                        <AuthSocialButtons
-                                            onApple={() => void handleSocial('apple')}
-                                            onGoogle={() => void handleSocial('google')}
-                                            disabled={busyOrSaving}
-                                        />
-                                    </View>
-
-                                    {!showEmailForm ? (
-                                        <PlanButton
-                                            title="Continue with email"
-                                            onPress={() => { if (gateOk) setShowEmailForm(true); }}
-                                            variant="quiet"
-                                            disabled={!gateOk}
-                                            style={styles.emailToggle}
-                                        />
-                                    ) : null}
-
-                                    <Text style={[p.meta, p.center, styles.consentLine]}>
-                                        By continuing you confirm you&apos;re 13 or over and agree to the{' '}
-                                        <AuthInlineLink onPress={() => void Linking.openURL(LEGAL_URLS.terms)}>
-                                            Terms of Service
-                                        </AuthInlineLink>
-                                        {' '}and{' '}
-                                        <AuthInlineLink onPress={() => void Linking.openURL(LEGAL_URLS.privacy)}>
-                                            Privacy Policy
-                                        </AuthInlineLink>.
-                                    </Text>
-
-                                    <PlanButton
-                                        title="I'm under 13"
-                                        onPress={() => setUnderAge(true)}
-                                        variant="quiet"
-                                    />
-
-                                    {showEmailForm && gateOk ? (
-                                        <>
-                                            <AuthDivider />
-                                            <View style={p.stack14}>
-                                                <AuthField
-                                                    label="Email"
-                                                    icon={Mail}
-                                                    value={email}
-                                                    onChangeText={(v: string) => { setEmail(v); onSignupEmailChange(v); setError(null); }}
-                                                    keyboardType="email-address"
-                                                    autoCapitalize="none"
-                                                    autoCorrect={false}
-                                                    autoComplete="email"
-                                                    placeholder="you@example.com"
-                                                />
-                                                <AuthField
-                                                    label="Password"
-                                                    icon={Lock}
-                                                    secure
-                                                    value={password}
-                                                    onChangeText={(v: string) => { setPassword(v); setError(null); }}
-                                                    autoCapitalize="none"
-                                                    autoComplete="new-password"
-                                                    placeholder="At least 8 characters"
-                                                    returnKeyType="go"
-                                                    onSubmitEditing={() => void handleEmail()}
-                                                />
-                                                <PlanButton
-                                                    title="Create account"
-                                                    onPress={() => void handleEmail()}
-                                                    disabled={!canSubmitEmail || busyOrSaving}
-                                                />
-                                            </View>
-                                        </>
-                                    ) : null}
-                                </>
-                            )}
-                        </>
+                    {!signedIn && !awaitingConfirm && underAge ? (
+                        <View style={[p.card, styles.ineligibleCard]}>
+                            <Text style={p.bodyStrong}>
+                                Stash is for people aged 13 and over.
+                            </Text>
+                            <Text style={p.label}>
+                                You can&apos;t create an account yet. Your daily number stays on
+                                the previous screen for as long as you keep the app open.
+                            </Text>
+                            <PlanButton
+                                title="Back to my number"
+                                onPress={() => { if (!busyOrSaving) onViewPlan(); }}
+                                variant="quiet"
+                                style={styles.confirmQuiet}
+                            />
+                            <PlanButton
+                                title="I'm 13 or over after all"
+                                onPress={() => setUnderAge(false)}
+                                variant="quiet"
+                                style={styles.confirmQuiet}
+                            />
+                        </View>
                     ) : null}
 
-                    {error ? <AuthError message={error} /> : null}
+                    {emailForm ? (
+                        <View
+                            style={p.stack12}
+                            onLayout={(e) => { fieldsY.current = e.nativeEvent.layout.y; }}
+                        >
+                            <PlanField
+                                icon={Mail}
+                                value={email}
+                                onChangeText={(v: string) => { setEmail(v); onSignupEmailChange(v); setError(null); }}
+                                keyboardType="email-address"
+                                autoCapitalize="none"
+                                autoCorrect={false}
+                                autoComplete="email"
+                                placeholder="Email"
+                                returnKeyType="next"
+                                // Keep the keyboard up on the way to the password, as login/signup do.
+                                submitBehavior="submit"
+                                onSubmitEditing={() => passwordRef.current?.focus()}
+                                onFocus={reveal(fieldsY)}
+                                trailing={isValidEmail(email) ? <Check size={FIELD_ICON} color={accent.light} /> : null}
+                            />
+                            <PlanField
+                                ref={passwordRef}
+                                icon={Lock}
+                                secure
+                                value={password}
+                                onChangeText={(v: string) => { setPassword(v); setError(null); }}
+                                autoCapitalize="none"
+                                autoComplete="new-password"
+                                placeholder="Password"
+                                returnKeyType="go"
+                                onSubmitEditing={() => void handleEmail()}
+                                onFocus={reveal(fieldsY)}
+                            />
+                            {/* While typing, the one rule still unmet (length, capital, number, symbol). */}
+                            {password.length > 0 && !passwordHint.satisfied ? (
+                                <Text style={p.label}>{passwordHint.message}</Text>
+                            ) : null}
+                            {errorNode}
+                        </View>
+                    ) : null}
+
+                    {choosing ? codeBlock : null}
+
+                    {choosing && !emailForm ? (
+                        <View style={p.stack12}>
+                            <AuthSocialButtons
+                                tall
+                                onApple={() => void handleSocial('apple')}
+                                onGoogle={() => void handleSocial('google')}
+                                disabled={busyOrSaving}
+                            />
+                            <PlanButton
+                                title="Continue with email"
+                                icon={<Mail size={18} color={textToken.primary} />}
+                                onPress={() => { setShowEmailForm(true); setAuthFailed(false); setError(null); }}
+                                variant="grey"
+                                disabled={busyOrSaving}
+                            />
+                            {errorNode}
+                            {consentLine}
+                        </View>
+                    ) : null}
+
+                    {emailForm ? (
+                        <View style={[p.stack8, styles.pushDown]}>
+                            <PlanButton
+                                title="Use Apple or Google instead"
+                                onPress={() => { setShowEmailForm(false); setError(null); }}
+                                variant="quiet"
+                                disabled={busyOrSaving}
+                            />
+                            {consentLine}
+                        </View>
+                    ) : null}
+
+                    {choosing ? null : errorNode}
                 </ScrollView>
 
                 <PlanFooter>
@@ -537,6 +602,13 @@ export function SavePlanScreen({
                             />
                         </>
                     ) : null}
+                    {emailForm && !saveFailed && !authFailed ? (
+                        <PlanButton
+                            title="Create account"
+                            onPress={() => void handleEmail()}
+                            disabled={!canSubmitEmail || busyOrSaving}
+                        />
+                    ) : null}
                     <Text style={[p.label, p.center]} onPress={() => { if (!busyOrSaving) onLogIn(); }} accessibilityRole="link">
                         Already have an account? <Text style={p.labelAccent}>Log in</Text>
                     </Text>
@@ -548,31 +620,20 @@ export function SavePlanScreen({
 
 
 const styles = StyleSheet.create({
-    content: { gap: 20, paddingTop: 12 },
-    summary: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 12,
-        paddingVertical: 14,
-        paddingHorizontal: 16,
-    },
-    summaryText: { flex: 1, gap: 2 },
+    // flexGrow, never flex: 1 — flex on a ScrollView's content container stops it scrolling.
+    content: { flexGrow: 1, paddingTop: 12 },
+    summary: { gap: 2, paddingVertical: 14, paddingHorizontal: 16 },
     summaryUnit: { marginLeft: 6 },
+    // The first of the bottom-anchored group: takes the free space above it,
+    // none once the keyboard has taken the room.
+    pushDown: { marginTop: 'auto' },
+    fieldLabel: { ...typeToken.button, fontWeight: '500', color: textToken.primary },
     confirmCard: { padding: 20, gap: 12 },
     confirmTitle: { fontSize: 18, lineHeight: 24, fontWeight: '600', color: textToken.primary },
     confirmAction: { height: 44 },
     confirmQuiet: { height: 36 },
     ineligibleCard: { padding: 16, gap: 8 },
-    consentLine: { paddingHorizontal: 12 },
-    codeRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 12,
-        minHeight: 44,
-        paddingVertical: 6,
-    },
-    methods: { width: '100%' },
-    emailToggle: { height: 40 },
+    consentLine: { paddingHorizontal: 8 },
 });
 
 export default SavePlanScreen;

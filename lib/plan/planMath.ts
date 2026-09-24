@@ -52,10 +52,19 @@ export function daysBetweenIso(a: string, b: string): number {
 
 /** "5 October" — day and month, no year, no leading zero. */
 export function formatDayMonth(iso: string, locale = 'en-GB'): string {
+    return formatDate(iso, locale, { day: 'numeric', month: 'long' });
+}
+
+/** "Friday 30 October" — the weekday first, still no year. */
+export function formatWeekdayDayMonth(iso: string, locale = 'en-GB'): string {
+    return formatDate(iso, locale, { weekday: 'long', day: 'numeric', month: 'long' });
+}
+
+function formatDate(iso: string, locale: string, options: Intl.DateTimeFormatOptions): string {
     const d = parseLocalDate(iso);
     if (Number.isNaN(d.getTime())) return iso;
     try {
-        return new Intl.DateTimeFormat(locale === 'en' ? 'en-GB' : locale, { day: 'numeric', month: 'long' }).format(d);
+        return new Intl.DateTimeFormat(locale === 'en' ? 'en-GB' : locale, options).format(d);
     } catch {
         return iso;
     }

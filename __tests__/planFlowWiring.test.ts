@@ -19,7 +19,7 @@
  * seams mocked, and checks what the student actually gets: which scan outcomes
  * use up the free scan, that a stray backdrop tap never loses scanned rows,
  * that a scan still starting is dropped when the student moves on, that
- * Nothing yet and a typed spend reach the reveal, that I'm not sure moves on
+ * Nothing yet and a typed spend reach the reveal, that "Not sure?" moves on
  * to the spend step, and that a draft saved before Apple/Google sign-in saves
  * itself when the real session lands.
  */
@@ -303,10 +303,10 @@ describe('PlanOnboardingFlow spend step', () => {
         fireEvent.press(ui.getByLabelText('Choose screenshots'));
         await waitFor(() => expect(mockPrepare).toHaveBeenCalledTimes(1));
         fireEvent.press(ui.getByLabelText('Back'));
-        await waitFor(() => ui.getByText('When does your next student loan land?'));
+        await waitFor(() => ui.getByText('When does your money land?'));
         await act(async () => { finishPrepare(true); });
         expect(mockPick).not.toHaveBeenCalled();
-        expect(ui.getByText('When does your next student loan land?')).toBeTruthy();
+        expect(ui.getByText('When does your money land?')).toBeTruthy();
     });
 
     it('Nothing yet lands on the reveal with no spent line, payments later', async () => {
@@ -340,11 +340,11 @@ describe('PlanOnboardingFlow spend step, leaving it', () => {
         fireEvent.press(ui.getByLabelText('Choose screenshots'));
         await waitFor(() => expect(mockPick).toHaveBeenCalledTimes(1));
         fireEvent.press(ui.getByLabelText('Back'));
-        await waitFor(() => ui.getByText('When does your next student loan land?'));
+        await waitFor(() => ui.getByText('When does your money land?'));
         await act(async () => { finishPick(PICKED); });
         expect(mockScanSpend).not.toHaveBeenCalled();
         expect(mockDeleteCopies).toHaveBeenCalledWith(['file:///cache/a.jpg']);
-        expect(ui.getByText('When does your next student loan land?')).toBeTruthy();
+        expect(ui.getByText('When does your money land?')).toBeTruthy();
     });
 
     it('drops a scan problem once the student has moved on', async () => {
@@ -400,9 +400,9 @@ describe('PlanOnboardingFlow step tracking across a remount', () => {
 });
 
 describe('PlanOnboardingFlow date step', () => {
-    it("I'm not sure moves on to the spend step with a four-week target", async () => {
+    it('Not sure moves on to the spend step with a four-week target', async () => {
         const ui = await renderFlow(storedDraft({ screen: 'date', dateMode: 'target' }));
-        fireEvent.press(ui.getByText("I'm not sure"));
+        fireEvent.press(ui.getByText('Not sure? Plan for the next 4 weeks'));
         await waitFor(() => ui.getByText('What did you spend today?'));
         await waitFor(() => expect(lastWritten()).toMatchObject({ screen: 'spend', dateMode: 'target' }));
     });

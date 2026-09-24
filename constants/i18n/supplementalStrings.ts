@@ -9,6 +9,10 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    // Sign-up password rules (lib/authValidation), onboarding save step + signup — 2026-09-24
+    "Add an uppercase letter": "أضف حرفًا كبيرًا",
+    "Add a number": "أضف رقمًا",
+    "Add a symbol": "أضف رمزًا",
     // Accounts: main account counted twice — 2026-09-24
     "{account} may be your main account counted twice. It adds {amount} to your total.": "قد يكون {account} حسابك الرئيسي محسوبًا مرتين. يضيف {amount} إلى إجماليك.",
     "Remove it": "أزِله",
@@ -3255,6 +3259,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "أنت مدين بمبلغ {amount}",
   },
   "de": {
+    // Sign-up password rules (lib/authValidation), onboarding save step + signup — 2026-09-24
+    "Add an uppercase letter": "Füge einen Großbuchstaben hinzu",
+    "Add a number": "Füge eine Zahl hinzu",
+    "Add a symbol": "Füge ein Sonderzeichen hinzu",
     // Accounts: main account counted twice — 2026-09-24
     "{account} may be your main account counted twice. It adds {amount} to your total.": "{account} könnte dein Hauptkonto sein, doppelt gezählt. Es erhöht deinen Gesamtbetrag um {amount}.",
     "Remove it": "Entfernen",
@@ -6506,6 +6514,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Du schuldest {amount}",
   },
   "fr": {
+    // Sign-up password rules (lib/authValidation), onboarding save step + signup — 2026-09-24
+    "Add an uppercase letter": "Ajoute une majuscule",
+    "Add a number": "Ajoute un chiffre",
+    "Add a symbol": "Ajoute un symbole",
     // Accounts: main account counted twice — 2026-09-24
     "{account} may be your main account counted twice. It adds {amount} to your total.": "{account} est peut-être ton compte principal compté deux fois. Il ajoute {amount} à ton total.",
     "Remove it": "Le supprimer",
@@ -9758,6 +9770,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Tu dois {amount}",
   },
   "es": {
+    // Sign-up password rules (lib/authValidation), onboarding save step + signup — 2026-09-24
+    "Add an uppercase letter": "Añade una letra mayúscula",
+    "Add a number": "Añade un número",
+    "Add a symbol": "Añade un símbolo",
     // Accounts: main account counted twice — 2026-09-24
     "{account} may be your main account counted twice. It adds {amount} to your total.": "{account} puede ser tu cuenta principal contada dos veces. Suma {amount} a tu total.",
     "Remove it": "Quitarla",
@@ -13010,6 +13026,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Debes {amount}",
   },
   "it": {
+    // Sign-up password rules (lib/authValidation), onboarding save step + signup — 2026-09-24
+    "Add an uppercase letter": "Aggiungi una lettera maiuscola",
+    "Add a number": "Aggiungi un numero",
+    "Add a symbol": "Aggiungi un simbolo",
     // Accounts: main account counted twice — 2026-09-24
     "{account} may be your main account counted twice. It adds {amount} to your total.": "{account} potrebbe essere il tuo conto principale contato due volte. Aggiunge {amount} al tuo totale.",
     "Remove it": "Rimuovilo",
@@ -16261,6 +16281,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Devi {amount}",
   },
   "nl": {
+    // Sign-up password rules (lib/authValidation), onboarding save step + signup — 2026-09-24
+    "Add an uppercase letter": "Voeg een hoofdletter toe",
+    "Add a number": "Voeg een cijfer toe",
+    "Add a symbol": "Voeg een symbool toe",
     // Accounts: main account counted twice — 2026-09-24
     "{account} may be your main account counted twice. It adds {amount} to your total.": "{account} is misschien je hoofdrekening, dubbel geteld. Het voegt {amount} toe aan je totaal.",
     "Remove it": "Verwijderen",
@@ -19513,6 +19537,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Je moet {amount} betalen",
   },
   "tr": {
+    // Sign-up password rules (lib/authValidation), onboarding save step + signup — 2026-09-24
+    "Add an uppercase letter": "Bir büyük harf ekle",
+    "Add a number": "Bir rakam ekle",
+    "Add a symbol": "Bir sembol ekle",
     // Accounts: main account counted twice — 2026-09-24
     "{account} may be your main account counted twice. It adds {amount} to your total.": "{account}, iki kez sayılan ana hesabın olabilir. Toplamına {amount} ekliyor.",
     "Remove it": "Kaldır",

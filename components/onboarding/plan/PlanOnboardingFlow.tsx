@@ -50,6 +50,7 @@ import {
     computePlan,
     daysBetweenIso,
     formatDayMonth,
+    formatWeekdayDayMonth,
     targetEndDate,
     todayIso,
 } from '../../../lib/plan/planMath';
@@ -728,20 +729,21 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     const balanceLabel = balance === null ? NO_VALUE : formatMoney(balance, draft.currencySymbol);
     const dailyLabel = formatMoney(result.daily ?? null, draft.currencySymbol);
 
-    // "After the £680 in payments you added." / "You said nothing needs paying
-    // before 5 October." / "Before any rent or bills — add them for a truer
-    // number." Never the same sentence for three different situations.
-    const billsSupportLine = result.beforeBills
-        ? t('Before any rent or bills — add them for a truer number.')
+    // Under the reveal's rent-or-bills row: "For a truer number" (under "Add
+    // rent or bills") / "After the £680 in payments you added." / "You said
+    // nothing needs paying before 5 October." Never the same sentence for three
+    // different situations.
+    const billsLine = result.beforeBills
+        ? t('For a truer number')
         : draft.paymentsMode === 'none'
             ? tf('You said nothing needs paying before {date}.', { '{date}': endShort })
             : tf('After the {amount} in payments you added.', {
                 '{amount}': formatMoney(result.dueCounted, draft.currencySymbol),
             });
 
-    const supportLine = protectedAmount > 0
-        ? `${billsSupportLine} ${tf('{amount} stays outside your plan.', { '{amount}': formatMoney(protectedAmount, draft.currencySymbol) })}`
-        : billsSupportLine;
+    const protectedLine = protectedAmount > 0
+        ? tf('{amount} stays outside your plan.', { '{amount}': formatMoney(protectedAmount, draft.currencySymbol) })
+        : null;
 
     // The reveal's lines around the daily number. D1 = A: the balance was typed
     // after today's spending, so what they spent is shown, never subtracted.
@@ -751,7 +753,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
             '{amount}': formatMoney(spent.total, draft.currencySymbol),
         })
         : null;
-    const untilShort = tf('until {date}', { '{date}': endShort });
+    const untilShort = tf('until {date}', { '{date}': formatWeekdayDayMonth(draft.endDate, draft.languageCode) });
 
     // Continue and "Nothing yet" both leave the spend step for the reveal. The
     // payments question is no longer asked on the way, so an unanswered one
@@ -784,7 +786,6 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                     currencySymbol={draft.currencySymbol}
                     currencyCode={draft.currencyCode}
                     onOpenLocale={() => setSheet('locale')}
-                    goal={draft.goal}
                     balanceText={draft.balanceText}
                     onChangeBalance={(raw) => patch({ balanceText: raw })}
                     balance={balance}
@@ -806,11 +807,8 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
             {draft.screen === 'date' ? (
                 <DateToReachScreen
                     picked={draft.dateMode === 'date'}
-                    dateBig={`${endShort} ${draft.endDate.slice(0, 4)}`}
-                    dateSub={tf('{weekday} · in {days} days', {
-                        '{weekday}': weekdayOf(draft.endDate),
-                        '{days}': String(daysBetweenIso(today, draft.endDate)),
-                    })}
+                    dateBig={formatWeekdayDayMonth(draft.endDate, draft.languageCode)}
+                    dateSub={tf('in {days} days', { '{days}': String(daysBetweenIso(today, draft.endDate)) })}
                     onPickDate={() => setSheet('date')}
                     onNotSure={() => {
                         setSheet(null);
@@ -904,14 +902,15 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                     endShort={endShort}
                     untilShort={untilShort}
                     spentLabel={spentLabel}
-                    supportLine={supportLine}
+                    billsLine={billsLine}
+                    protectedLine={protectedLine}
                     ticks={ticks}
+                    // A draft with a built budget (only drafts saved before D18
+                    // have one) goes back to the builder to change it.
                     onBack={() => goTo(draft.categoryBudget ? 'budget' : 'spend')}
                     onGoMoney={() => goTo('money')}
                     onGoPayments={() => goTo('payments')}
                     onOpenHow={() => setSheet('how')}
-                    categoryBudget={draft.categoryBudget}
-                    onEditCategoryBudget={() => goTo('budget')}
                     onSave={() => {
                         // savePlan refuses an unanswered payments question.
                         if (draft.paymentsMode === null) patch({ paymentsMode: 'later' });
@@ -1087,12 +1086,6 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
             />
         </>
     );
-}
-
-/** "Monday" for an ISO calendar date, translated. */
-function weekdayOf(iso: string): string {
-    const [year, month, day] = iso.split('-').map(Number);
-    return t(WEEKDAYS[new Date(year, month - 1, day).getDay()]);
 }
 
 export default PlanOnboardingFlow;

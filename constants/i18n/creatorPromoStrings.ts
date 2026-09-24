@@ -49,9 +49,9 @@ export const CREATOR_PROMO_UI_STRINGS = [
   'Already finished in your store? You can continue now. Your offer confirms in the background and will show under Creator offer in your profile.',
   // SavePlanScreen — the one merged code field shown before there is an account
   'Have a code?',
-  'From a friend, or a creator',
   'Your code',
-  "A friend's invite code, or a creator code for a free month of Pro. We'll work out which it is and keep it with your plan while you create your account.",
+  'Friend or creator code',
+  'From a friend, or a creator code for a free month of Pro.',
   'Codes are at least 4 characters. Check it, or leave it blank to continue.',
   // app/profile/creator-offer.tsx + Profile row + SavePlanScreen footer
   'Your creator offer',
@@ -113,10 +113,10 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
   ar: {
     'Have a code?':
       'هل لديك رمز؟',
-    'From a friend, or a creator':
-      'من صديق أو من منشئ محتوى',
-    "A friend's invite code, or a creator code for a free month of Pro. We'll work out which it is and keep it with your plan while you create your account.":
-      'رمز دعوة من صديق، أو رمز منشئ محتوى للحصول على شهر مجاني من Pro. سنحدد نوعه ونحتفظ به مع خطتك أثناء إنشاء حسابك.',
+    'Friend or creator code':
+      'رمز صديق أو رمز منشئ محتوى',
+    'From a friend, or a creator code for a free month of Pro.':
+      'من صديق، أو رمز منشئ محتوى للحصول على شهر مجاني من Pro.',
     'Codes are at least 4 characters. Check it, or leave it blank to continue.':
       'يتكوّن الرمز من 4 أحرف على الأقل. تحقق منه، أو اتركه فارغًا للمتابعة.',
     "This account is not eligible for another free creator offer. Contact support if you think this is a mistake.": "هذا الحساب غير مؤهل لعرض مجاني آخر من منشئ محتوى. تواصل مع الدعم إذا كنت تعتقد أن هذا خطأ.",
@@ -236,10 +236,10 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
   de: {
     'Have a code?':
       'Hast du einen Code?',
-    'From a friend, or a creator':
-      'Von einer Freundin, einem Freund oder einem Creator',
-    "A friend's invite code, or a creator code for a free month of Pro. We'll work out which it is and keep it with your plan while you create your account.":
-      'Ein Einladungscode von Freunden oder ein Creator-Code für 1 Gratismonat Pro. Wir erkennen, welcher es ist, und behalten ihn bei deinem Plan, während du dein Konto erstellst.',
+    'Friend or creator code':
+      'Freundes- oder Creator-Code',
+    'From a friend, or a creator code for a free month of Pro.':
+      'Von einer Freundin oder einem Freund, oder ein Creator-Code für 1 Gratismonat Pro.',
     'Codes are at least 4 characters. Check it, or leave it blank to continue.':
       'Codes haben mindestens 4 Zeichen. Prüfe ihn, oder lass das Feld leer, um fortzufahren.',
     "This account is not eligible for another free creator offer. Contact support if you think this is a mistake.": "Dieses Konto ist nicht für ein weiteres kostenloses Creator-Angebot berechtigt. Wende dich an den Support, wenn du dies für einen Fehler hältst.",
@@ -357,10 +357,10 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
   fr: {
     'Have a code?':
       'Tu as un code ?',
-    'From a friend, or a creator':
-      'D’un ami ou d’un créateur',
-    "A friend's invite code, or a creator code for a free month of Pro. We'll work out which it is and keep it with your plan while you create your account.":
-      'Un code d’invitation d’un ami, ou un code créateur pour 1 mois de Pro offert. Nous déterminons lequel c’est et le conservons avec ton plan pendant la création de ton compte.',
+    'Friend or creator code':
+      'Code ami ou créateur',
+    'From a friend, or a creator code for a free month of Pro.':
+      'D’un ami, ou un code créateur pour 1 mois de Pro offert.',
     'Codes are at least 4 characters. Check it, or leave it blank to continue.':
       'Les codes font au moins 4 caractères. Vérifie-le, ou laisse le champ vide pour continuer.',
     "This account is not eligible for another free creator offer. Contact support if you think this is a mistake.": "Ce compte ne peut pas bénéficier d’une autre offre créateur gratuite. Contacte l’assistance si tu penses qu’il s’agit d’une erreur.",
@@ -477,10 +477,10 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
   es: {
     'Have a code?':
       '¿Tienes un código?',
-    'From a friend, or a creator':
-      'De una amistad o de un creador',
-    "A friend's invite code, or a creator code for a free month of Pro. We'll work out which it is and keep it with your plan while you create your account.":
-      'Un código de invitación de una amistad, o un código de creador para 1 mes de Pro gratis. Averiguamos cuál es y lo guardamos con tu plan mientras creas tu cuenta.',
+    'Friend or creator code':
+      'Código de amistad o de creador',
+    'From a friend, or a creator code for a free month of Pro.':
+      'De una amistad, o un código de creador para 1 mes de Pro gratis.',
     'Codes are at least 4 characters. Check it, or leave it blank to continue.':
       'Los códigos tienen al menos 4 caracteres. Revísalo, o déjalo en blanco para continuar.',
     "This account is not eligible for another free creator offer. Contact support if you think this is a mistake.": "Esta cuenta no puede recibir otra oferta gratuita de creador. Contacta con soporte si crees que es un error.",
@@ -596,10 +596,10 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
   it: {
     'Have a code?':
       'Hai un codice?',
-    'From a friend, or a creator':
-      'Da un amico o da un creator',
-    "A friend's invite code, or a creator code for a free month of Pro. We'll work out which it is and keep it with your plan while you create your account.":
-      'Un codice invito di un amico, o un codice creator per 1 mese di Pro gratis. Capiamo noi quale sia e lo conserviamo con il tuo piano mentre crei il tuo account.',
+    'Friend or creator code':
+      'Codice amico o creator',
+    'From a friend, or a creator code for a free month of Pro.':
+      'Da un amico, o un codice creator per 1 mese di Pro gratis.',
     'Codes are at least 4 characters. Check it, or leave it blank to continue.':
       'I codici hanno almeno 4 caratteri. Controllalo, oppure lascialo vuoto per continuare.',
     "This account is not eligible for another free creator offer. Contact support if you think this is a mistake.": "Questo account non può ricevere un’altra offerta gratuita di un creator. Contatta l’assistenza se pensi che sia un errore.",
@@ -715,10 +715,10 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
   nl: {
     'Have a code?':
       'Heb je een code?',
-    'From a friend, or a creator':
-      'Van een vriend of van een creator',
-    "A friend's invite code, or a creator code for a free month of Pro. We'll work out which it is and keep it with your plan while you create your account.":
-      'Een uitnodigingscode van een vriend, of een creator-code voor 1 gratis maand Pro. Wij zoeken uit welke het is en bewaren hem bij je plan terwijl je je account aanmaakt.',
+    'Friend or creator code':
+      'Vriend- of creatorcode',
+    'From a friend, or a creator code for a free month of Pro.':
+      'Van een vriend, of een creator-code voor 1 gratis maand Pro.',
     'Codes are at least 4 characters. Check it, or leave it blank to continue.':
       'Codes bestaan uit minstens 4 tekens. Controleer hem, of laat het veld leeg om door te gaan.',
     "This account is not eligible for another free creator offer. Contact support if you think this is a mistake.": "Dit account komt niet in aanmerking voor nog een gratis creatoraanbieding. Neem contact op met support als je denkt dat dit een fout is.",
@@ -836,10 +836,10 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
   tr: {
     'Have a code?':
       'Kodun var mı?',
-    'From a friend, or a creator':
-      'Bir arkadaştan ya da bir içerik üreticisinden',
-    "A friend's invite code, or a creator code for a free month of Pro. We'll work out which it is and keep it with your plan while you create your account.":
-      'Bir arkadaşının davet kodu ya da 1 ay ücretsiz Pro için içerik üreticisi kodu. Hangisi olduğunu biz anlarız ve hesabını oluştururken planınla birlikte saklarız.',
+    'Friend or creator code':
+      'Arkadaş ya da yaratıcı kodu',
+    'From a friend, or a creator code for a free month of Pro.':
+      'Bir arkadaştan, ya da 1 ay ücretsiz Pro için yaratıcı kodu.',
     'Codes are at least 4 characters. Check it, or leave it blank to continue.':
       'Kodlar en az 4 karakterdir. Kontrol et ya da devam etmek için boş bırak.',
     "This account is not eligible for another free creator offer. Contact support if you think this is a mistake.": "Bu hesap başka bir ücretsiz içerik üreticisi teklifinden yararlanamaz. Bunun bir hata olduğunu düşünüyorsan destekle iletişime geç.",

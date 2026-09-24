@@ -17,15 +17,15 @@
 // a minute); the flow drops the half-started scan when either is pressed.
 //
 // The screenshots are read by the scanner and then deleted; only the amount,
-// merchant and date are kept, and the privacy line says so right under the
-// button that sends them. Scanning happens in SpendReviewSheet; nothing found
+// merchant and date are kept, and the privacy line under the question says so
+// before anything is sent. Scanning happens in SpendReviewSheet; nothing found
 // reaches this list until the student has ticked it there.
 
 import { X } from 'lucide-react-native';
 import React from 'react';
 import { Linking, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { text as textToken } from '../../../../constants/designTokens';
+import { accent, text as textToken } from '../../../../constants/designTokens';
 import { LEGAL_URLS } from '../../../../constants/Legal';
 import { addDaysIso, formatDayMonth } from '../../../../lib/plan/planMath';
 import { spendsTotal } from '../../../../lib/plan/planSpend';
@@ -104,11 +104,23 @@ export function SpendTodayScreen({
                         <Text style={p.h1}>What did you spend today?</Text>
                         {hasSpends ? null : offerScan ? (
                             <Text style={p.body16}>
-                                Screenshot your banking app: Monzo, Starling, Revolut, Santander or any bank. Up to 6.
+                                Add screenshots from your banking app. Stash&apos;s AI picks out what you spent.
                             </Text>
                         ) : (
                             <Text style={p.body16}>Type what you spent today.</Text>
                         )}
+                        {offerScan ? (
+                            <Text style={[p.meta, styles.privacy]}>
+                                We keep the amount, shop, date and category, never the screenshot.{' '}
+                                <Text
+                                    style={styles.privacyLink}
+                                    onPress={() => void Linking.openURL(LEGAL_URLS.privacy)}
+                                    accessibilityRole="link"
+                                >
+                                    Privacy
+                                </Text>
+                            </Text>
+                        ) : null}
                         {message ? <Text style={p.labelDanger}>{message}</Text> : null}
                     </View>
                 </Rise>
@@ -147,23 +159,6 @@ export function SpendTodayScreen({
                             </View>
                             <Text style={[p.labelPrimary, styles.total]} translate={false}>
                                 {tf('Total {amount}', { '{amount}': formatMoney(spendsTotal(spends), currencySymbol) })}
-                            </Text>
-                        </View>
-                    </Rise>
-                ) : null}
-
-                {offerScan ? (
-                    <Rise delay={riseDelay(1)}>
-                        <View style={p.stack8}>
-                            <Text style={p.meta}>
-                                Stash’s AI reads the payments. Stash doesn’t keep your screenshots, only the amount, merchant, date and category.
-                            </Text>
-                            <Text
-                                style={[p.labelAccent, styles.privacyLink]}
-                                onPress={() => void Linking.openURL(LEGAL_URLS.privacy)}
-                                accessibilityRole="link"
-                            >
-                                Privacy
                             </Text>
                         </View>
                     </Rise>
@@ -208,7 +203,9 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
     },
     total: { textAlign: 'right', paddingHorizontal: 4 },
-    privacyLink: { alignSelf: 'flex-start', paddingVertical: 4 },
+    privacy: { marginTop: 4 },
+    // Inherits the meta line's size; colour and weight make it read as a link.
+    privacyLink: { color: accent.light, fontWeight: '600' },
     quietRow: { flexDirection: 'row', gap: 8 },
     quietButton: { flex: 1, width: undefined },
 });

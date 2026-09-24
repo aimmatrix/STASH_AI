@@ -3,6 +3,7 @@ import {
     computePlan,
     daysBetweenIso,
     formatDayMonth,
+    formatWeekdayDayMonth,
     periodLabel,
     targetEndDate,
     todayIso,
@@ -116,6 +117,13 @@ describe('date helpers', () => {
 
     it('formats day and month', () => {
         expect(formatDayMonth('2026-10-05')).toBe('5 October');
+    });
+
+    it('formats weekday, day and month, in the plan language', () => {
+        expect(formatWeekdayDayMonth('2026-10-30')).toBe('Friday 30 October');
+        expect(formatWeekdayDayMonth('2026-10-30', 'en')).toBe('Friday 30 October');
+        expect(formatWeekdayDayMonth('2026-10-30', 'fr')).toBe('vendredi 30 octobre');
+        expect(formatWeekdayDayMonth('not-a-date')).toBe('not-a-date');
     });
 
     it('reads today from the local calendar, not UTC', () => {
