@@ -142,7 +142,7 @@ describe('app-switcher cover (native module)', () => {
 
 describe('app-switcher cover during a quiet start (onboarding or the first 72h)', () => {
     it('stays off with the default lock, like the lock itself', async () => {
-        mockNativeCover = { setEnabled: mockSetEnabled };
+        mockNativeCover = { setEnabled: mockSetEnabled, setLocked: mockSetLocked, addListener: () => ({ remove: () => {} }) };
         mockLockSetting = 'default';
         const { queryByTestId } = await renderUnlockedVault(true);
         expect(mockSetEnabled).not.toHaveBeenCalledWith(true);
@@ -158,7 +158,7 @@ describe('app-switcher cover during a quiet start (onboarding or the first 72h)'
     });
 
     it('covers when the owner turned the lock on in Profile', async () => {
-        mockNativeCover = { setEnabled: mockSetEnabled };
+        mockNativeCover = { setEnabled: mockSetEnabled, setLocked: mockSetLocked, addListener: () => ({ remove: () => {} }) };
         await renderUnlockedVault(true);
         expect(mockSetEnabled).toHaveBeenLastCalledWith(true);
     });
