@@ -59,14 +59,14 @@ it('keeps genuine read failures retryable and recovers to the empty state', asyn
     expect(ui.queryByText(/Check your connection/)).toBeNull();
 });
 
-it('keeps completed lists out of Active and makes them reusable from Done', async () => {
+it('keeps completed lists out of Active and makes them reusable from Finished', async () => {
     mockFetch.mockResolvedValue([{ id: 'done-1', revision: 2, archived: false, updated_at: '', completed_at: '2026-09-15T12:00:00Z',
         loyalty_used: false, loyalty_program: null, shared_prices: false, name: 'Weekly shop', store: '', currency_code: 'GBP', budget: 30, buffer_percent: 0,
         items: [{ id: 'milk', name: 'Milk', category: 'Other', quantity: 1, estimated_unit_price: 2, priority: 'important', purchased: true, actual_total: 2 }] }]);
     const ui = render(<ShoppingListsScreen />);
     await waitFor(() => expect(ui.getByText('No lists yet. Tap New list to start one.')).toBeTruthy());
     expect(ui.queryByLabelText('Open Weekly shop')).toBeNull();
-    fireEvent.press(ui.getByText('Done'));
+    fireEvent.press(ui.getByText('Finished'));
     expect(ui.getByLabelText('Open Weekly shop')).toBeTruthy();
     expect(ui.getByText('£28.00 under budget')).toBeTruthy();
 });

@@ -32,10 +32,12 @@ export default function ShoppingListsScreen() {
                 <Text style={ss.body}>Tell Atlas what you need and your budget. It will suggest quantities, priorities and rough price estimates for you to review.</Text>
                 <ShoppingButton label="Start with Atlas" secondary disabled={unavailable} onPress={() => router.push({ pathname: '/assistant/atlas', params: { shoppingList: '', ask: 'Help me build a shopping list. Ask me what I need, my total budget, and any important shop, dietary or product requirements. Then suggest quantities, priorities and rough price estimates in a plan I can review.' } } as never)} />
             </View>
-            {/* Done and Archived only appear once the user has something there. */}
+            {/* Finished and Archived only appear once the user has something there.
+                Not 'Done': that source is the app-wide confirm button, so a
+                list-state translation of it would rename every Done button. */}
             {(hasDone || hasArchived) && <View style={ss.row}>{tabs.map(value =>
                 <Pressable key={value} accessibilityRole="tab" accessibilityState={{ selected: tab === value }} onPress={() => setTab(value)} style={[ss.chip, tab === value && { borderColor: SC.mint }]}>
-                    <Text style={{ color: tab === value ? SC.mint : SC.muted, fontWeight: '600' }}>{value === 'active' ? 'Active' : value === 'done' ? 'Done' : 'Archived'}</Text>
+                    <Text style={{ color: tab === value ? SC.mint : SC.muted, fontWeight: '600' }}>{value === 'active' ? 'Active' : value === 'done' ? 'Finished' : 'Archived'}</Text>
                 </Pressable>)}</View>}
             {!user && <Text style={ss.body}>Sign in to save and sync your shopping lists.</Text>}
             {localOnly && <Text style={ss.body}>Testing locally. These lists stay on this device until setup is complete.</Text>}
