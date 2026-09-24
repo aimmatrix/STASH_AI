@@ -418,7 +418,7 @@ export const FAMILY_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, st
     " to accept": "",
     "your friend": "arkadaşın",
     " wants to add you as family": " seni aile olarak eklemek istiyor",
-    "Tap to accept or decline": "Kabul veya reddetmek için dokunun",
+    "Tap to accept or decline": "Kabul veya reddetmek için dokun",
     "Family request": "Aile isteği",
     "{count} family requests": "{count} aile isteği",
     "They're happy for you to set spending limits for them.": "Onun için harcama limiti belirlemene onay veriyor.",

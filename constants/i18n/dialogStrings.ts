@@ -1224,7 +1224,7 @@ export const DIALOG_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, st
     "Cancel the request to @{username}?": "@{username} kullanıcısına gönderilen istek iptal edilsin mi?",
     "Could not send the request.": "İstek gönderilemedi.",
     "No user with that username.": "Bu kullanıcı adına sahip biri yok.",
-    "Please try again.": "Lütfen tekrar deneyin.",
+    "Please try again.": "Lütfen tekrar dene.",
     "You are already friends.": "Zaten arkadaşsınız.",
     "You can't add yourself.": "Kendini ekleyemezsin.",
     "Action Triggered": "Eylem Tetiklendi",

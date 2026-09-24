@@ -723,7 +723,7 @@ export const GAPFILL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, s
     "Waiting for you": "Seni bekliyor",
     "Waiting on": "Bekliyor:",
     "We won’t count it as money you have — just as how far it would carry you.": "Bunu sahip olduğun para olarak saymayacağız — yalnızca seni ne kadar götüreceği olarak.",
-    "We've asked": "Sorduk",
+    "We've asked": "Harcama özetini paylaşması için",
     "Where it went": "Nereye gitti",
     "YOUR POTS": "KUMBARALAR",
     "You're sharing your spending summary with": "Harcama özetini şununla paylaşıyorsun:",

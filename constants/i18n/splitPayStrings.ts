@@ -222,7 +222,7 @@ export const SPLIT_PAY_TRANSLATIONS: Partial<Record<LanguageCode, Record<string,
   "tr": {
     "Everyone taps what they had, so amounts fill in on their own here.": "Herkes ne aldığına dokunur, bu yüzden tutarlar burada kendiliğinden dolar.",
     "Friend — gets a notification": "Arkadaş — bildirim alır",
-    "No friends yet — type names below, or add friends from the Friends tab so they can join with one tap.": "Henüz arkadaş yok — aşağıya isim yazın ya da tek dokunuşla katılabilmeleri için Arkadaşlar sekmesinden arkadaş ekleyin.",
+    "No friends yet — type names below, or add friends from the Friends tab so they can join with one tap.": "Henüz arkadaş yok — aşağıya isim yaz ya da tek dokunuşla katılabilmeleri için Arkadaşlar sekmesinden arkadaş ekle.",
     "+{n} more": "+{n} daha",
     "Add a Monzo.me, PayPal or bank transfer so they can pay in one tap.": "Tek dokunuşla ödeyebilmeleri için bir Monzo.me, PayPal ya da banka havalesi ekle.",
     "Add a link or bank details so friends can pay you in one tap.": "Arkadaşların tek dokunuşla sana ödeyebilsin diye bir bağlantı ya da banka bilgisi ekle.",

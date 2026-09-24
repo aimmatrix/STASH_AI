@@ -53,7 +53,7 @@ export const HERO_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, stri
   },
   tr: {
     'Total, incl. savings & debt': "Toplam, birikim ve borç dahil",
-    'Locked in Pots': "Tasalarda kilitli",
+    'Locked in Pots': "Potlarda kilitli",
     '{amount} set aside today for {goal}': "Bugün {goal} için {amount} ayrıldı",
     '{amount} set aside today for your goals': "Bugün hedeflerin için {amount} ayrıldı",
     'left today · resets at midnight': 'bugün kaldı · gece yarısı sıfırlanır',
