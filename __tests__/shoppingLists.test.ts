@@ -58,6 +58,10 @@ describe('shopping proposals and persisted payloads', () => {
         expect(() => mergeShoppingProposal(proposal, { ...current, archived: true })).toThrow('changed');
         expect(() => mergeShoppingProposal({ ...proposal, plan: { ...proposal.plan, currency_code: 'USD' } }, current)).toThrow('currency');
         expect(() => mergeShoppingProposal(proposal, null)).toThrow('changed');
+        // The editor names these reasons, so they must stay typed, not just worded.
+        expect(() => mergeShoppingProposal({ ...proposal, plan: { ...proposal.plan, currency_code: 'USD' } }, current)).toThrow(expect.objectContaining({ reason: 'currency' }));
+        const crowded = parseShoppingProposal({ ...raw, list_id: current.id, revision: 2, plan: { ...raw.plan, items: Array.from({ length: 100 }, (_, n) => item(`p${n}`, 1)) } })!;
+        expect(() => mergeShoppingProposal(crowded, current)).toThrow(expect.objectContaining({ reason: 'full', boughtCount: 1 }));
     });
 });
 

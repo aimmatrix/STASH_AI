@@ -74,17 +74,25 @@ export class ShoppingProposalStaleError extends Error {
     }
 }
 
+/** Why a suggestion was not applied to the saved list, so the editor can say so. */
+export class ShoppingProposalError extends Error {
+    constructor(readonly reason: 'unreadable' | 'currency' | 'full', message: string, readonly boughtCount = 0) {
+        super(message);
+        this.name = 'ShoppingProposalError';
+    }
+}
+
 export function mergeShoppingProposal(proposal: ShoppingProposal, current: ShoppingList | null): ShoppingPlan {
     if (!proposal.list_id) return proposal.plan;
     if (!current || current.id !== proposal.list_id || current.revision !== proposal.revision || current.archived || current.completed_at) {
         throw new ShoppingProposalStaleError();
     }
-    if (current.currency_code !== proposal.plan.currency_code) throw new Error('Keep the original list currency.');
+    if (current.currency_code !== proposal.plan.currency_code) throw new ShoppingProposalError('currency', 'Keep the original list currency.');
     const bought = current.items.filter(i => i.purchased);
     const boughtIds = new Set(bought.map(i => i.id));
     const pending = proposal.plan.items.filter(i => !boughtIds.has(i.id));
     if (pending.length + bought.length > SHOPPING_MAX_ITEMS) {
-        throw new Error(`This list is full: ${bought.length} bought items already count towards the ${SHOPPING_MAX_ITEMS}-item limit. Remove some, or start a new list.`);
+        throw new ShoppingProposalError('full', `This list is full: ${bought.length} bought items already count towards the ${SHOPPING_MAX_ITEMS}-item limit. Remove some, or start a new list.`, bought.length);
     }
     const merged = parseShoppingPlan({ ...proposal.plan, items: [...pending, ...bought] });
     if (!merged) throw new Error('This plan contains invalid prices or quantities.');

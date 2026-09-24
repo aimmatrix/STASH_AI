@@ -13,10 +13,17 @@ const estimateFlowCopy = [
     '{count} items still need estimates. Add your own or ask Atlas.',
     'This Atlas suggestion is out of date. Your latest saved list is shown below.',
     'This Atlas suggestion could not be applied. Your saved list is shown below.',
+    'This Atlas suggestion could not be opened. Your saved list is shown below.',
+    'This Atlas suggestion uses a different currency from your list. Your saved list is shown below.',
+    'This Atlas suggestion has too many items: a list holds up to 100, including the {count} you have already bought. Your saved list is shown below.',
     'Get a fresh plan from Atlas',
     'Review as a new list',
 ] as const;
 
 it.each(SUPPORTED_LANGUAGE_CODES.filter(code => code !== 'en'))('localises the estimate flow in %s', code => {
-    for (const source of estimateFlowCopy) expect(SHOPPING_TRANSLATIONS[code]?.[source]).toBeTruthy();
+    for (const source of estimateFlowCopy) {
+        expect(SHOPPING_TRANSLATIONS[code]?.[source]).toBeTruthy();
+        // fillTokens can only fill a token the translation kept.
+        for (const token of source.match(/\{\w+\}/g) ?? []) expect(SHOPPING_TRANSLATIONS[code]?.[source]).toContain(token);
+    }
 });

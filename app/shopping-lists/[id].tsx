@@ -18,7 +18,7 @@ import { ShoppingCompletionModal, type ShoppingCompletionDetails } from '../../c
 import { SC, ss, ShoppingButton, ShoppingField } from '../../components/shopping/ui';
 import { completeShoppingList, deleteShoppingList, fetchShoppingList, saveShoppingList } from '../../lib/shoppingListStore';
 import { amountText, mergeShoppingProposal, parseAmountText, parseQuickAdd, parseShoppingProposal, priorityLabel, proposalPlanChanges, SHOPPING_MAX_ITEMS,
-    reusableShoppingPlan, SHOPPING_PRIORITIES, ShoppingProposalStaleError, shoppingAtlasPrompt, shoppingAtlasRefreshPrompt, shoppingSummary, sortShoppingItems, type ShoppingItem, type ShoppingList, type ShoppingPlan, type ShoppingProposal } from '../../lib/shoppingLists';
+    reusableShoppingPlan, SHOPPING_PRIORITIES, ShoppingProposalError, ShoppingProposalStaleError, shoppingAtlasPrompt, shoppingAtlasRefreshPrompt, shoppingSummary, sortShoppingItems, type ShoppingItem, type ShoppingList, type ShoppingPlan, type ShoppingProposal } from '../../lib/shoppingLists';
 
 const newItem = (name = '', quantity = 1): ShoppingItem => ({ id: Crypto.randomUUID(), name, category: 'Other', quantity,
     estimated_unit_price: null, priority: 'important', purchased: false, actual_total: null });
@@ -27,6 +27,17 @@ const newItem = (name = '', quantity = 1): ShoppingItem => ({ id: Crypto.randomU
 const emptyPlan = (currency: string): ShoppingPlan => ({ name: '', store: '', currency_code: currency, budget: 0, buffer_percent: 0, items: [] });
 const errorMessage = (e: unknown) => e instanceof Error ? e.message : t('Something went wrong. Please try again.');
 const changeLabel: Record<'name' | 'store' | 'budget' | 'buffer_percent', string> = { name: 'name', store: 'shop', budget: 'budget', buffer_percent: 'buffer' };
+const proposalProblem: Record<ShoppingProposalError['reason'], string> = {
+    unreadable: 'This Atlas suggestion could not be opened. Your saved list is shown below.',
+    currency: 'This Atlas suggestion uses a different currency from your list. Your saved list is shown below.',
+    full: 'This Atlas suggestion has too many items: a list holds up to 100, including the {count} you have already bought. Your saved list is shown below.',
+};
+// Say why the suggestion was not used. Only a stale one is worth asking Atlas
+// about again; the others would come back the same way.
+const proposalNoticeFor = (e: unknown) => e instanceof ShoppingProposalStaleError
+    ? { message: t('This Atlas suggestion is out of date. Your latest saved list is shown below.'), stale: true }
+    : { message: e instanceof ShoppingProposalError ? fillTokens(t(proposalProblem[e.reason]), { '{count}': String(e.boughtCount) })
+        : t('This Atlas suggestion could not be applied. Your saved list is shown below.'), stale: false };
 
 export default function ShoppingListEditor() {
     const params = useLocalSearchParams<{ id: string; proposal?: string }>();
@@ -59,8 +70,6 @@ export default function ShoppingListEditor() {
     const [finishing, setFinishing] = useState(false);
     const [reloadRequested, setReloadRequested] = useState(false);
     const [planChanges, setPlanChanges] = useState<string[]>([]);
-    // stale: the list moved on since Atlas wrote the suggestion, so a new plan
-    // can help. Any other failure (currency, full list) would fail again.
     const [proposalNotice, setProposalNotice] = useState<{ message: string; stale: boolean } | null>(null);
     const [reviewingProposal, setReviewingProposal] = useState(false);
     const [replacementProposal, setReplacementProposal] = useState<ShoppingProposal | null>(null);
@@ -92,7 +101,7 @@ export default function ShoppingListEditor() {
                     let raw: unknown;
                     try { raw = JSON.parse(params.proposal); } catch { /* invalid suggestion: keep the saved list usable */ }
                     const proposal = parseShoppingProposal(raw);
-                    if (!proposal) throw new Error(t('Atlas could not prepare this list. Please ask for a new plan.'));
+                    if (!proposal) throw new ShoppingProposalError('unreadable', t('Atlas could not prepare this list. Please ask for a new plan.'));
                     if (proposal.list_id && !current) {
                         setReplacementProposal({ ...proposal, list_id: null, revision: null });
                         throw new Error(t('This shopping list is no longer available.'));
@@ -113,9 +122,7 @@ export default function ShoppingListEditor() {
                     // saved items or apply an old plan over their newer changes.
                     next = current;
                     proposalNeedsSave = false;
-                    setProposalNotice(e instanceof ShoppingProposalStaleError
-                        ? { message: 'This Atlas suggestion is out of date. Your latest saved list is shown below.', stale: true }
-                        : { message: 'This Atlas suggestion could not be applied. Your saved list is shown below.', stale: false });
+                    setProposalNotice(proposalNoticeFor(e));
                 }
             } else if (!current && params.id !== 'new') throw new Error(t('This shopping list is no longer available.'));
             setSaved(current); setPlan(next);

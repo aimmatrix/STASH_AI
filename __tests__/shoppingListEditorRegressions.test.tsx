@@ -178,15 +178,17 @@ it('18 a stale suggestion asks Atlas for a fresh plan, not for prices the list a
 });
 const pendingItem = (id: string) => ({ ...aiPlan(2).items[0], id, name: `Item ${id}` });
 it.each([
-    ['it was unreadable', '{invalid', savedRow()],
-    ['it changed the list currency', JSON.stringify({ kind: 'shopping_list', list_id: 'list-1', revision: 1, plan: aiPlan(2, 'USD') }), savedRow()],
+    ['it was unreadable', '{invalid', savedRow(), 'This Atlas suggestion could not be opened. Your saved list is shown below.'],
+    ['it changed the list currency', JSON.stringify({ kind: 'shopping_list', list_id: 'list-1', revision: 1, plan: aiPlan(2, 'USD') }), savedRow(),
+        'This Atlas suggestion uses a different currency from your list. Your saved list is shown below.'],
     ['the list has no room left', JSON.stringify({ kind: 'shopping_list', list_id: 'list-1', revision: 1, plan: { ...aiPlan(2), items: Array.from({ length: 100 }, (_, i) => pendingItem(`p${i}`)) } }),
-        savedRow({ items: [{ ...pendingItem('bought'), purchased: true, actual_total: 5 }] })],
-])('18 does not offer a fresh Atlas plan when the suggestion failed because %s', async (_reason, proposal, current) => {
+        savedRow({ items: [pendingItem('b1'), pendingItem('b2')].map(i => ({ ...i, purchased: true, actual_total: 5 })) }),
+        'This Atlas suggestion has too many items: a list holds up to 100, including the 2 you have already bought. Your saved list is shown below.'],
+])('18 says why a suggestion was not used, without offering a fresh Atlas plan, when %s', async (_reason, proposal, current, notice) => {
     mockParams = { id: 'list-1', proposal };
     mockFetch.mockResolvedValue(current);
     const ui = render(<ShoppingListEditor />);
-    await waitFor(() => expect(ui.getByText(/This Atlas suggestion could not be applied/)).toBeTruthy());
+    await waitFor(() => expect(ui.getByText(notice)).toBeTruthy());
     // Asking again would bring back a plan that fails the same way, and cost a chat.
     expect(ui.queryByLabelText('Get a fresh plan from Atlas')).toBeNull();
     expect(ui.getByLabelText('Mark list as done')).toBeTruthy();
