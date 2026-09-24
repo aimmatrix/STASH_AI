@@ -183,6 +183,10 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
   },
   {
     id: 'firstWins',
+    // D3 (UK activation, 23 Sep 2026): retired for everyone. A new account's
+    // first days stay quiet (one plan card, one number); a five-row setup
+    // checklist is the noise that plan removes.
+    retired: true,
     automatic: true,
     title: 'Getting started',
     description: 'Quick-start checklist to help you set up and get the most out of Stash.',

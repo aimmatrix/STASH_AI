@@ -38,10 +38,9 @@ module.exports = {
     // 2.1.20 cannot read, so the Android build dies on
     // :react-native-appsflyer:compileReleaseKotlin. Pins it to kotlinVersion.
     './plugins/withAndroidKotlinStdlibPin',
-    // ATT prompt. AppsFlyer can attribute without the IDFA (SKAdNetwork +
-    // probabilistic), but paid-ad attribution is materially better with it.
-    // Copy lives in ios.infoPlist.NSUserTrackingUsageDescription (app.json).
-    'expo-tracking-transparency',
+    // No ATT prompt from 2.2.7 (BUILD_SPEC D16): the binary no longer declares
+    // tracking, so the expo-tracking-transparency plugin is gone. lib/appsflyer.ts
+    // only asks on binaries <= LAST_TRACKING_DECLARED_NATIVE_VERSION (2.2.6).
   ],
   extra: {
     ...appJson.expo.extra,
@@ -72,6 +71,7 @@ module.exports = {
     //     (AppsFlyer, widgets…). Adding native code always needs a
     //     rebuild; an update cannot link it in.
     featureFlags: {
+      openBanking: false, // hidden per PLAN Decision 3 (22 Sep 2026); restore = true AND the provider flag
       // Bank linking gates the TrueLayer Connect-a-bank flow. Keep `false`
       // until TL has approved the AISP production application (otherwise
       // users see TL's "Testing mode active — do not enter credentials"

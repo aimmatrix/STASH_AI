@@ -10,6 +10,12 @@ import { rememberWalletCurrency } from '../lib/walletCurrency';
 import { setQuickExpensePrefill, takeQuickExpensePrefill } from '../lib/quickExpensePrefill';
 
 const mockPush = jest.fn();
+const mockOpenGlobalPaywall = jest.fn((_key?: string) => true);
+const mockScanRefresh = jest.fn(async () => {});
+let mockScanAccess = { loading: false, isPro: true, freeLeft: null as number | null, canScan: true };
+/** What this open's cached allowance read returns (the scanner writes it). */
+let mockCachedAllowance: { remaining: number; cap: number; fetchedAt: string } | null = null;
+const mockReadCachedAllowance = jest.fn(async (_userId: string) => mockCachedAllowance);
 
 // jest.mock calls are hoisted above the imports by babel-jest.
 jest.mock('react-native-get-random-values', () => ({}));
@@ -30,6 +36,9 @@ jest.mock('../hooks/useReceiptExpense', () => {
     return { useReceiptExpense: () => receipt };
 });
 jest.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: { id: 'u1', created_at: '2026-01-01T00:00:00Z' } }) }));
+jest.mock('../context/ProStatusContext', () => ({ openGlobalPaywall: (key?: string) => mockOpenGlobalPaywall(key) }));
+jest.mock('../hooks/useScanAccess', () => ({ useScanAccess: () => ({ ...mockScanAccess, refresh: mockScanRefresh }) }));
+jest.mock('../lib/scanAllowance', () => ({ readCachedScanAllowance: (userId: string) => mockReadCachedAllowance(userId) }));
 jest.mock('../context/CurrencyContext', () => ({ useCurrency: () => ({ currencySymbol: '£' }) }));
 let mockIsOnline = true;
 jest.mock('../context/NetworkContext', () => ({ useNetwork: () => ({ isOnline: mockIsOnline, refreshPendingCount: jest.fn() }) }));
@@ -47,6 +56,7 @@ jest.mock('../lib/analytics', () => ({
         quickExpenseRecentChipTapped: jest.fn(),
         quickExpenseCategorySuggested: jest.fn(),
         logSheetScanTapped: jest.fn(),
+        scanUpsellTapped: jest.fn(),
     },
     markActivatedOnce: jest.fn(async () => {}),
 }));
@@ -86,6 +96,9 @@ const settleSuggestion = async () => {
 beforeEach(() => {
     jest.useFakeTimers();
     jest.clearAllMocks();
+    mockScanAccess = { loading: false, isPro: true, freeLeft: null, canScan: true };
+    mockCachedAllowance = null;
+    mockScanRefresh.mockImplementation(async () => {});
     mockIsOnline = true;
     setQuickExpensePrefill(null);
     (fetchRecentMerchants as jest.Mock).mockResolvedValue(RECENTS);
@@ -134,10 +147,145 @@ describe('QuickExpenseModal', () => {
         expect(nameInput().props.value).toBe('Lunch');
     });
 
+    it('keeps the typed draft when the vault locks and unlocks (suspended, not closed)', async () => {
+        const onClose = jest.fn();
+        const view = render(<QuickExpenseModal visible onClose={onClose} />);
+        await screen.findByText('Costa Coffee');
+        fireEvent.changeText(amountInput(), '7.20');
+        fireEvent.changeText(nameInput(), 'Greggs');
+
+        // App backgrounded (to check the banking app): the vault re-locks.
+        view.rerender(<QuickExpenseModal visible suspended onClose={onClose} />);
+        expect(screen.queryByTestId('quick-expense-overlay')).toBeNull();
+
+        // Back, Face ID passes: the same draft is there.
+        view.rerender(<QuickExpenseModal visible suspended={false} onClose={onClose} />);
+        await act(async () => {});
+        expect(screen.getByTestId('quick-expense-overlay')).toBeTruthy();
+        expect(amountInput().props.value).toBe('7.20');
+        expect(nameInput().props.value).toBe('Greggs');
+        expect(onClose).not.toHaveBeenCalled();
+
+        // A fresh open request still starts clean.
+        view.rerender(<QuickExpenseModal visible={false} onClose={onClose} />);
+        view.rerender(<QuickExpenseModal visible onClose={onClose} />);
+        await act(async () => {});
+        expect(amountInput().props.value).toBe('');
+        expect(nameInput().props.value).toBe('');
+    });
+
     it('logs the scan tap before handing off to the scanner', async () => {
         await open();
         fireEvent.press(screen.getByRole('button', { name: 'Scan bank app' }));
         expect(Analytics.logSheetScanTapped).toHaveBeenCalledTimes(1);
+    });
+
+    // Review 2026-09-23: while Pro status is unknown and no free scan is
+    // known, the cards keep their place but take no tap, so nothing tapped
+    // before access is known can reach the lock card.
+    it('keeps both scan cards, inert, while access is still loading and no free scan is known', async () => {
+        mockScanAccess = { loading: true, isPro: false, freeLeft: null, canScan: false };
+        await open();
+        const bank = screen.getByRole('button', { name: 'Scan bank app' });
+        expect(bank.props.accessibilityState.disabled).toBe(true);
+        expect(screen.getByRole('button', { name: 'Scan receipt' }).props.accessibilityState.disabled).toBe(true);
+        expect(screen.queryByText('Tired of typing? Screenshot it with Pro')).toBeNull();
+        expect(screen.queryByText('Scanning needs internet.')).toBeNull();
+        fireEvent.press(bank);
+        expect(mockPush).not.toHaveBeenCalled();
+    });
+
+    it('a free scan known while Pro status loads: the cards work', async () => {
+        mockScanAccess = { loading: true, isPro: false, freeLeft: 1, canScan: true };
+        await open();
+        expect(screen.getByRole('button', { name: 'Scan bank app' }).props.accessibilityState.disabled).toBe(false);
+    });
+
+    // A free scan left is unchanged: both cards (receipt scanning stays Pro,
+    // so that card opens the paywall as it always has), and no Pro link.
+    it('unlocked (a free scan left) is unchanged: both cards and no Pro link', async () => {
+        mockScanAccess = { loading: false, isPro: false, freeLeft: 1, canScan: true };
+        await open();
+        expect(screen.getByRole('button', { name: 'Scan receipt' })).toBeTruthy();
+        expect(screen.queryByText('Tired of typing? Screenshot it with Pro')).toBeNull();
+        fireEvent.press(screen.getByRole('button', { name: 'Scan bank app' }));
+        expect(mockPush).toHaveBeenCalledWith('/scan-expenses');
+        expect(mockOpenGlobalPaywall).not.toHaveBeenCalled();
+    });
+
+    // Review 2026-09-23: this overlay stays mounted while the scanner spends
+    // the free scan. Its own copy still says 1; the cache the scanner's
+    // re-read wrote says 0. That cache wins from the moment it's read, before
+    // the live re-read lands, so no stale scan card sits under the thumb.
+    it('a free scan spent in the scanner since the last open: only the Pro link, before the live re-read lands', async () => {
+        mockScanAccess = { loading: false, isPro: false, freeLeft: 1, canScan: true };
+        mockCachedAllowance = { remaining: 0, cap: 1, fetchedAt: '2026-09-23T20:30:00Z' };
+        let finishRefresh: () => void = () => {};
+        mockScanRefresh.mockImplementationOnce(() => new Promise<void>((resolve) => { finishRefresh = resolve; }));
+        await open();
+        expect(mockReadCachedAllowance).toHaveBeenCalledWith('u1');
+        expect(screen.queryByText('Scan bank app')).toBeNull();
+        expect(screen.queryByText('Scan receipt')).toBeNull();
+        expect(screen.getByRole('button', { name: 'Tired of typing? Screenshot it with Pro' })).toBeTruthy();
+        // The live read agrees; nothing moves.
+        mockScanAccess = { loading: false, isPro: false, freeLeft: 0, canScan: false };
+        await act(async () => { finishRefresh(); });
+        expect(screen.queryByText('Scan bank app')).toBeNull();
+        expect(screen.getByRole('button', { name: 'Tired of typing? Screenshot it with Pro' })).toBeTruthy();
+    });
+
+    it('once the live re-read lands, it decides (a refund elsewhere brings the cards back)', async () => {
+        mockScanAccess = { loading: false, isPro: false, freeLeft: 0, canScan: false };
+        mockCachedAllowance = { remaining: 0, cap: 1, fetchedAt: '2026-09-23T20:30:00Z' };
+        mockScanRefresh.mockImplementationOnce(async () => {
+            mockScanAccess = { loading: false, isPro: false, freeLeft: 1, canScan: true };
+        });
+        await open();
+        await act(async () => {});
+        expect(screen.getByRole('button', { name: 'Scan bank app' })).toBeTruthy();
+    });
+
+    // 2026-09-23: free scan used → no scan cards, only the Pro link, which
+    // opens the paywall over the sheet (the draft stays underneath).
+    it('locked: hides both scan cards and the Pro link opens the paywall without closing', async () => {
+        mockScanAccess = { loading: false, isPro: false, freeLeft: 0, canScan: false };
+        const onClose = jest.fn();
+        render(<QuickExpenseModal visible onClose={onClose} />);
+        await screen.findByText('Costa Coffee');
+        expect(screen.queryByText('Scan bank app')).toBeNull();
+        expect(screen.queryByText('Scan receipt')).toBeNull();
+        fireEvent.press(screen.getByRole('button', { name: 'Tired of typing? Screenshot it with Pro' }));
+        expect(Analytics.scanUpsellTapped).toHaveBeenCalledWith({ surface: 'quick_add' });
+        expect(mockOpenGlobalPaywall).toHaveBeenCalledWith('scanReceipts');
+        expect(Analytics.logSheetScanTapped).not.toHaveBeenCalled();
+        expect(mockPush).not.toHaveBeenCalled();
+        expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it('locked with no paywall host: closes and falls back to the upgrade screen', async () => {
+        mockScanAccess = { loading: false, isPro: false, freeLeft: null, canScan: false };
+        mockOpenGlobalPaywall.mockReturnValueOnce(false);
+        const onClose = jest.fn();
+        render(<QuickExpenseModal visible onClose={onClose} />);
+        await screen.findByText('Costa Coffee');
+        fireEvent.press(screen.getByRole('button', { name: 'Tired of typing? Screenshot it with Pro' }));
+        expect(onClose).toHaveBeenCalledTimes(1);
+        expect(mockPush).toHaveBeenCalledWith('/upgrade');
+    });
+
+    it('re-reads the free-scan allowance each time it opens, for free accounts only', async () => {
+        mockScanAccess = { loading: false, isPro: false, freeLeft: 1, canScan: true };
+        const { rerender } = render(<QuickExpenseModal visible={false} onClose={jest.fn()} />);
+        expect(mockScanRefresh).not.toHaveBeenCalled();
+        rerender(<QuickExpenseModal visible onClose={jest.fn()} />);
+        await act(async () => {});
+        expect(mockReadCachedAllowance).toHaveBeenCalledTimes(1);
+        expect(mockScanRefresh).toHaveBeenCalledTimes(1);
+        mockScanAccess = { loading: false, isPro: true, freeLeft: null, canScan: true };
+        rerender(<QuickExpenseModal visible={false} onClose={jest.fn()} />);
+        rerender(<QuickExpenseModal visible onClose={jest.fn()} />);
+        await act(async () => {});
+        expect(mockScanRefresh).toHaveBeenCalledTimes(1);
     });
 
     it('hides Pay from until there is more than the wallet to choose from', async () => {

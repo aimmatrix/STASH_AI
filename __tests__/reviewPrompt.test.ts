@@ -33,6 +33,13 @@ jest.mock('../lib/analytics', () => ({
     Analytics: {},
 }));
 
+// Active days (lib/firstDaysGate): every gate below assumes a settled user;
+// the too_new cases flip it.
+const mockHasEnoughActiveDays = jest.fn(async () => true);
+jest.mock('../lib/firstDaysGate', () => ({
+    hasEnoughActiveDays: () => mockHasEnoughActiveDays(),
+}));
+
 import { maybeRequestReview, noteRecentError, resetReviewState } from '../lib/reviewPrompt';
 import { track } from '../lib/analytics';
 
@@ -42,6 +49,8 @@ beforeEach(() => {
     mockIsAvailable.mockResolvedValue(true);
     mockRequestReview.mockClear();
     mockRequestReview.mockResolvedValue(undefined);
+    mockHasEnoughActiveDays.mockReset();
+    mockHasEnoughActiveDays.mockResolvedValue(true);
     (track as jest.Mock).mockClear();
 });
 
@@ -60,6 +69,31 @@ describe('maybeRequestReview', () => {
             trigger: 'first_payday',
             reason: 'os_unavailable',
         });
+    });
+
+    it('skips with too_new before the user has 5 active days, without spending the trigger', async () => {
+        mockHasEnoughActiveDays.mockResolvedValueOnce(false);
+        await maybeRequestReview('goal_completed');
+        expect(mockRequestReview).not.toHaveBeenCalled();
+        expect(track).toHaveBeenCalledWith('review_prompt_skipped', {
+            trigger: 'goal_completed',
+            reason: 'too_new',
+        });
+        // Nothing was stamped, so the same moment can ask once they are settled.
+        expect(mockMemoryStore.size).toBe(0);
+        await maybeRequestReview('goal_completed');
+        expect(mockRequestReview).toHaveBeenCalledTimes(1);
+    });
+
+    it('checks OS availability before active days', async () => {
+        mockIsAvailable.mockResolvedValueOnce(false);
+        mockHasEnoughActiveDays.mockResolvedValueOnce(false);
+        await maybeRequestReview('first_payday');
+        expect(track).toHaveBeenCalledWith('review_prompt_skipped', {
+            trigger: 'first_payday',
+            reason: 'os_unavailable',
+        });
+        expect(mockHasEnoughActiveDays).not.toHaveBeenCalled();
     });
 
     it('skips with already_acted if the user has already left a review', async () => {

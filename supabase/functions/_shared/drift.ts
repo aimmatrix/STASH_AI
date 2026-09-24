@@ -20,6 +20,11 @@ export interface RawTxn {
     category?: string | null;
     merchant?: string | null;
     created_at: string;
+    type?: string | null;
+    description?: string | null;
+    bank_account_id?: string | null;
+    exclude_from_budget?: boolean | null;
+    is_one_off?: boolean | null;
 }
 
 export interface CategoryBaseline {
@@ -37,6 +42,11 @@ const INTERNAL_TRANSFER_CATEGORIES = new Set(['Manual Stash', 'Goal']);
 function isCountableSpendTxn(tx: RawTxn): boolean {
     const amt = Number(tx.amount);
     if (!Number.isFinite(amt) || amt >= 0) return false;
+    if (tx.exclude_from_budget === true || tx.is_one_off === true || tx.type === 'transfer' || tx.type === 'income') return false;
+    if (tx.bank_account_id) {
+        const text = `${tx.category ?? ''} ${tx.merchant ?? ''} ${tx.description ?? ''}`;
+        if (/\bcredit[\s-]*card\s+(payment|repayment)\b|\bcard\s+repayment\b|\bpayment\s+to\s+(my\s+)?credit[\s-]*card\b/i.test(text)) return false;
+    }
     if (tx.category === 'Adjustment') return false;
     return !INTERNAL_TRANSFER_CATEGORIES.has(tx.category ?? '');
 }
@@ -217,7 +227,7 @@ export function currentMonthSpendByCategory(txns: RawTxn[], nowIso: string): Rec
     for (const tx of txns) {
         if (!isCountableSpendTxn(tx)) continue;
         const d = new Date(tx.created_at);
-        if (Number.isNaN(d.getTime())) continue;
+        if (Number.isNaN(d.getTime()) || d > now) continue;
         if (d.getUTCFullYear() !== y || d.getUTCMonth() !== m) continue;
         const cat = (tx.category && tx.category.trim()) || 'Other';
         out[cat] = (out[cat] ?? 0) + Math.abs(Number(tx.amount));
@@ -234,7 +244,7 @@ export function currentMonthTxnCountByCategory(txns: RawTxn[], nowIso: string): 
     for (const tx of txns) {
         if (!isCountableSpendTxn(tx)) continue;
         const d = new Date(tx.created_at);
-        if (Number.isNaN(d.getTime())) continue;
+        if (Number.isNaN(d.getTime()) || d > now) continue;
         if (d.getUTCFullYear() !== y || d.getUTCMonth() !== m) continue;
         const cat = (tx.category && tx.category.trim()) || 'Other';
         out[cat] = (out[cat] ?? 0) + 1;

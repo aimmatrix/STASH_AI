@@ -78,6 +78,16 @@ export const IncomeModeProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             const { data: { session } } = await supabase.auth.getSession();
             const user = session?.user;
             if (!user) return;
+            // The anonymous onboarding-scan session has no answer to read, and
+            // must never be identified to analytics (setIncomeModeProperty).
+            // Still only the newest read may show what it found.
+            if (user.is_anonymous === true) {
+                if (seq === readSeq.current) {
+                    setIncomeModeState('unset');
+                    setIncomeSourcesState([]);
+                }
+                return;
+            }
 
             const { data: profile, error } = await supabase
                 .from('profiles')
@@ -93,7 +103,7 @@ export const IncomeModeProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             setIncomeSourcesState(sources);
             setIncomeModeState(mode);
             // Person property so every PostHog funnel can be segmented by mode.
-            setIncomeModeProperty(user.id, mode);
+            setIncomeModeProperty(user, mode);
             // Session-start copy-register event — which wording this user reads.
             if (copyModeReportedRef.current !== mode) {
                 copyModeReportedRef.current = mode;
@@ -178,7 +188,7 @@ export const IncomeModeProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             // A read that began before this save must not put the old mode back.
             readSeq.current += 1;
             shownFor.current = user.id;
-            setIncomeModeProperty(user.id, mode);
+            setIncomeModeProperty(user, mode);
             setIncomeSourcesState(normalized);
             setIncomeModeState(mode);
             return true;

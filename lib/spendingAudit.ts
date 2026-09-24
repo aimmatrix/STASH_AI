@@ -110,6 +110,8 @@ export interface BudgetBuildOptions {
   currentBudgets?: Record<string, number>;
   /** Known recurring obligations, floored into Bills. */
   monthlyBillsNeed?: number;
+  /** Known rent and other bills, separated to avoid counting rent twice. */
+  monthlyObligationFloors?: Partial<Record<'Housing' | 'Bills', number>>;
   /** Monthly contribution needed for deadline goals. */
   monthlyGoalsNeed?: number;
 }
@@ -518,6 +520,9 @@ export function buildBudgetFromAudit(
   if (audit.confidence === 'low') {
     for (const [category, saved] of Object.entries(current)) {
       if (category === 'Savings') continue;
+      // Fixed commitments were already protected above. Blending a rent
+      // increase with an older limit would invent a cheaper bill.
+      if (ESSENTIAL_FIXED_CATEGORIES.has(category)) continue;
       const observed = proposed.get(category);
       proposed.set(category, observed == null ? saved : saved * 0.75 + observed * 0.25);
     }
@@ -525,6 +530,12 @@ export function buildBudgetFromAudit(
 
   const billsFloor = Math.max(0, Number(opts.monthlyBillsNeed) || 0);
   if (billsFloor > 0) proposed.set('Bills', Math.max(billsFloor, proposed.get('Bills') ?? 0));
+  for (const category of ['Housing', 'Bills'] as const) {
+    const floor = Number(opts.monthlyObligationFloors?.[category]);
+    if (Number.isFinite(floor) && floor > 0) {
+      proposed.set(category, Math.max(floor, proposed.get(category) ?? 0));
+    }
+  }
 
   const needsCats: CategorySpend[] = [];
   const wantsCats: CategorySpend[] = [];

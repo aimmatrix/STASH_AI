@@ -7,6 +7,7 @@ import { PlanButton } from './onboarding/plan/ui/PlanFooter';
 import { planStyles as p } from './onboarding/plan/ui/planStyles';
 import { t, tf } from './onboarding/plan/ui/format';
 import { getActiveTranslationLanguage } from '../lib/i18n/translationStore';
+import { Analytics, setPersonProps } from '../lib/analytics';
 import {
   clampCreatorCode, CREATOR_RENEWAL_TERMS_TEMPLATE, creatorPromoError, getCreatorPromo, redeemCreatorPromo,
   refreshCreatorPromo, startCreatorTrial, type CreatorPromoResult,
@@ -43,6 +44,13 @@ function resultError(next: CreatorPromoResult): string {
   });
 }
 
+/** `${status}:${code}` for a claim that counts as a redemption, else null. */
+function claimKey(next: CreatorPromoResult, typed: string): string | null {
+  if (next.status !== 'pending' && next.status !== 'confirmed') return null;
+  const code = clampCreatorCode(next.code ?? typed);
+  return code ? `${next.status}:${code}` : null;
+}
+
 type Props = {
   code: string;
   onChangeCode: (value: string) => void;
@@ -68,6 +76,31 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
   typed.current = code;
   const callbacks = useRef({ onConfirmed, onBusyChange });
   callbacks.current = { onConfirmed, onBusyChange };
+  /**
+   * `${status}:${code}` already reported, or already on the account when the
+   * card loaded. Recovery polls and later checks of the same claim then never
+   * report it again; a real change made here (pending → confirmed) still does.
+   */
+  const reported = useRef(new Set<string>());
+
+  /**
+   * Attribution for a code the user redeemed on THIS card (never for a claim the
+   * account already had when the card loaded). Once per code and status.
+   */
+  const reportRedeemed = useCallback((next: CreatorPromoResult) => {
+    const key = claimKey(next, typed.current);
+    if (!key || reported.current.has(key)) return;
+    reported.current.add(key);
+    const code = clampCreatorCode(next.code ?? typed.current);
+    Analytics.creatorCodeRedeemed({ code, status: next.status as 'pending' | 'confirmed' });
+    setPersonProps({ acquisition_source: 'creator', acquisition_ref: code });
+  }, []);
+
+  /** A claim the account already had: remembered as seen, never reported. */
+  const rememberExisting = useCallback((next: CreatorPromoResult) => {
+    const key = claimKey(next, typed.current);
+    if (key) reported.current.add(key);
+  }, []);
 
   // A hung store sheet must not outlive the card: whatever happens, the flow's
   // busy flag goes back to false when this unmounts, or the Save button and the
@@ -75,6 +108,8 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
   useEffect(() => () => { callbacks.current.onBusyChange?.(false); }, []);
 
   const accept = useCallback((next: CreatorPromoResult, source: 'mount' | 'action' = 'action') => {
+    if (source === 'action') reportRedeemed(next);
+    else rememberExisting(next);
     if (next.status === 'confirmed') {
       setResult(next);
       setError(null);
@@ -98,15 +133,20 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
     if (next.status === 'none') { setResult(null); return; }
     setError(resultError(next));
     setResult(previous => previous?.status === 'pending' ? previous : next);
-  }, []);
+  }, [reportRedeemed, rememberExisting]);
 
   useEffect(() => {
     setResult(null);
     setCheckoutStarted(false);
     setError(null);
     setNotice(null);
+    reported.current.clear();
     if (!userId) return;
     let alive = true;
+    // If this read fails (offline) and the user then re-enters a code the
+    // account already has, that claim is reported as new. Accepted: rare, and
+    // reading first would hold the card and the flow's buttons busy (up to the
+    // 15s read bound) before the redeem even starts.
     void getCreatorPromo().then(next => { if (alive) accept(next, 'mount'); })
       .catch(() => { /* manual retry remains available */ });
     return () => { alive = false; };

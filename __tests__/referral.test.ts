@@ -22,7 +22,7 @@ jest.mock('../lib/supabase', () => ({
   supabase: {
     rpc: jest.fn(),
     from: jest.fn(),
-    auth: { getUser: jest.fn() },
+    auth: { getUser: jest.fn(), getSession: jest.fn() },
   },
 }));
 
@@ -34,6 +34,7 @@ jest.mock('../lib/analytics', () => ({
     referrerRewardClaimed: jest.fn(),
     referralCodeEntered: jest.fn(),
   },
+  setPersonProps: jest.fn(),
 }));
 
 jest.mock('../lib/serverGrant', () => ({ invalidateServerGrantCache: jest.fn() }));
@@ -51,7 +52,7 @@ const { Alert, Share } = require('react-native') as {
   Share: { share: jest.Mock; sharedAction: string; dismissedAction: string };
 };
 const { supabase } = require('../lib/supabase') as {
-  supabase: { rpc: jest.Mock; from: jest.Mock; auth: { getUser: jest.Mock } };
+  supabase: { rpc: jest.Mock; from: jest.Mock; auth: { getUser: jest.Mock; getSession: jest.Mock } };
 };
 const { Analytics } = require('../lib/analytics') as {
   Analytics: { referralLinkShared: jest.Mock; referralRedeemed: jest.Mock; referralRedeemFailed: jest.Mock; referrerRewardClaimed: jest.Mock };
@@ -156,6 +157,9 @@ describe('redeemPendingReferral', () => {
     expect(supabase.rpc).toHaveBeenCalledWith('redeem_referral', { p_code: 'ABCD2345' });
     expect(invalidateServerGrantCache).toHaveBeenCalledWith('u1');
     expect(Analytics.referralRedeemed).toHaveBeenCalledWith({ reward_days: 14, referrer_rewarded: false, source: 'typed' });
+    // Source split: set once, so a creator code (set outright) wins.
+    expect((require('../lib/analytics') as { setPersonProps: jest.Mock }).setPersonProps)
+      .toHaveBeenCalledWith({}, { acquisition_source: 'referral' });
     // The modal shows the expiry the SERVER wrote, not one the client invented.
     expect(grants).toEqual([{ proUntil: '2026-07-16T12:00:00.000Z', rewardDays: 14 }]);
     expect(await AsyncStorage.getItem(PENDING_KEY)).toBeNull();
@@ -204,6 +208,22 @@ describe('redeemPendingReferral', () => {
     await redeemPendingReferral();
     expect(supabase.rpc).not.toHaveBeenCalled();
     expect(await AsyncStorage.getItem(PENDING_KEY)).toBe('ABCD2345');
+  });
+
+  it('never redeems on the anonymous onboarding-scan session, and keeps the code for the real account', async () => {
+    await AsyncStorage.setItem(PENDING_KEY, 'ABCD2345');
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'anon-1', is_anonymous: true } } });
+    supabase.rpc.mockResolvedValue({ data: granted, error: null });
+
+    await redeemPendingReferral();
+    expect(supabase.rpc).not.toHaveBeenCalled();
+    expect(await AsyncStorage.getItem(PENDING_KEY)).toBe('ABCD2345');
+
+    // The real account signs in: the same code now redeems for it.
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'u1', is_anonymous: false } } });
+    await redeemPendingReferral();
+    expect(supabase.rpc).toHaveBeenCalledWith('redeem_referral', { p_code: 'ABCD2345' });
+    expect(invalidateServerGrantCache).toHaveBeenCalledWith('u1');
   });
 
   it('retries within the SAME session after a transient profile_pending (does not latch)', async () => {
@@ -299,6 +319,13 @@ describe('claimReferrerRewardOnce', () => {
     await claimReferrerRewardOnce();
     expect(supabase.rpc).not.toHaveBeenCalled();
   });
+
+  it('never claims on the anonymous onboarding-scan session', async () => {
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'anon-1', is_anonymous: true } } });
+    await claimReferrerRewardOnce();
+    expect(supabase.rpc).not.toHaveBeenCalled();
+    expect(await AsyncStorage.getItem('referral:referrer_claimed:anon-1')).toBeNull();
+  });
 });
 
 describe('shareInvite', () => {
@@ -334,6 +361,69 @@ describe('shareInvite', () => {
     await shareInvite('alex', 'Alex', 'profile');
 
     expect(Analytics.referralLinkShared).not.toHaveBeenCalled();
+  });
+});
+
+describe('shareInvite with no username (D17: asked at the first share, not at sign-up)', () => {
+  const { registerUsernamePromptHost } = require('../lib/usernamePrompt') as typeof import('../lib/usernamePrompt');
+  let unregister: (() => void) | null = null;
+  afterEach(() => { unregister?.(); unregister = null; });
+
+  /** The session + one profile row carrying both the new username and the code. */
+  function mockProfile(username: string | null, code: string | null) {
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'u1' } } });
+    supabase.auth.getSession.mockResolvedValue({ data: { session: { user: { id: 'u1' } } } });
+    supabase.from.mockReturnValue({
+      select: () => ({
+        eq: () => ({
+          maybeSingle: () => Promise.resolve({ data: { username, referral_code: code }, error: null }),
+        }),
+      }),
+    });
+  }
+
+  it('opens the username form, then shares with the username just saved', async () => {
+    const host = jest.fn(async () => 'saved' as const);
+    unregister = registerUsernamePromptHost(host);
+    mockProfile('newstudent', 'CODE2345');
+    Share.share.mockResolvedValue({ action: 'sharedAction' });
+
+    await shareInvite(null, null, 'friends');
+
+    expect(host).toHaveBeenCalledTimes(1);
+    expect(Alert.alert).not.toHaveBeenCalled();
+    expect(Share.share).toHaveBeenCalledTimes(1);
+    expect(Share.share.mock.calls[0][0].url).toBe('https://stashai.co.uk/add-friend/newstudent?ref=CODE2345');
+    expect(Analytics.referralLinkShared).toHaveBeenCalledWith({ context: 'friends', has_code: true });
+  });
+
+  it('closing the form shares nothing and shows no dead-end alert', async () => {
+    unregister = registerUsernamePromptHost(async () => 'cancelled');
+    await shareInvite(null, null, 'profile');
+    expect(Share.share).not.toHaveBeenCalled();
+    expect(Alert.alert).not.toHaveBeenCalled();
+  });
+
+  it('the summer invite asks the same way', async () => {
+    const host = jest.fn(async () => 'saved' as const);
+    unregister = registerUsernamePromptHost(host);
+    let reads = 0;
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'u1' } } });
+    supabase.from.mockReturnValue({
+      select: () => ({
+        eq: () => ({
+          maybeSingle: () => Promise.resolve({
+            data: { username: reads++ === 0 ? null : 'newstudent', referral_code: 'CODE2345' }, error: null,
+          }),
+        }),
+      }),
+    });
+    Share.share.mockResolvedValue({ action: 'sharedAction' });
+
+    await shareSummerInvite();
+
+    expect(host).toHaveBeenCalledTimes(1);
+    expect(Share.share.mock.calls[0][0].url).toContain('/add-friend/newstudent');
   });
 });
 

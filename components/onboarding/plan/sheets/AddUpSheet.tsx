@@ -21,7 +21,7 @@ import { planStyles as p } from '../ui/planStyles';
 interface Row { label: string; value: string }
 
 const INITIAL_ROWS: Row[] = [
-    { label: 'Current account', value: '' },
+    { label: 'Bank accounts', value: '' },
     { label: 'Cash or other', value: '' },
     { label: 'Savings you will use', value: '' },
 ];

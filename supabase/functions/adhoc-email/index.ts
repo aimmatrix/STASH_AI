@@ -12,19 +12,23 @@
 //   Authorization: <public.cron_bearer('adhoc-email')>
 //
 // Body:
-//   { "campaign": "crash_apology" | "update_ios",
-//     "user_ids": ["<uuid>", ...],      // required for update_ios; ignored for crash_apology (fixed list)
+//   { "campaign": "crash_apology" | "update_ios" | "no_expense_backlog",
+//     "user_ids": ["<uuid>", ...],      // required except for crash_apology (fixed list)
 //     "dry_run": true,                  // resolve + report, send nothing
 //     "only_user_id": "<uuid>" }        // preview to ONE inbox (repeatable; bypasses the cohort list)
 //
 // Compliance lives in _shared/email.ts, not here: suppression list, consent,
-// unsubscribe link and the lifecycle_messages once-guard are all enforced by
-// sendRawProductEmail. Rate: batches of 2 with a pause — Resend's documented
+// confirmed address, the 7-day marketing cap, unsubscribe link and the
+// lifecycle_messages once-guard are all enforced by sendRawProductEmail.
+// Rate: batches of 2 with a pause — Resend's documented
 // limit is 2 req/s and a 10-wide batch failed 11 of 48 on 2026-09-21.
 
 import { assertCronAuth } from '../_shared/cronAuth.ts';
 import { createServiceClient, sendRawProductEmail, type SendResult } from '../_shared/email.ts';
 import type { EmailClass } from '../_shared/emailTemplates.ts';
+import {
+    capIgnoredTouchKeys, capWindowStartIso, isCapExempt, isMissingColumnError, postgrestInList,
+} from '../_shared/emailPolicy.ts';
 
 const FN_NAME = 'adhoc-email';
 const APP_URL = 'https://stashai.co.uk';
@@ -138,6 +142,28 @@ const CAMPAIGNS: Record<string, Campaign> = {
             ctaUrl: APP_STORE_URL,
         }),
     },
+
+    // Accounts at least 18 days old that never logged a real expense. The ids
+    // come from public.get_no_expense_backlog(now()) INSIDE the invoking SQL
+    // statement (scripts/lifecycle/no-expense-backlog.sql), so they are
+    // re-checked at send time by construction. Marketing: consent, the 7-day
+    // cap and the unsubscribe link apply. Send date 9 Oct (D7), after the cap
+    // from the 1 Oct win-back lifts.
+    no_expense_backlog: {
+        touchKey: 'adhoc:no_expense_backlog:2026-10',
+        emailClass: 'marketing',
+        build: (r) => ({
+            subject: "We noticed you haven't logged anything yet",
+            heading: 'Your first log takes 10 seconds',
+            paragraphs: [
+                `${greeting(r)} Stash now works out how much you have a day. Type what you spent, or screenshot your banking app.`,
+                'Update the app, log today, and see how much you have a day until your next payment.',
+                SIGNATURE,
+            ],
+            cta: 'Update Stash',
+            ctaUrl: APP_STORE_URL,
+        }),
+    },
 };
 
 type Body = {
@@ -242,21 +268,52 @@ Deno.serve(async (req: Request) => {
     }
 
     // Never mail an address its owner has not confirmed (the audit found
-    // unconfirmed sign-ups receiving marketing). sendRawProductEmail does not
-    // know about confirmation, so it is gated here.
+    // unconfirmed sign-ups receiving marketing). sendRawProductEmail now also
+    // refuses unconfirmed marketing, but filtering here keeps the dry run's
+    // would_send honest and covers the transactional crash notice too.
     const sendable = recipients.filter((r) => r.confirmed && !!r.email);
     const unconfirmed = recipients.filter((r) => !r.confirmed || !r.email).map((r) => r.id);
 
-    // ── Dry run: the resolved list, plus the live suppression/once state ──
+    // ── Dry run: the resolved list, plus the live state the send gate checks ──
+    // Suppression and the once guard for every campaign; for marketing also
+    // consent and the 7-day marketing cap (same query as _shared/email.ts's
+    // isMarketingCapped), so would_send is who the real send would reach.
     if (body.dry_run) {
         const emails = sendable.map((r) => r.email!.toLowerCase());
-        const [{ data: supp }, { data: prior }] = await Promise.all([
+        const sendableIds = sendable.map((r) => r.id);
+        const isMarketing = campaign.emailClass === 'marketing';
+        const checkCap = isMarketing && !isCapExempt(campaign.touchKey);
+        const none = Promise.resolve({ data: [] as Record<string, unknown>[], error: null });
+        const [{ data: supp }, { data: prior }, prefsRes, capRes] = await Promise.all([
             supabase.from('email_suppressions').select('email').in('email', emails),
             supabase.from('lifecycle_messages').select('user_id')
-                .eq('touch_key', campaign.touchKey).eq('channel', 'email').in('user_id', sendable.map((r) => r.id)),
+                .eq('touch_key', campaign.touchKey).eq('channel', 'email').in('user_id', sendableIds),
+            isMarketing
+                ? supabase.from('user_notification_prefs').select('user_id, notify_lifecycle_email').in('user_id', sendableIds)
+                : none,
+            checkCap
+                ? supabase.from('lifecycle_messages').select('user_id')
+                    .eq('channel', 'email')
+                    .eq('email_class', 'marketing')
+                    .gt('sent_at', capWindowStartIso(Date.now()))
+                    .not('touch_key', 'in', postgrestInList(capIgnoredTouchKeys(campaign.touchKey)))
+                    .in('user_id', sendableIds)
+                : none,
         ]);
+        if (prefsRes.error) {
+            return json({ error: 'dry_run_consent_lookup_failed', detail: prefsRes.error.message }, 500);
+        }
+        if (capRes.error && !isMissingColumnError(capRes.error)) {
+            return json({ error: 'dry_run_cap_lookup_failed', detail: capRes.error.message }, 500);
+        }
         const suppressed = new Set((supp ?? []).map((s) => (s.email as string).toLowerCase()));
         const alreadySent = new Set((prior ?? []).map((p) => p.user_id as string));
+        const optedOut = new Set((prefsRes.data ?? [])
+            .filter((p) => p.notify_lifecycle_email === false)
+            .map((p) => p.user_id as string));
+        const capped = new Set(capRes.error ? [] : (capRes.data ?? []).map((p) => p.user_id as string));
+        const blocked = (r: Recipient) =>
+            suppressed.has(r.email!.toLowerCase()) || alreadySent.has(r.id) || optedOut.has(r.id) || capped.has(r.id);
         return json({
             dry_run: true,
             campaign: body.campaign,
@@ -265,11 +322,18 @@ Deno.serve(async (req: Request) => {
             internal_skipped: ids.length - candidates.length,
             missing,
             unconfirmed,
+            // Ids, never addresses: this body is stored in net._http_response
+            // (pg_net callers) and read into operator transcripts.
             would_send: sendable
-                .filter((r) => !suppressed.has(r.email!.toLowerCase()) && !alreadySent.has(r.id))
-                .map((r) => ({ id: r.id, email: r.email, greeting: greeting(r) })),
+                .filter((r) => !blocked(r))
+                .map((r) => ({ id: r.id, greeting: greeting(r) })),
             suppressed: sendable.filter((r) => suppressed.has(r.email!.toLowerCase())).map((r) => r.id),
             already_sent: sendable.filter((r) => alreadySent.has(r.id)).map((r) => r.id),
+            opted_out: sendable.filter((r) => optedOut.has(r.id)).map((r) => r.id),
+            // Another counted marketing email inside the cap window: the real
+            // send answers 'capped' for these until it lifts.
+            would_be_capped: sendable.filter((r) => capped.has(r.id)).map((r) => r.id),
+            cap_checked: checkCap && !capRes.error,
             sample_copy: sendable[0] ? campaign.build(sendable[0]) : null,
         });
     }

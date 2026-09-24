@@ -17,6 +17,8 @@ import { HOME_ROUTE, safeGoBack } from '../lib/navigation';
 import { connectPlaid } from '../lib/banking/plaid';
 import { BankConnectError } from '../lib/banking/trueLayer';
 import { openGlobalPaywall } from '../context/ProStatusContext';
+import FeatureUnavailable from '../components/FeatureUnavailable';
+import { isFeatureAvailable } from '../lib/featureGates';
 
 const COLORS = {
     bg: '#111827',
@@ -27,7 +29,7 @@ const COLORS = {
     emerald: '#10B981',
 };
 
-export default function PlaidConnectScreen() {
+function PlaidConnectScreenInner() {
     const router = useRouter();
     const [connecting, setConnecting] = useState(false);
 
@@ -117,3 +119,12 @@ const styles = StyleSheet.create({
     connectBtn: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: COLORS.emerald, paddingHorizontal: 24, paddingVertical: 14, borderRadius: 14, marginTop: 16 },
     connectBtnText: { color: COLORS.bg, fontSize: 15, fontWeight: '700' },
 });
+
+// Open Banking is hidden (PLAN Decision 3, 22 Sep 2026). Deep links, stale
+// provider redirects and old pushes land on FeatureUnavailable instead of a
+// connect flow no UK bank can finish. The gate lives in this hook-free wrapper
+// so the inner screen never returns early around its hooks.
+export default function PlaidConnectScreen() {
+    if (!isFeatureAvailable('openBanking')) return <FeatureUnavailable />;
+    return <PlaidConnectScreenInner />;
+}

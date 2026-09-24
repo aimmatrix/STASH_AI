@@ -531,6 +531,25 @@ export async function isProUser(): Promise<boolean> {
   return isPro;
 }
 
+/**
+ * The last-known-Pro cache for this user, read without any network call:
+ * '1' (renewing) or a still-future `{ expiresAt }` window means Pro. Same
+ * semantics as the offline fallback in resolveSubscriptionStatus. False on a
+ * miss, an expired window or any error.
+ */
+export async function readLastKnownPro(userId: string): Promise<boolean> {
+  try {
+    if (!userId) return false;
+    const cached = await AsyncStorage.getItem(getUserProCacheKey(userId));
+    if (cached === '1') return true;
+    if (!cached) return false;
+    const expiresAt = new Date(JSON.parse(cached).expiresAt).getTime();
+    return Number.isFinite(expiresAt) && expiresAt > Date.now();
+  } catch {
+    return false;
+  }
+}
+
 // ─── Offerings ───────────────────────────────────────────────────────────────
 
 export async function getCurrentOffering(): Promise<PurchasesOffering | null> {

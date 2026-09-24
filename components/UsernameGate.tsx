@@ -46,12 +46,14 @@ const FORMAT_MESSAGES: Record<'too_short' | 'too_long' | 'bad_chars', string> = 
 
 interface Props {
     mode: 'onboarding' | 'change';
+    /** Replaces the mode's heading (the share-time prompt says "Pick a username"). */
+    title?: string;
     onSuccess?: () => void;
     onCancel?: () => void;
     onSignOut?: () => void;
 }
 
-export function UsernameForm({ mode, onSuccess, onCancel, onSignOut }: Props) {
+export function UsernameForm({ mode, title, onSuccess, onCancel, onSignOut }: Props) {
     const { user, refreshProfile } = useAuth();
     const insets = useSafeAreaInsets();
     const [value, setValue] = useState('');
@@ -219,7 +221,7 @@ export function UsernameForm({ mode, onSuccess, onCancel, onSignOut }: Props) {
             style={styles.keyboardAvoider}
         >
             <View style={[styles.container, { paddingTop: insets.top + 24 }]}>
-                <Text style={styles.heading}>{mode === 'onboarding' ? 'Pick a username' : 'Change username'}</Text>
+                <Text style={styles.heading}>{title ?? (mode === 'onboarding' ? 'Pick a username' : 'Change username')}</Text>
                 <Text style={styles.subtext}>
                     This is how friends will find you on Stash AI. You can change it later, but only once every 7 days.
                 </Text>

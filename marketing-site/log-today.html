@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Log today's spending — Stash AI</title>
+<meta name="description" content="Open Stash AI and log what you spent today. It takes 10 seconds." />
+<link rel="canonical" href="https://stashai.co.uk/log-today" />
+<meta name="theme-color" content="#04070c" />
+<meta name="color-scheme" content="dark" />
+<meta name="robots" content="noindex" />
+<!-- No apple-itunes-app meta here, unlike the other pages: its Smart App Banner
+     "Open" launches the app at its root, a second open action that skips the
+     log-today route this page exists for. "Open Stash" below is the only one. -->
+
+<link rel="icon" href="/favicon.ico" sizes="any" />
+<link rel="icon" type="image/png" sizes="64x64" href="/img/favicon-64.png" />
+<link rel="apple-touch-icon" href="/img/logo-512.png" />
+
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link rel="preconnect" href="https://api.fontshare.com" />
+<link rel="preconnect" href="https://cdn.fontshare.com" crossorigin />
+<link rel="stylesheet" href="https://api.fontshare.com/v2/css?f[]=clash-display@500,600&display=swap" />
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&display=swap" />
+
+<style>
+:root {
+  --bg: #04070c; --ink: #f2f6fb; --ink-2: #a4b0c0; --ink-3: #667183;
+  --line: rgba(255,255,255,0.08); --line-2: rgba(255,255,255,0.14);
+  --glass: rgba(255,255,255,0.035); --glass-2: rgba(255,255,255,0.06);
+  --em: #10B981; --em-bright: #43e5a0; --em-ink: #03291c;
+  --display: "Clash Display", "Geist", system-ui, sans-serif;
+  --body: "Geist", -apple-system, system-ui, sans-serif;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-snap: cubic-bezier(0.32, 0.72, 0, 1);
+}
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  background: var(--bg); color: var(--ink); font-family: var(--body);
+  font-size: 1rem; line-height: 1.6; -webkit-font-smoothing: antialiased;
+  min-height: 100dvh; display: flex; flex-direction: column; overflow-x: hidden;
+}
+p { text-wrap: pretty; }
+a { color: inherit; text-decoration: none; }
+button { font: inherit; color: inherit; background: none; border: none; cursor: pointer; }
+::selection { background: rgba(16,185,129,0.35); color: #eafff6; }
+:focus-visible { outline: 2px solid var(--em); outline-offset: 3px; border-radius: 6px; }
+
+.skip-link {
+  position: fixed; top: -60px; left: 16px; z-index: 200;
+  background: var(--em); color: var(--em-ink);
+  padding: 10px 18px; border-radius: 999px; font-weight: 600; font-size: 0.85rem;
+  transition: top 0.3s var(--ease);
+}
+.skip-link:focus { top: 16px; }
+.aurora { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
+.aurora i { position: absolute; border-radius: 50%; }
+.aurora .a1 { width: 70vmax; height: 70vmax; top: -30vmax; right: -25vmax; background: radial-gradient(circle, rgba(16,185,129,0.14) 0%, transparent 62%); }
+.aurora .a2 { width: 55vmax; height: 55vmax; bottom: -28vmax; left: -22vmax; background: radial-gradient(circle, rgba(20,120,110,0.12) 0%, transparent 60%); }
+
+main { flex: 1; display: flex; align-items: center; justify-content: center; padding: clamp(28px, 6vw, 56px) 20px; position: relative; }
+.stack { width: 100%; max-width: 420px; position: relative; z-index: 1; display: flex; flex-direction: column; gap: 20px; text-align: center; align-items: center; }
+.stack > * { animation: stackIn 0.9s var(--ease) both; }
+.stack > :nth-child(2) { animation-delay: 70ms; } .stack > :nth-child(3) { animation-delay: 140ms; } .stack > :nth-child(4) { animation-delay: 210ms; }
+@keyframes stackIn { from { opacity: 0; transform: translateY(18px); filter: blur(8px); } to { opacity: 1; transform: none; filter: blur(0); } }
+
+.hero-art {
+  width: 96px; height: 96px; border-radius: 30px; margin-bottom: 4px;
+  background: var(--glass); border: 1px solid var(--line-2);
+  display: grid; place-items: center; color: var(--em-bright);
+  box-shadow: 0 0 50px rgba(16,185,129,0.18), inset 0 1px 0 rgba(255,255,255,0.1);
+}
+h1 { font-family: var(--display); font-weight: 600; letter-spacing: -0.02em; font-size: clamp(1.6rem, 6vw, 2rem); line-height: 1.15; text-wrap: balance; }
+.subhead { color: var(--ink-2); font-size: 1.05rem; }
+
+.btn-block {
+  width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+  border-radius: 999px; padding: 16px 24px;
+  background: var(--em); color: var(--em-ink); font-weight: 600; font-size: 1.02rem;
+  box-shadow: 0 10px 34px rgba(16,185,129,0.3), inset 0 1px 0 rgba(255,255,255,0.28);
+  transition: transform 0.5s var(--ease-snap), box-shadow 0.5s var(--ease-snap);
+}
+.btn-block:hover { transform: translateY(-2px); box-shadow: 0 16px 44px rgba(16,185,129,0.4), inset 0 1px 0 rgba(255,255,255,0.28); }
+.btn-block:active { transform: scale(0.98); }
+
+[hidden] { display: none !important; }
+
+.store-link { font-size: 0.9rem; color: var(--ink-2); text-decoration: underline; text-underline-offset: 3px; padding: 8px 4px; }
+.store-link:hover { color: var(--em-bright); }
+
+footer {
+  border-top: 1px solid var(--line); padding: 22px 20px;
+  display: flex; flex-wrap: wrap; gap: 10px 24px; align-items: center; justify-content: space-between;
+  max-width: 1180px; margin-inline: auto; width: 100%; position: relative; z-index: 1;
+}
+.foot-brand { font-family: var(--display); font-weight: 600; display: inline-flex; align-items: center; gap: 8px; }
+.logo-mark { width: 22px; height: 22px; border-radius: 7px; display: block; object-fit: cover; box-shadow: 0 0 18px rgba(16,185,129,0.3); }
+footer nav { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 0.82rem; color: var(--ink-2); }
+footer nav a { padding: 9px 0; }
+footer nav a:hover { color: var(--em-bright); }
+.foot-copy { font-size: 0.78rem; color: var(--ink-3); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  .stack > * { animation: none; }
+}
+</style>
+</head>
+<body>
+<a class="skip-link" href="#main-content">Skip to content</a>
+<div class="aurora" aria-hidden="true"><i class="a1"></i><i class="a2"></i></div>
+
+<main id="main-content">
+  <div class="stack">
+    <div class="hero-art" aria-hidden="true">
+      <svg width="40" height="40" viewBox="0 0 20 20" fill="none"><path d="M5 3H15V17L13 15.8L11 17L10 16.2L9 17L7 15.8L5 17V3Z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/><path d="M8 7.5H12M8 10.5H12" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg>
+    </div>
+
+    <div>
+      <h1>Log today's spending</h1>
+      <p class="subhead" style="margin-top:10px">Type what you spent, or screenshot your banking app. It takes 10 seconds.</p>
+    </div>
+
+    <!-- The one action. Never fired automatically: only a tap opens the app. -->
+    <button class="btn-block" id="open-app-btn" type="button">Open Stash</button>
+    <!-- Desktop mail: the app link can only open on a phone. -->
+    <p class="subhead" id="desktop-note" hidden>Open this email on your phone to go straight to Stash.</p>
+
+    <a class="store-link" href="https://apps.apple.com/app/id6760971684" rel="noopener">Get Stash on the App Store</a>
+  </div>
+</main>
+
+<footer>
+  <span class="foot-brand"><img class="logo-mark" src="/img/logo-128.png" alt="" width="26" height="26" decoding="async" />Stash AI</span>
+  <nav>
+    <a href="/">Home</a>
+    <a href="https://stashai.co.uk/privacy" rel="noopener">Privacy</a>
+    <a href="https://stashai.co.uk/terms" rel="noopener">Terms</a>
+    <a href="mailto:support@stashai.co.uk">Support</a>
+  </nav>
+  <span class="foot-copy">© 2026 Stash AI Ltd · Company no. 17428170 · Made in the UK</span>
+</footer>
+
+<script>
+  (function () {
+    var DEEP_LINK = 'stashai://log-today';
+    // No automatic App Store jump. A timer cannot tell "the app is not
+    // installed" from "iOS is still showing its Open in Stash? sheet", and the
+    // store's Open button starts the app at its root, not here. The store link
+    // is on the page for anyone who needs it.
+    // On desktop the app link can never open. iPadOS 13+ Safari (and in-app
+    // browsers that follow it) sends a Mac user agent, so a Mac with a touch
+    // screen is an iPad: Stash runs there too (app.json supportsTablet).
+    var ua = navigator.userAgent || '';
+    var isIPadOS = navigator.platform === 'MacIntel' && (navigator.maxTouchPoints || 0) > 1;
+    var isMobile = /iPhone|iPad|iPod|Android/i.test(ua) || isIPadOS;
+    var openBtn = document.getElementById('open-app-btn');
+    if (!isMobile) {
+      if (openBtn) openBtn.hidden = true;
+      var note = document.getElementById('desktop-note');
+      if (note) note.hidden = false;
+      return;
+    }
+    if (openBtn) {
+      openBtn.addEventListener('click', function () {
+        window.location.href = DEEP_LINK;
+      });
+    }
+  })();
+</script>
+</body>
+</html>

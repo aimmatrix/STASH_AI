@@ -19,7 +19,9 @@ import {
 import { assertCronAuth } from '../_shared/cronAuth.ts';
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { sendPushAndReconcile } from '../_shared/expoPush.ts';
-import { buildPersonality, type RawTxn } from '../_shared/personality.ts';
+import { buildPersonality, filterLearningTransactions, type RawTxn } from '../_shared/personality.ts';
+import { readLearningHistory } from '../_shared/personalityHistory.ts';
+import { persistLearningBaselines } from '../_shared/personalityBaselineStore.ts';
 import {
     currentMonthSpendByCategory,
     currentMonthTxnCountByCategory,
@@ -36,10 +38,6 @@ const ALLOWED_ORIGINS = [
     'http://localhost:19006',
 ];
 
-// How far back we read transactions to learn the baseline (covers a 3 complete
-// month window + the current partial month with headroom).
-const LOOKBACK_DAYS = 130;
-const MAX_TXNS = 6000;
 const MAX_CRON_USERS = 1000;
 
 function getCorsHeaders(req?: Request) {
@@ -161,6 +159,7 @@ interface ProfileRow {
     monthly_income: number | null;
     pay_day: number | null;
     currency_symbol: string | null;
+    currency_code: string | null;
     language: string | null;
 }
 
@@ -175,27 +174,36 @@ async function refreshForUser(
     profile?: ProfileRow | null,
     opts?: { sendPush?: boolean },
 ): Promise<{ personality: Record<string, unknown>; baselines: Record<string, unknown>[]; drift: unknown[] }> {
-    const sinceIso = new Date(Date.now() - LOOKBACK_DAYS * 24 * 60 * 60 * 1000).toISOString();
+    const nowIso = new Date().toISOString();
 
     // Profile context (may be passed in by the cron batch to save a round-trip).
     let prof = profile ?? null;
     if (!prof) {
         const { data } = await service
             .from('profiles')
-            .select('id, monthly_income, pay_day, currency_symbol, language')
+            .select('id, monthly_income, pay_day, currency_symbol, currency_code, language')
             .eq('id', userId)
             .maybeSingle();
         prof = (data as ProfileRow | null) ?? null;
     }
 
-    const { data: txRows, error: txErr } = await service
-        .from('transactions')
-        .select('amount, category, merchant, created_at')
-        .eq('user_id', userId)
-        .gte('created_at', sinceIso)
-        .order('created_at', { ascending: false })
-        .limit(MAX_TXNS);
-    if (txErr) throw new Error(`transactions read failed: ${txErr.message}`);
+    const txRows = await readLearningHistory(async ({ since, until, limit, cursor }) => {
+        let query = service
+            .from('transactions')
+            .select('id, amount, category, merchant, created_at, type, description, bank_account_id, currency_code, exclude_from_budget, is_one_off')
+            .eq('user_id', userId)
+            .gte('created_at', since)
+            .lte('created_at', until)
+            .order('created_at', { ascending: true })
+            .order('id', { ascending: true })
+            .limit(limit);
+        if (cursor) {
+            query = query.or(`created_at.gt.${cursor.created_at},and(created_at.eq.${cursor.created_at},id.gt.${cursor.id})`);
+        }
+        const { data, error } = await query;
+        if (error) throw new Error(`transactions read failed: ${error.message}`);
+        return data ?? [];
+    }, nowIso);
 
     // Impulse signal — best-effort; never block the compute if the table/shape
     // differs.
@@ -212,16 +220,15 @@ async function refreshForUser(
         impulseFlagCount30d = 0;
     }
 
+    const txns = filterLearningTransactions((txRows ?? []) as RawTxn[], nowIso, prof?.currency_code);
     const result = buildPersonality({
-        transactions: (txRows ?? []) as RawTxn[],
+        transactions: txns,
         monthlyIncome: prof?.monthly_income ?? 0,
         payDay: prof?.pay_day ?? null,
         impulseFlagCount30d,
         currencySymbol: prof?.currency_symbol ?? '$',
-        now: new Date().toISOString(),
+        now: nowIso,
     });
-
-    const nowIso = new Date().toISOString();
 
     const personalityRow = {
         user_id: userId,
@@ -249,9 +256,8 @@ async function refreshForUser(
         .upsert(personalityRow, { onConflict: 'user_id' });
     if (upErr) throw new Error(`personality upsert failed: ${upErr.message}`);
 
-    // Replace baselines (delete + insert is simplest and keeps stale categories
-    // from lingering).
-    await service.from('spending_baselines').delete().eq('user_id', userId);
+    // Update before removing old categories so a failed forecast write leaves
+    // the user's last usable baselines intact.
     const baselineRows = result.baselines.map((b) => ({
         user_id: userId,
         category: b.category,
@@ -261,16 +267,17 @@ async function refreshForUser(
         sample_count: b.sample_count,
         trend: b.trend,
         trend_pct: b.trend_pct,
+        forecast: b.forecast ?? null,
         computed_at: nowIso,
     }));
-    if (baselineRows.length > 0) {
-        const { error: blErr } = await service.from('spending_baselines').insert(baselineRows);
-        if (blErr) throw new Error(`baselines insert failed: ${blErr.message}`);
-    }
+    await persistLearningBaselines(baselineRows, nowIso, {
+        upsert: async rows => await service.from('spending_baselines').upsert(rows, { onConflict: 'user_id,category' }),
+        pruneBefore: async computedAt => await service.from('spending_baselines').delete()
+            .eq('user_id', userId).lt('computed_at', computedAt),
+    });
 
     // ── Drift detection (Phase 2): diff the current month vs the baselines. ──
     const periodKey = driftPeriodKey(nowIso);
-    const txns = (txRows ?? []) as RawTxn[];
     const findings = detectDrift({
         baselines: result.baselines,
         currentByCategory: currentMonthSpendByCategory(txns, nowIso),
@@ -329,7 +336,7 @@ async function refreshForUser(
 async function runNightlyBatch(service: SupabaseClient): Promise<{ processed: number; errors: number }> {
     const { data: users, error } = await service
         .from('profiles')
-        .select('id, monthly_income, pay_day, currency_symbol, language')
+        .select('id, monthly_income, pay_day, currency_symbol, currency_code, language')
         .eq('is_pro', true)
         .limit(MAX_CRON_USERS);
     if (error) throw new Error(`pro-user fetch failed: ${error.message}`);

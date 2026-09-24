@@ -26,10 +26,45 @@ Overrides: `POSTHOG_HOST` (default `https://eu.posthog.com`), `POSTHOG_PROJECT_I
 
 `--verify` and `--report` never write anything — they only POST to the query endpoint.
 
-**Project settings** — our internal/test-account filter is *merged* onto the project's existing `test_account_filters` (deduped on key + value, so re-runs are no-ops and UI-added filters survive)
-: `email` not-regex on `ammadatu|matrixm.u123|greenlanter|ammad04|ammadmt|^testing@|@example.com`,
-plus `test_account_filters_default_checked: true`. Every HogQL query *also* filters those
-emails inline, because HogQL insights don't always honour the project filter.
+**Project settings** — our internal/test-account filter is *merged* onto the project's existing `test_account_filters` (deduped on key + type + operator + value, so re-runs are no-ops and UI-added filters survive)
+: the person filter `is_internal` is not `true`, plus `test_account_filters_default_checked: true`.
+The older `email` not-regex filter, if the project still has it, is left alone. Every HogQL
+query *also* filters inline, because HogQL insights don't always honour the project filter:
+`person_id NOT IN (SELECT id FROM persons WHERE toString(properties.is_internal) = 'true')`.
+It keys on the person's current flag, so events sent before the flag was set are dropped too,
+and it never reads `email`.
+
+**Where `is_internal` comes from.** `profiles.is_internal` (migration
+`20260923100200_profiles_is_internal.sql`, seeded from the old email rule plus the QA
+domains and the owner/QA ids; clients cannot write it) is the source of truth. The app stamps
+it on the person at every launch (`lib/analyticsTraits.ts`, alongside `market`), and
+`mark-internal.mjs` backfills persons who have not opened the app since:
+
+```bash
+node scripts/posthog/mark-internal.mjs --ids-file ids.txt           # dry run (default): print what would be sent
+SUPABASE_URL=... SUPABASE_SERVICE_ROLE_KEY=... \
+  node scripts/posthog/mark-internal.mjs                            # dry run, ids = profiles where is_internal
+node scripts/posthog/mark-internal.mjs --ids-file ids.txt --apply   # POST $set is_internal=true to /batch/
+```
+
+It needs `POSTHOG_PROJECT_TOKEN` (env or `.env`) and posts to `POSTHOG_HOST` (default
+`https://eu.i.posthog.com`). Neither key is ever printed.
+
+**New test accounts are flagged by a trigger, by email only.** After the migration,
+`trg_mark_internal_account` (on `auth.users`) applies the same email rule as the seed,
+`public.is_internal_email()`, whenever an account is created or gets an email: QA,
+sim-verify, `@example.com` and company-domain accounts are internal from sign-up. It only
+ever sets the flag. It does not know ids, so an internal account with any other address,
+or none (an anonymous test account), still counts as a real user in every dashboard, in
+`scripts/metrics/uk_activation_week1.sql` and in the backlog cohort until it is flagged by
+hand.
+
+Run order:
+1. Apply the migration (first time only; it seeds the existing accounts and adds the trigger).
+2. Only for a test account the email rule can't see: flag it by hand, through MCP
+   `execute_sql`: `update public.profiles set is_internal = true where id = '<uuid>';`.
+3. `mark-internal.mjs` dry run, then `--apply`.
+4. `setup.mjs --dry-run`, apply, `--verify`.
 
 Every HogQL query scans **custom events plus `$screen` only**
 (`not startsWith(event, '$') or event = '$screen'`), so PostHog's own `$app_opened`,
@@ -94,5 +129,5 @@ Both maps are generated from the JSON at runtime by `featureExpr()` in `lib.cjs`
 same longest-prefix-wins semantics as `featureForScreen()` in `lib/analyticsFeatures.ts`.
 Add an event or route to the JSON, re-run the script, and the dashboards follow.
 
-`lib.cjs` holds the pure helpers (feature/screen SQL generation, `.env` parsing) and is unit
-tested by `__tests__/posthogSetupLib.test.ts`.
+`lib.cjs` holds the pure helpers (feature/screen SQL generation, the internal-account filter
+and `$set` batch, `.env` parsing) and is unit tested by `__tests__/posthogSetupLib.test.ts`.

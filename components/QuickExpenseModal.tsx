@@ -1,5 +1,7 @@
-import { ExpenseEntry, SAVED_HOLD_MS } from './ExpenseEntry';
+import { ExpenseEntry, SAVED_HOLD_MS, entryScanRow } from './ExpenseEntry';
 import { useReceiptExpense } from '../hooks/useReceiptExpense';
+import { useScanAccess } from '../hooks/useScanAccess';
+import { readCachedScanAllowance } from '../lib/scanAllowance';
 // components/QuickExpenseModal.tsx
 //
 // The one-tap expense logger. Root-mounted in app/_layout.tsx (inside
@@ -56,6 +58,7 @@ import { isKnownCategory, suggestCategory } from '../lib/categorySuggest';
 import { takeQuickExpensePrefill } from '../lib/quickExpensePrefill';
 import { cacheCategory } from '../lib/merchantCategoryCache';
 import { useAuth } from '../context/AuthContext';
+import { openGlobalPaywall } from '../context/ProStatusContext';
 import { useCurrency } from '../context/CurrencyContext';
 import { useNetwork } from '../context/NetworkContext';
 import { fetchBankAccountOptions, type BankAccountOption } from '../lib/accountOptions';
@@ -84,8 +87,14 @@ import 'react-native-get-random-values';
 import { v4 as uuidv4 } from 'uuid';
 
 interface QuickExpenseModalProps {
+    /** The open request. The form resets each time this turns true. */
     visible: boolean;
     onClose: () => void;
+    /**
+     * Hide the sheet without closing it (the biometric vault re-locked while
+     * it was open). The typed draft survives; it shows again when this clears.
+     */
+    suspended?: boolean;
 }
 
 // Where an expense goes until its name says otherwise (same as TransactionBottomSheet).
@@ -98,13 +107,41 @@ function suggestedCategory(name: string, recents: RecentMerchant[]): Promise<str
         .catch(() => DEFAULT_CATEGORY);
 }
 
-export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) {
+export function QuickExpenseModal({ visible, onClose, suspended = false }: QuickExpenseModalProps) {
+    const shown = visible && !suspended;
     const { user } = useAuth();
     // Custom name for the manual balance ("Wallet" until the user names it).
     const walletLabel = getWalletDisplayName(useWalletDisplayName(user?.id));
     const { currencySymbol } = useCurrency();
     const { isOnline, refreshPendingCount } = useNetwork();
     const router = useRouter();
+    // Free accounts get one screenshot scan; once it's used the scan cards give
+    // way to a quiet Pro link (entryScanRow).
+    const scanAccess = useScanAccess();
+    const scanUserId = user?.id && user.is_anonymous !== true ? user.id : null;
+    // This overlay stays mounted all session while the scanner spends (or the
+    // server refunds) the free scan, so each open re-reads the allowance: the
+    // cached count first, which the scanner's re-read has already written,
+    // then the live one. Until the live read lands the cached count wins over
+    // this copy of useScanAccess, so a spent scan never shows as a card here.
+    const [cachedFreeLeft, setCachedFreeLeft] = useState<number | null>(null);
+    const scanAccessRef = useRef(scanAccess);
+    scanAccessRef.current = scanAccess;
+    useEffect(() => {
+        if (!visible || !scanUserId || scanAccessRef.current.isPro) return;
+        let alive = true;
+        void (async () => {
+            const cached = await readCachedScanAllowance(scanUserId);
+            if (alive && cached) setCachedFreeLeft(cached.remaining);
+            await scanAccessRef.current.refresh();
+            if (alive) setCachedFreeLeft(null);
+        })();
+        return () => {
+            alive = false;
+            setCachedFreeLeft(null);
+        };
+    }, [visible, scanUserId]);
+    const { scanLocked, scanPending } = entryScanRow(scanAccess, cachedFreeLeft);
 
     const [merchant, setMerchant] = useState('');
     const [amount, setAmount] = useState('');
@@ -165,11 +202,13 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
     }, [visible]);
 
     useEffect(() => {
-        if (!visible || prefilledRef.current) return;
+        // Keyed on `shown`: the pad comes up again when a vault unlock
+        // un-suspends the sheet, unless this open arrived prefilled.
+        if (!shown || prefilledRef.current) return;
         // Give the overlay animation time to finish before focusing.
         const timer = setTimeout(() => amountRef.current?.focus(), 350);
         return () => clearTimeout(timer);
-    }, [visible]);
+    }, [shown]);
 
     // Same "Pay from" options as the Add Transaction sheet — Quick Expense
     // used to silently spend from the wallet only, which made the two
@@ -497,7 +536,7 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
 
     return (
         <ScreenOverlay
-            visible={visible}
+            visible={shown}
             animationType="slide"
             onRequestClose={handleClose}
             testID="quick-expense-overlay"
@@ -544,7 +583,20 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
                         onSave={handleSave}
                         onSpeakExpense={() => { handleClose(); router.push('/voice-expense'); }}
                         saveOnNameSubmit
+                        scanLocked={scanLocked}
+                        scanPending={scanPending}
                         onScanBankApp={() => {
+                            if (scanLocked) {
+                                // The paywall presents over this sheet, so a
+                                // "not now" lands back on the draft.
+                                try { Analytics.scanUpsellTapped({ surface: 'quick_add' }); } catch { /* best-effort */ }
+                                Keyboard.dismiss();
+                                if (!openGlobalPaywall('scanReceipts')) {
+                                    handleClose();
+                                    router.push('/upgrade' as never);
+                                }
+                                return;
+                            }
                             try { Analytics.logSheetScanTapped(); } catch { /* best-effort */ }
                             handleClose();
                             router.push('/scan-expenses' as never);

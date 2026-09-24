@@ -19,6 +19,7 @@ import { enqueue, flushQueueSafe, isPermanentFailure, type OfflineTransaction } 
 import { flagDuplicates, parseScanResult, duplicateFetchSinceISO, type ScanDirection, type ScannedTransaction } from './scanParsing';
 import { advanceSubscriptionIfMatch } from './subscriptionBilling';
 import { maybeSweepRoundupBatch } from './roundupSweep';
+import { deletePickerCacheCopies } from './pickerCache';
 import { supabase } from './supabase';
 import { STATEMENT_SCAN_SOURCE } from './transactionSource';
 import { isDuplicateTxnInsertError, mintTxnExternalId, txnExternalIdForLocalId } from './txnIdempotency';
@@ -52,16 +53,25 @@ async function readBase64(uri: string): Promise<string> {
     return FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 });
 }
 
-/**
- * Multi-select screenshots from the photo library. Returns [] when cancelled
- * or permission is denied; throws when an image can't be read or is too large.
- */
-export async function pickTransactionScreenshots(): Promise<PickedScreenshot[]> {
-    const ImagePicker = loadImagePicker();
-    if (!ImagePicker) return [];
+// Lives in lib/pickerCache (the camera needs it without the scan pipeline).
+export { deletePickerCacheCopies };
 
-    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) return [];
+export type PickScreenshotsStatus =
+    | { status: 'picked'; images: PickedScreenshot[] }
+    | { status: 'cancelled' }
+    | { status: 'unavailable' };
+
+/**
+ * Multi-select screenshots from the photo library, saying why nothing came
+ * back. No requestMediaLibraryPermissionsAsync call: the system photo picker
+ * (PHPicker on iOS 11+, the Android photo picker) runs out of process and
+ * needs no library permission, so there is no Photos prompt. A missing native
+ * module is 'unavailable'. Still throws when an image can't be read or is too
+ * large.
+ */
+export async function pickTransactionScreenshotsWithStatus(): Promise<PickScreenshotsStatus> {
+    const ImagePicker = loadImagePicker();
+    if (!ImagePicker) return { status: 'unavailable' };
 
     const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ImagePicker.MediaTypeOptions.Images,
@@ -70,22 +80,46 @@ export async function pickTransactionScreenshots(): Promise<PickedScreenshot[]> 
         allowsMultipleSelection: true,
         selectionLimit: MAX_SCAN_SCREENSHOTS,
     });
-    if (result.canceled || !result.assets?.length) return [];
-
-    const picked: PickedScreenshot[] = [];
-    for (const asset of result.assets.slice(0, MAX_SCAN_SCREENSHOTS)) {
-        const base64 = asset.base64 ?? await readBase64(asset.uri);
-        if (!base64) throw new Error('Could not read a selected screenshot.');
-        if (base64.length > MAX_IMAGE_B64_CHARS) {
-            throw new Error('One of the screenshots is too large (max ~5MB each).');
-        }
-        picked.push({
-            uri: asset.uri,
-            base64,
-            mimeType: asset.mimeType ?? 'image/jpeg',
-        });
+    if (result.canceled || !result.assets?.length) {
+        await deletePickerCacheCopies((result.assets ?? []).map((a) => a.uri));
+        return { status: 'cancelled' };
     }
-    return picked;
+
+    // The picker has already copied every asset into the cache directory.
+    // Anything past the limit is never read, so it goes now; on a read
+    // failure every copy goes before the error reaches the caller (which
+    // never sees these URIs).
+    const kept = result.assets.slice(0, MAX_SCAN_SCREENSHOTS);
+    await deletePickerCacheCopies(result.assets.slice(MAX_SCAN_SCREENSHOTS).map((a) => a.uri));
+    const picked: PickedScreenshot[] = [];
+    try {
+        for (const asset of kept) {
+            const base64 = asset.base64 ?? await readBase64(asset.uri);
+            if (!base64) throw new Error('Could not read a selected screenshot.');
+            if (base64.length > MAX_IMAGE_B64_CHARS) {
+                throw new Error('One of the screenshots is too large (max ~5MB each).');
+            }
+            picked.push({
+                uri: asset.uri,
+                base64,
+                mimeType: asset.mimeType ?? 'image/jpeg',
+            });
+        }
+    } catch (err) {
+        await deletePickerCacheCopies(kept.map((a) => a.uri));
+        throw err;
+    }
+    return { status: 'picked', images: picked };
+}
+
+/**
+ * Multi-select screenshots from the photo library. Returns [] when cancelled
+ * or the picker is unavailable; throws when an image can't be read or is too
+ * large.
+ */
+export async function pickTransactionScreenshots(): Promise<PickedScreenshot[]> {
+    const res = await pickTransactionScreenshotsWithStatus();
+    return res.status === 'picked' ? res.images : [];
 }
 
 /**

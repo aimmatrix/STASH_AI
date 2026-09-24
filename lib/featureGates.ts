@@ -15,7 +15,13 @@
 // Nothing is deleted in this pass. Bring a feature back by flipping the flag
 // in app.config.js (OTA). Delete only after ≥300 MAU / 8 weeks of
 // feature-stamped PostHog events show it is genuinely unused.
-import { areOffThesisFeaturesEnabled, isUnprovenNavEnabled } from './featureFlags';
+//
+// 'openBanking' (PLAN Decision 3, 22 Sep 2026) sits in the off-thesis set but
+// answers to its own flag, featureFlags.openBanking, not offThesisFeatures:
+// its provider routes (truelayer/enablebanking/plaid connect + callbacks)
+// render <FeatureUnavailable/> while it is false. Existing connections keep
+// their list, sync and disconnect on Your accounts (D10).
+import { areOffThesisFeaturesEnabled, isOpenBankingEnabled, isUnprovenNavEnabled } from './featureFlags';
 
 export const OFF_THESIS_FEATURES = [
     'tax',
@@ -23,6 +29,7 @@ export const OFF_THESIS_FEATURES = [
     'creditHealth',
     'summerChallenge',
     'debtHelp',
+    'openBanking',
 ] as const;
 export type OffThesisFeature = (typeof OFF_THESIS_FEATURES)[number];
 
@@ -42,7 +49,7 @@ export type GatedFeature = OffThesisFeature | UnprovenFeature;
 
 /** Off-thesis: whole feature exists or not. */
 export function isFeatureAvailable(id: OffThesisFeature): boolean {
-    void id; // one flag for the whole set today; per-feature later if needed
+    if (id === 'openBanking') return isOpenBankingEnabled();
     return areOffThesisFeaturesEnabled();
 }
 

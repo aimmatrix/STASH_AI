@@ -1,8 +1,10 @@
 /**
  * components/AIWhisper.tsx, the three client fixes from brain v2 (task C1):
- *   1. From 1 Oct a free user's own saves must never pop the paywall. Every
- *      automatic dashboard refresh passes { silent: true }; the card then
- *      keeps today's read without a paywall.
+ *   1. From 1 Oct a free user's own saves must never pop the paywall. A
+ *      forced refresh returns quietly for a free user whoever calls it (the
+ *      old `silent` option is gone: merged with the UK activation fix,
+ *      __tests__/aiWhisperRefreshPaywall.test.tsx), so the card keeps today's
+ *      read without a paywall.
  *   2. A free user who has had today's read keeps SEEING it. The upsell is a
  *      quiet line under the insight, never a replacement for it.
  *   3. whisper.v2: the card asks for it, reads {text, action}, and renders the
@@ -38,6 +40,8 @@ jest.mock('../components/ProPaywallModal', () => {
     return { ProPaywallModal: ({ visible }: { visible: boolean }) => (visible ? <Text>PAYWALL</Text> : null) };
 });
 jest.mock('../context/LanguageContext', () => ({ useLanguage: () => ({ language: 'en' }) }));
+// Past the quiet first days (D5), so the upgrade line and every button can show.
+jest.mock('../hooks/useInFirstDays', () => ({ useInFirstDays: () => false }));
 jest.mock('../lib/i18n/translationStore', () => ({ translateUiString: (s: string) => s }));
 jest.mock('../lib/analytics', () => ({ Analytics: new Proxy({}, { get: () => jest.fn() }) }));
 jest.mock('../lib/demoData', () => ({ USE_DEMO_DATA: false, DEMO_AI_INSIGHT: '' }));
@@ -104,14 +108,16 @@ beforeEach(() => {
     takeQuickExpensePrefill();
 });
 
-describe('every automatic dashboard refresh is silent', () => {
-    it('passes { silent: true } at every fetchAIWhisper call outside the card', () => {
+describe('every automatic dashboard refresh is quiet', () => {
+    it('no caller can ask a refresh to open the paywall', () => {
         const root = path.join(__dirname, '..');
         const callers = ['app/(tabs)/index.tsx'].map((f) => fs.readFileSync(path.join(root, f), 'utf8'));
         const calls = callers.flatMap((src) => src.match(/fetchAIWhisper\([^)]*\)/g) ?? []);
         // The realtime transaction handler and pull-to-refresh, today.
         expect(calls.length).toBeGreaterThanOrEqual(2);
-        for (const call of calls) expect(call).toMatch(/silent:\s*true/);
+        // One argument at most: there is no option left that changes the
+        // free-user outcome.
+        for (const call of calls) expect(call).toMatch(/^fetchAIWhisper\((true|false)?\)$/);
     });
 });
 
@@ -134,14 +140,14 @@ describe('free user', () => {
         expect(adviceMock).not.toHaveBeenCalled();
     });
 
-    it('a realtime save (silent) never opens the paywall or spends a call', async () => {
+    it('a realtime save never opens the paywall or spends a call', async () => {
         mockStore.set(freeMarkerKey(), '1');
         mockStore.set(freeCacheKey(), INSIGHT);
         const ref = React.createRef<AIWhisperRef>();
         const { findByText, queryByText } = renderCard(ref);
         await findByText(INSIGHT);
 
-        await act(async () => { await ref.current?.fetchAIWhisper(true, { silent: true }); });
+        await act(async () => { await ref.current?.fetchAIWhisper(true); });
 
         expect(queryByText('PAYWALL')).toBeNull();
         expect(queryByText(INSIGHT)).toBeTruthy();

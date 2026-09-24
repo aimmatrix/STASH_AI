@@ -11,10 +11,32 @@
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { PLAN_DRAFT_KEY, type PlanDraft } from '../../components/onboarding/plan/types';
+import { PLAN_DRAFT_KEY, PLAN_SCREEN_ORDER, type PlanDraft, type PlanSpend } from '../../components/onboarding/plan/types';
 import { planDate } from '../plannedCashflows';
 import { isStarterAmounts } from './planBudgetBuilder';
 import { targetEndDate } from './planMath';
+import { MAX_PLAN_SPENDS, isValidPlanSpend } from './planSpend';
+import { TXN_EXTERNAL_ID_PREFIX } from '../txnIdempotency';
+import type { ScannedTransaction } from '../scanParsing';
+
+/** Retry bookkeeping only; a student never gets near this many spend ids. */
+const MAX_SPEND_IDS_SENT = 200;
+/** Same ceiling as scanParsing's MAX_ROWS. */
+const MAX_PENDING_SPEND_ROWS = 60;
+
+/** A scanned row kept for review across a restart; anything malformed is dropped. */
+function isPendingSpendRow(row: unknown): row is ScannedTransaction {
+    if (!row || typeof row !== 'object') return false;
+    const r = row as Record<string, unknown>;
+    return typeof r.id === 'string' && r.id.length > 0 &&
+        typeof r.merchant === 'string' &&
+        typeof r.amount === 'number' && Number.isFinite(r.amount) && r.amount > 0 &&
+        (r.direction === 'expense' || r.direction === 'income') &&
+        typeof r.dateISO === 'string' && planDate(r.dateISO) !== null &&
+        typeof r.category === 'string' &&
+        typeof r.confidence === 'number' && Number.isFinite(r.confidence) &&
+        typeof r.duplicate === 'boolean';
+}
 
 /**
  * Mirrors `clampCreatorCode` in lib/creatorPromo. Deliberately duplicated: that
@@ -46,7 +68,9 @@ export function emptyDraft(defaults: {
         languageCode: defaults.languageCode,
         balanceText: '',
         goal: 'last',
-        buildBudget: true,
+        // The first session no longer builds a category budget (D18); the
+        // budget screen stays reachable from reveal's "Adjust my budget".
+        buildBudget: false,
         // Pre-seeded so the date screen always has something to render; the
         // student either accepts it ('target') or picks a real date ('date').
         endDate: targetEndDate(defaults.today),
@@ -58,6 +82,8 @@ export function emptyDraft(defaults: {
         signupAwaitingConfirm: false,
         signupEmail: '',
         creatorCode: '',
+        spends: [],
+        spendScanUsed: false,
         updatedAt: new Date().toISOString(),
     };
 }
@@ -75,10 +101,19 @@ export async function readPlanDraft(): Promise<PlanDraft | null> {
         if (parsed.buildBudget !== undefined && typeof parsed.buildBudget !== 'boolean') return null;
         if (parsed.categoryBudget !== undefined && !isStarterAmounts(parsed.categoryBudget)) return null;
         if (parsed.budgetText !== undefined && typeof parsed.budgetText !== 'string') return null;
+        // D18 removed the money step's budget question. A draft saved before
+        // that can still hold a custom budget the student can no longer see or
+        // change, and the old buildBudget default, which would route the save
+        // through the budget builder. Only a budget the builder produced
+        // (categoryBudget, which sets budgetText with it) survives.
+        if (!parsed.categoryBudget) {
+            parsed.budgetText = undefined;
+            parsed.buildBudget = false;
+        }
         if (!['last', 'aside', 'control'].includes(parsed.goal ?? '')) parsed.goal = 'last';
         // Two fields every screen dereferences without checking.
         if (typeof parsed.screen !== 'string' || typeof parsed.endDate !== 'string') return null;
-        if (!['welcome', 'money', 'date', 'payments', 'budget', 'reveal', 'save'].includes(parsed.screen) ||
+        if (!PLAN_SCREEN_ORDER.includes(parsed.screen) ||
             !planDate(parsed.endDate) || !['date', 'target'].includes(parsed.dateMode) ||
             typeof parsed.balanceText !== 'string' || typeof parsed.currencyCode !== 'string' ||
             typeof parsed.currencySymbol !== 'string' || typeof parsed.languageCode !== 'string' ||
@@ -88,6 +123,39 @@ export async function readPlanDraft(): Promise<PlanDraft | null> {
         if (parsed.payments.some(p => !p || typeof p.id !== 'string' || typeof p.name !== 'string' ||
             !Number.isFinite(p.amount) || p.amount <= 0 || !planDate(p.due) ||
             !['rent', 'bill', 'other'].includes(p.kind) || !['manual', 'statement'].includes(p.source))) return null;
+        // Spend-step fields. Legacy drafts have none of them, and a bad row is
+        // dropped on its own — never a reason to null the draft and lose the
+        // balance, dates and payments the student already typed. A repeated
+        // spend id keeps its first row only (savePlan would count it twice).
+        const rawSpends: unknown = parsed.spends;
+        const spendIds = new Set<string>();
+        parsed.spends = Array.isArray(rawSpends)
+            ? rawSpends.filter((s: unknown): s is PlanSpend => {
+                if (!isValidPlanSpend(s) || spendIds.has(s.id)) return false;
+                spendIds.add(s.id);
+                return true;
+            }).slice(0, MAX_PLAN_SPENDS)
+            : [];
+        parsed.spendScanUsed = parsed.spendScanUsed === true;
+        const rawPending: unknown = parsed.pendingSpendRows;
+        const pending = Array.isArray(rawPending)
+            ? rawPending.filter(isPendingSpendRow).slice(0, MAX_PENDING_SPEND_ROWS).map((row) => ({
+                ...row,
+                duplicateReason: row.duplicateReason === 'batch' || row.duplicateReason === 'history' ? row.duplicateReason : null,
+                isSubscription: row.isSubscription === true,
+                suggestedCycle: row.suggestedCycle ?? null,
+            }))
+            : [];
+        parsed.pendingSpendRows = pending.length > 0 ? pending : undefined;
+        // Ids are appended attempt by attempt, so keep the NEWEST distinct
+        // ones: those most likely landed on a recent attempt and have since
+        // been removed, which is what savePlan's stale delete needs them for.
+        const rawIdsSent: unknown = parsed.spendIdsSent;
+        parsed.spendIdsSent = Array.isArray(rawIdsSent)
+            ? Array.from(new Set(rawIdsSent.filter((x: unknown): x is string =>
+                typeof x === 'string' && x.startsWith(TXN_EXTERNAL_ID_PREFIX)))).slice(-MAX_SPEND_IDS_SENT)
+            : [];
+        parsed.autoSaveOnSignIn = parsed.autoSaveOnSignIn === true;
         return parsed;
     } catch {
         return null;

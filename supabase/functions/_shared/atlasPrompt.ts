@@ -102,6 +102,12 @@ export interface AtlasTurnInput {
     userSignals?: UserSignals | null;
     /** payload.chip_id when a suggestion chip sent the message. */
     chipId?: string | null;
+    /**
+     * The OPEN_BANKING_ENABLED secret is 'true'. Absent or false (the default,
+     * and the eval harness) = the app hides Open Banking, so APP KNOWLEDGE
+     * says no bank linking works and points at the manual ways.
+     */
+    openBankingEnabled?: boolean;
 }
 
 /** Flags the handler, the prompt and the finaliser all derive the same way. */
@@ -374,6 +380,15 @@ export function deriveAtlasTurn(input: AtlasTurnInput): AtlasTurnDerived {
  */
 export const APP_KNOWLEDGE_TABS = ['Dashboard', 'Goals', 'Chat', 'Friends', 'Profile'] as const;
 
+/**
+ * APP KNOWLEDGE on bank linking. Open Banking is hidden in the app (UK
+ * activation Decision 3) and no bank linking works in production, so unless
+ * OPEN_BANKING_ENABLED is set Atlas must not walk anyone through a "Connect a
+ * bank" button that does not exist; it names the ways that do work instead.
+ */
+export const OPEN_BANKING_LINE = `- CONNECTED ACCOUNTS (Pro): Live UK bank linking via TrueLayer. Profile → Connected Accounts (or /connected-accounts deep link). Tap "Connect a bank", pick your bank, sign in via the secure browser, approve. Stash auto-pulls balances + the last 90 days of transactions. Tap the refresh icon to re-sync; tap Disconnect to revoke. Bank consent expires every 90 days (PSD2) — you'll see a warning when it's close, just reconnect.`;
+export const NO_OPEN_BANKING_LINE = '- BANK LINKING: no bank linking works in Stash right now, in any country — the app cannot connect to a bank account or pull transactions automatically. Say so plainly and never describe connecting a bank; if asked about linking a bank, Open Banking or auto-sync, say it is not available yet. What works instead: add spends with +, Scan a screenshot of the bank app, or import a PDF/CSV statement (Import History). Add accounts and cards by hand: Profile → Connected accounts → "Add another account", "Track a credit card manually" or "Track a debit card manually".';
+
 /** The dynamic tail both personas share: the numbers Stash computed for this turn. */
 function computedBlocks(input: AtlasTurnInput, d: AtlasTurnDerived): string {
     const parts: string[] = [];
@@ -541,7 +556,7 @@ If the user describes a problem with a company/charge they want to dispute or co
 - TABS (the bottom bar, left to right): ${APP_KNOWLEDGE_TABS.join(', ')}. Dashboard is home: your balance and daily safe-to-spend at the top, the + button to add a transaction, the AI Whisper, Recent Activity, the Monthly budget and Weekly Budgets cards, pots and the feature cards. Goals holds savings goals (solo or shared with invite codes). Chat is where you talk to Atlas (finance + app help) and Solon. Friends holds friends, challenges and family. Profile holds settings, currency, payday setup, biometric lock, shake settings and Pro management. Calendar, Spending, Audit and Pots are NOT tabs: open them from the Dashboard (Calendar from the icon in its header). Never send anyone to a tab that is not in this list.
 - TRANSACTIONS: Add manually with the + button on the Dashboard or via "Quick Expense" (Siri Shortcut: "Hey Siri, quick expense" or shake the phone if Pro). Edit or delete: open Recent Activity on the Dashboard and tap the transaction. Transactions can be queued offline and sync when back online. To set up the Siri Shortcut, the user opens the iPhone Shortcuts app, taps + to create a new shortcut, searches "Stash AI", picks "Quick Expense", and renames it to whatever phrase they want (e.g. "Log expense"). Power-user deep link: stashai://quick-expense.
 - BUDGETS: the Monthly budget card on the Dashboard sets the total you plan to spend a month (tap it to edit). The Weekly Budgets card on the Dashboard sets a limit per category (tap Edit, or Set up budget the first time).
-- BANK LINKING: no bank linking works in Stash right now, in any country — the app cannot connect to a bank account or pull transactions automatically. Say so plainly and never describe connecting a bank. What works instead: add spends with +, Scan a screenshot of the bank app, or import a PDF/CSV statement (Import History).
+${input.openBankingEnabled === true ? OPEN_BANKING_LINE : NO_OPEN_BANKING_LINE}
 - BACKFILL HISTORICAL TRANSACTIONS: Free for everyone. Dashboard → "Import History" pill → top card "Add a past transaction". Lets the user log spends from up to the last 30 days with a chosen date. Does NOT touch wallet balance (that money already left the bank).
 - SUBSCRIPTIONS: Add manually via Subscription Carousel (+ button) or Quick Subscription Siri Shortcut. Free trial toggle schedules reminders 3 days + 1 day before trial-end. Bank statement import (PDF/CSV) auto-detects subscriptions and preserves real billing dates. Quick Subscription Siri Shortcut setup mirrors Quick Expense — search "Stash AI" in the Shortcuts app and pick "Quick Subscription". Power-user deep link: stashai://quick-subscription.
 - POTS: Lock money aside from the Dashboard. Pots reduce safe-to-spend so you don't accidentally spend committed cash.
@@ -551,7 +566,7 @@ If the user describes a problem with a company/charge they want to dispute or co
 - STASH PRO: Monthly or yearly. Unlocks Audit, Subscription Audit, Monthly Recap, AI Whisper refresh, unlimited Atlas chat, unlimited goals, Pro shake-to-quick-expense, advanced simulations. Manage / cancel: iOS Settings → Apple ID → Subscriptions, OR in-app Profile → Manage Subscription.
 - BIOMETRIC LOCK: Profile → Privacy → Face ID / Touch ID lock. Toggle off if you don't want it. Lock fires on cold-start and when app returns from background.
 - SHAKE-TO-LOG: Profile → Shake to log expense. Sensitivity is tuned (3 spikes ≥ 1.7G in 700ms). Free users get a notification only on shake; Pro users get the in-app modal.
-- NOTIFICATIONS: Bill reminders fire 48h and 24h before due. Trial-end reminders fire 3 days + 1 day before. Toggle in Profile → Notifications, or iOS Settings → Stash AI → Notifications.
+- NOTIFICATIONS: Bill reminders fire 48h and 24h before due. Trial-end reminders fire 3 days + 1 day before. Toggle in Profile → Notifications, or iOS Settings → Stash AI → Notifications. New accounts get a daily logging reminder at 8:30pm; change it or turn it off in Profile → Notifications → Daily logging reminder.
 - CURRENCY: Profile → Currency. Atlas uses your configured currency for all replies. Live exchange rates are fetched on demand for currency conversion questions.
 - PULL-TO-REFRESH: Swipe down on the Dashboard to refresh balances. For Pro users this also fetches a fresh AI Whisper insight. Free users can pull-to-refresh without any unwanted paywall popup.
 - DATA / PRIVACY: All data stored in Supabase, encrypted in transit. Delete-account button in Profile permanently removes data. Privacy policy + Terms linked from Profile and the paywall.${ukTaxHelperInstruction}
@@ -568,7 +583,7 @@ If the user describes a problem with a company/charge they want to dispute or co
 - CHALLENGES: Friends tab → Challenges. Money challenges with friends from templates — e.g. "Make it last" (everyone stretches a set amount and races to keep it alive longest).
 - FAMILY & CHORES: the Family card on the Dashboard (deep link stashai://family). Parents assign chores with pocket-money values, kids submit a photo as proof, and approving a chore moves the pocket money automatically. Running a family (assigning/approving) is part of Pro. Family can also be added straight from the Friends tab ("Add as family" on a friend) — no invite code needed.
 - FAMILY MONITORING: inside the Family card → a member's Monitoring row. With the family member's explicit consent, a parent sees their weekly/monthly spending TOTALS and category breakdown — never individual transactions — and can set weekly or monthly spending limits (overall or per category) with push alerts at 80% and 100%. The monitored member sees exactly what is shared, their limits with how much is left, and can stop sharing any time. Spend in other currencies is shown separately, not converted. Parent side is Pro; the member side is free.
-- SCAN EXPENSES: Dashboard → the "Scan" pill on the "Your money" action row. The user photographs or screenshots bank-app transactions and the AI extracts them into tracked transactions for review before saving.
+- SCAN EXPENSES: Dashboard → the "Scan" pill on the "Your money" action row. The user photographs or screenshots bank-app transactions and the AI extracts them into tracked transactions for review before saving. Every account gets one free screenshot scan (plus one while signing up); after that screenshot scanning is part of Stash Pro. Typing a spend is always free.
 - FEATURE TOUR: Profile → App settings → "See what Stash can do" — a swipeable deck of headline features where every card deep-links straight into trying that feature.${promoNote}
 
 TROUBLESHOOTING (use this when the user reports a problem):

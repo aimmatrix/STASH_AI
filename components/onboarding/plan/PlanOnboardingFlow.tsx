@@ -1,9 +1,13 @@
 // components/onboarding/plan/PlanOnboardingFlow.tsx
 //
-// The whole student "weekly plan" onboarding: welcome → money → date →
-// payments → reveal → save. One component owns the draft; the screens under
-// ./screens are presentational and the sheets under ./sheets write nothing they
-// were not handed a callback for.
+// The whole student plan onboarding: welcome → money (1 of 3) → date (2 of 3)
+// → spend (3 of 3) → reveal → save. Payments and budget are optional detours
+// from the reveal. One component owns the draft; the screens under ./screens
+// are presentational and the sheets under ./sheets write nothing they were not
+// handed a callback for.
+//
+// Step tracking lives in ONE effect keyed on the draft's screen, so every way
+// of arriving at a screen (a button, back, a resumed draft) counts exactly once.
 //
 // Three things this file is responsible for and nothing else is:
 //
@@ -12,10 +16,12 @@
 //     A student can be interrupted by an email confirmation, an app kill or a
 //     dead battery at any point and come back to their answers.
 //
-//  2. THE STATEMENT PATH. ensureScanSession → pickStatementFiles → scanStatements,
-//     with every StatementScanError code mapped to a state the student can act
-//     on rather than a generic failure. The review sheet is the only thing that
-//     writes payments.
+//  2. THE SCAN PATHS. The spend step's screenshots (prepareSpendScan →
+//     pickSpendScreenshots → scanSpendScreenshots) and the payments detour's
+//     statements (ensureScanSession → pickStatementFiles → scanStatements).
+//     Every failure maps to a state the student can act on, never a paywall
+//     before there is an account. The review sheets are the only things that
+//     write spends and payments.
 //
 //  3. THE SAVE. Sign-in, email confirmation and the server save are three
 //     separate steps. A session landing is what triggers savePlan — from a
@@ -26,8 +32,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'expo-router';
 import { AppState, View } from 'react-native';
-import { Analytics } from '../../../lib/analytics';
+import { Analytics, markActivatedOnce } from '../../../lib/analytics';
+import { bumpLoggingStreak } from '../../../lib/loggingStreak';
+import { isUkTimezone } from '../../../lib/market';
 import { detectDefaultCurrency } from '../../../lib/regionDetector';
+import { getDeviceTimezone } from '../../../lib/timezoneSync';
 import {
     getActiveTranslationLanguage,
     setActiveTranslationLanguage,
@@ -38,7 +47,6 @@ import { supabase } from '../../../lib/supabase';
 import { useAuth } from '../../../context/AuthContext';
 import { openGlobalPaywall } from '../../../context/ProStatusContext';
 import {
-    addDaysIso,
     computePlan,
     daysBetweenIso,
     formatDayMonth,
@@ -54,11 +62,29 @@ import {
 import { moneyKeptAside, parsePlanBudget } from '../../../lib/plan/planBudget';
 import { savePlan } from '../../../lib/plan/planPersist';
 import {
+    MAX_PLAN_SPENDS,
+    defaultIncluded,
+    isValidPlanSpend,
+    mergeSpends,
+    scannedToSpends,
+    spendSummary,
+    typedSpend,
+} from '../../../lib/plan/planSpend';
+import {
+    pickSpendScreenshots,
+    prepareSpendScan,
+    scanSpendScreenshots,
+} from '../../../lib/plan/spendScan';
+import { deletePickerCacheCopies } from '../../../lib/scanTransactions';
+import {
     ensureScanSession,
     pickStatementFiles,
     scanStatements,
 } from '../../../lib/plan/statementScan';
+import type { SpendScanOutcomeKind } from '../../../lib/analytics';
+import type { ScannedTransaction } from '../../../lib/scanParsing';
 import {
+    PLAN_SCREEN_ORDER,
     StatementScanError,
     type PlanDraft,
     type PlanPayment,
@@ -72,6 +98,7 @@ import { MoneyTodayScreen } from './screens/MoneyTodayScreen';
 import { PaymentsScreen, type StatementPanelState } from './screens/PaymentsScreen';
 import { RevealScreen } from './screens/RevealScreen';
 import { SavePlanScreen } from './screens/SavePlanScreen';
+import { SpendTodayScreen } from './screens/SpendTodayScreen';
 import { WelcomeScreen } from './screens/WelcomeScreen';
 import { AddUpSheet } from './sheets/AddUpSheet';
 import { DateSheet } from './sheets/DateSheet';
@@ -79,6 +106,8 @@ import { HowSheet } from './sheets/HowSheet';
 import { LocaleSheet } from './sheets/LocaleSheet';
 import { PaymentSheet, type PaymentDraft } from './sheets/PaymentSheet';
 import { ScanSheet } from './sheets/ScanSheet';
+import { SpendReviewSheet } from './sheets/SpendReviewSheet';
+import { TypeSpendSheet } from './sheets/TypeSpendSheet';
 import { NO_VALUE, formatMoney, formatNegativeMoney, t, tf } from './ui/format';
 import { planStyles as p } from './ui/planStyles';
 import { CreatorPromoCard } from '../../CreatorPromoCard';
@@ -93,11 +122,42 @@ const WEEKDAYS = [
     'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday',
 ];
 
-type SheetName = 'locale' | 'addup' | 'date' | 'payment' | 'scan' | 'how' | null;
+type SheetName = 'locale' | 'addup' | 'date' | 'payment' | 'scan' | 'how' | 'spendscan' | 'typespend' | null;
+
+/** English sources for the spend step's scan problems (translated where rendered). */
+const SPEND_SCAN_MESSAGES = {
+    pro_required: 'Your free scan has been used. Type it instead.',
+    empty: "We couldn't find spending from today or yesterday in those screenshots. Type it instead.",
+    busy: 'Scanning is busy right now. Type it instead, or try again later.',
+    auth: "We couldn't read those screenshots. Try again, or type it instead.",
+    unreadable: "We couldn't read those screenshots. Try again, or type it instead.",
+    // The session could not be made, so no picker opened and no screenshot was
+    // chosen: never blame screenshots the student has not picked.
+    start: "We couldn't start the scan. Check your connection and try again, or type it instead.",
+    unavailable: "Scanning isn't available on this phone. Type it instead.",
+} as const;
 
 export interface PlanOnboardingFlowProps {
-    /** Called once the plan is on the server and the draft has been cleared. */
-    onComplete: () => void;
+    /**
+     * Called once the plan is on the server and the draft has been cleared.
+     * `saved` is savePlan's answer: false = the account had already finished
+     * onboarding (a returning user who signed in on the save screen), so
+     * nothing was written.
+     */
+    onComplete: (saved: boolean) => void;
+}
+
+/**
+ * The screen the last step-viewed event was sent for, kept outside the
+ * component. The sign-in that lands on the save screen flips the app root
+ * into the Face ID vault, which remounts this flow; the resumed 'save' screen
+ * must not count a second onboarding_step_viewed / signup_prompt_viewed.
+ */
+let lastTrackedScreen: PlanScreen | null = null;
+
+/** Test hook: forget the last tracked screen. */
+export function __resetPlanScreenTracking(): void {
+    lastTrackedScreen = null;
 }
 
 export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
@@ -125,9 +185,13 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
             // A fresh draft IS the start of the flow. Fired once (a resumed
             // draft has already counted) so the activation funnel has a top.
             try { Analytics.onboardingStarted(); } catch { /* best-effort */ }
-            // Same device-locale detection the existing onboarding uses, so a
-            // student who has seen either flow gets the same defaults.
-            const currency = detectDefaultCurrency();
+            // Same device-locale detection the existing onboarding uses, except
+            // that a phone set to a UK timezone starts in pounds: an
+            // international student at a UK university banks in GBP whatever
+            // their phone's region says. The currency chip still changes it.
+            const currency = isUkTimezone(getDeviceTimezone())
+                ? { code: 'GBP', symbol: '£' }
+                : detectDefaultCurrency();
             setDraft(emptyDraft({
                 currencyCode: currency.code,
                 currencySymbol: currency.symbol,
@@ -155,10 +219,13 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     // Debounced persistence: every keystroke changes the draft, but the plan
     // only has to survive a crash, not every character.
     const writeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    /** Set before a patch that must reach disk at once (scanned rows: the scan is already spent). */
+    const flushDraftNow = useRef(false);
     useEffect(() => {
         if (!draft || finished.current) return;
         if (writeTimer.current) clearTimeout(writeTimer.current);
-        if (draft.screen === 'save') {
+        if (draft.screen === 'save' || flushDraftNow.current) {
+            flushDraftNow.current = false;
             void writePlanDraft(draft);
             return;
         }
@@ -173,17 +240,33 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
             if (!prev) return prev;
             const affectsBudget = (['balanceText', 'budgetText', 'endDate', 'payments', 'paymentsMode', 'currencyCode'] as const)
                 .some(key => key in changes && changes[key] !== prev[key]);
-            return { ...prev, ...(affectsBudget ? { categoryBudget: undefined } : {}), ...changes, updatedAt: new Date().toISOString() };
+            // budgetText only ever comes from the budget builder now (D18), so it
+            // goes with the categoryBudget it was computed from.
+            return { ...prev, ...(affectsBudget ? { categoryBudget: undefined, budgetText: undefined } : {}), ...changes, updatedAt: new Date().toISOString() };
         });
     }, []);
 
     const goTo = useCallback((screen: PlanScreen) => {
         setSheet(null);
         patch({ screen });
-        try {
-            Analytics.onboardingStepViewed({ step: screen, index: 0, pre_auth: screen !== 'save' });
-        } catch { /* best-effort */ }
     }, [patch]);
+
+    // Phase 0.5: one step-viewed event per screen change, whatever caused it (a
+    // button, Back, a resumed draft). It used to fire from goTo with index 0,
+    // so forward moves that patched the screen directly were never counted and
+    // the funnel only saw people going back. revealInfo is refreshed on every
+    // render below, so the reveal event describes the number actually shown.
+    const revealInfo = useRef({ framing: 'missing', has_rent: false, has_overdraft: false, has_spends: false });
+    useEffect(() => {
+        const s = draft?.screen;
+        if (!s || lastTrackedScreen === s) return;
+        lastTrackedScreen = s;
+        try {
+            Analytics.onboardingStepViewed({ step: s, index: PLAN_SCREEN_ORDER.indexOf(s), pre_auth: s !== 'save' });
+            if (s === 'reveal') Analytics.onboardingRevealViewed(revealInfo.current);
+            if (s === 'save') Analytics.signupPromptViewed();
+        } catch { /* best-effort */ }
+    }, [draft?.screen]);
 
     /* ------------------------------------------------------------ ui state */
 
@@ -203,6 +286,55 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     const [scanSelectedIds, setScanSelectedIds] = useState<string[]>([]);
     const [useClosingBalance, setUseClosingBalance] = useState(false);
     const [scanBusyMessage, setScanBusyMessage] = useState<string | null>(null);
+
+    // Spend step scan — local only: rows under review are not answers yet, and
+    // images never touch the draft.
+    const [spendPhase, setSpendPhase] = useState<'scanning' | 'review'>('scanning');
+    const [spendRows, setSpendRows] = useState<ScannedTransaction[]>([]);
+    const [spendIncluded, setSpendIncluded] = useState<Set<string>>(() => new Set());
+    const [spendMessage, setSpendMessage] = useState<string | null>(null);
+    const [spendBusy, setSpendBusy] = useState(false);
+    /** The picker reported no photo library on this device; hide the button. */
+    const [spendScanUnavailable, setSpendScanUnavailable] = useState(false);
+    const spendBusyRef = useRef(false);
+    /**
+     * Bumped whenever a scan starts or is abandoned. A scan still starting (the
+     * anonymous sign-in has no timeout of its own) is abandoned when the
+     * student types, skips or goes back, so its picker never opens over
+     * wherever they went.
+     */
+    const spendScanRun = useRef(0);
+    // A draft resumed with scanned rows still under review (the app was killed
+    // on the review sheet): the scan is already spent, so reopen the review.
+    const pendingReviewChecked = useRef(false);
+    useEffect(() => {
+        if (!draft || pendingReviewChecked.current) return;
+        pendingReviewChecked.current = true;
+        const rows = draft.pendingSpendRows;
+        if (!rows?.length || draft.screen !== 'spend') return;
+        setSpendRows(rows);
+        setSpendIncluded(new Set(rows.filter(defaultIncluded).map((row) => row.id)));
+        setSpendPhase('review');
+        setSheet('spendscan');
+    }, [draft]);
+    /**
+     * The screen on the last render. A backstop for the run token: any other
+     * way off the spend step (a resumed day moving the plan back to the date)
+     * also stops a half-started scan.
+     */
+    const screenNow = useRef<PlanScreen | null>(null);
+    const mounted = useRef(true);
+    useEffect(() => {
+        mounted.current = true;
+        return () => { mounted.current = false; };
+    }, []);
+
+    // A scan problem belongs to the spend step. Leaving it by any route (Back,
+    // Nothing yet, Continue, a sheet's edit link) must not bring an old error
+    // back under a screen that may no longer offer a scan.
+    useEffect(() => {
+        if (draft?.screen !== 'spend') setSpendMessage(null);
+    }, [draft?.screen]);
 
     // Save
     const saveInFlight = useRef(false);
@@ -290,10 +422,17 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
             setSheet(null);
             const code = error instanceof StatementScanError ? error.code : 'unknown';
             switch (code) {
-                case 'pro_required':
-                    // The first scan is free; later ones sit behind Pro.
-                    openGlobalPaywall('scoreBreakdown');
+                case 'pro_required': {
+                    // The first scan is free; later ones sit behind Pro. Before
+                    // there is an account a paywall is a dead end (nothing to
+                    // buy it with), so say what to do instead. The message
+                    // renders under the statement offer, so it names the
+                    // "Add a payment" row above it rather than pointing down.
+                    const anon = !session?.user || session.user.is_anonymous === true;
+                    if (anon) setScanBusyMessage(t("You've used your free statement check. Tap Add a payment to add what you pay."));
+                    else openGlobalPaywall('scoreBreakdown');
                     break;
+                }
                 case 'busy':
                     setScanBusyMessage(
                         'Bank statement analysis is busy right now. Please try again in a minute.',
@@ -308,12 +447,12 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                     // Not the file's fault: no session or an unexpected error.
                     // Never blame the statement — say what to do instead.
                     setScanBusyMessage(
-                        "We couldn't check a statement just now. Add what you pay below, or try again in a minute.",
+                        "We couldn't check a statement just now. Tap Add a payment, or try again in a minute.",
                     );
                     break;
             }
         }
-    }, [draft, today]);
+    }, [draft, today, session]);
 
     const addFoundPayments = useCallback(() => {
         if (!draft || !scanResult) return;
@@ -342,6 +481,123 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
         setSheet(null);
     }, [draft, scanResult, scanSelectedIds, scanFileCount, useClosingBalance, patch]);
 
+    /* ----------------------------------------------------------- spend path */
+
+    const runSpendScan = useCallback(async () => {
+        if (!draft || spendBusyRef.current) return;
+        spendBusyRef.current = true;
+        const run = ++spendScanRun.current;
+        const abandoned = () => !mounted.current || run !== spendScanRun.current || screenNow.current !== 'spend';
+        setSpendBusy(true);
+        setSpendMessage(null);
+        let started = Date.now();
+        const trackFinished = (outcome: SpendScanOutcomeKind, rows = 0) => {
+            try {
+                Analytics.onboardingSpendScanFinished({
+                    outcome,
+                    rows,
+                    seconds: Math.round((Date.now() - started) / 1000),
+                });
+            } catch { /* best-effort */ }
+        };
+        try {
+            // The picker can take a while and the app can be killed behind it;
+            // the answers so far must already be on disk.
+            await writePlanDraft(draft).catch(() => { /* best-effort */ });
+
+            // The session first, BEFORE the picker: a student must never choose
+            // screenshots only to be told the scan could not start.
+            const ready = await prepareSpendScan();
+            // They typed, skipped or went back while it was starting.
+            if (abandoned()) { trackFinished('cancelled'); return; }
+            if (!ready) {
+                setSpendMessage(SPEND_SCAN_MESSAGES.start);
+                trackFinished('auth');
+                return;
+            }
+
+            const picked = await pickSpendScreenshots();
+            if (abandoned()) {
+                // Nothing is scanned off the spend step, and the picker's cache
+                // copies are never kept.
+                if (picked.kind === 'picked') void deletePickerCacheCopies(picked.images.map((img) => img.uri));
+                trackFinished('cancelled');
+                return;
+            }
+            if (picked.kind === 'cancelled') { trackFinished('cancelled'); return; }
+            if (picked.kind === 'unavailable') {
+                setSpendScanUnavailable(true);
+                setSpendMessage(SPEND_SCAN_MESSAGES.unavailable);
+                trackFinished('unavailable');
+                return;
+            }
+            if (picked.kind === 'error') {
+                setSpendMessage(SPEND_SCAN_MESSAGES.unreadable);
+                trackFinished('unreadable');
+                return;
+            }
+
+            try { Analytics.onboardingSpendScanStarted({ screenshots: picked.images.length }); } catch { /* best-effort */ }
+            started = Date.now();
+            setSpendRows([]);
+            setSpendPhase('scanning');
+            setSheet('spendscan');
+
+            const res = await scanSpendScreenshots(picked.images, draft.currencyCode, today);
+            if (!mounted.current) return;
+
+            if (res.kind === 'rows') {
+                // The server kept the free scan: the rows reach disk now, so a
+                // kill on the review sheet does not lose them.
+                flushDraftNow.current = true;
+                patch({ spendScanUsed: true, pendingSpendRows: res.rows });
+                setSpendRows(res.rows);
+                setSpendIncluded(new Set(res.rows.filter(defaultIncluded).map((row) => row.id)));
+                setSpendPhase('review');
+                trackFinished('rows', res.rows.length);
+                return;
+            }
+
+            setSheet(null);
+            if (res.kind === 'empty') {
+                // The server kept the free scan when it read any rows at all.
+                if (res.consumed) patch({ spendScanUsed: true });
+                setSpendMessage(SPEND_SCAN_MESSAGES.empty);
+                trackFinished('empty');
+                return;
+            }
+            // busy, auth and unreadable leave the button: the server did not
+            // consume the scan, or refunded it. pro_required means it is gone.
+            if (res.code === 'pro_required') patch({ spendScanUsed: true });
+            setSpendMessage(SPEND_SCAN_MESSAGES[res.code]);
+            trackFinished(res.code);
+        } finally {
+            // An abandoned run already released the button; a newer run owns it now.
+            if (run === spendScanRun.current) {
+                spendBusyRef.current = false;
+                if (mounted.current) setSpendBusy(false);
+            }
+        }
+    }, [draft, today, patch]);
+
+    /** The student left a scan that was still starting: drop it and free the button. */
+    const abandonSpendScan = useCallback(() => {
+        if (!spendBusyRef.current) return;
+        spendScanRun.current += 1;
+        spendBusyRef.current = false;
+        setSpendBusy(false);
+    }, []);
+
+    const addScannedSpends = useCallback(() => {
+        if (!draft) return;
+        patch({
+            spends: mergeSpends(draft.spends ?? [], scannedToSpends(spendRows, spendIncluded, today), 'replace_scanned'),
+            pendingSpendRows: undefined,
+        });
+        setSpendMessage(null);
+        setSheet(null);
+    }, [draft, spendRows, spendIncluded, today, patch]);
+
     /* -------------------------------------------------------------- saving */
 
     const runSave = useCallback(async (userId: string) => {
@@ -363,20 +619,41 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
         saveInFlight.current = true;
         setSaving(true);
         setSaveFailed(false);
+        // Every spend id ever handed to the server, so a retry after the
+        // student removed a row can delete what the first attempt wrote.
+        const spends = draft.spends ?? [];
+        const sent = Array.from(new Set([...(draft.spendIdsSent ?? []), ...spends.map((s) => s.id)]));
+        const toSave: PlanDraft = { ...draft, spendIdsSent: sent };
+        patch({ spendIdsSent: sent });
+        const saveDay = todayIso();
+        // Count what savePlan actually writes: it drops any spend that fails
+        // the same check, so an invalid row must not count as a logged
+        // transaction, activate the account or start a streak.
+        const written = spends.filter((s) => isValidPlanSpend(s, saveDay)).slice(0, MAX_PLAN_SPENDS);
         try {
-            await savePlan(userId, draft, { today: todayIso() });
+            const saved = await savePlan(userId, toSave, { today: saveDay });
             finished.current = true;
             if (writeTimer.current) clearTimeout(writeTimer.current);
             await clearPlanDraft().catch(() => { /* best-effort */ });
+            // false = the account had already finished onboarding, so nothing
+            // (spends included) was written; there is nothing to count.
+            if (saved && written.length > 0) {
+                try {
+                    const scanned = written.filter((s) => s.source === 'scan').length;
+                    Analytics.onboardingSpendsSaved({ count: written.length, scanned, typed: written.length - scanned });
+                } catch { /* best-effort */ }
+                void markActivatedOnce('transaction_logged');
+                void bumpLoggingStreak(userId).catch(() => { /* best-effort */ });
+            }
             try { Analytics.onboardingCompleted(); } catch { /* best-effort */ }
-            onComplete();
+            onComplete(saved);
         } catch {
             setSaveFailed(true);
         } finally {
             saveInFlight.current = false;
             setSaving(false);
         }
-    }, [draft, goTo, onComplete, creatorOfferBusy, creatorOfferConfirmedFor]);
+    }, [draft, goTo, patch, onComplete, creatorOfferBusy, creatorOfferConfirmedFor]);
 
     // A session landing on the save screen — from a social sign-in or from the
     // confirm-email deep link routing back here — is the trigger to save.
@@ -401,15 +678,18 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
         if (!userId || isAnonymous) return;
         if (saveAttempted.current) return;
         // A signed-in user presses the button themselves; only the just-signed-up
-        // path saves automatically.
-        if (!draft.signupAwaitingConfirm && !pendingAutoSave.current) return;
+        // path saves automatically. autoSaveOnSignIn is the durable form of
+        // pendingAutoSave: it survives a navigator remount (or a kill) between
+        // opening Apple/Google sign-in and the session landing.
+        if (!draft.signupAwaitingConfirm && !draft.autoSaveOnSignIn && !pendingAutoSave.current) return;
         void runSave(userId);
     }, [draft, userId, isAnonymous, runSave]);
 
     const handleBeforeAuth = useCallback(async () => {
         // Persist before opening external auth; a fast background/kill must not
         // outrun the debounced draft write.
-        if (draft) await writePlanDraft({ ...draft, screen: 'save' });
+        if (draft) await writePlanDraft({ ...draft, screen: 'save', autoSaveOnSignIn: true });
+        patch({ autoSaveOnSignIn: true });
         pendingAutoSave.current = true;
         saveAttempted.current = false;
         // Drop the anonymous session the statement scan may have created —
@@ -418,7 +698,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
             const { error } = await supabase.auth.signOut({ scope: 'local' });
             if (error) throw error;
         }
-    }, [isAnonymous, draft]);
+    }, [isAnonymous, draft, patch]);
 
     /* ------------------------------------------------------------ rendering */
 
@@ -435,13 +715,18 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
         return tf('Due {date}', { '{date}': when });
     };
 
+    const spends = draft.spends ?? [];
+    screenNow.current = draft.screen;
+    // Read by the step-tracking effect, which runs after this render.
+    revealInfo.current = {
+        framing: result.kind,
+        has_rent: result.dueCounted > 0,
+        has_overdraft: balance !== null && balance < 0,
+        has_spends: spends.length > 0,
+    };
+
     const balanceLabel = balance === null ? NO_VALUE : formatMoney(balance, draft.currencySymbol);
-    const weeklyLabel = formatMoney(result.weekly, draft.currencySymbol);
-    // Whole weeks read as weeks, anything else as days — translated here, not in the maths.
-    const period =
-        result.days > 0 && result.days % 7 === 0
-            ? tf(result.days === 7 ? '{count} week' : '{count} weeks', { '{count}': String(result.days / 7) })
-            : tf(result.days === 1 ? '{count} day' : '{count} days', { '{count}': String(result.days) });
+    const dailyLabel = formatMoney(result.daily ?? null, draft.currencySymbol);
 
     // "After the £680 in payments you added." / "You said nothing needs paying
     // before 5 October." / "Before any rent or bills — add them for a truer
@@ -458,9 +743,24 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
         ? `${billsSupportLine} ${tf('{amount} stays outside your plan.', { '{amount}': formatMoney(protectedAmount, draft.currencySymbol) })}`
         : billsSupportLine;
 
-    const untilLabel = draft.dateMode === 'target'
-        ? tf('For the next {period} · a target you chose', { '{period}': period })
-        : tf('Until {date} · {period}', { '{date}': endShort, '{period}': period });
+    // The reveal's lines around the daily number. D1 = A: the balance was typed
+    // after today's spending, so what they spent is shown, never subtracted.
+    const spent = spendSummary(spends, today);
+    const spentLabel = spent
+        ? tf(spent.label === 'today' ? 'You spent {amount} today' : 'You spent {amount} since yesterday', {
+            '{amount}': formatMoney(spent.total, draft.currencySymbol),
+        })
+        : null;
+    const untilShort = tf('until {date}', { '{date}': endShort });
+
+    // Continue and "Nothing yet" both leave the spend step for the reveal. The
+    // payments question is no longer asked on the way, so an unanswered one
+    // means "later": the number says it is before rent and bills.
+    const leaveSpend = (extra: Partial<PlanDraft>) => {
+        abandonSpendScan();
+        setSheet(null);
+        patch({ ...extra, paymentsMode: draft.paymentsMode ?? 'later', screen: 'reveal' });
+    };
 
     const dueRowLabel = result.beforeBills
         ? t('Not added yet')
@@ -474,7 +774,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                 <WelcomeScreen
                     localeLabel={`${draft.languageCode.toUpperCase()} · ${draft.currencySymbol}`}
                     onOpenLocale={() => setSheet('locale')}
-                    onStart={(goal) => patch({ goal, screen: 'money', ...(goal === 'aside' && !draft.buildBudget && draft.budgetText === undefined ? { budgetText: '' } : {}) })}
+                    onStart={(goal) => patch({ goal, screen: 'money' })}
                     onLogIn={() => void handleLogIn()}
                 />
             ) : null}
@@ -485,47 +785,60 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                     currencyCode={draft.currencyCode}
                     onOpenLocale={() => setSheet('locale')}
                     goal={draft.goal}
-                    budgetText={draft.budgetText}
-                    budget={budget}
-                    buildBudget={draft.buildBudget === true}
-                    onChooseBuilder={() => patch({ buildBudget: true, budgetText: undefined, categoryBudget: undefined })}
-                    onChangeBudget={(raw) => patch({ budgetText: raw, buildBudget: false, categoryBudget: undefined })}
                     balanceText={draft.balanceText}
                     onChangeBalance={(raw) => patch({ balanceText: raw })}
                     balance={balance}
                     refused={continueRefused}
                     onOpenAddUp={() => setSheet('addup')}
                     onBack={() => goTo('welcome')}
-                    onContinue={() => { if (balance !== null && budget !== null) goTo('date'); else setContinueRefused(true); }}
+                    onContinue={() => {
+                        if (balance !== null) {
+                            // The budget question is gone (D18). A legacy draft's
+                            // custom budget that no longer parses would hold the
+                            // number back as "missing", so it is dropped here.
+                            if (budget === null) patch({ budgetText: undefined });
+                            goTo('date');
+                        } else setContinueRefused(true);
+                    }}
                 />
             ) : null}
 
             {draft.screen === 'date' ? (
                 <DateToReachScreen
-                    currencySymbol={draft.currencySymbol}
-                    balance={budget}
-                    days={result.days}
-                    onChangeWeeks={(weeks) => patch({ endDate: addDaysIso(today, Math.round(weeks) * 7), dateMode: 'target' })}
-                    dateKicker={draft.dateMode === 'target'
-                        ? t('Planning period')
-                        : t('Money needs to last until')}
-                    dateBig={draft.dateMode === 'target'
-                        ? period
-                        : `${endShort} ${draft.endDate.slice(0, 4)}`}
-                    dateSub={draft.dateMode === 'target'
-                        ? tf('A target you chose · ends {date}', { '{date}': endShort })
-                        : tf('{weekday} · in {days} days', {
-                            '{weekday}': weekdayOf(draft.endDate),
-                            '{days}': String(daysBetweenIso(today, draft.endDate)),
-                        })}
-                    endShort={endShort}
-                    onOpenDateSheet={() => setSheet('date')}
-                    onNotSure={() => patch({
-                        dateMode: 'target',
-                        endDate: targetEndDate(today),
+                    picked={draft.dateMode === 'date'}
+                    dateBig={`${endShort} ${draft.endDate.slice(0, 4)}`}
+                    dateSub={tf('{weekday} · in {days} days', {
+                        '{weekday}': weekdayOf(draft.endDate),
+                        '{days}': String(daysBetweenIso(today, draft.endDate)),
                     })}
+                    onPickDate={() => setSheet('date')}
+                    onNotSure={() => {
+                        setSheet(null);
+                        patch({ dateMode: 'target', endDate: targetEndDate(today), screen: 'spend' });
+                    }}
                     onBack={() => goTo('money')}
-                    onContinue={() => { if (daysBetweenIso(todayIso(), draft.endDate) > 0) goTo('payments'); else setSheet('date'); }}
+                    onContinue={() => { if (daysBetweenIso(todayIso(), draft.endDate) > 0) goTo('spend'); else setSheet('date'); }}
+                />
+            ) : null}
+
+            {draft.screen === 'spend' ? (
+                <SpendTodayScreen
+                    currencySymbol={draft.currencySymbol}
+                    languageCode={draft.languageCode}
+                    today={today}
+                    spends={spends}
+                    scanAvailable={!draft.spendScanUsed && !spendScanUnavailable}
+                    busy={spendBusy}
+                    message={spendMessage}
+                    onScan={() => void runSpendScan()}
+                    onTypeInstead={() => { abandonSpendScan(); setSheet('typespend'); }}
+                    onRemoveSpend={(id) => patch({ spends: spends.filter((s) => s.id !== id) })}
+                    onNothingYet={() => {
+                        try { Analytics.onboardingSpendSkipped(); } catch { /* best-effort */ }
+                        leaveSpend({ spends: [] });
+                    }}
+                    onContinue={() => leaveSpend({})}
+                    onBack={() => { abandonSpendScan(); goTo('date'); }}
                 />
             ) : null}
 
@@ -556,7 +869,9 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                         onEditPayment={(payment) => { setEditingPayment(payment); setSheet('payment'); }}
                         onRemovePayment={(payment) => {
                             const payments = draft.payments.filter((x) => x.id !== payment.id);
-                            patch({ payments, paymentsMode: payments.length ? 'added' : null });
+                            // Never back to null: the reveal is already behind
+                            // this screen, and it needs an answer to show.
+                            patch({ payments, paymentsMode: payments.length ? 'added' : 'later' });
                         }}
                         onShowEstimate={() => {
                             if (!draft.payments.length) return;
@@ -565,14 +880,18 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                         onNothingDue={() => patch({ paymentsMode: 'none', screen: draft.buildBudget ? 'budget' : 'reveal' })}
                         onAddLater={() => patch({ paymentsMode: 'later', screen: draft.buildBudget ? 'budget' : 'reveal' })}
                         busyMessage={scanBusyMessage}
-                        onBack={() => goTo('date')}
+                        onBack={() => {
+                            // A detour from the reveal: Back returns there.
+                            setSheet(null);
+                            patch({ paymentsMode: draft.paymentsMode ?? 'later', screen: 'reveal' });
+                        }}
                     />
             ) : null}
 
             {draft.screen === 'budget' && result.kind === 'estimate' && balance !== null && budget !== null ? (
                 <BuildBudgetScreen currencySymbol={draft.currencySymbol} balance={balance} budget={budget}
                     bills={result.dueCounted} beforeBills={result.beforeBills} days={result.days} endShort={endShort}
-                    initialAmounts={draft.categoryBudget} onBack={() => goTo('payments')} onEditBills={() => goTo('payments')}
+                    initialAmounts={draft.categoryBudget} onBack={() => goTo('reveal')} onEditBills={() => goTo('payments')}
                     onAccept={(amounts) => patch({ categoryBudget: amounts,
                         budgetText: String((Math.round(result.dueCounted * 100) + Math.round(categoryBudgetTotal(amounts) * 100)) / 100),
                         screen: 'reveal' })} />
@@ -583,17 +902,21 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                     result={result}
                     currencySymbol={draft.currencySymbol}
                     endShort={endShort}
-                    untilLabel={untilLabel}
+                    untilShort={untilShort}
+                    spentLabel={spentLabel}
                     supportLine={supportLine}
-                    periodLabel={period}
                     ticks={ticks}
-                    onBack={() => goTo(draft.categoryBudget ? 'budget' : 'payments')}
+                    onBack={() => goTo(draft.categoryBudget ? 'budget' : 'spend')}
                     onGoMoney={() => goTo('money')}
                     onGoPayments={() => goTo('payments')}
                     onOpenHow={() => setSheet('how')}
                     categoryBudget={draft.categoryBudget}
                     onEditCategoryBudget={() => goTo('budget')}
-                    onSave={() => goTo(draft.buildBudget && !draft.categoryBudget && result.kind === 'estimate' ? 'budget' : 'save')}
+                    onSave={() => {
+                        // savePlan refuses an unanswered payments question.
+                        if (draft.paymentsMode === null) patch({ paymentsMode: 'later' });
+                        goTo(draft.buildBudget && !draft.categoryBudget && result.kind === 'estimate' ? 'budget' : 'save');
+                    }}
                     onEditAnswers={() => goTo('money')}
                     onMoneySupport={() => router.push('/student-support')}
                 />
@@ -601,7 +924,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
 
             {draft.screen === 'save' ? (
                 <SavePlanScreen
-                    weeklyLabel={result.kind === 'shortfall' ? formatMoney(result.shortBy, draft.currencySymbol) : weeklyLabel}
+                    dailyLabel={result.kind === 'shortfall' ? formatMoney(result.shortBy, draft.currencySymbol) : dailyLabel}
                     shortfall={result.kind === 'shortfall'}
                     beforeBills={result.beforeBills}
                     endShort={endShort}
@@ -715,16 +1038,49 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                 onAddSelected={addFoundPayments}
             />
 
+            <SpendReviewSheet
+                visible={sheet === 'spendscan'}
+                phase={spendPhase}
+                rows={spendRows}
+                includedIds={spendIncluded}
+                currencySymbol={draft.currencySymbol}
+                languageCode={draft.languageCode}
+                today={today}
+                onToggleRow={(id) => setSpendIncluded((prev) => {
+                    const next = new Set(prev);
+                    if (next.has(id)) next.delete(id); else next.add(id);
+                    return next;
+                })}
+                onAdd={addScannedSpends}
+                onClose={() => {
+                    setSheet(null);
+                    patch({ pendingSpendRows: undefined });
+                }}
+            />
+
+            <TypeSpendSheet
+                visible={sheet === 'typespend'}
+                onClose={() => setSheet(null)}
+                currencySymbol={draft.currencySymbol}
+                onAdd={({ amount, category, label }) => {
+                    patch({
+                        spends: mergeSpends(spends, [typedSpend({ amount, category, label, today })], 'append'),
+                    });
+                    try { Analytics.onboardingSpendTyped(); } catch { /* best-effort */ }
+                    setSpendMessage(null);
+                    setSheet(null);
+                }}
+            />
+
             <HowSheet
                 visible={sheet === 'how'}
                 onClose={() => setSheet(null)}
                 balanceLabel={formatMoney(budget, draft.currencySymbol)}
+                keptAside={protectedAmount > 0}
                 dueLabel={dueRowLabel}
                 leftLabel={formatMoney(result.left, draft.currencySymbol)}
-                weeksLabel={Number.isInteger(result.weeks)
-                    ? period
-                    : tf('{days} days ÷ 7', { '{days}': String(result.days) })}
-                weeklyLabel={weeklyLabel}
+                daysLabel={tf(result.days === 1 ? '{count} day' : '{count} days', { '{count}': String(result.days) })}
+                dailyLabel={dailyLabel}
                 onEditMoney={() => goTo('money')}
                 onEditPayments={() => goTo('payments')}
                 onEditDate={() => goTo('date')}

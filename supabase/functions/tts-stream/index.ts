@@ -5,7 +5,7 @@
 // ElevenLabs fails before any audio, the same request falls back to OpenAI, so
 // a provider hiccup costs the voice, never the reply.
 
-import { AuthError, authErrorResponse, requireProUser, requireSolonVoiceAccess } from '../_shared/auth.ts';
+import { AuthError, authErrorResponse, requireProUser, requireSolonVoiceAccess, type AuthContext } from '../_shared/auth.ts';
 import { releaseVoiceUsage, reserveVoiceUsage } from '../_shared/voiceUsage.ts';
 import { parseJsonBody, ttsStreamBody } from '../_shared/validation.ts';
 import { classifyAiError, recordAiCall } from '../_shared/aiTelemetry.ts';
@@ -162,7 +162,7 @@ Deno.serve(async (req: Request) => {
 
     const body = await parseJsonBody(req, ttsStreamBody);
 
-    let authCtx;
+    let authCtx: AuthContext;
     if (body.voice_call === true) {
       authCtx = await requireSolonVoiceAccess(req);
     } else {

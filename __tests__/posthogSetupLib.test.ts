@@ -21,8 +21,18 @@ const lib = require('../scripts/posthog/lib.cjs') as {
   baseEventFilterSql: () => string;
   matchesBaseEventFilter: (event: string | null | undefined) => boolean;
   parseEnvFile: (text: string) => Record<string, string>;
-  notInternalSql: (regex?: string) => string;
+  notInternalSql: () => string;
+  sellFunnelSql: (notInternal?: string) => string;
   INTERNAL_EMAIL_REGEX: string;
+  INTERNAL_FLAG_KEY: string;
+  INTERNAL_PERSON_FILTER: { key: string; type: string; operator: string; value: readonly string[] };
+  mergeTestAccountFilters: (existing: unknown) => Record<string, unknown>[];
+  internalSetBatch: (ids: unknown) => {
+    event: string;
+    distinct_id: string;
+    properties: { $set: Record<string, unknown> };
+  }[];
+  parseIdList: (text: string) => { ids: string[]; rejected: string[] };
 };
 
 const registry = require('../lib/analyticsFeatures.json') as {
@@ -161,11 +171,109 @@ describe('base event filter', () => {
 });
 
 describe('internal account filter', () => {
-  it('escapes backslashes for the SQL literal', () => {
+  it('keys on the is_internal person flag, never on email', () => {
     const sql = lib.notInternalSql();
-    expect(sql).toContain('not match(coalesce(person.properties.email');
-    expect(sql).toContain('matrixm\\\\.u123');
+    expect(lib.INTERNAL_FLAG_KEY).toBe('is_internal');
+    expect(sql).toBe(
+      "person_id NOT IN (SELECT id FROM persons WHERE toString(properties.is_internal) = 'true')",
+    );
+    expect(sql).not.toMatch(/email/i);
+    expect(sql).not.toContain('match(');
+  });
+
+  it('is the default filter of the sell funnel', () => {
+    const funnel = lib.sellFunnelSql();
+    expect(funnel).toContain(lib.notInternalSql());
+    expect(funnel).not.toMatch(/email/i);
+  });
+
+  it('keeps the legacy email regex exported for the migration seed', () => {
     expect(lib.INTERNAL_EMAIL_REGEX).toContain('@example');
+    expect(lib.INTERNAL_EMAIL_REGEX).toContain('matrixm\\.u123');
+  });
+});
+
+describe('mergeTestAccountFilters', () => {
+  const FLAG = { key: 'is_internal', type: 'person', operator: 'is_not', value: ['true'] };
+  const EMAIL = { key: 'email', type: 'person', operator: 'not_regex', value: '(ammadatu|@example\\.com)' };
+
+  it('defines the is_internal person filter', () => {
+    expect({ ...lib.INTERNAL_PERSON_FILTER, value: [...lib.INTERNAL_PERSON_FILTER.value] }).toEqual(FLAG);
+  });
+
+  it('adds the flag filter to an empty or missing list', () => {
+    expect(lib.mergeTestAccountFilters(undefined)).toEqual([FLAG]);
+    expect(lib.mergeTestAccountFilters(null)).toEqual([FLAG]);
+    expect(lib.mergeTestAccountFilters([])).toEqual([FLAG]);
+  });
+
+  it('never removes the old email filter or UI-added filters', () => {
+    const ui = { key: '$host', type: 'event', operator: 'not_icontains', value: ['localhost'] };
+    const merged = lib.mergeTestAccountFilters([EMAIL, ui]);
+    expect(merged).toEqual([EMAIL, ui, FLAG]);
+  });
+
+  it('dedupes, so a re-run is a no-op', () => {
+    const once = lib.mergeTestAccountFilters([EMAIL]);
+    const twice = lib.mergeTestAccountFilters(once);
+    expect(twice).toEqual(once);
+    expect(twice.filter((f) => f.key === 'is_internal')).toHaveLength(1);
+    // A scalar 'true' saved by the UI counts as the same filter.
+    expect(lib.mergeTestAccountFilters([{ ...FLAG, value: 'true' }])).toHaveLength(1);
+  });
+
+  it('does not mutate its input', () => {
+    const input = [EMAIL];
+    lib.mergeTestAccountFilters(input);
+    expect(input).toEqual([EMAIL]);
+  });
+});
+
+describe('internalSetBatch', () => {
+  const A = '73d332d3-fa1c-4d4a-a58a-245857dde35a';
+  const B = '742ac0fd-0d94-43b5-8c7d-52c95d5515ed';
+
+  it('builds one $set event per distinct id', () => {
+    expect(lib.internalSetBatch([A, B])).toEqual([
+      { event: '$set', distinct_id: A, properties: { $set: { is_internal: true } } },
+      { event: '$set', distinct_id: B, properties: { $set: { is_internal: true } } },
+    ]);
+  });
+
+  it('dedupes and drops blanks', () => {
+    expect(lib.internalSetBatch([A, A, '', '  ', null, B]).map((e) => e.distinct_id)).toEqual([A, B]);
+    expect(lib.internalSetBatch(undefined)).toEqual([]);
+  });
+
+  it('carries only the flag, nothing personal', () => {
+    for (const e of lib.internalSetBatch([A])) {
+      expect(Object.keys(e.properties)).toEqual(['$set']);
+      expect(e.properties.$set).toEqual({ is_internal: true });
+    }
+  });
+});
+
+describe('parseIdList', () => {
+  it('reads UUIDs split by lines, commas and spaces, with comments', () => {
+    const text = [
+      '# owners',
+      '73D332D3-FA1C-4D4A-A58A-245857DDE35A, 9dd6c1e2-a756-40f2-9029-095690f49cf9',
+      "'742ac0fd-0d94-43b5-8c7d-52c95d5515ed'  # QA",
+      '73d332d3-fa1c-4d4a-a58a-245857dde35a',
+      '',
+    ].join('\n');
+    expect(lib.parseIdList(text)).toEqual({
+      ids: [
+        '73d332d3-fa1c-4d4a-a58a-245857dde35a',
+        '9dd6c1e2-a756-40f2-9029-095690f49cf9',
+        '742ac0fd-0d94-43b5-8c7d-52c95d5515ed',
+      ],
+      rejected: [],
+    });
+  });
+
+  it('reports anything that is not a UUID', () => {
+    expect(lib.parseIdList('not-an-id\nme@example.com').rejected).toEqual(['not-an-id', 'me@example.com']);
   });
 });
 

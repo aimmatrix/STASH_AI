@@ -141,3 +141,40 @@ test('decimal pennies do not produce a false shortfall', () => {
     expect(r.left).toBe(0);
     expect(r.weekly).toBe(0);
 });
+
+describe('daily number', () => {
+    it('floors left / days to the penny', () => {
+        const r = computePlan(base({ balance: 100, endDate: addDaysIso(TODAY, 3), payments: [], paymentsMode: 'none' }));
+        expect(r.kind).toBe('estimate');
+        expect(r.days).toBe(3);
+        expect(r.daily).toBe(33.33);
+    });
+
+    it('matches the worked example over the same days as weekly', () => {
+        // 520 left over 28 days = 18.571… → 18.57, never rounded up to 18.58.
+        expect(computePlan(base()).daily).toBe(18.57);
+    });
+
+    it('never rounds a penny up, even with decimal inputs', () => {
+        const r = computePlan(base({ balance: 10.01, endDate: addDaysIso(TODAY, 2), payments: [], paymentsMode: 'none' }));
+        expect(r.daily).toBe(5);
+        const exact = computePlan(base({ balance: 0.3, endDate: addDaysIso(TODAY, 1), payments: [], paymentsMode: 'none' }));
+        expect(exact.daily).toBe(0.3);
+    });
+
+    it('is zero when nothing is left, and null for shortfall and missing', () => {
+        expect(computePlan(base({ balance: 680 })).daily).toBe(0);
+        expect(computePlan(base({ balance: 400 })).daily).toBeNull();
+        expect(computePlan(base({ balance: null })).daily).toBeNull();
+    });
+
+    it('uses the one-day floor for a same-day end date', () => {
+        const r = computePlan(base({ balance: 12.34, endDate: TODAY, payments: [], paymentsMode: 'none' }));
+        expect(r.daily).toBe(12.34);
+    });
+
+    it('leaves money kept aside out of the daily number', () => {
+        const r = computePlan(base({ balance: 1000, protectedAmount: 700, endDate: addDaysIso(TODAY, 10), payments: [], paymentsMode: 'none' }));
+        expect(r.daily).toBe(30);
+    });
+});

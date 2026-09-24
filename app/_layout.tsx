@@ -14,6 +14,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Linking, Modal, Platform, View } from 'react-native';
 import { UsernameForm } from '../components/UsernameGate';
+import { UsernamePromptHost } from '../components/UsernamePromptHost';
 import { InvitesBanner } from '../components/InvitesBanner';
 import { GoalInviteCard } from '../components/GoalInviteCard';
 import { presentGoalInviteCard } from '../lib/goalInviteStore';
@@ -39,7 +40,7 @@ import {
 import { NewBadgeModal } from '../components/achievements/NewBadgeModal';
 import { ProWelcomeHost } from '../components/pro/ProWelcomeHost';
 import { AnimatedSplashScreen, SPLASH_TOTAL_MS } from '../components/AnimatedSplashScreen';
-import { BiometricVault } from '../components/BiometricVault';
+import { BiometricVault, useVaultUnlocked } from '../components/BiometricVault';
 import { QuickExpenseModal } from '../components/QuickExpenseModal';
 import { QuickSubscriptionModal } from '../components/QuickSubscriptionModal';
 import { RoundupToast } from '../components/RoundupToast';
@@ -53,6 +54,8 @@ import { AuthTimeoutBanner } from '../components/AuthTimeoutBanner';
 import { AuthProvider, useAuth } from '../context/AuthContext';
 import { BiometricUnlockProvider, useBiometricUnlock } from '../context/BiometricUnlockContext';
 import { useInAppChatNotifier } from '../hooks/useInAppChatNotifier';
+import { useInFirstDays } from '../hooks/useInFirstDays';
+import { isVaultQuietStart } from '../lib/vaultLockPolicy';
 import { CurrencyProvider } from '../context/CurrencyContext';
 import { IncomeModeProvider } from '../hooks/useIncomeMode';
 import { LanguageProvider } from '../context/LanguageContext';
@@ -68,10 +71,19 @@ import { maybeRequestReview, openReviewFlow } from '../lib/reviewPrompt';
 import { redeemPendingReferral, captureReferralFromDeepLink } from '../lib/referral';
 import { syncProfileTimezone } from '../lib/timezoneSync';
 import { supabase } from '../lib/supabase';
-import { canUseSolonCall, isProUser } from '../lib/subscription';
-import { isLogReminderAction, logReminderDestination, type LogReminderAction } from '../lib/loggingReminder';
+import { canUseSolonCall } from '../lib/subscription';
 import { Analytics, screen as trackScreen } from '../lib/analytics';
 import { emitHourlyHoursPrompt } from '../lib/hourlyPayPromptEvents';
+import { resolveLogTarget, type LogEntryTarget } from '../lib/logEntryTarget';
+import {
+  createResponseHandler,
+  forwardTapDeps,
+  type ResponseHandler,
+  type TapDeps,
+} from '../lib/notificationTap';
+import { shouldShowUsernameGate } from '../lib/usernameGate';
+import { refreshScanAllowance } from '../lib/scanAllowance';
+import { registerDeviceMarket, syncAnalyticsTraits } from '../lib/analyticsTraits';
 import "../global.css";
 // Storage key for a pending split-bill invite. Read by app/join-split/[code]
 // or the split-bill list screen after auth completes.
@@ -222,22 +234,25 @@ function pushRoute(path: Href, deepLink: string): void {
 /**
  * Route a tapped lifecycle-drip push (growth plan §6) by its `target`.
  * Solon runs the same entitlement/free-call gate as the dashboard before
- * routing; audit and Atlas land on their actual surfaces.
+ * routing; audit and Atlas land on their actual surfaces; 'log' lands on the
+ * log-entry target (scanner or quick add, never a paywall). Resolves to where
+ * the tap went, for `notification_opened`.
  */
-async function routeLifecycleTarget(target: string): Promise<void> {
+async function routeLifecycleTarget(target: string): Promise<string> {
   if (target === 'solon') {
     // A push tapped mid-call must not stack a second call screen on the first.
-    if (isSolonCallMounted()) return;
+    if (isSolonCallMounted()) return 'solon_call';
     try {
       const access = await canUseSolonCall();
       if (access.allowed) {
         const path = access.isFreeCall ? '/solon-call?freeCall=1' : '/solon-call';
         const deepLink = access.isFreeCall ? 'stashai:///solon-call?freeCall=1' : 'stashai:///solon-call';
         pushRoute(path as Href, deepLink);
-        return;
+        return 'solon_call';
       }
       Analytics.solonCallBlocked({ reason: 'not_eligible' });
       openGlobalPaywall('solon_push');
+      return 'paywall';
     } catch {
       // Gate CHECK failed (offline, auth hiccup) — that is not a verdict on
       // eligibility. Route to the call screen and let the server gate decide;
@@ -245,16 +260,19 @@ async function routeLifecycleTarget(target: string): Promise<void> {
       // ineligible free user hitting the in-call gate.
       Analytics.solonCallBlocked({ reason: 'gate_error' });
       pushRoute('/solon-call' as Href, 'stashai:///solon-call');
+      return 'solon_call';
     }
-    return;
   }
   if (target === 'audit') {
     pushRoute('/(tabs)/audit' as Href, 'stashai:///(tabs)/audit');
-    return;
+    return 'audit';
   }
   if (target === 'atlas') {
     pushRoute('/assistant/atlas' as Href, 'stashai:///assistant/atlas');
-    return;
+    return 'atlas';
+  }
+  if (target === 'log') {
+    return openLogEntry();
   }
   if (target === 'weekly') {
     // Signal the dashboard to open the weekly recap modal (same flag the local
@@ -266,13 +284,15 @@ async function routeLifecycleTarget(target: string): Promise<void> {
   } catch {
     try { Linking.openURL('stashai:///(tabs)').catch(() => {}); } catch { /* noop */ }
   }
+  return target === 'weekly' ? 'weekly_recap' : 'dashboard';
 }
 
 /**
  * Route a `data.type`-tagged notification tap. Mirrors the pattern existing
- * action-tagged taps use (router.push, falling back to Linking).
+ * action-tagged taps use (router.push, falling back to Linking). A lifecycle
+ * push returns a promise of where it went; everything else returns nothing.
  */
-function handleTypedNotificationTap(data: unknown): void {
+function handleTypedNotificationTap(data: unknown): Promise<string> | void {
   if (!isNotificationData(data)) return;
   if (isCardDueData(data)) {
     navigateToCreditCard(data.accountId);
@@ -411,8 +431,7 @@ function handleTypedNotificationTap(data: unknown): void {
     const touch = typeof d.touch === 'string' ? d.touch : 'unknown';
     const target = typeof d.target === 'string' ? d.target : 'dashboard';
     try { Analytics.lifecyclePushTapped({ touch }); } catch { /* analytics never throws */ }
-    void routeLifecycleTarget(target);
-    return;
+    return routeLifecycleTarget(target);
   }
   if (data.type === 'promo_expiry') {
     // Free-Pro promo ending (supabase/functions/promo-expiry, T-3 / T-1).
@@ -494,35 +513,28 @@ function handleTypedNotificationTap(data: unknown): void {
   }
 }
 
-/** The screenshot scanner (Pro-gated by its own ProGate). */
-function navigateToScanExpenses(): void {
-  try {
-    router.push('/scan-expenses' as Href);
-  } catch {
-    try { Linking.openURL('stashai:///scan-expenses').catch(() => {}); } catch {}
-  }
-}
-
-// Longest a reminder tap waits on the entitlement read before it gives up and
-// opens Quick Expense (which works for everyone).
-const REMINDER_ENTITLEMENT_TIMEOUT_MS = 2500;
-
 /**
- * A logging-reminder tap (lib/loggingReminder.ts decides where it lands). A
- * free user used to be deep-linked into the Pro-gated scanner and met a lock
- * screen; now only a user who can scan goes there, everyone else gets Quick
- * Expense.
+ * "Log today" (the daily reminder's `action: 'scan_expenses'`, lifecycle target
+ * 'log'): the scanner when the user is Pro or has a free scan left, otherwise
+ * quick add. Never a paywall — the scanner re-checks access for `from=log` and
+ * falls back to quick add itself. Anonymous or missing sessions get quick add.
  */
-async function routeLogReminderTap(action: LogReminderAction, openQuickExpense: () => void): Promise<void> {
-  let canScan: boolean | null = null;
-  if (action === 'scan_expenses') {
-    canScan = await Promise.race([
-      isProUser().catch(() => null),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), REMINDER_ENTITLEMENT_TIMEOUT_MS)),
-    ]);
+async function openLogEntry(): Promise<LogEntryTarget> {
+  let uid: string | null = null;
+  try {
+    const { data } = await supabase.auth.getSession();
+    const u = data.session?.user;
+    uid = u && u.is_anonymous !== true ? u.id : null;
+  } catch {
+    uid = null;
   }
-  if (logReminderDestination(action, canScan) === 'scan_expenses') navigateToScanExpenses();
-  else openQuickExpense();
+  const target = await resolveLogTarget(uid);
+  if (target === 'scanner') {
+    pushRoute('/scan-expenses?from=log' as Href, 'stashai:///scan-expenses?from=log');
+  } else {
+    requestQuickExpenseOpen();
+  }
+  return target;
 }
 
 // Prevent the splash screen from auto-hiding before asset loading is complete.
@@ -549,21 +561,46 @@ try {
   console.error('[envCheck] Missing required env vars — app may not function correctly:', err);
 }
 
+/**
+ * The account's username as the server has it, read once for a user the
+ * username gate would show for (a handful of legacy accounts).
+ * null until a read succeeds; a failed or offline read never answers, so the
+ * gate stays down.
+ */
+function useServerUsername(userId: string | null): { userId: string; username: string | null } | null {
+  const [answer, setAnswer] = useState<{ userId: string; username: string | null } | null>(null);
+  useEffect(() => {
+    if (!userId) return;
+    let alive = true;
+    (async () => {
+      try {
+        const { data, error } = await supabase.from('profiles').select('username').eq('id', userId).maybeSingle();
+        if (!alive || error) return;
+        const row = data as { username?: string | null } | null;
+        setAnswer({ userId, username: row?.username ?? null });
+      } catch {
+        // Offline or timed out: no answer, no gate.
+      }
+    })();
+    return () => { alive = false; };
+  }, [userId]);
+  return answer && answer.userId === userId ? answer : null;
+}
+
 function UsernameGateMount() {
   const { user, isLoading, username, hasCompletedOnboarding, signOut } = useAuth();
-  if (isLoading || !user) return null;
-  // Wait until the profile fetch completes before deciding to show the gate.
-  // Without this guard, every cold start flashes the modal for a beat because
-  // applySession() flips isLoading→false before fetchProfileStatus() has
-  // populated `username`. `hasCompletedOnboarding` is set in the same
-  // post-fetch step, so we use it as the "profile loaded" signal.
-  if (hasCompletedOnboarding === null) return null;
-  // Only gate the LEGACY cohort: users who completed onboarding before the
-  // username step existed (2026-05-18). Fresh signups now pick a username
-  // inside OnboardingFlow's identity step, so this gate must not fire for
-  // mid-onboarding users — they'd hit a duplicate prompt.
-  if (hasCompletedOnboarding !== true) return null;
-  if (username) return null;
+  const userId = user?.id ?? null;
+  // Only the LEGACY cohort is gated: accounts created before the username step
+  // existed (2026-05-18). The plan flow never asks for a username, so new
+  // sign-ups must never see this form (D17).
+  const gated = !isLoading && !!userId
+    && shouldShowUsernameGate({ createdAt: user?.created_at, hasCompletedOnboarding, username });
+  // A null `username` from AuthContext is not proof: a slow or offline launch
+  // answers onboarding from cache and never reads the profile fields (38
+  // legacy accounts DO have a username). So the form waits for the server to
+  // confirm there is none; offline, it stays down for that session.
+  const server = useServerUsername(gated ? userId : null);
+  if (!gated || !server || server.username) return null;
   return (
     <Modal
       visible
@@ -578,10 +615,63 @@ function UsernameGateMount() {
   );
 }
 
+/**
+ * Quick add and quick subscription, drawn only while the biometric vault is
+ * unlocked. Both present through ScreenOverlay (zIndex 10000), which sits ABOVE
+ * the vault's lock card, and the vault re-locks every time the app is
+ * backgrounded. So a request made while locked (a reminder tap, a widget or
+ * Siri link) would put a working expense form over "Vault Locked". The request
+ * stays in RootLayoutNav's state, so the sheet opens as soon as the vault
+ * unlocks. The lock only SUSPENDS a sheet (hidden, `visible` untouched): the
+ * sheets reset their form when `visible` turns true, so a draft typed before
+ * a trip to the banking app is still there after Face ID. Must render inside
+ * <BiometricVault>, which provides the flag.
+ */
+export function VaultGatedEntryModals({
+  quickExpenseVisible,
+  quickSubscriptionVisible,
+  onCloseQuickExpense,
+  onCloseQuickSubscription,
+}: {
+  quickExpenseVisible: boolean;
+  quickSubscriptionVisible: boolean;
+  onCloseQuickExpense: () => void;
+  onCloseQuickSubscription: () => void;
+}) {
+  const unlocked = useVaultUnlocked();
+  return (
+    <>
+      <QuickExpenseModal visible={quickExpenseVisible} suspended={!unlocked} onClose={onCloseQuickExpense} />
+      <QuickSubscriptionModal visible={quickSubscriptionVisible} suspended={!unlocked} onClose={onCloseQuickSubscription} />
+    </>
+  );
+}
+
 function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
-  const { isLoading, user } = useAuth();
+  const { isLoading, user, hasCompletedOnboarding } = useAuth();
+  // The Face ID vault's default lock waits out onboarding and the first 72h
+  // (lib/vaultLockPolicy): no prompt on the save or reminder step. Unknown
+  // onboarding state (null while the profile loads) is not quiet, so an
+  // established account never shows its content before the lock. The hook
+  // answers a just-signed-up account in the render that mounts the vault.
+  const inFirstDays = useInFirstDays();
+  const vaultQuietStart = isVaultQuietStart(hasCompletedOnboarding, inFirstDays);
   const { notifyUnlock } = useBiometricUnlock();
   useInAppChatNotifier();
+  // Effects key on these, never on the `user` object (re-issued on every token
+  // refresh). An anonymous session is the plan flow's scan session, not a login.
+  const userId = user?.id ?? null;
+  const userIsAnonymous = user?.is_anonymous === true;
+  const realUserId = userId && !userIsAnonymous ? userId : null;
+  // Notification taps wait for this: a real user AND a mounted navigator. While
+  // auth loads, this component renders a loading view instead of the Stack, and
+  // router.push before the Stack mounts throws.
+  const tapReadyUserId = isLoading ? null : realUserId;
+  // A server push held with no user waits only while this launch restores the
+  // session. Once auth settles with no real account (including a timed-out
+  // restore), it is dropped, so a push carrying another account's ids never
+  // opens in the next login. Reminders and action taps keep waiting.
+  const tapAuthPending = isLoading;
   const [quickExpenseVisible, setQuickExpenseVisible] = useState(false);
   const quickExpenseVisibleRef = useRef(false);
   const [quickSubscriptionVisible, setQuickSubscriptionVisible] = useState(false);
@@ -620,9 +710,9 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
     return subscribeToQuickSubscriptionRequests(openQuickSubscription);
   }, [openQuickSubscription]);
 
-  // AppsFlyer: start the SDK (and, first, the ATT prompt) once the app is
-  // actually interactive. Deliberately NOT at module load — the ATT alert
-  // stacked on the splash screen reads as spam and converts badly. No user
+  // AppsFlyer: start the SDK once the app is actually interactive, not at
+  // module load, so nothing it does lands on the splash screen (whether it
+  // asks for tracking permission first is lib/appsflyer.ts's call). No user
   // needed: the install is what's being attributed, and sign-in later attaches
   // the customer user id via identifyUser(). No-ops entirely on Android, in
   // Expo Go, and in any build without the AppsFlyer keys.
@@ -666,12 +756,25 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
   // the server falls back to UTC, which is what it did before the column existed.
   // Keyed by user id, not a boolean: signing out and back in as someone else
   // must re-sync, or the second account keeps the first one's day boundaries.
+  // A real (non-anonymous) account also refreshes its free-scan allowance (so a
+  // cold, offline "log today" tap can still pick scanner vs quick add) and its
+  // analytics traits, once per launch per user. Its own ref: the anonymous plan
+  // session keeps its id when it becomes a real account.
   const timezoneSyncedForRef = useRef<string | null>(null);
+  const realUserSyncedForRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!user || timezoneSyncedForRef.current === user.id) return;
-    timezoneSyncedForRef.current = user.id;
-    syncProfileTimezone(user.id).catch(() => {});
-  }, [user]);
+    // An anonymous (onboarding scan) session writes nothing to its profile:
+    // the throwaway id is left behind at sign-up.
+    if (!userId || userIsAnonymous) return;
+    if (timezoneSyncedForRef.current !== userId) {
+      timezoneSyncedForRef.current = userId;
+      syncProfileTimezone(userId).catch(() => {});
+    }
+    if (realUserSyncedForRef.current === userId) return;
+    realUserSyncedForRef.current = userId;
+    refreshScanAllowance(userId).catch(() => {});
+    syncAnalyticsTraits(userId).catch(() => {});
+  }, [userId, userIsAnonymous]);
 
   // streak_7d App Store review trigger — fires once per launch IF the user
   // has been on the app ≥ 7 days AND has logged ≥ 5 transactions. The
@@ -791,67 +894,87 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
     };
   }, [user]);
 
-  // Handle "Quick Expense" notification tap — opens the quick expense modal.
-  // All TurboModule and AsyncStorage calls here are wrapped: on iOS 26 + new
-  // architecture, these can throw ObjC exceptions from the native queue at
-  // cold start (see crash 72D1C937 on build 1.0.0(1)).
+  // Notification taps. One handler per RootLayoutNav (lib/notificationTap.ts):
+  // it handles each tap once (a launch tap arrives through both the cold-start
+  // pickup and the listener), clears the handled response so it can't be
+  // routed again, and holds taps that land with no real user (a cold-start
+  // tap lands while auth is still loading) until one is signed in. A held
+  // server push is dropped if auth settles signed out; a logging reminder
+  // only opens for its own account. Its deps are read from a ref updated every
+  // render, so the listener is registered once and a token refresh never
+  // re-registers it. All TurboModule
+  // and AsyncStorage calls are wrapped: on iOS 26 + new architecture these can
+  // throw ObjC exceptions from the native queue at cold start (see crash
+  // 72D1C937 on build 1.0.0(1)).
+  const tapDeps: TapDeps = {
+    getUserId: () => tapReadyUserId,
+    isAuthPending: () => tapAuthPending,
+    openLog: openLogEntry,
+    openQuickAdd: () => {
+      if (!quickExpenseVisibleRef.current) openQuickExpense();
+    },
+    markWeeklyRecap: () => {
+      // Signal the dashboard to open the weekly recap modal.
+      AsyncStorage.setItem('pending_weekly_recap_open', '1').catch(() => {});
+    },
+    // Native rating sheet, falling back to the store page.
+    openReview: () => { void openReviewFlow(); },
+    hourlyPrompt: emitHourlyHoursPrompt,
+    // Typed `data.type` pushes from edge functions (see `NotificationData`).
+    typed: handleTypedNotificationTap,
+    clearLast: () => {
+      try {
+        if (typeof Notifications.clearLastNotificationResponse === 'function') {
+          Notifications.clearLastNotificationResponse();
+        }
+      } catch { /* older native module: the once-gate still holds */ }
+    },
+    track: (p) => Analytics.notificationOpened(p),
+  };
+  const tapDepsRef = useRef<TapDeps>(tapDeps);
   useEffect(() => {
+    tapDepsRef.current = tapDeps;
+  });
+  const tapHandlerRef = useRef<ResponseHandler | null>(null);
+
+  useEffect(() => {
+    if (!tapHandlerRef.current) tapHandlerRef.current = createResponseHandler(forwardTapDeps(tapDepsRef));
+    const handler = tapHandlerRef.current;
     let sub: { remove: () => void } | null = null;
 
     try {
-      // Cold-start: app was killed when user tapped the notification.
-      // Single pickup feeds both action-based and type-based handlers below.
+      // Cold start: the app was killed when the user tapped the notification.
       Notifications.getLastNotificationResponseAsync().then((response) => {
-        if (!response) return;
-        const ageMs = Date.now() - response.notification.date * 1000;
-        if (ageMs > 30000) return; // ignore stale responses older than 30 s
-        const data = response.notification.request.content.data;
-        if (data?.action === 'quick_expense' && !quickExpenseVisibleRef.current) {
-          openQuickExpense();
-        } else if (isLogReminderAction(data?.action)) {
-          void routeLogReminderTap(data.action, openQuickExpense);
-        } else if (data?.action === 'rate_app') {
-          void openReviewFlow();
-        } else if (data?.action === 'hourly_hours_prompt') {
-          emitHourlyHoursPrompt();
-        } else if (!data?.action) {
-          // Typed `data.type` notifications (push, sent from edge functions).
-          handleTypedNotificationTap(data);
-        }
+        if (response) handler.handle(response, true);
       }).catch(() => {});
     } catch {
-      // TurboModule bridge not ready yet — ignore; warm-start listener covers this.
+      // TurboModule bridge not ready yet — the listener below covers warm taps.
     }
 
     try {
       sub = Notifications.addNotificationResponseReceivedListener((response) => {
-        const data = response.notification.request.content.data;
-        if (data?.action === 'quick_expense' && !quickExpenseVisibleRef.current) {
-          openQuickExpense();
-        } else if (isLogReminderAction(data?.action)) {
-          void routeLogReminderTap(data.action, openQuickExpense);
-        } else if (data?.action === 'weekly_summary') {
-          // Signal the dashboard to open the weekly recap modal
-          AsyncStorage.setItem('pending_weekly_recap_open', '1').catch(() => {});
-        } else if (data?.action === 'rate_app') {
-          // One-time App Store rating push — open the rating flow (native sheet,
-          // falling back to the store page).
-          void openReviewFlow();
-        } else if (data?.action === 'hourly_hours_prompt') {
-          emitHourlyHoursPrompt();
-        } else {
-          // Typed `data.type` notifications (push, sent from edge functions).
-          // See `NotificationData` union: card_due, large_transaction, goal_payout, ...
-          handleTypedNotificationTap(data);
-        }
+        handler.handle(response, false);
       });
     } catch {
-      // Listener registration failed — app continues without cold-start notification handling.
+      // Listener registration failed — app continues without tap routing.
     }
 
-    // FIX (BUG-26-9): pick up Siri-Shortcut deep-link flag set by the
-    // stashai://quick-expense handler in the root deep-link effect. Works
-    // from both warm-open and cold-start paths.
+    return () => {
+      try { sub?.remove(); } catch { /* noop */ }
+    };
+  }, []);
+
+  // Route held taps once a real user is up; when auth settles signed out,
+  // drop held server pushes (the rest keep waiting).
+  useEffect(() => {
+    if (!tapHandlerRef.current) tapHandlerRef.current = createResponseHandler(forwardTapDeps(tapDepsRef));
+    tapHandlerRef.current.flush();
+  }, [tapReadyUserId, tapAuthPending]);
+
+  // FIX (BUG-26-9): pick up the Siri-Shortcut deep-link flags set by the
+  // stashai://quick-expense and stashai://quick-subscription handlers in the
+  // root deep-link effect. Works from both warm-open and cold-start paths.
+  useEffect(() => {
     try {
       AsyncStorage.getItem('pending_quick_expense_open').then((v) => {
         if (v === '1') {
@@ -862,7 +985,6 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
       // AsyncStorage not ready — flag will be picked up on next focus.
     }
 
-    // Same pattern for the Quick Subscription Siri Shortcut.
     try {
       AsyncStorage.getItem('pending_quick_subscription_open').then((v) => {
         if (v === '1') {
@@ -872,19 +994,18 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
     } catch {
       // AsyncStorage not ready — flag will be picked up on next focus.
     }
-
-    return () => {
-      try { sub?.remove(); } catch { /* noop */ }
-    };
-  }, [openQuickExpense, openQuickSubscription, user]);
+  }, [openQuickExpense, openQuickSubscription]);
 
   // Redeem a pending referral as soon as the user is signed in — the referee's
   // 14 days land at sign-up (option A, 2026-09-17); the referrer's reward is
   // claimed separately on the referee's first activation. Cheap no-op without
   // a pending code; also retries a redemption that failed offline.
+  // Never on the anonymous onboarding-scan session: it would grant the days to
+  // that throwaway id and clear the code before the real account exists.
+  const referralUserId = user && user.is_anonymous !== true ? user.id : null;
   useEffect(() => {
-    if (user) void redeemPendingReferral();
-  }, [user]);
+    if (referralUserId) void redeemPendingReferral();
+  }, [referralUserId]);
 
   if (isLoading) {
     // Branded loading state. Continues the splash's final frame (the Stash mark
@@ -922,6 +1043,7 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
       <Stack.Screen name="debts" />
       <Stack.Screen name="credit-health" />
       <Stack.Screen name="quick-expense" />
+      <Stack.Screen name="log-today" options={{ headerShown: false }} />
       <Stack.Screen name="quick-subscription" />
       <Stack.Screen name="widget-reveal" />
       <Stack.Screen name="siri-action" options={{ headerShown: false }} />
@@ -954,21 +1076,27 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
 
   const modal = (
     <>
-      <QuickExpenseModal
-        visible={quickExpenseVisible}
-        onClose={() => setQuickExpenseVisible(false)}
-      />
-      <QuickSubscriptionModal
-        visible={quickSubscriptionVisible}
-        onClose={() => setQuickSubscriptionVisible(false)}
+      <VaultGatedEntryModals
+        quickExpenseVisible={quickExpenseVisible}
+        quickSubscriptionVisible={quickSubscriptionVisible}
+        onCloseQuickExpense={() => setQuickExpenseVisible(false)}
+        onCloseQuickSubscription={() => setQuickSubscriptionVisible(false)}
       />
       <RoundupToast />
+      {/* An invite share with no username asks for one here (D17 moved the
+          ask from sign-up to the first share; lib/usernamePrompt.ts). Real
+          accounts only: the anonymous scan session never shares. */}
+      {realUserId ? <UsernamePromptHost /> : null}
     </>
   );
 
-  if (user) {
+  // Only a real account is vaulted. An anonymous session (the plan flow's
+  // scan) must not flip the root element: that remounts the navigator mid-scan
+  // and the onboarding flow loses its state.
+  const vaulted = !!user && user.is_anonymous !== true;
+  if (vaulted) {
     return (
-      <BiometricVault splashFinished={splashFinished} onUnlock={notifyUnlock}>
+      <BiometricVault splashFinished={splashFinished} onUnlock={notifyUnlock} quietStart={vaultQuietStart}>
         {content}
         {modal}
       </BiometricVault>
@@ -978,15 +1106,19 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
   return (
     <>
       {content}
-      {/* No {modal} when signed out (widget-audit B1): the Quick Expense
-          modal is not gated on auth internally — a stashai://quick-expense
-          deep link (widget tap, App Intent) while logged out rendered a full
-          expense form OVER the login screen whose Save silently no-ops and
-          loses the typed input. The pending_quick_expense_open flag survives
-          in AsyncStorage, so the modal opens after sign-in instead. */}
+      {/* No {modal} when signed out or anonymous (widget-audit B1): the
+          Quick Expense modal is not gated on auth internally — a
+          stashai://quick-expense deep link (widget tap, App Intent) while
+          logged out rendered a full expense form OVER the login screen whose
+          Save silently no-ops and loses the typed input. The open request is
+          kept in quickExpenseVisible, so the modal opens after sign-in. */}
     </>
   );
 }
+
+// Before any screen mounts, so the first onboarding event already carries
+// market_device (lib/analyticsTraits). Never throws.
+registerDeviceMarket();
 
 export default function RootLayout() {
   // Fonts load in parallel behind the animated splash; we no longer gate any

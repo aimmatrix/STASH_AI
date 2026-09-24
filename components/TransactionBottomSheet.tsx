@@ -1,6 +1,8 @@
 import { Disclosure } from './ui/Disclosure';
-import { ExpenseEntry, SAVED_HOLD_MS, type ExpenseInputComponent, type ExpensePicker } from './ExpenseEntry';
+import { ExpenseEntry, SAVED_HOLD_MS, entryScanRow, type ExpenseInputComponent, type ExpensePicker } from './ExpenseEntry';
 import { useReceiptExpense } from '../hooks/useReceiptExpense';
+import { useScanAccess } from '../hooks/useScanAccess';
+import { readCachedScanAllowance } from '../lib/scanAllowance';
 import { suggestCategory } from '../lib/categorySuggest';
 import { cacheCategory } from '../lib/merchantCategoryCache';
 import { fetchRecentMerchants, formatRecentAmount, rememberRecentMerchant, type RecentMerchant } from '../lib/recentMerchants';
@@ -19,6 +21,7 @@ import { FeatureNudgeCard } from './FeatureNudgeCard';
 import { SiriShortcutSetupSheet } from './SiriShortcutSetupSheet';
 import { surface, text } from '../constants/designTokens';
 import { useAuth } from '../context/AuthContext';
+import { openGlobalPaywall } from '../context/ProStatusContext';
 import { useCurrency } from '../context/CurrencyContext';
 import { useNetwork } from '../context/NetworkContext';
 import { useFeatureNudge } from '../hooks/useFeatureNudge';
@@ -111,6 +114,40 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
             surface: 'transaction_sheet',
         });
         const { isOnline, refreshPendingCount } = useNetwork();
+        // Free accounts get one screenshot scan; once it's used the scan cards
+        // give way to a quiet Pro link (entryScanRow).
+        const scanAccess = useScanAccess();
+        const scanUserId = user?.id && user.is_anonymous !== true ? user.id : null;
+        // The dashboard keeps this sheet mounted while the scanner spends (or
+        // the server refunds) the free scan, so each open re-reads the
+        // allowance: the cached count first, which the scanner's re-read has
+        // already written, then the live one. It starts as the sheet starts to
+        // rise (onAnimate), and until the live read lands the cached count wins
+        // over this copy of useScanAccess.
+        const [cachedFreeLeft, setCachedFreeLeft] = useState<number | null>(null);
+        const scanAccessRef = useRef(scanAccess);
+        scanAccessRef.current = scanAccess;
+        const scanRecheckRef = useRef<{ alive: boolean } | null>(null);
+        const startScanRecheck = useCallback(() => {
+            if (scanRecheckRef.current || !scanUserId || scanAccessRef.current.isPro) return;
+            const run = { alive: true };
+            scanRecheckRef.current = run;
+            void (async () => {
+                const cached = await readCachedScanAllowance(scanUserId);
+                if (run.alive && cached) setCachedFreeLeft(cached.remaining);
+                await scanAccessRef.current.refresh();
+                if (run.alive) setCachedFreeLeft(null);
+            })();
+        }, [scanUserId]);
+        const endScanRecheck = useCallback(() => {
+            if (scanRecheckRef.current) scanRecheckRef.current.alive = false;
+            scanRecheckRef.current = null;
+            setCachedFreeLeft(null);
+        }, []);
+        useEffect(() => () => {
+            if (scanRecheckRef.current) scanRecheckRef.current.alive = false;
+        }, []);
+        const { scanLocked, scanPending } = entryScanRow(scanAccess, cachedFreeLeft);
 
         const loadBankAccounts = useCallback(async () => {
             if (!user?.id) {
@@ -573,13 +610,20 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                 enableDynamicSizing={false}
                 accessible={false}
                 enableContentPanningGesture={false}
+                onAnimate={(fromIndex, toIndex) => {
+                    if (fromIndex === -1 && toIndex >= 0) startScanRecheck();
+                }}
                 onChange={(index) => {
                     setMoreWaysExpanded(false);
                     setOpenPicker(null);
+                    if (index === -1) endScanRecheck();
                     if (index >= 0 && lastSheetIndex.current === -1) {
                         setSaved(false);
                         receipt.reset();
                         openGenRef.current += 1;
+                        // Already running since onAnimate; this covers an open
+                        // that didn't animate.
+                        startScanRecheck();
                         scrollRef.current?.scrollTo({ y: 0, animated: false });
                         if (user?.id) void fetchRecentMerchants(user.id).then(setRecentMerchants).catch(() => {});
                         // Amount first: bring the decimal pad up once the sheet has settled.
@@ -633,7 +677,20 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                             if (ref && typeof ref !== 'function' && ref.current) ref.current.close();
                             router.push('/voice-expense');
                         }}
+                        scanLocked={scanLocked}
+                        scanPending={scanPending}
                         onScanBankApp={() => {
+                            if (scanLocked) {
+                                // The paywall presents over this sheet, so a
+                                // "not now" lands back on the draft.
+                                try { Analytics.scanUpsellTapped({ surface: 'log_sheet' }); } catch { /* best-effort */ }
+                                Keyboard.dismiss();
+                                if (!openGlobalPaywall('scanReceipts')) {
+                                    if (ref && typeof ref !== 'function' && ref.current) ref.current.close();
+                                    router.push('/upgrade' as never);
+                                }
+                                return;
+                            }
                             try { Analytics.logSheetScanTapped(); } catch { /* best-effort */ }
                             Keyboard.dismiss();
                             if (ref && typeof ref !== 'function' && ref.current) ref.current.close();

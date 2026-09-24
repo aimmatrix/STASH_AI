@@ -6,14 +6,17 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppState } from 'react-native';
 import { Session, User } from '@supabase/supabase-js';
 import { useRootNavigationState, useRouter, useSegments } from 'expo-router';
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { resetReferralSessionState } from '../lib/referral';
 import { isPasswordRecoveryInProgress, consumeRecoveryPendingMarker } from '../lib/recoveryFlow';
 import { initRevenueCat, logOutRevenueCat, resetProSyncState } from '../lib/subscription';
 import { refreshPushTokenIfGranted, registerPushToken } from '../lib/notificationService';
 import { touchLastActive } from '../lib/lastActive';
+import { recordActiveDay } from '../lib/firstDaysGate';
+import { syncNotificationStateToProfile } from '../lib/notificationPermission';
 import { posthog } from '../lib/posthog';
+import { registerDeviceMarket } from '../lib/analyticsTraits';
 import { Analytics, trackSignUpIfNew } from '../lib/analytics';
 import { resetSolonCharacterStore } from '../hooks/useSolonCharacter';
 import { invalidate as invalidateSWRCache } from '../lib/cache/persistentCache';
@@ -149,6 +152,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const [nicknameLastChangedAt, setNicknameLastChangedAt] = useState<string | null>(null);
     const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
     const [isVerified, setIsVerified] = useState<boolean>(false);
+    // Whether the last session applied was anonymous. SIGNED_OUT arrives with a
+    // null session, so this is the only record of what is being signed out.
+    const lastSessionAnonymousRef = useRef(false);
 
     const retrySessionCheck = useCallback(() => {
         setSessionCheckTimedOut(false);
@@ -240,6 +246,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         };
 
         const warmAuthenticatedServices = (authUser: User) => {
+            // An anonymous session (onboarding scan, pre-sign-up) is a throwaway
+            // id: identifying it would split the person in PostHog, a push
+            // token on it would target an account nobody can sign back into, a
+            // RevenueCat customer for it is never used, and "active now" on it
+            // would keep an abandoned id looking alive. All of these run once
+            // the session becomes a real account.
+            if (authUser.is_anonymous === true) return;
             try {
                 // Identify by user id only — never send email/PII to PostHog.
                 posthog.identify(authUser.id, {
@@ -279,6 +292,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 return;
             }
 
+            // Read by the SIGNED_OUT handler, which runs before this call
+            // clears it: it still describes the session being signed out.
+            lastSessionAnonymousRef.current = nextUser?.is_anonymous === true;
             setSession(nextSession);
             setUser(nextUser);
             setSessionCheckTimedOut(!!options.timedOut);
@@ -415,10 +431,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 authEventSeen = true;
 
                 if (_event === 'SIGNED_OUT') {
-                    try {
-                        posthog.reset();
-                    } catch {
-                        // Analytics must not block auth state cleanup.
+                    // Leaving an anonymous session is the hand-off to sign-up,
+                    // not a person leaving: keep the device's distinct id so the
+                    // pre-sign-up onboarding events merge into the real user on
+                    // identify.
+                    if (!lastSessionAnonymousRef.current) {
+                        try {
+                            posthog.reset();
+                        } catch {
+                            // Analytics must not block auth state cleanup.
+                        }
+                        // reset() clears super properties; the device's market stays.
+                        registerDeviceMarket();
                     }
                     try {
                         resetProSyncState();
@@ -480,32 +504,52 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // Mark the user "active" on every foreground (debounced in lib/lastActive),
     // so the server win-back ladder re-arms and dormancy is measured from the
     // last real app open — not just the last auth event.
+    // A real account also records the local active day (lib/firstDaysGate) and
+    // mirrors its notification permission onto the profile: it changes in
+    // Settings while the app is away, so every foreground re-checks it (the
+    // sync skips unchanged values).
+    const userCreatedAt = user?.created_at ?? null;
     useEffect(() => {
         const uid = user?.id;
-        if (!uid) return;
+        // The anonymous scan session records nothing (see warmAuthenticatedServices).
+        if (!uid || user?.is_anonymous === true) return;
+        const onActive = () => {
+            void recordActiveDay({ userId: uid, createdAt: userCreatedAt });
+            void syncNotificationStateToProfile(uid);
+        };
         touchLastActive(uid).catch(() => {});
+        onActive();
         const sub = AppState.addEventListener('change', (next) => {
             if (next !== 'active') return;
             touchLastActive(uid).catch(() => {});
             // Permission may have been granted since launch via a raw OS prompt
             // (reminder editors) — pick the token up now, not at the next cold start.
             refreshPushTokenIfGranted(uid).catch(() => {});
+            onActive();
         });
         return () => sub.remove();
-    }, [user?.id]);
+    }, [user?.id, user?.is_anonymous, userCreatedAt]);
 
     const refreshProfile = useCallback(async () => {
         const userId = user?.id;
         if (!userId) return;
         try {
-            const { data } = await supabase
+            const { data, error } = await supabase
                 .from('profiles')
                 .select('has_completed_onboarding, username, username_last_changed_at, nickname, nickname_last_changed_at, avatar_url, is_verified')
                 .eq('id', userId)
                 .single();
             // Bail if sign-out happened while we were waiting for the response.
             if (user?.id !== userId) return;
-            const completed = !!data?.has_completed_onboarding;
+            // A failed read (network, timeout) says nothing about the profile:
+            // keep what we have. Reading it as "not onboarded" bounced a
+            // finished account back into onboarding and made the Face ID
+            // vault treat it as a quiet start (no re-lock for the session).
+            if (error || !data) {
+                if (__DEV__) console.warn('[AuthContext] refreshProfile read failed; keeping the current profile:', error?.message);
+                return;
+            }
+            const completed = !!data.has_completed_onboarding;
             setHasCompletedOnboarding(completed);
             AsyncStorage.setItem(LAST_KNOWN_ONBOARDING_KEY(userId), completed ? '1' : '0').catch(() => {});
             setUsername(data?.username ?? null);

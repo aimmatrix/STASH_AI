@@ -12,9 +12,30 @@
 const fs = require('fs');
 const path = require('path');
 
-/** Internal / test accounts to exclude everywhere. Kept in one place. */
+/**
+ * The legacy internal/test-account email rule. No query filters on it any more
+ * (see notInternalSql); it is kept because migration
+ * 20260923100200_profiles_is_internal.sql seeds `profiles.is_internal` from
+ * exactly this pattern (guarded by __tests__/isInternalMigration.test.ts), and
+ * because the project's old `email` test-account filter still carries it.
+ */
 const INTERNAL_EMAIL_REGEX =
   '(ammadatu|matrixm\\.u123|greenlanter|ammad04|ammadmt|^testing@|@example\\.com)';
+
+/**
+ * The PostHog person property that marks an owner / QA / demo account. Set
+ * from `profiles.is_internal` by lib/analyticsTraits.ts on every launch, and
+ * backfilled for historical persons by scripts/posthog/mark-internal.mjs.
+ */
+const INTERNAL_FLAG_KEY = 'is_internal';
+
+/** The project-level test-account filter that excludes flagged persons. */
+const INTERNAL_PERSON_FILTER = Object.freeze({
+  key: INTERNAL_FLAG_KEY,
+  type: 'person',
+  operator: 'is_not',
+  value: Object.freeze(['true']),
+});
 
 // ─── SQL literals ────────────────────────────────────────────────────────────
 
@@ -144,9 +165,78 @@ function areaExpr(registry, featureExpression) {
   return `transform(${featureExpression}, ${sqlArray(ids)}, ${sqlArray(areas)}, ${sqlStr('other')})`;
 }
 
-/** HogQL predicate that drops internal/test accounts. */
-function notInternalSql(regex = INTERNAL_EMAIL_REGEX) {
-  return `not match(coalesce(person.properties.email, ''), ${sqlStr(regex)})`;
+/**
+ * HogQL predicate that drops internal/test accounts.
+ *
+ * Keyed on the person's CURRENT `is_internal` flag rather than a property
+ * stamped on each event, so events sent before the flag existed are dropped
+ * too. It never reads `email`: email is not a signal we want in PostHog.
+ */
+function notInternalSql() {
+  return `person_id NOT IN (SELECT id FROM persons WHERE toString(properties.${INTERNAL_FLAG_KEY}) = 'true')`;
+}
+
+/** Dedupe key for a project test-account filter: key, type, operator, value. */
+function filterKey(f) {
+  const value = f?.value;
+  const values = Array.isArray(value) ? value.map(String) : value === undefined ? [] : [String(value)];
+  return [f?.key, f?.type, f?.operator, JSON.stringify(values)].join('\u0000');
+}
+
+/**
+ * Merge the `is_internal` person filter onto whatever the project already has
+ * rather than replacing it: someone may have added filters in the UI, and the
+ * old `email` not-regex filter stays until someone removes it by hand. Re-runs
+ * are no-ops. Never mutates its input.
+ */
+function mergeTestAccountFilters(existing) {
+  const current = Array.isArray(existing) ? existing.slice() : [];
+  const seen = new Set(current.map(filterKey));
+  if (seen.has(filterKey(INTERNAL_PERSON_FILTER))) return current;
+  return [...current, { ...INTERNAL_PERSON_FILTER, value: [...INTERNAL_PERSON_FILTER.value] }];
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Parse an ids file for mark-internal.mjs: UUIDs separated by newlines, commas
+ * or whitespace, `#` comments allowed. Lower-cased and deduped, in file order.
+ * Anything that is not a UUID is returned in `rejected` so the caller can stop.
+ */
+function parseIdList(text) {
+  const ids = [];
+  const rejected = [];
+  const seen = new Set();
+  for (const rawLine of String(text ?? '').split(/\r?\n/)) {
+    const line = rawLine.replace(/#.*$/, '');
+    for (const token of line.split(/[\s,]+/)) {
+      const t = token.trim().replace(/^['"]|['"]$/g, '');
+      if (!t) continue;
+      if (!UUID_RE.test(t)) { rejected.push(t); continue; }
+      const id = t.toLowerCase();
+      if (seen.has(id)) continue;
+      seen.add(id);
+      ids.push(id);
+    }
+  }
+  return { ids, rejected };
+}
+
+/**
+ * `$set` events that flag each distinct id as internal, for POST /batch/.
+ * The app identifies people by their Supabase user id, so a profiles id is the
+ * PostHog distinct_id. Deduped; blank ids dropped.
+ */
+function internalSetBatch(ids) {
+  const out = [];
+  const seen = new Set();
+  for (const raw of Array.isArray(ids) ? ids : []) {
+    const id = String(raw ?? '').trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push({ event: '$set', distinct_id: id, properties: { $set: { [INTERNAL_FLAG_KEY]: true } } });
+  }
+  return out;
 }
 
 /**
@@ -280,6 +370,11 @@ function loadSolonCharacters(repoRoot) {
 
 module.exports = {
   INTERNAL_EMAIL_REGEX,
+  INTERNAL_FLAG_KEY,
+  INTERNAL_PERSON_FILTER,
+  mergeTestAccountFilters,
+  parseIdList,
+  internalSetBatch,
   sqlStr,
   sqlArray,
   featureIds,

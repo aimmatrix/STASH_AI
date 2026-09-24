@@ -23,14 +23,60 @@ arm (Resend) is **inert until you provide a key**.
 - Designed for an **hourly** cron. Each run pulls the cohort (onboarded users < 18
   days old, not opted out), then per user sends **one** due push (windowed by account
   age, daytime-UTC-gated, deduped via `lifecycle_messages`) and any due emails.
+- **Dry run:** POST `{"dry_run": true}` (optionally `"utc_hour": 9` to preview a push
+  slot) with the cron bearer and it returns `due`: user ids, channel and touch key for
+  everything that would go out, with nothing claimed, sent or pruned. The cron's own body
+  (`job`, `scheduled_at`) never sets it. Runbook: docs/deploy/uk-activation-2026-09.md 3.3.
 - Touches are **windowed by account age**, so rolling this out does NOT backfill the
   whole sequence to existing users — a 10-day-old account only matches the D8–D14
   win-back, never the D0 intro.
-- Push touches (habit only, **zero promo** in week 1): `d0_intro`, `d0_solon`,
-  `d1_audit`, `d2_no_aha` (only if not activated), `d6_checkin`, `d8_winback`.
-- Email touches (gated on `RESEND_API_KEY`): `email_welcome`, `email_d1_setup`,
-  `email_d3_trial` (free users — the one promo, email channel only), `email_d7_invite`,
-  `email_d14_winback` (not activated).
+- Push touches (habit only, **zero promo** in week 1, **quiet first days**):
+  `d1_log` (20–44h, nothing logged yet, sent only 08:00–10:59 UTC so it never stacks
+  with the 8:30pm logging reminder; "Log what you spent.", never "yesterday", because
+  quick add dates an entry now; tap target `log`),
+  `d1_audit` (has logged an expense AND is Pro: a free account's audit tab is an
+  upgrade card), `d6_checkin` and `d8_winback` (both only for people who have logged:
+  their copy talks about the week's and Atlas's view of their spending; the inactivity
+  rung `inactive_21d` likewise). `d0_intro`, `d0_solon` and `d2_no_aha` were removed in
+  the UK activation build (D15).
+- Email touches (gated on `RESEND_API_KEY`), one sequence per audience, each email
+  at least 7 days after the last so the marketing cap never starves one:
+
+  | Audience | 68–96h | 264–312h | 336–420h |
+  |---|---|---|---|
+  | Never logged, never asked Atlas (`not_activated`) | `email_d3_no_log` | — | `email_d14_winback` |
+  | Logging, free (`has_expense`, `not_pro`) | `email_d3_trial` (the one promo) | `email_d7_invite` | — |
+  | Logging, Pro (`has_expense`) | — | `email_d7_invite` | — |
+
+  `email_d3_no_log` and `email_d14_winback` ask for a first log. `email_d3_no_log`'s CTA
+  is `https://stashai.co.uk/log-today`; `email_d14_winback` keeps the site home until
+  2.2.7 is the minimum build (older binaries have no `log-today` route; runbook §8).
+  `email_d3_trial` talks about the daily number and logging (English only until it is
+  re-translated). `email_d14_winback`'s old "Atlas noticed a few
+  things in your spending" copy was replaced because its audience has no spending,
+  and it is English-only until a translation is checked against that. `email_d7_invite`
+  keeps its historical key but now starts at day 11 and needs `has_expense`: at
+  168–216h it sat entirely inside the cap from the day-3 email (sent at 68–96h, cap
+  held until 236–264h), so it could never send. `lifecyclePush.test.ts` walks every
+  pair of email touches against the cap. The welcome is send-account-email's
+  `email:welcome` only; the drip's `email_welcome` and `email_d1_setup` were
+  removed (D8).
+- `no_expense` / `has_expense` read the cohort's `has_expense` column (migration
+  `20260923100450`). Until it is applied the column is missing and every touch that
+  needs it stays off (fail closed).
+- Email goes through `../_shared/email.ts` (`sendRawProductEmail`, `claimed: true`):
+  suppression, consent, confirmed address, the **7-day marketing cap**
+  (`../_shared/emailPolicy.ts`), signed unsubscribe link, a Resend `touch` tag, and
+  the provider message id that `resend-webhook` matches opens/clicks against.
+  `email:welcome` is exempt from the cap, and so are the retired `email_welcome` and
+  `email_d1_setup` rows, so people who got them from the old drip just before the
+  deploy still get their day-3 email. A `capped`, `send_failed`, `disabled` or
+  `no_unsubscribe` result releases the claim so a later hourly run can retry. A
+  `suppressed`, `opted_out`, `unconfirmed` or `unsendable` result keeps the claim (the
+  touch is spent) but clears its `email_class`, so it neither holds the 7-day cap nor
+  counts as a send. The cohort leaves out `profiles.is_internal` accounts. Any
+  gate lookup that fails (suppression, consent, confirmation, cap) is `send_failed`,
+  never `suppressed`/`opted_out`, so a flaky read never spends a touch.
 - Copy lives in `../_shared/lifecycleTouches.ts`, localized by `profiles.language`
   with an English fallback. English is authoritative; add locales there (the current
   recent cohort is 100% English/null, so this is a low-priority follow-up).
@@ -50,8 +96,9 @@ arm (Resend) is **inert until you provide a key**.
    signed mail link). This matches every `notify-*` function; pg_cron sends a non-JWT
    Bearer, so a JWT gate would 401 it before it runs.
 
-3. **Schedule the hourly cron** (run as SQL — uses the literal shared secret, same as
-   `notify-card-alerts`; keep it out of git):
+3. **Schedule the hourly cron** (run as SQL). The bearer is derived per function by
+   `public.cron_bearer('lifecycle-push')` (migration `20260906130000_per_function_cron_bearers`),
+   so no secret is written into the job. The live job already has this shape:
 
    ```sql
    select cron.schedule(
@@ -61,7 +108,7 @@ arm (Resend) is **inert until you provide a key**.
        url := 'https://inilmwnucqhxdnznlidt.supabase.co/functions/v1/lifecycle-push',
        headers := jsonb_build_object(
          'Content-Type','application/json',
-         'Authorization','Bearer <SAME_SECRET_AS_notify-card-alerts>'
+         'Authorization', public.cron_bearer('lifecycle-push')
        ),
        body := jsonb_build_object('job','lifecycle-push','scheduled_at', now())
      ) as request_id;
@@ -69,13 +116,44 @@ arm (Resend) is **inert until you provide a key**.
    );
    ```
 
-4. **Smoke test** once before relying on the cron:
-   ```sh
-   curl -X POST https://inilmwnucqhxdnznlidt.supabase.co/functions/v1/lifecycle-push \
-     -H "Authorization: Bearer <cron_secret>"
+4. **Smoke test** once before relying on the cron, from SQL (the bearer never leaves
+   the database):
+   ```sql
+   select net.http_post(
+     url := 'https://inilmwnucqhxdnznlidt.supabase.co/functions/v1/lifecycle-push',
+     headers := jsonb_build_object('Content-Type','application/json',
+                                   'Authorization', public.cron_bearer('lifecycle-push')),
+     body := '{}'::jsonb, timeout_milliseconds := 120000);
+   -- then:
+   select status_code, content::text from net._http_response order by created desc limit 1;
    ```
-   Expect `{ cohort, push_sent, email_sent, skipped, email_enabled, errors }`. Then
-   check the `lifecycle_messages` table for the claimed sends.
+   Expect `{ cohort, push_sent, email_sent, email_results, skipped, email_enabled, errors }`.
+   Then check the `lifecycle_messages` table for the claimed sends.
+
+## UK activation deploy order (2026-09)
+
+0. **`deno check` first.** W10 could not run it (no `deno` on that machine), and
+   `tsconfig.json` excludes `supabase/functions/**`, so jest only type-checks the
+   pure `_shared/emailPolicy.ts` and `_shared/lifecycleTouches.ts`. The W11 gate
+   (2026-09-23) ran it with Deno 1.30.3 (`--unstable`, which that version needs
+   for `Deno.serve`, TypeScript 4.9): all five functions below passed, including
+   `resend-webhook`. A newer Deno ships newer TS lib types, so re-run it with the
+   Deno you deploy with. `_shared/email.ts` is the gate for every product email, so before deploying run
+   `for f in lifecycle-push adhoc-email resend-webhook lifecycle-unsubscribe send-account-email; do deno check supabase/functions/$f/index.ts; echo "$f exit=$?"; done`
+   and stop on any non-zero exit. A stand-in check (tsc 5.9 strict with a Deno
+   shim, 2026-09-23) passed every file above except one error that is **already on
+   main**: `resend-webhook` `verifySignature`'s `crypto.subtle.importKey('raw',
+   keyBytes, …)` is TS2769 (`Uint8Array<ArrayBufferLike>` is not a `BufferSource`
+   under TS ≥ 5.7 lib types). If `deno check` reports it too, type `decodeSecret`'s
+   return as `Uint8Array<ArrayBuffer>`.
+1. Apply `20260923100400_lifecycle_messages_email_class` (additive: `email_class`,
+   `provider_message_id`, `opened_at`, `clicked_at`, the classify trigger, backfill).
+2. Deploy `lifecycle-push`, `lifecycle-unsubscribe` and `resend-webhook`
+   (all `verify_jwt = false`).
+3. Only then apply `20260923100450_lifecycle_activation_real_expense`. Applied under
+   the OLD `lifecycle-push`, its stricter `activated` would fire `d2_no_aha` and
+   `email_d1_setup` at almost every new user.
+4. Check: `select count(*) filter (where has_expense), count(*) from public.get_lifecycle_cohort(now(), false);`
 
 ## Inactivity win-back ladder (re-engagement — added 2026-06-22)
 

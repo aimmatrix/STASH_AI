@@ -76,4 +76,12 @@ describe('APP KNOWLEDGE tab names', () => {
         expect(prompt).toContain('no bank linking works in Stash right now');
         expect(prompt).not.toMatch(/TrueLayer|Connect a bank"|auto-pulls balances/);
     });
+
+    it('describes bank linking only when the server re-enables Open Banking', () => {
+        const off = buildAtlasSystemPrompt({ ...helpTurn, userMessage: 'can I connect my bank account?' });
+        expect(off).toContain('"Track a credit card manually" or "Track a debit card manually"');
+        const on = buildAtlasSystemPrompt({ ...helpTurn, userMessage: 'can I connect my bank account?', openBankingEnabled: true });
+        expect(on).toContain('Tap "Connect a bank"');
+        expect(on).not.toContain('no bank linking works in Stash right now');
+    });
 });

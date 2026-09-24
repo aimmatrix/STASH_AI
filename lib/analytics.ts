@@ -7,6 +7,7 @@
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ACTIVATED_FLAG_KEY } from './activationFlag';
+import type { NotificationPermissionState } from './notificationPermission';
 import { featureProps, screenFeatureProps } from './analyticsFeatures';
 import { logAppsFlyerEvent, setAppsFlyerCustomerUserId } from './appsflyer';
 import { appsFlyerEventFor } from './appsflyerEvents';
@@ -14,6 +15,17 @@ import { posthog } from './posthog';
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 type JsonProps = { [key: string]: JsonValue };
+
+/**
+ * Stamped on every funnel event of the current onboarding (onboarding_* and
+ * signup_*) so PostHog can split cohorts by flow. v6 = the UK student flow with
+ * the "what did you spend today?" step (2026-09-23); v5 was deferred auth.
+ */
+export const ONBOARDING_FLOW_VERSION = 'v6_uk_spend';
+
+/** How an onboarding spend scan ended, for `onboarding_spend_scan_finished`. */
+export type SpendScanOutcomeKind =
+  'rows' | 'empty' | 'cancelled' | 'unavailable' | 'pro_required' | 'busy' | 'auth' | 'unreadable';
 
 // ─── Privacy: coarse amount banding ─────────────────────────────────────────
 
@@ -59,9 +71,32 @@ export function identifyUser(
  * (see hooks/useIncomeMode.ts) rather than at sign-in, because the mode lives on
  * the profile and isn't known at identify time.
  */
-export function setIncomeModeProperty(userId: string, incomeMode: string): void {
+export function setIncomeModeProperty(
+  user: { id: string; is_anonymous?: boolean | null },
+  incomeMode: string,
+): void {
+  // Never identify the throwaway anonymous session the onboarding spend scan
+  // signs in: it would bind this device's PostHog person (and the AppsFlyer
+  // customer id) to that id, and the real account's identify could not merge.
+  if (user.is_anonymous === true) return;
   try {
-    identifyUser(userId, { income_mode: incomeMode });
+    identifyUser(user.id, { income_mode: incomeMode });
+  } catch {
+    // Analytics must never crash the app
+  }
+}
+
+/**
+ * Set person properties on the current PostHog person (posthog.setPersonProperties).
+ * Values are states and counts only — never an amount, merchant, price or email.
+ * Never throws.
+ */
+export function setPersonProps(
+  set: Record<string, string | number | boolean | null>,
+  setOnce?: Record<string, string | number | boolean | null>,
+): void {
+  try {
+    posthog.setPersonProperties(set, setOnce);
   } catch {
     // Analytics must never crash the app
   }
@@ -155,37 +190,53 @@ export const Analytics = {
   emailChangeRequested: () => track('email_change_requested'),
 
   // Onboarding
-  onboardingStarted: () => track('onboarding_started'),
+  // Every onboarding_* event carries flow_version: an OTA keeps $app_version
+  // at 2.2.6, so it is the only way to read the v6 flow's completion alone.
+  onboardingStarted: () => track('onboarding_started', { flow_version: ONBOARDING_FLOW_VERSION }),
   onboardingCompleted: (props?: { living_situation: string; primary_goal: string }) =>
-    track('onboarding_completed', props),
+    track('onboarding_completed', { ...props, flow_version: ONBOARDING_FLOW_VERSION }),
   onboardingStepCompleted: (step: string) =>
-    track('onboarding_step_completed', { step }),
+    track('onboarding_step_completed', { step, flow_version: ONBOARDING_FLOW_VERSION }),
   onboardingMoneySourcesSelected: (props: { sources: string[]; derived_mode: string }) =>
     track('onboarding_money_sources_selected', {
       sources: props.sources,
       derived_mode: props.derived_mode,
+      flow_version: ONBOARDING_FLOW_VERSION,
     }),
   // ── v5 deferred-auth funnel (2026-08-26) ──────────────────────────────────
   // Signup moved to the END of onboarding; these fill in the pre-wall funnel.
   // flow_version distinguishes the cohorts in PostHog — read install→sign_up
   // as the primary metric and sign_up→activated as the quality guard-rail.
   onboardingStepViewed: (props: { step: string; index: number; pre_auth: boolean }) =>
-    track('onboarding_step_viewed', { ...props, flow_version: 'v5_deferred_auth' }),
+    track('onboarding_step_viewed', { ...props, flow_version: ONBOARDING_FLOW_VERSION }),
   // The payoff screen: their number, computed on-device before any account.
-  onboardingRevealViewed: (props: { framing: string; has_rent: boolean; has_overdraft: boolean }) =>
-    track('onboarding_reveal_viewed', { ...props, flow_version: 'v5_deferred_auth' }),
+  // `has_spends` = the spend step recorded at least one expense.
+  onboardingRevealViewed: (props: { framing: string; has_rent: boolean; has_overdraft: boolean; has_spends?: boolean }) =>
+    track('onboarding_reveal_viewed', { ...props, flow_version: ONBOARDING_FLOW_VERSION }),
   // The wall itself.
-  signupPromptViewed: () => track('signup_prompt_viewed', { flow_version: 'v5_deferred_auth' }),
+  signupPromptViewed: () => track('signup_prompt_viewed', { flow_version: ONBOARDING_FLOW_VERSION }),
   signupMethodSelected: (props: { method: 'email' | 'apple' | 'google' }) =>
-    track('signup_method_selected', { ...props, flow_version: 'v5_deferred_auth' }),
+    track('signup_method_selected', { ...props, flow_version: ONBOARDING_FLOW_VERSION }),
   // Returning user bailed out of the anonymous flow via the header "Log in"
   // pill (2026-09-01) — distinct from the signup step's own login link.
   onboardingLoginExit: (props: { step_id: string }) =>
-    track('onboarding_login_exit', { ...props, flow_version: 'v5_deferred_auth' }),
-  // Notification soft-ask after the save celebration: `allowed` = tapped
-  // "Notify me", `granted` = the OS dialog actually granted permission.
-  onboardingNotifPrimer: (props: { allowed: boolean; granted: boolean }) =>
-    track('onboarding_notif_primer', { ...props, flow_version: 'v5_deferred_auth' }),
+    track('onboarding_login_exit', { ...props, flow_version: ONBOARDING_FLOW_VERSION }),
+  // ── v6 spend step (2026-09-23): "What did you spend today?" ───────────────
+  // Counts and outcomes only: never an amount or a merchant.
+  onboardingSpendScanStarted: (props: { screenshots: number }) =>
+    track('onboarding_spend_scan_started', { ...props, flow_version: ONBOARDING_FLOW_VERSION }),
+  onboardingSpendScanFinished: (props: { outcome: SpendScanOutcomeKind; rows: number; seconds: number }) =>
+    track('onboarding_spend_scan_finished', { ...props, flow_version: ONBOARDING_FLOW_VERSION }),
+  onboardingSpendTyped: () =>
+    track('onboarding_spend_typed', { flow_version: ONBOARDING_FLOW_VERSION }),
+  onboardingSpendSkipped: () =>
+    track('onboarding_spend_skipped', { flow_version: ONBOARDING_FLOW_VERSION }),
+  onboardingSpendsSaved: (props: { count: number; scanned: number; typed: number }) =>
+    track('onboarding_spends_saved', { ...props, flow_version: ONBOARDING_FLOW_VERSION }),
+  // The sign-up reminder step: quiet permission first, then one "Allow
+  // notifications" ask. `state` = the permission state after the action.
+  onboardingReminderStep: (props: { action: 'allow' | 'not_now' | 'skipped'; state: NotificationPermissionState }) =>
+    track('onboarding_reminder_step', { ...props, flow_version: ONBOARDING_FLOW_VERSION }),
 
   // Income mode — `surface` is where the change was made ('onboarding' | 'profile' | 'catch_up_card').
   incomeModeChanged: (props: { from: string; to: string; surface: string }) =>
@@ -510,6 +561,10 @@ export const Analytics = {
   // The persistent "Scan instead" CTA in the log-transaction sheet — surfaces
   // the screenshot scanner at the moment a user is about to type. Added 2026-06-17.
   logSheetScanTapped: () => track('log_sheet_scan_tapped'),
+  // A free user out of free scans tapped the scan upsell on a log surface
+  // (quick add or the log sheet). Added 2026-09-23 with the 1-free-scan cap.
+  scanUpsellTapped: (props: { surface: 'quick_add' | 'log_sheet' }) =>
+    track('scan_upsell_tapped', props),
 
   // Unified Coach front door — the Chat tab now leads with ONE coach offering
   // two actions (Message → Atlas text, Call → Solon voice) instead of three
@@ -752,6 +807,10 @@ export const Analytics = {
   // 2026-09-17 — the funnel is blind in between.)
   referralCodeEntered: (props: { valid: boolean; kind?: 'referral' | 'goal' | 'split' }) =>
     track('referral_code_entered', props),
+  // A creator promo code (e.g. JSMCC) was redeemed: 'pending' until the promo
+  // period starts, 'confirmed' once it is live. Added 2026-09-23.
+  creatorCodeRedeemed: (props: { code: string; status: 'pending' | 'confirmed' }) =>
+    track('creator_code_redeemed', props),
 
   // Lifecycle drip (growth plan §6) — added 2026-06-15. The server-driven
   // D0–D14 push/email sequence (lifecycle-push edge function) can't reach the
@@ -761,6 +820,17 @@ export const Analytics = {
   // 'd8_winback'). lifecycle_push_tapped → activated measures the drip's lift.
   lifecyclePushTapped: (props: { touch: string }) =>
     track('lifecycle_push_tapped', props),
+
+  // Reminders and notification permission (UK activation, 2026-09-23).
+  // `state` is the NotificationPermissionState after the change.
+  loggingReminderSet: (props: { enabled: boolean; source: 'default' | 'settings'; state: NotificationPermissionState }) =>
+    track('logging_reminder_set', props),
+  // Any notification tap: `kind` = what sent it, `destination` = where it routed.
+  notificationOpened: (props: { action: string; kind: string; cold_start: boolean; destination: string }) =>
+    track('notification_opened', props),
+  remindersOffBannerShown: () => track('reminders_off_banner_shown'),
+  remindersOffBannerTapped: (props: { action: 'settings' | 'hide' }) =>
+    track('reminders_off_banner_tapped', props),
 
   // Affordability engine + product discovery (Feature A) — added 2026-06-21.
   // `affordabilityCheck` fires once per Atlas affordability response, carrying

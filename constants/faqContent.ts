@@ -6,7 +6,8 @@
 // screens the answers point at, not here.
 //
 // Rendered by app/profile/faq.tsx (Profile → Frequently asked questions).
-// Translations: constants/i18n/profileScreensStrings.ts.
+// Translations: constants/i18n/profileScreensStrings.ts, except the entries
+// reworded when Open Banking was hidden (constants/i18n/openBankingHideStrings.ts).
 
 export type FaqEntry = { q: string; a: string };
 export type FaqSection = { title: string; entries: FaqEntry[] };
@@ -20,7 +21,7 @@ export const FAQ_SECTIONS: FaqSection[] = [
                 a: 'Stash shows how much you can safely spend until your next payday, after bills, subscriptions and savings. Add your balance, income and payments once, then log what you spend and Stash keeps the number honest.',
             },
             {
-                q: 'Do I need to link my bank?',
+                q: 'Does Stash need access to my bank?',
                 a: 'No. Everything works with a manual balance. Scanning a bank statement saves you typing. You can add accounts by hand under Money tools > Connected accounts.',
             },
             {
@@ -46,7 +47,7 @@ export const FAQ_SECTIONS: FaqSection[] = [
             },
             {
                 q: 'Can Stash find subscriptions for me?',
-                a: 'Yes. Scan a bank statement or link an account and Stash flags recurring charges. You confirm each one before it is tracked.',
+                a: 'Yes. Scan a bank statement and Stash flags recurring charges. You confirm each one before it is tracked.',
             },
         ],
     },
@@ -59,7 +60,7 @@ export const FAQ_SECTIONS: FaqSection[] = [
             },
             {
                 q: 'How do I track my student overdraft?',
-                a: 'Add it as an overdraft under Debts & overdraft. Enter how far into it you are and the interest rate, usually 0% while you study. Stash treats it as money owed and shows what the interest costs each month. If that account is also linked, track it in one place so it is not counted twice.',
+                a: 'Add it as an overdraft under Debts & overdraft. Enter how far into it you are and the interest rate, usually 0% while you study. Stash treats it as money owed and shows what the interest costs each month. If the same account is also under Connected accounts, track it in one place so it is not counted twice.',
             },
             {
                 q: 'What is the difference between avalanche and snowball?',
@@ -118,7 +119,7 @@ export const FAQ_SECTIONS: FaqSection[] = [
         entries: [
             {
                 q: 'Is my money data safe?',
-                a: 'We do not sell your personal data. Bank connections are read-only, so nothing in Stash can move money. You can export or delete everything from Profile.',
+                a: "We do not sell your personal data. Stash can't move money. You can export or delete everything from Profile.",
             },
             {
                 q: 'How do I delete my account?',

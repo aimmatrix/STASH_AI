@@ -14,6 +14,8 @@
 // Phase 1 = "understanding" only. No budget mutation happens here — that's a
 // later phase that will consume these baselines.
 
+import { forecastMonthlySpending, type SpendingForecast } from './spendingForecast.ts';
+
 /* ------------------------------------------------------------------ *
  * Types
  * ------------------------------------------------------------------ */
@@ -45,6 +47,12 @@ export interface RawTxn {
     category?: string | null;
     merchant?: string | null;
     created_at: string; // ISO date or datetime
+    type?: string | null;
+    description?: string | null;
+    bank_account_id?: string | null;
+    currency_code?: string | null;
+    exclude_from_budget?: boolean | null;
+    is_one_off?: boolean | null;
 }
 
 export interface CategoryBaseline {
@@ -55,6 +63,7 @@ export interface CategoryBaseline {
     sample_count: number; // complete months that fed the mean
     trend: TrendDirection;
     trend_pct: number; // most-recent month vs earlier-months mean, %
+    forecast?: SpendingForecast;
 }
 
 export interface OverspendTrigger {
@@ -77,6 +86,7 @@ export interface PersonalityInput {
     impulseFlagCount30d?: number | null;
     /** For the templated summary. */
     currencySymbol?: string;
+    currencyCode?: string | null;
     /** ISO 'now'. Passed in so the function is deterministic + testable. */
     now: string;
     /** How many complete months back to learn the baseline from. Default 3. */
@@ -132,9 +142,27 @@ export interface MoneyFormResult {
 
 const INTERNAL_TRANSFER_CATEGORIES = new Set(['Manual Stash', 'Goal']);
 
+/** Match the dashboard's home-currency scope, without inventing FX rates. */
+export function filterLearningTransactions(txns: RawTxn[], nowIso: string, homeCurrency?: string | null): RawTxn[] {
+    const now = new Date(nowIso).getTime();
+    return txns.filter(tx => {
+        const when = new Date(tx.created_at).getTime();
+        if (!Number.isFinite(when) || !Number.isFinite(now) || when > now) return false;
+        return !(homeCurrency && tx.bank_account_id && tx.currency_code
+            && tx.currency_code.toUpperCase() !== homeCurrency.toUpperCase());
+    });
+}
+
+function isLinkedCardRepayment(tx: RawTxn): boolean {
+    if (!tx.bank_account_id) return false;
+    const text = `${tx.category ?? ''} ${tx.merchant ?? ''} ${tx.description ?? ''}`;
+    return /\bcredit[\s-]*card\s+(payment|repayment)\b|\bcard\s+repayment\b|\bpayment\s+to\s+(my\s+)?credit[\s-]*card\b/i.test(text);
+}
+
 export function isCountableSpendTxn(tx: RawTxn): boolean {
     const amt = Number(tx.amount);
     if (!Number.isFinite(amt) || amt >= 0) return false;
+    if (tx.exclude_from_budget === true || tx.type === 'transfer' || tx.type === 'income' || isLinkedCardRepayment(tx)) return false;
     if (tx.category === 'Adjustment') return false;
     return !INTERNAL_TRANSFER_CATEGORIES.has(tx.category ?? '');
 }
@@ -142,6 +170,7 @@ export function isCountableSpendTxn(tx: RawTxn): boolean {
 export function isCountableIncomeTxn(tx: RawTxn): boolean {
     const amt = Number(tx.amount);
     if (!Number.isFinite(amt) || amt <= 0) return false;
+    if (tx.exclude_from_budget === true || tx.type === 'transfer' || tx.type === 'expense' || isLinkedCardRepayment(tx)) return false;
     if (tx.category === 'Adjustment') return false;
     return !INTERNAL_TRANSFER_CATEGORIES.has(tx.category ?? '');
 }
@@ -214,6 +243,65 @@ interface BaselineComputation {
     usedProvisional: boolean; // true = derived from the partial current month only
 }
 
+/** Forecast separately from the recent baseline used by personality and drift. */
+export function attachSpendingForecasts(
+    txns: RawTxn[],
+    nowIso: string,
+    baselines: CategoryBaseline[],
+    recentMonthsObserved: number,
+): CategoryBaseline[] {
+    const now = new Date(nowIso);
+    if (!Number.isFinite(now.getTime())) return baselines;
+    const currentIndex = now.getUTCFullYear() * 12 + now.getUTCMonth();
+    const monthly = new Map<string, Map<number, number>>();
+    const observed = new Set<number>();
+    for (const tx of txns) {
+        const spend = isCountableSpendTxn(tx);
+        if ((!spend && !isCountableIncomeTxn(tx)) || tx.is_one_off === true) continue;
+        const stamp = stampOf(tx.created_at);
+        if (!stamp.valid || stamp.monthIndex < currentIndex - 36 || stamp.monthIndex >= currentIndex) continue;
+        observed.add(stamp.monthIndex);
+        if (!spend) continue;
+        const category = tx.category?.trim() || 'Other';
+        const months = monthly.get(category) ?? new Map<number, number>();
+        months.set(stamp.monthIndex, (months.get(stamp.monthIndex) ?? 0) + Math.abs(Number(tx.amount)));
+        monthly.set(category, months);
+    }
+    const monthName = (index: number) => `${Math.floor(index / 12)}-${String(index % 12 + 1).padStart(2, '0')}`;
+    const observedMonths = [...observed].sort((a, b) => a - b);
+    const forecasts = new Map<string, SpendingForecast>();
+    for (const [category, amounts] of monthly) {
+        const observations = observedMonths.map(index => ({ month: monthName(index), amount: amounts.get(index) ?? 0 }));
+        const forecast = forecastMonthlySpending(observations, monthName(currentIndex));
+        if (forecast) forecasts.set(category, forecast);
+    }
+    const result = baselines.map(baseline => {
+        const forecast = forecasts.get(baseline.category);
+        forecasts.delete(baseline.category);
+        // Partial current-month evidence is more relevant than a level carried
+        // forward from an old, disconnected history. Missing months are not
+        // observations that establish the old spending pattern still applies.
+        if (baseline.sample_count === 0 && !observed.has(currentIndex - 1)) return baseline;
+        return forecast ? { ...baseline, forecast } : baseline;
+    });
+    // A seasonal cost can be absent from the recent three-month window. Keep
+    // it available to the budget without pretending it was recent spending.
+    for (const [category, forecast] of forecasts) {
+        if (forecast.method !== 'seasonal' || forecast.expected_amount <= 0) continue;
+        result.push({
+            category,
+            mean_monthly: 0,
+            stddev_monthly: 0,
+            last_month_amount: 0,
+            sample_count: recentMonthsObserved,
+            trend: 'flat',
+            trend_pct: 0,
+            forecast,
+        });
+    }
+    return result;
+}
+
 /**
  * Learn a per-category monthly baseline.
  *
@@ -245,9 +333,9 @@ export function computeBaselines(
     let currentMonthTxns = 0;
 
     for (const tx of txns) {
-        if (!isCountableSpendTxn(tx)) continue;
+        if (!isCountableSpendTxn(tx) || tx.is_one_off === true) continue;
         const st = stampOf(tx.created_at);
-        if (!st.valid) continue;
+        if (!st.valid || new Date(tx.created_at).getTime() > now.getTime()) continue;
         const cat = (tx.category && tx.category.trim()) || 'Other';
         const magnitude = Math.abs(Number(tx.amount));
 
@@ -283,7 +371,11 @@ export function computeBaselines(
             const lastAmt = monthMap.get(lastCompleteIndex) ?? 0;
             const earlier = perMonth.slice(0, -1);
             const earlierMean = mean(earlier);
-            const { trend, trendPct } = trendOf(lastAmt, earlierMean);
+            // No activity in the latest calendar month means we have no
+            // evidence of a change, rather than evidence of a 100% reduction.
+            const { trend, trendPct } = completeMonthsWithSpend.has(lastCompleteIndex)
+                ? trendOf(lastAmt, earlierMean)
+                : { trend: 'flat' as const, trendPct: 0 };
             baselines.push({
                 category: cat,
                 mean_monthly: round2(meanMonthly),
@@ -676,13 +768,14 @@ export function computeMoneyForm(input: MoneyFormInput): MoneyFormResult {
  * ------------------------------------------------------------------ */
 
 export function buildPersonality(input: PersonalityInput): PersonalityResult {
+    const transactions = filterLearningTransactions(input.transactions, input.now, input.currencyCode);
     const windowMonths = input.windowMonths ?? 3;
     const cs = input.currencySymbol || '$';
     const impulse = Math.max(0, Number(input.impulseFlagCount30d ?? 0) || 0);
 
-    const base = computeBaselines(input.transactions, input.now, windowMonths);
+    const base = computeBaselines(transactions, input.now, windowMonths);
     const income = computeIncome(
-        input.transactions,
+        transactions,
         input.now,
         Number(input.monthlyIncome ?? 0) || 0,
         windowMonths,
@@ -718,7 +811,7 @@ export function buildPersonality(input: PersonalityInput): PersonalityResult {
     const improving = base.baselines.length >= 2 && downCats > upCats;
 
     const triggers = detectTriggers(
-        input.transactions,
+        transactions,
         input.now,
         base.baselines,
         cs,
@@ -778,7 +871,7 @@ export function buildPersonality(input: PersonalityInput): PersonalityResult {
             monthly_spend_baseline: totalSpend,
             monthly_income: round2(income.monthlyIncome),
         },
-        baselines: base.baselines,
+        baselines: attachSpendingForecasts(transactions, input.now, base.baselines, base.monthsObserved),
         data_points: base.dataPoints,
         months_observed: base.monthsObserved,
     };

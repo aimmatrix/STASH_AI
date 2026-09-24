@@ -8,6 +8,7 @@ import { parseShoppingPlan, resolveShoppingContext, SHOPPING_MAX_ITEMS, type Sho
 import { GoogleGenerativeAI } from "npm:@google/generative-ai";
 import { AuthError, authErrorResponse, reconcileProEntitlement, requireAuthenticatedUser } from '../_shared/auth.ts';
 import { assertUserRateLimit } from '../_shared/userRateLimit.ts';
+import { clientIpFrom, deriveIpSalt, hashIpForRateLimit, rateLimitKeyForIp } from '../_shared/clientIp.ts';
 import { executeNearbyFoodSearch, NEARBY_FOOD_TOOL, type NearbyPlacesData } from './nearby.ts';
 import { isNearbyFoodRequest, NEARBY_LOCATION_RULES } from '../_shared/nearbyIntent.ts';
 import { resolveNearbyHalal, type HalalProfileReader } from '../_shared/nearbyHalal.ts';
@@ -315,11 +316,98 @@ const PRO_ACTIONS = new Set<string>([
     // 2.2.3 on calls it (generateStashBudget lost its last caller in
     // 2f4ced12), and the pre-2.2.3 onboarding that did falls back to a local
     // 50/30/20 plan on any error, "Unknown action" included.
-    'scan_transactions',       // Screenshot scan — Gemini vision extracts transactions from bank-app screenshots
+    // scan_transactions is NOT here: it has its own gate in the handler (Pro,
+    // or one lifetime free scan per auth user id via consume_free_scan).
     'scan_receipt_items',      // Receipt OCR — Gemini vision extracts itemized receipt data for split-bill
     'personality_summary',     // Money Personality — polished human summary of a computed personality profile
     'checkin_advise',          // Atlas Check-ins — grounded cheaper-alternative swaps for a habitual merchant basket
 ]);
+
+// ── Screenshot scan input ────────────────────────────────────────────────────
+// Module scope so the free-scan gate can validate the images BEFORE it consumes
+// the lifetime scan (a malformed request must never spend it), and the
+// scan_transactions case reuses the exact same checks and messages.
+const ALLOWED_SCAN_MIMES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/heic', 'image/heif']);
+const MAX_SCAN_IMAGES = 6;
+// ~5 MB binary per image once base64-decoded (base64 inflates 4/3).
+const MAX_SCAN_IMAGE_B64_CHARS = 7_000_000;
+
+let ipSaltMemo: string | null = null;
+/** Salt for hashing client IPs into rate-limit keys (_shared/clientIp.ts). */
+async function rateLimitIpSalt(): Promise<string> {
+    if (ipSaltMemo) return ipSaltMemo;
+    ipSaltMemo = await deriveIpSalt(Deno.env.get('RATE_LIMIT_IP_SALT'), Deno.env.get('SUPABASE_SERVICE_ROLE_KEY'));
+    return ipSaltMemo;
+}
+
+function parseScanImages(payload: unknown): { ok: true; imageParts: { inlineData: { mimeType: string; data: string } }[] } | { ok: false; error: string } {
+    const images = payload && typeof payload === 'object' && !Array.isArray(payload)
+        ? (payload as { images?: unknown }).images
+        : undefined;
+
+    if (!Array.isArray(images) || images.length === 0) {
+        return { ok: false, error: 'No images provided' };
+    }
+    if (images.length > MAX_SCAN_IMAGES) {
+        return { ok: false, error: `Too many images (max ${MAX_SCAN_IMAGES})` };
+    }
+
+    const imageParts: { inlineData: { mimeType: string; data: string } }[] = [];
+    for (const raw of images) {
+        const img = raw as { data?: unknown; mimeType?: unknown } | null | undefined;
+        const mime = (typeof img?.mimeType === 'string' ? img.mimeType : '').toLowerCase().trim();
+        // Strip a data-URL prefix if the client passed one.
+        const data = typeof img?.data === 'string' ? img.data.replace(/^data:[^;]+;base64,/, '').trim() : '';
+        if (!ALLOWED_SCAN_MIMES.has(mime)) {
+            return { ok: false, error: `Unsupported image type: ${mime || 'unknown'}` };
+        }
+        if (!data || data.length > MAX_SCAN_IMAGE_B64_CHARS) {
+            return { ok: false, error: 'Image missing or too large (max ~5MB each)' };
+        }
+        imageParts.push({ inlineData: { mimeType: mime, data } });
+    }
+    return { ok: true, imageParts };
+}
+
+// How many rows of a scan_transactions result the app will actually show.
+// Mirrors lib/scanParsing.ts parseScanResult's row filter (sanitizeAmount and
+// the merchant check), so a free scan whose rows the app would all drop is
+// refunded instead of leaving the student with "nothing found" and a spent
+// scan. Self-contained on purpose: __tests__/geminiProxyGuards.test.ts runs it
+// against parseScanResult on the same inputs, so the two cannot drift.
+// Deliberate deviation from BUILD_SPEC §6 W9, which refunds only when
+// `transactions.length <= 0`: this also refunds when every row is one the app
+// drops. The 'ai:scan:free:month' bucket in the gate still bounds the loop.
+function countUsableScanRows(result: string): number {
+    const MAX_AMOUNT = 1_000_000; // lib/scanParsing.ts MAX_SCAN_AMOUNT
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(result);
+    } catch {
+        return 0;
+    }
+    const txs = parsed && typeof parsed === 'object' ? (parsed as { transactions?: unknown }).transactions : undefined;
+    const list: unknown[] = Array.isArray(parsed) ? parsed : Array.isArray(txs) ? txs : [];
+    let n = 0;
+    for (const item of list) {
+        if (!item || typeof item !== 'object') continue;
+        const r = item as { amount?: unknown; merchant?: unknown };
+        const amount = typeof r.amount === 'number' ? r.amount : typeof r.amount === 'string' ? parseFloat(r.amount) : NaN;
+        if (!Number.isFinite(amount)) continue;
+        const abs = Math.abs(amount);
+        if (abs <= 0 || abs > MAX_AMOUNT) continue;
+        if (typeof r.merchant !== 'string' || !r.merchant.trim()) continue;
+        n++;
+    }
+    return n;
+}
+
+// ── Atlas APP KNOWLEDGE: bank linking ───────────────────────────────────────
+// Open Banking is hidden in the app (Decision 3). Unless the function is
+// explicitly re-enabled, Atlas must not walk anyone through a "Connect a bank"
+// button that no longer exists. The two lines live in _shared/atlasPrompt.ts
+// (OPEN_BANKING_LINE / NO_OPEN_BANKING_LINE); this picks one per turn.
+const OPEN_BANKING_ENABLED = Deno.env.get('OPEN_BANKING_ENABLED') === 'true';
 
 // ── Model fallback ───────────────────────────────────────────────────────────
 // generateWithModelFallback now lives in ../_shared/geminiCall.ts so that
@@ -361,6 +449,10 @@ Deno.serve(async (req: Request) => {
     // like complaint_draft's refundFreeDraft, and equally best-effort: a missing
     // RPC logs and continues rather than turning a bad reply into a 500.
     let refundAtlasMessage: (() => Promise<void>) | null = null;
+    // Set once consume_free_scan has actually SPENT a non-Pro user's lifetime
+    // screenshot scan. A scan that throws or reads no transactions hands it
+    // back (same best-effort, idempotent contract as refundAtlasMessage).
+    let refundFreeScan: (() => Promise<void>) | null = null;
     // The Atlas call budget counts from here, so auth and context reads eat
     // into it rather than pushing the reply past the client's race.
     const requestStartedAt = Date.now();
@@ -442,7 +534,91 @@ Deno.serve(async (req: Request) => {
         // Server-side gate: every action must be explicitly allow-listed.
         // Pro actions require an active entitlement (the client gate is UX
         // only; the anon key is trivially extractable from a release build).
-        if (PRO_ACTIONS.has(action)) {
+        //
+        // Screenshot scan: Pro is unlimited; everyone else gets
+        // free_scan_cap() lifetime scans per auth user id (the anonymous
+        // onboarding session and the real account are different ids, so a
+        // new student gets one while signing up and one after). The images are
+        // validated BEFORE the scan is consumed, every free scan is also
+        // capped per client IP (fresh anonymous ids are free to mint, and
+        // email sign-ups are auto-confirmed), and the monthly bucket bounds
+        // the refund-on-empty loop.
+        if (action === 'scan_transactions') {
+            const scanIsPro = await reconcileProEntitlement(authContext.serviceClient, authContext.user.id);
+            if (!scanIsPro) {
+                const images = parseScanImages(payload);
+                if (!images.ok) return json({ error: images.error }, 400, req);
+                const { data: rows, error } = await authContext.serviceClient
+                    .rpc('consume_free_scan', { p_user_id: authContext.user.id });
+                const row = Array.isArray(rows) ? rows[0] : null;
+                if (error || !row) {
+                    console.error('[gemini-proxy] consume_free_scan failed (fail-closed)', {
+                        userId: authContext.user.id,
+                        message: error?.message ?? 'no row',
+                    });
+                    return json({ error: 'quota_check_unavailable' }, 503, req);
+                }
+                if (!row.allowed) return json({ error: 'free_scan_used', code: 'pro_required' }, 402, req);
+                let refunded = false;
+                refundFreeScan = async () => {
+                    if (refunded) return;
+                    refunded = true;
+                    // Never throws: a failed refund must not turn a 200/429 into a 500.
+                    try {
+                        const { error: e } = await authContext.serviceClient
+                            .rpc('refund_free_scan', { p_user_id: authContext.user.id });
+                        if (e) console.warn('[gemini-proxy] refund_free_scan failed', e.message);
+                    } catch (e) {
+                        console.warn('[gemini-proxy] refund_free_scan threw', e instanceof Error ? e.message : String(e));
+                    }
+                };
+                // The per-IP burst limit, AFTER the allowance: only a scan
+                // that is actually allowed uses the shared IP budget, so a
+                // spent account's cheap 402s can't lock out every other
+                // student behind the same campus or carrier NAT. Students
+                // there scan spread over an hour without tripping it, while a
+                // script minting accounts is held to a trickle. The key is a
+                // salted hash of the address (an IPv6 address's /64), so no
+                // raw IP lands in edge_rate_limits or the limiter's log. No IP
+                // header at all shares one bucket. Over the limit (or the
+                // limiter down), the scan is handed back.
+                const ip = rateLimitKeyForIp(clientIpFrom(req.headers) ?? 'unknown');
+                const ipLimited = await assertUserRateLimit(
+                    authContext.serviceClient,
+                    `scan-ip:${await hashIpForRateLimit(ip, await rateLimitIpSalt())}`,
+                    [
+                        { bucket: 'ai:scan:free-ip:min', limit: 6, windowSecs: 60 },
+                        { bucket: 'ai:scan:free-ip:hour', limit: 120, windowSecs: 3600 },
+                    ],
+                    getCorsHeaders(req),
+                );
+                if (ipLimited) {
+                    await refundFreeScan();
+                    return ipLimited;
+                }
+                // Counts only allowed scans: bounds the refund-on-empty loop.
+                const loopLimited = await assertUserRateLimit(
+                    authContext.serviceClient,
+                    authContext.user.id,
+                    [{ bucket: 'ai:scan:free:month', limit: 5, windowSecs: 30 * 24 * 3600 }],
+                    getCorsHeaders(req),
+                );
+                if (loopLimited) {
+                    if (loopLimited.status === 429) {
+                        // Over the loop cap: five free scans this window read
+                        // nothing usable and were handed back. This one stays
+                        // SPENT (no refund), so get_free_scan_allowance reads 0
+                        // and the app stops offering the scanner, and it is
+                        // answered like any used-up free scan, not with the
+                        // helper's "wait a moment" 429 (the window is 30 days).
+                        return json({ error: 'free_scan_used', code: 'pro_required' }, 402, req);
+                    }
+                    // The limiter itself is unavailable (503): transient, hand it back.
+                    await refundFreeScan();
+                    return loopLimited;
+                }
+            }
+        } else if (PRO_ACTIONS.has(action)) {
             if (!(await reconcileProEntitlement(authContext.serviceClient, authContext.user.id))) {
                 throw new AuthError(402, 'Pro subscription required');
             }
@@ -1382,6 +1558,7 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                     clientCaps: payload.client_caps,
                     userSignals,
                     chipId: typeof payload.chip_id === 'string' ? payload.chip_id : null,
+                    openBankingEnabled: OPEN_BANKING_ENABLED,
                 };
                 atlasTurnInput = atlasTurn;
                 const atlasDerived = deriveAtlasTurn(atlasTurn);
@@ -2280,37 +2457,14 @@ ${merchantList}`;
 
             // ── Scan Transactions (bank-app screenshots → structured rows) ────
             case 'scan_transactions': {
-                const { images, currencyCode: rawScanCurrencyCode, todayISO } = payload as {
-                    images?: { data?: string; mimeType?: string }[];
+                const { currencyCode: rawScanCurrencyCode, todayISO } = payload as {
                     currencyCode?: string;
                     todayISO?: string;
                 };
 
-                const ALLOWED_SCAN_MIMES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/heic', 'image/heif']);
-                const MAX_SCAN_IMAGES = 6;
-                // ~5 MB binary per image once base64-decoded (base64 inflates 4/3).
-                const MAX_SCAN_IMAGE_B64_CHARS = 7_000_000;
-
-                if (!Array.isArray(images) || images.length === 0) {
-                    return json({ error: 'No images provided' }, 400, req);
-                }
-                if (images.length > MAX_SCAN_IMAGES) {
-                    return json({ error: `Too many images (max ${MAX_SCAN_IMAGES})` }, 400, req);
-                }
-
-                const imageParts: { inlineData: { mimeType: string; data: string } }[] = [];
-                for (const img of images) {
-                    const mime = (img?.mimeType ?? '').toLowerCase().trim();
-                    // Strip a data-URL prefix if the client passed one.
-                    const data = typeof img?.data === 'string' ? img.data.replace(/^data:[^;]+;base64,/, '').trim() : '';
-                    if (!ALLOWED_SCAN_MIMES.has(mime)) {
-                        return json({ error: `Unsupported image type: ${mime || 'unknown'}` }, 400, req);
-                    }
-                    if (!data || data.length > MAX_SCAN_IMAGE_B64_CHARS) {
-                        return json({ error: 'Image missing or too large (max ~5MB each)' }, 400, req);
-                    }
-                    imageParts.push({ inlineData: { mimeType: mime, data } });
-                }
+                const parsedScan = parseScanImages(payload);
+                if (!parsedScan.ok) return json({ error: parsedScan.error }, 400, req);
+                const imageParts = parsedScan.imageParts;
 
                 const today = typeof todayISO === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(todayISO)
                     ? todayISO
@@ -2363,6 +2517,10 @@ Rules:
                 const sLast = scanRaw.lastIndexOf('}');
                 if (sFirst !== -1 && sLast > sFirst) scanRaw = scanRaw.slice(sFirst, sLast + 1);
                 result = scanRaw || '{"transactions":[]}';
+                // A free scan that reads nothing the app will show (no rows,
+                // only rows it drops, or unparseable JSON) is handed back: the
+                // student never pays for an empty read.
+                if (refundFreeScan && countUsableScanRows(result) === 0) await refundFreeScan();
                 break;
             }
 
@@ -3354,6 +3512,10 @@ RULES
         // original failure.
         if (refundAtlasMessage) {
             try { await refundAtlasMessage(); } catch { /* already logged */ }
+        }
+        // Same for a spent free screenshot scan (provider throw, timeout).
+        if (refundFreeScan) {
+            try { await refundFreeScan(); } catch { /* already logged */ }
         }
         if (e instanceof AuthError) {
             return authErrorResponse(e, getCorsHeaders(req));

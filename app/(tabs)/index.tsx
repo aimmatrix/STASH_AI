@@ -1,5 +1,5 @@
 import { ShoppingListsCard } from '../../components/ShoppingListsCard';
-import { restoreLoggingReminder } from '../../lib/loggingReminder';
+import { syncLoggingReminderOnHome } from '../../lib/loggingReminder';
 import { isGoalPastDue } from '../../lib/goalDeadlines';
 import type { RunwayState } from '../../lib/runway';
 import { withDeadline } from '../../lib/withDeadline';
@@ -113,6 +113,10 @@ import { readPlanHome } from '../../lib/plan/planHome';
 import { coachStylePromptSeenKey, type CoachIntensity } from '../../lib/coachIntensity';
 import { WeeklyRecapModal } from '../../components/WeeklyRecapModal';
 import { NotificationPrePrompt } from '../../components/NotificationPrePrompt';
+import { readNotificationAsk, RemindersOffBanner } from '../../components/dashboard/RemindersOffBanner';
+import { getPrepromptState, isPrepromptDue, recordPrepromptShown } from '../../lib/notificationPrePromptState';
+import { canDeliver, getNotificationPermissionState, syncNotificationStateToProfile } from '../../lib/notificationPermission';
+import { useInFirstDays } from '../../hooks/useInFirstDays';
 import { AsyncProTileError, ProTileRefreshBanner } from '../../components/dashboard/AsyncProTileError';
 import { CardAlertsErrorBanner } from '../../components/dashboard/CardAlertsErrorBanner';
 import {
@@ -137,7 +141,6 @@ import { DetectedSubscription, detectRecurringPayments } from '../../lib/subscri
 import {
   cancelDailyCheckInReminder,
   cancelReviewQueueReminder,
-  getNotificationStatus,
   registerPushToken,
   requestPermissionsInteractively,
   rescheduleSavedIncomeNotification,
@@ -296,64 +299,9 @@ const cashflowSummaryCache = new Map<string, CashflowSummary>();
 // below, which still refetch in the background every time.
 const TILE_HYDRATE_TTL_MS = 24 * 60 * 60 * 1000;
 
-// ─── Notification pre-prompt snooze state (push-notif-batch U3a) ───────────
-// Replaces the old permanent 'notif_preprompt_seen'='1' latch, which meant
-// most users who dismissed the one-time pre-prompt never saw the OS
-// permission prompt again for the lifetime of the install. Up to
-// PREPROMPT_MAX_COUNT shows total, each ≥PREPROMPT_SNOOZE_MS apart, as long
-// as OS permission status stays 'undetermined'.
-const PREPROMPT_STATE_KEY = 'notif_preprompt_state';
-const PREPROMPT_LEGACY_KEY = 'notif_preprompt_seen';
-const PREPROMPT_MAX_COUNT = 3;
-const PREPROMPT_SNOOZE_MS = 14 * 24 * 60 * 60 * 1000;
-
 // Back-to-school giveaway entry card: 24h snooze, keyed per user.
 const GIVEAWAY_SNOOZE_PREFIX = 'giveaway.entry_snooze_until.';
 const GIVEAWAY_SNOOZE_MS = 24 * 60 * 60 * 1000;
-
-interface PrepromptState { count: number; last: number; }
-
-/**
- * Reads the current snooze state. Migrates the legacy permanent latch: if the
- * old key is '1' and the new key has never been written, treat that as one
- * prior show at time 0 — i.e. eligible to re-show immediately (count=1 < max,
- * and `last`=0 is always further than the snooze window in the past) — so
- * users stuck behind the old permanent latch get their remaining chances
- * instead of staying silenced forever.
- */
-async function getPrepromptState(): Promise<PrepromptState> {
-  try {
-    const raw = await AsyncStorage.getItem(PREPROMPT_STATE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (typeof parsed?.count === 'number' && typeof parsed?.last === 'number') {
-        return { count: parsed.count, last: parsed.last };
-      }
-    }
-    const legacy = await AsyncStorage.getItem(PREPROMPT_LEGACY_KEY);
-    if (legacy === '1') return { count: 1, last: 0 };
-  } catch {
-    // fall through to default
-  }
-  return { count: 0, last: 0 };
-}
-
-/**
- * Records that the pre-prompt was just shown (called from BOTH the Enable and
- * Dismiss handlers — not just Enable). If only one handler wrote the new key,
- * a user who always dismisses would never get a new-format record, so the
- * legacy-migration branch above would keep re-triggering "eligible now" every
- * session forever instead of respecting the snooze window.
- */
-async function recordPrepromptShown(): Promise<void> {
-  try {
-    const state = await getPrepromptState();
-    const next: PrepromptState = { count: state.count + 1, last: Date.now() };
-    await AsyncStorage.setItem(PREPROMPT_STATE_KEY, JSON.stringify(next));
-  } catch {
-    // best-effort — never block dismiss/enable on storage failure
-  }
-}
 
 /** Calendar-day delta from today (local midnight) to due date ISO (date portion). */
 function daysUntilDue(iso: string): number {
@@ -668,6 +616,13 @@ export default function DashboardScreen() {
   const [pmfVisible, setPmfVisible] = useState(false);
   const pmfVisibleRef = useRef(false);
   const { user, nickname } = useAuth();
+  // Quiet first days (D5): accounts under 72h get no tours, walkthrough, roast,
+  // coach-style, auto weekly recap, bank-name sheet, shake prompt or dashboard
+  // hints. Each guard below sits BEFORE its latch or seen-stamp, so the prompt
+  // is deferred to day 3, not burned. The walkthrough is the exception: only
+  // the day-0 hero arms it, so a new account never gets it (spec guard).
+  // __tests__/homeFirstDaysGuards.test.ts pins every guard.
+  const inFirstDays = useInFirstDays();
   // incomeMode only changes the DEFAULT layout — non-salary users lead with the
   // runway + top-goal widgets, and mode `none` also hides income-centric ones.
   // A customised layout is untouched; it gets the one-time offer below instead.
@@ -864,9 +819,11 @@ export default function DashboardScreen() {
     return () => subscription.remove();
   }, [resetDashboardDrag]);
   // "Did you know you can edit your dashboard?" one-shot hint (U1). CTA
-  // enters editMode directly; dismiss retires it for good.
+  // enters editMode directly; dismiss retires it for good. Not in the quiet
+  // first days (D5): a disabled nudge is never marked seen, so it waits.
   const dashboardEditNudge = useFeatureNudge(NUDGE_KEYS.dashboardEditHint, {
     surface: 'dashboard_edit_hint',
+    enabled: !inFirstDays,
   });
   // "Make it yours" — the sliders button is the door to the colour swatches
   // and widget editing; nobody finds a door with no sign. Off once a colour
@@ -874,8 +831,9 @@ export default function DashboardScreen() {
   const heroColor = useSafeToSpendColor();
   const heroColourNudge = useFeatureNudge(NUDGE_KEYS.heroColourHintV1, {
     surface: 'hero_colour_hint',
-    // A plan student has no hero (planHomeReady) — no ring, no sliders.
-    enabled: heroColor === null && !planHomeReady,
+    // A plan student has no hero (planHomeReady) — no ring, no sliders. It
+    // also waits out the first days, like the edit hint it defers to.
+    enabled: heroColor === null && !planHomeReady && !inFirstDays,
   });
   // Picking a colour by any route counts as "found it": retire the hint so
   // it can't come back when they later reset to the default.
@@ -1088,10 +1046,16 @@ export default function DashboardScreen() {
   //
   //   1. NEW USERS ONLY — armed by FirstRunTutorial's onDone, which fires only
   //      when the hero actually plays. Existing users are never retro-toured.
+  //      Never in the quiet first days (D5). The hero plays on day 0, so for
+  //      a new account the tour does not run at all.
   //   2. FOCUSED ONLY — if we've already navigated to Atlas, isFocused is false
   //      and the tour never opens; losing focus later tears it down.
   //   3. NO STACKING — the same hasBlockingDashboardModal() gate every other
   //      secondary prompt uses, re-checked after the delay, not just before it.
+  //   4. ONE SHOT — arming consumes heroJustCompleted. Closing the tour changes
+  //      the modal state and re-runs this effect; re-arming would leave
+  //      `walkthroughActive` stuck true (CoachMarks never restarts), which
+  //      blocks every other prompt for the rest of the session.
   //
   // CoachMarks stamps its seen-state the moment it opens, so even a wedged
   // overlay can never replay on the next launch.
@@ -1100,17 +1064,18 @@ export default function DashboardScreen() {
   isFocusedRef.current = isFocused;
   const [heroJustCompleted, setHeroJustCompleted] = useState(false);
   useEffect(() => {
-    if (!heroJustCompleted || !user?.id) return;
+    if (!heroJustCompleted || !user?.id || inFirstDays) return;
     if (walkthroughActiveRef.current) return;
     if (!isFocused || hasBlockingDashboardModal()) return;
     const timer = setTimeout(() => {
       // Re-check: the redirect may have fired during the delay.
       if (!isFocusedRef.current || hasBlockingDashboardModal()) return;
+      setHeroJustCompleted(false);
       walkthroughActiveRef.current = true;
       setWalkthroughActive(true);
     }, 600);
     return () => clearTimeout(timer);
-  }, [heroJustCompleted, user?.id, isFocused, hasBlockingDashboardModal]);
+  }, [heroJustCompleted, user?.id, isFocused, hasBlockingDashboardModal, inFirstDays]);
 
   // Navigating away mid-tour must unmount the Modal, not leave it over another
   // screen. CoachMarks already handles backgrounding; this covers navigation.
@@ -1178,13 +1143,14 @@ export default function DashboardScreen() {
   // and marks the legacy tour seen itself. Existing users get the one-time tour
   // shortly after the dashboard settles. Seen-state is DB-backed; see
   // lib/featureTour.ts.
+  const tourUserId = user?.id;
   useEffect(() => {
-    if (!user || !isFocused) return;
+    if (!tourUserId || !isFocused || inFirstDays) return;
     let cancelled = false;
     let openTimer: ReturnType<typeof setTimeout> | null = null;
     (async () => {
       try {
-        const mode = await resolvePendingTour(user.id);
+        const mode = await resolvePendingTour(tourUserId);
         if (cancelled) return;
         if (mode) {
           // The one-time tour wins this mount; stamp What's New seen so the
@@ -1234,7 +1200,7 @@ export default function DashboardScreen() {
       cancelled = true;
       if (openTimer) clearTimeout(openTimer);
     };
-  }, [user, deferSecondaryPrompts, isFocused]);
+  }, [tourUserId, deferSecondaryPrompts, isFocused, inFirstDays]);
 
   // One-time "name your bank" sheet — existing users with a nonzero manual
   // wallet who never named it (lib/walletName.ts). Fires AFTER the tour's
@@ -1243,7 +1209,7 @@ export default function DashboardScreen() {
   // anything else is up it simply skips and retries on the next mount (the
   // seen-flag is only stamped once the sheet actually shows).
   useEffect(() => {
-    if (!user?.id || !isFocused) return;
+    if (!user?.id || !isFocused || inFirstDays) return;
     if (loading || !data) return;
     if (!data.walletBalance || data.walletBalance === 0) return;
     let cancelled = false;
@@ -1265,7 +1231,7 @@ export default function DashboardScreen() {
       cancelled = true;
       if (openTimer) clearTimeout(openTimer);
     };
-  }, [user?.id, isFocused, loading, data, deferSecondaryPrompts]);
+  }, [user?.id, isFocused, loading, data, deferSecondaryPrompts, inFirstDays]);
 
   // ── Back-to-school giveaway ──────────────────────────────────────────────
   // Status is read on mount and on every focus, outside the pull-to-refresh
@@ -1494,17 +1460,22 @@ export default function DashboardScreen() {
   // Now: eligibility is decided once per user (effect 1) and parked in
   // `notifPromptPending`, which every OTHER secondary prompt yields to. Effect
   // 2 shows it at the first free moment and re-evaluates on every modal-state
-  // change instead of a one-shot timer.
+  // change instead of a one-shot timer. The snooze state lives in
+  // lib/notificationPrePromptState (shared with the sign-up reminder step), and
+  // it asks while the OS can still show its dialog (readNotificationAsk: 'ask').
   useEffect(() => {
     if (!user?.id) { setNotifPromptPending(false); return; }
     let cancelled = false;
     (async () => {
       try {
         const state = await getPrepromptState();
-        if (state.count >= PREPROMPT_MAX_COUNT) return;
-        if (state.last !== 0 && Date.now() - state.last < PREPROMPT_SNOOZE_MS) return;
-        const status = await getNotificationStatus();
-        if (status !== 'undetermined') return;
+        if (!isPrepromptDue(state)) return;
+        // 'ask' = permission 'none' or 'quiet' (iOS provisional, from the
+        // sign-up step: the reminder lands in Notification Centre only until
+        // they allow), or Android 13+'s 'denied' with canAskAgain (never asked,
+        // or denied once). The reminders-off banner leaves exactly those
+        // Android users to this ask.
+        if ((await readNotificationAsk()) !== 'ask') return;
         if (!cancelled) setNotifPromptPending(true);
       } catch {
         // ignore — no ask this session
@@ -1540,14 +1511,18 @@ export default function DashboardScreen() {
     try { track('notif_preprompt_action', { action: 'enable' }); } catch { /* best-effort */ }
     await recordPrepromptShown();
     const status = await requestPermissionsInteractively();
-    try { track('notif_permission_result', { status }); } catch { /* best-effort */ }
+    const state = await getNotificationPermissionState();
+    // `status` stays for the existing insights; `state` is the shared vocabulary.
+    try { track('notif_permission_result', { status, state }); } catch { /* best-effort */ }
+    if (!user?.id) return;
     // Register the Expo push token immediately on grant so the server-side
     // lifecycle drip can reach this user this session — not just after the next
     // cold start when AuthContext re-registers (growth plan §6).
-    if (status === 'granted' && user?.id) {
+    if (canDeliver(state)) {
       registerPushToken(user.id).catch(() => {});
       rescheduleSavedIncomeNotification(user.id).catch(() => {});
     }
+    void syncNotificationStateToProfile(user.id);
   }, [user?.id]);
 
   const handleNotifDismiss = useCallback(() => {
@@ -1556,9 +1531,13 @@ export default function DashboardScreen() {
     void recordPrepromptShown();
   }, []);
 
-  // Auto-show the Weekly Recap popup once per week on Sun/Mon
+  // Auto-show the Weekly Recap popup once per week on Sun/Mon. Not in the
+  // first days (D5): the guard runs before the week stamp, so the first days
+  // never burn a week. (As before, a week whose recap finds another prompt up
+  // is skipped, not retried.)
+  const recapUserId = user?.id;
   useEffect(() => {
-    if (!user || !data) return;
+    if (!recapUserId || !data || inFirstDays) return;
     let cancelled = false;
     (async () => {
       try {
@@ -1586,7 +1565,7 @@ export default function DashboardScreen() {
     return () => {
       cancelled = true;
     };
-  }, [user, data, hasBlockingDashboardModal, openWeeklyRecap]);
+  }, [recapUserId, data, hasBlockingDashboardModal, openWeeklyRecap, inFirstDays]);
 
   // ── "Roast Me" one-time invite ─────────────────────────────────────────────
   //
@@ -1603,7 +1582,7 @@ export default function DashboardScreen() {
   const roastPromptAttemptedUserRef = useRef<string | null>(null);
   useEffect(() => {
     const userId = user?.id;
-    if (!userId || !data) return;
+    if (!userId || !data || inFirstDays) return;
     if (roastPromptAttemptedUserRef.current === userId) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -1634,7 +1613,7 @@ export default function DashboardScreen() {
     };
     // deferSecondaryPrompts is re-created whenever any blocking surface changes,
     // which is exactly when this should re-evaluate.
-  }, [user?.id, data, deferSecondaryPrompts]);
+  }, [user?.id, data, deferSecondaryPrompts, inFirstDays]);
 
   // "Set your accountability" — asks accounts that onboarded before the
   // coaching-style step which tone they want, once, so they never have to
@@ -1644,7 +1623,7 @@ export default function DashboardScreen() {
   const coachPromptAttemptedUserRef = useRef<string | null>(null);
   useEffect(() => {
     const userId = user?.id;
-    if (!userId || !data) return;
+    if (!userId || !data || inFirstDays) return;
     if (coachPromptAttemptedUserRef.current === userId) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -1683,7 +1662,7 @@ export default function DashboardScreen() {
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [user?.id, data, deferSecondaryPrompts]);
+  }, [user?.id, data, deferSecondaryPrompts, inFirstDays]);
 
   const closeCoachPrompt = useCallback(() => {
     coachPromptVisibleRef.current = false;
@@ -1761,8 +1740,13 @@ export default function DashboardScreen() {
     });
   }, [subscribeTransactionChanges, fetchPendingReviewCount]);
   useFocusEffect(useCallback(() => {
-    if (user?.id) void restoreLoggingReminder(user.id).catch(() => {});
-  }, [user?.id]));
+    if (!user?.id) return;
+    // In the first days this also sets up the sign-up default reminder, for an
+    // account whose app was killed on the sign-up reminder step. That step's
+    // completion also stamps What's New seen, so stamp it here too.
+    void syncLoggingReminderOnHome(user.id, { inFirstDays });
+    if (inFirstDays) void markWhatsNewSeen();
+  }, [user?.id, inFirstDays]));
 
   useFocusEffect(useCallback(() => { Analytics.dashboardViewed(); }, []));
   // Trigger a TL sync on dashboard focus, throttled to once per 5 minutes.
@@ -2038,13 +2022,12 @@ export default function DashboardScreen() {
   }, [data?.todaySpending, data?.dailyAllowance, user]);
 
   // Realtime AI Whisper Updates — piggyback on the shared transactions channel.
-  // silent: this fires on the user's OWN saves, so a free user must never get
-  // the paywall for logging an expense (Pro still gets a fresh read). The
-  // guard test __tests__/aiWhisperCard.test.tsx pins it.
+  // Pro only: for a free user fetchAIWhisper returns quietly, so logging a
+  // spend never opens a paywall.
   useEffect(() => {
     return subscribeTransactionChanges((payload) => {
       if (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') {
-        aiWhisperRef.current?.fetchAIWhisper(true, { silent: true });
+        void aiWhisperRef.current?.fetchAIWhisper(true);
       }
     });
   }, [subscribeTransactionChanges]);
@@ -2172,13 +2155,14 @@ export default function DashboardScreen() {
     bottomSheetRef.current?.expand();
 
     // Show one-time shake-gesture prompt (~30% chance per log) if the user
-    // hasn't seen it yet and hasn't already enabled shake-to-log.
+    // hasn't seen it yet and hasn't already enabled shake-to-log. Never in the
+    // first days (D5); the seen-stamp is only written when it shows.
     try {
       const [alreadyShown, alreadyEnabled] = await Promise.all([
         hasShownShakePrompt(),
         getShakeEnabled(),
       ]);
-      if (!alreadyShown && !alreadyEnabled && Math.random() < 0.3) {
+      if (!inFirstDays && !alreadyShown && !alreadyEnabled && Math.random() < 0.3) {
         setTimeout(() => setShakePromptVisible(true), 600);
         await markShakePromptShown();
       }
@@ -2949,12 +2933,9 @@ export default function DashboardScreen() {
                   // burst of pulls can't stack duplicate edge-function calls.
                   void fetchCashflowSummary(true).catch(() => {});
                   void fetchNetWorth(true).catch(() => {});
-                  // FIX (BUG-26-4b): pull-to-refresh also regenerates the AI
-                  // Whisper for Pro users. silent:true prevents the paywall
-                  // from popping on swipe for free users.
-                  void Promise.resolve(
-                    aiWhisperRef.current?.fetchAIWhisper(true, { silent: true }),
-                  ).catch(() => {});
+                  // Pull-to-refresh also regenerates the AI Whisper for Pro
+                  // users; a free user keeps today's insight, never a paywall.
+                  void aiWhisperRef.current?.fetchAIWhisper(true);
                 }}
                 tintColor="#10B981"
                 colors={['#10B981']}
@@ -2962,6 +2943,7 @@ export default function DashboardScreen() {
             }
           >
             <PromoBanner />
+            {user ? <RemindersOffBanner userId={user.id} hidden={notifPromptVisible || inFirstDays} /> : null}
             {user ? <PlanHomeSection userId={user.id} onAddSpend={handleOpenBottomSheet} refreshToken={data} onReadyChange={setPlanHomeReady} /> : null}
             {cardAlertsFetchFailed && cardAlerts.length === 0 ? (
               <CardAlertsErrorBanner onRetry={retryCardAlerts} />
@@ -3954,8 +3936,8 @@ export default function DashboardScreen() {
             </SafeAreaProvider>
           </Modal>
 
-          {/* First-run hero — brief coach welcome, then the persistent First
-              Wins checklist (above) carries guidance. Supersedes the old
+          {/* First-run hero — brief coach welcome; the plan card carries the
+              first days (the First Wins checklist is retired, D3). Supersedes the old
               5-slide tutorial; the hero itself suppresses the legacy 9-slide
               feature tour for new users, so onDone no longer chains it. */}
           {user && (
@@ -3967,15 +3949,17 @@ export default function DashboardScreen() {
                 // Arms the coach-mark tour. FirstRunTutorial fires onDone ONLY
                 // when the hero actually plays, so this is a genuinely new user
                 // — the already-seen path sets firstRunReadyUserId directly and
-                // leaves this false.
-                setHeroJustCompleted(true);
+                // leaves this false. No tour in the quiet first days (D5): the
+                // trigger isn't set at all, so a session that outlives the 72h
+                // mark can't pop it later either.
+                if (!inFirstDays) setHeroJustCompleted(true);
               }}
             />
           )}
 
           {/* Guided coach-mark walkthrough — the "show me how" tour. Runs after
-              the hero (new users) or once on mount (existing users). Spotlights
-              the real Safe-to-Spend ring, AI Whisper, and + button. */}
+              the hero for a new user past the quiet first days (D5).
+              Spotlights the real Safe-to-Spend ring, AI Whisper, and + button. */}
           {user && (
             <CoachMarks
               userId={user.id}

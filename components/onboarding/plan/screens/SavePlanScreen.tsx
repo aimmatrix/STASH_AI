@@ -33,6 +33,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { accent, text as textToken } from '../../../../constants/designTokens';
 import { LEGAL_URLS } from '../../../../constants/Legal';
 import { useAuth } from '../../../../context/AuthContext';
+import { Analytics } from '../../../../lib/analytics';
 import { friendlySignUpError, isValidEmail, isValidPassword } from '../../../../lib/authValidation';
 import { clampCodeInput } from '../../../../lib/plan/planDraft';
 import { supabase } from '../../../../lib/supabase';
@@ -54,8 +55,8 @@ import { planStyles as p } from '../ui/planStyles';
 import { capturePendingReferralCode, getPendingReferralCode } from '../../../../lib/referral';
 
 export interface SavePlanScreenProps {
-    /** "£95" — already formatted and bidi-isolated. */
-    weeklyLabel: string;
+    /** "£12.50" a day, or the shortfall — already formatted and bidi-isolated. */
+    dailyLabel: string;
     shortfall?: boolean;
     beforeBills?: boolean;
     /** "5 October". */
@@ -96,7 +97,7 @@ export interface SavePlanScreenProps {
 }
 
 export function SavePlanScreen({
-    weeklyLabel,
+    dailyLabel,
     shortfall = false,
     beforeBills = false,
     endShort,
@@ -184,6 +185,7 @@ export function SavePlanScreen({
         setFailedProvider(provider);
         try {
             if (!await captureCode()) return;
+            try { Analytics.signupMethodSelected({ method: provider }); } catch { /* best-effort */ }
             await onBeforeAuth();
             const { error: socialError } = provider === 'apple'
                 ? await signInWithApple()
@@ -207,6 +209,7 @@ export function SavePlanScreen({
         setBusy('email');
         try {
             if (!await captureCode()) return;
+            try { Analytics.signupMethodSelected({ method: 'email' }); } catch { /* best-effort */ }
             await onBeforeAuth();
             const { error: signUpError } = await signUp(email.trim(), password);
             if (signUpError) {
@@ -267,9 +270,9 @@ export function SavePlanScreen({
                         <View style={styles.summaryText}>
                             <Text style={p.label}>Your plan · not saved yet</Text>
                             <View style={p.rowBaseline}>
-                                <Text style={p.moneyMedium} translate={false}>{weeklyLabel}</Text>
+                                <Text style={p.moneyMedium} translate={false}>{dailyLabel}</Text>
                                 <Text style={[p.label, styles.summaryUnit]} translate={false}>
-                                    {shortfall ? tf('short by {date}', { '{date}': endShort }) : tf('/ week until {date}', { '{date}': endShort })}
+                                    {shortfall ? tf('short by {date}', { '{date}': endShort }) : tf('a day until {date}', { '{date}': endShort })}
                                 </Text>
                             </View>
                             {beforeBills ? <Text style={p.labelAmber}>Before rent and bills</Text> : null}
@@ -280,7 +283,7 @@ export function SavePlanScreen({
                     </View>
 
                     <View style={p.stack10}>
-                        <Text style={p.h1}>Keep your week in view.</Text>
+                        <Text style={p.h1}>Keep your daily number.</Text>
                         {signedIn ? (
                             <Text style={p.body16} translate={false}>
                                 {tf(
@@ -363,11 +366,11 @@ export function SavePlanScreen({
                                         Stash is for people aged 13 and over.
                                     </Text>
                                     <Text style={p.label}>
-                                        You can&apos;t create an account yet. Your weekly estimate stays on
+                                        You can&apos;t create an account yet. Your daily number stays on
                                         the previous screen for as long as you keep the app open.
                                     </Text>
                                     <PlanButton
-                                        title="Back to my week"
+                                        title="Back to my number"
                                         onPress={() => { if (!busyOrSaving) onViewPlan(); }}
                                         variant="quiet"
                                         style={styles.confirmQuiet}

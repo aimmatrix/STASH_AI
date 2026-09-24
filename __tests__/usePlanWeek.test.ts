@@ -37,6 +37,7 @@ jest.mock('../lib/plan/planRecovery', () => ({
 
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 import { usePlanWeek } from '../hooks/usePlanWeek';
+import { setActiveTranslationLanguage } from '../lib/i18n/translationStore';
 import { addDaysIso, todayIso } from '../lib/plan/planMath';
 
 const MARKER = { userId: 'user-1', endDate: '2026-10-05', dateMode: 'date', savedAt: '2026-09-07T00:00:00.000Z', paymentsMode: 'none' };
@@ -94,6 +95,8 @@ describe('usePlanWeek', () => {
         expect(r.current.status).toBe('ready');
         expect(r.current.periodLabel).toBe('4 weeks');
         expect(r.current.weekly).toBe(300);
+        // The card's number: floor(£1,200 ÷ 28 days) to the penny, as the reveal showed it.
+        expect(r.current.daily).toBe(42.85);
         expect(r.current.nextPayment).toBeNull();
         expect(r.current.supportLine.template).toContain('nothing needs paying');
         expect(r.current.currencySymbol).toBe('£');
@@ -108,6 +111,7 @@ describe('usePlanWeek', () => {
         const r = await load();
         expect(r.current.status).toBe('ready');
         expect(r.current.weekly).toBe(145); // (1200 − 620) ÷ 4
+        expect(r.current.daily).toBe(20.71); // floor(580 ÷ 28) to the penny
         expect(r.current.nextPayment).toEqual({ name: 'Rent', amount: 600, due });
         expect(r.current.supportLine.template).toContain('payments you added');
         expect(r.current.ticks).toHaveLength(2);
@@ -120,6 +124,7 @@ describe('usePlanWeek', () => {
         const r = await load();
         expect(r.current.kind).toBe('shortfall');
         expect(r.current.weekly).toBeNull();
+        expect(r.current.daily).toBeNull();
         expect(r.current.shortBy).toBe(300);
     });
 
@@ -132,6 +137,31 @@ describe('usePlanWeek', () => {
         expect(r.current.status).toBe('ready');
         expect(r.current.endDate).toBe(addDaysIso(todayIso(), 14));
         expect(r.current.periodLabel).toBe('2 weeks');
+    });
+
+    it('translates the period, singular and plural, for a non-English user', async () => {
+        // It lands in a translate={false} line on the card, so an English
+        // template literal here would show "Bis 5. Okt · 4 weeks".
+        setActiveTranslationLanguage('de');
+        try {
+            const r = await load();
+            expect(r.current.periodLabel).toBe('4 Wochen');
+
+            mockMarker.value = { ...MARKER, endDate: 'unset' };
+            mockProfile.row = profile({ next_payday: null, stretch_horizon_days: 1 });
+            const one = await load();
+            expect(one.current.periodLabel).toBe('1 Tag');
+
+            mockProfile.row = profile({ next_payday: null, stretch_horizon_days: 7 });
+            const week = await load();
+            expect(week.current.periodLabel).toBe('1 Woche');
+
+            mockProfile.row = profile({ next_payday: null, stretch_horizon_days: 10 });
+            const days = await load();
+            expect(days.current.periodLabel).toBe('10 Tage');
+        } finally {
+            setActiveTranslationLanguage('en');
+        }
     });
 
     it('is "none" with neither an end date nor a horizon', async () => {
@@ -183,6 +213,7 @@ describe('usePlanWeek', () => {
         expect(r.current.status).toBe('expired');
         expect(r.current.endDate).toBe(past);
         expect(r.current.weekly).toBeNull();
+        expect(r.current.daily).toBeNull();
     });
 });
 
@@ -191,6 +222,7 @@ test('failed payment reads show an unavailable state, never an inflated estimate
     const r = await load();
     expect(r.current.status).toBe('error');
     expect(r.current.weekly).toBeNull();
+    expect(r.current.daily).toBeNull();
 });
 
 test('skipped bills stay labelled before bills on home', async () => {

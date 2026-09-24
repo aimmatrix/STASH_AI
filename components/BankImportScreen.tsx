@@ -24,7 +24,7 @@ import { MAIN_ACCOUNT_ID, statementAccountSourcePatch, uniformImportAccountId } 
 import { supabase } from '../lib/supabase';
 import { currencyCodeField, resolveWalletCurrency } from '../lib/walletCurrency';
 import { uint8ArrayToBase64 } from '../lib/base64';
-import { MAX_SCAN_SCREENSHOTS, pickTransactionScreenshots, type PickedScreenshot } from '../lib/scanTransactions';
+import { deletePickerCacheCopies, MAX_SCAN_SCREENSHOTS, pickTransactionScreenshots, type PickedScreenshot } from '../lib/scanTransactions';
 import { track } from '../lib/analytics';
 import { invokeAuthedFunction } from '../lib/functionAuth';
 import { resolveBillingSchedule } from '../lib/importBillingSchedule';
@@ -250,6 +250,15 @@ export function BankImportScreen() {
     // one analysis — never uploaded to storage, never written to disk — the
     // same privacy stance as the end-of-day scanner (app/scan-expenses.tsx).
     const [screenshots, setScreenshots] = useState<PickedScreenshot[]>([]);
+    // The picker's cache copies behind those screenshots (the thumbnails read
+    // them). The callout promises the source is discarded, so a copy goes when
+    // its screenshot is removed or not added, when the analysis lands, and
+    // when the screen closes.
+    const screenshotsRef = useRef<PickedScreenshot[]>([]);
+    useEffect(() => { screenshotsRef.current = screenshots; }, [screenshots]);
+    useEffect(() => () => {
+        void deletePickerCacheCopies(screenshotsRef.current.map(s => s.uri));
+    }, []);
 
     // Account picker state — one account per uploaded statement. We use file
     // name as the map key (uploadedFiles dedupes on name) so we don't have to
@@ -473,6 +482,8 @@ export function BankImportScreen() {
                 setScreenshots(prev => [...prev, ...toAdd].slice(0, MAX_SCAN_SCREENSHOTS));
                 track('statement_screenshots_added', { count: toAdd.length });
             }
+            // Copies that were not added are never shown or sent.
+            void deletePickerCacheCopies(fresh.slice(toAdd.length).map(s => s.uri));
             if (fresh.length > toAdd.length) {
                 Alert.alert('Maximum screenshots reached', `You can add up to ${MAX_SCAN_SCREENSHOTS} screenshots at once.`);
             }
@@ -482,6 +493,8 @@ export function BankImportScreen() {
     };
 
     const handleRemoveScreenshot = (index: number) => {
+        const removed = screenshots[index];
+        if (removed) void deletePickerCacheCopies([removed.uri]);
         setScreenshots(prev => prev.filter((_, i) => i !== index));
     };
 
@@ -827,8 +840,10 @@ export function BankImportScreen() {
                     transaction_count: Number(rawAnalysis.transaction_count) || 0,
                 });
 
-                // Screenshots are memory-only — drop them the moment the
-                // analysis they were picked for has landed.
+                // Screenshots are memory-only — drop them (and the picker's
+                // cache copies) the moment the analysis they were picked for
+                // has landed.
+                void deletePickerCacheCopies(screenshots.map(s => s.uri));
                 setScreenshots([]);
                 reviewSheetRef.current?.expand();
 

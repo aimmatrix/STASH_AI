@@ -34,11 +34,9 @@ describe.each(Object.entries(MODULES))('%s is merged into the auto-translation t
 });
 
 describe('translateUiString resolves the new strings for the active language', () => {
-    it('Whisper: the budget action and the free check-in line', () => {
+    it('Whisper: the budget action', () => {
         setActiveTranslationLanguage('de');
         expect(translateUiString('Edit budget')).toBe('Budget bearbeiten');
-        expect(translateUiString('🧠 Spent anything today? Log it in a few seconds.'))
-            .toBe('🧠 Heute etwas ausgegeben? Trag es in wenigen Sekunden ein.');
     });
 
     it('Atlas actions: a card button and a templated line keep their tokens', () => {

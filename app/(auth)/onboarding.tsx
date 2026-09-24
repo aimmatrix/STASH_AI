@@ -1,8 +1,8 @@
 import { useRouter } from 'expo-router';
 import React, { useState } from 'react';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { StudentVerificationPanel } from '../../components/StudentVerificationPanel';
 import { StyleSheet, View } from 'react-native';
+import { ReminderStep } from '../../components/onboarding/ReminderStep';
 import { PlanOnboardingFlow } from '../../components/onboarding/plan/PlanOnboardingFlow';
 import { useAuth } from '../../context/AuthContext';
 import { redeemPendingReferral } from '../../lib/referral';
@@ -10,7 +10,13 @@ import { markWhatsNewSeen } from '../../lib/whatsNew';
 
 const OnboardingScreen = () => {
     const router = useRouter();
-    const [verifyStudent, setVerifyStudent] = useState(false);
+    // The plan is saved to a real account before 'remind': the reminder step
+    // sets up the daily 8:30pm reminder for the account that just finished
+    // onboarding, then lands on Home. PlanOnboardingFlow also completes here
+    // when the account had already finished onboarding (savePlan returned
+    // false); ReminderStep finishes at once for that one, so D4 holds.
+    const [step, setStep] = useState<'plan' | 'remind'>('plan');
+    const [planSaved, setPlanSaved] = useState(false);
     const { setHasCompletedOnboarding } = useAuth();
 
     const handleComplete = () => {
@@ -34,8 +40,13 @@ const OnboardingScreen = () => {
 
     return (
         <View style={styles.container}>
-            {verifyStudent ? <SafeAreaView style={{ flex: 1 }}><StudentVerificationPanel onContinue={handleComplete} /></SafeAreaView> :
-                <PlanOnboardingFlow onComplete={() => setVerifyStudent(true)} />}
+            {step === 'remind'
+                // Top edge only: the step's PlanFooter pads the bottom itself
+                // (Math.max(insets.bottom, 34)). BUILD_SPEC §6 W4.6 wrote all
+                // edges, which would pad the home indicator twice; a single
+                // bottom inset here is intended, not a regression.
+                ? <SafeAreaView style={{ flex: 1 }} edges={['top']}><ReminderStep planSaved={planSaved} onFinish={handleComplete} /></SafeAreaView>
+                : <PlanOnboardingFlow onComplete={(saved) => { setPlanSaved(saved); setStep('remind'); }} />}
         </View>
     );
 };

@@ -159,8 +159,16 @@ export function ShareProfileSheet({ visible, onClose, data, username, nickname }
     }, [activeIndex, activeStyleId, t]);
 
     const handleShareLink = useCallback(() => {
+        if (!username) {
+            // The invite needs a username, asked for in a sheet at the app
+            // root (lib/usernamePrompt), which iOS will not present over this
+            // modal. Close this one first, then ask and share.
+            onClose();
+            setTimeout(() => { void shareInvite(username, nickname, 'share_card'); }, 450);
+            return;
+        }
         void shareInvite(username, nickname, 'share_card');
-    }, [username, nickname]);
+    }, [username, nickname, onClose]);
 
     // Each deck slide is the card rendered at full 360x640 and scaled down by a
     // transform, so the ref handed to captureRef still points at an unscaled

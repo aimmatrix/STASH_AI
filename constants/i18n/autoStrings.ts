@@ -52,6 +52,11 @@ import { PROFILE_SCREENS_TRANSLATIONS } from './profileScreensStrings';
 import { SPLIT_PAY_TRANSLATIONS } from './splitPayStrings';
 import { CREATOR_PROMO_TRANSLATIONS } from './creatorPromoStrings';
 import { REFERRAL_TRANSLATIONS } from './referralStrings';
+import { ONBOARDING_SPEND_TRANSLATIONS } from './onboardingSpendStrings';
+import { SCAN_ACCESS_TRANSLATIONS } from './scanAccessStrings';
+import { REMINDER_TRANSLATIONS } from './reminderStrings';
+import { HOME_ACTIVATION_TRANSLATIONS } from './homeActivationStrings';
+import { OPEN_BANKING_HIDE_TRANSLATIONS } from './openBankingHideStrings';
 import { WHISPER_TRANSLATIONS } from './whisperStrings';
 import { ATLAS_ACTION_TRANSLATIONS } from './atlasActionStrings';
 
@@ -211,11 +216,24 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     Object.assign(table, CREATOR_PROMO_TRANSLATIONS[code]);
     // Referral loop option A (2026-09-17): referrals screen, granted modal, split-bill banner.
     Object.assign(table, REFERRAL_TRANSLATIONS[code]);
-    // AI brain v2 (2026-09-23): Whisper card action + free check-in line, and
-    // Atlas proposals v2 + affordability card copy.
+    // AI brain v2 (2026-09-23): Whisper card action, and Atlas proposals v2 +
+    // affordability card copy.
     Object.assign(table, WHISPER_TRANSLATIONS[code]);
     Object.assign(table, ATLAS_ACTION_TRANSLATIONS[code]);
     Object.assign(table, RELEASE_CHECK_TRANSLATIONS[code]);
+    // UK student activation (2026-09-23, BUILD_SPEC §5.8). One module per work
+    // item; an English source lives in exactly one of them
+    // (__tests__/i18nModuleCollisions.test.ts).
+    // Onboarding spend step, daily-number reveal and save copy (W2).
+    Object.assign(table, ONBOARDING_SPEND_TRANSLATIONS[code]);
+    // Free screenshot scan line and the Pro screenshot link (W3).
+    Object.assign(table, SCAN_ACCESS_TRANSLATIONS[code]);
+    // Sign-up reminder step, reminder notification and settings screen (W4).
+    Object.assign(table, REMINDER_TRANSLATIONS[code]);
+    // Home first days: reminders-off banner and the daily plan card (W5).
+    Object.assign(table, HOME_ACTIVATION_TRANSLATIONS[code]);
+    // Open Banking hidden: Your accounts notes, FAQ and Cards tile (W6).
+    Object.assign(table, OPEN_BANKING_HIDE_TRANSLATIONS[code]);
     return table;
 }
 

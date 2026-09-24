@@ -11,6 +11,19 @@ import type { CategoryBaseline, RawTxn } from '../supabase/functions/_shared/per
 
 const NOW = '2026-06-22T12:00:00Z'; // June, day 22 of 30 → ~0.733 elapsed
 
+it('compares only eligible recurring purchases made by now with the learned baseline', () => {
+    const rows: RawTxn[] = [
+        { amount: -30, category: 'Food', created_at: '2026-06-10' },
+        { amount: -900, category: 'Food', created_at: '2026-06-11', exclude_from_budget: true },
+        { amount: -900, category: 'Food', created_at: '2026-06-11', type: 'transfer' },
+        { amount: -900, category: 'Food', created_at: '2026-06-11', is_one_off: true },
+        { amount: -900, category: 'Food', created_at: '2026-06-25' },
+        { amount: -900, category: 'Bills', created_at: '2026-06-11', bank_account_id: 'bank', merchant: 'Credit card repayment' },
+    ];
+    expect(currentMonthSpendByCategory(rows, NOW)).toEqual({ Food: 30 });
+    expect(currentMonthTxnCountByCategory(rows, NOW)).toEqual({ Food: 1 });
+});
+
 function baseline(category: string, mean: number, stddev = 0): CategoryBaseline {
     return {
         category,

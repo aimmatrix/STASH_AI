@@ -10,6 +10,17 @@
 import Constants from 'expo-constants';
 
 interface FeatureFlags {
+    /** Master switch for every Open Banking provider (TrueLayer, Enable Banking,
+     *  Salt Edge, Plaid). Hidden per PLAN Decision 3 (22 Sep 2026): no UK bank
+     *  works in production, so the connect buttons and the provider routes go
+     *  away while this is false, and a grandfathered connection's notes stop
+     *  asking for a reconnect. The static copy that offered bank linking (FAQ,
+     *  the empty Cards tile) was reworded for good, not per flag. Each provider
+     *  getter ANDs this in, so the __DEV__ force-on no longer reaches the
+     *  simulator either: the sim shows what users see. Existing connections keep
+     *  their list, sync (until the consent lapses) and disconnect (D10).
+     *  Restore = this true AND the provider flag. */
+    openBanking: boolean;
     /** TrueLayer "Connect a bank" flow. Must stay false until TL has approved
      *  the AISP production application — otherwise users see TL's "Testing
      *  mode active" warning banner. Manual bank/card entry stays available
@@ -74,6 +85,7 @@ interface FeatureFlags {
 }
 
 const DEFAULT_FLAGS: FeatureFlags = {
+    openBanking: false,
     bankLinking: false,
     enableBanking: false,
     saltEdge: false,
@@ -93,6 +105,7 @@ function readRaw(): Partial<FeatureFlags> {
 function resolve(): FeatureFlags {
     const raw = readRaw();
     return {
+        openBanking: typeof raw.openBanking === 'boolean' ? raw.openBanking : DEFAULT_FLAGS.openBanking,
         bankLinking: typeof raw.bankLinking === 'boolean' ? raw.bankLinking : DEFAULT_FLAGS.bankLinking,
         enableBanking: typeof raw.enableBanking === 'boolean' ? raw.enableBanking : DEFAULT_FLAGS.enableBanking,
         saltEdge: typeof raw.saltEdge === 'boolean' ? raw.saltEdge : DEFAULT_FLAGS.saltEdge,
@@ -115,14 +128,22 @@ function resolve(): FeatureFlags {
 // dev) reloads this module too, picking up any local edits.
 const FLAGS: FeatureFlags = resolve();
 
+// Open Banking master switch (PLAN Decision 3, 22 Sep 2026). Deliberately NOT
+// forced on in __DEV__ (same reasoning as isSummerChallengeEnabled): the
+// simulator must show what users see. Every provider getter below ANDs it in.
+export function isOpenBankingEnabled(): boolean {
+    return FLAGS.openBanking;
+}
+
 export function isBankLinkingEnabled(): boolean {
-    return FLAGS.bankLinking;
+    return FLAGS.openBanking && FLAGS.bankLinking;
 }
 
 // Forced on in dev so the Enable Banking beta flow is reachable in the
 // simulator without an OTA flag flip; honours the OTA flag in production.
+// The Open Banking master switch wins over the dev force-on.
 export function isEnableBankingEnabled(): boolean {
-    return FLAGS.enableBanking || __DEV__;
+    return FLAGS.openBanking && (FLAGS.enableBanking || __DEV__);
 }
 
 export function isOnboardingPaywallDeferred(): boolean {
@@ -130,7 +151,7 @@ export function isOnboardingPaywallDeferred(): boolean {
 }
 
 export function isSaltEdgeEnabled(): boolean {
-    return FLAGS.saltEdge || __DEV__;
+    return FLAGS.openBanking && (FLAGS.saltEdge || __DEV__);
 }
 
 // Forced on in dev, same as isEnableBankingEnabled()/isSaltEdgeEnabled() —
@@ -138,8 +159,9 @@ export function isSaltEdgeEnabled(): boolean {
 // so there's no native-module rebuild gap to worry about. Safe to exercise in
 // any existing dev client/simulator build the moment the edge functions exist.
 // A provider that needed a native SDK could not be force-enabled this way.
+// The Open Banking master switch wins over the dev force-on.
 export function isPlaidEnabled(): boolean {
-    return FLAGS.plaid || __DEV__;
+    return FLAGS.openBanking && (FLAGS.plaid || __DEV__);
 }
 
 // Forced on in dev so the challenge flow is reachable in the simulator without

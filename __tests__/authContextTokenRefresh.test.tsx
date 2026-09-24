@@ -21,12 +21,20 @@
  *   - a status answered from the cache (slow or offline launch) is re-read
  *     on the next event, which fills in the profile fields it left empty
  *   - the password-recovery guard still ignores recovery sessions
+ *   - an anonymous session is never identified and never owns a push token,
+ *     and signing out of one keeps the analytics id (no posthog.reset)
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 import { AuthProvider, useAuth } from '../context/AuthContext';
+import { recordActiveDay } from '../lib/firstDaysGate';
+import { syncNotificationStateToProfile } from '../lib/notificationPermission';
+import { registerPushToken } from '../lib/notificationService';
+import { touchLastActive } from '../lib/lastActive';
+import { initRevenueCat } from '../lib/subscription';
 import { claimDraft } from '../lib/onboardingDraft';
+import { posthog } from '../lib/posthog';
 import { isPasswordRecoveryInProgress } from '../lib/recoveryFlow';
 
 type TestSession = {
@@ -138,6 +146,10 @@ jest.mock('../lib/onboardingDraft', () => ({
 }));
 jest.mock('../lib/plan/planDraft', () => ({ clearPlanDraft: jest.fn(async () => undefined) }));
 jest.mock('../lib/plan/planHome', () => ({ clearPlanHome: jest.fn(async () => undefined) }));
+jest.mock('../lib/firstDaysGate', () => ({ recordActiveDay: jest.fn(async () => undefined) }));
+jest.mock('../lib/notificationPermission', () => ({
+    syncNotificationStateToProfile: jest.fn(async () => undefined),
+}));
 
 /**
  * A NEW session and user object on every call: supabase-js re-issues both on
@@ -148,6 +160,12 @@ function sessionFor(userId: string, accessToken: string): TestSession {
         access_token: accessToken,
         user: { id: userId, is_anonymous: false, created_at: '2026-01-01T00:00:00Z' },
     };
+}
+
+/** An anonymous session (onboarding scan, pre-sign-up). */
+function anonymousSessionFor(userId: string, accessToken: string): TestSession {
+    const session = sessionFor(userId, accessToken);
+    return { ...session, user: { ...session.user, is_anonymous: true } };
 }
 
 /** Deliver an auth event to the provider's listener, as supabase-js does. */
@@ -168,8 +186,8 @@ const answerHeldReads = () =>
  * for the listener to register and the cold-start profile read to settle.
  * `statuses` records hasCompletedOnboarding on every render.
  */
-async function renderSignedIn(userId: string) {
-    mockBoot.session = sessionFor(userId, 'token-1');
+async function renderSignedIn(userId: string, opts: { anonymous?: boolean } = {}) {
+    mockBoot.session = opts.anonymous ? anonymousSessionFor(userId, 'token-1') : sessionFor(userId, 'token-1');
     const statuses: (boolean | null)[] = [];
     const { result } = renderHook(
         () => {
@@ -200,6 +218,35 @@ beforeEach(async () => {
 afterEach(async () => {
     // Nothing held may outlive its test (each read carries a 6 s timeout).
     await answerHeldReads();
+});
+
+describe('AuthContext refreshProfile', () => {
+    it('keeps the onboarding status and profile fields when the re-read fails', async () => {
+        mockOnboarded['user-a'] = true;
+        const { result, statuses } = await renderSignedIn('user-a');
+        expect(result.current.hasCompletedOnboarding).toBe(true);
+        expect(result.current.username).toBe('user-a-name');
+
+        // The next profiles read errors (network down).
+        delete mockOnboarded['user-a'];
+        const rendersBefore = statuses.length;
+        await act(async () => { await result.current.refreshProfile(); });
+
+        // A failed read is not "not onboarded": no bounce into onboarding, and
+        // the Face ID vault does not start treating the account as new.
+        expect(statuses.slice(rendersBefore)).not.toContain(false);
+        expect(result.current.hasCompletedOnboarding).toBe(true);
+        expect(result.current.username).toBe('user-a-name');
+    });
+
+    it('still applies a successful re-read', async () => {
+        mockOnboarded['user-a'] = false;
+        const { result } = await renderSignedIn('user-a');
+        expect(result.current.hasCompletedOnboarding).toBe(false);
+        mockOnboarded['user-a'] = true;
+        await act(async () => { await result.current.refreshProfile(); });
+        expect(result.current.hasCompletedOnboarding).toBe(true);
+    });
 });
 
 describe('AuthContext onboarding status across auth events', () => {
@@ -322,5 +369,62 @@ describe('AuthContext onboarding status across auth events', () => {
         // lives only on the supabase client and is never adopted by the app.
         expect(result.current.session?.access_token).toBe('token-1');
         expect(result.current.hasCompletedOnboarding).toBe(true);
+    });
+});
+
+describe('AuthContext anonymous sessions (UK activation W4)', () => {
+    it('a real session is identified, registers a push token, records the active day and syncs notification state', async () => {
+        mockOnboarded['user-a'] = true;
+        await renderSignedIn('user-a');
+
+        expect(posthog.identify).toHaveBeenCalledWith('user-a', expect.anything());
+        expect(registerPushToken).toHaveBeenCalledWith('user-a');
+        expect(initRevenueCat).toHaveBeenCalledWith('user-a');
+        expect(touchLastActive).toHaveBeenCalledWith('user-a');
+        await waitFor(() => {
+            expect(recordActiveDay).toHaveBeenCalledWith(expect.objectContaining({ userId: 'user-a' }));
+            expect(syncNotificationStateToProfile).toHaveBeenCalledWith('user-a');
+        });
+    });
+
+    it('an anonymous session is never identified, never owns a push token, and records nothing', async () => {
+        mockOnboarded['anon-1'] = false;
+        await renderSignedIn('anon-1', { anonymous: true });
+
+        expect(posthog.identify).not.toHaveBeenCalled();
+        expect(registerPushToken).not.toHaveBeenCalled();
+        expect(recordActiveDay).not.toHaveBeenCalled();
+        expect(syncNotificationStateToProfile).not.toHaveBeenCalled();
+        // No RevenueCat customer and no "active now" for the throwaway id.
+        expect(initRevenueCat).not.toHaveBeenCalled();
+        expect(touchLastActive).not.toHaveBeenCalled();
+    });
+
+    it('signing out of an anonymous session keeps the analytics id so pre-sign-up events merge', async () => {
+        mockOnboarded['anon-1'] = false;
+        await renderSignedIn('anon-1', { anonymous: true });
+
+        await emit('SIGNED_OUT', null);
+        expect(posthog.reset).not.toHaveBeenCalled();
+    });
+
+    it('signing out of a real account still resets analytics', async () => {
+        mockOnboarded['user-a'] = true;
+        await renderSignedIn('user-a');
+
+        await emit('SIGNED_OUT', null);
+        expect(posthog.reset).toHaveBeenCalledTimes(1);
+    });
+
+    it('an anonymous session upgraded to a real account is identified then', async () => {
+        mockOnboarded['anon-1'] = false;
+        await renderSignedIn('anon-1', { anonymous: true });
+        expect(posthog.identify).not.toHaveBeenCalled();
+
+        // Same id, now permanent (sign-up converts the anonymous user).
+        await emit('USER_UPDATED', sessionFor('anon-1', 'token-2'));
+        expect(posthog.identify).toHaveBeenCalledWith('anon-1', expect.anything());
+        expect(registerPushToken).toHaveBeenCalledWith('anon-1');
+        await waitFor(() => expect(syncNotificationStateToProfile).toHaveBeenCalledWith('anon-1'));
     });
 });

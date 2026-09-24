@@ -1,6 +1,7 @@
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 import { shortAccountName, unwrapEmbeddedAccount } from './accountOptions';
+import { getNotificationPermissionState, requestFullPermission } from './notificationPermission';
 import { supabase } from './supabase';
 
 // Configure notification handler (shows notification while app is in foreground)
@@ -16,24 +17,26 @@ if (Platform.OS !== 'web') {
     });
 }
 
+// Subscription, free-trial and bill (lib/obligationNotifications.ts) reminders
+// show a merchant, an amount and an account name, so they need FULL
+// permission: the same bar as notificationService's hasFullPermission. Quiet
+// (iOS provisional) permission is asked for silently at sign-up, and its
+// notifications land in Notification Centre and the lock-screen history for
+// someone who never saw an OS prompt. Home's once-per-session reschedule
+// (scheduleAllSubscriptionReminders / scheduleAllObligationReminders) picks
+// them up once the person says yes.
+
 /**
- * Request notification permissions.
- * Returns true if granted, false otherwise.
+ * The real OS ask: iOS quiet permission is upgraded to a prompt, denied never
+ * re-prompts. True only when full permission is held afterwards.
  */
 export async function requestNotificationPermissions(): Promise<boolean> {
-    const { status: existing } = await Notifications.getPermissionsAsync();
-    if (existing === 'granted') return true;
-
-    const { status } = await Notifications.requestPermissionsAsync();
-    return status === 'granted';
+    return (await requestFullPermission()) === 'full';
 }
 
-/**
- * Check if notification permissions are currently granted.
- */
+/** True only under full permission (see above): quiet does not show money details. */
 export async function areNotificationsEnabled(): Promise<boolean> {
-    const { status } = await Notifications.getPermissionsAsync();
-    return status === 'granted';
+    return (await getNotificationPermissionState()) === 'full';
 }
 
 /**

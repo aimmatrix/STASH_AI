@@ -108,7 +108,7 @@ Deno.serve(async (req: Request) => {
                 status: 200, headers: { 'Content-Type': 'application/json' },
             });
         }
-        return htmlPage("You're unsubscribed from Stash onboarding emails. You'll still get important account notifications. You can re-enable anytime in the app.", true);
+        return htmlPage("You're unsubscribed from emails like this from Stash. You'll still get important account notifications. You can re-enable anytime in the app.", true);
     } catch (err) {
         console.error('[lifecycle-unsubscribe] failed:', err instanceof Error ? err.message : String(err));
         return htmlPage('Something went wrong. Please try again later.', false);

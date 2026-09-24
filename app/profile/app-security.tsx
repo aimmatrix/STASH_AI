@@ -29,7 +29,9 @@ import { FeatureTourModal } from '../../components/FeatureTourModal';
 import { SiriShortcutSetupSheet } from '../../components/SiriShortcutSetupSheet';
 import { useAuth } from '../../context/AuthContext';
 import { Analytics } from '../../lib/analytics';
-import { getBiometricLockEnabled, setBiometricLockEnabled } from '../../lib/biometricPrefs';
+import { getBiometricLockSetting, setBiometricLockEnabled, type BiometricLockSetting } from '../../lib/biometricPrefs';
+import { isVaultQuietStart, vaultLockApplies } from '../../lib/vaultLockPolicy';
+import { useInFirstDays } from '../../hooks/useInFirstDays';
 import { getWidgetPrivateMode, setWidgetPrivateMode } from '../../lib/widgetPrivacy';
 import { refreshWidgetSnapshot } from '../../lib/widgetSnapshot';
 import { resetAllNudges } from '../../lib/featureNudges';
@@ -56,10 +58,17 @@ const COLORS = {
 };
 
 export default function AppSecurityScreen() {
-    const { user } = useAuth();
+    const { user, hasCompletedOnboarding } = useAuth();
 
     const [shakeToLogEnabled, setShakeToLogEnabled] = useState(false);
-    const [biometricLockEnabled, setBiometricLockEnabledState] = useState(true);
+    // The switch shows what the vault does (lib/vaultLockPolicy), not the raw
+    // preference: a lock never chosen here stays off during the quiet start
+    // (onboarding or the first 72h), so it reads Off then, with a note.
+    const [lockSetting, setLockSetting] = useState<BiometricLockSetting | null>(null);
+    const inFirstDays = useInFirstDays();
+    const lockQuietStart = isVaultQuietStart(hasCompletedOnboarding, inFirstDays);
+    const biometricLockEnabled = vaultLockApplies(lockSetting, lockQuietStart);
+    const lockTurnsOnLater = lockSetting === 'default' && lockQuietStart;
     const [privateWidgets, setPrivateWidgetsState] = useState(false);
     const [siriSheetOpen, setSiriSheetOpen] = useState(false);
     const [stashDoesTourVisible, setStashDoesTourVisible] = useState(false);
@@ -77,7 +86,7 @@ export default function AppSecurityScreen() {
 
     useEffect(() => {
         getShakeEnabled().then(setShakeToLogEnabled);
-        getBiometricLockEnabled().then(setBiometricLockEnabledState);
+        getBiometricLockSetting().then(setLockSetting);
         getWidgetPrivateMode().then(setPrivateWidgetsState);
         getSolonContactPreference().then((v) => setSolonMethod(v ?? 'ask'));
     }, []);
@@ -113,8 +122,10 @@ export default function AppSecurityScreen() {
     // FIX (BUG-26-8): Face ID / Touch ID preference. Disabling it here
     // unlocks the vault immediately (BiometricVault subscribes to changes)
     // so the user doesn't have to quit and relaunch.
+    // Either way it is now an explicit choice, so the quiet start no longer
+    // applies to it: on locks the next time the app comes back to the front.
     const handleToggleBiometric = async (value: boolean) => {
-        setBiometricLockEnabledState(value);
+        setLockSetting(value ? 'on' : 'off');
         await setBiometricLockEnabled(value);
         Haptics.selectionAsync().catch(() => {});
     };
@@ -200,6 +211,9 @@ export default function AppSecurityScreen() {
                             <Text style={styles.rowHint}>
                                 Require Face ID or Touch ID to open Stash AI. Turn off if you'd rather skip the prompt on launch.
                             </Text>
+                            {lockTurnsOnLater ? (
+                                <Text style={styles.rowHint}>Turns on by itself after your first 3 days.</Text>
+                            ) : null}
                         </View>
                         <Switch
                             value={biometricLockEnabled}

@@ -111,6 +111,7 @@ export function computePlan(input: PlanMathInput): PlanResult {
             beforeBills,
             left: null,
             weekly: null,
+            daily: null,
             shortBy: 0,
             nextPayment,
         };
@@ -131,6 +132,7 @@ export function computePlan(input: PlanMathInput): PlanResult {
             beforeBills,
             left,
             weekly: null,
+            daily: null,
             shortBy: -left,
             nextPayment,
         };
@@ -148,6 +150,8 @@ export function computePlan(input: PlanMathInput): PlanResult {
         // floor, never round: a rounded-up weekly number runs the student out
         // of money before the date they told us about.
         weekly: Math.floor((leftMinor * 7) / (days * 100)),
+        // Same rule to the penny, over the same days as the Home plan card.
+        daily: Math.floor(leftMinor / days) / 100,
         shortBy: 0,
         nextPayment,
     };

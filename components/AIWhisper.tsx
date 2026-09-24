@@ -8,6 +8,7 @@ import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import { CategoryBudgetStatus } from '../hooks/useDashboardData';
+import { useInFirstDays } from '../hooks/useInFirstDays';
 import { Goal } from '../hooks/useGoals';
 import { sortGoalsByPriority } from '../lib/goalPriority';
 import { Analytics } from '../lib/analytics';
@@ -133,11 +134,12 @@ async function pruneWhisperCacheKeys(keepKey: string): Promise<void> {
 
 export interface AIWhisperRef {
     /**
-     * Force-refresh the whisper. Pass `silent: true` for pull-to-refresh
-     * style triggers so free users don't see a paywall just for swiping
-     * down — the free-tier cap is handled quietly.
+     * Force-refresh the whisper (pull-to-refresh, a new or edited
+     * transaction). Pro only: a free user keeps today's cached insight and
+     * never gets a paywall from a refresh. Only the "Upgrade to Pro" tap
+     * opens it. Never rejects.
      */
-    fetchAIWhisper: (forceRefetch?: boolean, options?: { silent?: boolean }) => void;
+    fetchAIWhisper: (forceRefetch?: boolean) => Promise<void>;
 }
 
 export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardProps>(function AIWhisper({
@@ -173,6 +175,9 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
     // In-flight dedup: focus effects, realtime-driven refetches and manual
     // refreshes can fire in bursts — only one fetchInsight runs at a time.
     const inFlightRef = useRef(false);
+    // Quiet first days (D5): no Atlas redirect under the insight, and no Pro
+    // upsell in place of it, in the first 72h.
+    const inFirstDays = useInFirstDays();
 
     // Latest props/state snapshot. The focus effect's deps are deliberately
     // length-based (jitter fix — see the comment on useFocusEffect below), so
@@ -182,12 +187,12 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
     const latestRef = useRef({
         safeToSpend, totalLocked, recentTransactions, currencySymbol,
         currencyCode, monthlyBudget, weeklySpending, categoryBudgets, goals,
-        userId, language, insight,
+        userId, language, insight, inFirstDays,
     });
     latestRef.current = {
         safeToSpend, totalLocked, recentTransactions, currencySymbol,
         currencyCode, monthlyBudget, weeklySpending, categoryBudgets, goals,
-        userId, language, insight,
+        userId, language, insight, inFirstDays,
     };
 
     /** Show a reply (fresh or cached) with its button, if it has one. */
@@ -245,13 +250,16 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
     }, [userId]);
 
     // The insight's own button, once its text is on screen. It is the card's
-    // one button, so it outranks the Ask-Atlas CTA below.
-    const actionButton = !loading && !fetchFailed && !!insight ? whisperAction : null;
+    // one button, so it outranks the Ask-Atlas CTA below. In the quiet first
+    // days (D5) an "Ask Atlas" button is the Atlas redirect D5 turns off; a
+    // "Log a spend" or "Edit budget" button still shows.
+    const actionButton = !loading && !fetchFailed && !!insight
+        && !(inFirstDays && whisperAction?.kind === 'open_atlas') ? whisperAction : null;
 
     // Only surface the CTA once a real insight is on screen (not while loading,
     // and not beside the upgrade line or the insight's own button — the card
-    // shows one button at most).
-    const showAskCta = askCtaEligible && !loading && !!insight && !showUpgradePrompt && !actionButton;
+    // shows one button at most). Never in the quiet first days (D5).
+    const showAskCta = !inFirstDays && askCtaEligible && !loading && !!insight && !showUpgradePrompt && !actionButton;
 
     useEffect(() => {
         if (!showAskCta || ctaShownFiredRef.current) return;
@@ -337,18 +345,20 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
     );
 
     useImperativeHandle(ref, () => ({
-        fetchAIWhisper: async (forceRefetch = true, options?: { silent?: boolean }) => {
+        fetchAIWhisper: async (forceRefetch = true) => {
             if (forceRefetch) {
-                const { isPro } = await getSubscriptionStatus({ forceSync: true });
-                if (!isPro) {
-                    // FIX (BUG-26-4b): pull-to-refresh callers pass silent=true
-                    // so free users don't see an unexpected paywall when they
-                    // swipe to refresh the dashboard. The whisper will simply
-                    // keep serving today's cached insight.
-                    if (options?.silent) return;
-                    setPaywallVisible(true);
+                // A refresh is never a sales moment. This used to open the
+                // paywall unless the caller passed `silent`, and Home's realtime
+                // transactions listener didn't, so a free user's first "Add a
+                // spend" popped the paywall. A free user now just keeps today's
+                // cached insight.
+                let isPro = false;
+                try {
+                    ({ isPro } = await getSubscriptionStatus({ forceSync: true }));
+                } catch {
                     return;
                 }
+                if (!isPro) return;
             }
             fetchInsight(forceRefetch);
         }
@@ -367,7 +377,7 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
         const {
             safeToSpend, totalLocked, recentTransactions, currencySymbol,
             currencyCode, monthlyBudget, weeklySpending, categoryBudgets, goals,
-            userId, language, insight: currentInsight,
+            userId, language, insight: currentInsight, inFirstDays: quietFirstDays,
         } = latestRef.current;
 
         // No signed-in user → nothing to fetch and no valid cache/marker key.
@@ -431,8 +441,11 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
                     }
                     setFetchFailed(false);
                     // That's today's read. It stays on screen; a quiet upgrade
-                    // line sits under it (never in its place).
-                    setShowUpgradePrompt(true);
+                    // line sits under it (never in its place). Not in the quiet
+                    // first days (D5): this branch runs on every Home focus and
+                    // every logged spend, so a day-0 student would get a sales
+                    // line one tap from the paywall under their first insight.
+                    setShowUpgradePrompt(!quietFirstDays);
                     setLoading(false);
                     setBackgroundLoading(false);
                     return;

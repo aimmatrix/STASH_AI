@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as StoreReview from 'expo-store-review';
 import { Linking, Platform } from 'react-native';
 import { track } from './analytics';
+import { hasEnoughActiveDays } from './firstDaysGate';
 
 export type ReviewTrigger =
     | 'goal_completed'
@@ -34,6 +35,9 @@ const RECENT_ERROR_WINDOW_MS = 5 * 60 * 1000;
 
 type SkipReason =
     | 'os_unavailable'
+    // Fewer than MIN_ACTIVE_DAYS_FOR_ASKS distinct days opened (lib/firstDaysGate):
+    // a rating ask in someone's first days reads as a nag, not a reward.
+    | 'too_new'
     | 'already_acted'
     | 'within_90d'
     | 'recent_error'
@@ -91,6 +95,11 @@ export async function maybeRequestReview(trigger: ReviewTrigger): Promise<void> 
     }
     if (!available) {
         fireSkipped(trigger, 'os_unavailable');
+        return;
+    }
+
+    if (!(await hasEnoughActiveDays())) {
+        fireSkipped(trigger, 'too_new');
         return;
     }
 
@@ -208,7 +217,9 @@ export async function openReviewFlow(): Promise<void> {
  * Whether the one-time App Store rating push should be SCHEDULED. Returns false
  * if the user already acted, we already asked within the last 90 days, or any
  * review prompt (in-app dialog or push) has already been shown — so the push and
- * the positive-moment dialog never double-ask the same user.
+ * the positive-moment dialog never double-ask the same user. Also false until
+ * the user has opened the app on MIN_ACTIVE_DAYS_FOR_ASKS distinct days; the
+ * caller re-checks on later launches, so the push is scheduled once they have.
  *
  * On any storage error we return false: under-asking is safer than spamming.
  */
@@ -225,7 +236,7 @@ export async function shouldScheduleRatingPush(): Promise<boolean> {
         }
         const seen = await getSeenTriggers();
         if (seen.size > 0) return false;
-        return true;
+        return await hasEnoughActiveDays();
     } catch {
         return false;
     }

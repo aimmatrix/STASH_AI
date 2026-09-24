@@ -101,12 +101,12 @@ export function PlanWeekCard({ plan, onAddSpend }: PlanWeekCardProps) {
 
     return (
         <View style={styles.wrap}>
-            <Text style={styles.h1}>Your week, at a glance.</Text>
+            <Text style={styles.h1}>Your plan, at a glance.</Text>
 
             <View style={[p.panel, styles.panel, shortfall && styles.panelAmber]}>
                 <View style={p.rowBetween}>
                     <Text style={[p.labelAccent, shortfall && p.labelAmber]}>
-                        {shortfall ? 'Short this period' : 'This week'}
+                        {shortfall ? 'Short by' : 'You can spend'}
                     </Text>
                     <Text style={p.meta} translate={false}>{untilLabel}</Text>
                 </View>
@@ -115,9 +115,9 @@ export function PlanWeekCard({ plan, onAddSpend }: PlanWeekCardProps) {
                     <Text style={styles.money} translate={false}>
                         {shortfall
                             ? formatMoney(plan.shortBy, symbol)
-                            : formatMoney(plan.weekly, symbol)}
+                            : formatMoney(plan.daily, symbol)}
                     </Text>
-                    <Text style={p.label}>{shortfall ? 'short by' : '/ week'}</Text>
+                    {shortfall ? null : <Text style={p.label}>a day</Text>}
                 </View>
 
                 {supportLine ? (

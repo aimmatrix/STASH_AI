@@ -27,7 +27,7 @@ import {
     formatDayMonth,
     todayIso,
 } from '../lib/plan/planMath';
-import { formatMoney } from '../components/onboarding/plan/ui/format';
+import { formatMoney, tf } from '../components/onboarding/plan/ui/format';
 import type { PlanPayment, PlanResult } from '../components/onboarding/plan/types';
 
 export type PlanWeekStatus = 'loading' | 'none' | 'ready' | 'expired' | 'error';
@@ -44,14 +44,19 @@ export interface UsePlanWeek {
     status: PlanWeekStatus;
     /** Floor'd weekly allowance. NULL on a shortfall — read `kind`/`shortBy`. */
     weekly: number | null;
+    /**
+     * Floor'd daily allowance to the penny (computePlan's `daily`), the number
+     * the onboarding reveal showed. NULL on a shortfall or an expired period.
+     */
+    daily: number | null;
     /** ISO YYYY-MM-DD the money has to reach. '' until ready/expired. */
     endDate: string;
-    /** "4 weeks" / "26 days" — already an English key, not yet translated. */
+    /** "4 weeks" / "26 days", already translated (render with translate={false}). */
     periodLabel: string;
     nextPayment: PlanWeekNextPayment | null;
     /** The one sentence under the number, as a template + vars for tf(). */
     supportLine: { template: string; vars: Record<string, string> };
-    /** 'estimate' | 'shortfall' | 'missing' — the card renders "short by" on shortfall. */
+    /** 'estimate' | 'shortfall' | 'missing' — the card renders "Short by" on shortfall. */
     kind: PlanResult['kind'];
     /** How much the period is short, when `kind` is 'shortfall'. */
     shortBy: number;
@@ -67,6 +72,7 @@ const EMPTY_TICKS: number[] = [];
 const IDLE: Omit<UsePlanWeek, 'refresh'> = {
     status: 'loading',
     weekly: null,
+    daily: null,
     endDate: '',
     periodLabel: '',
     nextPayment: null,
@@ -219,16 +225,20 @@ export function usePlanWeek(
 
             const symbol = row.currency_symbol ?? '£';
             const endShort = formatDayMonth(endDate);
+            // Fixed templates, never a template literal: source-keyed i18n
+            // matches the exact English, and the card drops this into a
+            // translate={false} line. Same templates as the onboarding reveal.
             const period =
                 result.days > 0 && result.days % 7 === 0
-                    ? `${String(result.days / 7)} ${result.days === 7 ? 'week' : 'weeks'}`
-                    : `${String(result.days)} ${result.days === 1 ? 'day' : 'days'}`;
+                    ? tf(result.days === 7 ? '{count} week' : '{count} weeks', { '{count}': String(result.days / 7) })
+                    : tf(result.days === 1 ? '{count} day' : '{count} days', { '{count}': String(result.days) });
 
             const next = result.nextPayment;
 
             setState({
                 status: 'ready',
                 weekly: result.weekly,
+                daily: result.kind === 'estimate' ? result.daily ?? null : null,
                 endDate,
                 periodLabel: period,
                 nextPayment: next

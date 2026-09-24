@@ -6,6 +6,11 @@
 // This is the flow's trust surface. Someone who does not believe the number
 // should be able to see exactly where it came from and change any part of it in
 // one tap, rather than being told to start again.
+//
+// One sum, top to bottom, ending on the one number the reveal shows:
+//   Money you have now − Upcoming payments = Left; Left ÷ days = Each day.
+// The weekly rows are gone with the weekly reveal (D18): a daily row under
+// "Each week" read as week ÷ days, which is not the sum.
 
 import React from 'react';
 import { StyleSheet, View } from 'react-native';
@@ -21,12 +26,18 @@ export interface HowSheetProps {
     onClose: () => void;
     /** All already formatted and bidi-isolated by the caller. */
     balanceLabel: string;
+    /**
+     * A legacy draft kept money aside (the removed budget question), so the
+     * first row is that budget rather than everything in the bank.
+     */
+    keptAside?: boolean;
     /** "−£680" / "£0" / "Not added yet". */
     dueLabel: string;
     leftLabel: string;
-    /** "4 weeks" / "26 days ÷ 7". */
-    weeksLabel: string;
-    weeklyLabel: string;
+    /** "28 days", translated. */
+    daysLabel: string;
+    /** "£12.50" — the reveal's daily number. */
+    dailyLabel: string;
     onEditMoney: () => void;
     onEditPayments: () => void;
     onEditDate: () => void;
@@ -36,10 +47,11 @@ export function HowSheet({
     visible,
     onClose,
     balanceLabel,
+    keptAside = false,
     dueLabel,
     leftLabel,
-    weeksLabel,
-    weeklyLabel,
+    daysLabel,
+    dailyLabel,
     onEditMoney,
     onEditPayments,
     onEditDate,
@@ -47,16 +59,21 @@ export function HowSheet({
     return (
         <PlanSheet visible={visible} onClose={onClose} title="How this is worked out">
             <View style={[p.card, p.list]}>
-                <MathRow first label="Your budget" value={balanceLabel} onEdit={onEditMoney} />
+                <MathRow
+                    first
+                    label={keptAside ? 'Your budget' : 'Money you have now'}
+                    value={balanceLabel}
+                    onEdit={onEditMoney}
+                />
                 <MathRow label="Upcoming payments" value={dueLabel} onEdit={onEditPayments} />
                 <MathRow label="Left" value={leftLabel} emphasis />
-                <MathRow label="Divided by" value={weeksLabel} onEdit={onEditDate} />
-                <MathRow label="Each week" value={weeklyLabel} emphasis accentValue />
+                <MathRow label="Divided by" value={daysLabel} onEdit={onEditDate} />
+                <MathRow label="Each day" value={dailyLabel} emphasis accentValue />
             </View>
 
             <Text style={p.label}>
-                Rounded down to the nearest pound. Payments you&apos;ve already made aren&apos;t
-                counted, and money you expect later isn&apos;t added until it arrives.
+                Rounded down, never up. Payments you&apos;ve already made aren&apos;t counted, and
+                money you expect later isn&apos;t added until it arrives.
             </Text>
 
             <PlanButton title="Close" onPress={onClose} variant="grey" />
