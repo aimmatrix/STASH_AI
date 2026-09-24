@@ -18,6 +18,7 @@ import {
     parseOverdraftEar,
     type ManualBankAccountType,
 } from '../lib/manualBankAccounts';
+import { emitDashboardInvalidate } from '../lib/offlineEvents';
 import { supabase } from '../lib/supabase';
 import { BankCardArt } from './BankCardArt';
 import { CardColorPicker } from './CardColorPicker';
@@ -148,6 +149,8 @@ export function ManualBankAccountForm({ mode }: ManualBankAccountFormProps) {
 
             if (error || !inserted) throw new Error(error?.message || 'Could not save account.');
 
+            // The home dashboard shows this account; realtime alone is not guaranteed.
+            emitDashboardInvalidate('bank-account-created');
             Alert.alert('Account saved', 'Your bank balance is now tracked in Stash.');
             router.replace('/connected-accounts' as Href);
         } catch (err) {

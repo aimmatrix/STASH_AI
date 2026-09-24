@@ -48,20 +48,6 @@ export async function getManualWalletBalance(userId: string): Promise<number> {
 }
 
 /**
- * Persist both manual_wallet_balance AND legacy wallet_balance to keep them
- * in sync until wallet_balance is fully deprecated.
- */
-async function setWalletBalance(userId: string, newBalance: number) {
-    return supabase
-        .from('profiles')
-        .update({
-            manual_wallet_balance: newBalance,
-            wallet_balance: newBalance, // keep legacy column in sync
-        })
-        .eq('id', userId);
-}
-
-/**
  * Payload for the audit-trail `transactions` row logged after a pot transfer.
  * The balance move already happened via RPC — this insert only exists so the
  * row shows up in Recent Activity / history.
@@ -255,7 +241,7 @@ export async function withdrawFromPot(
     amount: number,
     potId: string,
     potName?: string,
-    opts?: { force?: boolean },
+    opts?: { force?: boolean; label?: string },
 ): Promise<WalletOperationResult> {
     try {
         if (amount <= 0) {
@@ -328,7 +314,7 @@ export async function withdrawFromPot(
         const actualWithdraw = Number(rpcData.actual_amount);
 
         // ── 4. Log transaction ───────────────────────────────────────
-        const label = potName ? `Withdrawn from ${potName}` : 'Withdrawn from Pot';
+        const label = opts?.label ?? (potName ? `Withdrawn from ${potName}` : 'Withdrawn from Pot');
 
         await insertAuditTransactionWithFallback({
             user_id: userId,
@@ -351,63 +337,6 @@ export async function withdrawFromPot(
     } catch (err) {
         const message = err instanceof Error ? err.message : 'Unknown error';
         console.error('[Wallet] withdrawFromPot failed:', message);
-        return { success: false, error: message };
-    }
-}
-
-/**
- * **returnPotFundsToWallet** — Return all remaining pot funds to the wallet
- * when a pot is deleted. Does NOT delete the pot itself.
- */
-export async function returnPotFundsToWallet(
-    userId: string,
-    potAmount: number,
-    potName?: string,
-): Promise<WalletOperationResult> {
-    try {
-        if (potAmount <= 0) {
-            return { success: true, newWalletBalance: await getManualWalletBalance(userId) };
-        }
-
-        // Before the wallet moves, so a slow lookup never sits between the
-        // balance write and its audit row.
-        const walletCurrency = await resolveWalletCurrency(supabase, userId);
-
-        // Known gap: read-then-write (not the atomic RPC the other pot paths
-        // use) — a concurrent wallet write can race this. Pot deletion is a
-        // rare, user-initiated action; migrate to a row-locked RPC when next
-        // touching wallet RPCs.
-        const currentWallet = await getManualWalletBalance(userId);
-        const newWalletBalance = currentWallet + potAmount;
-        const { error: walletError } = await setWalletBalance(userId, newWalletBalance);
-
-        if (walletError) {
-            return { success: false, error: `Wallet update failed: ${walletError.message}` };
-        }
-
-        // Log the reversal
-        const label = potName ? `Pot deleted: ${potName}` : 'Pot deleted — funds returned';
-
-        await supabase.from('transactions').insert({
-            user_id: userId,
-            amount: potAmount,
-            type: 'transfer',
-            // Dedup key so a transport-level retry of this one-shot insert can't
-            // double-log the returned funds. No retry logic here to change.
-            external_id: mintTxnExternalId(),
-            merchant: label,
-            category: 'Manual Stash',
-            is_one_off: false,
-            created_at: new Date().toISOString(),
-            ...currencyCodeField(walletCurrency),
-        });
-
-        emitDashboardInvalidate('pot-funds-returned');
-
-        return { success: true, newWalletBalance };
-    } catch (err) {
-        const message = err instanceof Error ? err.message : 'Unknown error';
-        console.error('[Wallet] returnPotFundsToWallet failed:', message);
         return { success: false, error: message };
     }
 }

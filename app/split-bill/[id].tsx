@@ -93,7 +93,7 @@ export default function SplitBillDetailScreen() {
     }, [id]);
 
     useEffect(() => {
-        supabase.auth.getUser().then(({ data: { user } }) => setViewerId(user?.id ?? null));
+        supabase.auth.getSession().then(({ data: { session } }) => setViewerId(session?.user?.id ?? null));
     }, []);
 
     useEffect(() => { void loadPayments(); }, [loadPayments]);
@@ -330,7 +330,18 @@ export default function SplitBillDetailScreen() {
                     // `split:<billId>:self` key stays an exact match.
                     const selfExternalId = `split:${bill.id}:self`;
                     const participantPatterns = participants.map((p) => `split:${p.id}:%`);
-                    const { data: { user: viewer } } = await supabase.auth.getUser();
+                    // getSession reads the stored session (it only goes to the network
+                    // to refresh an expired token). getUser always does, and resolves
+                    // to no user on any failure, and then this skipped the reversal
+                    // below but still deleted the bill: its split rows and wallet
+                    // credit were orphaned with nothing left to retry from.
+                    const { data: { session } } = await supabase.auth.getSession();
+                    const viewer = session?.user;
+                    if (!viewer) {
+                        setActingId(null);
+                        Alert.alert('Could not delete', 'Please check your connection and try again.');
+                        return;
+                    }
                     if (viewer) {
                         // Delete each group FIRST and only count the ones that
                         // actually went, then reverse the viewer's wallet once.
@@ -348,9 +359,16 @@ export default function SplitBillDetailScreen() {
                                 .from('transactions')
                                 .select('amount')
                                 .eq('user_id', viewer.id);
-                            const { data: groupRows } = await (isPattern
+                            const { data: groupRows, error: readErr } = await (isPattern
                                 ? rowsQuery.like('external_id', key)
                                 : rowsQuery.eq('external_id', key));
+                            // An unread group would count as 0: its rows would go
+                            // and the wallet would keep their credit. Stop here and
+                            // reverse only what already went (below).
+                            if (readErr) {
+                                delErr = readErr;
+                                break;
+                            }
                             const groupDelta = (groupRows ?? []).reduce(
                                 (s, t: any) => s + Number(t.amount),
                                 0,
@@ -450,6 +468,15 @@ export default function SplitBillDetailScreen() {
                     style: 'destructive',
                     onPress: async () => {
                         setActingId(p.id);
+                        // Who we are, before anything is undone: without it the
+                        // wallet bump below can't be reversed (see handleDelete).
+                        const { data: { session } } = await supabase.auth.getSession();
+                        const viewer = session?.user;
+                        if (!viewer) {
+                            setActingId(null);
+                            Alert.alert('Could not undo', 'Please check your connection and try again.');
+                            return;
+                        }
                         // Drop the split_payments rows FIRST so the ledger and
                         // amount_paid can't disagree. SECURITY DEFINER, gated
                         // on the caller being the bill creator.
@@ -497,9 +524,8 @@ export default function SplitBillDetailScreen() {
                             // The pattern covers both the legacy unsuffixed
                             // ids and the new per-payment ones.
                             const extPrefix = `split:${p.id}:%`;
-                            const { data: { user: viewer } } = await supabase.auth.getUser();
                             if (viewer) {
-                                const { data: mine } = await supabase
+                                const { data: mine, error: readErr } = await supabase
                                     .from('transactions')
                                     .select('amount')
                                     .like('external_id', extPrefix)
@@ -513,10 +539,22 @@ export default function SplitBillDetailScreen() {
                                 // as handleDelete so a repeated undo can't re-credit
                                 // from surviving rows, and a lost update from a
                                 // concurrent wallet write can't clobber the reversal.
-                                const { error: delErr } = await supabase
-                                    .from('transactions')
-                                    .delete()
-                                    .like('external_id', extPrefix);
+                                // If the amounts couldn't be read, keep the rows:
+                                // deleting them now would leave their credit behind
+                                // with nothing to reverse it from.
+                                const { error: delErr } = readErr
+                                    ? { error: readErr }
+                                    : await supabase
+                                        .from('transactions')
+                                        .delete()
+                                        .like('external_id', extPrefix);
+                                if (readErr) {
+                                    console.warn('[split-bill] unpaid cleanup skipped, amounts unreadable:', readErr.message);
+                                    Alert.alert(
+                                        'Balance may need a check',
+                                        'This was marked unpaid but your wallet balance could not be updated automatically. Please review your wallet and adjust it if needed.',
+                                    );
+                                }
                                 if (!delErr && myDelta !== 0) {
                                     const { error: walletErr } = await supabase.rpc('adjust_wallet_balance', {
                                         p_user_id: viewer.id,

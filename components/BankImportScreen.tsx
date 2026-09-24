@@ -1074,6 +1074,9 @@ export function BankImportScreen() {
     const handleBackfillActivity = async () => {
         if (!user || itemizedLines.length === 0) return;
         setBackfillStatus('saving');
+        // Counted outside the try: a later chunk can fail after earlier ones
+        // landed, and the dashboard must still hear about those.
+        let inserted = 0;
         try {
             // Statement lines are read in the wallet currency, like the rest of
             // this screen. Resolved before the duplicate check below.
@@ -1131,7 +1134,6 @@ export function BankImportScreen() {
                 });
             }
 
-            let inserted = 0;
             for (let i = 0; i < rows.length; i += BACKFILL_CHUNK_SIZE) {
                 const chunk = rows.slice(i, i + BACKFILL_CHUNK_SIZE);
                 // .select('id') so the count is rows the DB ACCEPTED, not rows
@@ -1145,7 +1147,6 @@ export function BankImportScreen() {
                 inserted += (insertedRows ?? []).length;
             }
 
-            if (inserted > 0) emitDashboardInvalidate('statement-backfill');
             setBackfillResult({ inserted, skipped });
             setBackfillStatus('done');
             track('statement_backfill_accepted', { inserted, skipped });
@@ -1153,6 +1154,8 @@ export function BankImportScreen() {
             if (__DEV__) console.warn('[Import] activity backfill failed:', e?.message ?? e);
             setBackfillStatus('offer');
             Alert.alert('Could not add history', 'We could not add those transactions. Please try again.');
+        } finally {
+            if (inserted > 0) emitDashboardInvalidate('statement-backfill');
         }
     };
 

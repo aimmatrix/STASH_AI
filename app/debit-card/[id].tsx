@@ -17,6 +17,7 @@ import { BankCardArt } from '../../components/BankCardArt';
 import { currencyMinorUnitFactor } from '../../constants/Currencies';
 import { supabase } from '../../lib/supabase';
 import { formatBalance, isDebitCard } from '../../lib/banking/trueLayer';
+import { emitDashboardInvalidate } from '../../lib/offlineEvents';
 import { confirmAction } from '../../lib/webConfirm';
 
 const COLORS = {
@@ -191,7 +192,11 @@ export default function DebitCardDetailScreen() {
                         .update({ is_hidden: next })
                         .eq('id', acct.id);
                     if (upErr) Alert.alert('Update failed', upErr.message);
-                    else await refresh();
+                    else {
+                        // The home dashboard shows this account; realtime alone is not guaranteed.
+                        emitDashboardInvalidate('debit-card-hidden-toggled');
+                        await refresh();
+                    }
                 },
             },
             ...(isManual ? [{
@@ -213,7 +218,10 @@ export default function DebitCardDetailScreen() {
                                         .eq('id', acct.id)
                                         .eq('is_manual', true);
                                     if (deleteErr) Alert.alert('Delete failed', deleteErr.message);
-                                    else router.back();
+                                    else {
+                                        emitDashboardInvalidate('debit-card-deleted');
+                                        router.back();
+                                    }
                                 },
                             },
                         ],
@@ -239,6 +247,7 @@ export default function DebitCardDetailScreen() {
             Alert.alert('Rename failed', upErr.message);
             return;
         }
+        emitDashboardInvalidate('debit-card-renamed');
         setRenameOpen(false);
         await refresh();
     }, [accountId, renameDraft, refresh]);
@@ -435,7 +444,10 @@ export default function DebitCardDetailScreen() {
                                 .update({ is_hidden: next })
                                 .eq('id', account.id);
                             if (upErr) Alert.alert('Update failed', upErr.message);
-                            else await refresh();
+                            else {
+                                emitDashboardInvalidate('debit-card-hidden-toggled');
+                                await refresh();
+                            }
                         }}
                     >
                         <Text style={styles.actionText}>
@@ -461,7 +473,10 @@ export default function DebitCardDetailScreen() {
                                                     .eq('id', account.id)
                                                     .eq('is_manual', true);
                                                 if (deleteErr) Alert.alert('Delete failed', deleteErr.message);
-                                                else router.back();
+                                                else {
+                                                    emitDashboardInvalidate('debit-card-deleted');
+                                                    router.back();
+                                                }
                                             },
                                         },
                                     ],

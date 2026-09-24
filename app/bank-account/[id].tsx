@@ -14,6 +14,7 @@ import { parseMajorToMinor, parseOverdraftEar } from '../../lib/manualBankAccoun
 import { sanitizeCardColor } from '../../lib/manualCreditCards';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { safeGoBack } from '../../lib/navigation';
+import { emitDashboardInvalidate } from '../../lib/offlineEvents';
 import { supabase } from '../../lib/supabase';
 import { confirmAction } from '../../lib/webConfirm';
 
@@ -130,6 +131,9 @@ export default function BankAccountDetailScreen() {
             .eq('id', account.id);
         if (error) {
             setAccount({ ...account, card_color: account.card_color });
+        } else {
+            // The home dashboard shows this account; realtime alone is not guaranteed.
+            emitDashboardInvalidate('bank-account-color-updated');
         }
         setSaving(false);
     };
@@ -152,6 +156,7 @@ export default function BankAccountDetailScreen() {
                     Alert.alert(translateUiString('Could not save overdraft'), error.message);
                     return false;
                 }
+                emitDashboardInvalidate('bank-account-overdraft-updated');
                 return true;
             } finally {
                 setSaving(false);
@@ -224,7 +229,10 @@ export default function BankAccountDetailScreen() {
                             .eq('id', acct.id)
                             .eq('is_manual', true);
                         if (deleteErr) Alert.alert('Delete failed', deleteErr.message);
-                        else router.back();
+                        else {
+                            emitDashboardInvalidate('bank-account-deleted');
+                            router.back();
+                        }
                     },
                 },
             ],

@@ -198,7 +198,8 @@ export function useSplitBills() {
         let channel: ReturnType<typeof supabase.channel> | null = null;
 
         (async () => {
-            // getSession is local; getUser fails closed on any network error.
+            // getSession reads the stored session; getUser is always a network
+            // call and resolves to no user on any network error.
             const { data: { session } } = await supabase.auth.getSession();
             const user = session?.user;
             if (!user || cancelled) return;

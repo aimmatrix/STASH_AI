@@ -19,6 +19,7 @@ import {
     type ManualCardNetwork,
 } from '../lib/manualCreditCards';
 import { safeGoBack } from '../lib/navigation';
+import { emitDashboardInvalidate } from '../lib/offlineEvents';
 import { supabase } from '../lib/supabase';
 import { BankCardArt } from './BankCardArt';
 import { CardColorPicker } from './CardColorPicker';
@@ -226,6 +227,8 @@ export function ManualCreditCardForm({ mode, cardId }: ManualCreditCardFormProps
                     .eq('is_manual', true);
 
                 if (error) throw new Error(error.message);
+                // The home dashboard shows this account; realtime alone is not guaranteed.
+                emitDashboardInvalidate('credit-card-updated');
                 Alert.alert('Card updated', 'Your manual card details are up to date.');
                 router.replace(`/credit-card/${cardId}` as Href);
                 return;
@@ -239,6 +242,7 @@ export function ManualCreditCardForm({ mode, cardId }: ManualCreditCardFormProps
 
             if (error || !inserted) throw new Error(error?.message || 'Could not save card.');
 
+            emitDashboardInvalidate('credit-card-created');
             Alert.alert('Card saved', 'Your card is now tracked in Stash.');
             router.replace(`/credit-card/${(inserted as { id: string }).id}` as Href);
         } catch (err) {

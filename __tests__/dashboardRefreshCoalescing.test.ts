@@ -339,3 +339,40 @@ describe('dashboard realtime channel', () => {
         expect(supabase.auth.getUser).not.toHaveBeenCalled();
     });
 });
+
+describe('a refetch requested during the last allowed follow-up pass', () => {
+    it('still runs, as one trailing pass, instead of being dropped', async () => {
+        // Pass order: mount pass, the realtime channel's session read, then the
+        // MAX_COALESCED_RERUNS follow-ups. Hold each pass open so a forced
+        // request lands inside it, the way an emit after a save does.
+        const mountPass = deferred<typeof SESSION>();
+        const followUp1 = deferred<typeof SESSION>();
+        const followUp2 = deferred<typeof SESSION>();
+        mockGetSession
+            .mockReturnValueOnce(mountPass.promise)
+            .mockResolvedValueOnce(SESSION)
+            .mockReturnValueOnce(followUp1.promise)
+            .mockReturnValueOnce(followUp2.promise);
+
+        const { result } = renderHook(() => useDashboardData());
+        await waitFor(() => expect(mockGetSession).toHaveBeenCalledTimes(1 + REALTIME_SESSION_READS));
+
+        await act(async () => { void result.current.refetch(); });
+        await act(async () => { mountPass.resolve(SESSION); });
+        await waitFor(() => expect(mockGetSession).toHaveBeenCalledTimes(2 + REALTIME_SESSION_READS));
+
+        await act(async () => { void result.current.refetch(); });
+        await act(async () => { followUp1.resolve(SESSION); });
+        await waitFor(() => expect(mockGetSession).toHaveBeenCalledTimes(3 + REALTIME_SESSION_READS));
+
+        // The last allowed follow-up is in flight: this is the request the
+        // old cap threw away.
+        await act(async () => { void result.current.refetch(); });
+        await act(async () => { followUp2.resolve(SESSION); });
+
+        await waitFor(() => expect(mockGetSession).toHaveBeenCalledTimes(4 + REALTIME_SESSION_READS));
+        // Exactly one trailing pass: nothing keeps the chain going after it.
+        await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+        expect(mockGetSession).toHaveBeenCalledTimes(4 + REALTIME_SESSION_READS);
+    });
+});

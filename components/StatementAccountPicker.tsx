@@ -24,6 +24,7 @@ import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
 import { supabase } from '../lib/supabase';
+import { emitDashboardInvalidate } from '../lib/offlineEvents';
 import {
     buildManualBankAccountPayload,
     type ManualBankAccountType,
@@ -162,6 +163,8 @@ export function StatementAccountPicker({
                 if (insertErr || !insertRows?.id) {
                     throw new Error(insertErr?.message || 'Could not save the new card.');
                 }
+                // The home dashboard shows this account; realtime alone is not guaranteed.
+                emitDashboardInvalidate('statement-account-created');
                 onAccountCreated(insertRows.id);
                 setCreateOpen(false);
                 return;
@@ -194,6 +197,7 @@ export function StatementAccountPicker({
             if (insertErr || !insertRows?.id) {
                 throw new Error(insertErr?.message || 'Could not save the new account.');
             }
+            emitDashboardInvalidate('statement-account-created');
             onAccountCreated(insertRows.id);
             setCreateOpen(false);
         } catch (err) {

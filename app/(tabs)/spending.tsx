@@ -33,7 +33,8 @@ import { confirmAction } from '../../lib/webConfirm';
 import { isPotLocked } from '../../lib/potLock';
 import { canCreatePot, FREE_LIMITS } from '../../lib/subscription';
 import { supabase } from '../../lib/supabase';
-import { moveMoneyToPot, returnPotFundsToWallet, withdrawFromPot } from '../../lib/wallet';
+import { moveMoneyToPot, withdrawFromPot } from '../../lib/wallet';
+import { emitDashboardInvalidate } from '../../lib/offlineEvents';
 import { safeGoBack } from '../../lib/navigation';
 import { useTranslation } from '../../context/LanguageContext';
 
@@ -579,9 +580,15 @@ export default function SpendingScreen() {
         const proceedDelete = async () => {
             if (!user) return;
 
-            // Return pot funds to manual_wallet_balance first
+            // Empty the pot into the wallet first, in one row-locked step: the
+            // pot goes to 0 as the wallet is credited. If the delete below then
+            // fails, what's left is an empty pot, and deleting again can't credit
+            // the money twice. (The user already confirmed a locked pot.)
             if (potAmount > 0) {
-                const result = await returnPotFundsToWallet(user.id, potAmount, potName);
+                const result = await withdrawFromPot(user.id, potAmount, potId, potName, {
+                    force: true,
+                    label: potName ? `Pot deleted: ${potName}` : 'Pot deleted — funds returned',
+                });
                 if (!result.success) {
                     Alert.alert('Error', result.error || 'Failed to return funds');
                     return;
@@ -597,6 +604,9 @@ export default function SpendingScreen() {
                 Alert.alert('Error', 'Failed to delete pot');
                 return;
             }
+            // The withdrawal already told the dashboard about the wallet; tell
+            // it again now the pot is gone, so the pot drops off the dashboard.
+            emitDashboardInvalidate('pot-deleted');
 
             await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
             fetchPots();

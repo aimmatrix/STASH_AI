@@ -21,6 +21,7 @@ import {
 } from '../../lib/banking/trueLayer';
 import { confirmAction } from '../../lib/webConfirm';
 import { safeGoBack } from '../../lib/navigation';
+import { emitDashboardInvalidate } from '../../lib/offlineEvents';
 
 const COLORS = {
     bg: '#111827',
@@ -347,7 +348,11 @@ export default function CreditCardDetailScreen() {
                         .update({ is_hidden: next })
                         .eq('id', acct.id);
                     if (upErr) Alert.alert('Update failed', upErr.message);
-                    else await refresh();
+                    else {
+                        // The home dashboard shows this account; realtime alone is not guaranteed.
+                        emitDashboardInvalidate('credit-card-hidden-toggled');
+                        await refresh();
+                    }
                 },
             },
             {
@@ -370,7 +375,10 @@ export default function CreditCardDetailScreen() {
                                             .eq('id', acct.id)
                                             .eq('is_manual', true);
                                         if (deleteErr) Alert.alert('Delete failed', deleteErr.message);
-                                        else safeGoBack();
+                                        else {
+                                            emitDashboardInvalidate('credit-card-deleted');
+                                            safeGoBack();
+                                        }
                                     },
                                 },
                             ],
@@ -418,6 +426,7 @@ export default function CreditCardDetailScreen() {
             Alert.alert('Rename failed', upErr.message);
             return;
         }
+        emitDashboardInvalidate('credit-card-renamed');
         setRenameOpen(false);
         await refresh();
     }, [accountId, renameDraft, refresh]);
@@ -433,6 +442,7 @@ export default function CreditCardDetailScreen() {
             Alert.alert('Update failed', upErr.message);
             return;
         }
+        emitDashboardInvalidate('credit-card-hidden-toggled');
         await refresh();
     }, [account, refresh]);
 
@@ -455,7 +465,10 @@ export default function CreditCardDetailScreen() {
                                 .eq('id', account.id)
                                 .eq('is_manual', true);
                             if (deleteErr) Alert.alert('Delete failed', deleteErr.message);
-                            else safeGoBack();
+                            else {
+                                emitDashboardInvalidate('credit-card-deleted');
+                                safeGoBack();
+                            }
                         },
                     },
                 ],

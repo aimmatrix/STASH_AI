@@ -30,6 +30,7 @@ import {
 } from '../lib/manualDebitCards';
 import { sanitizeCardColor } from '../lib/manualCreditCards';
 import { safeGoBack } from '../lib/navigation';
+import { emitDashboardInvalidate } from '../lib/offlineEvents';
 import { supabase } from '../lib/supabase';
 import { BankCardArt } from './BankCardArt';
 import { CardColorPicker } from './CardColorPicker';
@@ -214,6 +215,8 @@ export function ManualDebitCardForm({ mode, cardId }: ManualDebitCardFormProps) 
                     .eq('is_manual', true);
 
                 if (error) throw new Error(error.message);
+                // The home dashboard shows this account; realtime alone is not guaranteed.
+                emitDashboardInvalidate('debit-card-updated');
                 Alert.alert('Card updated', 'Your debit card details are up to date.');
                 router.replace(`/debit-card/${cardId}` as Href);
                 return;
@@ -227,6 +230,7 @@ export function ManualDebitCardForm({ mode, cardId }: ManualDebitCardFormProps) 
 
             if (error || !inserted) throw new Error(error?.message || 'Could not save card.');
 
+            emitDashboardInvalidate('debit-card-created');
             Alert.alert('Card saved', 'Your debit card is now tracked in Stash.');
             router.replace(`/debit-card/${(inserted as { id: string }).id}` as Href);
         } catch (err) {

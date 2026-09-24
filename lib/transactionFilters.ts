@@ -9,7 +9,7 @@
 // double-deducts the move, which is what the user calls "money moved twice".
 //
 // Writers that produce these rows:
-//   - lib/wallet.ts: moveMoneyToPot / withdrawFromPot / returnPotFundsToWallet → 'Manual Stash'
+//   - lib/wallet.ts: moveMoneyToPot / withdrawFromPot (also used when a pot is deleted) → 'Manual Stash'
 //   - hooks/useGoals.ts::addSavings → 'Goal'
 //   - hooks/useGoalWithdrawals.ts (all variants) → 'Goal'
 //   - app/(tabs)/goals/[id].tsx shared-goal contribution → 'Goal'

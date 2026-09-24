@@ -1406,22 +1406,33 @@ export function useDashboardData() {
 
             // Drain in a loop rather than recursing through fetchData: the
             // spinner must be settled exactly once, by the outermost chain.
+            let trailingRequested = false;
             const runChain = async () => {
                 await passWithTimeout(reason);
                 // Cap the follow-ups so a chatty realtime stream can't keep the
-                // chain alive indefinitely; anything later is picked up by the
-                // next debounced wakeup.
+                // chain alive indefinitely.
                 for (let extra = 0; extra < MAX_COALESCED_RERUNS; extra += 1) {
                     if (!rerunRequestedRef.current || !overlayMountedRef.current) break;
                     rerunRequestedRef.current = false;
                     await passWithTimeout('background');
                 }
+                // A request that arrived during the last allowed pass may be a
+                // one-shot emitDashboardInvalidate after a write, not a realtime
+                // wakeup that will come round again. Keep it as ONE trailing
+                // pass instead of dropping it, or the ring shows the pre-write
+                // number. (A timed-out pass already cleared the flag.)
+                trailingRequested = rerunRequestedRef.current && overlayMountedRef.current;
                 rerunRequestedRef.current = false;
             };
 
             const pass = runChain().finally(() => {
                 inFlightFetchRef.current = null;
                 settleSpinner();
+                if (trailingRequested) {
+                    setTimeout(() => {
+                        if (overlayMountedRef.current) void fetchData('background', true);
+                    }, 0);
+                }
             });
 
             inFlightFetchRef.current = pass;
@@ -1547,8 +1558,9 @@ export function useDashboardData() {
         let channel: ReturnType<typeof supabase.channel> | null = null;
         let cancelled = false;
 
-        // getSession is local; getUser is a network call that resolves to no
-        // user on any fetch failure, which left the channel never created.
+        // getSession reads the stored session; getUser is always a network call
+        // and resolves to no user on any fetch failure, which left the channel
+        // never created.
         supabase.auth.getSession().then(({ data: { session } }) => {
             const user = session?.user;
             if (!user || cancelled) return;

@@ -27,16 +27,23 @@ function isStatementImport(source: unknown): boolean {
     return source === 'statement_import';
 }
 
-async function isManualAccount(accountId: string | null | undefined): Promise<boolean> {
+/**
+ * null when the account couldn't be read. Callers must stop then: treating an
+ * unreadable manual card as linked skips a balance step that is owed, and a
+ * retry would see a delta of 0 and report success.
+ */
+async function isManualAccount(accountId: string | null | undefined): Promise<boolean | null> {
     if (!accountId) return false;
     const { data, error } = await supabase
         .from('bank_accounts')
         .select('is_manual')
         .eq('id', accountId)
         .maybeSingle();
-    if (error || !data) return false;
-    return !!data.is_manual;
+    if (error) return null;
+    return !!data?.is_manual;
 }
+
+const ACCOUNT_UNREADABLE = 'Could not read the account for this transaction';
 
 /**
  * Route a signed balance delta (major units) to the right account RPC.
@@ -193,12 +200,33 @@ export async function editTransactionAmount(opts: {
     /** Keep the row visible but out of budgets (lib/transactionFilters). */
     excludeFromBudget?: boolean;
 }): Promise<{ error?: unknown }> {
-    const { data: row, error: fetchErr } = await supabase
+    // Everything the edit can change is read up front so a failed balance step
+    // can put ALL of it back (see rollbackRow).
+    const baseColumns = 'amount, bank_account_id, type, source, created_at, merchant, category';
+    const readRow = (columns: string) => supabase
         .from('transactions')
-        .select('amount, bank_account_id, type, source, created_at')
+        .select(columns)
         .eq('id', opts.id)
         .eq('user_id', opts.userId)
         .single();
+    let { data: fetched, error: fetchErr } = await readRow(
+        opts.excludeFromBudget !== undefined ? `${baseColumns}, exclude_from_budget` : baseColumns,
+    );
+    // Pre-migration DB: read without the flag; the update below degrades the same way.
+    if (fetchErr && opts.excludeFromBudget !== undefined && isMissingExcludeColumn(fetchErr)) {
+        ({ data: fetched, error: fetchErr } = await readRow(baseColumns));
+    }
+    // The column list is built at runtime, so supabase-js can't infer the row.
+    const row = fetched as unknown as {
+        amount: number;
+        bank_account_id?: string | null;
+        type?: string | null;
+        source?: string | null;
+        created_at?: string | null;
+        merchant?: string | null;
+        category?: string | null;
+        exclude_from_budget?: boolean | null;
+    } | null;
     if (fetchErr || !row) return { error: fetchErr ?? new Error('Transaction not found') };
 
     const patch: Record<string, unknown> = { amount: opts.newSignedAmount };
@@ -238,19 +266,30 @@ export async function editTransactionAmount(opts: {
     const bankAccountId = (row as { bank_account_id?: string | null }).bank_account_id;
     const oldSignedAmount = Number((row as { amount: number }).amount);
 
-    // If the balance move fails, restore the row's amount/type to the original so
-    // a retry re-derives the FULL delta. Without this, the row already holds the
-    // new amount, so a retry computes walletDelta(new, new) = 0, does no balance
-    // op, and falsely reports success while the balance stays drifted.
-    const rollbackRow = async () => {
+    // If the balance move fails, restore the row to the original so a retry
+    // re-derives the FULL delta. Without this, the row already holds the new
+    // amount, so a retry computes walletDelta(new, new) = 0, does no balance op,
+    // and falsely reports success while the balance stays drifted. Merchant,
+    // category and the budget flag go back too: a new category (a transfer)
+    // or the flag would otherwise change counted spend on a failed edit.
+    const original = row;
+    const rollbackRow = async (): Promise<void> => {
         const undo: Record<string, unknown> = { amount: oldSignedAmount };
         if (patch.type !== undefined) undo.type = existingType;
-        if (patch.created_at !== undefined) undo.created_at = (row as { created_at?: string | null }).created_at;
-        await supabase
+        if (patch.created_at !== undefined) undo.created_at = original.created_at;
+        if (patch.merchant !== undefined) undo.merchant = original.merchant;
+        if (patch.category !== undefined) undo.category = original.category;
+        if (patch.exclude_from_budget !== undefined && original.exclude_from_budget !== undefined) {
+            undo.exclude_from_budget = original.exclude_from_budget;
+        }
+        const { error: undoErr } = await supabase
             .from('transactions')
             .update(undo)
             .eq('id', opts.id)
             .eq('user_id', opts.userId);
+        // The row kept the edit while its balance didn't move. The caller still
+        // reports the failure; at least let the dashboard show the row as it is.
+        if (undoErr) emitDashboardInvalidate('transaction-edit-rollback-failed');
     };
 
     // Statement-import rows never moved a balance, so an edit must not either.
@@ -271,14 +310,21 @@ export async function editTransactionAmount(opts: {
             await rollbackRow();
             return { error: walletErr };
         }
-    } else if (await isManualAccount(bankAccountId)) {
-        const { error: acctErr } = await applyManualAccountDelta(
-            bankAccountId,
-            walletDeltaForAmountEdit(oldSignedAmount, opts.newSignedAmount),
-        );
-        if (acctErr) {
+    } else {
+        const manual = await isManualAccount(bankAccountId);
+        if (manual === null) {
             await rollbackRow();
-            return { error: acctErr };
+            return { error: new Error(ACCOUNT_UNREADABLE) };
+        }
+        if (manual) {
+            const { error: acctErr } = await applyManualAccountDelta(
+                bankAccountId,
+                walletDeltaForAmountEdit(oldSignedAmount, opts.newSignedAmount),
+            );
+            if (acctErr) {
+                await rollbackRow();
+                return { error: acctErr };
+            }
         }
     }
     emitDashboardInvalidate('transaction-edit');
@@ -304,6 +350,8 @@ export async function deleteTransaction(opts: {
 
     const bankAccountId = (row as { bank_account_id?: string | null }).bank_account_id;
     const isManual = bankAccountId ? await isManualAccount(bankAccountId) : false;
+    // Before anything moves: an unreadable account would skip an owed reversal.
+    if (isManual === null) return { error: new Error(ACCOUNT_UNREADABLE) };
     // Nothing to reverse for statement-import history: no balance was applied on
     // insert, so a reversal here would CREATE drift rather than undo it.
     const skipBalance = isStatementImport((row as { source?: string | null }).source);
