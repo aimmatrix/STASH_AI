@@ -18,7 +18,7 @@ import { ShoppingCompletionModal, type ShoppingCompletionDetails } from '../../c
 import { SC, ss, ShoppingButton, ShoppingField } from '../../components/shopping/ui';
 import { completeShoppingList, deleteShoppingList, fetchShoppingList, saveShoppingList } from '../../lib/shoppingListStore';
 import { amountText, mergeShoppingProposal, parseAmountText, parseQuickAdd, parseShoppingProposal, priorityLabel, proposalPlanChanges, SHOPPING_MAX_ITEMS,
-    reusableShoppingPlan, SHOPPING_PRIORITIES, ShoppingProposalStaleError, shoppingAtlasPrompt, shoppingSummary, sortShoppingItems, type ShoppingItem, type ShoppingList, type ShoppingPlan, type ShoppingProposal } from '../../lib/shoppingLists';
+    reusableShoppingPlan, SHOPPING_PRIORITIES, ShoppingProposalStaleError, shoppingAtlasPrompt, shoppingAtlasRefreshPrompt, shoppingSummary, sortShoppingItems, type ShoppingItem, type ShoppingList, type ShoppingPlan, type ShoppingProposal } from '../../lib/shoppingLists';
 
 const newItem = (name = '', quantity = 1): ShoppingItem => ({ id: Crypto.randomUUID(), name, category: 'Other', quantity,
     estimated_unit_price: null, priority: 'important', purchased: false, actual_total: null });
@@ -59,7 +59,9 @@ export default function ShoppingListEditor() {
     const [finishing, setFinishing] = useState(false);
     const [reloadRequested, setReloadRequested] = useState(false);
     const [planChanges, setPlanChanges] = useState<string[]>([]);
-    const [proposalNotice, setProposalNotice] = useState<string | null>(null);
+    // stale: the list moved on since Atlas wrote the suggestion, so a new plan
+    // can help. Any other failure (currency, full list) would fail again.
+    const [proposalNotice, setProposalNotice] = useState<{ message: string; stale: boolean } | null>(null);
     const [reviewingProposal, setReviewingProposal] = useState(false);
     const [replacementProposal, setReplacementProposal] = useState<ShoppingProposal | null>(null);
     const identity = useRef({ userId, route: params.id, proposal: params.proposal });
@@ -112,8 +114,8 @@ export default function ShoppingListEditor() {
                     next = current;
                     proposalNeedsSave = false;
                     setProposalNotice(e instanceof ShoppingProposalStaleError
-                        ? 'This Atlas suggestion is out of date. Your latest saved list is shown below.'
-                        : 'This Atlas suggestion could not be applied. Your saved list is shown below.');
+                        ? { message: 'This Atlas suggestion is out of date. Your latest saved list is shown below.', stale: true }
+                        : { message: 'This Atlas suggestion could not be applied. Your saved list is shown below.', stale: false });
                 }
             } else if (!current && params.id !== 'new') throw new Error(t('This shopping list is no longer available.'));
             setSaved(current); setPlan(next);
@@ -187,9 +189,11 @@ export default function ShoppingListEditor() {
         catch (e) { setError(errorMessage(e)); }
         finally { saving.current = false; setBusy(false); }
     };
-    const askAtlas = async () => {
+    // Each button sends its own request: "estimate the missing prices" on a
+    // list with none missing only gets the same plan back.
+    const askAtlas = async (prompt: (list: ShoppingList) => string) => {
         const result = dirty || !saved ? await save() : saved;
-        if (result) router.replace({ pathname: '/assistant/atlas', params: { ask: shoppingAtlasPrompt(result), shoppingList: result.id } } as never);
+        if (result) router.replace({ pathname: '/assistant/atlas', params: { ask: prompt(result), shoppingList: result.id } } as never);
     };
     const complete = async (details: ShoppingCompletionDetails) => {
         if (!userId || !saved || saving.current) return;
@@ -255,7 +259,7 @@ export default function ShoppingListEditor() {
         : saved.completed_at ? { label: busy ? 'Creating…' : 'Use this list again', onPress: () => { void reuse(); } }
         // Atlas is only the next step while prices are missing. A priced list
         // (the one Atlas just made, say) is already planned: next is the shop.
-        : summary.purchasedCount === 0 && summary.unknown > 0 ? { label: 'Estimate prices with Atlas', onPress: () => { void askAtlas(); } }
+        : summary.purchasedCount === 0 && summary.unknown > 0 ? { label: 'Estimate prices with Atlas', onPress: () => { void askAtlas(shoppingAtlasPrompt); } }
         : plan.items.length > 0 ? { label: 'Mark list as done', onPress: () => setFinishing(true) }
         : null;
     return <SafeAreaView style={ss.screen}>
@@ -266,8 +270,8 @@ export default function ShoppingListEditor() {
                     <Text style={[ss.body, dirty && { color: SC.amber }]}>{statusText}</Text></View>
                 {reviewingProposal && <Text style={ss.eyebrow}>{saved ? 'ATLAS CHANGED THIS LIST' : 'ATLAS MADE THIS LIST'}</Text>}
                 {proposalNotice && <View style={[ss.card, { borderColor: SC.amber }]}>
-                    <Text accessibilityRole="alert" style={ss.body}>{proposalNotice}</Text>
-                    {saved && !saved.archived && !saved.completed_at && <ShoppingButton label="Get a fresh plan from Atlas" secondary disabled={busy} onPress={() => { void askAtlas(); }} />}
+                    <Text accessibilityRole="alert" style={ss.body}>{proposalNotice.message}</Text>
+                    {proposalNotice.stale && saved && !saved.archived && !saved.completed_at && <ShoppingButton label="Get a fresh plan from Atlas" secondary disabled={busy} onPress={() => { void askAtlas(shoppingAtlasRefreshPrompt); }} />}
                 </View>}
                 {saved?.archived && <Text style={ss.eyebrow}>ARCHIVED</Text>}
                 {saved?.completed_at && <Text style={ss.eyebrow}>DONE</Text>}
@@ -287,7 +291,7 @@ export default function ShoppingListEditor() {
                         the button there is a tap that can only ever come back as
                         "that list is unavailable". */}
                     {!saved?.completed_at && !saved?.archived && summary.unknown > 0 && (dirty || !saved || summary.purchasedCount > 0) &&
-                        <ShoppingButton label="Estimate missing prices with Atlas" secondary disabled={busy} onPress={() => { void askAtlas(); }} />}
+                        <ShoppingButton label="Estimate missing prices with Atlas" secondary disabled={busy} onPress={() => { void askAtlas(shoppingAtlasPrompt); }} />}
                     {saved?.completed_at && <Text style={ss.body}>{saved.loyalty_used
                         ? fillTokens(t('Loyalty card used{card}'), { '{card}': saved.loyalty_program ? ` · ${saved.loyalty_program}` : '' })
                         : t('No loyalty card used')}</Text>}

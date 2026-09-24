@@ -1,4 +1,4 @@
-import { mergeShoppingProposal, parseQuickAdd, parseQuickAddLine, parseShoppingPlan, parseShoppingProposal, reusableShoppingPlan, shoppingAtlasPrompt, shoppingSummary, type ShoppingItem, type ShoppingList, type ShoppingPlan } from '../lib/shoppingLists';
+import { mergeShoppingProposal, parseQuickAdd, parseQuickAddLine, parseShoppingPlan, parseShoppingProposal, reusableShoppingPlan, shoppingAtlasPrompt, shoppingAtlasRefreshPrompt, shoppingSummary, type ShoppingItem, type ShoppingList, type ShoppingPlan } from '../lib/shoppingLists';
 import { parseActionProposal, safeParseGeminiResponse, chatHistoryContentFor } from '../lib/api/geminiWrapper';
 const item = (id: string, price: number | null, patch: Partial<ShoppingItem> = {}): ShoppingItem => ({ id, name: id, category: 'School', quantity: 1, estimated_unit_price: price, priority: 'important', purchased: false, actual_total: null, ...patch });
 const plan = (items: ShoppingItem[], patch: Partial<ShoppingPlan> = {}): ShoppingPlan => ({ name: 'Back to school', store: '', currency_code: 'GBP', budget: 200, buffer_percent: 10, items, ...patch });
@@ -67,6 +67,15 @@ it('keeps the auto-sent Atlas estimate request natural and user-facing', () => {
     expect(prompt).toContain('Estimate the missing prices for my “Back to school” list now.');
     expect(prompt).toContain('show me a complete plan I can review');
     expect(prompt).not.toMatch(/shopping_list|item IDs|fresh .* context|revision/i);
+});
+
+it('asks for a fresh plan after a stale suggestion without asking for prices again', () => {
+    const list: ShoppingList = { ...plan([item('books', 12)]), id: 'list-1', revision: 2, archived: false, updated_at: '' };
+    const prompt = shoppingAtlasRefreshPrompt(list);
+    expect(prompt).toContain('Take another look at my “Back to school” list');
+    expect(prompt).toContain(`${list.currency_code} ${list.budget} budget`);
+    expect(prompt).toContain('Keep anything already bought');
+    expect(prompt).not.toMatch(/estimate|missing prices|shopping_list|revision/i);
 });
 
 describe('quick add quantities', () => {

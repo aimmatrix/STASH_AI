@@ -3,6 +3,7 @@ jest.mock('@react-navigation/native', () => ({ useFocusEffect: () => {} }));
 import React from 'react';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import ShoppingListEditor from '../app/shopping-lists/[id]';
+import { shoppingAtlasPrompt, shoppingAtlasRefreshPrompt, type ShoppingList } from '../lib/shoppingLists';
 const mockSave = jest.fn();
 const mockFetch = jest.fn();
 const mockDelete = jest.fn();
@@ -160,4 +161,51 @@ it('17 returns directly to the canonical list screen from a clean editor', async
     await waitFor(() => expect(ui.getByLabelText('Back to shopping lists')).toBeTruthy());
     fireEvent.press(ui.getByLabelText('Back to shopping lists'));
     expect(mockDismissTo).toHaveBeenCalledWith('/shopping-lists');
+});
+it('18 a stale suggestion asks Atlas for a fresh plan, not for prices the list already has', async () => {
+    mockParams = { id: 'list-1', proposal: JSON.stringify({ kind: 'shopping_list', list_id: 'list-1', revision: 1, plan: { ...aiPlan(2), budget: 150 } }) };
+    const latestSaved = savedRow({ revision: 2 });
+    mockFetch.mockResolvedValue(latestSaved);
+    const ui = render(<ShoppingListEditor />);
+    await waitFor(() => expect(ui.getByText(/This Atlas suggestion is out of date/)).toBeTruthy());
+    fireEvent.press(ui.getByLabelText('Get a fresh plan from Atlas'));
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledTimes(1));
+    const { ask, shoppingList } = mockReplace.mock.calls[0][0].params;
+    expect(shoppingList).toBe('list-1');
+    expect(ask).toBe(shoppingAtlasRefreshPrompt(latestSaved as unknown as ShoppingList));
+    expect(ask).not.toMatch(/missing prices/i);   // every price is already there
+    expect(mockSave).not.toHaveBeenCalled();
+});
+const pendingItem = (id: string) => ({ ...aiPlan(2).items[0], id, name: `Item ${id}` });
+it.each([
+    ['it was unreadable', '{invalid', savedRow()],
+    ['it changed the list currency', JSON.stringify({ kind: 'shopping_list', list_id: 'list-1', revision: 1, plan: aiPlan(2, 'USD') }), savedRow()],
+    ['the list has no room left', JSON.stringify({ kind: 'shopping_list', list_id: 'list-1', revision: 1, plan: { ...aiPlan(2), items: Array.from({ length: 100 }, (_, i) => pendingItem(`p${i}`)) } }),
+        savedRow({ items: [{ ...pendingItem('bought'), purchased: true, actual_total: 5 }] })],
+])('18 does not offer a fresh Atlas plan when the suggestion failed because %s', async (_reason, proposal, current) => {
+    mockParams = { id: 'list-1', proposal };
+    mockFetch.mockResolvedValue(current);
+    const ui = render(<ShoppingListEditor />);
+    await waitFor(() => expect(ui.getByText(/This Atlas suggestion could not be applied/)).toBeTruthy());
+    // Asking again would bring back a plan that fails the same way, and cost a chat.
+    expect(ui.queryByLabelText('Get a fresh plan from Atlas')).toBeNull();
+    expect(ui.getByLabelText('Mark list as done')).toBeTruthy();
+});
+it('18 both estimate buttons still ask Atlas for the missing prices', async () => {
+    mockParams = { id: 'list-1' };
+    const unpriced = savedRow({ items: [{ ...pendingItem('milk'), estimated_unit_price: null }] });
+    mockFetch.mockResolvedValue(unpriced);
+    const ui = render(<ShoppingListEditor />);
+    await waitFor(() => expect(ui.getByLabelText('Estimate prices with Atlas')).toBeTruthy());
+    fireEvent.press(ui.getByLabelText('Estimate prices with Atlas'));
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledTimes(1));
+    expect(mockReplace.mock.calls[0][0].params.ask).toBe(shoppingAtlasPrompt(unpriced as unknown as ShoppingList));
+    ui.unmount();
+    const partlyBought = savedRow({ items: [...unpriced.items, { ...pendingItem('bread'), purchased: true, actual_total: 1 }] });
+    mockFetch.mockResolvedValue(partlyBought);
+    const shop = render(<ShoppingListEditor />);
+    await waitFor(() => expect(shop.getByLabelText('Estimate missing prices with Atlas')).toBeTruthy());
+    fireEvent.press(shop.getByLabelText('Estimate missing prices with Atlas'));
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledTimes(2));
+    expect(mockReplace.mock.calls[1][0].params.ask).toBe(shoppingAtlasPrompt(partlyBought as unknown as ShoppingList));
 });

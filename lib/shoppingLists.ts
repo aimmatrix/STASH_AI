@@ -125,6 +125,11 @@ export function shoppingAtlasPrompt(list: ShoppingList): string {
     return `Estimate the missing prices for my “${list.name}” list now. Use reasonable standard pack sizes when needed, keep my ${list.currency_code} ${list.budget} budget and anything already bought, and show me a complete plan I can review. Rough estimates are fine.`;
 }
 
+/** After a stale suggestion: a new plan from the latest saved list, whether or not any prices are missing. */
+export function shoppingAtlasRefreshPrompt(list: ShoppingList): string {
+    return `Take another look at my “${list.name}” list and its ${list.currency_code} ${list.budget} budget. Keep anything already bought and propose an updated plan I can review.`;
+}
+
 /**
  * One typed line of the add box → an item name and quantity. "2 milk", "2x milk",
  * "milk x2" and "milk (2)" all mean two. A leading number that is really a size
