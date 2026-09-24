@@ -9,6 +9,11 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    // Assistant queued-question footer — 2026-09-24
+    "Your question is queued until you reconnect.": "سؤالك في الانتظار حتى تعود للاتصال.",
+    "Could not load your money details.": "تعذّر تحميل تفاصيلك المالية.",
+    "Preparing your question with your latest money details…": "جارٍ تجهيز سؤالك بأحدث تفاصيلك المالية…",
+    "Keep as draft": "احتفظ به كمسودة",
     "Bank": "البنك",
     "Creating…": "جارٍ الإنشاء…",
     "Email support": "راسل الدعم عبر البريد الإلكتروني",
@@ -3244,6 +3249,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "أنت مدين بمبلغ {amount}",
   },
   "de": {
+    // Assistant queued-question footer — 2026-09-24
+    "Your question is queued until you reconnect.": "Deine Frage wartet, bis du wieder online bist.",
+    "Could not load your money details.": "Deine Finanzdaten konnten nicht geladen werden.",
+    "Preparing your question with your latest money details…": "Deine Frage wird mit deinen aktuellen Finanzdaten vorbereitet…",
+    "Keep as draft": "Als Entwurf behalten",
     "Bank": "Bank",
     "Creating…": "Wird erstellt…",
     "Email support": "Support per E-Mail kontaktieren",
@@ -6484,6 +6494,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Du schuldest {amount}",
   },
   "fr": {
+    // Assistant queued-question footer — 2026-09-24
+    "Your question is queued until you reconnect.": "Ta question est en attente jusqu'à ce que tu te reconnectes.",
+    "Could not load your money details.": "Impossible de charger tes données financières.",
+    "Preparing your question with your latest money details…": "Préparation de ta question avec tes dernières données financières…",
+    "Keep as draft": "Garder en brouillon",
     "Bank": "Banque",
     "Creating…": "Création…",
     "Email support": "Contacter le support par e-mail",
@@ -9725,6 +9740,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Tu dois {amount}",
   },
   "es": {
+    // Assistant queued-question footer — 2026-09-24
+    "Your question is queued until you reconnect.": "Tu pregunta queda en espera hasta que vuelvas a conectarte.",
+    "Could not load your money details.": "No se pudieron cargar tus datos financieros.",
+    "Preparing your question with your latest money details…": "Preparando tu pregunta con tus datos financieros más recientes…",
+    "Keep as draft": "Guardar como borrador",
     "Bank": "Banco",
     "Creating…": "Creando…",
     "Email support": "Contactar con soporte por correo",
@@ -12966,6 +12986,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Debes {amount}",
   },
   "it": {
+    // Assistant queued-question footer — 2026-09-24
+    "Your question is queued until you reconnect.": "La tua domanda è in attesa finché non torni online.",
+    "Could not load your money details.": "Impossibile caricare i tuoi dati finanziari.",
+    "Preparing your question with your latest money details…": "Sto preparando la tua domanda con i tuoi ultimi dati finanziari…",
+    "Keep as draft": "Tieni come bozza",
     "Bank": "Banca",
     "Creating…": "Creazione…",
     "Email support": "Contatta il supporto via email",
@@ -16206,6 +16231,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Devi {amount}",
   },
   "nl": {
+    // Assistant queued-question footer — 2026-09-24
+    "Your question is queued until you reconnect.": "Je vraag staat in de wachtrij tot je weer verbinding hebt.",
+    "Could not load your money details.": "Kon je financiële gegevens niet laden.",
+    "Preparing your question with your latest money details…": "Je vraag wordt voorbereid met je nieuwste financiële gegevens…",
+    "Keep as draft": "Bewaren als concept",
     "Bank": "Bank",
     "Creating…": "Bezig met maken…",
     "Email support": "Support e-mailen",
@@ -19447,6 +19477,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Je moet {amount} betalen",
   },
   "tr": {
+    // Assistant queued-question footer — 2026-09-24
+    "Your question is queued until you reconnect.": "Sorun, yeniden bağlanana kadar sırada bekliyor.",
+    "Could not load your money details.": "Finansal bilgilerin yüklenemedi.",
+    "Preparing your question with your latest money details…": "Sorun en güncel finansal bilgilerinle hazırlanıyor…",
+    "Keep as draft": "Taslak olarak sakla",
     "Bank": "Banka",
     "Creating…": "Oluşturuluyor…",
     "Email support": "Destek ekibine e-posta gönder",

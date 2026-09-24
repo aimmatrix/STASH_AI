@@ -41,6 +41,7 @@ import { ActionProposalCard, type ProposalGoalRef } from '../../components/chat/
 import { AffordabilityResultCard } from '../../components/chat/AffordabilityResultCard';
 import { parseAffordabilityResult } from '../../lib/affordabilityResult';
 import { ReplyFeedback } from '../../components/chat/ReplyFeedback';
+import { QueuedAskFooter } from '../../components/chat/QueuedAskFooter';
 import { SolonVerdictBadge } from '../../components/chat/SolonVerdictBadge';
 import { NEW_CONVERSATION_INACTIVITY_MS, shouldResumeConversation } from '../../lib/chatSession';
 import { AtlasResponse, getAtlasResponse, isAtlasErrorReply } from '../../lib/gemini_v2';
@@ -4394,11 +4395,12 @@ export default function Chat() {
                 onEndReachedThreshold={0.2}
                 ListFooterComponent={
                     queuedAsk ? (
-                        <View style={styles.olderLoadingRow}>
-                            <Text>{!isOnline ? 'Your question is queued until you reconnect.' : contextError ? 'Could not load your money details.' : 'Preparing your question with your latest money details…'}</Text>
-                            {contextError && <Pressable accessibilityRole="button" onPress={() => void fetchContext()}><Text>Retry</Text></Pressable>}
-                            <Pressable accessibilityRole="button" onPress={() => { const draft = queuedAsk; autoAskRef.current = null; setQueuedAsk(null); if (draft) setInputText(draft); }}><Text>Keep as draft</Text></Pressable>
-                        </View>
+                        <QueuedAskFooter
+                            offline={!isOnline}
+                            contextError={contextError}
+                            onRetry={() => void fetchContext()}
+                            onKeepDraft={() => { const draft = queuedAsk; autoAskRef.current = null; setQueuedAsk(null); if (draft) setInputText(draft); }}
+                        />
                     ) : loadingOlder ? (
                         <View style={styles.olderLoadingRow}>
                             <ActivityIndicator size="small" color="#10B981" />
