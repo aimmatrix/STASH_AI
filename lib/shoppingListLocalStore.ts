@@ -3,6 +3,21 @@ import { parseShoppingPlan, type ShoppingList, type ShoppingPlan } from './shopp
 
 const key = (userId: string) => `@stashai:dev_shopping_lists:${userId}`;
 
+// Each account's collection lives in one storage value. Serialize the complete
+// read/check/write operation so simultaneous screens cannot lose sibling lists
+// or both pass the same revision check. A failed write must not block the queue.
+const mutations = new Map<string, Promise<void>>();
+async function mutate<T>(userId: string, operation: () => Promise<T>): Promise<T> {
+    const result = (mutations.get(userId) ?? Promise.resolve()).then(operation);
+    const settled = result.then(() => {}, () => {});
+    mutations.set(userId, settled);
+    try {
+        return await result;
+    } finally {
+        if (mutations.get(userId) === settled) mutations.delete(userId);
+    }
+}
+
 function decode(value: unknown): ShoppingList | null {
     if (!value || typeof value !== 'object') return null;
     const row = value as Partial<ShoppingList>;
@@ -40,27 +55,34 @@ export async function fetchLocalActiveShoppingListCount(userId: string) {
     return (await read(userId)).filter(list => !list.archived && !list.completed_at).length;
 }
 export async function deleteLocalShoppingList(userId: string, id: string) {
-    const lists = await read(userId);
-    await write(userId, lists.filter(list => list.id !== id));
+    return mutate(userId, async () => {
+        const lists = await read(userId);
+        await write(userId, lists.filter(list => list.id !== id));
+    });
 }
 export async function saveLocalShoppingList(userId: string, id: string, plan: ShoppingPlan, revision?: number, archived = false): Promise<ShoppingList> {
     const valid = parseShoppingPlan(plan);
     if (!valid) throw new Error('Check the list name, budget, quantities and prices.');
-    const lists = await read(userId);
-    const index = lists.findIndex(list => list.id === id);
-    const current = index >= 0 ? lists[index] : null;
-    if (revision != null && (!current || current.revision !== revision)) {
-        throw new Error('This list changed on another screen or device. Reload before saving.');
-    }
-    if (revision == null && current && current.archived === archived &&
-        JSON.stringify(parseShoppingPlan(current)) === JSON.stringify(valid)) return current;
-    const next: ShoppingList = { ...valid, id, revision: current ? current.revision + 1 : 1, archived, updated_at: new Date().toISOString(),
-        completed_at: current?.completed_at ?? null, loyalty_used: current?.loyalty_used ?? false,
-        loyalty_program: current?.loyalty_program ?? null, shared_prices: current?.shared_prices ?? false };
-    if (index >= 0) lists[index] = next;
-    else lists.push(next);
-    await write(userId, lists);
-    return next;
+    return mutate(userId, async () => {
+        const lists = await read(userId);
+        const index = lists.findIndex(list => list.id === id);
+        const current = index >= 0 ? lists[index] : null;
+        if (current && current.archived === archived && (revision == null || current.revision === revision + 1) &&
+            JSON.stringify(parseShoppingPlan(current)) === JSON.stringify(valid)) return current;
+        if (revision != null && (!current || current.revision !== revision)) {
+            throw new Error('This list changed on another screen or device. Reload before saving.');
+        }
+        if (revision == null && current && (current.revision !== 1 || current.archived || current.completed_at)) {
+            throw new Error('This list changed on another screen or device. Reload before saving.');
+        }
+        const next: ShoppingList = { ...valid, id, revision: current ? current.revision + 1 : 1, archived, updated_at: new Date().toISOString(),
+            completed_at: current?.completed_at ?? null, loyalty_used: current?.loyalty_used ?? false,
+            loyalty_program: current?.loyalty_program ?? null, shared_prices: current?.shared_prices ?? false };
+        if (index >= 0) lists[index] = next;
+        else lists.push(next);
+        await write(userId, lists);
+        return next;
+    });
 }
 
 export async function completeLocalShoppingList(userId: string, id: string, plan: ShoppingPlan, revision: number,
@@ -71,17 +93,19 @@ export async function completeLocalShoppingList(userId: string, id: string, plan
     if (!bought.length || bought.some(item => item.actual_total === null)) {
         throw new Error('Enter what you paid for every bought item.');
     }
-    const lists = await read(userId);
-    const index = lists.findIndex(list => list.id === id);
-    const current = index >= 0 ? lists[index] : null;
-    if (!current || current.revision !== revision || current.archived || current.completed_at) {
-        throw new Error('This list changed on another screen or device. Reload before finishing.');
-    }
-    const now = new Date().toISOString();
-    const next: ShoppingList = { ...valid, id, revision: revision + 1, archived: false, updated_at: now, completed_at: now,
-        loyalty_used: loyaltyUsed, loyalty_program: loyaltyUsed ? loyaltyProgram?.trim().slice(0, 80) || null : null,
-        shared_prices: sharePrices };
-    lists[index] = next;
-    await write(userId, lists);
-    return next;
+    return mutate(userId, async () => {
+        const lists = await read(userId);
+        const index = lists.findIndex(list => list.id === id);
+        const current = index >= 0 ? lists[index] : null;
+        if (!current || current.revision !== revision || current.archived || current.completed_at) {
+            throw new Error('This list changed on another screen or device. Reload before finishing.');
+        }
+        const now = new Date().toISOString();
+        const next: ShoppingList = { ...valid, id, revision: revision + 1, archived: false, updated_at: now, completed_at: now,
+            loyalty_used: loyaltyUsed, loyalty_program: loyaltyUsed ? loyaltyProgram?.trim().slice(0, 80) || null : null,
+            shared_prices: sharePrices };
+        lists[index] = next;
+        await write(userId, lists);
+        return next;
+    });
 }

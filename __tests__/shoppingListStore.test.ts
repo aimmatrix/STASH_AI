@@ -43,6 +43,12 @@ it('turns a lost create that was then edited into the row’s first update inste
     expect(mockUpdate).toHaveBeenCalledTimes(1);
     expect(mockEq).toHaveBeenCalledWith('revision', 1);
 });
+it('does not turn a retried create into an overwrite of a later revision', async () => {
+    mockSingle.mockResolvedValue({ data: null, error: { code: '23505' } });
+    mockMaybe.mockResolvedValue({ data: { ...row, revision: 2, plan: { ...plan, budget: 99 } }, error: null });
+    await expect(saveShoppingList('owner-1', row.id, plan)).rejects.toThrow('changed');
+    expect(mockUpdate).not.toHaveBeenCalled();
+});
 it('surfaces load failure and rejects invalid writes before contacting the database', async () => {
     mockResponse.error = { message: 'offline' };
     await expect(fetchShoppingLists('owner-1')).rejects.toThrow('could not load');

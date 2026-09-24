@@ -1,5 +1,5 @@
 import React from 'react';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { Text } from '../Text';
 import { Pressable } from '../Pressable';
 import { TextInput } from '../TextInput';
@@ -8,11 +8,15 @@ import { accent, border, danger, mark, surface, text as textTok } from '../../co
 // Same ramp as the Atlas chat and calendar screens, so the dashboard card sits
 // with its siblings instead of reading as a lighter, mintier sub-app.
 export const SC = { bg: surface.screen, card: surface.card, border: border.hairline, ink: textTok.primary, muted: textTok.secondary,
-    mint: accent.light, mintDeep: accent.base, onMint: accent.onAccent, amber: mark.subscription, red: danger.base };
-export function ShoppingButton({ label, onPress, secondary = false, disabled = false }: { label: string; onPress: () => void; secondary?: boolean; disabled?: boolean }) {
+    mint: accent.light, mintDeep: accent.base, onMint: accent.onAccent, amber: mark.subscription, red: danger.base, redWash: danger.wash,
+    // danger.base under white text is 3.8:1; one step deeper clears 4.5:1 for the button label.
+    redFill: '#dc2626', onRed: danger.on, subtle: surface.subtle };
+export function ShoppingButton({ label, onPress, secondary = false, danger: destructive = false, disabled = false, style }: {
+    label: string; onPress: () => void; secondary?: boolean; danger?: boolean; disabled?: boolean; style?: StyleProp<ViewStyle>;
+}) {
     return <Pressable accessibilityRole="button" accessibilityLabel={translateUiString(label)} disabled={disabled} onPress={onPress}
-        style={({ pressed }) => [ss.button, secondary && ss.secondary, disabled && { opacity: 0.45 }, pressed && !disabled && { opacity: 0.8 }]}>
-        <Text style={[ss.buttonText, secondary && { color: SC.ink }]}>{label}</Text>
+        style={({ pressed }) => [ss.button, secondary && ss.secondary, destructive && ss.danger, style, disabled && { opacity: 0.45 }, pressed && !disabled && { opacity: 0.8 }]}>
+        <Text style={[ss.buttonText, secondary && { color: SC.ink }, destructive && { color: SC.onRed }]}>{label}</Text>
     </Pressable>;
 }
 /** `suffix` is dynamic data (a currency code, a count) kept outside the translatable label. */
@@ -33,7 +37,7 @@ export const ss = StyleSheet.create({
     card: { backgroundColor: SC.card, borderColor: SC.border, borderWidth: 1, borderRadius: 12, padding: 18, gap: 12 },
     row: { flexDirection: 'row', alignItems: 'center', gap: 12 }, between: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12 },
     button: { paddingHorizontal: 18, paddingVertical: 14, minHeight: 52, borderRadius: 14, backgroundColor: SC.mintDeep, alignItems: 'center', justifyContent: 'center' },
-    secondary: { backgroundColor: SC.card, borderWidth: 1, borderColor: SC.border }, buttonText: { fontWeight: '700', fontSize: 16, color: SC.onMint },
+    secondary: { backgroundColor: SC.card, borderWidth: 1, borderColor: SC.border }, danger: { backgroundColor: SC.redFill }, buttonText: { fontWeight: '700', fontSize: 16, color: SC.onMint },
     field: { gap: 8 }, label: { color: SC.muted, fontSize: 13, fontWeight: '600' },
     input: { color: SC.ink, backgroundColor: SC.card, borderColor: SC.border, borderWidth: 1, borderRadius: 12, padding: 13, fontSize: 16, minHeight: 50 },
     inputLarge: { fontSize: 24, fontWeight: '700', minHeight: 58 },

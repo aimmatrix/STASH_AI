@@ -1,7 +1,10 @@
+// The header's DeleteButton (components/ui/ActionButtons) pulls in native clipboard and haptics.
+jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn() }));
+jest.mock('expo-haptics', () => ({ impactAsync: jest.fn(() => Promise.resolve()), notificationAsync: jest.fn(() => Promise.resolve()), selectionAsync: jest.fn(() => Promise.resolve()), ImpactFeedbackStyle: {}, NotificationFeedbackType: {} }));
 /** Regressions from the 2026-09-15 shopping-list stress test (editor-level). */
 jest.mock('@react-navigation/native', () => ({ useFocusEffect: () => {} }));
 import React from 'react';
-import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import ShoppingListEditor from '../app/shopping-lists/[id]';
 import { shoppingAtlasPrompt, shoppingAtlasRefreshPrompt, type ShoppingList } from '../lib/shoppingLists';
 const mockSave = jest.fn();
@@ -99,16 +102,72 @@ it('13 marks an item bought in one tap and keeps what was paid optional', async 
     expect(ui.getByText('Not saved yet')).toBeTruthy();
     expect(ui.getByText(/Add what you paid for 1 bought item/)).toBeTruthy();
 });
-it('14 deletes an archived list only after confirmation', async () => {
+it.each([
+    ['active', {}],
+    ['completed', { completed_at: '2026-09-24T12:00:00Z' }],
+    ['archived', { archived: true }],
+    ['empty', { items: [] }],
+])('14 deletes a %s list only after confirmation without archiving first', async (_status, patch) => {
     mockParams = { id: 'list-1' };
-    mockFetch.mockResolvedValue(savedRow({ archived: true }));
+    mockFetch.mockResolvedValue(savedRow(patch));
     const ui = render(<ShoppingListEditor />);
     await waitFor(() => expect(ui.getByLabelText('Delete list')).toBeTruthy());
     fireEvent.press(ui.getByLabelText('Delete list'));
+    expect(ui.getByText('Delete “School”?')).toBeTruthy();
+    expect(ui.getByText('This removes the list for good. Nothing else in the app changes.')).toBeTruthy();
     expect(mockDelete).not.toHaveBeenCalled();
-    fireEvent.press(ui.getByLabelText('Delete for good'));
+    fireEvent.press(ui.getByLabelText('Delete'));
     await waitFor(() => expect(mockDelete).toHaveBeenCalledWith('user-1', 'list-1'));
     expect(mockDismissTo).toHaveBeenCalledWith('/shopping-lists');
+    expect(mockSave).not.toHaveBeenCalled();
+});
+it('keeps unsaved edits when cancelling deletion and can delete without saving them', async () => {
+    mockParams = { id: 'list-1' };
+    mockFetch.mockResolvedValue(savedRow());
+    const ui = render(<ShoppingListEditor />);
+    await waitFor(() => expect(ui.getByLabelText('Delete list')).toBeTruthy());
+    fireEvent.changeText(ui.getByLabelText('List name'), 'Updated school shop');
+    fireEvent.changeText(ui.getByLabelText('Add an item'), 'Milk');
+    fireEvent.press(ui.getByLabelText('Delete list'));
+    fireEvent.press(ui.getByLabelText('Keep it'));
+    expect(ui.queryByText('Delete “School”?')).toBeNull();
+    expect(ui.getByLabelText('List name').props.value).toBe('Updated school shop');
+    expect(ui.getByLabelText('Add an item').props.value).toBe('Milk');
+    expect(mockDelete).not.toHaveBeenCalled();
+    expect(mockDismissTo).not.toHaveBeenCalled();
+    fireEvent.press(ui.getByLabelText('Delete list'));
+    fireEvent.press(ui.getByLabelText('Delete'));
+    await waitFor(() => expect(mockDismissTo).toHaveBeenCalledWith('/shopping-lists'));
+    expect(mockDelete).toHaveBeenCalledTimes(1);
+    expect(mockSave).not.toHaveBeenCalled();
+});
+it('does not offer deletion until a new draft is saved', async () => {
+    const ui = await startDraft();
+    expect(ui.queryByLabelText('Delete list')).toBeNull();
+    fireEvent.changeText(ui.getByLabelText('Budget (GBP)'), '30');
+    fireEvent.press(ui.getByLabelText('Save list'));
+    await waitFor(() => expect(ui.getByLabelText('Delete list')).toBeTruthy());
+});
+it('disables deletion while pending and keeps the list available after failure for a retry', async () => {
+    mockParams = { id: 'list-1' };
+    mockFetch.mockResolvedValue(savedRow());
+    let rejectDelete!: (error: Error) => void;
+    mockDelete.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectDelete = reject; }));
+    const ui = render(<ShoppingListEditor />);
+    await waitFor(() => expect(ui.getByLabelText('Delete list')).toBeTruthy());
+    fireEvent.press(ui.getByLabelText('Delete list'));
+    fireEvent.press(ui.getByLabelText('Delete'));
+    expect(ui.getByLabelText('Delete list')).toBeDisabled();
+    fireEvent.press(ui.getByLabelText('Delete list'));
+    expect(ui.queryByText('Delete “School”?')).toBeNull();
+    await act(async () => { rejectDelete(new Error('This list was not deleted. Check your connection and try again.')); });
+    expect(ui.getByText('This list was not deleted. Check your connection and try again.')).toBeTruthy();
+    expect(ui.getByLabelText('List name').props.value).toBe('School');
+    expect(mockDismissTo).not.toHaveBeenCalled();
+    fireEvent.press(ui.getByLabelText('Delete list'));
+    fireEvent.press(ui.getByLabelText('Delete'));
+    await waitFor(() => expect(mockDismissTo).toHaveBeenCalledWith('/shopping-lists'));
+    expect(mockDelete).toHaveBeenCalledTimes(2);
 });
 it('15 keeps the last valid budget while a decimal is being typed', async () => {
     const ui = await startDraft();
@@ -126,7 +185,7 @@ it('16 shows one primary action at a time: Save while editing, the next step onc
     fireEvent.changeText(ui.getByLabelText('List name'), 'School run');
     expect(ui.getByLabelText('Save list')).toBeTruthy();
     expect(ui.queryByLabelText('Mark list as done')).toBeNull();
-    expect(ui.queryByLabelText('Archive list')).toBeNull();   // secondary actions hide while there are unsaved edits
+    expect(ui.queryByLabelText('Archive list')).toBeNull();   // archiving still requires saved edits
 });
 it('16 does not offer to plan with Atlas a list Atlas already planned and priced', async () => {
     mockParams = { id: 'msg-1', proposal: JSON.stringify({ kind: 'shopping_list', list_id: null, revision: null, plan: aiPlan(2) }) };
@@ -210,4 +269,52 @@ it('18 both estimate buttons still ask Atlas for the missing prices', async () =
     fireEvent.press(shop.getByLabelText('Estimate missing prices with Atlas'));
     await waitFor(() => expect(mockReplace).toHaveBeenCalledTimes(2));
     expect(mockReplace.mock.calls[1][0].params.ask).toBe(shoppingAtlasPrompt(partlyBought as unknown as ShoppingList));
+});
+
+it('keeps all 100 items and the rejected quick-add draft when the list reaches capacity', async () => {
+    const ui = render(<ShoppingListEditor />);
+    await waitFor(() => expect(ui.getByLabelText('List name')).toBeTruthy());
+    fireEvent.changeText(ui.getByLabelText('List name'), 'Large shop');
+    fireEvent.changeText(ui.getByLabelText('Budget (GBP)'), '300');
+    fireEvent.changeText(ui.getByLabelText('Add an item'), Array.from({ length: 100 }, (_, index) => `Item ${index + 1}`).join(', '));
+    fireEvent.press(ui.getByLabelText('Add to list'));
+    expect(ui.getAllByRole('checkbox')).toHaveLength(100);
+    fireEvent.changeText(ui.getByLabelText('Add an item'), 'One too many');
+    fireEvent.press(ui.getByLabelText('Add to list'));
+    expect(ui.getByText('Each list can hold up to 100 items.')).toBeTruthy();
+    expect(ui.getByLabelText('Add an item').props.value).toBe('One too many');
+    fireEvent.press(ui.getByLabelText('Save list'));
+    expect(mockSave).not.toHaveBeenCalled();
+    fireEvent.changeText(ui.getByLabelText('Add an item'), '');
+    fireEvent.press(ui.getByLabelText('Save list'));
+    await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1));
+    expect(mockSave.mock.calls[0][2].items).toHaveLength(100);
+});
+
+it('disables item mutations for accessibility while saving a list', async () => {
+    mockParams = { id: 'list-1' };
+    mockFetch.mockResolvedValue(savedRow());
+    mockSave.mockReturnValue(new Promise(() => {}));
+    const ui = render(<ShoppingListEditor />);
+    await waitFor(() => expect(ui.getByLabelText('Edit Books')).toBeTruthy());
+    fireEvent.changeText(ui.getByLabelText('List name'), 'School run');
+    fireEvent.press(ui.getByLabelText('Save list'));
+    expect(ui.getByLabelText('Edit Books')).toBeDisabled();
+    expect(ui.getByLabelText('Mark Books bought')).toBeDisabled();
+    fireEvent.press(ui.getByLabelText('Mark Books bought'));
+    expect(ui.getByLabelText('Mark Books bought').props.accessibilityState.checked).toBe(false);
+});
+
+it('preserves the precise estimated unit price when editing only an item name', async () => {
+    mockParams = { id: 'list-1' };
+    mockFetch.mockResolvedValue(savedRow({ items: [{ ...aiPlan(10 / 3).items[0] }] }));
+    const ui = render(<ShoppingListEditor />);
+    await waitFor(() => expect(ui.getByLabelText('Edit Books')).toBeTruthy());
+    fireEvent.press(ui.getByLabelText('Edit Books'));
+    expect(ui.getByLabelText('Estimated price each (GBP)').props.value).toBe('3.33');
+    fireEvent.changeText(ui.getByLabelText('Name'), 'School books');
+    fireEvent.press(ui.getByLabelText('Save item'));
+    fireEvent.press(ui.getByLabelText('Save list'));
+    await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1));
+    expect(mockSave.mock.calls[0][2].items[0].estimated_unit_price).toBe(10 / 3);
 });

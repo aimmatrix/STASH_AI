@@ -1,7 +1,11 @@
+// The header's DeleteButton (components/ui/ActionButtons) pulls in native clipboard and haptics.
+jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn() }));
+jest.mock('expo-haptics', () => ({ impactAsync: jest.fn(() => Promise.resolve()), notificationAsync: jest.fn(() => Promise.resolve()), selectionAsync: jest.fn(() => Promise.resolve()), ImpactFeedbackStyle: {}, NotificationFeedbackType: {} }));
 jest.mock('@react-navigation/native', () => ({ useFocusEffect: () => {} }));
 import React from 'react';
-import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
 import ShoppingListEditor from '../app/shopping-lists/[id]';
+import { ShoppingCompletionModal } from '../components/shopping/ShoppingCompletionModal';
 const mockPush = jest.fn();
 const mockReplace = jest.fn();
 const mockDismissTo = jest.fn();
@@ -258,7 +262,7 @@ it('saves archived edits before offering restoration', async () => {
     await waitFor(() => expect(ui.getByLabelText('Restore list')).toBeTruthy());
     fireEvent.changeText(ui.getByLabelText('List name'), 'Old school list');
     expect(ui.queryByLabelText('Restore list')).toBeNull();
-    expect(ui.queryByLabelText('Delete list')).toBeNull();
+    expect(ui.getByLabelText('Delete list')).toBeTruthy();
     fireEvent.press(ui.getByLabelText('Save list'));
     await waitFor(() => expect(ui.getByLabelText('Restore list')).toBeTruthy());
     expect(mockSave.mock.calls[0][4]).toBe(true);
@@ -281,4 +285,43 @@ it('finishes a saved list by collecting paid prices, loyalty use and anonymous s
     expect(mockComplete).toHaveBeenCalledWith('user-1', expect.objectContaining({ id: 'list-1' }),
         expect.objectContaining({ items: [expect.objectContaining({ actual_total: 25 })] }), true, 'Clubcard', true);
     expect(ui.getByText('Loyalty card used · Clubcard')).toBeTruthy();
+});
+
+it('keeps completion failures in the open review and preserves entered prices for retry', async () => {
+    mockParams = { id: 'list-1' };
+    mockComplete.mockRejectedValueOnce(new Error('Check your connection and try again.'));
+    const ui = render(<ShoppingListEditor />);
+    await waitFor(() => expect(ui.getByLabelText('Mark list as done')).toBeTruthy());
+    fireEvent.press(ui.getByLabelText('Mark list as done'));
+    const review = within(ui.UNSAFE_getByType(ShoppingCompletionModal));
+    fireEvent.press(review.getByLabelText('Mark Books bought'));
+    fireEvent.changeText(ui.getByLabelText('Paid for Books (GBP)'), '24.50');
+    fireEvent.press(ui.getByLabelText('Finish list'));
+    await waitFor(() => expect(review.getByText('Check your connection and try again.')).toBeTruthy());
+    expect(ui.getByLabelText('Paid for Books (GBP)').props.value).toBe('24.50');
+    fireEvent.press(ui.getByLabelText('Finish list'));
+    await waitFor(() => expect(ui.getByLabelText('Use this list again')).toBeTruthy());
+    expect(mockComplete).toHaveBeenCalledTimes(2);
+    expect(mockComplete.mock.calls[1][2].items[0].actual_total).toBe(24.5);
+});
+
+it('does not overwrite a new account list when an earlier completion finishes late', async () => {
+    mockParams = { id: 'list-1' };
+    let resolveCompletion!: (data: unknown) => void;
+    mockComplete.mockImplementationOnce(() => new Promise(resolve => { resolveCompletion = resolve; }));
+    const ui = render(<ShoppingListEditor />);
+    await waitFor(() => expect(ui.getByLabelText('Mark list as done')).toBeTruthy());
+    fireEvent.press(ui.getByLabelText('Mark list as done'));
+    const review = within(ui.UNSAFE_getByType(ShoppingCompletionModal));
+    fireEvent.press(review.getByLabelText('Mark Books bought'));
+    fireEvent.changeText(ui.getByLabelText('Paid for Books (GBP)'), '25');
+    fireEvent.press(ui.getByLabelText('Finish list'));
+    await waitFor(() => expect(mockComplete).toHaveBeenCalledTimes(1));
+    mockFetch.mockResolvedValue({ ...row, name: 'Second account list' });
+    mockAuth.user = { id: 'user-2' };
+    ui.rerender(<ShoppingListEditor />);
+    await act(async () => {});
+    await act(async () => { resolveCompletion({ ...row, name: 'Private first account list', completed_at: '2026-09-19T12:00:00Z' }); });
+    expect(ui.getByLabelText('List name').props.value).toBe('Second account list');
+    expect(ui.queryByLabelText('Use this list again')).toBeNull();
 });
