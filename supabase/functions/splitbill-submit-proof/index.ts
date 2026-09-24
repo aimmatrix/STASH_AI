@@ -172,7 +172,11 @@ Deno.serve(async (req: Request) => {
         };
 
         const rec: Record<string, unknown> = { proof_status: 'submitted', settle_rail: rail };
-        if (haveProofPath) rec.proof_url = proofPath;
+        // ALWAYS written, like pending_amount below: a claim with no
+        // screenshot must not inherit the last one (a rejected screenshot, or
+        // an earlier instalment's), which the organiser's Confirm screen would
+        // otherwise show as evidence for this claim.
+        rec.proof_url = haveProofPath ? proofPath : null;
         if (ref && !(row as { payment_reference?: string | null }).payment_reference) {
             rec.payment_reference = ref;
         }
