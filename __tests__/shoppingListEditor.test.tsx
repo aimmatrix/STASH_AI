@@ -222,7 +222,7 @@ it('keeps a saved zero budget as an explicit zero when reopened', async () => {
 it('saves items still in the add box and protects them when navigating back', async () => {
     mockParams = { id: 'list-1' };
     const ui = render(<ShoppingListEditor />);
-    await waitFor(() => expect(ui.getByLabelText('Plan with Atlas')).toBeTruthy());
+    await waitFor(() => expect(ui.getByLabelText('Mark list as done')).toBeTruthy());
     fireEvent.changeText(ui.getByLabelText('Add an item'), '2 milk, Bread');
     expect(ui.getByLabelText('Save list')).toBeTruthy();
     fireEvent.press(ui.getByLabelText('Back to shopping lists'));
@@ -240,7 +240,7 @@ it('retains pending quick-add text after a failed save and saves it only once on
     mockParams = { id: 'list-1' };
     mockSave.mockRejectedValueOnce(new Error('Your list was not saved.'));
     const ui = render(<ShoppingListEditor />);
-    await waitFor(() => expect(ui.getByLabelText('Plan with Atlas')).toBeTruthy());
+    await waitFor(() => expect(ui.getByLabelText('Mark list as done')).toBeTruthy());
     fireEvent.changeText(ui.getByLabelText('Add an item'), '2 milk');
     fireEvent.press(ui.getByLabelText('Save list'));
     await waitFor(() => expect(ui.getByText('Your list was not saved.')).toBeTruthy());

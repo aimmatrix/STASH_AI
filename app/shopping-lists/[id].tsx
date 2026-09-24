@@ -253,8 +253,11 @@ export default function ShoppingListEditor() {
     const primary = dirty || !saved ? { label: busy ? 'Saving…' : 'Save list', onPress: () => { void save(); } }
         : saved.archived ? { label: 'Restore list', onPress: () => { void save(false); } }
         : saved.completed_at ? { label: busy ? 'Creating…' : 'Use this list again', onPress: () => { void reuse(); } }
-        : summary.purchasedCount > 0 ? { label: 'Mark list as done', onPress: () => setFinishing(true) }
-        : { label: summary.unknown > 0 ? 'Estimate prices with Atlas' : 'Plan with Atlas', onPress: () => { void askAtlas(); } };
+        // Atlas is only the next step while prices are missing. A priced list
+        // (the one Atlas just made, say) is already planned: next is the shop.
+        : summary.purchasedCount === 0 && summary.unknown > 0 ? { label: 'Estimate prices with Atlas', onPress: () => { void askAtlas(); } }
+        : plan.items.length > 0 ? { label: 'Mark list as done', onPress: () => setFinishing(true) }
+        : null;
     return <SafeAreaView style={ss.screen}>
         <Stack.Screen options={{ headerShown: false, gestureEnabled: !dirty }} />
         <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -319,16 +322,16 @@ export default function ShoppingListEditor() {
                         {!plan.items.length && <Text style={ss.hint}>Type what you need and tap +. Prices are optional. Atlas can fill them in later.</Text>}
                     </View>
                     {saved && !saved.archived && !dirty && <Pressable accessibilityRole="button" accessibilityLabel={t('Archive list')} disabled={busy} onPress={() => { void save(true); }}><Text style={ss.link}>Archive list</Text></Pressable>}
-                    {saved && !saved.archived && !saved.completed_at && !dirty && summary.purchasedCount === 0 && plan.items.length > 0 &&
+                    {saved && !saved.archived && !saved.completed_at && !dirty && summary.purchasedCount === 0 && summary.unknown > 0 &&
                         <Pressable accessibilityRole="button" accessibilityLabel={t('Mark list as done')} disabled={busy} onPress={() => setFinishing(true)}><Text style={ss.link}>Finished shopping? Mark list as done</Text></Pressable>}
                     {saved?.archived && !dirty && <Pressable accessibilityRole="button" accessibilityLabel={t('Delete list')} disabled={busy} onPress={() => setConfirmingDelete(true)}><Text style={[ss.link, { color: SC.red }]}>Delete list</Text></Pressable>}
                 </View>
             </ScrollView>
-            <View style={ss.footer}>
+            {(error || primary) && <View style={ss.footer}>
                 {error && <Text accessibilityRole="alert" style={ss.error}>{error}</Text>}
                 {error && saved && <ShoppingButton label="Reload saved list" secondary disabled={busy} onPress={() => dirty ? (setReloadRequested(true), setLeaving(true)) : void load(true)} />}
-                <ShoppingButton label={primary.label} disabled={busy} onPress={primary.onPress} />
-            </View>
+                {primary && <ShoppingButton label={primary.label} disabled={busy} onPress={primary.onPress} />}
+            </View>}
         </KeyboardAvoidingView>
         <Modal visible={item !== null} animationType="slide" onRequestClose={() => setItem(null)}>
             <SafeAreaView style={ss.screen}><KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}><ScrollView contentContainerStyle={[ss.content, { paddingTop: insets.top + 20 }]} keyboardShouldPersistTaps="handled">

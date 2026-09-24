@@ -116,16 +116,42 @@ it('15 keeps the last valid budget while a decimal is being typed', async () => 
     expect(ui.getByText(/of £200.00/)).toBeTruthy();
     expect(ui.queryByText(/of £0.00/)).toBeNull();
 });
-it('16 shows one primary action at a time: Save while editing, Atlas once saved', async () => {
+it('16 shows one primary action at a time: Save while editing, the next step once saved', async () => {
     mockParams = { id: 'list-1' };
     mockFetch.mockResolvedValue(savedRow());
     const ui = render(<ShoppingListEditor />);
-    await waitFor(() => expect(ui.getByLabelText('Plan with Atlas')).toBeTruthy());
+    await waitFor(() => expect(ui.getByLabelText('Mark list as done')).toBeTruthy());   // getBy: exactly one, no duplicate link
     expect(ui.queryByLabelText('Save list')).toBeNull();
     fireEvent.changeText(ui.getByLabelText('List name'), 'School run');
     expect(ui.getByLabelText('Save list')).toBeTruthy();
-    expect(ui.queryByLabelText('Plan with Atlas')).toBeNull();
+    expect(ui.queryByLabelText('Mark list as done')).toBeNull();
     expect(ui.queryByLabelText('Archive list')).toBeNull();   // secondary actions hide while there are unsaved edits
+});
+it('16 does not offer to plan with Atlas a list Atlas already planned and priced', async () => {
+    mockParams = { id: 'msg-1', proposal: JSON.stringify({ kind: 'shopping_list', list_id: null, revision: null, plan: aiPlan(2) }) };
+    const ui = render(<ShoppingListEditor />);
+    await waitFor(() => expect(ui.getByText('ATLAS MADE THIS LIST')).toBeTruthy());
+    fireEvent.press(ui.getByLabelText('Save list'));
+    await waitFor(() => expect(ui.getByLabelText('Mark list as done')).toBeTruthy());
+    expect(ui.queryByText(/with Atlas/)).toBeNull();
+    fireEvent.press(ui.getByLabelText('Mark list as done'));
+    expect(ui.getByText('Finish this shop')).toBeTruthy();
+    expect(mockReplace).not.toHaveBeenCalled();   // never sent back to Atlas
+});
+it('16 offers Atlas only while prices are missing, and nothing at all for an empty list', async () => {
+    mockParams = { id: 'list-1' };
+    const unpriced = savedRow();
+    unpriced.items = [{ ...unpriced.items[0], estimated_unit_price: null as unknown as number }];
+    mockFetch.mockResolvedValue(unpriced);
+    const ui = render(<ShoppingListEditor />);
+    await waitFor(() => expect(ui.getByLabelText('Estimate prices with Atlas')).toBeTruthy());
+    expect(ui.getByText('Finished shopping? Mark list as done')).toBeTruthy();
+    ui.unmount();
+    mockFetch.mockResolvedValue(savedRow({ items: [] }));
+    const empty = render(<ShoppingListEditor />);
+    await waitFor(() => expect(empty.getByText('Items')).toBeTruthy());
+    expect(empty.queryByText(/with Atlas/)).toBeNull();
+    expect(empty.queryByLabelText('Mark list as done')).toBeNull();
 });
 it('17 returns directly to the canonical list screen from a clean editor', async () => {
     mockParams = { id: 'list-1' };
