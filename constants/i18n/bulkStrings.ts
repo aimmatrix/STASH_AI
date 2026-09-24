@@ -5074,7 +5074,7 @@ export const BULK_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, stri
     "We couldn\\": "Nous ne pouvions pas\\",
     "We set up a starter budget": "Nous avons configuré un budget de démarrage",
     "We'll remind you 3 days and 1 day before it ends.": "Nous te rappellerons 3 jours et 1 jour avant la fin.",
-    "We're finalising our Open Banking approval with TrueLayer. In the meantime, you can track cards + accounts manually below.": "Nous finalistons notre approbation Open Banking avec TrueLayer. En attendant, tu peux suivre les cartes + comptes manuellement ci-dessous.",
+    "We're finalising our Open Banking approval with TrueLayer. In the meantime, you can track cards + accounts manually below.": "Nous finalisons notre approbation Open Banking avec TrueLayer. En attendant, tu peux suivre les cartes + comptes manuellement ci-dessous.",
     "We've sent a verification link to": "Nous avons envoyé un lien de vérification à",
     "Weekly Allowance": "Allocation hebdomadaire",
     "Weekly Budgets": "Budgets hebdomadaires",
