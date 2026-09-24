@@ -7,7 +7,7 @@
 // Shopping-only sources belong here. autoStrings.ts merges this table after
 // the generic ones and there is one translation per English source, so a
 // generic source here ('Done', 'Save', 'Try again') would re-translate it
-// across the whole app. Guarded by __tests__/shoppingI18nGenericKeys.test.ts.
+// across the whole app. Guarded by __tests__/i18nFeatureModuleGenericKeys.test.ts.
 
 import type { LanguageCode } from './languages';
 

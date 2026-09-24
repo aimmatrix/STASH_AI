@@ -16,7 +16,6 @@ export const SOLON_METHOD_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
   ar: {
     "{amount} at {merchant}": "{amount} لدى {merchant}",
     "Solon flagged it": "رصدها Solon",
-    "Call Solon": "اتصل بـ Solon",
     "Text instead": "راسله بدلًا",
     "Always use my choice": "استخدم اختياري دائمًا",
     "Solon flagged spending": "الإنفاق الذي يرصده Solon",
@@ -27,7 +26,6 @@ export const SOLON_METHOD_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
   de: {
     "{amount} at {merchant}": "{amount} bei {merchant}",
     "Solon flagged it": "Von Solon markiert",
-    "Call Solon": "Solon anrufen",
     "Text instead": "Lieber schreiben",
     "Always use my choice": "Meine Wahl immer nutzen",
     "Solon flagged spending": "Von Solon markierte Ausgaben",
@@ -38,7 +36,6 @@ export const SOLON_METHOD_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
   fr: {
     "{amount} at {merchant}": "{amount} chez {merchant}",
     "Solon flagged it": "Signalé par Solon",
-    "Call Solon": "Appeler Solon",
     "Text instead": "Écrire plutôt",
     "Always use my choice": "Toujours utiliser mon choix",
     "Solon flagged spending": "Dépenses signalées par Solon",
@@ -49,7 +46,6 @@ export const SOLON_METHOD_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
   es: {
     "{amount} at {merchant}": "{amount} en {merchant}",
     "Solon flagged it": "Solon lo marcó",
-    "Call Solon": "Llamar a Solon",
     "Text instead": "Mejor por chat",
     "Always use my choice": "Usar siempre mi elección",
     "Solon flagged spending": "Gastos marcados por Solon",
@@ -60,7 +56,6 @@ export const SOLON_METHOD_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
   it: {
     "{amount} at {merchant}": "{amount} da {merchant}",
     "Solon flagged it": "Segnalato da Solon",
-    "Call Solon": "Chiama Solon",
     "Text instead": "Meglio in chat",
     "Always use my choice": "Usa sempre la mia scelta",
     "Solon flagged spending": "Spese segnalate da Solon",
@@ -71,7 +66,6 @@ export const SOLON_METHOD_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
   nl: {
     "{amount} at {merchant}": "{amount} bij {merchant}",
     "Solon flagged it": "Gemarkeerd door Solon",
-    "Call Solon": "Bel Solon",
     "Text instead": "Liever chatten",
     "Always use my choice": "Altijd mijn keuze gebruiken",
     "Solon flagged spending": "Door Solon gemarkeerde uitgaven",
@@ -84,7 +78,6 @@ export const SOLON_METHOD_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     // token can't carry — so the title reorders to "MERCHANT — £X" instead.
     "{amount} at {merchant}": "{merchant} — {amount}",
     "Solon flagged it": "Solon işaretledi",
-    "Call Solon": "Solon'u ara",
     "Text instead": "Mesaj yaz",
     "Always use my choice": "Seçimimi hep kullan",
     "Solon flagged spending": "Solon'un işaretlediği harcamalar",

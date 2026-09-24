@@ -8,6 +8,7 @@
  * into each translation verbatim.
  */
 
+import { getAutoTranslations } from '../constants/i18n/autoStrings';
 import { GIVEAWAY_TRANSLATIONS } from '../constants/i18n/giveawayStrings';
 import { SUPPORTED_LANGUAGE_CODES } from '../constants/i18n/languages';
 
@@ -19,13 +20,10 @@ const ENGLISH_KEYS = [
     "Pick the colour you'd want. Every day you log a spend is a ticket.",
     "Silver",
     "Blush",
-    "Indigo",
     "Citrus",
     "16+. By entering you accept the giveaway terms.",
     "Choose a colour",
     "Enter with {colour}",
-    "Maybe later",
-    "Something went wrong",
     "You're in — {n} points",
     "MacBook Neo giveaway",
     "Pick your colour to enter",
@@ -65,7 +63,6 @@ const ENGLISH_KEYS = [
     "How it works",
     "Invite a friend — +{n} points",
     "Leaderboard",
-    "Log a spend",
     "No entries yet — be the first.",
     "Pick your colour",
     "Queue clear — nothing here.",
@@ -114,7 +111,6 @@ const ENGLISH_KEYS = [
     "Import a statement or link a bank",
     "Set a monthly budget",
     "Create a goal with a target date",
-    "Turn on notifications",
     "{k} of {n} done",
     "{n}-day streak",
     "+{b} bonus at day {m}",
@@ -129,8 +125,13 @@ const ENGLISH_KEYS = [
     "Bonus points at 7, 14 and 30-day streaks",
 ];
 
+// The giveaway renders these too, but they are app-wide words, so their
+// translation lives in the generic tables, never in this module
+// (__tests__/i18nFeatureModuleGenericKeys.test.ts).
+const SHARED_KEYS = ["Indigo", "Maybe later", "Something went wrong", "Log a spend", "Turn on notifications"];
+
 // Exact count so a silently dropped/duplicated key fails loudly.
-const EXPECTED_KEY_COUNT = 113;
+const EXPECTED_KEY_COUNT = 108;
 
 // Tokens that must survive verbatim into every translation whenever the
 // English source string contains them.
@@ -149,6 +150,16 @@ describe('giveaway translations', () => {
             const keys = Object.keys(table);
             expect(keys.length).toBe(EXPECTED_KEY_COUNT);
             expect(new Set(keys)).toEqual(new Set(ENGLISH_KEYS));
+        }
+    });
+
+    it('translates the shared strings through the generic tables', () => {
+        for (const code of LANGS) {
+            const table = getAutoTranslations(code);
+            for (const src of SHARED_KEYS) {
+                expect({ code, src, inModule: src in (GIVEAWAY_TRANSLATIONS[code] ?? {}) }).toEqual({ code, src, inModule: false });
+                expect(table[src]?.trim()).toBeTruthy();
+            }
         }
     });
 

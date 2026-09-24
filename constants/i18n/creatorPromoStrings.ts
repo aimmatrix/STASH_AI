@@ -115,8 +115,6 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
       'هل لديك رمز؟',
     'From a friend, or a creator':
       'من صديق أو من منشئ محتوى',
-    'Your code':
-      'الرمز الخاص بك',
     "A friend's invite code, or a creator code for a free month of Pro. We'll work out which it is and keep it with your plan while you create your account.":
       'رمز دعوة من صديق، أو رمز منشئ محتوى للحصول على شهر مجاني من Pro. سنحدد نوعه ونحتفظ به مع خطتك أثناء إنشاء حسابك.',
     'Codes are at least 4 characters. Check it, or leave it blank to continue.':
@@ -231,19 +229,15 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Your store is still processing this purchase. Check back in a few minutes.':
       'لا يزال متجرك يعالج عملية الشراء هذه. تحقق مرة أخرى بعد بضع دقائق.',
     week: 'أسبوع',
-    month: 'شهر',
     '2 months': 'شهرين',
     '3 months': '3 أشهر',
     '6 months': '6 أشهر',
-    year: 'سنة',
   },
   de: {
     'Have a code?':
       'Hast du einen Code?',
     'From a friend, or a creator':
       'Von einer Freundin, einem Freund oder einem Creator',
-    'Your code':
-      'Dein Code',
     "A friend's invite code, or a creator code for a free month of Pro. We'll work out which it is and keep it with your plan while you create your account.":
       'Ein Einladungscode von Freunden oder ein Creator-Code für 1 Gratismonat Pro. Wir erkennen, welcher es ist, und behalten ihn bei deinem Plan, während du dein Konto erstellst.',
     'Codes are at least 4 characters. Check it, or leave it blank to continue.':
@@ -356,19 +350,15 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Your store is still processing this purchase. Check back in a few minutes.':
       'Dein Store verarbeitet diesen Kauf noch. Prüfe ihn in ein paar Minuten erneut.',
     week: 'Woche',
-    month: 'Monat',
     '2 months': '2 Monate',
     '3 months': '3 Monate',
     '6 months': '6 Monate',
-    year: 'Jahr',
   },
   fr: {
     'Have a code?':
       'Tu as un code ?',
     'From a friend, or a creator':
       'D’un ami ou d’un créateur',
-    'Your code':
-      'Ton code',
     "A friend's invite code, or a creator code for a free month of Pro. We'll work out which it is and keep it with your plan while you create your account.":
       'Un code d’invitation d’un ami, ou un code créateur pour 1 mois de Pro offert. Nous déterminons lequel c’est et le conservons avec ton plan pendant la création de ton compte.',
     'Codes are at least 4 characters. Check it, or leave it blank to continue.':
@@ -480,19 +470,15 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Your store is still processing this purchase. Check back in a few minutes.':
       'Votre store traite encore cet achat. Vérifiez à nouveau dans quelques minutes.',
     week: 'semaine',
-    month: 'mois',
     '2 months': '2 mois',
     '3 months': '3 mois',
     '6 months': '6 mois',
-    year: 'an',
   },
   es: {
     'Have a code?':
       '¿Tienes un código?',
     'From a friend, or a creator':
       'De una amistad o de un creador',
-    'Your code':
-      'Tu código',
     "A friend's invite code, or a creator code for a free month of Pro. We'll work out which it is and keep it with your plan while you create your account.":
       'Un código de invitación de una amistad, o un código de creador para 1 mes de Pro gratis. Averiguamos cuál es y lo guardamos con tu plan mientras creas tu cuenta.',
     'Codes are at least 4 characters. Check it, or leave it blank to continue.':
@@ -603,19 +589,15 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Your store is still processing this purchase. Check back in a few minutes.':
       'Tu tienda aún está procesando esta compra. Vuelve a comprobarlo en unos minutos.',
     week: 'semana',
-    month: 'mes',
     '2 months': '2 meses',
     '3 months': '3 meses',
     '6 months': '6 meses',
-    year: 'año',
   },
   it: {
     'Have a code?':
       'Hai un codice?',
     'From a friend, or a creator':
       'Da un amico o da un creator',
-    'Your code':
-      'Il tuo codice',
     "A friend's invite code, or a creator code for a free month of Pro. We'll work out which it is and keep it with your plan while you create your account.":
       'Un codice invito di un amico, o un codice creator per 1 mese di Pro gratis. Capiamo noi quale sia e lo conserviamo con il tuo piano mentre crei il tuo account.',
     'Codes are at least 4 characters. Check it, or leave it blank to continue.':
@@ -726,19 +708,15 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Your store is still processing this purchase. Check back in a few minutes.':
       'Il tuo store sta ancora elaborando questo acquisto. Controlla di nuovo tra qualche minuto.',
     week: 'settimana',
-    month: 'mese',
     '2 months': '2 mesi',
     '3 months': '3 mesi',
     '6 months': '6 mesi',
-    year: 'anno',
   },
   nl: {
     'Have a code?':
       'Heb je een code?',
     'From a friend, or a creator':
       'Van een vriend of van een creator',
-    'Your code':
-      'Jouw code',
     "A friend's invite code, or a creator code for a free month of Pro. We'll work out which it is and keep it with your plan while you create your account.":
       'Een uitnodigingscode van een vriend, of een creator-code voor 1 gratis maand Pro. Wij zoeken uit welke het is en bewaren hem bij je plan terwijl je je account aanmaakt.',
     'Codes are at least 4 characters. Check it, or leave it blank to continue.':
@@ -851,19 +829,15 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Your store is still processing this purchase. Check back in a few minutes.':
       'Je store verwerkt deze aankoop nog. Controleer het over een paar minuten opnieuw.',
     week: 'week',
-    month: 'maand',
     '2 months': '2 maanden',
     '3 months': '3 maanden',
     '6 months': '6 maanden',
-    year: 'jaar',
   },
   tr: {
     'Have a code?':
       'Kodun var mı?',
     'From a friend, or a creator':
       'Bir arkadaştan ya da bir içerik üreticisinden',
-    'Your code':
-      'Kodun',
     "A friend's invite code, or a creator code for a free month of Pro. We'll work out which it is and keep it with your plan while you create your account.":
       'Bir arkadaşının davet kodu ya da 1 ay ücretsiz Pro için içerik üreticisi kodu. Hangisi olduğunu biz anlarız ve hesabını oluştururken planınla birlikte saklarız.',
     'Codes are at least 4 characters. Check it, or leave it blank to continue.':
@@ -973,10 +947,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Your store is still processing this purchase. Check back in a few minutes.':
       'Mağazan bu satın alma işlemini hâlâ işliyor. Birkaç dakika sonra tekrar kontrol et.',
     week: 'hafta',
-    month: 'ay',
     '2 months': '2 ay',
     '3 months': '3 ay',
     '6 months': '6 ay',
-    year: 'yıl',
   },
 };

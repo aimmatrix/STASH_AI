@@ -63,6 +63,11 @@ import { ATLAS_ACTION_TRANSLATIONS } from './atlasActionStrings';
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
  * curated → bulk → supplemental → dialog (later Object.assign wins).
+ *
+ * The feature modules after step 4 may only ADD sources. A generic source in a
+ * feature module would re-translate it app-wide, because there is one
+ * translation per English source; better wording goes into the generic table
+ * instead (__tests__/i18nFeatureModuleGenericKeys.test.ts).
  */
 function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // English is the source language: nothing to translate to.

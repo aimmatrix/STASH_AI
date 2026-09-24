@@ -23,25 +23,15 @@ export const RETENTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<string,
     "Missing a feature I need": "تنقصه ميزة أحتاجها",
     "Found a better app": "وجدت تطبيقًا أفضل",
     "Bugs or technical problems": "أخطاء أو مشاكل تقنية",
-    "Other": "أخرى",
     "Privacy concerns": "مخاوف تتعلق بالخصوصية",
     "Not using the app": "لا أستخدم التطبيق",
     "Too complicated to use": "معقد جدًا في الاستخدام",
     "I have another account": "لدي حساب آخر",
     "Missing features I need": "تنقصه ميزات أحتاجها",
     // Survey chrome
-    "Cancel Stash Pro": "إلغاء Stash Pro",
-    "Before you cancel — what's the main reason? This is optional and helps us improve.":
-      "قبل أن تُلغي — ما السبب الرئيسي؟ هذا اختياري ويساعدنا على التحسّن.",
     "Continue to cancel": "المتابعة للإلغاء",
     "Keep my Pro": "الاحتفاظ بـ Pro",
-    "Before you go": "قبل أن تذهب",
-    "What's the main reason you're deleting your account? This is optional and helps us improve.":
-      "ما السبب الرئيسي لحذف حسابك؟ هذا اختياري ويساعدنا على التحسّن.",
     "Delete account": "حذف الحساب",
-    "Tell us more (optional)": "أخبرنا بالمزيد (اختياري)",
-    "Anything specific? (optional)": "هل هناك شيء محدد؟ (اختياري)",
-    "Cancel your Stash Pro subscription": "إلغاء اشتراكك في Stash Pro",
     // Save cards
     "Pro is free right now": "Pro مجاني الآن",
     "Everyone has full Pro free until 1 October — you will not be charged before then. Cancelling now just turns it off early.":
@@ -66,7 +56,6 @@ export const RETENTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<string,
     "Ask Atlas anything": "اسأل Atlas عن أي شيء",
     "Atlas knows every corner of the app — ask it how to do something in plain words and it will walk you there.":
       "يعرف Atlas كل زاوية في التطبيق — اسأله بكلماتك البسيطة كيف تفعل شيئًا وسيرشدك إليه.",
-    "Ask Atlas": "اسأل Atlas",
     "You can just sign out": "يمكنك ببساطة تسجيل الخروج",
     "If you have another account, signing out and back in with it keeps this one intact — deleting erases everything here forever.":
       "إذا كان لديك حساب آخر، فإن تسجيل الخروج والدخول به يبقي هذا الحساب سليمًا — أما الحذف فيمحو كل شيء هنا إلى الأبد.",
@@ -95,25 +84,15 @@ export const RETENTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<string,
     "Missing a feature I need": "Mir fehlt eine Funktion, die ich brauche",
     "Found a better app": "Bessere App gefunden",
     "Bugs or technical problems": "Fehler oder technische Probleme",
-    "Other": "Sonstiges",
     "Privacy concerns": "Datenschutzbedenken",
     "Not using the app": "Ich nutze die App nicht",
     "Too complicated to use": "Zu kompliziert in der Nutzung",
     "I have another account": "Ich habe ein weiteres Konto",
     "Missing features I need": "Mir fehlen Funktionen, die ich brauche",
     // Survey chrome
-    "Cancel Stash Pro": "Stash Pro kündigen",
-    "Before you cancel — what's the main reason? This is optional and helps us improve.":
-      "Bevor du kündigst — was ist der Hauptgrund? Das ist freiwillig und hilft uns, besser zu werden.",
     "Continue to cancel": "Weiter zur Kündigung",
     "Keep my Pro": "Pro behalten",
-    "Before you go": "Bevor du gehst",
-    "What's the main reason you're deleting your account? This is optional and helps us improve.":
-      "Was ist der Hauptgrund, warum du dein Konto löschst? Das ist freiwillig und hilft uns, besser zu werden.",
     "Delete account": "Konto löschen",
-    "Tell us more (optional)": "Erzähl uns mehr (optional)",
-    "Anything specific? (optional)": "Etwas Bestimmtes? (optional)",
-    "Cancel your Stash Pro subscription": "Dein Stash Pro-Abo kündigen",
     // Save cards
     "Pro is free right now": "Pro ist gerade kostenlos",
     "Everyone has full Pro free until 1 October — you will not be charged before then. Cancelling now just turns it off early.":
@@ -138,7 +117,6 @@ export const RETENTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<string,
     "Ask Atlas anything": "Frag Atlas alles",
     "Atlas knows every corner of the app — ask it how to do something in plain words and it will walk you there.":
       "Atlas kennt jeden Winkel der App — frag ihn in einfachen Worten, wie man etwas macht, und er führt dich dorthin.",
-    "Ask Atlas": "Atlas fragen",
     "You can just sign out": "Du kannst dich auch einfach abmelden",
     "If you have another account, signing out and back in with it keeps this one intact — deleting erases everything here forever.":
       "Wenn du ein weiteres Konto hast, bleibt dieses hier unangetastet, wenn du dich abmeldest und mit dem anderen anmeldest — Löschen entfernt hier alles für immer.",
@@ -167,25 +145,15 @@ export const RETENTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<string,
     "Missing a feature I need": "Il manque une fonctionnalité dont j'ai besoin",
     "Found a better app": "J'ai trouvé une meilleure appli",
     "Bugs or technical problems": "Bugs ou problèmes techniques",
-    "Other": "Autre",
     "Privacy concerns": "Préoccupations liées à la confidentialité",
     "Not using the app": "Je n'utilise pas l'appli",
     "Too complicated to use": "Trop compliqué à utiliser",
     "I have another account": "J'ai un autre compte",
     "Missing features I need": "Il manque des fonctionnalités dont j'ai besoin",
     // Survey chrome
-    "Cancel Stash Pro": "Annuler Stash Pro",
-    "Before you cancel — what's the main reason? This is optional and helps us improve.":
-      "Avant d'annuler — quelle est la raison principale ? C'est facultatif et ça nous aide à nous améliorer.",
     "Continue to cancel": "Continuer l'annulation",
     "Keep my Pro": "Garder mon Pro",
-    "Before you go": "Avant de partir",
-    "What's the main reason you're deleting your account? This is optional and helps us improve.":
-      "Quelle est la raison principale pour laquelle vous supprimez votre compte ? C'est facultatif et ça nous aide à nous améliorer.",
     "Delete account": "Supprimer le compte",
-    "Tell us more (optional)": "Dites-nous en plus (facultatif)",
-    "Anything specific? (optional)": "Quelque chose de précis ? (facultatif)",
-    "Cancel your Stash Pro subscription": "Annuler votre abonnement Stash Pro",
     // Save cards
     "Pro is free right now": "Pro est gratuit en ce moment",
     "Everyone has full Pro free until 1 October — you will not be charged before then. Cancelling now just turns it off early.":
@@ -210,7 +178,6 @@ export const RETENTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<string,
     "Ask Atlas anything": "Demandez tout à Atlas",
     "Atlas knows every corner of the app — ask it how to do something in plain words and it will walk you there.":
       "Atlas connaît chaque recoin de l'appli — demandez-lui simplement comment faire quelque chose et il vous y guidera.",
-    "Ask Atlas": "Demander à Atlas",
     "You can just sign out": "Vous pouvez simplement vous déconnecter",
     "If you have another account, signing out and back in with it keeps this one intact — deleting erases everything here forever.":
       "Si vous avez un autre compte, vous déconnecter puis vous reconnecter avec celui-ci laisse ce compte-ci intact — supprimer efface tout ici pour toujours.",
@@ -239,25 +206,15 @@ export const RETENTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<string,
     "Missing a feature I need": "Le falta una función que necesito",
     "Found a better app": "Encontré una app mejor",
     "Bugs or technical problems": "Errores o problemas técnicos",
-    "Other": "Otro",
     "Privacy concerns": "Preocupaciones de privacidad",
     "Not using the app": "No uso la app",
     "Too complicated to use": "Demasiado complicada de usar",
     "I have another account": "Tengo otra cuenta",
     "Missing features I need": "Le faltan funciones que necesito",
     // Survey chrome
-    "Cancel Stash Pro": "Cancelar Stash Pro",
-    "Before you cancel — what's the main reason? This is optional and helps us improve.":
-      "Antes de cancelar — ¿cuál es el motivo principal? Es opcional y nos ayuda a mejorar.",
     "Continue to cancel": "Continuar con la cancelación",
     "Keep my Pro": "Mantener mi Pro",
-    "Before you go": "Antes de irte",
-    "What's the main reason you're deleting your account? This is optional and helps us improve.":
-      "¿Cuál es el motivo principal por el que eliminas tu cuenta? Es opcional y nos ayuda a mejorar.",
     "Delete account": "Eliminar cuenta",
-    "Tell us more (optional)": "Cuéntanos más (opcional)",
-    "Anything specific? (optional)": "¿Algo en concreto? (opcional)",
-    "Cancel your Stash Pro subscription": "Cancela tu suscripción a Stash Pro",
     // Save cards
     "Pro is free right now": "Pro es gratis ahora mismo",
     "Everyone has full Pro free until 1 October — you will not be charged before then. Cancelling now just turns it off early.":
@@ -282,7 +239,6 @@ export const RETENTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<string,
     "Ask Atlas anything": "Pregúntale a Atlas lo que sea",
     "Atlas knows every corner of the app — ask it how to do something in plain words and it will walk you there.":
       "Atlas conoce cada rincón de la app — pregúntale con tus propias palabras cómo hacer algo y te guiará hasta allí.",
-    "Ask Atlas": "Preguntar a Atlas",
     "You can just sign out": "Simplemente puedes cerrar sesión",
     "If you have another account, signing out and back in with it keeps this one intact — deleting erases everything here forever.":
       "Si tienes otra cuenta, cerrar sesión y volver a entrar con ella deja esta cuenta intacta — eliminarla borra todo aquí para siempre.",
@@ -311,25 +267,15 @@ export const RETENTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<string,
     "Missing a feature I need": "Manca una funzione di cui ho bisogno",
     "Found a better app": "Ho trovato un'app migliore",
     "Bugs or technical problems": "Bug o problemi tecnici",
-    "Other": "Altro",
     "Privacy concerns": "Preoccupazioni sulla privacy",
     "Not using the app": "Non uso l'app",
     "Too complicated to use": "Troppo complicata da usare",
     "I have another account": "Ho un altro account",
     "Missing features I need": "Mancano funzioni di cui ho bisogno",
     // Survey chrome
-    "Cancel Stash Pro": "Annulla Stash Pro",
-    "Before you cancel — what's the main reason? This is optional and helps us improve.":
-      "Prima di annullare — qual è il motivo principale? È facoltativo e ci aiuta a migliorare.",
     "Continue to cancel": "Continua con l'annullamento",
     "Keep my Pro": "Mantieni il mio Pro",
-    "Before you go": "Prima di andare",
-    "What's the main reason you're deleting your account? This is optional and helps us improve.":
-      "Qual è il motivo principale per cui stai eliminando il tuo account? È facoltativo e ci aiuta a migliorare.",
     "Delete account": "Elimina account",
-    "Tell us more (optional)": "Raccontaci di più (facoltativo)",
-    "Anything specific? (optional)": "Qualcosa di specifico? (facoltativo)",
-    "Cancel your Stash Pro subscription": "Annulla il tuo abbonamento a Stash Pro",
     // Save cards
     "Pro is free right now": "Pro è gratis in questo momento",
     "Everyone has full Pro free until 1 October — you will not be charged before then. Cancelling now just turns it off early.":
@@ -354,7 +300,6 @@ export const RETENTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<string,
     "Ask Atlas anything": "Chiedi ad Atlas qualsiasi cosa",
     "Atlas knows every corner of the app — ask it how to do something in plain words and it will walk you there.":
       "Atlas conosce ogni angolo dell'app — chiedigli con parole semplici come fare qualcosa e ti ci accompagnerà.",
-    "Ask Atlas": "Chiedi ad Atlas",
     "You can just sign out": "Puoi semplicemente disconnetterti",
     "If you have another account, signing out and back in with it keeps this one intact — deleting erases everything here forever.":
       "Se hai un altro account, disconnetterti e accedere di nuovo con quello lascia questo intatto — eliminarlo cancella tutto qui per sempre.",
@@ -383,25 +328,15 @@ export const RETENTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<string,
     "Missing a feature I need": "Mist een functie die ik nodig heb",
     "Found a better app": "Betere app gevonden",
     "Bugs or technical problems": "Bugs of technische problemen",
-    "Other": "Anders",
     "Privacy concerns": "Zorgen over privacy",
     "Not using the app": "Ik gebruik de app niet",
     "Too complicated to use": "Te ingewikkeld in gebruik",
     "I have another account": "Ik heb nog een account",
     "Missing features I need": "Mist functies die ik nodig heb",
     // Survey chrome
-    "Cancel Stash Pro": "Stash Pro opzeggen",
-    "Before you cancel — what's the main reason? This is optional and helps us improve.":
-      "Voordat je opzegt — wat is de belangrijkste reden? Dit is optioneel en helpt ons te verbeteren.",
     "Continue to cancel": "Doorgaan met opzeggen",
     "Keep my Pro": "Mijn Pro behouden",
-    "Before you go": "Voordat je gaat",
-    "What's the main reason you're deleting your account? This is optional and helps us improve.":
-      "Wat is de belangrijkste reden dat je je account verwijdert? Dit is optioneel en helpt ons te verbeteren.",
     "Delete account": "Account verwijderen",
-    "Tell us more (optional)": "Vertel ons meer (optioneel)",
-    "Anything specific? (optional)": "Iets specifieks? (optioneel)",
-    "Cancel your Stash Pro subscription": "Je Stash Pro-abonnement opzeggen",
     // Save cards
     "Pro is free right now": "Pro is nu gratis",
     "Everyone has full Pro free until 1 October — you will not be charged before then. Cancelling now just turns it off early.":
@@ -426,7 +361,6 @@ export const RETENTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<string,
     "Ask Atlas anything": "Vraag Atlas van alles",
     "Atlas knows every corner of the app — ask it how to do something in plain words and it will walk you there.":
       "Atlas kent elke hoek van de app — vraag in gewone taal hoe je iets doet en hij leidt je erheen.",
-    "Ask Atlas": "Vraag het Atlas",
     "You can just sign out": "Je kunt ook gewoon uitloggen",
     "If you have another account, signing out and back in with it keeps this one intact — deleting erases everything here forever.":
       "Als je een ander account hebt, blijft dit account intact als je uitlogt en daarmee weer inlogt — verwijderen wist alles hier voorgoed.",
@@ -455,25 +389,15 @@ export const RETENTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<string,
     "Missing a feature I need": "İhtiyacım olan bir özellik eksik",
     "Found a better app": "Daha iyi bir uygulama buldum",
     "Bugs or technical problems": "Hatalar veya teknik sorunlar",
-    "Other": "Diğer",
     "Privacy concerns": "Gizlilik endişeleri",
     "Not using the app": "Uygulamayı kullanmıyorum",
     "Too complicated to use": "Kullanımı çok karmaşık",
     "I have another account": "Başka bir hesabım var",
     "Missing features I need": "İhtiyacım olan özellikler eksik",
     // Survey chrome
-    "Cancel Stash Pro": "Stash Pro'yu iptal et",
-    "Before you cancel — what's the main reason? This is optional and helps us improve.":
-      "İptal etmeden önce — ana sebep nedir? Bu isteğe bağlıdır ve gelişmemize yardımcı olur.",
     "Continue to cancel": "İptale devam et",
     "Keep my Pro": "Pro'mu koru",
-    "Before you go": "Gitmeden önce",
-    "What's the main reason you're deleting your account? This is optional and helps us improve.":
-      "Hesabını silmenin ana sebebi nedir? Bu isteğe bağlıdır ve gelişmemize yardımcı olur.",
     "Delete account": "Hesabı sil",
-    "Tell us more (optional)": "Bize daha fazla anlat (isteğe bağlı)",
-    "Anything specific? (optional)": "Belirli bir şey mi var? (isteğe bağlı)",
-    "Cancel your Stash Pro subscription": "Stash Pro aboneliğini iptal et",
     // Save cards
     "Pro is free right now": "Pro şu anda ücretsiz",
     "Everyone has full Pro free until 1 October — you will not be charged before then. Cancelling now just turns it off early.":
@@ -498,7 +422,6 @@ export const RETENTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<string,
     "Ask Atlas anything": "Atlas'a her şeyi sor",
     "Atlas knows every corner of the app — ask it how to do something in plain words and it will walk you there.":
       "Atlas uygulamanın her köşesini bilir — bir şeyi nasıl yapacağını sade sözlerle sor, seni oraya götürsün.",
-    "Ask Atlas": "Atlas'a sor",
     "You can just sign out": "Sadece oturumu kapatabilirsin",
     "If you have another account, signing out and back in with it keeps this one intact — deleting erases everything here forever.":
       "Başka bir hesabın varsa, oturumu kapatıp onunla tekrar girmek bu hesabı olduğu gibi bırakır — silmek buradaki her şeyi sonsuza dek yok eder.",

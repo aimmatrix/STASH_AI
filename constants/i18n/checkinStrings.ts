@@ -13,7 +13,6 @@ import type { LanguageCode } from './languages';
 
 export const CHECKIN_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   ar: {
-    "/mo": "/شهر",
     "Discuss with Atlas": "ناقشه مع Atlas",
     "Atlas check-ins": "مراجعات Atlas",
     "Dismiss check-in": "تجاهل المراجعة",
@@ -22,7 +21,6 @@ export const CHECKIN_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, s
     "every month": "كل شهر",
   },
   de: {
-    "/mo": "/Mon.",
     "Discuss with Atlas": "Mit Atlas besprechen",
     "Atlas check-ins": "Atlas-Check-ins",
     "Dismiss check-in": "Check-in verwerfen",
@@ -31,7 +29,6 @@ export const CHECKIN_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, s
     "every month": "jeden Monat",
   },
   fr: {
-    "/mo": "/mois",
     "Discuss with Atlas": "En parler avec Atlas",
     "Atlas check-ins": "Points Atlas",
     "Dismiss check-in": "Ignorer ce point",
@@ -40,7 +37,6 @@ export const CHECKIN_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, s
     "every month": "chaque mois",
   },
   es: {
-    "/mo": "/mes",
     "Discuss with Atlas": "Coméntalo con Atlas",
     "Atlas check-ins": "Repasos de Atlas",
     "Dismiss check-in": "Descartar repaso",
@@ -49,7 +45,6 @@ export const CHECKIN_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, s
     "every month": "cada mes",
   },
   it: {
-    "/mo": "/mese",
     "Discuss with Atlas": "Parlane con Atlas",
     "Atlas check-ins": "Check-in di Atlas",
     "Dismiss check-in": "Ignora check-in",
@@ -58,7 +53,6 @@ export const CHECKIN_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, s
     "every month": "ogni mese",
   },
   nl: {
-    "/mo": "/mnd",
     "Discuss with Atlas": "Bespreek met Atlas",
     "Atlas check-ins": "Atlas-check-ins",
     "Dismiss check-in": "Check-in negeren",
@@ -67,7 +61,6 @@ export const CHECKIN_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, s
     "every month": "elke maand",
   },
   tr: {
-    "/mo": "/ay",
     "Discuss with Atlas": "Atlas ile konuş",
     "Atlas check-ins": "Atlas değerlendirmeleri",
     "Dismiss check-in": "Değerlendirmeyi yoksay",

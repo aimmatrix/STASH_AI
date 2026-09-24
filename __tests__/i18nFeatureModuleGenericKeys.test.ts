@@ -1,0 +1,88 @@
+/**
+ * __tests__/i18nFeatureModuleGenericKeys.test.ts
+ *
+ * autoStrings.ts builds ONE flat English-source → translation table per
+ * language: the generic layers (curated, bulk, supplemental, dialog), then
+ * every feature module, where the later module wins. There is no context key,
+ * so a feature module that re-translates a generic source renames it across
+ * the whole app. When the shopping table had its own "Done" (the finished-lists
+ * tab), every Done button, the keyboard Done bar included, read "Terminées" in
+ * French and "مكتملة" in Arabic. So a feature module may only add its own
+ * sources. Better wording for a generic source goes into the generic table.
+ *
+ * The feature modules are read from autoStrings.ts's own imports, so a new
+ * module is covered without editing this test.
+ */
+import { readFileSync } from 'fs';
+import { join } from 'path';
+
+import { getAutoTranslations } from '../constants/i18n/autoStrings';
+import { BULK_TRANSLATIONS } from '../constants/i18n/bulkStrings';
+import { DIALOG_TRANSLATIONS } from '../constants/i18n/dialogStrings';
+import { SUPPORTED_LANGUAGE_CODES, type LanguageCode } from '../constants/i18n/languages';
+import { EN_STRINGS, STRINGS } from '../constants/i18n/strings';
+import { SUPPLEMENTAL_TRANSLATIONS } from '../constants/i18n/supplementalStrings';
+
+type Table = Partial<Record<LanguageCode, Record<string, string>>>;
+
+const NON_ENGLISH = SUPPORTED_LANGUAGE_CODES.filter(c => c !== 'en');
+const GENERIC_FILES = new Set(['bulkStrings', 'supplementalStrings', 'dialogStrings']);
+
+const I18N_DIR = join(__dirname, '../constants/i18n');
+const FEATURE_MODULES: { file: string; table: Table }[] = [
+    ...readFileSync(join(I18N_DIR, 'autoStrings.ts'), 'utf8').matchAll(/import \{ (\w+_TRANSLATIONS) \} from '\.\/(\w+)'/g),
+]
+    .filter(([, , file]) => !GENERIC_FILES.has(file))
+    .map(([, name, file]) => ({ file, table: jest.requireActual<Record<string, Table>>(join(I18N_DIR, file))[name] }));
+
+/** The generic layers of one language's table, merged as autoStrings.ts does. */
+function genericTable(code: LanguageCode): Record<string, string> {
+    const table: Record<string, string> = {};
+    const curated = STRINGS[code] || {};
+    for (const key of Object.keys(EN_STRINGS) as (keyof typeof EN_STRINGS)[]) {
+        const src = EN_STRINGS[key];
+        const translated = curated[key];
+        if (src && translated) table[src] = translated;
+    }
+    return Object.assign(table, BULK_TRANSLATIONS[code], SUPPLEMENTAL_TRANSLATIONS[code], DIALOG_TRANSLATIONS[code]);
+}
+
+describe('i18n feature modules', () => {
+    it('are all found in autoStrings.ts', () => {
+        const files = FEATURE_MODULES.map(m => m.file);
+        expect(files).toEqual(expect.arrayContaining(['shoppingStrings', 'feedbackStrings', 'retentionStrings', 'gapfillStrings']));
+        for (const { file, table } of FEATURE_MODULES) expect({ file, isTable: typeof table === 'object' }).toEqual({ file, isTable: true });
+    });
+
+    it.each(NON_ENGLISH)('do not redefine a generic source (%s)', lang => {
+        const generic = genericTable(lang);
+        const redefined = FEATURE_MODULES.flatMap(({ file, table }) =>
+            Object.keys(table[lang] ?? {})
+                .filter(key => key in generic)
+                .map(key => `${file}: ${key}`),
+        );
+        expect(redefined).toEqual([]);
+    });
+
+    it.each(NON_ENGLISH)('render the generic translation for every generic source (%s)', lang => {
+        const generic = genericTable(lang);
+        const rendered = getAutoTranslations(lang);
+        const changed = Object.keys(generic).filter(key => rendered[key] !== generic[key]);
+        expect(changed).toEqual([]);
+    });
+
+    it.each(NON_ENGLISH)('leave Done as the generic confirm word (%s)', lang => {
+        const generic = genericTable(lang);
+        expect(generic.Done).toBeTruthy();
+        expect(getAutoTranslations(lang).Done).toBe(generic.Done);
+    });
+
+    it.each(NON_ENGLISH)('translate the shopping Finished tab (%s)', lang => {
+        expect(getAutoTranslations(lang).Finished).toBeTruthy();
+    });
+
+    it.each(NON_ENGLISH)('show stretch mode as spreading money, not a stretch goal (%s)', lang => {
+        const STRETCH_GOAL = /ambitieux|ambiciosa|ambizioso|Streckziel|Stretchdoel|İddialı|طموح/;
+        expect(getAutoTranslations(lang)['Stretch / day']).not.toMatch(STRETCH_GOAL);
+    });
+});
