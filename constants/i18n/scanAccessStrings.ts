@@ -36,8 +36,8 @@ export const SCAN_ACCESS_TRANSLATIONS: Partial<Record<LanguageCode, Record<strin
         'Tired of typing? Screenshot it with Pro': '¿Cansado de escribir? Haz una captura con Pro',
     },
     fr: {
-        '1 free scan left': 'Il vous reste 1 scan gratuit',
-        '{count} free scans left': 'Il vous reste {count} scans gratuits',
+        '1 free scan left': 'Il te reste 1 scan gratuit',
+        '{count} free scans left': 'Il te reste {count} scans gratuits',
         'Tired of typing? Screenshot it with Pro': "Marre de taper ? Faites une capture d'écran avec Pro",
     },
     it: {

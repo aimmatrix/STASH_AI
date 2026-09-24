@@ -76,19 +76,19 @@ export const OPEN_BANKING_HIDE_TRANSLATIONS: Partial<Record<LanguageCode, Record
     },
     fr: {
         'Bank sync has ended. Your past transactions stay in Stash.':
-            'La synchronisation bancaire est terminée. Vos transactions passées restent dans Stash.',
+            'La synchronisation bancaire est terminée. Tes transactions passées restent dans Stash.',
         'Bank sync ends {date}. Your past transactions stay in Stash.':
-            'La synchronisation bancaire se termine le {date}. Vos transactions passées restent dans Stash.',
+            'La synchronisation bancaire se termine le {date}. Tes transactions passées restent dans Stash.',
         'Yes. Scan a bank statement and Stash flags recurring charges. You confirm each one before it is tracked.':
-            "Oui. Scannez un relevé bancaire et Stash repère les prélèvements récurrents. Vous confirmez chacun avant qu'il ne soit suivi.",
+            "Oui. Scanne un relevé bancaire et Stash repère les prélèvements récurrents. Tu confirmes chacun avant qu'il ne soit suivi.",
         "We do not sell your personal data. Stash can't move money. You can export or delete everything from Profile.":
-            "Nous ne vendons pas vos données personnelles. Stash ne peut pas déplacer d'argent. Vous pouvez tout exporter ou supprimer depuis Profil.",
+            "Nous ne vendons pas tes données personnelles. Stash ne peut pas déplacer d'argent. Tu peux tout exporter ou supprimer depuis Profil.",
         'Track balances, utilization, and payment dates. Enter the details yourself.':
-            "Suivez les soldes, l'utilisation et les dates de paiement. Saisissez vous-même les détails.",
+            "Suis les soldes, l'utilisation et les dates de paiement. Saisis toi-même les détails.",
         'Does Stash need access to my bank?':
             "Stash a-t-il besoin d'accéder à ma banque ?",
         'Add it as an overdraft under Debts & overdraft. Enter how far into it you are and the interest rate, usually 0% while you study. Stash treats it as money owed and shows what the interest costs each month. If the same account is also under Connected accounts, track it in one place so it is not counted twice.':
-            'Ajoutez-le comme découvert dans Dettes et découvert. Indiquez de combien vous êtes à découvert et le taux, en général 0% pendant vos études. Stash le traite comme une dette et affiche ce que les intérêts coûtent chaque mois. Si ce même compte figure aussi dans Comptes connectés, suivez-le à un seul endroit pour éviter de le compter deux fois.',
+            'Ajoute-le comme découvert dans Dettes et découvert. Indique de combien tu es à découvert et le taux, en général 0% pendant tes études. Stash le traite comme une dette et affiche ce que les intérêts coûtent chaque mois. Si ce même compte figure aussi dans Comptes connectés, suis-le à un seul endroit pour éviter de le compter deux fois.',
     },
     it: {
         'Bank sync has ended. Your past transactions stay in Stash.':

@@ -54,13 +54,13 @@ export const HOME_ACTIVATION_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
         'Turns on by itself after your first 3 days.': 'Se activa solo después de tus primeros 3 días.',
     },
     fr: {
-        'Your plan, at a glance.': "Votre plan en un coup d'œil.",
-        'You can spend': 'Vous pouvez dépenser',
+        'Your plan, at a glance.': "Ton plan en un coup d'œil.",
+        'You can spend': 'Tu peux dépenser',
         'Reminders are off': 'Les rappels sont désactivés',
         'Turn them on in Settings so Stash can remind you to log.':
-            'Activez-les dans les réglages pour que Stash puisse vous rappeler de noter vos dépenses.',
+            'Active-les dans les réglages pour que Stash puisse te rappeler de noter tes dépenses.',
         'Hide for now': "Masquer pour l'instant",
-        'Turns on by itself after your first 3 days.': "S'active tout seul après vos 3 premiers jours.",
+        'Turns on by itself after your first 3 days.': "S'active tout seul après tes 3 premiers jours.",
     },
     it: {
         'Your plan, at a glance.': "Il tuo piano, a colpo d'occhio.",

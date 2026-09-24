@@ -363,112 +363,112 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
       'Un code d’invitation d’un ami, ou un code créateur pour 1 mois de Pro offert. Nous déterminons lequel c’est et le conservons avec ton plan pendant la création de ton compte.',
     'Codes are at least 4 characters. Check it, or leave it blank to continue.':
       'Les codes font au moins 4 caractères. Vérifie-le, ou laisse le champ vide pour continuer.',
-    "This account is not eligible for another free creator offer. Contact support if you think this is a mistake.": "Ce compte ne peut pas bénéficier d’une autre offre créateur gratuite. Contactez l’assistance si vous pensez qu’il s’agit d’une erreur.",
-    "Verify your email before redeeming a creator offer.": "Vérifiez votre adresse e-mail avant d’utiliser une offre créateur.",
-    "We could not check trial eligibility. Please try again later.": "Nous n’avons pas pu vérifier votre éligibilité à l’essai. Réessayez plus tard.",
+    "This account is not eligible for another free creator offer. Contact support if you think this is a mistake.": "Ce compte ne peut pas bénéficier d’une autre offre créateur gratuite. Contacte l’assistance si tu penses qu’il s’agit d’une erreur.",
+    "Verify your email before redeeming a creator offer.": "Vérifie ton adresse e-mail avant d’utiliser une offre créateur.",
+    "We could not check trial eligibility. Please try again later.": "Nous n’avons pas pu vérifier ton éligibilité à l’essai. Réessaie plus tard.",
 
-    'Your creator offer has ended': 'Votre offre créateur a expiré',
-    'Your creator offer is confirmed': 'Votre offre créateur est confirmée',
-    'Your free month is saved': 'Votre mois gratuit est réservé',
-    'Your free month starts {date} and ends {ends}.': 'Votre mois gratuit commence le {date} et se termine le {ends}.',
-    'Everything in Stash is free right now, so your month is saved for later.': 'Tout est gratuit dans Stash en ce moment, votre mois est donc gardé pour plus tard.',
-    'One month of Stash Pro, free. Enter the code your creator gave you.': 'Un mois de Stash Pro, gratuit. Saisissez le code que votre créateur vous a donné.',
-    'Have a creator code?': 'Vous avez un code créateur ?',
+    'Your creator offer has ended': 'Ton offre créateur a expiré',
+    'Your creator offer is confirmed': 'Ton offre créateur est confirmée',
+    'Your free month is saved': 'Ton mois gratuit est réservé',
+    'Your free month starts {date} and ends {ends}.': 'Ton mois gratuit commence le {date} et se termine le {ends}.',
+    'Everything in Stash is free right now, so your month is saved for later.': 'Tout est gratuit dans Stash en ce moment, ton mois est donc gardé pour plus tard.',
+    'One month of Stash Pro, free. Enter the code your creator gave you.': 'Un mois de Stash Pro, gratuit. Saisis le code que ton créateur t\'a donné.',
+    'Have a creator code?': 'Tu as un code créateur ?',
     'Get one month of Stash Pro free with an eligible subscription. Review the renewal price before starting your trial.':
-      'Obtenez 1 mois de Stash Pro gratuit avec un abonnement éligible. Vérifiez le prix de renouvellement avant de démarrer votre essai.',
+      'Obtiens 1 mois de Stash Pro gratuit avec un abonnement éligible. Vérifie le prix de renouvellement avant de démarrer ton essai.',
     'One month of Stash Pro, free. This gift ends automatically with no charge.':
       '1 mois de Stash Pro, gratuit. Ce cadeau prend fin automatiquement, sans frais.',
     'From {creator} · {code}': 'De {creator} · {code}',
-    'Your free month ends {date}.': 'Votre mois gratuit se termine le {date}.',
-    'Your free month ended {date}.': 'Votre mois gratuit s’est terminé le {date}.',
+    'Your free month ends {date}.': 'Ton mois gratuit se termine le {date}.',
+    'Your free month ended {date}.': 'Ton mois gratuit s’est terminé le {date}.',
     'Offer access ends {date}.': "L'accès à l'offre se termine le {date}.",
     'Offer access ended {date}.': "L'accès à l'offre s’est terminé le {date}.",
     'Your subscription renews at the price confirmed in the store unless cancelled. Manage or cancel it in your store subscription settings.':
-      "Votre abonnement se renouvelle au prix confirmé dans le store, sauf annulation. Gérez-le ou annulez-le dans les paramètres d'abonnement de votre store.",
+      "Ton abonnement se renouvelle au prix confirmé dans le store, sauf annulation. Gère-le ou annule-le dans les paramètres d'abonnement de ton store.",
     'Keeping Pro afterward is your choice. Any existing subscription keeps its own terms.':
-      'Conserver Pro par la suite est votre choix. Tout abonnement existant conserve ses propres conditions.',
+      'Conserver Pro par la suite est ton choix. Tout abonnement existant conserve ses propres conditions.',
     'Creator code (optional)': 'Code créateur (facultatif)',
     'e.g. CREATOR01': 'p. ex. CREATOR01',
     'Available to eligible new subscribers. Your store checks eligibility. Entering a code alone does not start a subscription.':
-      "Disponible pour les nouveaux abonnés éligibles. Votre store vérifie l'éligibilité. Saisir un code seul ne démarre pas d'abonnement.",
+      "Disponible pour les nouveaux abonnés éligibles. Ton store vérifie l'éligibilité. Saisir un code seul ne démarre pas d'abonnement.",
     '1 month free, then {price} per {period}. Renews automatically until cancelled. Cancel in your store subscription settings before the trial ends to avoid a charge.':
-      "1 mois gratuit, puis {price} par {period}. Renouvellement automatique jusqu'à annulation. Annulez dans les paramètres d'abonnement de votre store avant la fin de l'essai pour éviter des frais.",
+      "1 mois gratuit, puis {price} par {period}. Renouvellement automatique jusqu'à annulation. Annule dans les paramètres d'abonnement de ton store avant la fin de l'essai pour éviter des frais.",
     'Waiting for your store to confirm the offer. Confirmation can take a moment.':
-      'En attente de la confirmation de l’offre par votre store. La confirmation peut prendre un moment.',
-    'Checking your offer…': 'Vérification de votre offre…',
-    'Start your free month': 'Démarrer votre mois gratuit',
+      'En attente de la confirmation de l’offre par ton store. La confirmation peut prendre un moment.',
+    'Checking your offer…': 'Vérification de ton offre…',
+    'Start your free month': 'Démarrer ton mois gratuit',
     'Redeem gift in App Store': "Utiliser le cadeau dans l'App Store",
     'Check creator code': 'Vérifier le code créateur',
     'Check redemption': "Vérifier l'utilisation",
     'Refresh offer terms': "Actualiser les conditions de l'offre",
     "We'll keep this code with your plan while you create your account.":
-      'Nous conserverons ce code avec votre plan pendant que vous créez votre compte.',
+      'Nous conserverons ce code avec ton plan pendant que tu crées ton compte.',
     'Continue without this offer': 'Continuer sans cette offre',
     'The renewal price changed since you last checked. The updated terms are shown above — review them, then start your free month.':
-      'Le prix de renouvellement a changé depuis votre dernière vérification. Les conditions mises à jour sont affichées ci-dessus — consultez-les, puis démarrez votre mois gratuit.',
+      'Le prix de renouvellement a changé depuis ta dernière vérification. Les conditions mises à jour sont affichées ci-dessus — consulte-les, puis démarre ton mois gratuit.',
     'A creator offer is already linked to this account, so the code you entered was not applied. Only one creator offer can be used per account.':
       'Une offre créateur est déjà liée à ce compte ; le code saisi n’a donc pas été appliqué. Une seule offre créateur peut être utilisée par compte.',
     'Already finished in your store? You can continue now. Your offer confirms in the background and will show under Creator offer in your profile.':
-      'Déjà terminé dans votre store ? Vous pouvez continuer dès maintenant. Votre offre sera confirmée en arrière-plan et apparaîtra sous « Offre créateur » dans votre profil.',
-    'Your creator offer': 'Votre offre créateur',
+      'Déjà terminé dans ton store ? Tu peux continuer dès maintenant. Ton offre sera confirmée en arrière-plan et apparaîtra sous « Offre créateur » dans ton profil.',
+    'Your creator offer': 'Ton offre créateur',
     'Enter a creator code, finish a redemption, or check when your free access ends.':
-      'Saisissez un code créateur, terminez une utilisation ou vérifiez quand votre accès gratuit se termine.',
+      'Saisis un code créateur, termine une utilisation ou vérifie quand ton accès gratuit se termine.',
     'Creator offer': 'Offre créateur',
-    'Redeem or skip your creator offer': 'Utilisez ou ignorez votre offre créateur',
+    'Redeem or skip your creator offer': 'Utilise ou ignore ton offre créateur',
     'Your plan isn\'t saved yet. Finish your creator code above, or choose "Continue without this offer".':
-      'Votre plan n’est pas encore enregistré. Terminez votre code créateur ci-dessus ou choisissez « Continuer sans cette offre ».',
-    'Update Stash to review this subscription offer.': "Mettez à jour Stash pour consulter cette offre d'abonnement.",
-    'Check the code from your creator and try again.': 'Vérifiez le code de votre créateur et réessayez.',
+      'Ton plan n’est pas encore enregistré. Termine ton code créateur ci-dessus ou choisis « Continuer sans cette offre ».',
+    'Update Stash to review this subscription offer.': "Mets à jour Stash pour consulter cette offre d'abonnement.",
+    'Check the code from your creator and try again.': 'Vérifie le code de ton créateur et réessaie.',
     'This creator code is not active right now.': "Ce code créateur n'est pas actif pour le moment.",
     'This creator code becomes available on {date}, after the current free-Pro promotion ends.':
       'Ce code créateur sera disponible le {date}, après la fin de la promotion Pro gratuite actuelle.',
     'This creator code has reached its redemption limit.': "Ce code créateur a atteint sa limite d'utilisation.",
-    'Too many attempts. Please try again in 15 minutes.': 'Trop de tentatives. Veuillez réessayer dans 15 minutes.',
+    'Too many attempts. Please try again in 15 minutes.': 'Trop de tentatives. Réessaie dans 15 minutes.',
     'Creator offers are available during your first 30 days with Stash.':
-      'Les offres créateurs sont disponibles pendant vos 30 premiers jours avec Stash.',
+      'Les offres créateurs sont disponibles pendant tes 30 premiers jours avec Stash.',
     'You already have paid or unlimited Pro access. This offer does not change your billing.':
-      "Vous disposez déjà d'un accès Pro payant ou illimité. Cette offre ne modifie pas votre facturation.",
+      "Tu disposes déjà d'un accès Pro payant ou illimité. Cette offre ne modifie pas ta facturation.",
     'A creator offer is already linked to this account. Only one creator code can be used per account.':
       'Une offre créateur est déjà liée à ce compte. Un seul code créateur peut être utilisé par compte.',
     'You started this creator offer on another device. Open Stash on that device to finish it — an Apple offer cannot be completed on Google Play, or the other way round.':
-      'Vous avez commencé cette offre créateur sur un autre appareil. Ouvrez Stash sur cet appareil pour la terminer — une offre Apple ne peut pas être finalisée sur Google Play, ni l’inverse.',
-    'This code is not available on your device yet.': "Ce code n'est pas encore disponible sur votre appareil.",
-    'Sign in to redeem your creator code.': 'Connectez-vous pour utiliser votre code créateur.',
+      'Tu as commencé cette offre créateur sur un autre appareil. Ouvre Stash sur cet appareil pour la terminer — une offre Apple ne peut pas être finalisée sur Google Play, ni l’inverse.',
+    'This code is not available on your device yet.': "Ce code n'est pas encore disponible sur ton appareil.",
+    'Sign in to redeem your creator code.': 'Connecte-toi pour utiliser ton code créateur.',
     'Your account is still being set up. Please try again shortly.':
-      'Votre compte est encore en cours de configuration. Veuillez réessayer sous peu.',
-    'Could not redeem your creator offer. Please try again.': 'Impossible d’utiliser votre offre créateur. Veuillez réessayer.',
-    'Please check your connection and try again.': 'Veuillez vérifier votre connexion et réessayer.',
-    'Could not check your creator offer. Please try again.': 'Impossible de vérifier votre offre créateur. Veuillez réessayer.',
+      'Ton compte est encore en cours de configuration. Réessaie sous peu.',
+    'Could not redeem your creator offer. Please try again.': 'Impossible d’utiliser ton offre créateur. Réessaie.',
+    'Please check your connection and try again.': 'Vérifie ta connexion et réessaie.',
+    'Could not check your creator offer. Please try again.': 'Impossible de vérifier ton offre créateur. Réessaie.',
     'Could not confirm the offer end date. Please try again.':
-      "Impossible de confirmer la date de fin de l'offre. Veuillez réessayer.",
-    'Redeem this offer in the installed Stash app.': "Utilisez cette offre dans l'application Stash installée.",
+      "Impossible de confirmer la date de fin de l'offre. Réessaie.",
+    'Redeem this offer in the installed Stash app.': "Utilise cette offre dans l'application Stash installée.",
     'Your account is still connecting. Please try again.':
-      'Votre compte est encore en train de se connecter. Veuillez réessayer.',
-    'Could not redeem your code. Please try again.': 'Impossible d’utiliser votre code. Veuillez réessayer.',
+      'Ton compte est encore en train de se connecter. Réessaie.',
+    'Could not redeem your code. Please try again.': 'Impossible d’utiliser ton code. Réessaie.',
     'This trial is not configured yet.': "Cet essai n'est pas encore configuré.",
-    'This subscription is unavailable in your store.': "Cet abonnement n'est pas disponible dans votre store.",
+    'This subscription is unavailable in your store.': "Cet abonnement n'est pas disponible dans ton store.",
     'This free month is not available for your Google Play account. No purchase was started.':
-      "Ce mois gratuit n'est pas disponible pour votre compte Google Play. Aucun achat n'a été démarré.",
+      "Ce mois gratuit n'est pas disponible pour ton compte Google Play. Aucun achat n'a été démarré.",
     'Subscription terms are unavailable. Please try again later.':
-      "Les conditions d'abonnement ne sont pas disponibles. Veuillez réessayer plus tard.",
+      "Les conditions d'abonnement ne sont pas disponibles. Réessaie plus tard.",
     'Subscription terms changed. Check your code again to review them.':
-      "Les conditions d'abonnement ont changé. Vérifiez à nouveau votre code pour les consulter.",
-    'Check your creator code first.': "Vérifiez d'abord votre code créateur.",
-    'This offer is unavailable on your device.': "Cette offre n'est pas disponible sur votre appareil.",
+      "Les conditions d'abonnement ont changé. Vérifie à nouveau ton code pour les consulter.",
+    'Check your creator code first.': "Vérifie d'abord ton code créateur.",
+    'This offer is unavailable on your device.': "Cette offre n'est pas disponible sur ton appareil.",
     'This offer link is not valid. Please check your code and try again.':
-      'Ce lien d’offre n’est pas valide. Vérifiez votre code et réessayez.',
+      'Ce lien d’offre n’est pas valide. Vérifie ton code et réessaie.',
     'Your store could not complete this purchase. No charge was made — please try again.':
-      'Votre store n’a pas pu finaliser cet achat. Aucun montant n’a été débité — veuillez réessayer.',
+      'Ton store n’a pas pu finaliser cet achat. Aucun montant n’a été débité — réessaie.',
     'Purchases are not allowed on this device. Check your store account settings and try again.':
-      'Les achats ne sont pas autorisés sur cet appareil. Vérifiez les paramètres de votre compte du store et réessayez.',
+      'Les achats ne sont pas autorisés sur cet appareil. Vérifie les paramètres de ton compte du store et réessaie.',
     'Your store could not accept this payment method. No charge was made.':
-      'Votre store n’a pas pu accepter ce moyen de paiement. Aucun montant n’a été débité.',
+      'Ton store n’a pas pu accepter ce moyen de paiement. Aucun montant n’a été débité.',
     'You already have this subscription. Open Creator offer in your profile to check it.':
-      'Vous avez déjà cet abonnement. Ouvrez « Offre créateur » dans votre profil pour le vérifier.',
+      'Tu as déjà cet abonnement. Ouvre « Offre créateur » dans ton profil pour le vérifier.',
     'Your store account is not eligible for this free month.':
-      'Votre compte du store n’est pas éligible à ce mois gratuit.',
+      'Ton compte du store n’est pas éligible à ce mois gratuit.',
     'Your store is still processing this purchase. Check back in a few minutes.':
-      'Votre store traite encore cet achat. Vérifiez à nouveau dans quelques minutes.',
+      'Ton store traite encore cet achat. Vérifie à nouveau dans quelques minutes.',
     week: 'semaine',
     '2 months': '2 mois',
     '3 months': '3 mois',

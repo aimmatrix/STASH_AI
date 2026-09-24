@@ -34,13 +34,13 @@ export const REFERRAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, 
   },
   fr: {
     'Your friend gets 14 days of Pro when they join. You get yours once they log their first expense.':
-      'Votre ami reçoit 14 jours de Pro dès son inscription. Vous recevez les vôtres dès qu’il enregistre sa première dépense.',
+      'Ton ami reçoit 14 jours de Pro dès son inscription. Tu reçois les tiens dès qu’il enregistre sa première dépense.',
     'Your friend gets their Pro days once you log your first expense.':
-      'Votre ami recevra ses jours Pro dès que vous enregistrerez votre première dépense.',
+      'Ton ami recevra ses jours Pro dès que tu enregistreras ta première dépense.',
     '{count} new split bills': '{count} nouvelles notes partagées',
     '{name} wants to split a bill': '{name} veut partager une note',
-    'Open the Split Bill list to review.': 'Ouvrez la liste des notes partagées pour vérifier.',
-    '"{bill}" — tap to view.': '« {bill} » — appuyez pour voir.',
+    'Open the Split Bill list to review.': 'Ouvre la liste des notes partagées pour vérifier.',
+    '"{bill}" — tap to view.': '« {bill} » — appuie pour voir.',
   },
   es: {
     'Your friend gets 14 days of Pro when they join. You get yours once they log their first expense.':

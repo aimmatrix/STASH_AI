@@ -37,13 +37,13 @@ export const SCAN_REVIEW_TRANSLATIONS: Partial<Record<LanguageCode, Record<strin
   "fr": {
     "Which bank are these from?": "De quelle banque viennent-ils ?",
     "e.g. Monzo": "p. ex. Monzo",
-    "Building your Money Score": "Calcul de votre score d’argent",
-    "Your Money Score, plus the recurring payments in your statements.": "Votre score d’argent, plus les paiements récurrents de vos relevés.",
+    "Building your Money Score": "Calcul de ton score d’argent",
+    "Your Money Score, plus the recurring payments in your statements.": "Ton score d’argent, plus les paiements récurrents de tes relevés.",
     "Subscriptions & bills we found": "Abonnements et factures trouvés",
-    "Toggle off anything you don’t want tracked.": "Désactivez ce que vous ne voulez pas suivre.",
+    "Toggle off anything you don’t want tracked.": "Désactive ce que tu ne veux pas suivre.",
     "Add {n} & continue": "Ajouter {n} et continuer",
-    "That password is too easy to guess — make it longer or mix in a few unexpected words.": "Ce mot de passe est trop facile à deviner — allongez-le ou glissez-y quelques mots inattendus.",
-    "That email already has an account — log in below instead.": "Cet e-mail a déjà un compte — connectez-vous ci-dessous.",
+    "That password is too easy to guess — make it longer or mix in a few unexpected words.": "Ce mot de passe est trop facile à deviner — allonge-le ou glisses-y quelques mots inattendus.",
+    "That email already has an account — log in below instead.": "Cet e-mail a déjà un compte — connecte-toi ci-dessous.",
   },
   "es": {
     "Which bank are these from?": "¿De qué banco son?",

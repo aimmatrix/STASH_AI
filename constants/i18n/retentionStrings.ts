@@ -155,36 +155,36 @@ export const RETENTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<string,
     // Save cards
     "Pro is free right now": "Pro est gratuit en ce moment",
     "Everyone has full Pro free until 1 October — you will not be charged before then. Cancelling now just turns it off early.":
-      "Tout le monde a Pro complet gratuitement jusqu'au 1er octobre — vous ne serez pas facturé avant. Annuler maintenant ne fait que le désactiver plus tôt.",
+      "Tout le monde a Pro complet gratuitement jusqu'au 1er octobre — tu ne seras pas facturé avant. Annuler maintenant ne fait que le désactiver plus tôt.",
     "Have 30 days on us": "30 jours offerts par nous",
     "Keep everything unlocked, free, for another 30 days. No charge, and you can still cancel any time.":
-      "Gardez tout débloqué, gratuitement, pendant 30 jours de plus. Sans frais, et vous pouvez toujours annuler à tout moment.",
+      "Garde tout débloqué, gratuitement, pendant 30 jours de plus. Sans frais, et tu peux toujours annuler à tout moment.",
     "Keep Pro free for 30 days": "Garder Pro gratuit pendant 30 jours",
     "One setup most people missed": "Un réglage que la plupart des gens ont manqué",
     "Auto-Save quietly moves spare change toward your goals — it is the feature people say made Stash click. Two taps to switch on.":
-      "Auto-Save déplace discrètement votre petite monnaie vers vos objectifs — c'est la fonctionnalité dont les gens disent qu'elle a fait « cliquer » Stash pour eux. Deux appuis pour l'activer.",
+      "Auto-Save déplace discrètement ta petite monnaie vers tes objectifs — c'est la fonctionnalité dont les gens disent qu'elle a fait « cliquer » Stash pour eux. Deux appuis pour l'activer.",
     "Try Auto-Save": "Essayer Auto-Save",
     "It might already be here": "C'est peut-être déjà là",
     "Statement scanning, split bills and the Solon voice assistant are easy to miss. See everything Pro includes before you go.":
-      "La numérisation de relevés, le partage de factures et l'assistant vocal Solon sont faciles à manquer. Découvrez tout ce que Pro inclut avant de partir.",
+      "La numérisation de relevés, le partage de factures et l'assistant vocal Solon sont faciles à manquer. Découvre tout ce que Pro inclut avant de partir.",
     "See all features": "Voir toutes les fonctionnalités",
-    "Let us fix it": "Laissez-nous le réparer",
+    "Let us fix it": "Laisse-nous le réparer",
     "Bugs are on us. Email support and a human will look at it — and your next 30 days of Pro are free as an apology.":
-      "Les bugs, c'est notre responsabilité. Envoyez un e-mail au support et une personne s'en occupera — et vos 30 prochains jours de Pro sont gratuits en guise d'excuses.",
+      "Les bugs, c'est notre responsabilité. Envoie un e-mail au support et une personne s'en occupera — et tes 30 prochains jours de Pro sont gratuits en guise d'excuses.",
     "Delete my account": "Supprimer mon compte",
-    "Ask Atlas anything": "Demandez tout à Atlas",
+    "Ask Atlas anything": "Demande tout à Atlas",
     "Atlas knows every corner of the app — ask it how to do something in plain words and it will walk you there.":
-      "Atlas connaît chaque recoin de l'appli — demandez-lui simplement comment faire quelque chose et il vous y guidera.",
-    "You can just sign out": "Vous pouvez simplement vous déconnecter",
+      "Atlas connaît chaque recoin de l'appli — demande-lui simplement comment faire quelque chose et il t'y guidera.",
+    "You can just sign out": "Tu peux simplement te déconnecter",
     "If you have another account, signing out and back in with it keeps this one intact — deleting erases everything here forever.":
-      "Si vous avez un autre compte, vous déconnecter puis vous reconnecter avec celui-ci laisse ce compte-ci intact — supprimer efface tout ici pour toujours.",
+      "Si tu as un autre compte, te déconnecter puis te reconnecter avec celui-ci laisse ce compte-ci intact — supprimer efface tout ici pour toujours.",
     "Sign out instead": "Se déconnecter à la place",
     "Tell us what is missing": "Dites-nous ce qui manque",
     "Feature requests from leaving users get read first. One email and it lands in front of the team.":
       "Les demandes de fonctionnalités des utilisateurs qui partent sont lues en priorité. Un e-mail et elle arrive directement devant l'équipe.",
     "One thing before you go": "Une dernière chose avant de partir",
     "Deleting your account does not cancel your Stash Pro subscription — manage or cancel it from your App Store settings so you are not billed again.":
-      "Supprimer votre compte n'annule pas votre abonnement Stash Pro — gérez-le ou annulez-le depuis les réglages de l'App Store pour ne pas être facturé de nouveau.",
+      "Supprimer ton compte n'annule pas ton abonnement Stash Pro — gère-le ou annule-le depuis les réglages de l'App Store pour ne pas être facturé de nouveau.",
     "Manage subscription": "Gérer l'abonnement",
     // Alerts
     "You are all set": "Tout est prêt",
@@ -192,9 +192,9 @@ export const RETENTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<string,
       "Pro reste débloqué gratuitement pendant les 30 prochains jours. Rien d'autre ne change.",
     "Pro is already active": "Pro est déjà actif",
     "Your Pro access already runs past this offer, so there is nothing to add.":
-      "Votre accès Pro va déjà au-delà de cette offre, il n'y a donc rien à ajouter.",
+      "Ton accès Pro va déjà au-delà de cette offre, il n'y a donc rien à ajouter.",
     "We could not apply the extension. Please try again, or email support.":
-      "Nous n'avons pas pu appliquer la prolongation. Veuillez réessayer ou contacter le support.",
+      "Nous n'avons pas pu appliquer la prolongation. Réessaie ou contacte le support.",
   },
   es: {
     // Reason labels

@@ -30,7 +30,7 @@ export const WALLET_NAME_TRANSLATIONS: Partial<Record<LanguageCode, Record<strin
   fr: {
     "Where does this money live?": "Où se trouve cet argent ?",
     "Pick the bank you track by hand — its name replaces “Wallet” across the app.":
-      "Choisissez la banque que vous suivez à la main — son nom remplacera « Portefeuille » dans l'appli.",
+      "Choisis la banque que tu suis à la main — son nom remplacera « Portefeuille » dans l'appli.",
     "Somewhere else…": "Ailleurs…",
     "Cash you track by hand stays a separate Cash pot.": "L'argent liquide suivi à la main reste dans un pot Cash séparé.",
   },

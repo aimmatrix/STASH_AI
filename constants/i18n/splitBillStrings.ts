@@ -80,17 +80,17 @@ export const SPLIT_BILL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string
       "Rechnungen teilen: Noch nichts geteilt. Tippen, um zu beginnen",
   },
   fr: {
-    "Who owes you": "Qui vous doit",
-    "Bills you're splitting": "Factures que vous partagez",
+    "Who owes you": "Qui te doit",
+    "Bills you're splitting": "Factures que tu partages",
     "Nothing split yet": "Rien de partagé pour l'instant",
     "Split a dinner, the rent, or a trip across friends. Everyone sees their share and marks it paid.":
-      "Partagez un dîner, le loyer ou un voyage entre amis. Chacun voit sa part et la marque comme payée.",
+      "Partage un dîner, le loyer ou un voyage entre amis. Chacun voit sa part et la marque comme payée.",
     "Split manually": "Partager manuellement",
-    "Type a total, pick who's in": "Saisissez un total, choisissez les participants",
-    "Snap it, we read the items": "Prenez une photo, on lit les articles",
+    "Type a total, pick who's in": "Saisis un total, choisis les participants",
+    "Snap it, we read the items": "Prends une photo, on lit les articles",
     "One friend, one amount — no bill needed": "Un ami, un montant — sans facture",
     "{paid} of {total} paid": "{paid} sur {total} payé",
-    "You owe {amount} · {status}": "Vous devez {amount} · {status}",
+    "You owe {amount} · {status}": "Tu dois {amount} · {status}",
     "pending": "en attente",
     "accepted": "accepté",
     "declined": "refusé",
@@ -101,13 +101,13 @@ export const SPLIT_BILL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string
     "Log an IOU — one friend, one amount": "Enregistrer une dette — un ami, un montant",
     // Dashboard card screen-reader labels.
     "Split bills: you owe {owe}, others owe you {owed}. Tap to open split bills":
-      "Partage de factures : vous devez {owe}, on vous doit {owed}. Touchez pour ouvrir le partage de factures",
+      "Partage de factures : tu dois {owe}, on te doit {owed}. Touche pour ouvrir le partage de factures",
     "Split bills loading exchange rates. Tap to view":
-      "Partage de factures : chargement des taux de change. Touchez pour voir",
+      "Partage de factures : chargement des taux de change. Touche pour voir",
     "Split bills: {n} active bills in mixed currencies — tap for details":
-      "Partage de factures : {n} factures en cours dans plusieurs devises — touchez pour les détails",
+      "Partage de factures : {n} factures en cours dans plusieurs devises — touche pour les détails",
     "Split bills: nothing being split yet. Tap to start one":
-      "Partage de factures : rien de partagé pour l'instant. Touchez pour commencer",
+      "Partage de factures : rien de partagé pour l'instant. Touche pour commencer",
   },
   es: {
     "Who owes you": "Quién te debe",
