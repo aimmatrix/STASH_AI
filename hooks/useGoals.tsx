@@ -19,6 +19,7 @@ import {
 import { coerceGoalKind, type GoalKind } from '../lib/goalEvents';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { scheduleGoalReachedNotification } from '../lib/notificationService';
+import { emitDashboardInvalidate } from '../lib/offlineEvents';
 import { supabase } from '../lib/supabase';
 import { currencyCodeField } from '../lib/walletCurrency';
 
@@ -526,6 +527,8 @@ function useGoalsStore(enabled: boolean) {
                 priority: goalsRef.current.find((g) => g.id === goalId)?.priority,
             });
 
+            // The home ring and balance move from this; realtime alone is not guaranteed.
+            emitDashboardInvalidate('goal-savings');
             await fetchGoals('background');
             return true;
         } catch (error) {

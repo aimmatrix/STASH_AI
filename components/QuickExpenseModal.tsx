@@ -65,6 +65,7 @@ import { fetchBankAccountOptions, type BankAccountOption } from '../lib/accountO
 import { supabase } from '../lib/supabase';
 import { cancelDailyCheckInReminder } from '../lib/notificationService';
 import { enqueue, OfflineTransaction } from '../lib/offlineQueue';
+import { emitDashboardInvalidate } from '../lib/offlineEvents';
 import { currencyCodeField, resolveWalletCurrency } from '../lib/walletCurrency';
 import { evaluateTransactionForSolon } from '../lib/solonTrigger';
 import { invalidate, buildKey } from '../lib/cache/persistentCache';
@@ -502,6 +503,12 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                     return;
                 }
             }
+
+            // The home ring drains from this. The dashboard's realtime channel
+            // is not guaranteed on device (backgrounded socket, failed join),
+            // and it fires on the INSERT, before the debit above lands. Tell
+            // it directly, now that the row and the balance both agree.
+            emitDashboardInvalidate('quick-expense');
 
             Analytics.transactionLogged({ category: expenseSnapshot.category, amount: amountValue, currency: currencySymbol, surface: 'quick_expense' });
             markActivatedOnce('transaction_logged').catch(() => {});

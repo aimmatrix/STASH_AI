@@ -5,6 +5,7 @@
 // progresses.
 
 import { useCallback, useEffect, useState } from 'react';
+import { useInstanceTopic } from '../lib/realtimeTopic';
 import { supabase } from '../lib/supabase';
 import {
     BankAccount,
@@ -77,17 +78,21 @@ export function useBankConnections() {
         fetchAll();
     }, [fetchAll]);
 
-    // Realtime: sync progress / balance updates
+    // Realtime: sync progress / balance updates. Per-instance topic: the
+    // dashboard card and the connected-accounts screen are mounted together.
+    const realtimeTopic = useInstanceTopic('bank_conn');
     useEffect(() => {
         let cancelled = false;
         let channel: ReturnType<typeof supabase.channel> | null = null;
 
         (async () => {
-            const { data: { user } } = await supabase.auth.getUser();
+            // getSession is local; getUser fails closed on any network error.
+            const { data: { session } } = await supabase.auth.getSession();
+            const user = session?.user;
             if (!user || cancelled) return;
 
             channel = supabase
-                .channel(`bank_conn_${user.id}`)
+                .channel(realtimeTopic)
                 .on(
                     'postgres_changes',
                     { event: '*', schema: 'public', table: 'bank_connections', filter: `user_id=eq.${user.id}` },
@@ -105,7 +110,7 @@ export function useBankConnections() {
             cancelled = true;
             if (channel) supabase.removeChannel(channel);
         };
-    }, [fetchAll]);
+    }, [fetchAll, realtimeTopic]);
 
     return {
         ...state,

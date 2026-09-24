@@ -7,6 +7,7 @@ import { TextInput } from './TextInput';
 import { Text } from './Text';
 import { currencyFractionDigits, formatMoney, type CurrencyCode } from '../constants/Currencies';
 import { useAuth } from '../context/AuthContext';
+import { emitDashboardInvalidate } from '../lib/offlineEvents';
 import { supabase } from '../lib/supabase';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { getWalletDisplayName, useWalletDisplayName } from '../lib/walletName';
@@ -101,6 +102,10 @@ export function EditWalletModal({
                 setSaving(false);
                 return;
             }
+
+            // onBalanceUpdated refetches only on the home mount; Connected
+            // accounts just reloads its card, so tell the dashboard directly.
+            emitDashboardInvalidate('wallet-adjust');
 
             // Success feedback
             await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);

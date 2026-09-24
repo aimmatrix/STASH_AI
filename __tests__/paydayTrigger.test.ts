@@ -20,6 +20,9 @@ jest.mock('expo-calendar', () => ({
   EntityTypes: { EVENT: 'event' },
 }));
 
+import { DeviceEventEmitter } from 'react-native';
+
+import { DASHBOARD_INVALIDATE_EVENT } from '../lib/offlineEvents';
 import { checkAndProcessPayday, computeMissedPaydays, submitHourlyHours } from '../lib/paydayTrigger';
 
 jest.mock('../lib/supabase', () => ({
@@ -871,6 +874,50 @@ describe('checkAndProcessPayday', () => {
     expect(supabase.rpc).not.toHaveBeenCalled();
     expect(eqCalls).toContainEqual(['pending_payday_hours', 8]);
     expect(eqCalls).toContainEqual(['pending_payday_date', '2026-08-21']);
+  });
+
+  // ── Home dashboard refresh ──────────────────────────────────────────────
+
+  it('tells the home dashboard to refetch only when the wallet was actually credited', async () => {
+    const today = new Date(2025, 1, 15);
+    jest.useFakeTimers();
+    jest.setSystemTime(today);
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'user-1' } } });
+    const profile = {
+      next_payday: today.toISOString(),
+      monthly_income: 3000,
+      currency_symbol: '£',
+      last_income_processed_at: null,
+      pay_day: 15,
+      working_days_only: false,
+    };
+    const invalidated = jest.fn();
+    const sub = DeviceEventEmitter.addListener(DASHBOARD_INVALIDATE_EVENT, invalidated);
+    try {
+      // Lost the CAS race: nothing credited (two from() calls consumed).
+      supabase.rpc.mockResolvedValue({ data: null, error: null });
+      supabase.from
+        .mockImplementationOnce(() => makeProfileSelectChain(profile))
+        .mockImplementationOnce(() => makeClaimChain(null, { claimed: false }));
+      expect((await checkAndProcessPayday()).status).toBe('already_processed');
+
+      // Income row insert failed: credit reversed and claim released (four
+      // from() calls consumed: select, claim, insert, release).
+      supabase.from
+        .mockImplementationOnce(() => makeProfileSelectChain(profile))
+        .mockImplementationOnce(() => makeClaimChain(null))
+        .mockImplementationOnce(() => ({ insert: jest.fn().mockResolvedValue({ error: { message: 'insert failed' } }) }))
+        .mockImplementationOnce(() => makeProfileSelectChain(profile));
+      expect((await checkAndProcessPayday()).status).toBe('error');
+      expect(invalidated).not.toHaveBeenCalled();
+
+      setupSuccessfulPayday({ profile });
+      expect((await checkAndProcessPayday()).status).toBe('success');
+      expect(invalidated).toHaveBeenCalledTimes(1);
+      expect(invalidated).toHaveBeenCalledWith({ reason: 'payday' });
+    } finally {
+      sub.remove();
+    }
   });
 });
 

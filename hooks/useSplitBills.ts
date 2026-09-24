@@ -4,6 +4,7 @@
 // realtime keeps it fresh as participants accept/decline/pay.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useInstanceTopic } from '../lib/realtimeTopic';
 import { supabase } from '../lib/supabase';
 import { SplitBill, SplitBillParticipant } from '../lib/splitBill';
 import { convertMinorAcrossCurrencies } from '../lib/splitBillConversion';
@@ -189,16 +190,21 @@ export function useSplitBills() {
         }, 400);
     }, [fetchAll]);
 
+    // Per-instance: the dashboard's split-bill card and the split-bill
+    // screens pushed over it both use this hook.
+    const realtimeTopic = useInstanceTopic('split_bills');
     useEffect(() => {
         let cancelled = false;
         let channel: ReturnType<typeof supabase.channel> | null = null;
 
         (async () => {
-            const { data: { user } } = await supabase.auth.getUser();
+            // getSession is local; getUser fails closed on any network error.
+            const { data: { session } } = await supabase.auth.getSession();
+            const user = session?.user;
             if (!user || cancelled) return;
 
             channel = supabase
-                .channel(`split_bills_${user.id}`)
+                .channel(realtimeTopic)
                 .on('postgres_changes', { event: '*', schema: 'public', table: 'split_bills' }, scheduleRefetch)
                 .on('postgres_changes', { event: '*', schema: 'public', table: 'split_bill_participants' }, scheduleRefetch)
                 .subscribe();
@@ -212,7 +218,7 @@ export function useSplitBills() {
             }
             if (channel) supabase.removeChannel(channel);
         };
-    }, [scheduleRefetch]);
+    }, [scheduleRefetch, realtimeTopic]);
 
     const refresh = useCallback(() => fetchAll(true), [fetchAll]);
     return { ...state, refresh };

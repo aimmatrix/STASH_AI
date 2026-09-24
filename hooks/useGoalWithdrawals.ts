@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Analytics } from '../lib/analytics';
 import { convertAmount } from '../lib/exchangeRates';
+import { emitDashboardInvalidate } from '../lib/offlineEvents';
 import { enqueue as enqueueOfflineTransaction } from '../lib/offlineQueue';
 import { computeSharedRefundCredit } from '../lib/sharedGoalWithdraw';
 import { supabase } from '../lib/supabase';
@@ -402,6 +403,8 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
                 }
             }
 
+            // The home ring and balance move from this; realtime alone is not guaranteed.
+            emitDashboardInvalidate('goal-save');
             await fetchContributions();
             Analytics.goalSavingsAdded({
                 is_shared: false,
@@ -496,6 +499,7 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
                 console.error('[goal-withdraw-failed] transaction insert after withdraw', txError);
             }
 
+            emitDashboardInvalidate('goal-withdraw');
             await fetchContributions();
             Analytics.goalWithdrawn({ is_shared: false });
 
@@ -581,6 +585,7 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
                 }
             }
 
+            emitDashboardInvalidate('goal-undo');
             await fetchContributions();
             Analytics.goalWithdrawn({ is_shared: false });
 
@@ -664,6 +669,7 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
                 console.error('[goal-withdraw-failed] transaction insert after shared withdraw', txError);
             }
 
+            emitDashboardInvalidate('shared-goal-withdraw');
             await fetchContributions();
             Analytics.goalWithdrawn({ is_shared: true });
 
@@ -751,6 +757,7 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
                 }
             }
 
+            emitDashboardInvalidate('shared-goal-undo');
             await fetchContributions();
             Analytics.goalWithdrawn({ is_shared: true });
 

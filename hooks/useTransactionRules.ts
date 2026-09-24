@@ -10,6 +10,7 @@
 // constants/Categories.ts.
 
 import { useCallback, useEffect, useState } from 'react';
+import { emitDashboardInvalidate } from '../lib/offlineEvents';
 import { supabase } from '../lib/supabase';
 import { emojiForCategory, inferCategoryFromMerchant } from '../lib/transactionEmoji';
 import { getCachedCategory } from '../lib/merchantCategoryCache';
@@ -318,6 +319,9 @@ export function useTransactionRules(): UseTransactionRulesResult {
             if (byDescription.error) throw byDescription.error;
 
             const updated = (byMerchant.data?.length ?? 0) + (byDescription.data?.length ?? 0);
+            // A new category can move rows in or out of counted spend (a
+            // transfer rule), so the home ring must re-read.
+            if (updated > 0) emitDashboardInvalidate('rule-applied-to-history');
             return updated;
         } catch (e: any) {
             const msg = e?.message ?? String(e);

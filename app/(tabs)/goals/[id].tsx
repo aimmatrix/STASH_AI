@@ -51,6 +51,7 @@ import { parseMoneyInput } from '../../../lib/parseMoneyInput';
 import { contributionAmountLabel, sharedWithdrawAvailable } from '../../../lib/sharedGoalWithdraw';
 import { Analytics } from '../../../lib/analytics';
 import { supabase } from '../../../lib/supabase';
+import { emitDashboardInvalidate } from '../../../lib/offlineEvents';
 import { currencyCodeField } from '../../../lib/walletCurrency';
 
 
@@ -863,6 +864,8 @@ function SharedGoalDetailScreen() {
             }
 
             emitGoalsChanged({ reason: 'updated', goalId: goal.id });
+            // The contribution left the wallet, so the home ring moves too.
+            emitDashboardInvalidate('goal-contribution');
             await loadDetail(true);
         } catch {
             Alert.alert('Error', 'Something went wrong. Please try again.');

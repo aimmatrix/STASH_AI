@@ -16,6 +16,7 @@ import { claimReferrerRewardOnce } from './referral';
 import { buildKey, invalidate } from './cache/persistentCache';
 import { invokeGeminiProxy } from './gemini_v2';
 import { enqueue, flushQueueSafe, isPermanentFailure, type OfflineTransaction } from './offlineQueue';
+import { emitDashboardInvalidate } from './offlineEvents';
 import { flagDuplicates, parseScanResult, duplicateFetchSinceISO, type ScanDirection, type ScannedTransaction } from './scanParsing';
 import { advanceSubscriptionIfMatch } from './subscriptionBilling';
 import { maybeSweepRoundupBatch } from './roundupSweep';
@@ -486,6 +487,10 @@ export async function applyScannedTransactions(
         // reconnect re-parks it anyway).
         void flushQueueSafe(supabase).catch(() => {});
     }
+
+    // The home ring and balance move from this; realtime alone is not guaranteed.
+    // walletDelta only accrues on inserted rows, so inserted/queued covers it.
+    if (inserted > 0 || queued > 0) emitDashboardInvalidate('statement-scan');
 
     return { inserted, queued, rejected, failed, walletDelta, savedRows, lastError };
 }

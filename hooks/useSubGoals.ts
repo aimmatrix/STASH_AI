@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { DeviceEventEmitter } from 'react-native';
+import { useInstanceTopic } from '../lib/realtimeTopic';
 import { supabase } from '../lib/supabase';
 import { emitGoalsChanged, GOALS_CHANGED_EVENT } from '../lib/goals';
 
@@ -78,10 +79,12 @@ export function useSubGoals(parentGoalId: string | null | undefined): UseSubGoal
     }, [parentGoalId, fetchAll]);
 
     // Realtime backstop — any change to a sub-goal of this parent triggers a refetch.
+    // Per-instance: the goal screen and its sub-goal list/sheet use this hook together.
+    const realtimeTopic = useInstanceTopic(`sub-goals-${parentGoalId ?? ''}`);
     useEffect(() => {
         if (!parentGoalId) return;
         const channel = supabase
-            .channel(`sub-goals-${parentGoalId}`)
+            .channel(realtimeTopic)
             .on(
                 'postgres_changes',
                 {
@@ -112,7 +115,7 @@ export function useSubGoals(parentGoalId: string | null | undefined): UseSubGoal
         return () => {
             supabase.removeChannel(channel);
         };
-    }, [parentGoalId, fetchAll]);
+    }, [parentGoalId, fetchAll, realtimeTopic]);
 
     const create = useCallback(
         async (name: string, targetAmount?: number | null): Promise<string> => {

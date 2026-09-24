@@ -22,6 +22,7 @@ import { shortAccountName } from '../lib/accountOptions';
 import { getWalletDisplayName, useWalletDisplayName } from '../lib/walletName';
 import { MAIN_ACCOUNT_ID, statementAccountSourcePatch, uniformImportAccountId } from '../lib/statementAccountSelection';
 import { supabase } from '../lib/supabase';
+import { emitDashboardInvalidate } from '../lib/offlineEvents';
 import { currencyCodeField, resolveWalletCurrency } from '../lib/walletCurrency';
 import { uint8ArrayToBase64 } from '../lib/base64';
 import { deletePickerCacheCopies, MAX_SCAN_SCREENSHOTS, pickTransactionScreenshots, type PickedScreenshot } from '../lib/scanTransactions';
@@ -1043,6 +1044,7 @@ export function BankImportScreen() {
                 .from('profiles')
                 .update({ manual_wallet_balance: next, wallet_balance: next })
                 .eq('id', user.id);
+            emitDashboardInvalidate('statement-passed-charge');
         } catch (e) {
             if (__DEV__) console.warn('[Import] logPassedCharge failed:', e);
         }
@@ -1143,6 +1145,7 @@ export function BankImportScreen() {
                 inserted += (insertedRows ?? []).length;
             }
 
+            if (inserted > 0) emitDashboardInvalidate('statement-backfill');
             setBackfillResult({ inserted, skipped });
             setBackfillStatus('done');
             track('statement_backfill_accepted', { inserted, skipped });

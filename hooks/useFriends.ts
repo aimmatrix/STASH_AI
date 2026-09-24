@@ -6,6 +6,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { AppState } from 'react-native';
+import { useInstanceTopic } from '../lib/realtimeTopic';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
 
@@ -80,10 +81,12 @@ export function useFriends() {
     // the current user is either the sender (so we see acceptances of our
     // outgoing requests) or the recipient (so we see incoming requests land
     // and any accept/decline we ourselves perform).
+    // Per-instance: split-bill screens call this AND render a FriendPicker that calls it too.
+    const realtimeTopic = useInstanceTopic(`friend_requests_overview:${user?.id ?? ''}`);
     useEffect(() => {
         if (!user?.id) return;
         const channel = supabase
-            .channel(`friend_requests_overview:${user.id}`)
+            .channel(realtimeTopic)
             .on(
                 'postgres_changes',
                 {
@@ -108,7 +111,7 @@ export function useFriends() {
         return () => {
             void supabase.removeChannel(channel);
         };
-    }, [user?.id, refresh]);
+    }, [user?.id, refresh, realtimeTopic]);
 
     useEffect(() => {
         const subscription = AppState.addEventListener('change', state => {

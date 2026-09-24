@@ -1,5 +1,6 @@
 import { supabase } from './supabase';
 import { enqueue } from './offlineQueue';
+import { emitDashboardInvalidate } from './offlineEvents';
 // Pure derivation lives in lib/walletMath.ts (no supabase import) so pure
 // consumers like lib/safeToSpend.ts can use it; re-exported here so every
 // existing `from './wallet'` import keeps working. (Imported, not just
@@ -220,6 +221,9 @@ export async function moveMoneyToPot(
             currency_code: walletCurrency,
         });
 
+        // The home ring and balance move from this; realtime alone is not guaranteed.
+        emitDashboardInvalidate('pot-stash');
+
         return {
             success: true,
             newWalletBalance,
@@ -337,6 +341,8 @@ export async function withdrawFromPot(
             currency_code: walletCurrency,
         });
 
+        emitDashboardInvalidate('pot-withdraw');
+
         return {
             success: true,
             newWalletBalance,
@@ -395,6 +401,8 @@ export async function returnPotFundsToWallet(
             created_at: new Date().toISOString(),
             ...currencyCodeField(walletCurrency),
         });
+
+        emitDashboardInvalidate('pot-funds-returned');
 
         return { success: true, newWalletBalance };
     } catch (err) {

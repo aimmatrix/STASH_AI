@@ -1,10 +1,11 @@
 import fs from 'fs';
 import path from 'path';
 import React from 'react';
-import { TextInput as RNTextInput } from 'react-native';
+import { DeviceEventEmitter, TextInput as RNTextInput } from 'react-native';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { QuickExpenseModal } from '../components/QuickExpenseModal';
 import { Analytics } from '../lib/analytics';
+import { DASHBOARD_INVALIDATE_EVENT } from '../lib/offlineEvents';
 import { fetchRecentMerchants, rememberRecentMerchant } from '../lib/recentMerchants';
 import { rememberWalletCurrency } from '../lib/walletCurrency';
 import { setQuickExpensePrefill, takeQuickExpensePrefill } from '../lib/quickExpensePrefill';
@@ -324,6 +325,54 @@ describe('QuickExpenseModal', () => {
             delete supabase.from;
             delete supabase.rpc;
             rememberWalletCurrency('someone-else', 'USD');
+        }
+    });
+
+    // 2026-09-24: the home ring never moved after a quick expense. The sheet
+    // relied on the dashboard's realtime channel, which is not guaranteed on
+    // device and fires before the wallet debit lands.
+    it('tells the dashboard to refetch once the expense and the wallet debit have both landed', async () => {
+        const { supabase } = jest.requireMock('../lib/supabase');
+        const order: string[] = [];
+        const insert = jest.fn(() => ({ select: () => ({ single: async () => ({ data: { id: 'row-1' }, error: null }) }) }));
+        supabase.from = jest.fn(() => ({ insert }));
+        supabase.rpc = jest.fn(async (name: string) => { order.push(name); return { error: null }; });
+        const sub = DeviceEventEmitter.addListener(DASHBOARD_INVALIDATE_EVENT, () => order.push('dashboard-invalidate'));
+        try {
+            await open();
+            fireEvent.changeText(amountInput(), '4.50');
+            fireEvent.changeText(nameInput(), 'Coffee');
+            await act(async () => { fireEvent.press(screen.getByRole('button', { name: 'Save expense' })); });
+            await act(async () => { jest.advanceTimersByTime(5000); });
+            await waitFor(() => expect(order).toContain('dashboard-invalidate'));
+            expect(order).toEqual(['adjust_wallet_balance', 'dashboard-invalidate']);
+        } finally {
+            sub.remove();
+            delete supabase.from;
+            delete supabase.rpc;
+        }
+    });
+
+    it('does not tell the dashboard anything changed when the wallet debit fails and the row is rolled back', async () => {
+        const { supabase } = jest.requireMock('../lib/supabase');
+        const invalidated = jest.fn();
+        const insert = jest.fn(() => ({ select: () => ({ single: async () => ({ data: { id: 'row-1' }, error: null }) }) }));
+        const eqUser = jest.fn(async () => ({ error: null }));
+        supabase.from = jest.fn(() => ({ insert, delete: () => ({ eq: () => ({ eq: eqUser }) }) }));
+        supabase.rpc = jest.fn(async () => ({ error: { message: 'debit failed' } }));
+        const sub = DeviceEventEmitter.addListener(DASHBOARD_INVALIDATE_EVENT, invalidated);
+        try {
+            await open();
+            fireEvent.changeText(amountInput(), '4.50');
+            fireEvent.changeText(nameInput(), 'Coffee');
+            await act(async () => { fireEvent.press(screen.getByRole('button', { name: 'Save expense' })); });
+            await act(async () => { jest.advanceTimersByTime(5000); });
+            await waitFor(() => expect(eqUser).toHaveBeenCalled());
+            expect(invalidated).not.toHaveBeenCalled();
+        } finally {
+            sub.remove();
+            delete supabase.from;
+            delete supabase.rpc;
         }
     });
 

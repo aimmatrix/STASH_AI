@@ -142,6 +142,8 @@ function deferred<T>() {
 }
 
 const SESSION = { data: { session: { user: { id: 'user-1' } } } };
+/** The realtime channel reads the session once per mount to learn the user id. */
+const REALTIME_SESSION_READS = 1;
 
 beforeEach(() => {
     jest.clearAllMocks();
@@ -171,7 +173,8 @@ describe('dashboard refetch coalescing', () => {
         });
 
         // Still exactly ONE pass started — every caller joined the in-flight one.
-        expect(mockGetSession).toHaveBeenCalledTimes(1);
+        // (Plus the realtime subscription's one session read at mount.)
+        expect(mockGetSession).toHaveBeenCalledTimes(1 + REALTIME_SESSION_READS);
 
         await act(async () => {
             gate.resolve(SESSION);
@@ -179,8 +182,8 @@ describe('dashboard refetch coalescing', () => {
         });
 
         // The forced callers queue ONE coalesced follow-up pass, not one each.
-        await waitFor(() => expect(mockGetSession.mock.calls.length).toBeGreaterThan(1));
-        expect(mockGetSession.mock.calls.length).toBeLessThanOrEqual(2);
+        await waitFor(() => expect(mockGetSession.mock.calls.length).toBeGreaterThan(1 + REALTIME_SESSION_READS));
+        expect(mockGetSession.mock.calls.length).toBeLessThanOrEqual(2 + REALTIME_SESSION_READS);
     });
 
     it('raises and lowers `refreshing` exactly once across a coalesced chain', async () => {
@@ -292,5 +295,47 @@ describe('dashboard timeout recovery', () => {
         await act(async () => { gate.resolve(SESSION); });
         expect(supabase.from).toHaveBeenCalledTimes(before);
         unmount();
+    });
+});
+
+// 2026-09-24: the Siri action screen mounts useDashboardData over the home tab.
+// Both asked for the topic 'dashboard-transactions', supabase.channel() handed
+// them the same channel, and the Siri screen's unmount removed it, so the home
+// safe-to-spend ring stopped reacting to new transactions for the session.
+describe('dashboard realtime channel', () => {
+    it('gives each mounted instance its own channel, so the Siri screen closing leaves the home one open', async () => {
+        // Model realtime-js: channel(topic) hands back the open channel for a
+        // topic it already has, and removeChannel closes it for everyone.
+        const open = new Map<string, any>();
+        jest.mocked(supabase.channel).mockImplementation(((topic: string) => {
+            const existing = open.get(topic);
+            if (existing) return existing;
+            const ch: any = { topic, on: () => ch, subscribe: () => ch };
+            open.set(topic, ch);
+            return ch;
+        }) as any);
+        jest.mocked(supabase.removeChannel).mockImplementation(((ch: any) => {
+            open.delete(ch.topic);
+            return Promise.resolve('ok');
+        }) as any);
+
+        const home = renderHook(() => useDashboardData());
+        await waitFor(() => expect(open.size).toBe(1));
+        const [homeTopic] = [...open.keys()];
+
+        const siri = renderHook(() => useDashboardData());
+        await waitFor(() => expect(supabase.channel).toHaveBeenCalledTimes(2));
+        siri.unmount();
+
+        expect(homeTopic.startsWith('dashboard-transactions')).toBe(true);
+        expect(open.has(homeTopic)).toBe(true);
+        home.unmount();
+        expect(open.size).toBe(0);
+    });
+
+    it('subscribes from the local session, not a network user lookup', async () => {
+        renderHook(() => useDashboardData());
+        await waitFor(() => expect(supabase.channel).toHaveBeenCalled());
+        expect(supabase.auth.getUser).not.toHaveBeenCalled();
     });
 });

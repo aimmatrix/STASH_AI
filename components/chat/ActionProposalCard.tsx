@@ -366,7 +366,6 @@ function MoneyActionProposalCard({
         if ('status' in read) return read.status;
         const { error } = await deleteTransaction({ userId, id: proposal.transaction_id });
         if (error) return failed();
-        emitDashboardInvalidate('atlas-delete');
         return { state: 'done' };
     }, [proposal, userId]);
 
@@ -388,7 +387,6 @@ function MoneyActionProposalCard({
             ...(changes.category ? { category: changes.category } : {}),
         });
         if (error) return failed();
-        emitDashboardInvalidate('atlas-edit');
         return { state: 'done' };
     }, [proposal, userId]);
 

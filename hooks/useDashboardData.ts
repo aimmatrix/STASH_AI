@@ -31,6 +31,7 @@ import { loadGoalReserveInputs } from '../lib/goalReserveLoader';
 import type { GoalReserveResult } from '../lib/goalReserve';
 import { summarizeOverdrafts, type OverdraftCostSummary } from '../lib/overdraftCost';
 import { manualWalletFromProfile } from '../lib/wallet';
+import { useInstanceTopic } from '../lib/realtimeTopic';
 
 export interface DashboardData {
     monthlyIncome: number;
@@ -1539,13 +1540,20 @@ export function useDashboardData() {
         }, 400);
     }, [fetchData]);
 
+    // Per-instance: the Siri action screen mounts this hook over the dashboard,
+    // and a shared topic let its unmount tear down the dashboard's channel.
+    const realtimeTopic = useInstanceTopic('dashboard-transactions');
     useEffect(() => {
         let channel: ReturnType<typeof supabase.channel> | null = null;
+        let cancelled = false;
 
-        supabase.auth.getUser().then(({ data: { user } }) => {
-            if (!user) return;
+        // getSession is local; getUser is a network call that resolves to no
+        // user on any fetch failure, which left the channel never created.
+        supabase.auth.getSession().then(({ data: { session } }) => {
+            const user = session?.user;
+            if (!user || cancelled) return;
             channel = supabase
-                .channel('dashboard-transactions')
+                .channel(realtimeTopic)
                 .on(
                     'postgres_changes',
                     { event: '*', schema: 'public', table: 'transactions', filter: `user_id=eq.${user.id}` },
@@ -1595,13 +1603,14 @@ export function useDashboardData() {
         });
 
         return () => {
+            cancelled = true;
             if (refetchDebounceRef.current) {
                 clearTimeout(refetchDebounceRef.current);
                 refetchDebounceRef.current = null;
             }
             if (channel) supabase.removeChannel(channel);
         };
-    }, [scheduleDebouncedRefetch]);
+    }, [scheduleDebouncedRefetch, realtimeTopic]);
 
     /** User-visible refresh (pull-to-refresh, retry buttons) — owns the spinner. */
     const refetch = useCallback(() => fetchData('refresh', true), [fetchData]);

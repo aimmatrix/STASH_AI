@@ -50,6 +50,9 @@ jest.mock('../lib/subscriptionBilling', () => ({ advanceSubscriptionIfMatch: jes
 jest.mock('../lib/roundupSweep', () => ({ maybeSweepRoundupBatch: jest.fn() }));
 jest.mock('../lib/wallet', () => ({ getManualWalletBalance: jest.fn().mockResolvedValue(100) }));
 
+import { DeviceEventEmitter } from 'react-native';
+
+import { DASHBOARD_INVALIDATE_EVENT } from '../lib/offlineEvents';
 import { applyScannedTransactions, type ApplyRow } from '../lib/scanTransactions';
 
 const USER = 'user-1';
@@ -229,5 +232,35 @@ describe('applyScannedTransactions — money lands where the user said', () => {
 
         expect(result).toMatchObject({ inserted: 0, queued: 1 });
         expect(mockEnqueue.mock.calls[0][0].localId).toBe(mockInsert.mock.calls[0][0].external_id);
+    });
+});
+
+describe('applyScannedTransactions — the home dashboard hears about the save', () => {
+    let invalidated: jest.Mock;
+    let sub: { remove: () => void };
+    beforeEach(() => {
+        invalidated = jest.fn();
+        sub = DeviceEventEmitter.addListener(DASHBOARD_INVALIDATE_EVENT, invalidated);
+    });
+    afterEach(() => sub.remove());
+
+    it('fires once after rows are saved', async () => {
+        insertResolves({ data: { id: 'tx-1' }, error: null });
+        await applyScannedTransactions(USER, [row({ id: 'a' }), row({ id: 'b', direction: 'income', amount: 40 })], '£');
+        expect(invalidated).toHaveBeenCalledTimes(1);
+        expect(invalidated).toHaveBeenCalledWith({ reason: 'statement-scan' });
+    });
+
+    it('fires when rows are queued offline', async () => {
+        await applyScannedTransactions(USER, [row()], '£', 'GBP', { offline: true });
+        expect(invalidated).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not fire when every row was rejected or could not be stored', async () => {
+        insertResolves({ data: null, error: { code: '23514', message: 'violates check constraint' } });
+        await applyScannedTransactions(USER, [row()], '£');
+        mockEnqueue.mockRejectedValue(new Error('disk full'));
+        await applyScannedTransactions(USER, [row()], '£', 'GBP', { offline: true });
+        expect(invalidated).not.toHaveBeenCalled();
     });
 });

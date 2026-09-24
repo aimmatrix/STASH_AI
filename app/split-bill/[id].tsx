@@ -51,6 +51,7 @@ import { translateUiString, fillTokens } from '../../lib/i18n/translationStore';
 import { buildShareMessage } from '../../lib/inviteLinks';
 import { buildReminderMessage, canSendReminder, isChaseDue } from '../../lib/splitReminders';
 import { supabase } from '../../lib/supabase';
+import { emitDashboardInvalidate } from '../../lib/offlineEvents';
 import { resolveDisplayName } from '../../lib/userDisplay';
 import { SettleUpSheet, type SettleUpSheetRef, type SettleMethod } from '../../components/SettleUpSheet';
 import { paymentReference, railDisplayName } from '../../lib/settleRails';
@@ -372,6 +373,7 @@ export default function SplitBillDetailScreen() {
                                     p_user_id: viewer.id,
                                     p_delta: -myDelta,
                                 });
+                                emitDashboardInvalidate('split-bill-delete-partial');
                             }
                             setActingId(null);
                             Alert.alert('Could not delete', delErr.message);
@@ -394,6 +396,8 @@ export default function SplitBillDetailScreen() {
                             }
                         }
                     }
+                    // The bill's transactions and wallet reversal are done.
+                    emitDashboardInvalidate('split-bill-delete');
                     const { error } = await supabase.from('split_bills').delete().eq('id', bill.id);
                     setActingId(null);
                     if (error) {
@@ -530,6 +534,7 @@ export default function SplitBillDetailScreen() {
                                 }
                             }
                         }
+                        if (!error) emitDashboardInvalidate('split-bill-unpaid');
                         setActingId(null);
                         if (error) {
                             Alert.alert('Could not undo', error.message);

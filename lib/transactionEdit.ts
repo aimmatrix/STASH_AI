@@ -13,6 +13,7 @@
 // Wallet rows update the manual wallet. Manual-card rows update their app-owned
 // bank account balance via the same row-locked account RPC used on insert.
 
+import { emitDashboardInvalidate } from './offlineEvents';
 import { supabase } from './supabase';
 
 /**
@@ -255,6 +256,8 @@ export async function editTransactionAmount(opts: {
     // Statement-import rows never moved a balance, so an edit must not either.
     // The row update above still lands — only the balance step is skipped.
     if (isStatementImport((row as { source?: string | null }).source)) {
+        // The home ring and balance move from this; realtime alone is not guaranteed.
+        emitDashboardInvalidate('transaction-edit');
         return {};
     }
 
@@ -278,6 +281,7 @@ export async function editTransactionAmount(opts: {
             return { error: acctErr };
         }
     }
+    emitDashboardInvalidate('transaction-edit');
     return {};
 }
 
@@ -351,5 +355,6 @@ export async function deleteTransaction(opts: {
         }
         return { error: deleteErr };
     }
+    emitDashboardInvalidate('transaction-delete');
     return {};
 }

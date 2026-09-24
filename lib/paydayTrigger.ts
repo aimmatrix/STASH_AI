@@ -5,6 +5,7 @@ import {
     schedulePaydayMidnightNotification,
     schedulePaydayNotification,
 } from './notificationService';
+import { emitDashboardInvalidate } from './offlineEvents';
 import { supabase } from './supabase';
 import { currencyCodeField } from './walletCurrency';
 
@@ -347,6 +348,9 @@ export async function checkAndProcessPayday(): Promise<PaydayResult> {
         }
 
         if (__DEV__) console.log(`[PaydayTrigger] ✅ Payday processed: ${currencySymbol}${totalAmount} (${missed.length} cycle${missed.length > 1 ? 's' : ''})`);
+
+        // The home ring and balance move from this; realtime alone is not guaranteed.
+        emitDashboardInvalidate('payday');
 
         // 5a. Fire an immediate confirmation toast so the user who just opened
         //     the app sees "your money has landed" even though the OS-level

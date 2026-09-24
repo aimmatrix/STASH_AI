@@ -10,6 +10,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
+import { useInstanceTopic } from '../lib/realtimeTopic';
 import { supabase } from '../lib/supabase';
 import { countActionable, fetchFamilyChores, fetchFamilyLinks, type FamilyChore, type FamilyLink, type FamilyRole } from '../lib/family';
 import { setAppBadgeCount } from '../lib/notificationService';
@@ -111,6 +112,9 @@ export function useFamily(): UseFamilyReturn {
     // them the OTHER side's screen sat on "Waiting on {name}" until a manual
     // pull-to-refresh.
     const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    // Per-instance: the family screen stays mounted under the chore and
+    // monitor screens pushed over it, and all three use this hook.
+    const realtimeTopic = useInstanceTopic('family-chores');
     useEffect(() => {
         if (!userId) return;
         const debouncedRefresh = () => {
@@ -120,7 +124,7 @@ export function useFamily(): UseFamilyReturn {
             }, REFRESH_DEBOUNCE_MS);
         };
         const channel = supabase
-            .channel(`family-chores-${userId}`)
+            .channel(realtimeTopic)
             .on(
                 'postgres_changes',
                 { event: 'INSERT', schema: 'public', table: 'family_chores' },
@@ -146,7 +150,7 @@ export function useFamily(): UseFamilyReturn {
             if (debounceRef.current) clearTimeout(debounceRef.current);
             supabase.removeChannel(channel);
         };
-    }, [userId, refresh]);
+    }, [userId, refresh, realtimeTopic]);
 
     const myRole = useMemo<FamilyRole | null>(() => {
         if (links.some((l) => l.myRole === 'parent')) return 'parent';

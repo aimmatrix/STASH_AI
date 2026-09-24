@@ -9,6 +9,7 @@ import { useAuth } from '../context/AuthContext';
 import { accountDisplayLabel, fetchBankAccountOptions, type BankAccountOption } from '../lib/accountOptions';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { supabase } from '../lib/supabase';
+import { emitDashboardInvalidate } from '../lib/offlineEvents';
 import { useSingleFlight } from '../lib/singleFlight';
 import { isDuplicateTxnInsertError, mintTxnExternalId } from '../lib/txnIdempotency';
 import { currencyCodeField, resolveWalletCurrency } from '../lib/walletCurrency';
@@ -248,6 +249,10 @@ export function AddCashModal({ visible, onClose, currencySymbol, onSuccess, wall
                     if (walletError) throw walletError;
                 }
             }
+
+            // The home ring and balance move from this; not every caller
+            // refetches the dashboard (the income screen relies on focus).
+            emitDashboardInvalidate('add-cash');
 
             // B10/B11 — play a brief success beat, THEN refresh + close. Moving
             // to a pot shows the "vault clicks shut" (B11); cash to wallet/bank

@@ -181,7 +181,7 @@ it('undoes a saved expense and says what was removed', async () => {
     await act(async () => resolveSpeech('£15 at Tesco'));
     await act(async () => { fireEvent.press(screen.getByText('Undo')); });
     expect(mockDelete).toHaveBeenCalledWith({ userId: 'user-1', id: 'txn-1' });
-    expect(mockInvalidate).toHaveBeenCalledWith('siri-expense');
+    // deleteTransaction tells the dashboard itself (lib/transactionEdit.ts).
     expect(screen.getByText('Removed £15.00 at Tesco.')).toBeTruthy();
     expect(screen.getByText('Speak and save')).toBeTruthy();
 });

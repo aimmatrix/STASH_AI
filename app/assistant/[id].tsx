@@ -52,6 +52,7 @@ import { hasSeenNudge, markNudgeSeen, NUDGE_KEYS } from '../../lib/featureNudges
 import { claimReferrerRewardOnce } from '../../lib/referral';
 import { safeGoBack } from '../../lib/navigation';
 import { supabase } from '../../lib/supabase';
+import { emitDashboardInvalidate } from '../../lib/offlineEvents';
 import { isCountableSpend, isForeignLinkedTxn } from '../../lib/transactionFilters';
 import { fetchGoalsForAiContext } from '../../lib/aiGoalsFetch';
 import { deriveLiquidCash, deriveSafeToSpend } from '../../lib/safeToSpend';
@@ -1599,6 +1600,8 @@ export default function Chat() {
             try { Analytics.transactionLogged({ category: 'Shopping', amount: result.price, currency: context?.currencySymbol ?? '£' }); } catch { /* best-effort */ }
             // Round-up sweep — this is a real discretionary expense surface too.
             void maybeSweepRoundup(user.id, result.price, 'Shopping');
+            // Before the context refresh: if that throws, the row still landed.
+            emitDashboardInvalidate('atlas-planned-expense');
             await fetchContext();
             Alert.alert(
                 translateUiString('Added'),

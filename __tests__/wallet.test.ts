@@ -10,6 +10,9 @@
  * and never reach the audit-log insert.
  */
 
+import { DeviceEventEmitter } from 'react-native';
+
+import { DASHBOARD_INVALIDATE_EVENT } from '../lib/offlineEvents';
 import { moveMoneyToPot, withdrawFromPot } from '../lib/wallet';
 
 jest.mock('../lib/supabase', () => ({
@@ -39,6 +42,13 @@ const { supabase } = require('../lib/supabase') as {
 const { enqueue } = require('../lib/offlineQueue') as {
   enqueue: jest.MockedFunction<any>;
 };
+
+/** Listens for the home dashboard's refetch signal for the life of one test. */
+function listenForDashboardInvalidate() {
+  const invalidated = jest.fn();
+  const sub = DeviceEventEmitter.addListener(DASHBOARD_INVALIDATE_EVENT, invalidated);
+  return { invalidated, stop: () => sub.remove() };
+}
 
 /** Configures supabase.from() to return a chainable that resolves insert(). */
 function mockFromInsert(error: any = null) {
@@ -201,6 +211,28 @@ describe('moveMoneyToPot', () => {
     expect(result.success).toBe(true);
     expect(insert).toHaveBeenCalledTimes(2);
     expect(enqueue).not.toHaveBeenCalled();
+  });
+
+  it('tells the home dashboard to refetch after a successful stash, and not after a failed one', async () => {
+    const { invalidated, stop } = listenForDashboardInvalidate();
+    try {
+      supabase.rpc.mockResolvedValueOnce({
+        data: null,
+        error: { message: 'Insufficient funds: wallet balance too low' },
+      });
+      expect((await moveMoneyToPot('user-1', 500, 'pot-1')).success).toBe(false);
+      expect(invalidated).not.toHaveBeenCalled();
+
+      supabase.rpc.mockResolvedValueOnce({
+        data: { new_wallet_balance: 50, new_pot_amount: 150 },
+        error: null,
+      });
+      expect((await moveMoneyToPot('user-1', 100, 'pot-1')).success).toBe(true);
+      expect(invalidated).toHaveBeenCalledTimes(1);
+      expect(invalidated).toHaveBeenCalledWith({ reason: 'pot-stash' });
+    } finally {
+      stop();
+    }
   });
 });
 
@@ -391,5 +423,24 @@ describe('withdrawFromPot', () => {
 
     expect(result.success).toBe(true);
     expect(supabase.rpc).toHaveBeenCalled();
+  });
+
+  it('tells the home dashboard to refetch after a successful withdrawal, and not after a failed one', async () => {
+    const { invalidated, stop } = listenForDashboardInvalidate();
+    try {
+      supabase.rpc.mockResolvedValueOnce({ data: null, error: { message: 'Pot is empty' } });
+      expect((await withdrawFromPot('user-1', 50, 'pot-1')).success).toBe(false);
+      expect(invalidated).not.toHaveBeenCalled();
+
+      supabase.rpc.mockResolvedValueOnce({
+        data: { new_wallet_balance: 150, new_pot_amount: 50, actual_amount: 100 },
+        error: null,
+      });
+      expect((await withdrawFromPot('user-1', 100, 'pot-1')).success).toBe(true);
+      expect(invalidated).toHaveBeenCalledTimes(1);
+      expect(invalidated).toHaveBeenCalledWith({ reason: 'pot-withdraw' });
+    } finally {
+      stop();
+    }
   });
 });

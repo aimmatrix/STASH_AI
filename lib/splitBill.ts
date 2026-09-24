@@ -13,6 +13,7 @@ import {
     FunctionsHttpError,
     FunctionsRelayError,
 } from '@supabase/supabase-js';
+import { emitDashboardInvalidate } from './offlineEvents';
 import { supabase } from './supabase';
 import { formatIsolatedAmount } from './currencyBidi';
 import type { SettleRail } from './settleRails';
@@ -361,7 +362,11 @@ export async function markParticipantPaid(input: {
     /** Dedup token — pass one for anything a double-tap could replay. */
     idempotencyKey?: string;
 }): Promise<MarkPaidResult> {
-    return invoke('splitbill-mark-paid', input);
+    // The server credits the creditor's wallet; invoke throws on failure, so
+    // this only runs once the payment has landed.
+    const result = await invoke<MarkPaidResult>('splitbill-mark-paid', input);
+    emitDashboardInvalidate('split-bill-paid');
+    return result;
 }
 
 /**

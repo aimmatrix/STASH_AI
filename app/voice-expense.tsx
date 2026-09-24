@@ -10,7 +10,6 @@ import { Text } from '../components/Text';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import { useAuth } from '../context/AuthContext';
 import { useCurrency } from '../context/CurrencyContext';
-import { emitDashboardInvalidate } from '../lib/offlineEvents';
 import { performSiriAction, SiriSaveUnconfirmedError, type SavedVoiceExpense } from '../lib/siriActions';
 import { previewSpokenExpense, SiriInputError, type SpokenExpense } from '../lib/siriExpense';
 import { deleteTransaction } from '../lib/transactionEdit';
@@ -197,7 +196,6 @@ function VoiceExpense({ requestId }: { requestId?: string }) {
             announce(UNDO_FAILED);
             return;
         }
-        emitDashboardInvalidate('siri-expense');
         const undone = `Removed ${formatMoney(expense.amount, expense.currency as CurrencyCode)} ${expense.via === 'place' ? 'at' : 'for'} ${expense.merchant}.`;
         setSaved(null); setTranscript(''); setPreview(null); setPhase('ready'); setMessage(undone);
         announce(undone);
