@@ -72,7 +72,7 @@ const COPY: Record<Phase, Record<string, Copy>> = {
         fr: {
             title: 'Plus que 3 jours de Pro gratuit',
             body:
-                "Atlas illimité, le scan de capture d'écran et la prévision de trésorerie s'arrêtent le 1er octobre. Gardez Pro en un geste.",
+                "Atlas illimité, le scan de capture d'écran et la prévision de trésorerie s'arrêtent le 1er octobre. Garde Pro en un geste.",
         },
         it: {
             title: 'Restano 3 giorni di Pro gratis',
@@ -109,7 +109,7 @@ const COPY: Record<Phase, Record<string, Copy>> = {
         },
         fr: {
             title: 'Le Pro gratuit se termine demain',
-            body: 'Dernier jour avec tout débloqué. Gardez Pro aujourd\'hui et rien ne change.',
+            body: 'Dernier jour avec tout débloqué. Garde Pro aujourd\'hui et rien ne change.',
         },
         it: {
             title: 'Il Pro gratis finisce domani',
