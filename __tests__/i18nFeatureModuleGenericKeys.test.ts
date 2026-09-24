@@ -26,16 +26,21 @@ import { EN_STRINGS, STRINGS } from '../constants/i18n/strings';
 import { SUPPLEMENTAL_TRANSLATIONS } from '../constants/i18n/supplementalStrings';
 
 type Table = Partial<Record<LanguageCode, Record<string, string>>>;
+type FeatureModule = { file: string; table: Table; ui: readonly string[] };
 
 const NON_ENGLISH = SUPPORTED_LANGUAGE_CODES.filter(c => c !== 'en');
 const GENERIC_FILES = new Set(['bulkStrings', 'supplementalStrings', 'dialogStrings']);
 
 const I18N_DIR = join(__dirname, '../constants/i18n');
-const FEATURE_MODULES: { file: string; table: Table }[] = [
-    ...readFileSync(join(I18N_DIR, 'autoStrings.ts'), 'utf8').matchAll(/import \{ (\w+_TRANSLATIONS) \} from '\.\/(\w+)'/g),
+const FEATURE_MODULES: FeatureModule[] = [
+    ...readFileSync(join(I18N_DIR, 'autoStrings.ts'), 'utf8').matchAll(/import \{ (\w+)_TRANSLATIONS \} from '\.\/(\w+)'/g),
 ]
     .filter(([, , file]) => !GENERIC_FILES.has(file))
-    .map(([, name, file]) => ({ file, table: jest.requireActual<Record<string, Table>>(join(I18N_DIR, file))[name] }));
+    .map(([, prefix, file]) => {
+        const exports = jest.requireActual<Record<string, unknown>>(join(I18N_DIR, file));
+        // A module may also export the list of sources its screens render.
+        return { file, table: exports[`${prefix}_TRANSLATIONS`] as Table, ui: (exports[`${prefix}_UI_STRINGS`] as readonly string[]) ?? [] };
+    });
 
 /** The generic layers of one language's table, merged as autoStrings.ts does. */
 function genericTable(code: LanguageCode): Record<string, string> {
@@ -49,10 +54,20 @@ function genericTable(code: LanguageCode): Record<string, string> {
     return Object.assign(table, BULK_TRANSLATIONS[code], SUPPLEMENTAL_TRANSLATIONS[code], DIALOG_TRANSLATIONS[code]);
 }
 
+/** Every English source a module declares, in any language, plus its UI list. */
+function sourcesOf({ table, ui }: FeatureModule): Set<string> {
+    const sources = new Set<string>(ui);
+    for (const lang of NON_ENGLISH) for (const key of Object.keys(table[lang] ?? {})) sources.add(key);
+    return sources;
+}
+
 describe('i18n feature modules', () => {
     it('are all found in autoStrings.ts', () => {
         const files = FEATURE_MODULES.map(m => m.file);
-        expect(files).toEqual(expect.arrayContaining(['shoppingStrings', 'feedbackStrings', 'retentionStrings', 'gapfillStrings']));
+        expect(files).toEqual(expect.arrayContaining([
+            'shoppingStrings', 'feedbackStrings', 'retentionStrings', 'gapfillStrings',
+            'onboardingSpendStrings', 'scanAccessStrings', 'reminderStrings', 'homeActivationStrings', 'openBankingHideStrings',
+        ]));
         for (const { file, table } of FEATURE_MODULES) expect({ file, isTable: typeof table === 'object' }).toEqual({ file, isTable: true });
     });
 
@@ -69,14 +84,32 @@ describe('i18n feature modules', () => {
     // Two features can disagree the same way: "{amount} left" rendered the
     // shopping wording on the family screens, and "See all" the giveaway
     // wording on split bills. A source two features share goes into the
-    // generic table instead.
-    it.each(NON_ENGLISH)('each own their sources, shared by no other module (%s)', lang => {
+    // generic table instead. Counted across languages, so a source one module
+    // translates in French and another in Arabic still has two owners.
+    it('each own their sources, shared by no other module', () => {
         const owners = new Map<string, string[]>();
-        for (const { file, table } of FEATURE_MODULES) {
-            for (const key of Object.keys(table[lang] ?? {})) owners.set(key, [...(owners.get(key) ?? []), file]);
+        for (const mod of FEATURE_MODULES) {
+            for (const src of sourcesOf(mod)) owners.set(src, [...(owners.get(src) ?? []), mod.file]);
         }
-        const shared = [...owners].filter(([, files]) => files.length > 1).map(([key, files]) => `${key}: ${files.join(', ')}`);
+        const shared = [...owners].filter(([, files]) => files.length > 1).map(([src, files]) => `${src}: ${files.join(', ')}`);
         expect(shared).toEqual([]);
+    });
+
+    it('list each English source once in a UI list', () => {
+        const repeated = FEATURE_MODULES.flatMap(({ file, ui }) =>
+            ui.filter((src, i) => ui.indexOf(src) !== i).map(src => `${file}: ${src}`),
+        );
+        expect(repeated).toEqual([]);
+    });
+
+    it.each(NON_ENGLISH)('render every translation as its module wrote it (%s)', lang => {
+        const rendered = getAutoTranslations(lang);
+        const overridden = FEATURE_MODULES.flatMap(({ file, table }) =>
+            Object.entries(table[lang] ?? {})
+                .filter(([src, value]) => rendered[src] !== value)
+                .map(([src]) => `${file}: ${src}`),
+        );
+        expect(overridden).toEqual([]);
     });
 
     it.each(NON_ENGLISH)('render the generic translation for every generic source (%s)', lang => {

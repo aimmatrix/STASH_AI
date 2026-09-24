@@ -64,10 +64,12 @@ import { ATLAS_ACTION_TRANSLATIONS } from './atlasActionStrings';
  * Build ONE language's source→translation table. Precedence, lowest to highest:
  * curated → bulk → supplemental → dialog (later Object.assign wins).
  *
- * The feature modules after step 4 may only ADD sources. A generic source in a
- * feature module would re-translate it app-wide, because there is one
- * translation per English source; better wording goes into the generic table
- * instead (__tests__/i18nFeatureModuleGenericKeys.test.ts).
+ * The feature modules after step 4 may only ADD sources, and an English source
+ * lives in at most one of them. There is one translation per English source,
+ * so a generic source in a feature module would re-translate it app-wide, and
+ * a source in two feature modules renders whichever merges last. A source that
+ * more than one feature renders goes into the generic table instead
+ * (__tests__/i18nFeatureModuleGenericKeys.test.ts).
  */
 function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // English is the source language: nothing to translate to.
@@ -163,15 +165,10 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
 
     // 15. Gap-fill sweep (2026-08-28): the backlog the extractor still found
     // rendering in English — onboarding, goals, pots, split-bill, statement
-    // scanning, family, confirm-email. Merged WITHOUT overriding: every key
-    // here was missing when the sweep ran, so if a hand-curated module above
-    // has since covered one, that copy is authoritative and keeps winning.
+    // scanning, family, confirm-email. Its sources that another feature
+    // module already covered were removed on 2026-09-24.
     const gapfill = GAPFILL_TRANSLATIONS[code];
-    if (gapfill) {
-        for (const src of Object.keys(gapfill)) {
-            if (!table[src]) table[src] = gapfill[src];
-        }
-    }
+    if (gapfill) Object.assign(table, gapfill);
 
     // 16. Post-scan review + statement bank question + signup error copy
     // (onboarding batch 2026-08-29) — own module, same reason as the
@@ -227,8 +224,7 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     Object.assign(table, ATLAS_ACTION_TRANSLATIONS[code]);
     Object.assign(table, RELEASE_CHECK_TRANSLATIONS[code]);
     // UK student activation (2026-09-23, BUILD_SPEC §5.8). One module per work
-    // item; an English source lives in exactly one of them
-    // (__tests__/i18nModuleCollisions.test.ts).
+    // item.
     // Onboarding spend step, daily-number reveal and save copy (W2).
     Object.assign(table, ONBOARDING_SPEND_TRANSLATIONS[code]);
     // Free screenshot scan line and the Pro screenshot link (W3).
