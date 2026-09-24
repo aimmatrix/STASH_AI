@@ -4,16 +4,17 @@
 // (root-mounted overlay) and TransactionBottomSheet (dashboard sheet) — and
 // keep the draft + save logic themselves; this file is presentation only.
 //
-// Shape (design: "Add Expense Redesign", option A, 2026-09-19):
-//   scan cards → big amount → what it was → [recents] → Category / Pay from
-//   rows → [extras] → Save. One primary action, at the bottom. Category and
+// Shape (design: "Add Expense Redesign", option A, 2026-09-19; input tiles +
+// split row from "Log Expense Cleanup", option A, 2026-09-24):
+//   input tiles (scan app / scan receipt / speak) → big amount → what it was →
+//   [recents] → Category / Pay from / Split rows → [extras] → Save. One primary action, at the bottom. Category and
 //   account choices open inline under their row and close on pick, so the
 //   draft above never moves out of view and no nested overlay is needed
 //   inside a gorhom sheet.
 import { type ComponentProps, type ComponentType, type ReactNode, type Ref, useEffect, useState } from 'react';
-import { ActivityIndicator, Keyboard, StyleSheet, View, type LayoutChangeEvent, type TextInput as RNTextInput } from 'react-native';
+import { ActivityIndicator, Keyboard, StyleSheet, Switch, View, type LayoutChangeEvent, type TextInput as RNTextInput } from 'react-native';
 import Animated, { Easing, Extrapolation, FadeInDown, interpolate, useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withSpring, withTiming } from 'react-native-reanimated';
-import { Check, ChevronRight, Mic, Receipt, Smartphone, Wallet, WifiOff } from 'lucide-react-native';
+import { Check, ChevronRight, Mic, Receipt, Smartphone, Users, Wallet, WifiOff } from 'lucide-react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { TextInput } from './TextInput';
@@ -64,6 +65,9 @@ export type ExpenseEntryProps = {
     /** Receipt scanning has no backend mode yet; the card renders only once a handler exists. */
     onScanReceipt?: () => void;
     onSpeakExpense?: () => void;
+    /** Split-with-others switch, the last choice row. Hidden offline or without a handler. */
+    splitWithOthers?: boolean;
+    onSplitWithOthersChange?: (value: boolean) => void;
     /** Rendered under the name field (Quick Expense's recent-merchant chips). */
     recents?: ReactNode;
     /** Rendered between the choice rows and Save (the split-with-others toggle). */
@@ -112,7 +116,7 @@ const SCAN_WITH_PRO = 'Tired of typing? Screenshot it with Pro';
 export function ExpenseEntry({
     currencySymbol, amount, onAmountChange, merchant, onMerchantChange, onMerchantEndEditing, category, onCategoryChange,
     accounts, walletLabel, selectedAccountId, onAccountChange, isOnline, loading, canSave, onSave,
-    onScanBankApp, onScanReceipt, onSpeakExpense, recents, children, Input = TextInput, amountRef, saveOnNameSubmit = false,
+    onScanBankApp, onScanReceipt, onSpeakExpense, splitWithOthers = false, onSplitWithOthersChange, recents, children, Input = TextInput, amountRef, saveOnNameSubmit = false,
     openPicker, onOpenPickerChange, saved = false, receiptStatus = 'idle', receiptRunId = 0, scanLocked = false,
     scanPending = false,
 }: ExpenseEntryProps) {
@@ -135,6 +139,8 @@ export function ExpenseEntry({
     const selectedAccount = accounts.find((account) => account.id === selectedAccountId);
     const accountLabel = selectedAccount ? accountDisplayLabel(selectedAccount) : walletLabel;
     const saveDisabled = loading || !canSave;
+    const showSplit = isOnline && !!onSplitWithOthersChange;
+    const canSpeak = !!ExpenseDictation && !!onSpeakExpense;
 
     return (
         <View style={styles.form}>
@@ -145,26 +151,25 @@ export function ExpenseEntry({
                 </View>
             )}
 
-            {/* Scan cards — the fast path. Offline they stay visible but inert,
-                with one line saying why, so the layout never jumps. Locked
-                (no free scan left) they go entirely; the Pro link under Save
-                takes their place. While access is unknown they stay, inert. */}
-            {receiptStatus !== 'reading' && <View>
-                {!scanLocked && <>
-                    <View style={styles.scanRow}>
+            {/* Input tiles — the fast paths, one row, one look. They never
+                appear or vanish with the draft, so the layout never jumps.
+                Offline the scans stay visible but inert, with one line saying
+                why; speaking works on-device. Locked (no free scan left) the
+                scans go entirely and the Pro link under Save takes their
+                place. While scan access is unknown they stay, inert. */}
+            {receiptStatus !== 'reading' && (!scanLocked || canSpeak) && <View>
+                <View style={styles.scanRow}>
+                    {!scanLocked && <>
                         <ScanCard icon={<Smartphone size={18} color={accent.light} />} label="Scan bank app" onPress={onScanBankApp} disabled={!isOnline || scanPending} />
                         {onScanReceipt ? (
                             <ScanCard icon={<Receipt size={18} color={accent.light} />} label="Scan receipt" onPress={onScanReceipt} disabled={!isOnline || scanPending} />
                         ) : null}
-                    </View>
-                    {!isOnline && <Text style={styles.scanHint}>Scanning needs internet.</Text>}
-                </>}
-                {ExpenseDictation && onSpeakExpense && !amount.trim() && !merchant.trim() && !loading && <Pressable
-                    accessibilityRole="button" onPress={onSpeakExpense}
-                    style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 12, minHeight: 44 }}>
-                    <Mic size={16} color={accent.light} />
-                    <Text style={{ color: accent.light, fontSize: 14, fontWeight: '600' }}>Speak an expense instead</Text>
-                </Pressable>}
+                    </>}
+                    {canSpeak ? (
+                        <ScanCard icon={<Mic size={18} color={accent.light} />} label="Speak it" onPress={onSpeakExpense!} disabled={loading} />
+                    ) : null}
+                </View>
+                {!scanLocked && !isOnline && <Text style={styles.scanHint}>Scanning needs internet.</Text>}
             </View>}
 
             {receiptStatus === 'reading' ? (
@@ -229,10 +234,10 @@ export function ExpenseEntry({
                     expanded={open === 'category'}
                     onPress={() => toggle('category')}
                     accessibilityLabel={translateUiString('Change category')}
-                    divider={open === 'category' || accounts.length > 0}
+                    divider={open === 'category' || accounts.length > 0 || showSplit}
                 />
                 {open === 'category' && (
-                    <View style={[styles.options, accounts.length > 0 && styles.optionsDivider]}>
+                    <View style={[styles.options, (accounts.length > 0 || showSplit) && styles.optionsDivider]}>
                         {CATEGORIES.map((cat) => {
                             const selected = cat.name === selectedCategory.name;
                             return (
@@ -262,11 +267,11 @@ export function ExpenseEntry({
                         expanded={open === 'account'}
                         onPress={() => toggle('account')}
                         accessibilityLabel={translateUiString('Change account')}
-                        divider={open === 'account'}
+                        divider={open === 'account' || showSplit}
                     />
                 )}
                 {open === 'account' && (
-                    <View style={styles.list}>
+                    <View style={[styles.list, showSplit && styles.optionsDivider]}>
                         {[{ id: WALLET_ID, label: walletLabel }, ...accounts.map((account) => ({ id: account.id, label: accountDisplayLabel(account) }))].map((option) => {
                             const selected = option.id === selectedAccountId;
                             return (
@@ -284,7 +289,33 @@ export function ExpenseEntry({
                         })}
                     </View>
                 )}
+                {showSplit && (
+                    <Pressable
+                        onPress={() => onSplitWithOthersChange?.(!splitWithOthers)}
+                        style={styles.row}
+                        accessibilityRole="switch"
+                        accessibilityLabel={translateUiString('Split this with others')}
+                        accessibilityState={{ checked: splitWithOthers }}
+                    >
+                        <View style={[styles.rowIcon, { backgroundColor: SPLIT_TINT + '29' }]}>
+                            <Users size={17} color={SPLIT_TINT} />
+                        </View>
+                        <Text style={styles.rowLabel}>Split this with others</Text>
+                        {/* Drawn by the native switch; the row owns the tap and the a11y node. */}
+                        <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+                            <Switch
+                                value={splitWithOthers}
+                                trackColor={{ false: 'rgba(148,163,184,0.24)', true: accent.base }}
+                                thumbColor="#ffffff"
+                                ios_backgroundColor="rgba(148,163,184,0.24)"
+                            />
+                        </View>
+                    </Pressable>
+                )}
             </Animated.View>
+            {showSplit && splitWithOthers && (
+                <Text style={styles.splitHint}>After you save, we open the split with this amount filled in.</Text>
+            )}
 
             {children}
 
@@ -395,7 +426,7 @@ function ScanCard({ icon, label, onPress, disabled }: { icon: ReactNode; label: 
             accessibilityState={{ disabled }}
         >
             <View style={styles.scanIcon}>{icon}</View>
-            <Text style={styles.scanLabel} numberOfLines={1}>{label}</Text>
+            <Text style={styles.scanLabel} numberOfLines={2}>{label}</Text>
         </Pressable>
     );
 }
@@ -424,6 +455,7 @@ function ChoiceRow({ icon, tint, label, value, expanded, onPress, accessibilityL
 }
 
 const OFFLINE = '#fbbf24';
+const SPLIT_TINT = '#a5b4fc';
 
 const styles = StyleSheet.create({
     form: { gap: 16 },
@@ -434,11 +466,11 @@ const styles = StyleSheet.create({
     offlineText: { flex: 1, color: OFFLINE, fontSize: 14, fontWeight: '500' },
     scanRow: { flexDirection: 'row', gap: 10 },
     scanCard: {
-        flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 54, paddingHorizontal: 12,
+        flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 84, paddingHorizontal: 6, paddingVertical: 12,
         borderRadius: 14, borderWidth: 1, borderColor: border.hairline, backgroundColor: surface.card,
     },
-    scanIcon: { width: 32, height: 32, borderRadius: 16, backgroundColor: accent.washStrong, alignItems: 'center', justifyContent: 'center' },
-    scanLabel: { flex: 1, color: text.primary, fontSize: 14, fontWeight: '500' },
+    scanIcon: { width: 36, height: 36, borderRadius: 18, backgroundColor: accent.washStrong, alignItems: 'center', justifyContent: 'center' },
+    scanLabel: { color: text.primary, fontSize: 13, lineHeight: 17, fontWeight: '500', textAlign: 'center' },
     scanHint: { color: text.muted, fontSize: 13, textAlign: 'center', paddingTop: 8 },
     proLink: { alignSelf: 'center', minHeight: 44, paddingHorizontal: 12, justifyContent: 'center' },
     proLinkText: { color: accent.light, fontSize: 14, fontWeight: '600', textAlign: 'center' },
@@ -458,6 +490,7 @@ const styles = StyleSheet.create({
     rowDivider: { borderBottomWidth: 1, borderBottomColor: border.divider },
     rowIcon: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
     rowLabel: { flex: 1, fontSize: 16, color: text.secondary },
+    splitHint: { color: text.secondary, fontSize: 13, lineHeight: 18, marginTop: -8 },
     rowValue: { flexShrink: 1, fontSize: 16, fontWeight: '500', color: text.primary },
     chevronOpen: { transform: [{ rotate: '90deg' }] },
     emoji: { fontSize: 17 },
