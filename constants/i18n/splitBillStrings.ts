@@ -10,6 +10,10 @@
 // raw DB enum values, lower-cased on purpose: they appear mid-sentence, after
 // a middot, in "You owe {amount} · {status}".
 //
+// Also the create screen's participants hint when you owe someone
+// (app/split-bill/create.tsx), with and without the payee's name. The locked
+// row renders translateUiString('You'), so each language quotes its own "You".
+//
 // 'PRO' is the Pro tier's name, not a word — it stays 'PRO' in every language.
 // Listed explicitly so the auto-translator can never pick up a stray match.
 
@@ -47,6 +51,11 @@ export const SPLIT_BILL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string
       "تقسيم الفواتير: {n} فاتورة نشطة بعملات مختلفة — اضغط للتفاصيل",
     "Split bills: nothing being split yet. Tap to start one":
       "تقسيم الفواتير: لا توجد فواتير مقسّمة بعد. اضغط لبدء واحدة",
+    // Participants hint when you owe someone (app/split-bill/create.tsx).
+    "Your row is locked as \"You\" — add other friends who also owe {name}.":
+      "صفّك مثبَّت باسم \"أنت\" — أضف أصدقاء آخرين يدينون أيضًا لـ {name}.",
+    "Your row is locked as \"You\" — add other friends who also owe this person.":
+      "صفّك مثبَّت باسم \"أنت\" — أضف أصدقاء آخرين يدينون أيضًا لهذا الشخص.",
   },
   de: {
     "Who owes you": "Wer dir schuldet",
@@ -78,6 +87,11 @@ export const SPLIT_BILL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string
       "Rechnungen teilen: {n} offene Rechnungen in verschiedenen Währungen – für Details tippen",
     "Split bills: nothing being split yet. Tap to start one":
       "Rechnungen teilen: Noch nichts geteilt. Tippen, um zu beginnen",
+    // Participants hint when you owe someone (app/split-bill/create.tsx).
+    "Your row is locked as \"You\" — add other friends who also owe {name}.":
+      "Deine Zeile ist als „Du“ gesperrt — füge weitere Freunde hinzu, die {name} ebenfalls etwas schulden.",
+    "Your row is locked as \"You\" — add other friends who also owe this person.":
+      "Deine Zeile ist als „Du“ gesperrt — füge weitere Freunde hinzu, die dieser Person ebenfalls etwas schulden.",
   },
   fr: {
     "Who owes you": "Qui te doit",
@@ -108,6 +122,11 @@ export const SPLIT_BILL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string
       "Partage de factures : {n} factures en cours dans plusieurs devises — touche pour les détails",
     "Split bills: nothing being split yet. Tap to start one":
       "Partage de factures : rien de partagé pour l'instant. Touche pour commencer",
+    // Participants hint when you owe someone (app/split-bill/create.tsx).
+    "Your row is locked as \"You\" — add other friends who also owe {name}.":
+      "Ta ligne est verrouillée sur « Toi » — ajoute les autres amis qui doivent aussi de l'argent à {name}.",
+    "Your row is locked as \"You\" — add other friends who also owe this person.":
+      "Ta ligne est verrouillée sur « Toi » — ajoute les autres amis qui doivent aussi de l'argent à cette personne.",
   },
   es: {
     "Who owes you": "Quién te debe",
@@ -138,6 +157,11 @@ export const SPLIT_BILL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string
       "Dividir facturas: {n} cuentas activas en varias monedas — toca para ver los detalles",
     "Split bills: nothing being split yet. Tap to start one":
       "Dividir facturas: aún no has dividido nada. Toca para empezar",
+    // Participants hint when you owe someone (app/split-bill/create.tsx).
+    "Your row is locked as \"You\" — add other friends who also owe {name}.":
+      "Tu fila está bloqueada como «Tú» — añade a otros amigos que también le deben a {name}.",
+    "Your row is locked as \"You\" — add other friends who also owe this person.":
+      "Tu fila está bloqueada como «Tú» — añade a otros amigos que también le deben a esta persona.",
   },
   it: {
     "Who owes you": "Chi ti deve",
@@ -169,6 +193,11 @@ export const SPLIT_BILL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string
       "Dividi conti: {n} conti attivi in valute diverse — tocca per i dettagli",
     "Split bills: nothing being split yet. Tap to start one":
       "Dividi conti: non hai ancora diviso nulla. Tocca per iniziare",
+    // Participants hint when you owe someone (app/split-bill/create.tsx).
+    "Your row is locked as \"You\" — add other friends who also owe {name}.":
+      "La tua riga è bloccata come \"Tu\" — aggiungi gli altri amici che devono qualcosa anche a {name}.",
+    "Your row is locked as \"You\" — add other friends who also owe this person.":
+      "La tua riga è bloccata come \"Tu\" — aggiungi gli altri amici che devono qualcosa anche a questa persona.",
   },
   nl: {
     "Who owes you": "Wie jou nog moet betalen",
@@ -199,6 +228,11 @@ export const SPLIT_BILL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string
       "Rekeningen delen: {n} lopende rekeningen in verschillende valuta's — tik voor details",
     "Split bills: nothing being split yet. Tap to start one":
       "Rekeningen delen: nog niets gedeeld. Tik om te beginnen",
+    // Participants hint when you owe someone (app/split-bill/create.tsx).
+    "Your row is locked as \"You\" — add other friends who also owe {name}.":
+      "Je rij staat vast als \"Jij\" — voeg andere vrienden toe die {name} ook geld verschuldigd zijn.",
+    "Your row is locked as \"You\" — add other friends who also owe this person.":
+      "Je rij staat vast als \"Jij\" — voeg andere vrienden toe die deze persoon ook geld verschuldigd zijn.",
   },
   tr: {
     "Who owes you": "Sana borcu olanlar",
@@ -229,5 +263,10 @@ export const SPLIT_BILL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string
       "Hesap paylaşımı: farklı para birimlerinde {n} aktif hesap — ayrıntılar için dokun",
     "Split bills: nothing being split yet. Tap to start one":
       "Hesap paylaşımı: henüz paylaşılan bir şey yok. Başlamak için dokun",
+    // Participants hint when you owe someone (app/split-bill/create.tsx).
+    "Your row is locked as \"You\" — add other friends who also owe {name}.":
+      "Satırın \"Sen\" olarak kilitli — {name} kişisine borcu olan diğer arkadaşları da ekle.",
+    "Your row is locked as \"You\" — add other friends who also owe this person.":
+      "Satırın \"Sen\" olarak kilitli — bu kişiye borcu olan diğer arkadaşları da ekle.",
   },
 };

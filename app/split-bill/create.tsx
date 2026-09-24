@@ -25,6 +25,7 @@ import { FriendPicker } from '../../components/FriendPicker';
 import { invokeAuthedFunction } from '../../lib/functionAuth';
 import { useFriends } from '../../hooks/useFriends';
 import { resolveDisplayName } from '../../lib/userDisplay';
+import { fillTokens, translateUiString } from '../../lib/i18n/translationStore';
 
 const C = {
     bg: '#111827', surface: '#1F2937', surfaceAlt: '#0B1220', border: '#374151',
@@ -475,9 +476,11 @@ export default function CreateSplitBillScreen() {
                         </Text>
                     </View>
                     <Text style={styles.sectionHint}>
-                        {direction === 'i_owe_them'
-                            ? `Your row is locked as "You" — add other friends who also owe ${payeeName.trim() || 'this person'}.`
-                            : 'Your row is locked as "You" — add the people who owe you their share.'}
+                        {direction !== 'i_owe_them'
+                            ? 'Your row is locked as "You" — add the people who owe you their share.'
+                            : payeeName.trim()
+                              ? fillTokens(translateUiString('Your row is locked as "You" — add other friends who also owe {name}.'), { '{name}': payeeName.trim() })
+                              : 'Your row is locked as "You" — add other friends who also owe this person.'}
                     </Text>
 
                     {/* Add friends with one tap. Toggled friends become participant rows
@@ -532,7 +535,8 @@ export default function CreateSplitBillScreen() {
                         <View key={i} style={styles.participantRow}>
                             <TextInput
                                 style={[styles.input, { flex: 2 }, p.isSelf && styles.lockedInput]}
-                                value={p.contactName}
+                                // The locked self row stores 'You'; show it in the user's language.
+                                value={p.isSelf ? translateUiString(p.contactName) : p.contactName}
                                 onChangeText={(v) => updateParticipant(i, { contactName: v })}
                                 placeholder="Name"
                                 placeholderTextColor="#6B7280"
