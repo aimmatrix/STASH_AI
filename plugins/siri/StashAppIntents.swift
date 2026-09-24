@@ -101,7 +101,7 @@ struct LogSpokenExpenseAppIntent: AppIntent {
 @available(iOS 16.0, *)
 struct SpeakExpenseAppIntent: AppIntent {
   static var title: LocalizedStringResource = "Speak an Expense"
-  static var description = IntentDescription("Stash opens listening. Say one purchase, like “£15 at Tesco”, and it is saved to your manual wallet when you pause. Works from Siri, the Action button or a Home Screen shortcut.")
+  static var description = IntentDescription("Stash opens listening. Say one purchase, like “£15 at Tesco”, and it is saved to your manual wallet when you pause. Works from a voice shortcut, the Action button or a Home Screen shortcut.")
   static var openAppWhenRun: Bool = true
   static var authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
