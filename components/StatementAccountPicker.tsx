@@ -337,6 +337,7 @@ export function StatementAccountPicker({
                                 value={newName}
                                 onChangeText={setNewName}
                                 autoCapitalize="words"
+                                autoCorrect={false}
                                 accessibilityLabel="Account name"
                             />
 
@@ -348,6 +349,7 @@ export function StatementAccountPicker({
                                 value={newInstitution}
                                 onChangeText={setNewInstitution}
                                 autoCapitalize="words"
+                                autoCorrect={false}
                                 accessibilityLabel="Institution name"
                             />
 

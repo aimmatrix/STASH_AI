@@ -22,6 +22,7 @@ import { Pressable } from '../components/Pressable';
 import { Text } from '../components/Text';
 import { BankNameSheet } from '../components/BankNameSheet';
 import { MainAccountCard } from '../components/MainAccountCard';
+import { MainAccountDuplicateNotice } from '../components/MainAccountDuplicateNotice';
 import { DeleteButton } from '../components/ui/ActionButtons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CATEGORY_COLORS, CATEGORY_EMOJIS } from '../constants/Categories';
@@ -51,6 +52,7 @@ import { supabase } from '../lib/supabase';
 import { confirmAction } from '../lib/webConfirm';
 import { isBankLinkingEnabled, isEnableBankingEnabled, isOpenBankingEnabled, isPlaidEnabled } from '../lib/featureFlags';
 import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
+import { emitDashboardInvalidate } from '../lib/offlineEvents';
 import { openGlobalPaywall } from '../context/ProStatusContext';
 
 const CARD_SURFACE = '#23303F';
@@ -251,7 +253,17 @@ const COLORS = {
 
 export default function ConnectedAccountsScreen() {
     const router = useRouter();
-    const { connections, accounts, loading, refreshing, refresh } = useBankConnections();
+    const { connections, accounts, accountsFailed, loading, refreshing, refresh } = useBankConnections();
+    // A manual bank is only a container for the accounts typed in under it.
+    // Clients can't delete it (bank_connections is read-only to them since
+    // 20260827120000), so once its last account is removed it is hidden here
+    // rather than left as an empty "0 accounts" card. Not when the accounts
+    // failed to load: every manual bank would vanish and invite re-adding them.
+    const visibleConnections = useMemo(
+        () => accountsFailed ? connections
+            : connections.filter(c => c.provider !== 'manual' || accounts.some(a => a.connection_id === c.id)),
+        [connections, accounts, accountsFailed],
+    );
     const [connecting, setConnecting] = useState(false);
     const [syncingId, setSyncingId] = useState<string | null>(null);
     // Which country's providers to show in TrueLayer's hosted picker. GB
@@ -445,14 +457,20 @@ export default function ConnectedAccountsScreen() {
                         text: 'Remove',
                         style: 'destructive',
                         onPress: async () => {
+                            // The card rows, as the dialog says, never the bank itself:
+                            // clients can't delete bank_connections (always "permission
+                            // denied" since 20260827120000), and a current or savings
+                            // account under the same bank must stay.
                             const { error } = await supabase
-                                .from('bank_connections')
+                                .from('bank_accounts')
                                 .delete()
-                                .eq('id', conn.id);
+                                .eq('connection_id', conn.id)
+                                .in('account_type', ['CREDIT_CARD', 'DEBIT_CARD']);
                             if (error) {
                                 Alert.alert('Remove failed', error.message);
                                 return;
                             }
+                            emitDashboardInvalidate('manual-cards-removed');
                             await refresh();
                         },
                     },
@@ -712,11 +730,13 @@ export default function ConnectedAccountsScreen() {
                     ),
                 )}
 
-                <DeleteButton
-                    onPress={() => handleDisconnect(conn)}
-                    label={isManualConnection ? 'Remove manual cards' : 'Disconnect'}
-                    style={styles.disconnectBtn}
-                />
+                {!isManualConnection || cardAccounts.length + debitCardAccounts.length > 0 ? (
+                    <DeleteButton
+                        onPress={() => handleDisconnect(conn)}
+                        label={isManualConnection ? 'Remove manual cards' : 'Disconnect'}
+                        style={styles.disconnectBtn}
+                    />
+                ) : null}
 
                 {!isManualConnection && conn.last_synced_at && (
                     <Text style={styles.metaText}>
@@ -753,7 +773,7 @@ export default function ConnectedAccountsScreen() {
                 </View>
             ) : (
                 <FlatList
-                    data={connections}
+                    data={visibleConnections}
                     keyExtractor={c => c.id}
                     renderItem={renderConnection}
                     contentContainerStyle={[
@@ -770,7 +790,8 @@ export default function ConnectedAccountsScreen() {
                     ListHeaderComponent={
                         <>
                         <MainAccountCard refreshing={refreshing} onRequestName={() => setNamingMain(true)} />
-                        {connections.length > 0 ? <Text style={styles.sectionHeading}>Other accounts</Text> : null}
+                        <MainAccountDuplicateNotice accounts={accounts} connections={connections} />
+                        {visibleConnections.length > 0 ? <Text style={styles.sectionHeading}>Other accounts</Text> : null}
                         {connections.some(c => c.provider === 'truelayer' && c.status === 'active') ? (
                             <View style={styles.syncCadenceBanner}>
                                 <Info size={14} color={COLORS.textMuted} />

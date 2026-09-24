@@ -9,6 +9,12 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    // Accounts: main account counted twice — 2026-09-24
+    "{account} may be your main account counted twice. It adds {amount} to your total.": "قد يكون {account} حسابك الرئيسي محسوبًا مرتين. يضيف {amount} إلى إجماليك.",
+    "Remove it": "أزِله",
+    "It's a different account": "إنه حساب مختلف",
+    "Remove {account}?": "إزالة {account}؟",
+    "Your main account stays as it is. Your total goes down by {amount}.": "يبقى حسابك الرئيسي كما هو. ينخفض إجماليك بمقدار {amount}.",
     // Assistant queued-question footer — 2026-09-24
     "Your question is queued until you reconnect.": "سؤالك في الانتظار حتى تعود للاتصال.",
     "Could not load your money details.": "تعذّر تحميل تفاصيلك المالية.",
@@ -3249,6 +3255,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "أنت مدين بمبلغ {amount}",
   },
   "de": {
+    // Accounts: main account counted twice — 2026-09-24
+    "{account} may be your main account counted twice. It adds {amount} to your total.": "{account} könnte dein Hauptkonto sein, doppelt gezählt. Es erhöht deinen Gesamtbetrag um {amount}.",
+    "Remove it": "Entfernen",
+    "It's a different account": "Das ist ein anderes Konto",
+    "Remove {account}?": "{account} entfernen?",
+    "Your main account stays as it is. Your total goes down by {amount}.": "Dein Hauptkonto bleibt, wie es ist. Dein Gesamtbetrag sinkt um {amount}.",
     // Assistant queued-question footer — 2026-09-24
     "Your question is queued until you reconnect.": "Deine Frage wartet, bis du wieder online bist.",
     "Could not load your money details.": "Deine Finanzdaten konnten nicht geladen werden.",
@@ -6494,6 +6506,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Du schuldest {amount}",
   },
   "fr": {
+    // Accounts: main account counted twice — 2026-09-24
+    "{account} may be your main account counted twice. It adds {amount} to your total.": "{account} est peut-être ton compte principal compté deux fois. Il ajoute {amount} à ton total.",
+    "Remove it": "Le supprimer",
+    "It's a different account": "C'est un autre compte",
+    "Remove {account}?": "Supprimer {account} ?",
+    "Your main account stays as it is. Your total goes down by {amount}.": "Ton compte principal reste tel quel. Ton total baisse de {amount}.",
     // Assistant queued-question footer — 2026-09-24
     "Your question is queued until you reconnect.": "Ta question est en attente jusqu'à ce que tu te reconnectes.",
     "Could not load your money details.": "Impossible de charger tes données financières.",
@@ -9740,6 +9758,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Tu dois {amount}",
   },
   "es": {
+    // Accounts: main account counted twice — 2026-09-24
+    "{account} may be your main account counted twice. It adds {amount} to your total.": "{account} puede ser tu cuenta principal contada dos veces. Suma {amount} a tu total.",
+    "Remove it": "Quitarla",
+    "It's a different account": "Es otra cuenta",
+    "Remove {account}?": "¿Quitar {account}?",
+    "Your main account stays as it is. Your total goes down by {amount}.": "Tu cuenta principal se queda como está. Tu total baja {amount}.",
     // Assistant queued-question footer — 2026-09-24
     "Your question is queued until you reconnect.": "Tu pregunta queda en espera hasta que vuelvas a conectarte.",
     "Could not load your money details.": "No se pudieron cargar tus datos financieros.",
@@ -12986,6 +13010,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Debes {amount}",
   },
   "it": {
+    // Accounts: main account counted twice — 2026-09-24
+    "{account} may be your main account counted twice. It adds {amount} to your total.": "{account} potrebbe essere il tuo conto principale contato due volte. Aggiunge {amount} al tuo totale.",
+    "Remove it": "Rimuovilo",
+    "It's a different account": "È un conto diverso",
+    "Remove {account}?": "Rimuovere {account}?",
+    "Your main account stays as it is. Your total goes down by {amount}.": "Il tuo conto principale resta com'è. Il tuo totale scende di {amount}.",
     // Assistant queued-question footer — 2026-09-24
     "Your question is queued until you reconnect.": "La tua domanda è in attesa finché non torni online.",
     "Could not load your money details.": "Impossibile caricare i tuoi dati finanziari.",
@@ -16231,6 +16261,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Devi {amount}",
   },
   "nl": {
+    // Accounts: main account counted twice — 2026-09-24
+    "{account} may be your main account counted twice. It adds {amount} to your total.": "{account} is misschien je hoofdrekening, dubbel geteld. Het voegt {amount} toe aan je totaal.",
+    "Remove it": "Verwijderen",
+    "It's a different account": "Het is een andere rekening",
+    "Remove {account}?": "{account} verwijderen?",
+    "Your main account stays as it is. Your total goes down by {amount}.": "Je hoofdrekening blijft zoals hij is. Je totaal gaat {amount} omlaag.",
     // Assistant queued-question footer — 2026-09-24
     "Your question is queued until you reconnect.": "Je vraag staat in de wachtrij tot je weer verbinding hebt.",
     "Could not load your money details.": "Kon je financiële gegevens niet laden.",
@@ -19477,6 +19513,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Je moet {amount} betalen",
   },
   "tr": {
+    // Accounts: main account counted twice — 2026-09-24
+    "{account} may be your main account counted twice. It adds {amount} to your total.": "{account}, iki kez sayılan ana hesabın olabilir. Toplamına {amount} ekliyor.",
+    "Remove it": "Kaldır",
+    "It's a different account": "Bu farklı bir hesap",
+    "Remove {account}?": "{account} kaldırılsın mı?",
+    "Your main account stays as it is. Your total goes down by {amount}.": "Ana hesabın olduğu gibi kalır. Toplamın {amount} azalır.",
     // Assistant queued-question footer — 2026-09-24
     "Your question is queued until you reconnect.": "Sorun, yeniden bağlanana kadar sırada bekliyor.",
     "Could not load your money details.": "Finansal bilgilerin yüklenemedi.",

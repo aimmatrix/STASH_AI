@@ -330,6 +330,9 @@ function Field(props: {
                 placeholder={placeholder}
                 placeholderTextColor="#6B7280"
                 keyboardType={keyboard}
+                // Bank and account names are proper nouns: autocorrect turned
+                // "Revolut" into "Revolution", so it no longer matched the main account.
+                autoCorrect={false}
             />
             {hint ? <Text style={styles.fieldHint}>{hint}</Text> : null}
         </View>

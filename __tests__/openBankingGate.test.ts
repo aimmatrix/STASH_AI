@@ -92,6 +92,7 @@ jest.mock('../lib/currencyAggregation', () => ({
     useExchangeRates: () => ({ rates: {} }),
 }));
 jest.mock('../components/MainAccountCard', () => ({ MainAccountCard: () => null }));
+jest.mock('../components/MainAccountDuplicateNotice', () => ({ MainAccountDuplicateNotice: () => null }));
 jest.mock('../components/BankNameSheet', () => ({ BankNameSheet: () => null }));
 jest.mock('../components/ui/ActionButtons', () => ({
     DeleteButton: ({ label }: { label: string }) =>

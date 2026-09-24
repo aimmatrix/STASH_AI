@@ -5,6 +5,8 @@
 // progresses.
 
 import { useCallback, useEffect, useState } from 'react';
+import { DeviceEventEmitter } from 'react-native';
+import { DASHBOARD_INVALIDATE_EVENT } from '../lib/offlineEvents';
 import { useInstanceTopic } from '../lib/realtimeTopic';
 import { supabase } from '../lib/supabase';
 import {
@@ -18,6 +20,8 @@ interface State {
     loading: boolean;
     refreshing: boolean;
     error: string | null;
+    /** The accounts query failed: `accounts` is empty because it is unknown, not because there are none. */
+    accountsFailed: boolean;
 }
 
 export function useBankConnections() {
@@ -27,6 +31,7 @@ export function useBankConnections() {
         loading: true,
         refreshing: false,
         error: null,
+        accountsFailed: false,
     });
 
     const fetchAll = useCallback(async (isRefresh = false) => {
@@ -39,7 +44,7 @@ export function useBankConnections() {
 
         const { data: { user } } = await supabase.auth.getUser();
         if (!user) {
-            setState({ connections: [], accounts: [], loading: false, refreshing: false, error: null });
+            setState({ connections: [], accounts: [], loading: false, refreshing: false, error: null, accountsFailed: false });
             return;
         }
 
@@ -71,6 +76,7 @@ export function useBankConnections() {
             loading: false,
             refreshing: false,
             error: null,
+            accountsFailed: !!accRes.error,
         });
     }, []);
 
@@ -112,6 +118,14 @@ export function useBankConnections() {
             if (channel) supabase.removeChannel(channel);
         };
     }, [fetchAll, realtimeTopic]);
+
+    // A DELETE never reaches the user_id-filtered channel above: without a full
+    // replica identity the old row carries only its id. Screens that delete an
+    // account say so through the dashboard invalidate event instead.
+    useEffect(() => {
+        const sub = DeviceEventEmitter.addListener(DASHBOARD_INVALIDATE_EVENT, () => { void fetchAll(true); });
+        return () => sub.remove();
+    }, [fetchAll]);
 
     return {
         ...state,
