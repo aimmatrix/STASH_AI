@@ -60,13 +60,10 @@ const ENGLISH_KEYS = [
     "Exclude this entry?",
     "Excluded",
     "Giveaway review",
-    "How it works",
     "Invite a friend — +{n} points",
-    "Leaderboard",
     "No entries yet — be the first.",
     "Pick your colour",
     "Queue clear — nothing here.",
-    "Review failed",
     "Save colour",
     "The giveaway isn't running right now.",
     "They are silently dropped from the leaderboard and the draw. Their own points stay visible to them.",
@@ -76,11 +73,9 @@ const ENGLISH_KEYS = [
     "devices",
     "friends",
     "joined",
-    "pts",
     "shared IP",
     "shared device",
     "via",
-    "you",
     "{k} friends credited",
     "I'm in the Stash AI back-to-school giveaway — a MacBook Neo, and every day you log a spend is a ticket. Join with my link and we both get 14 days of Pro, free. 🎒",
     "Join the Stash AI MacBook Neo giveaway",
@@ -101,7 +96,6 @@ const ENGLISH_KEYS = [
     "Today's ticket is waiting",
     "Log one spend for +1",
     "+{n}",
-    "See all",
     "{n} in the draw",
     "{n} points behind {rank}",
     "Keep logging to climb.",
@@ -125,13 +119,17 @@ const ENGLISH_KEYS = [
     "Bonus points at 7, 14 and 30-day streaks",
 ];
 
-// The giveaway renders these too, but they are app-wide words, so their
-// translation lives in the generic tables, never in this module
+// The giveaway renders these too, but they are app-wide words or shared with
+// the Summer Challenge and split bills, so their translation lives in the
+// generic tables, never in this module
 // (__tests__/i18nFeatureModuleGenericKeys.test.ts).
-const SHARED_KEYS = ["Indigo", "Maybe later", "Something went wrong", "Log a spend", "Turn on notifications"];
+const SHARED_KEYS = [
+    "Indigo", "Maybe later", "Something went wrong", "Log a spend", "Turn on notifications",
+    "How it works", "Leaderboard", "pts", "Review failed", "you", "See all",
+];
 
 // Exact count so a silently dropped/duplicated key fails loudly.
-const EXPECTED_KEY_COUNT = 108;
+const EXPECTED_KEY_COUNT = 102;
 
 // Tokens that must survive verbatim into every translation whenever the
 // English source string contains them.

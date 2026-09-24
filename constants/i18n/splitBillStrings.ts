@@ -18,7 +18,6 @@ import type { LanguageCode } from './languages';
 export const SPLIT_BILL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   ar: {
     "Who owes you": "من يدين لك",
-    "See all": "عرض الكل",
     "Bills you're splitting": "الفواتير التي تقسّمها",
     "Nothing split yet": "لا توجد فواتير مقسّمة بعد",
     "Split a dinner, the rent, or a trip across friends. Everyone sees their share and marks it paid.":
@@ -51,7 +50,6 @@ export const SPLIT_BILL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string
   },
   de: {
     "Who owes you": "Wer dir schuldet",
-    "See all": "Alle ansehen",
     "Bills you're splitting": "Rechnungen, die du teilst",
     "Nothing split yet": "Noch nichts geteilt",
     "Split a dinner, the rent, or a trip across friends. Everyone sees their share and marks it paid.":
@@ -83,7 +81,6 @@ export const SPLIT_BILL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string
   },
   fr: {
     "Who owes you": "Qui vous doit",
-    "See all": "Tout voir",
     "Bills you're splitting": "Factures que vous partagez",
     "Nothing split yet": "Rien de partagé pour l'instant",
     "Split a dinner, the rent, or a trip across friends. Everyone sees their share and marks it paid.":
@@ -114,7 +111,6 @@ export const SPLIT_BILL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string
   },
   es: {
     "Who owes you": "Quién te debe",
-    "See all": "Ver todo",
     "Bills you're splitting": "Cuentas que estás dividiendo",
     "Nothing split yet": "Aún no has dividido nada",
     "Split a dinner, the rent, or a trip across friends. Everyone sees their share and marks it paid.":
@@ -145,7 +141,6 @@ export const SPLIT_BILL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string
   },
   it: {
     "Who owes you": "Chi ti deve",
-    "See all": "Vedi tutti",
     "Bills you're splitting": "Conti che stai dividendo",
     "Nothing split yet": "Non hai ancora diviso nulla",
     "Split a dinner, the rent, or a trip across friends. Everyone sees their share and marks it paid.":
@@ -177,7 +172,6 @@ export const SPLIT_BILL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string
   },
   nl: {
     "Who owes you": "Wie jou nog moet betalen",
-    "See all": "Alles bekijken",
     "Bills you're splitting": "Rekeningen die je deelt",
     "Nothing split yet": "Nog niets gedeeld",
     "Split a dinner, the rent, or a trip across friends. Everyone sees their share and marks it paid.":
@@ -208,7 +202,6 @@ export const SPLIT_BILL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string
   },
   tr: {
     "Who owes you": "Sana borcu olanlar",
-    "See all": "Tümünü gör",
     "Bills you're splitting": "Paylaştığın hesaplar",
     "Nothing split yet": "Henüz paylaşılan bir şey yok",
     "Split a dinner, the rent, or a trip across friends. Everyone sees their share and marks it paid.":

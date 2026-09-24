@@ -8,7 +8,9 @@
  * the whole app. When the shopping table had its own "Done" (the finished-lists
  * tab), every Done button, the keyboard Done bar included, read "Terminées" in
  * French and "مكتملة" in Arabic. So a feature module may only add its own
- * sources. Better wording for a generic source goes into the generic table.
+ * sources, and no two feature modules may define the same source. Better
+ * wording for a generic source, or a source two features share, goes into the
+ * generic table.
  *
  * The feature modules are read from autoStrings.ts's own imports, so a new
  * module is covered without editing this test.
@@ -62,6 +64,19 @@ describe('i18n feature modules', () => {
                 .map(key => `${file}: ${key}`),
         );
         expect(redefined).toEqual([]);
+    });
+
+    // Two features can disagree the same way: "{amount} left" rendered the
+    // shopping wording on the family screens, and "See all" the giveaway
+    // wording on split bills. A source two features share goes into the
+    // generic table instead.
+    it.each(NON_ENGLISH)('each own their sources, shared by no other module (%s)', lang => {
+        const owners = new Map<string, string[]>();
+        for (const { file, table } of FEATURE_MODULES) {
+            for (const key of Object.keys(table[lang] ?? {})) owners.set(key, [...(owners.get(key) ?? []), file]);
+        }
+        const shared = [...owners].filter(([, files]) => files.length > 1).map(([key, files]) => `${key}: ${files.join(', ')}`);
+        expect(shared).toEqual([]);
     });
 
     it.each(NON_ENGLISH)('render the generic translation for every generic source (%s)', lang => {
