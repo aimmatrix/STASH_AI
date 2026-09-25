@@ -31,6 +31,8 @@ import { loadGoalReserveInputs } from '../lib/goalReserveLoader';
 import type { GoalReserveResult } from '../lib/goalReserve';
 import { summarizeOverdrafts, type OverdraftCostSummary } from '../lib/overdraftCost';
 import { manualWalletFromProfile } from '../lib/wallet';
+import { MAIN_ACCOUNT_PAGE_ID, withMainAccountPage } from '../lib/accountPagerPages';
+import { getWalletDisplayName, loadWalletName } from '../lib/walletName';
 import { useInstanceTopic } from '../lib/realtimeTopic';
 
 export interface DashboardData {
@@ -976,10 +978,26 @@ export function useDashboardData() {
             // that explicit), so the two never silently disagree on the
             // headline number.
             const safeToSpendDisplayTotal = safeToSpend;
+            // Named here so the widget's account picker gets it too; BalanceHeader
+            // re-reads it live so a rename shows without a refetch.
+            const mainAccountName = accountPages.length && walletBalance !== 0
+                ? await loadWalletName(user.id).catch(() => null)
+                : null;
+            const allAccountPages = withMainAccountPage(accountPages, walletBalance, (): SafeToSpendPagerPage => ({
+                id: MAIN_ACCOUNT_PAGE_ID,
+                kind: 'account',
+                label: getWalletDisplayName(mainAccountName),
+                amount: Math.max(0, walletBalance / daysDivSts),
+                currency: currencyCode,
+                accountType: 'TRANSACTION',
+                balanceMajor: walletBalance,
+                isNegativeBalance: walletBalance < 0,
+                spreadDays: daysDivSts,
+            }));
             const safeToSpendPages: SafeToSpendPagerPage[] | undefined =
-                accountPages.length > 1
-                    ? [{ id: 'total', kind: 'total', label: 'All accounts', amount: safeToSpendDisplayTotal, currency: currencyCode }, ...accountPages]
-                    : accountPages.length === 1 ? accountPages : undefined;
+                allAccountPages.length > 1
+                    ? [{ id: 'total', kind: 'total', label: 'All accounts', amount: safeToSpendDisplayTotal, currency: currencyCode }, ...allAccountPages]
+                    : allAccountPages.length === 1 ? allAccountPages : undefined;
 
             if (currentUserIdRef.current === user.id && isCurrent()) void writeWidgetSnapshot({
                 userId: user.id,

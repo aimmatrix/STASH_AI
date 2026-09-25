@@ -5,6 +5,7 @@
 import { isCountableSpend } from './transactionFilters';
 import type { OfflineTransaction } from './offlineQueue';
 import { txnExternalIdForLocalId } from './txnIdempotency';
+import { MAIN_ACCOUNT_PAGE_ID } from './accountPagerPages';
 
 /** Minimal transaction shape used for fingerprint dedup. */
 export interface OfflineOverlayServerTxn {
@@ -29,12 +30,16 @@ export interface OfflineOverlayableDashboard {
     safeToSpend: number;
     /** Dashboard hero value; mirrors the `id === 'total'` pager entry. */
     safeToSpendDisplayTotal?: number;
-    /** Linked-account pages stay unchanged; only the aggregate page is overlaid. */
+    /** Linked-account pages stay unchanged; the aggregate page and the main
+     *  account page (wallet-funded offline rows move it) are overlaid. */
     safeToSpendPages?: {
         id: string;
         label: string;
         amount: number;
         sublabel?: string;
+        balanceMajor?: number;
+        isNegativeBalance?: boolean;
+        spreadDays?: number;
     }[];
     dailyAllowance?: number;
     walletBalance: number;
@@ -193,9 +198,19 @@ export function applyOfflineQueueOverlay<T extends OfflineOverlayableDashboard>(
 
     const todaySpending = (data.todaySpending || 0) + todayDelta;
     const safeToSpend = Math.max(0, (data.safeToSpend || 0) - todayDelta);
-    const safeToSpendPages = data.safeToSpendPages?.map((page) =>
-        page.id === 'total' ? { ...page, amount: safeToSpend } : page,
-    );
+    const safeToSpendPages = data.safeToSpendPages?.map((page) => {
+        if (page.id === 'total') return { ...page, amount: safeToSpend };
+        if (page.id === MAIN_ACCOUNT_PAGE_ID && walletDelta !== 0) {
+            const balanceMajor = (page.balanceMajor ?? 0) + walletDelta;
+            return {
+                ...page,
+                balanceMajor,
+                isNegativeBalance: balanceMajor < 0,
+                amount: Math.max(0, balanceMajor / Math.max(1, page.spreadDays ?? 1)),
+            };
+        }
+        return page;
+    });
 
     return {
         ...data,

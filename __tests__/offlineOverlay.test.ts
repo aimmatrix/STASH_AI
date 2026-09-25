@@ -17,6 +17,7 @@ import {
 } from '../lib/offlineOverlay';
 import type { OfflineTransaction } from '../lib/offlineQueue';
 import { txnExternalIdForLocalId } from '../lib/txnIdempotency';
+import { MAIN_ACCOUNT_PAGE_ID } from '../lib/accountPagerPages';
 
 const NOW = new Date('2026-07-11T15:00:00.000Z');
 
@@ -163,6 +164,19 @@ describe('applyOfflineQueueOverlay', () => {
         expect(result.recentTransactions[0].id).toBe('local-1');
         expect(result.recentTransactions[0].description).toContain('(offline)');
         expect(result.categorySpending?.Food).toBe(112.5);
+    });
+
+    it('moves the main account page by a wallet-funded offline expense', () => {
+        const data = baseData();
+        data.safeToSpendPages = [
+            ...data.safeToSpendPages!,
+            { id: MAIN_ACCOUNT_PAGE_ID, label: 'Chase', amount: 20, balanceMajor: 200, spreadDays: 10 },
+        ];
+        const result = applyOfflineQueueOverlay(data, [queued()], { now: NOW, userId: 'user-1' });
+        expect(result.safeToSpendPages?.find(p => p.id === MAIN_ACCOUNT_PAGE_ID)).toEqual({
+            id: MAIN_ACCOUNT_PAGE_ID, label: 'Chase', amount: 18.75, balanceMajor: 187.5, isNegativeBalance: false, spreadDays: 10,
+        });
+        expect(result.safeToSpendPages?.find(p => p.id === 'cash-1')?.amount).toBe(31);
     });
 
     it('does not double-count when server already has the synced row', () => {

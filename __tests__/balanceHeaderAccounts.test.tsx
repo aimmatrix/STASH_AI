@@ -2,6 +2,7 @@ import React from 'react';
 import { act, render, waitFor } from '@testing-library/react-native';
 import { ScrollView } from 'react-native';
 import { BalanceHeader, type SafeToSpendPage } from '../components/BalanceHeader';
+import { MAIN_ACCOUNT_PAGE_ID, withMainAccountPage } from '../lib/accountPagerPages';
 
 jest.mock('../lib/widgetSnapshot', () => ({ refreshWidgetSnapshot: jest.fn() }));
 beforeEach(() => jest.useFakeTimers());
@@ -68,4 +69,37 @@ it('adds real pots and subtracts tracked debts from the named wallet subtotal', 
     const ui = render(<BalanceHeader {...props} walletName="Chase" walletBalance={3139.84} lockedInPots={100} totalDebt={50} />);
     expect(ui.getByText('Total, incl. savings & debt')).toBeTruthy();
     expect(ui.getByText('£3,189.84')).toBeTruthy();
+});
+
+// Regression (user report 2026-09-25): a main account (Chase) plus one bank
+// account (Tide) showed only the Tide page, and Chase could not be reached.
+it('shows the main account as its own page beside one bank account', () => {
+    const main: SafeToSpendPage = {
+        id: MAIN_ACCOUNT_PAGE_ID, kind: 'account', label: 'Wallet', amount: 30,
+        currency: 'GBP', accountType: 'TRANSACTION', balanceMajor: 300, spreadDays: 10,
+    };
+    const tide = { ...account, id: 'tide', label: 'Tide' };
+    const pages = [total, ...withMainAccountPage([tide], 300, () => main)];
+    const screen = render(<BalanceHeader {...props} walletName="Chase" safeToSpendPages={pages} />);
+    expect(screen.getByText('All accounts')).toBeTruthy();
+    // The Chase pager page plus the main-account row under the ring.
+    expect(screen.getAllByText('Chase')).toHaveLength(2);
+    expect(screen.queryByText('Wallet')).toBeNull();
+    expect(screen.getByText('Tide')).toBeTruthy();
+    expect(screen.UNSAFE_getByType(ScrollView).props.scrollEnabled).toBe(true);
+});
+
+describe('withMainAccountPage', () => {
+    const main = { id: MAIN_ACCOUNT_PAGE_ID };
+    const bank = { id: 'bank-1' };
+    it('puts the main account first when a bank account exists', () => {
+        expect(withMainAccountPage([bank], 12.5, () => main)).toEqual([main, bank]);
+        expect(withMainAccountPage([bank], -4, () => main)).toEqual([main, bank]);
+    });
+    it('keeps the plain hero for a main account on its own', () => {
+        expect(withMainAccountPage([], 300, () => main)).toEqual([]);
+    });
+    it('adds no page for an unused (zero) main account', () => {
+        expect(withMainAccountPage([bank], 0, () => main)).toEqual([bank]);
+    });
 });

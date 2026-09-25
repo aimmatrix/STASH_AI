@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Eye, EyeOff, Minus, Pencil, TrendingDown, TrendingUp } from 'lucide-react-native';
 import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { accountPagerPages } from '../lib/accountPagerPages';
+import { accountPagerPages, MAIN_ACCOUNT_PAGE_ID } from '../lib/accountPagerPages';
 import { AccessibilityInfo, Animated, Easing, NativeScrollEvent, NativeSyntheticEvent, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import Svg, { Circle, Defs, LinearGradient as SvgLinearGradient, Stop } from 'react-native-svg';
@@ -260,7 +260,11 @@ const BalanceHeaderImpl = ({
     const [pageIdx, setPageIdx] = useState(0);
     const scrollRef = useRef<ScrollView | null>(null);
 
-    const accountPages = useMemo(() => accountPagerPages(safeToSpendPages), [safeToSpendPages]);
+    const accountPages = useMemo(
+        () => accountPagerPages(safeToSpendPages)?.map(page =>
+            page.id === MAIN_ACCOUNT_PAGE_ID ? { ...page, label: walletName } : page),
+        [safeToSpendPages, walletName],
+    );
     // A single account uses the same account presentation, without swipe dots.
     const pagerActive = !allowanceUnavailable && !!accountPages?.length;
     const pages = pagerActive ? accountPages : null;
@@ -572,7 +576,7 @@ const BalanceHeaderImpl = ({
                                         accessible={true}
                                         accessibilityLabel={pageA11yLabel(p, pageIndex)}
                                     >
-                                        <Text style={styles.pageCaption} numberOfLines={1}>{p.label}</Text>
+                                        <Text style={styles.pageCaption} numberOfLines={1} translate={p.id === MAIN_ACCOUNT_PAGE_ID ? false : undefined}>{p.label}</Text>
                                         {isBalanceHidden ? (
                                             <View style={styles.hiddenInRing}>
                                                 <HiddenAmount currencyCode={currencyCode} variant="hero" />
