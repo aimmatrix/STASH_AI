@@ -31,7 +31,7 @@ import { loadGoalReserveInputs } from '../lib/goalReserveLoader';
 import type { GoalReserveResult } from '../lib/goalReserve';
 import { summarizeOverdrafts, type OverdraftCostSummary } from '../lib/overdraftCost';
 import { manualWalletFromProfile } from '../lib/wallet';
-import { MAIN_ACCOUNT_PAGE_ID, withMainAccountPage } from '../lib/accountPagerPages';
+import { disambiguateAccountLabels, MAIN_ACCOUNT_PAGE_ID, withMainAccountPage } from '../lib/accountPagerPages';
 import { getWalletDisplayName, loadWalletName } from '../lib/walletName';
 import { useInstanceTopic } from '../lib/realtimeTopic';
 
@@ -951,26 +951,6 @@ export function useDashboardData() {
                     })(),
                 });
             }
-            // Disambiguate identical account pages (same name + type + currency) —
-            // the S-Pankki sandbox returns three "Customer A" EUR current accounts.
-            // Append a 1-based ordinal ONLY on a full-triple collision; accounts
-            // that differ by type or currency stay unsuffixed (the chip separates
-            // them). No last4 exists in the select, so the triple is the reliable
-            // universal discriminator.
-            const dupCounts = new Map<string, number>();
-            for (const p of accountPages) {
-                const k = `${p.label}|${p.accountType}|${p.currency}`;
-                dupCounts.set(k, (dupCounts.get(k) ?? 0) + 1);
-            }
-            const dupSeen = new Map<string, number>();
-            for (const p of accountPages) {
-                const k = `${p.label}|${p.accountType}|${p.currency}`;
-                if ((dupCounts.get(k) ?? 0) > 1) {
-                    const n = (dupSeen.get(k) ?? 0) + 1;
-                    dupSeen.set(k, n);
-                    p.label = `${p.label} ${n}`;
-                }
-            }
             // Total headline is ALWAYS deriveSafeToSpend's budget-based figure —
             // the same one Atlas/Solon quote (lib/safeToSpend.ts) — even when
             // linked accounts exist. Per-account pages keep their own
@@ -1007,7 +987,8 @@ export function useDashboardData() {
                 isStretchMode,
                 currencyCode,
                 subscriptions: activeSubsRaw ?? [],
-                accounts: safeToSpendPages,
+                // Same ordinals BalanceHeader shows (it re-runs this after a live rename).
+                accounts: disambiguateAccountLabels(safeToSpendPages),
             });
 
             // Yesterday's Safe to Spend — used to show a trend arrow on the dashboard

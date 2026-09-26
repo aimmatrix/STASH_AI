@@ -2,7 +2,7 @@ import React from 'react';
 import { act, render, waitFor } from '@testing-library/react-native';
 import { ScrollView } from 'react-native';
 import { BalanceHeader, type SafeToSpendPage } from '../components/BalanceHeader';
-import { MAIN_ACCOUNT_PAGE_ID, withMainAccountPage } from '../lib/accountPagerPages';
+import { disambiguateAccountLabels, MAIN_ACCOUNT_PAGE_ID, withMainAccountPage } from '../lib/accountPagerPages';
 
 jest.mock('../lib/widgetSnapshot', () => ({ refreshWidgetSnapshot: jest.fn() }));
 beforeEach(() => jest.useFakeTimers());
@@ -101,5 +101,46 @@ describe('withMainAccountPage', () => {
     });
     it('adds no page for an unused (zero) main account', () => {
         expect(withMainAccountPage([bank], 0, () => main)).toEqual([bank]);
+    });
+});
+
+// Edge case: a bank row named exactly like the main account used to show two
+// identical "Chase" pages, because the ordinal ran before the main page existed
+// and before the live main-account name was applied.
+it('numbers a bank page that shares the main account name', () => {
+    const main: SafeToSpendPage = {
+        id: MAIN_ACCOUNT_PAGE_ID, kind: 'account', label: 'Wallet', amount: 30,
+        currency: 'GBP', accountType: 'TRANSACTION', balanceMajor: 300, spreadDays: 10,
+    };
+    const chaseBank = { ...account, id: 'chase-bank', label: 'Chase' };
+    const pages = [total, ...withMainAccountPage([chaseBank], 300, () => main)];
+    const screen = render(<BalanceHeader {...props} walletName="Chase" safeToSpendPages={pages} />);
+    expect(screen.getByText('Chase 1')).toBeTruthy();
+    expect(screen.getByText('Chase 2')).toBeTruthy();
+    // A rename of the main account drops the ordinals without a refetch.
+    screen.rerender(<BalanceHeader {...props} walletName="Cash" safeToSpendPages={pages} />);
+    expect(screen.queryByText('Chase 1')).toBeNull();
+    expect(screen.queryByText('Chase 2')).toBeNull();
+    expect(screen.getAllByText('Cash').length).toBeGreaterThan(0);
+});
+
+describe('disambiguateAccountLabels', () => {
+    const page = (id: string, label: string, extra: Record<string, string> = {}) =>
+        ({ id, kind: 'account', label, accountType: 'TRANSACTION', currency: 'EUR', ...extra });
+    it('numbers only full name + type + currency collisions', () => {
+        const out = disambiguateAccountLabels([
+            { id: 'total', kind: 'total', label: 'All accounts' },
+            page('a', 'Customer A'), page('b', 'Customer A'), page('c', 'Customer A'),
+            page('d', 'Customer A', { currency: 'GBP' }), page('e', 'Customer A', { accountType: 'CARD' }),
+        ]);
+        expect(out.map(p => p.label)).toEqual([
+            'All accounts', 'Customer A 1', 'Customer A 2', 'Customer A 3', 'Customer A', 'Customer A',
+        ]);
+    });
+    it('leaves the input untouched and passes undefined through', () => {
+        const input = [page('a', 'Chase'), page('b', 'Chase')];
+        disambiguateAccountLabels(input);
+        expect(input.map(p => p.label)).toEqual(['Chase', 'Chase']);
+        expect(disambiguateAccountLabels(undefined)).toBeUndefined();
     });
 });

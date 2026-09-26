@@ -28,3 +28,32 @@ export function withMainAccountPage<P>(
     if (!bankPages.length || walletBalance === 0) return bankPages;
     return [makeMainPage(), ...bankPages];
 }
+
+type LabelledPage = { kind?: string; label: string; accountType?: string; currency?: string };
+
+/**
+ * Identical account pages (same name + type + currency) get a 1-based
+ * ordinal, e.g. the S-Pankki sandbox's three "Customer A" EUR current
+ * accounts. Accounts that differ by type or currency stay unsuffixed (the
+ * chip separates them). Runs over the main account page too, so a bank
+ * row named like the main account no longer shows two identical pages.
+ * Returns new page objects; the input is left untouched so the dashboard
+ * can re-run it after a live rename of the main account.
+ */
+export function disambiguateAccountLabels<T extends LabelledPage>(pages: T[]): T[];
+export function disambiguateAccountLabels<T extends LabelledPage>(pages: T[] | undefined): T[] | undefined;
+export function disambiguateAccountLabels<T extends LabelledPage>(pages: T[] | undefined): T[] | undefined {
+    if (!pages) return pages;
+    const key = (page: T) => `${page.label}|${page.accountType}|${page.currency}`;
+    const counts = new Map<string, number>();
+    for (const page of pages) {
+        if (page.kind === 'account') counts.set(key(page), (counts.get(key(page)) ?? 0) + 1);
+    }
+    const seen = new Map<string, number>();
+    return pages.map(page => {
+        if (page.kind !== 'account' || (counts.get(key(page)) ?? 0) < 2) return page;
+        const n = (seen.get(key(page)) ?? 0) + 1;
+        seen.set(key(page), n);
+        return { ...page, label: `${page.label} ${n}` };
+    });
+}

@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Eye, EyeOff, Minus, Pencil, TrendingDown, TrendingUp } from 'lucide-react-native';
 import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { accountPagerPages, MAIN_ACCOUNT_PAGE_ID } from '../lib/accountPagerPages';
+import { accountPagerPages, disambiguateAccountLabels, MAIN_ACCOUNT_PAGE_ID } from '../lib/accountPagerPages';
 import { AccessibilityInfo, Animated, Easing, NativeScrollEvent, NativeSyntheticEvent, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import Svg, { Circle, Defs, LinearGradient as SvgLinearGradient, Stop } from 'react-native-svg';
@@ -261,8 +261,8 @@ const BalanceHeaderImpl = ({
     const scrollRef = useRef<ScrollView | null>(null);
 
     const accountPages = useMemo(
-        () => accountPagerPages(safeToSpendPages)?.map(page =>
-            page.id === MAIN_ACCOUNT_PAGE_ID ? { ...page, label: walletName } : page),
+        () => disambiguateAccountLabels(accountPagerPages(safeToSpendPages)?.map(page =>
+            page.id === MAIN_ACCOUNT_PAGE_ID ? { ...page, label: walletName } : page)),
         [safeToSpendPages, walletName],
     );
     // A single account uses the same account presentation, without swipe dots.
