@@ -1,8 +1,8 @@
 import React from 'react';
-import { act, render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { ScrollView } from 'react-native';
-import { BalanceHeader, type SafeToSpendPage } from '../components/BalanceHeader';
-import { disambiguateAccountLabels, MAIN_ACCOUNT_PAGE_ID, withMainAccountPage } from '../lib/accountPagerPages';
+import { BalanceHeader, pagerFootnote, type SafeToSpendPage } from '../components/BalanceHeader';
+import { disambiguateAccountLabels, MAIN_ACCOUNT_PAGE_ID, totalPageNaming, withMainAccountPage } from '../lib/accountPagerPages';
 
 jest.mock('../lib/widgetSnapshot', () => ({ refreshWidgetSnapshot: jest.fn() }));
 beforeEach(() => jest.useFakeTimers());
@@ -22,23 +22,24 @@ const props = { safeToSpend: 15, walletBalance: 200, currencyCode: 'GBP', curren
 
 it('shows only the named account, including when the cache contains an old total page', async () => {
     const screen = render(<BalanceHeader {...props} safeToSpendPages={[total, account]} />);
-    await waitFor(() => expect(screen.getByText('My bank')).toBeTruthy());
+    // Its pager page plus its row under the wallet.
+    await waitFor(() => expect(screen.getAllByText('My bank')).toHaveLength(2));
     expect(screen.queryByText('All accounts')).toBeNull();
     expect(screen.UNSAFE_getByType(ScrollView).props.scrollEnabled).toBe(false);
 });
 
 it('adds the combined view only after another account is added and removes it again on deletion', () => {
     const screen = render(<BalanceHeader {...props} safeToSpendPages={[account]} />);
-    expect(screen.getByText('My bank')).toBeTruthy();
+    expect(screen.getAllByText('My bank')).toHaveLength(2);
     const second = { ...account, id: 'bank-2', label: 'Second bank' };
     screen.rerender(<BalanceHeader {...props} safeToSpendPages={[total, account, second]} />);
     expect(screen.getByText('All accounts')).toBeTruthy();
-    expect(screen.getByText('Second bank')).toBeTruthy();
+    expect(screen.getAllByText('Second bank')).toHaveLength(2);
     expect(screen.UNSAFE_getByType(ScrollView).props.scrollEnabled).toBe(true);
     screen.rerender(<BalanceHeader {...props} safeToSpendPages={[second]} />);
     expect(screen.queryByText('All accounts')).toBeNull();
     expect(screen.queryByText('My bank')).toBeNull();
-    expect(screen.getByText('Second bank')).toBeTruthy();
+    expect(screen.getAllByText('Second bank')).toHaveLength(2);
 });
 
 // Regression: the ticked swatch is the colour on the ring. With one account
@@ -85,7 +86,8 @@ it('shows the main account as its own page beside one bank account', () => {
     // The Chase pager page plus the main-account row under the ring.
     expect(screen.getAllByText('Chase')).toHaveLength(2);
     expect(screen.queryByText('Wallet')).toBeNull();
-    expect(screen.getByText('Tide')).toBeTruthy();
+    // The Tide pager page plus its own row under the main account.
+    expect(screen.getAllByText('Tide')).toHaveLength(2);
     expect(screen.UNSAFE_getByType(ScrollView).props.scrollEnabled).toBe(true);
 });
 
@@ -115,8 +117,10 @@ it('numbers a bank page that shares the main account name', () => {
     const chaseBank = { ...account, id: 'chase-bank', label: 'Chase' };
     const pages = [total, ...withMainAccountPage([chaseBank], 300, () => main)];
     const screen = render(<BalanceHeader {...props} walletName="Chase" safeToSpendPages={pages} />);
-    expect(screen.getByText('Chase 1')).toBeTruthy();
-    expect(screen.getByText('Chase 2')).toBeTruthy();
+    // The pager page and the main account's own row both say "Chase 1".
+    expect(screen.getAllByText('Chase 1')).toHaveLength(2);
+    // The bank's pager page plus its row under the main account.
+    expect(screen.getAllByText('Chase 2')).toHaveLength(2);
     // A rename of the main account drops the ordinals without a refetch.
     screen.rerender(<BalanceHeader {...props} walletName="Cash" safeToSpendPages={pages} />);
     expect(screen.queryByText('Chase 1')).toBeNull();
@@ -142,5 +146,93 @@ describe('disambiguateAccountLabels', () => {
         disambiguateAccountLabels(input);
         expect(input.map(p => p.label)).toEqual(['Chase', 'Chase']);
         expect(disambiguateAccountLabels(undefined)).toBeUndefined();
+    });
+});
+
+// User report 2026-09-26: "All accounts" showed £8.85/day beside a £37.54
+// main account page and a £27.40 Tide page. The figure is the budget pace
+// (the stricter limit), so it is named for what it is.
+describe('totalPageNaming', () => {
+    it('calls a budget-limited total "Your budget", spread over the cycle days', () => {
+        expect(totalPageNaming('budget', 29, true)).toEqual({ label: 'Your budget', basis: 'budget', spreadDays: 29 });
+        // Unknown cash position: the budget pace stands, so it is still the budget.
+        expect(totalPageNaming(null, 29, true)).toEqual({ label: 'Your budget', basis: 'budget', spreadDays: 29 });
+    });
+    it('keeps "All accounts" when the cash is the limit', () => {
+        expect(totalPageNaming('cash', 29, true)).toEqual({ label: 'All accounts', basis: 'cash', spreadDays: 29 });
+    });
+    it('never calls it "Your budget" when no budget is set', () => {
+        expect(totalPageNaming(null, 29, false)).toEqual({ label: 'All accounts' });
+    });
+});
+
+describe('pagerFootnote', () => {
+    it('explains an account page as its balance over the days left', () => {
+        expect(pagerFootnote({ ...account, spreadDays: 29 }, false)).toBe('Balance ÷ 29 days remaining');
+        expect(pagerFootnote({ ...account, spreadDays: 1 }, false)).toBe('Balance ÷ 1 day remaining');
+    });
+    it('explains a budget total as the budget left after bills', () => {
+        const budget = { ...total, label: 'Your budget', basis: 'budget' as const, spreadDays: 29 };
+        expect(pagerFootnote(budget, false)).toBe('Budget left after bills ÷ 29 days');
+    });
+    it('explains a cash total as the cash left after bills', () => {
+        expect(pagerFootnote({ ...total, basis: 'cash', spreadDays: 29 }, false)).toBe('Cash after bills ÷ 29 days');
+    });
+    it('says nothing for a card, an old cached total, an overdrawn account, or hidden balances', () => {
+        expect(pagerFootnote({ ...account, accountType: 'CREDIT_CARD', spreadDays: undefined }, false)).toBeNull();
+        expect(pagerFootnote(total, false)).toBeNull();
+        expect(pagerFootnote({ ...account, isNegativeBalance: true }, false)).toBeNull();
+        expect(pagerFootnote({ ...account, spreadDays: 29 }, true)).toBeNull();
+        expect(pagerFootnote(null, false)).toBeNull();
+    });
+});
+
+describe('other accounts under the main account', () => {
+    const main: SafeToSpendPage = {
+        id: MAIN_ACCOUNT_PAGE_ID, kind: 'account', label: 'Wallet', amount: 37.54,
+        currency: 'GBP', accountType: 'TRANSACTION', balanceMajor: 1088.7, spreadDays: 29,
+    };
+    const tide = { ...account, id: 'tide', label: 'Tide', amount: 27.4, balanceMajor: 794.53, spreadDays: 29 };
+    const budgetTotal = { ...total, label: 'Your budget', basis: 'budget' as const, spreadDays: 29 };
+
+    it('lists each other account with its own balance, never the main account twice', () => {
+        const ui = render(<BalanceHeader {...props} walletName="Chase" walletBalance={1088.7}
+            safeToSpendPages={[budgetTotal, main, tide]} />);
+        expect(ui.getByText('£794.53')).toBeTruthy();
+        expect(ui.getByText('£1,088.70')).toBeTruthy();
+        // The budget page opens first and says where its number comes from.
+        expect(ui.getByText('Your budget')).toBeTruthy();
+        expect(ui.getByText('Budget left after bills ÷ 29 days')).toBeTruthy();
+        expect(ui.queryByText('All accounts')).toBeNull();
+        // They sit in their own card, under their own heading.
+        expect(ui.getByText('Other accounts')).toBeTruthy();
+    });
+
+    it('shows no "Other accounts" card when the main account is the only one', () => {
+        const ui = render(<BalanceHeader {...props} walletName="Chase" walletBalance={1088.7} />);
+        expect(ui.queryByText('Other accounts')).toBeNull();
+    });
+
+    it('shows a card as the credit available, not as money held', () => {
+        const card = { ...account, id: 'amex', label: 'Amex', accountType: 'CREDIT_CARD' as const, balanceMajor: 1500 };
+        const ui = render(<BalanceHeader {...props} walletName="Chase" safeToSpendPages={[total, main, card]} />);
+        expect(ui.getByText(/£1,500\.00.*available/)).toBeTruthy();
+    });
+
+    it('folds a long list behind one "Show N more" row that opens it', () => {
+        const banks = ['A', 'B', 'C', 'D', 'E'].map(n => ({ ...account, id: `bank-${n}`, label: `Bank ${n}`, balanceMajor: 10 }));
+        const ui = render(<BalanceHeader {...props} walletName="Chase" safeToSpendPages={[total, main, ...banks]} />);
+        // Each bank also has a pager page, so count the rows by their extra copy.
+        expect(ui.getAllByText('Bank A')).toHaveLength(2);
+        expect(ui.getAllByText('Bank C')).toHaveLength(1);
+        fireEvent.press(ui.getByText('Show 3 more'));
+        expect(ui.getAllByText('Bank E')).toHaveLength(2);
+        expect(ui.queryByText('Show 3 more')).toBeNull();
+    });
+
+    it('hides every other-account balance when balances are hidden', () => {
+        const ui = render(<BalanceHeader {...props} walletName="Chase" safeToSpendPages={[total, main, tide]} />);
+        fireEvent.press(ui.getByLabelText(/hide/i));
+        expect(ui.queryByText('£794.53')).toBeNull();
     });
 });

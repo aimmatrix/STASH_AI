@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Eye, EyeOff, Minus, Pencil, TrendingDown, TrendingUp } from 'lucide-react-native';
+import { ChevronDown, Eye, EyeOff, Minus, Pencil, TrendingDown, TrendingUp } from 'lucide-react-native';
 import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { accountPagerPages, disambiguateAccountLabels, MAIN_ACCOUNT_PAGE_ID } from '../lib/accountPagerPages';
 import { AccessibilityInfo, Animated, Easing, NativeScrollEvent, NativeSyntheticEvent, Platform, ScrollView, StyleSheet, View } from 'react-native';
@@ -179,8 +179,10 @@ export interface SafeToSpendPage {
     balanceMajor?: number;
     /** True when the account's own balance is below zero (overdrawn / over limit). */
     isNegativeBalance?: boolean;
-    /** Days the balance is spread over for the per-day figure. */
+    /** Days the balance (or, on a budget total, the budget) is spread over. */
     spreadDays?: number;
+    /** Total page only: which limit set the figure (budget pace or cash pace). */
+    basis?: 'budget' | 'cash';
     /** Bank-native pots folded under this current account (same-connection
      *  SAVINGS sub-accounts, e.g. Monzo pots). */
     potsNote?: { amount: number; count: number; currency: string };
@@ -230,6 +232,39 @@ interface BalanceHeaderProps {
     /** Rendered between the ring block and the wallet card — the dashboard's
      *  edit-mode colour swatches live here so they sit under the ring. */
     belowRing?: React.ReactNode;
+}
+
+const MAX_OTHER_ACCOUNT_ROWS = 3;
+
+/** A card's page carries its available credit, not money held. */
+function otherAccountFigure(page: SafeToSpendPage): string {
+    const figure = formatMoneyAnyCurrency(page.balanceMajor ?? 0, page.currency);
+    // Isolated so the figure keeps its order inside Arabic text.
+    return page.accountType === 'CREDIT_CARD' && !page.isNegativeBalance
+        ? translateUiString('{amount} available').replace('{amount}', formatIsolatedAmount('', figure))
+        : figure;
+}
+
+/** The line under the pager dots: how the current page's figure is made. */
+export function pagerFootnote(page: SafeToSpendPage | null | undefined, hidden: boolean): string | null {
+    // Cards show credit you can borrow, never a spread balance.
+    if (!page || hidden || page.isNegativeBalance || page.spreadDays == null) return null;
+    const days = page.spreadDays;
+    if (page.kind === 'account') {
+        if (page.accountType === 'CREDIT_CARD') return null;
+        return days === 1
+            ? translateUiString('Balance ÷ 1 day remaining')
+            : translateUiString('Balance ÷ {days} days remaining').replace('{days}', String(days));
+    }
+    if (page.basis === 'cash') {
+        return days === 1
+            ? translateUiString('Cash after bills ÷ 1 day')
+            : translateUiString('Cash after bills ÷ {days} days').replace('{days}', String(days));
+    }
+    if (page.basis !== 'budget') return null;
+    return days === 1
+        ? translateUiString('Budget left after bills ÷ 1 day')
+        : translateUiString('Budget left after bills ÷ {days} days').replace('{days}', String(days));
 }
 
 const BalanceHeaderImpl = ({
@@ -321,6 +356,20 @@ const BalanceHeaderImpl = ({
     );
 
     const showPots = (lockedInPots ?? 0) > 0;
+
+    // The main account is the wallet row; every other account is listed
+    // under it with its own balance. Past three, the rest fold behind one
+    // "Show N more" row so a sandbox bank with many accounts can't bury the card.
+    const [showAllAccounts, setShowAllAccounts] = useState(false);
+    const otherAccounts = useMemo(
+        () => (accountPages ?? []).filter(page => page.kind === 'account' && page.id !== MAIN_ACCOUNT_PAGE_ID),
+        [accountPages],
+    );
+    const foldOthers = !showAllAccounts && otherAccounts.length > MAX_OTHER_ACCOUNT_ROWS;
+    const visibleOtherAccounts = foldOthers ? otherAccounts.slice(0, MAX_OTHER_ACCOUNT_ROWS - 1) : otherAccounts;
+    const hiddenOtherCount = otherAccounts.length - visibleOtherAccounts.length;
+    // "Chase 1" beside "Chase 2", as the pager names them.
+    const mainRowLabel = accountPages?.find(page => page.id === MAIN_ACCOUNT_PAGE_ID)?.label ?? walletName;
     // Pager pages live INSIDE the ring now, so the page width is the ring's
     // usable inner width rather than the container width.
     const pageWidth = RING_INNER_WIDTH;
@@ -639,10 +688,12 @@ const BalanceHeaderImpl = ({
                         </View>
                     ) : null}
                     {/* One shared footnote explains the per-day metric once,
-                        instead of repeating it on every account page. */}
-                    {current?.kind === 'account' && !current?.isNegativeBalance && !isBalanceHidden ? (
-                        <Text style={styles.pagerFootnote} numberOfLines={1}>
-                            {`Balance ÷ ${current.spreadDays ?? 1} day${(current.spreadDays ?? 1) === 1 ? '' : 's'} remaining`}
+                        instead of repeating it on every page. The budget total
+                        says where it comes from, so it never reads as the sum
+                        of the account pages. */}
+                    {pagerFootnote(current, isBalanceHidden) ? (
+                        <Text translate={false} style={styles.pagerFootnote} numberOfLines={1}>
+                            {pagerFootnote(current, isBalanceHidden)}
                         </Text>
                     ) : null}
                 </>
@@ -795,7 +846,7 @@ const BalanceHeaderImpl = ({
             <View style={styles.walletCard}>
                 <Pressable onPress={onEditWallet} style={[styles.walletRow, showTotal || showPots ? styles.walletRowDivider : null]}
                     accessibilityRole="button" accessibilityLabel={`Update ${walletName} balance`}>
-                    <Text translate={false} style={styles.walletLabel} numberOfLines={1}>{walletName}</Text>
+                    <Text translate={false} style={styles.walletLabel} numberOfLines={1}>{mainRowLabel}</Text>
                     <View style={styles.walletFigure}>
                         {isBalanceHidden ? <HiddenAmount currencyCode={currencyCode} variant="inline" /> : (
                             <Text translate={false} style={styles.walletAmount}>{formatMoney(walletBalance, currencyCode as CurrencyCode)}</Text>
@@ -827,6 +878,35 @@ const BalanceHeaderImpl = ({
                     </View>
                 ) : null}
             </View>
+            {/* Every other account in its own card, so the main account's
+                total above never looks like it includes them. Read-only:
+                each account's own page in the pager is where it lives. */}
+            {otherAccounts.length ? (
+                <View style={styles.otherAccounts}>
+                    <Text style={styles.otherAccountsTitle}>Other accounts</Text>
+                    <View style={[styles.walletCard, styles.otherAccountsCard]}>
+                        {visibleOtherAccounts.map((acc, idx) => (
+                            <View key={acc.id} style={[styles.walletRow, idx < visibleOtherAccounts.length - 1 || hiddenOtherCount > 0 ? styles.walletRowDivider : null]}>
+                                <Text translate={false} style={styles.walletLabel} numberOfLines={1}>{acc.label}</Text>
+                                {isBalanceHidden ? <HiddenAmount currencyCode={currencyCode} variant="inline" /> : (
+                                    <Text translate={false} numberOfLines={1}
+                                        style={[styles.walletSecondary, acc.isNegativeBalance ? { color: RING_OVERDRAWN } : null]}>
+                                        {otherAccountFigure(acc)}
+                                    </Text>
+                                )}
+                            </View>
+                        ))}
+                        {hiddenOtherCount > 0 ? (
+                            <Pressable onPress={() => setShowAllAccounts(true)} style={styles.walletRow} accessibilityRole="button">
+                                <Text translate={false} style={styles.walletLabel}>
+                                    {translateUiString('Show {count} more').replace('{count}', String(hiddenOtherCount))}
+                                </Text>
+                                <ChevronDown size={16} color="#64748B" />
+                            </Pressable>
+                        ) : null}
+                    </View>
+                </View>
+            ) : null}
         </View>
     );
 };
@@ -839,6 +919,9 @@ export const BalanceHeader = memo(BalanceHeaderImpl);
 
 const styles = StyleSheet.create({
     // Same surface + radius as every other dashboard card (index.tsx styles.card).
+    otherAccounts: { alignSelf: 'stretch', marginTop: 20 },
+    otherAccountsTitle: { color: '#9CA3AF', fontSize: 13, fontFamily: 'Inter_500Medium', marginBottom: 8, marginLeft: 4 },
+    otherAccountsCard: { marginTop: 0 },
     walletCard: { alignSelf: 'stretch', marginTop: 18, borderRadius: 16, backgroundColor: '#1F2937', paddingHorizontal: 16, paddingVertical: 4 },
     walletRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, minHeight: 52 },
     walletRowDivider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#374151' },

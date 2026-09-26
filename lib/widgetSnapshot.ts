@@ -72,6 +72,7 @@ export interface WidgetAccountInput {
     balanceMajor?: number;
     isNegativeBalance?: boolean;
     spreadDays?: number;
+    basis?: 'budget' | 'cash';
 }
 
 export interface WidgetSnapshotInputs {
@@ -200,7 +201,7 @@ export async function buildWidgetSnapshot(
         if (p.kind === 'total' || p.id === 'total') {
             return {
                 id: 'total',
-                label: translateUiString('All accounts'),
+                label: translateUiString(p.basis === 'budget' ? 'Your budget' : 'All accounts'),
                 safeRemaining,
                 safeRemainingCompact,
                 safeSubline: balanceHidden ? '' : safeSubline,

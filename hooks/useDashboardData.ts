@@ -31,7 +31,7 @@ import { loadGoalReserveInputs } from '../lib/goalReserveLoader';
 import type { GoalReserveResult } from '../lib/goalReserve';
 import { summarizeOverdrafts, type OverdraftCostSummary } from '../lib/overdraftCost';
 import { manualWalletFromProfile } from '../lib/wallet';
-import { disambiguateAccountLabels, MAIN_ACCOUNT_PAGE_ID, withMainAccountPage } from '../lib/accountPagerPages';
+import { disambiguateAccountLabels, MAIN_ACCOUNT_PAGE_ID, totalPageNaming, withMainAccountPage } from '../lib/accountPagerPages';
 import { getWalletDisplayName, loadWalletName } from '../lib/walletName';
 import { useInstanceTopic } from '../lib/realtimeTopic';
 
@@ -127,8 +127,10 @@ export interface SafeToSpendPagerPage {
     balanceMajor?: number;
     /** True when the account's own balance is below zero (overdrawn / over limit). */
     isNegativeBalance?: boolean;
-    /** Days the balance is spread over for the per-day figure. */
+    /** Days the balance (or, on a budget total, the budget) is spread over. */
     spreadDays?: number;
+    /** Total page only: which limit set the figure (budget pace or cash pace). */
+    basis?: 'budget' | 'cash';
     /** Bank-native pots folded under this current account (same-connection
      *  SAVINGS sub-accounts, e.g. Monzo pots) — rendered as a quiet
      *  "+£X set aside in N pots" line, never as their own pages. */
@@ -976,7 +978,13 @@ export function useDashboardData() {
             }));
             const safeToSpendPages: SafeToSpendPagerPage[] | undefined =
                 allAccountPages.length > 1
-                    ? [{ id: 'total', kind: 'total', label: 'All accounts', amount: safeToSpendDisplayTotal, currency: currencyCode }, ...allAccountPages]
+                    ? [{
+                        id: 'total',
+                        kind: 'total',
+                        ...totalPageNaming(sts.limitingConstraint, daysDivSts, monthlyBudget > 0),
+                        amount: safeToSpendDisplayTotal,
+                        currency: currencyCode,
+                    }, ...allAccountPages]
                     : allAccountPages.length === 1 ? allAccountPages : undefined;
 
             if (currentUserIdRef.current === user.id && isCurrent()) void writeWidgetSnapshot({

@@ -57,3 +57,22 @@ export function disambiguateAccountLabels<T extends LabelledPage>(pages: T[] | u
         return { ...page, label: `${page.label} ${n}` };
     });
 }
+
+/**
+ * How the combined pager page is named. Its figure is deriveSafeToSpend's:
+ * the stricter of the budget pace and the cash pace. When the budget is the
+ * limit that figure can sit below any one account page (balance ÷ days), so
+ * calling it "All accounts" read as broken maths (user report 2026-09-26:
+ * £8.85 beside £37.54 and £27.40). It is "Your budget" then. With no budget
+ * set there is no budget to name, so it stays "All accounts" and says it is
+ * cash after bills.
+ */
+export function totalPageNaming(
+    limitingConstraint: 'budget' | 'cash' | null | undefined,
+    days: number,
+    hasBudget: boolean,
+): { label: string; basis: 'budget' | 'cash'; spreadDays: number } | { label: string } {
+    if (limitingConstraint === 'cash') return { label: 'All accounts', basis: 'cash', spreadDays: days };
+    if (!hasBudget) return { label: 'All accounts' };
+    return { label: 'Your budget', basis: 'budget', spreadDays: days };
+}
