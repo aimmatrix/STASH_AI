@@ -16,6 +16,7 @@ import { Text } from './Text';
 import { useAuth } from '../context/AuthContext';
 import { useProStatus } from '../context/ProStatusContext';
 import { supabase } from '../lib/supabase';
+import { loadCommittedMonthly } from '../lib/budgetCommitments';
 import { useCurrency } from '../context/CurrencyContext';
 import { formatMoneyAnyCurrency } from '../constants/Currencies';
 import { convertMajorDebt } from '../lib/splitBillConversion';
@@ -133,6 +134,12 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
                 }));
                 const monthlyGoalsNeed = goalNeeds.reduce((sum, amount) => sum + amount, 0);
 
+                // Subscriptions already signed up for are a floor, never a cut.
+                // Like obligations above: no proposal when they can't load.
+                let committedMonthly: Record<string, number>;
+                try { committedMonthly = await loadCommittedMonthly(user.id, currencyCode); } catch { return; }
+                if (!active) return;
+
                 // Has the engine flagged a habit shift this month? Colours the reason.
                 const drift = await fetchPersonalityDrift();
                 const driftDetected = (drift ?? []).some(
@@ -146,6 +153,7 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
                     monthlyBillsNeed,
                     monthlyObligationFloors,
                     monthlyGoalsNeed,
+                    committedMonthly,
                     currencySymbol,
                     currencyCode,
                     now,

@@ -3,7 +3,9 @@
  *
  * Pure-logic tests for the spending-audit engine: auditSpending(),
  * buildBudgetFromAudit() (the "grounded in real behaviour, nudged toward
- * responsibility" budget), and budgetToCategoryLimits().
+ * responsibility" budget), and budgetToCategoryLimits(). Cut rules changed
+ * 2026-09-26 (see __tests__/budgetRealism.test.ts): cut only what the plan
+ * needs, at most 25% of flexible spend per step, never signed-up bills.
  */
 
 import {
@@ -269,24 +271,25 @@ describe('buildBudgetFromAudit', () => {
   const audit = auditSpending(TXNS, { monthlyIncome: 3000, currencySymbol: '£' });
   const budget = buildBudgetFromAudit(audit, { currencySymbol: '£' });
 
-  it('keeps essentials, trims discretionary toward a savings floor', () => {
-    // Wants are capped at 30% of income; savings gets a 15% floor.
+  it('keeps essentials, trims discretionary gradually toward a savings floor', () => {
+    // Spending uses all 3000, so reaching the 15% floor (450) needs a 450 cut.
+    // One step asks for at most 25% of flexible wants (425), so savings is 425
+    // this time. The old blanket 30%-of-income cap cut 800 and left 350 unused.
     expect(budget.needs.amount).toBe(1300);
-    expect(budget.wants.amount).toBe(900);
-    expect(budget.savings.amount).toBe(450);
+    expect(budget.wants.amount).toBe(1275);
+    expect(budget.savings.amount).toBe(425);
   });
 
-  it('produces a feasible plan without allocating every spare pound', () => {
+  it('produces a feasible plan that stays inside income', () => {
     const total = budget.needs.amount + budget.wants.amount + budget.savings.amount;
     expect(total).toBeLessThanOrEqual(3000);
-    expect(total).toBe(2650);
-    expect(budget.savings.percentage).toBe(15);
+    expect(budget.advice).toMatch(/first step/);
   });
 
   it('keeps per-category breakdown grounded in actual spend (proportional trim)', () => {
-    // wants trimmed by 900/1700; Entertainment 800 -> ~424
+    // 425 trimmed across 1700 of flexible wants; Entertainment 800 -> 600
     const ent = budget.wants.breakdown.find((b) => b.category === 'Entertainment');
-    expect(ent?.amount).toBeCloseTo(800 * (900 / 1700), 2);
+    expect(ent?.amount).toBeCloseTo(800 - 425 * (800 / 1700), 2);
   });
 
   it('explains it was built from real history', () => {
@@ -351,7 +354,7 @@ describe('budgetToCategoryLimits', () => {
     const audit = auditSpending(TXNS, { monthlyIncome: 3000 });
     const limits = budgetToCategoryLimits(buildBudgetFromAudit(audit));
     expect(limits.Housing).toBeGreaterThan(0);
-    expect(limits.Savings).toBe(450);
+    expect(limits.Savings).toBe(425);
     // every limit is a finite, non-negative number
     Object.values(limits).forEach((v) => expect(Number.isFinite(v) && v >= 0).toBe(true));
   });
@@ -387,12 +390,13 @@ describe('import budget transform (auditFromCategoryAverages → buildBudgetFrom
   ];
   const budget = buildBudgetFromAudit(auditFromCategoryAverages(averages, { income }));
 
-  it('trims discretionary (wants) to at most ~30% of income', () => {
-    expect(budget.wants.amount).toBeLessThanOrEqual(Math.round(income * 0.3) + 1);
+  it('trims discretionary (wants) by a gradual step, never more than a quarter', () => {
+    expect(budget.wants.amount).toBeCloseTo(750, 2);
   });
 
   it('seeds a real savings floor instead of saving nothing', () => {
-    expect(budget.savings.amount).toBeGreaterThanOrEqual(Math.round(income * 0.10));
+    // First step toward 15%: the 250 the gradual trim frees (8% of income).
+    expect(budget.savings.amount).toBeGreaterThanOrEqual(Math.round(income * 0.08));
   });
 
   it('leaves spend headroom (needs + wants below income)', () => {

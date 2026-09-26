@@ -8,6 +8,7 @@ import { CATEGORIES } from '../constants/Categories';
 import { formatMoney, roundMoney, type CurrencyCode } from '../constants/Currencies';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
+import { loadCommittedMonthly } from '../lib/budgetCommitments';
 import { auditSpending, bucketForCategory, buildBudgetFromAudit, budgetToCategoryLimits, type AuditTransaction, type Bucket } from '../lib/spendingAudit';
 import { canonicalizeBudgetCategory, canonicalizeTransactionCategory, isCanonicalBudgetCategory, splitBudgetBySpendable } from '../lib/budgetCategories';
 import { weeklyFromMonthly } from '../lib/budgetPeriod';
@@ -352,6 +353,8 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
                 currencyCode,
                 currentBudgets: categoryLimits,
                 monthlyBillsNeed,
+                // Subscriptions already signed up for are a floor, never a cut.
+                committedMonthly: await loadCommittedMonthly(user.id, currencyCode),
                 // Shared goals expose the group's full target but not this
                 // member's promised share, so only personal requirements can be
                 // protected without inventing an allocation.
@@ -360,7 +363,8 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
 
             // Never pre-fill an impossible plan by pretending fixed essentials
             // cost less than they do. Keep the existing form and explain the gap.
-            if (audit.income > 0 && budget.needs.amount > audit.income) {
+            // Signed-up bills are never cut, so they can push a plan past income too.
+            if (audit.income > 0 && budget.needs.amount + budget.wants.amount > audit.income + 0.01) {
                 setAuditNote(budget.advice);
                 return;
             }

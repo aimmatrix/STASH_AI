@@ -15,6 +15,7 @@ import type { StashBudgetResponse } from './aiService';
 import { currencyMinorUnitFactor, roundMoney } from '../constants/Currencies';
 import { canonicalizeBudgetCategory, canonicalizeTransactionCategory } from './budgetCategories';
 import { isCountableIncome, isCountableSpend, isInternalTransfer } from './transactionFilters';
+import { isForeignCurrencyRow, monthlyAmountOf, type SubscriptionLike } from './subscriptionMath';
 
 // ─── Category buckets ─────────────────────────────────────────────────────────
 // Maps the canonical categories (constants/Categories.ts) into 50/30/20 buckets.
@@ -31,7 +32,10 @@ export function bucketForCategory(category: string): Bucket {
 }
 
 // Healthy ceilings used to flag waste / drive the responsible trim.
-const WANTS_CAP_PCT = 0.30; // discretionary spend shouldn't exceed ~30% of income
+const WANTS_CAP_PCT = 0.30; // discretionary spend above ~30% of income is flagged in the audit
+// One rebalance asks for at most this much less of any flexible category.
+// Bigger cuts read as a diet plan and get abandoned; income can still force more.
+const MAX_GRADUAL_CUT_PCT = 0.25;
 const SAVINGS_FLOOR_PCT = 0.15; // aim to save at least ~15% of income
 const SINGLE_CATEGORY_FLAG_PCT = 0.12; // one discretionary category >12% of income = worth a look
 
@@ -114,6 +118,45 @@ export interface BudgetBuildOptions {
   monthlyObligationFloors?: Partial<Record<'Housing' | 'Bills', number>>;
   /** Monthly contribution needed for deadline goals. */
   monthlyGoalsNeed?: number;
+  /**
+   * Spending already signed up for, per canonical category (tracked
+   * subscriptions, live BNPL plans): see committedMonthlyByCategory. A
+   * category is never budgeted below it and a cut never touches it.
+   */
+  committedMonthly?: Partial<Record<string, number>>;
+}
+
+/**
+ * Tracked subscriptions and live BNPL plans as monthly amounts per canonical
+ * budget category (a row without one counts as Subscriptions). Inactive,
+ * sample, finished-BNPL and foreign-currency rows are left out: a floor must
+ * never overstate what is committed, and raw foreign amounts are not additive.
+ */
+export function committedMonthlyByCategory(
+  subs: (SubscriptionLike & {
+    category?: string | null;
+    is_active?: boolean | null;
+    is_sample?: boolean | null;
+    is_bnpl?: boolean | null;
+    bnpl_installment_count?: number | null;
+    bnpl_installments_paid?: number | null;
+  })[] | null | undefined,
+  homeCurrency: string,
+): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const sub of subs ?? []) {
+    if (sub.is_active === false || sub.is_sample === true) continue;
+    if (isForeignCurrencyRow(sub, homeCurrency)) continue;
+    if (sub.is_bnpl && (sub.bnpl_installment_count ?? 0) > 0
+      && (sub.bnpl_installment_count ?? 0) - (sub.bnpl_installments_paid ?? 0) <= 0) continue;
+    const monthly = monthlyAmountOf(sub);
+    if (!(monthly > 0)) continue;
+    // Same mapper as the spending the floor has to cover.
+    const category = canonicalizeTransactionCategory(sub.category || 'Subscriptions');
+    if (category === 'Savings') continue;
+    out[category] = Math.round(((out[category] ?? 0) + monthly) * 100) / 100;
+  }
+  return out;
 }
 
 const ESSENTIAL_FIXED_CATEGORIES = new Set(['Housing', 'Bills', 'Health']);
@@ -509,6 +552,7 @@ export function buildBudgetFromAudit(
 
   const proposed = new Map<string, number>();
   for (const c of audit.byCategory) proposed.set(c.category, Math.max(0, c.monthlyAvg));
+  const proposedBefore = (category: string) => proposed.get(category) ?? 0;
 
   // Protect fixed categories that may be paid from cash or an unlinked account.
   for (const category of ESSENTIAL_FIXED_CATEGORIES) {
@@ -537,6 +581,19 @@ export function buildBudgetFromAudit(
     }
   }
 
+  // Signed-up spending is a floor: the plan can't be cheaper than the bills
+  // already on their way, and a cut below never touches it.
+  const committed: Record<string, number> = {};
+  for (const [category, amount] of Object.entries(opts.committedMonthly ?? {})) {
+    const floor = Math.max(0, Number(amount) || 0);
+    const canonical = canonicalizeBudgetCategory(category);
+    if (floor <= 0 || canonical === 'Savings') continue;
+    committed[canonical] = (committed[canonical] ?? 0) + floor;
+  }
+  for (const [category, floor] of Object.entries(committed)) {
+    proposed.set(category, Math.max(floor, proposed.get(category) ?? 0));
+  }
+
   const needsCats: CategorySpend[] = [];
   const wantsCats: CategorySpend[] = [];
   for (const [category, monthlyAvg] of proposed) {
@@ -557,18 +614,31 @@ export function buildBudgetFromAudit(
   let wantsTotal = observedWants;
   let savingsTotal = observedSavings;
   let trimmed = 0;
+  let savingsTarget = 0;
 
   if (income > 0) {
     const remainingAfterNeeds = Math.max(0, income - needsTotal);
     const goalNeed = Math.max(0, Number(opts.monthlyGoalsNeed) || 0);
-    const desiredSavings = Math.max(income * SAVINGS_FLOOR_PCT, goalNeed, observedSavings);
-    // Savings is goal-aware but can never exceed the cash left after essentials.
-    savingsTotal = Math.min(desiredSavings, remainingAfterNeeds);
+    savingsTarget = Math.min(Math.max(income * SAVINGS_FLOOR_PCT, goalNeed, observedSavings), remainingAfterNeeds);
+    // Goal deadlines and a savings line the person set themselves are promises,
+    // funded in full like income is. Only the generic 15% target is gradual.
+    const promisedSavings = Math.min(Math.max(goalNeed, observedSavings), remainingAfterNeeds);
 
-    const remainingForWants = Math.max(0, remainingAfterNeeds - savingsTotal);
-    const wantsCap = income * WANTS_CAP_PCT;
-    wantsTotal = Math.min(observedWants, wantsCap, remainingForWants);
-    trimmed = Math.max(0, observedWants - wantsTotal);
+    // Cut only what the plan needs: first to fit inside income, then to reach
+    // the savings target. Spending that already fits is left as it is (the old
+    // blanket 30%-of-income cap cut a third off everything and assigned the
+    // freed money to nothing). The savings step is gradual; fitting income is not.
+    const flexible = wantsCats.map((c) => Math.max(0, c.monthlyAvg - (committed[c.category] ?? 0)));
+    const flexibleTotal = flexible.reduce((s, n) => s + n, 0);
+    const mustCut = Math.max(0, observedWants + promisedSavings - remainingAfterNeeds);
+    const wantedCut = Math.max(0, observedWants + savingsTarget - remainingAfterNeeds);
+    trimmed = Math.min(flexibleTotal, wantedCut, Math.max(mustCut, flexibleTotal * MAX_GRADUAL_CUT_PCT));
+    if (trimmed > 0 && flexibleTotal > 0) {
+      wantsCats.forEach((c, i) => { c.monthlyAvg -= trimmed * (flexible[i] / flexibleTotal); });
+    }
+    wantsTotal = observedWants - trimmed;
+    // Savings is goal-aware but can never exceed the cash left after spending.
+    savingsTotal = Math.min(savingsTarget, Math.max(0, remainingAfterNeeds - wantsTotal));
   } else {
     // Without any trustworthy income signal, never invent extra savings.
     savingsTotal = observedSavings;
@@ -599,15 +669,18 @@ export function buildBudgetFromAudit(
   needsTotal = money(needsTotal);
   wantsTotal = money(wantsTotal);
   savingsTotal = money(savingsTotal);
-  if (income > 0 && needsTotal <= income) {
-    const roundedIncome = money(income);
-    let overflow = money(needsTotal + wantsTotal + savingsTotal - roundedIncome);
+  if (income > 0) {
+    // Rounding (or commitments beyond income) must never plan savings the
+    // income can't fund. Spending lines stay: they are what it really costs.
+    let overflow = money(needsTotal + wantsTotal + savingsTotal - money(income));
     if (overflow > 0) {
-      const wantsCut = Math.min(wantsTotal, overflow);
-      wantsTotal = money(wantsTotal - wantsCut);
-      overflow = money(overflow - wantsCut);
-      if (overflow > 0) savingsTotal = money(Math.max(0, savingsTotal - overflow));
+      const fromSavings = Math.min(savingsTotal, overflow);
+      savingsTotal = money(savingsTotal - fromSavings);
+      overflow = money(overflow - fromSavings);
     }
+    // A rounding penny comes off wants; a real shortfall (commitments beyond
+    // income) stays visible and the advice asks for a manual review.
+    if (overflow > 0 && overflow <= 0.05) wantsTotal = money(Math.max(0, wantsTotal - overflow));
   }
   const needsBreakdown = scaleBucket(needsCats, needsTotal);
   const wantsBreakdown = scaleBucket(wantsCats, wantsTotal);
@@ -622,16 +695,32 @@ export function buildBudgetFromAudit(
     : audit.confidence === 'medium'
       ? 'growing confidence'
       : 'early estimate';
-  let advice = `Built from ${audit.monthsCovered} month${audit.monthsCovered === 1 ? '' : 's'} and ${audit.transactionCount} purchases (${confidenceLabel})`;
-  advice += income > 0 ? ` (~${fmt(audit.totalMonthlySpend)}/mo). ` : '. ';
-  if (income > 0 && needsTotal > income) {
-    advice += `Your tracked essentials are about ${fmt(needsTotal - income)} above what comes in, so this needs a manual review before saving.`;
-  } else if (trimmed > 50) {
-    advice += `We kept your essentials, trimmed about ${fmt(trimmed)} of discretionary spend and routed it to savings (${pct(savingsTotal)}%) — realistic for how you live, but building a cushion.`;
+  let advice = `Built from ${audit.monthsCovered} month${audit.monthsCovered === 1 ? '' : 's'} and ${audit.transactionCount} purchases (${confidenceLabel}). `;
+  const committedTotal = Object.values(committed).reduce((sum, n) => sum + n, 0);
+  const leftOver = income > 0 ? money(income - needsTotal - wantsTotal - savingsTotal) : 0;
+  if (income > 0 && needsTotal + wantsTotal > income + 0.01) {
+    advice += `Your essentials and the bills you've signed up for come to about ${fmt(needsTotal + wantsTotal - income)} more than comes in, so this needs a manual review before saving.`;
   } else if (income <= 0) {
     advice += 'Add a rough monthly figure for what comes in to get a safe savings target; for now this keeps the spending pattern only.';
   } else {
-    advice += `Your essentials and lifestyle are reflected here, with ${pct(savingsTotal)}% set aside for savings. Adjust any category to fit.`;
+    advice += committedTotal > 0
+      ? `Essentials and the ${fmt(committedTotal)} you've signed up for each month stay as they are. `
+      : 'Essentials stay as they are. ';
+    if (trimmed > 0.5) {
+      const biggest = wantsCats
+        .map((c) => ({ c, cut: proposedBefore(c.category) - c.monthlyAvg }))
+        .sort((a, b) => b.cut - a.cut)[0];
+      const change = `${biggest.c.category} ${fmt(proposedBefore(biggest.c.category))} → ${fmt(biggest.c.monthlyAvg)}`;
+      advice += savingsTotal > 0.5
+        ? `To save ${fmt(savingsTotal)} a month (${pct(savingsTotal)}%), this plans about ${fmt(trimmed)} less spending; the biggest change is ${change}.`
+        : `Spending is more than what's left after essentials, so this plans about ${fmt(trimmed)} less; the biggest change is ${change}.`;
+      if (savingsTotal + 0.5 < savingsTarget) {
+        advice += ` That is a first step toward saving ${fmt(savingsTarget)} a month.`;
+      }
+    } else {
+      advice += `Your spending already fits with ${fmt(savingsTotal)} saved (${pct(savingsTotal)}%).`;
+      if (leftOver >= 1) advice += ` That leaves ${fmt(leftOver)} a month spare: keep it as a buffer or move it to a goal.`;
+    }
   }
 
   return {

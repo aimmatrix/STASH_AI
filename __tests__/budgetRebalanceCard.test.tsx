@@ -8,6 +8,7 @@ const mockRpc = jest.fn();
 const mockFetchPersonality = jest.fn();
 const mockFetchDrift = jest.fn();
 const mockConvert = jest.fn();
+const mockLoadCommitted = jest.fn();
 let mockCurrencyCode = 'GBP';
 let mockUserId = 'budget-user';
 let mockFocused = true;
@@ -40,6 +41,7 @@ jest.mock('../lib/financialPersonality', () => ({
     fetchFinancialPersonality: (...args: unknown[]) => mockFetchPersonality(...args),
     fetchPersonalityDrift: (...args: unknown[]) => mockFetchDrift(...args),
 }));
+jest.mock('../lib/budgetCommitments', () => ({ loadCommittedMonthly: (...args: unknown[]) => mockLoadCommitted(...args) }));
 jest.mock('../lib/splitBillConversion', () => ({ convertMajorDebt: (...args: unknown[]) => mockConvert(...args) }));
 jest.mock('../lib/budgetRestructure', () => {
     const actual = jest.requireActual('../lib/budgetRestructure');
@@ -70,6 +72,8 @@ const defaultProps = { currentBudgets: {}, monthlyIncome: 4000, goals: [], curre
 
 beforeEach(() => {
     jest.clearAllMocks();
+    mockLoadCommitted.mockReset();
+    mockLoadCommitted.mockResolvedValue({ Subscriptions: 132.4 });
     // clearAllMocks keeps *Once queues; drop any a failing test left unconsumed
     // so one failure can't cascade into the next test.
     [mockRpc, mockFetchPersonality, mockFetchDrift, mockConvert].forEach(mock => mock.mockReset());
@@ -376,4 +380,23 @@ it('logs one impression per appearance, not one per refresh', async () => {
     await settle();
     expect(ui.getByLabelText(applyLabel)).toBeTruthy();
     expect(shown).toHaveBeenCalledTimes(2);
+});
+
+// User report 2026-09-26: the suggested budget cut Subscriptions below the
+// bills already signed up for. The card hands those to the engine as a floor.
+it('passes signed-up subscriptions into the engine as a floor', async () => {
+    mockFetchPersonality.mockResolvedValue({ baselines: [{ category: 'Food', mean_monthly: 900, sample_count: 3 }] });
+    render(<BudgetRebalanceCard {...defaultProps} />);
+    await waitFor(() => expect(build).toHaveBeenCalledTimes(1));
+    expect(mockLoadCommitted).toHaveBeenCalledWith('budget-user', expect.any(String));
+    expect(build.mock.calls[0][0].committedMonthly).toEqual({ Subscriptions: 132.4 });
+});
+
+it('proposes nothing when subscriptions cannot load', async () => {
+    mockFetchPersonality.mockResolvedValue({ baselines: [{ category: 'Food', mean_monthly: 900, sample_count: 3 }] });
+    mockLoadCommitted.mockRejectedValue(new Error('offline'));
+    render(<BudgetRebalanceCard {...defaultProps} />);
+    await waitFor(() => expect(mockLoadCommitted).toHaveBeenCalled());
+    await act(async () => { await Promise.resolve(); });
+    expect(build).not.toHaveBeenCalled();
 });

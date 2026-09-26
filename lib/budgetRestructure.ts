@@ -47,6 +47,8 @@ export interface RestructureInput {
     monthlyObligationFloors?: Partial<Record<'Housing' | 'Bills', number>>;
     /** Sum of monthly contributions needed to hit deadline goals on time. */
     monthlyGoalsNeed: number;
+    /** Signed-up monthly spending per category (lib/budgetCommitments). */
+    committedMonthly?: Partial<Record<string, number>>;
     currencySymbol?: string;
     currencyCode?: string;
     /** ISO 'now' — validates the forecast month and computes goal contributions. */
@@ -182,6 +184,7 @@ export function buildRestructureProposal(input: RestructureInput): RestructurePr
         monthlyBillsNeed: billsNeed,
         monthlyObligationFloors: input.monthlyObligationFloors,
         monthlyGoalsNeed: Math.min(goalsNeed, income * 0.25),
+        committedMonthly: input.committedMonthly,
     });
     const proposed = foldBudgetLinesToCanonical(
         [...budget.needs.breakdown, ...budget.wants.breakdown, ...budget.savings.breakdown],

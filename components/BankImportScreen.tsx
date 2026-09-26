@@ -35,7 +35,7 @@ import { foldBudgetLinesToCanonical } from '../lib/budgetCategories';
 import type { StashBudgetResponse } from '../lib/aiService';
 import { BankNameSheet } from './BankNameSheet';
 import { StatementAccountPicker, type ImportableBankAccount } from './StatementAccountPicker';
-import { statementScoreFromAnalysis, type StatementAnalysisLike, type StatementReconciliation } from '../lib/statementAnalysis';
+import { statementScoreFromAnalysis, subscriptionsMonthlyTotal, type StatementAnalysisLike, type StatementReconciliation } from '../lib/statementAnalysis';
 import { formatIsolatedAmount } from '../lib/currencyBidi';
 import { type StatementScore } from '../lib/statementScore';
 import { buildScoreBreakdown, confidenceLine, isProvisionalScan } from '../lib/scoreBreakdown';
@@ -781,8 +781,15 @@ export function BankImportScreen() {
                         })),
                     );
                     const audit = auditFromCategoryAverages(averages, { income: effectiveIncome });
+                    // Recurring charges the statement confirmed are a floor, as in
+                    // Edit Budget: the plan can't be cheaper than bills on their way.
+                    const confirmedSubsMonthly = subscriptionsMonthlyTotal(subs.filter((s) => !s.provisional));
                     budget = stashBudgetToBuckets(
-                        buildBudgetFromAudit(audit, { currencySymbol, currencyCode }),
+                        buildBudgetFromAudit(audit, {
+                            currencySymbol,
+                            currencyCode,
+                            committedMonthly: confirmedSubsMonthly > 0 ? { Subscriptions: confirmedSubsMonthly } : undefined,
+                        }),
                         currencyCode,
                     );
                 }
