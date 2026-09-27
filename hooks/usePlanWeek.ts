@@ -28,6 +28,7 @@ import {
     todayIso,
 } from '../lib/plan/planMath';
 import { formatMoney, tf } from '../components/onboarding/plan/ui/format';
+import { fetchLastCheckInAt, isToday } from '../lib/balanceCheckIn';
 import type { PlanPayment, PlanResult } from '../components/onboarding/plan/types';
 
 export type PlanWeekStatus = 'loading' | 'none' | 'ready' | 'expired' | 'error';
@@ -63,6 +64,8 @@ export interface UsePlanWeek {
     /** Fractions 0..1 for the Timeline's amber payment ticks. */
     ticks: number[];
     currencySymbol: string;
+    /** The user did a balance check-in today (device calendar day). */
+    checkedInToday: boolean;
     refresh: () => Promise<void>;
     setEndDate?: (date: string) => Promise<void>;
 }
@@ -81,6 +84,7 @@ const IDLE: Omit<UsePlanWeek, 'refresh'> = {
     shortBy: 0,
     ticks: EMPTY_TICKS,
     currencySymbol: '£',
+    checkedInToday: false,
 };
 
 interface ProfileRow {
@@ -136,7 +140,7 @@ export function usePlanWeek(
                 return;
             }
 
-            const [profileResponse, recurringResponse, planned] = await withDeadline(Promise.all([
+            const [profileResponse, recurringResponse, planned, lastCheckInAt] = await withDeadline(Promise.all([
                 supabase
                     .from('profiles')
                     .select('manual_wallet_balance, next_payday, stretch_horizon_days, currency_symbol, currency_code, income_mode')
@@ -147,6 +151,8 @@ export function usePlanWeek(
                     .select('name, amount, next_due_date')
                     .eq('user_id', userId),
                 fetchPlannedCashflows(userId),
+                // Never throws: a failed read just means no "Updated today".
+                fetchLastCheckInAt(userId),
             ]));
             if (profileResponse.error) throw profileResponse.error;
             if (recurringResponse.error) throw recurringResponse.error;
@@ -265,6 +271,7 @@ export function usePlanWeek(
                     })
                     : EMPTY_TICKS,
                 currencySymbol: symbol,
+                checkedInToday: isToday(lastCheckInAt),
             });
         } catch {
             // A failed load must not put a broken card on the dashboard.
