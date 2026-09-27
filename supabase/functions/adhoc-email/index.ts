@@ -12,10 +12,11 @@
 //   Authorization: <public.cron_bearer('adhoc-email')>
 //
 // Body:
-//   { "campaign": "crash_apology" | "update_ios" | "no_expense_backlog",
-//     "user_ids": ["<uuid>", ...],      // required except for crash_apology (fixed list)
+//   { "campaign": "crash_apology" | "update_ios" | "no_expense_backlog" | "pro_ending" | "finish_setup_pro",
+//     "user_ids": ["<uuid>", ...],      // required except for fixed-list / live-cohort campaigns
 //     "dry_run": true,                  // resolve + report, send nothing
-//     "only_user_id": "<uuid>" }        // preview to ONE inbox (repeatable; bypasses the cohort list)
+//     "only_user_id": "<uuid>",         // preview to ONE inbox (repeatable; bypasses the cohort list)
+//     "limit": 80 }                     // cap this run; re-fire to continue (already-sent are skipped)
 //
 // Compliance lives in _shared/email.ts, not here: suppression list, consent,
 // confirmed address, the 7-day marketing cap, unsubscribe link and the
@@ -77,7 +78,32 @@ interface Campaign {
     emailClass: EmailClass;
     /** When set, the body's user_ids are ignored and this list is used. */
     fixedUserIds?: string[];
+    /** When set, the body's user_ids are ignored and the cohort is read live. */
+    resolveCohort?: (supabase: ServiceClient) => Promise<string[]>;
     build: (r: Recipient) => Copy;
+}
+
+type ServiceClient = ReturnType<typeof createServiceClient>;
+
+// ── Free-Pro promo ending (1 Oct 2026 00:00 UTC = 01:00 BST) ─────────────
+// Payers and open-ended comped accounts keep Pro, so "your free Pro ends" is
+// false for them: both are excluded, same rule as the promo-expiry push.
+async function nonPayerIds(supabase: ServiceClient): Promise<Set<string>> {
+    const [{ data: payers, error: payErr }, { data: comped, error: compErr }] = await Promise.all([
+        supabase.from('recurring_payments').select('user_id').eq('source', 'stash_pro'),
+        supabase.from('profiles').select('id').eq('is_pro', true).is('subscription_current_period_end', null),
+    ]);
+    // Fail closed: a missing exclusion list would tell a paying customer
+    // their Pro is ending.
+    if (payErr || compErr) throw new Error(`exclusion lookup failed: ${payErr?.message ?? compErr?.message}`);
+    return new Set([...(payers ?? []).map((p) => p.user_id as string), ...(comped ?? []).map((p) => p.id as string)]);
+}
+
+async function onboardingCohort(supabase: ServiceClient, completed: boolean): Promise<string[]> {
+    const { data, error } = await supabase.from('profiles').select('id').eq('has_completed_onboarding', completed);
+    if (error) throw new Error(`cohort lookup failed: ${error.message}`);
+    const excluded = await nonPayerIds(supabase);
+    return (data ?? []).map((p) => p.id as string).filter((id) => !excluded.has(id));
 }
 
 function greeting(r: Recipient): string {
@@ -164,6 +190,52 @@ const CAMPAIGNS: Record<string, Campaign> = {
             ctaUrl: APP_STORE_URL,
         }),
     },
+
+    // Everyone who finished onboarding and does not pay: the promo ends, and
+    // here are the Pro features worth trying before it does. Picks avoid the
+    // three already sent in tips-announce-email (nearby food, notifications,
+    // goals with Atlas) and anything behind a hidden flag (bank linking).
+    pro_ending: {
+        touchKey: 'adhoc:pro_ending:2026-09',
+        emailClass: 'marketing',
+        resolveCohort: (supabase) => onboardingCohort(supabase, true),
+        build: (r) => ({
+            subject: 'Free Pro ends on 30 September',
+            heading: 'A few days of free Pro left',
+            paragraphs: [
+                `${greeting(r)} every Pro feature in Stash has been free for everyone since the summer. That ends at midnight on 30 September. Before it does, here are four things worth a go:`,
+                '1. Screenshot your bank app. Take a screenshot of your recent transactions, add it to Stash, and it logs every one for you. You check them before anything is saved.',
+                '2. Call Solon. Tap the call button and talk your money through out loud: "can I afford a night out on Friday?", "where did it all go this month?" It answers like a person, not a spreadsheet.',
+                '3. Ask "what if?". The time-travel simulator shows what happens to your money if you cut takeaways, take a new job, or save £20 more a week.',
+                '4. Scan a receipt to split it. After a group meal, snap the receipt and Stash itemises it: who had what, with service shared fairly.',
+                'After 30 September, logging your spending, budgets, splitting bills and 5 Atlas chats a day stay free. Everything you have set up stays where it is. If Pro has earned its place, you can keep it from inside the app.',
+                SIGNATURE,
+            ],
+            cta: 'Open Stash',
+            ctaUrl: APP_URL,
+        }),
+    },
+
+    // Accounts still sitting in onboarding. 47 of them got finish-signup-email
+    // ("our fault") on 21 Sep and still have not finished, so this one does not
+    // repeat the apology: it gives them a reason to come back this week.
+    finish_setup_pro: {
+        touchKey: 'adhoc:finish_setup_pro:2026-09',
+        emailClass: 'marketing',
+        resolveCohort: (supabase) => onboardingCohort(supabase, false),
+        build: (r) => ({
+            subject: 'Your Stash account is one minute from ready',
+            heading: 'Finish setting up while Pro is free',
+            paragraphs: [
+                `${greeting(r)} you made a Stash account but have not finished setting it up yet. It takes about a minute: tell Stash what comes in each month, and it works out what you can safely spend each day.`,
+                'Every Pro feature is free for everyone until midnight on 30 September, so this week is the best time to try it: screenshot your bank app and Stash logs the spending for you, or call Solon and ask it anything about your money.',
+                'If something stopped you last time, just reply. It comes to me.',
+                SIGNATURE,
+            ],
+            cta: 'Finish setting up',
+            ctaUrl: APP_URL,
+        }),
+    },
 };
 
 type Body = {
@@ -171,6 +243,8 @@ type Body = {
     user_ids?: unknown;
     dry_run?: boolean;
     only_user_id?: string;
+    /** Send to at most this many not-yet-sent recipients; re-fire to continue. */
+    limit?: number;
 };
 
 const json = (body: unknown, status = 200) =>
@@ -213,6 +287,14 @@ Deno.serve(async (req: Request) => {
         ids = [body.only_user_id];
     } else if (campaign.fixedUserIds) {
         ids = campaign.fixedUserIds;
+    } else if (campaign.resolveCohort) {
+        try {
+            ids = await campaign.resolveCohort(createServiceClient());
+        } catch (err) {
+            console.error(`[${FN_NAME}] cohort failed:`, err instanceof Error ? err.message : String(err));
+            return json({ error: 'cohort_failed' }, 500);
+        }
+        if (ids.length > MAX_RECIPIENTS) return json({ error: 'too_many', max: MAX_RECIPIENTS }, 400);
     } else {
         if (!Array.isArray(body.user_ids) || body.user_ids.length === 0) {
             return json({ error: 'user_ids_required', hint: 'run scripts/email/build-cohort.mjs' }, 400);
@@ -350,12 +432,25 @@ Deno.serve(async (req: Request) => {
             .eq('channel', 'email');
     }
 
+    // Skip anyone already sent before pacing, so a re-fire after a chunked or
+    // timed-out run spends its time budget on new recipients only.
+    let toSend = sendable;
+    if (!preview) {
+        const { data: prior } = await supabase.from('lifecycle_messages').select('user_id')
+            .eq('touch_key', campaign.touchKey).eq('channel', 'email').in('user_id', sendable.map((r) => r.id));
+        const done = new Set((prior ?? []).map((p) => p.user_id as string));
+        toSend = sendable.filter((r) => !done.has(r.id));
+    }
+    const limit = typeof body.limit === 'number' && body.limit > 0 ? Math.floor(body.limit) : undefined;
+    const remaining = limit ? Math.max(0, toSend.length - limit) : 0;
+    if (limit) toSend = toSend.slice(0, limit);
+
     // ── Send in batches of 2 ──────────────────────────────────────────────
     const results: Partial<Record<SendResult, number>> = {};
     const tally = (k: SendResult) => { results[k] = (results[k] ?? 0) + 1; };
 
-    for (let i = 0; i < sendable.length; i += BATCH_SIZE) {
-        const batch = sendable.slice(i, i + BATCH_SIZE);
+    for (let i = 0; i < toSend.length; i += BATCH_SIZE) {
+        const batch = toSend.slice(i, i + BATCH_SIZE);
         const outcomes = await Promise.all(batch.map(async (r): Promise<SendResult> => {
             const copy = campaign.build(r);
             try {
@@ -378,9 +473,9 @@ Deno.serve(async (req: Request) => {
             }
         }));
         outcomes.forEach(tally);
-        if (i + BATCH_SIZE < sendable.length) await sleep(BATCH_PAUSE_MS);
+        if (i + BATCH_SIZE < toSend.length) await sleep(BATCH_PAUSE_MS);
     }
 
-    console.log(`[${FN_NAME}] ${body.campaign} complete`, JSON.stringify({ total: sendable.length, unconfirmed: unconfirmed.length, missing: missing.length, ...results }));
-    return json({ ok: true, campaign: body.campaign, preview, total: sendable.length, unconfirmed, missing, results });
+    console.log(`[${FN_NAME}] ${body.campaign} complete`, JSON.stringify({ total: toSend.length, unconfirmed: unconfirmed.length, missing: missing.length, ...results }));
+    return json({ ok: true, campaign: body.campaign, preview, total: toSend.length, remaining, unconfirmed, missing, results });
 });
