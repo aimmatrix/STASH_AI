@@ -57,16 +57,24 @@ describe('100450 lifecycle cohort: real-expense activation', () => {
         expect(cohort).toMatch(/LANGUAGE sql\s+STABLE SECURITY DEFINER\s+SET search_path TO ''/);
     });
 
-    it('returns has_expense as the LAST column', () => {
+    it('appends has_expense then has_daily_reminder after the live columns', () => {
         const returns = cohort.match(/RETURNS TABLE\(([\s\S]*?)\)\s*LANGUAGE/);
         expect(returns).not.toBeNull();
         const columns = returns![1].split(',').map((c) => c.trim().split(/\s+/)[0]).filter(Boolean);
-        expect(columns[columns.length - 1]).toBe('has_expense');
+        expect(columns[columns.length - 1]).toBe('has_daily_reminder');
         // Every live column is still there, in the live order.
         expect(columns).toEqual([
             'user_id', 'email', 'language', 'full_name', 'nickname', 'currency_symbol', 'is_pro',
-            'has_push', 'activated', 'account_age_hours', 'days_inactive', 'has_expense',
+            'has_push', 'activated', 'account_age_hours', 'days_inactive', 'has_expense', 'has_daily_reminder',
         ]);
+    });
+
+    it('counts a balance check-in as logging, and reports the daily reminder', () => {
+        expect(sql).toMatch(/CREATE OR REPLACE FUNCTION public\.is_balance_checkin\(p_merchant text, p_is_sample boolean\)/);
+        expect(sql).toMatch(/coalesce\(p_merchant, ''\) = 'Balance check-in'/);
+        const body = functionBodies(M100450).find((b) => b.includes('AS has_expense'))!;
+        expect((body.match(/public\.is_balance_checkin\(tx\.merchant, tx\.is_sample\)/g) ?? []).length).toBe(2);
+        expect(body).toMatch(/p\.logging_reminder_minutes IS NOT NULL AS has_daily_reminder/);
     });
 
     it('bases activation and has_expense on is_real_expense, and counts Atlas messages', () => {
@@ -151,6 +159,7 @@ describe('100500 no-expense backlog cohort', () => {
         expect(sql).toMatch(/public\.email_suppressions s\s+WHERE s\.email = lower\(u\.email::text\)/);
         expect(sql).toMatch(/u\.created_at <= p_now - interval '18 days'/);
         expect(sql).toMatch(/public\.is_real_expense\(t\.type, t\.category, t\.is_sample\)/);
+        expect(sql).toMatch(/public\.is_balance_checkin\(t\.merchant, t\.is_sample\)/);
         expect(sql).toMatch(/ORDER BY p\.id/);
     });
 });
@@ -198,12 +207,14 @@ const LIFECYCLE_STUB_SQL = `
         has_completed_onboarding boolean default false, created_at timestamptz not null default now(),
         last_active_at timestamptz, language text, full_name text, nickname text, currency_symbol text,
         is_pro boolean default false, is_internal boolean not null default false,
-        atlas_messages_this_month integer default 0, notification_state text);
+        atlas_messages_this_month integer default 0, notification_state text,
+        logging_reminder_minutes smallint);
     create table public.user_notification_prefs(user_id uuid primary key, notify_lifecycle boolean,
         notify_lifecycle_email boolean);
     create table public.push_tokens(user_id uuid, token text);
     create table public.email_suppressions(email text primary key);
-    create table public.transactions(id serial primary key, user_id uuid, type text, category text, is_sample boolean);
+    create table public.transactions(id serial primary key, user_id uuid, type text, category text,
+        is_sample boolean, merchant text);
     create table public.conversations(id uuid primary key, persona text);
     create table public.chat_history(id serial primary key, user_id uuid, role text, conversation_id uuid);
     -- The live function the migration drops (its body does not matter here).
@@ -228,6 +239,8 @@ async function user(n, { email = 'u' + n + '@uni.ac.uk', confirmed = true, anon 
 }
 const spend = (n, category = 'Food', type = 'expense', sample = false) =>
     db.query('insert into public.transactions(user_id, type, category, is_sample) values ($1, $2, $3, $4)', [id(n), type, category, sample]);
+const checkIn = (n) =>
+    db.query("insert into public.transactions(user_id, type, category, is_sample, merchant) values ($1, 'transfer', 'Adjustment', false, 'Balance check-in')", [id(n)]);
 try {
     await db.exec(process.env.STUB_SQL);
     for (const f of process.env.MIGRATION_PATHS.split('|')) await db.exec(readFileSync(f, 'utf8'));
@@ -253,10 +266,15 @@ try {
     await user(7, { onboarded: false });                         // never finished onboarding
     await user(8, { ageDays: 30 });                              // past the 18-day drip, not dormant-eligible
     await user(9); await spend(9, 'Food', 'expense', true);      // sample data only
+    await user(10); await checkIn(10);                           // balance check-in only
+    await db.query('update public.profiles set logging_reminder_minutes = 1230 where id = $1', [id(10)]);
 
     const cohort = await q('select * from public.get_lifecycle_cohort(now(), false) order by user_id');
     const byId = Object.fromEntries(cohort.map((r) => [r.user_id, r]));
-    assert.deepEqual(Object.keys(byId).sort(), [1, 2, 4, 5, 6, 9].map(id).sort());
+    assert.deepEqual(Object.keys(byId).sort(), [1, 2, 4, 5, 6, 9, 10].map(id).sort());
+    assert.equal(byId[id(10)].has_expense, true); assert.equal(byId[id(10)].activated, true);
+    assert.equal(byId[id(10)].has_daily_reminder, true);
+    assert.equal(byId[id(1)].has_daily_reminder, false);
     assert.equal(byId[id(1)].has_expense, true);  assert.equal(byId[id(1)].activated, true);
     assert.equal(byId[id(2)].has_expense, false); assert.equal(byId[id(2)].activated, false);
     assert.equal(byId[id(4)].has_expense, false); assert.equal(byId[id(4)].activated, true);
@@ -264,7 +282,7 @@ try {
     assert.equal(byId[id(1)].email, 'u1@uni.ac.uk');
     assert.equal(byId[id(5)].email, null);
     assert.equal(byId[id(6)].email, null);
-    assert.equal(Object.keys(cohort[0]).at(-1), 'has_expense');
+    assert.equal(Object.keys(cohort[0]).at(-1), 'has_daily_reminder');
 
     // has_push: a token counts unless the device said "Don't Allow".
     await db.query("insert into public.push_tokens(user_id, token) values ($1, 't1'), ($2, 't2'), ($3, 't4')", [id(1), id(2), id(4)]);
@@ -285,6 +303,7 @@ try {
     await user(25, { ageDays: 25, optOutEmail: true });           // opted out: out
     await user(26, { ageDays: 10 });                              // too new: out
     await user(27, { ageDays: 25 }); await spend(27, 'Adjustment'); // only a balance adjustment: in
+    await user(28, { ageDays: 25 }); await checkIn(28);           // checked in: out
     const backlog = (await q('select user_id from public.get_no_expense_backlog(now())')).map((r) => r.user_id);
     assert.deepEqual(backlog.filter((u) => u >= id(20)), [id(20), id(27)]);
     assert.ok(backlog.includes(id(8)));   // 30 days old, never logged, confirmed

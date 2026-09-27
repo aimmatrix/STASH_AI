@@ -8,11 +8,23 @@
 --    (20260923100500) and the week-1 metric all use it. Onboarding's
 --    'Initial Setup' row, balance 'Adjustment' / 'Manual Stash' rows, 'Goal'
 --    moves and sample data never count.
+--    public.is_balance_checkin(merchant, is_sample): the daily balance check-in
+--    (lib/balanceCheckIn.ts writes merchant 'Balance check-in', category
+--    'Adjustment', type 'transfer'). Added 2026-09-28 (retention plan S2/M2):
+--    the check-in is the daily habit now, and people who fix their balance
+--    retain like people who type purchases, so wherever the cohort asks "has
+--    this person logged?" a check-in counts next to a real expense.
 -- 2. public.get_lifecycle_cohort(timestamptz, boolean) is rebuilt from the LIVE
 --    body (pulled read-only 2026-09-23, below) with three changes:
---      • has_expense boolean, added as the LAST column. lifecycleTouches.ts
---        reads it for the no_expense / has_expense requirements.
---      • activated = has_expense OR the user has sent Atlas a message. Before,
+--      • has_expense boolean. lifecycleTouches.ts reads it for the
+--        no_expense / has_expense requirements (d1_log, email_d3_no_log, ...).
+--        True for a real expense OR a balance check-in (see 1).
+--      • has_daily_reminder boolean, the LAST column (added 2026-09-28,
+--        retention plan D4): profiles.logging_reminder_minutes is set, i.e.
+--        the app scheduled a daily reminder. The inactive_2d / inactive_7d
+--        pushes skip these users so nobody gets two pushes in a day.
+--      • activated = has_expense (so a check-in counts too) OR the user has
+--        sent Atlas a message. Before,
 --        ANY transaction counted (onboarding writes an 'Initial Setup' row, so
 --        almost everyone was "activated" on day 0), as did
 --        atlas_messages_this_month, which resets monthly.
@@ -105,7 +117,8 @@
 -- $function$;
 -- REVOKE ALL ON FUNCTION public.get_lifecycle_cohort(timestamp with time zone, boolean) FROM PUBLIC, anon, authenticated;
 -- GRANT EXECUTE ON FUNCTION public.get_lifecycle_cohort(timestamp with time zone, boolean) TO service_role;
--- (is_real_expense can stay: nothing else breaks if it outlives a rollback.)
+-- (is_real_expense and is_balance_checkin can stay: nothing else breaks if they
+-- outlive a rollback.)
 -- ============================================================================
 
 BEGIN;
@@ -124,6 +137,20 @@ $$;
 
 REVOKE ALL ON FUNCTION public.is_real_expense(text, text, boolean) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.is_real_expense(text, text, boolean) TO authenticated, service_role;
+
+-- The daily balance check-in row (lib/balanceCheckIn.ts CHECK_IN_MERCHANT).
+CREATE OR REPLACE FUNCTION public.is_balance_checkin(p_merchant text, p_is_sample boolean)
+RETURNS boolean
+LANGUAGE sql
+IMMUTABLE
+SET search_path = ''
+AS $$
+    SELECT coalesce(p_merchant, '') = 'Balance check-in'
+       AND NOT coalesce(p_is_sample, false)
+$$;
+
+REVOKE ALL ON FUNCTION public.is_balance_checkin(text, boolean) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.is_balance_checkin(text, boolean) TO authenticated, service_role;
 
 -- ─── 2. The lifecycle cohort, rebuilt from the live body ────────────────────
 DROP FUNCTION public.get_lifecycle_cohort(timestamp with time zone, boolean);
@@ -144,7 +171,8 @@ RETURNS TABLE(
     activated boolean,
     account_age_hours double precision,
     days_inactive double precision,
-    has_expense boolean
+    has_expense boolean,
+    has_daily_reminder boolean
 )
 LANGUAGE sql
 STABLE SECURITY DEFINER
@@ -176,12 +204,13 @@ AS $function$
             AND COALESCE(p.notification_state, 'full') <> 'denied'
             AND EXISTS (SELECT 1 FROM public.push_tokens pt WHERE pt.user_id = p.id)
         ) AS has_push,
-        -- Activated = logged a real expense, or asked Atlas something.
+        -- Activated = logged a real expense or checked in, or asked Atlas something.
         (
             EXISTS (
                 SELECT 1 FROM public.transactions tx
                 WHERE tx.user_id = p.id
-                  AND public.is_real_expense(tx.type, tx.category, tx.is_sample)
+                  AND (public.is_real_expense(tx.type, tx.category, tx.is_sample)
+                       OR public.is_balance_checkin(tx.merchant, tx.is_sample))
             )
             OR EXISTS (
                 SELECT 1
@@ -202,8 +231,10 @@ AS $function$
         EXISTS (
             SELECT 1 FROM public.transactions tx
             WHERE tx.user_id = p.id
-              AND public.is_real_expense(tx.type, tx.category, tx.is_sample)
-        ) AS has_expense
+              AND (public.is_real_expense(tx.type, tx.category, tx.is_sample)
+                   OR public.is_balance_checkin(tx.merchant, tx.is_sample))
+        ) AS has_expense,
+        p.logging_reminder_minutes IS NOT NULL AS has_daily_reminder
     FROM public.profiles p
     JOIN auth.users u ON u.id = p.id
     LEFT JOIN public.user_notification_prefs np ON np.user_id = p.id

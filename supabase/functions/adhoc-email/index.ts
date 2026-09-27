@@ -28,7 +28,7 @@ import { assertCronAuth } from '../_shared/cronAuth.ts';
 import { createServiceClient, sendRawProductEmail, type SendResult } from '../_shared/email.ts';
 import type { EmailClass } from '../_shared/emailTemplates.ts';
 import {
-    capIgnoredTouchKeys, capWindowStartIso, isCapExempt, isMissingColumnError, postgrestInList,
+    capBlocksSend, capIgnoredTouchKeys, capLookbackStartIso, isCapExempt, isMissingColumnError, postgrestInList,
 } from '../_shared/emailPolicy.ts';
 
 const FN_NAME = 'adhoc-email';
@@ -358,13 +358,15 @@ Deno.serve(async (req: Request) => {
 
     // ── Dry run: the resolved list, plus the live state the send gate checks ──
     // Suppression and the once guard for every campaign; for marketing also
-    // consent and the 7-day marketing cap (same query as _shared/email.ts's
-    // isMarketingCapped), so would_send is who the real send would reach.
+    // consent and the marketing cap (7 days, 30 between campaigns; same query
+    // and decision as _shared/email.ts's isMarketingCapped), so would_send is
+    // who the real send would reach.
     if (body.dry_run) {
         const emails = sendable.map((r) => r.email!.toLowerCase());
         const sendableIds = sendable.map((r) => r.id);
         const isMarketing = campaign.emailClass === 'marketing';
         const checkCap = isMarketing && !isCapExempt(campaign.touchKey);
+        const now = Date.now();
         const none = Promise.resolve({ data: [] as Record<string, unknown>[], error: null });
         const [{ data: supp }, { data: prior }, prefsRes, capRes] = await Promise.all([
             supabase.from('email_suppressions').select('email').in('email', emails),
@@ -374,10 +376,10 @@ Deno.serve(async (req: Request) => {
                 ? supabase.from('user_notification_prefs').select('user_id, notify_lifecycle_email').in('user_id', sendableIds)
                 : none,
             checkCap
-                ? supabase.from('lifecycle_messages').select('user_id')
+                ? supabase.from('lifecycle_messages').select('user_id, touch_key, sent_at')
                     .eq('channel', 'email')
                     .eq('email_class', 'marketing')
-                    .gt('sent_at', capWindowStartIso(Date.now()))
+                    .gt('sent_at', capLookbackStartIso(campaign.touchKey, now))
                     .not('touch_key', 'in', postgrestInList(capIgnoredTouchKeys(campaign.touchKey)))
                     .in('user_id', sendableIds)
                 : none,
@@ -393,7 +395,13 @@ Deno.serve(async (req: Request) => {
         const optedOut = new Set((prefsRes.data ?? [])
             .filter((p) => p.notify_lifecycle_email === false)
             .map((p) => p.user_id as string));
-        const capped = new Set(capRes.error ? [] : (capRes.data ?? []).map((p) => p.user_id as string));
+        const capRows = new Map<string, { touch_key: string; sent_at: string }[]>();
+        for (const row of capRes.error ? [] : (capRes.data ?? [])) {
+            const list = capRows.get(row.user_id as string) ?? [];
+            list.push({ touch_key: row.touch_key as string, sent_at: row.sent_at as string });
+            capRows.set(row.user_id as string, list);
+        }
+        const capped = new Set([...capRows].filter(([, rows]) => capBlocksSend(campaign.touchKey, rows, now)).map(([id]) => id));
         const blocked = (r: Recipient) =>
             suppressed.has(r.email!.toLowerCase()) || alreadySent.has(r.id) || optedOut.has(r.id) || capped.has(r.id);
         return json({

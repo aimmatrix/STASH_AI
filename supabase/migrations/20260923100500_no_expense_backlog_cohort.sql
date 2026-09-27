@@ -3,13 +3,15 @@
 -- through MCP apply_migration, never `supabase db push`)
 -- ============================================================================
 -- Accounts at least 18 days old (past the onboarding drip) that never logged a
--- real expense, with a confirmed address that may receive marketing. Used ONLY
+-- real expense or a balance check-in (public.is_balance_checkin, 2026-09-28),
+-- with a confirmed address that may receive marketing. Used ONLY
 -- by scripts/lifecycle/no-expense-backlog.sql, which calls it inside the same
 -- SQL statement that invokes adhoc-email's `no_expense_backlog` campaign, so
 -- the ids are re-checked at send time by construction.
 --
 -- Needs 20260923100200 (profiles.is_internal, W8) and 20260923100450
--- (public.is_real_expense) applied first; creating it without them fails.
+-- (public.is_real_expense, public.is_balance_checkin) applied first; creating
+-- it without them fails.
 --
 -- Nothing to roll back to (new function). ROLLBACK:
 --   drop function if exists public.get_no_expense_backlog(timestamptz);
@@ -43,7 +45,8 @@ AS $function$
       AND NOT EXISTS (
           SELECT 1 FROM public.transactions t
           WHERE t.user_id = p.id
-            AND public.is_real_expense(t.type, t.category, t.is_sample)
+            AND (public.is_real_expense(t.type, t.category, t.is_sample)
+                 OR public.is_balance_checkin(t.merchant, t.is_sample))
       )
     ORDER BY p.id;
 $function$;

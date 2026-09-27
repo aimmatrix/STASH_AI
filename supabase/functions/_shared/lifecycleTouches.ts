@@ -36,8 +36,11 @@ export type LifecycleChannel = 'push' | 'email';
  * A condition that must hold for a touch to be eligible for a given user.
  * no_expense / has_expense read CohortUser.has_expense with a strict
  * comparison, so both fail closed while the cohort does not return the column.
+ * no_daily_reminder fails OPEN: a user whose app has not reported a reminder
+ * time (older builds, or the column not returned yet) still gets the touch.
  */
-export type TouchRequirement = 'not_activated' | 'not_pro' | 'is_pro' | 'has_email' | 'no_expense' | 'has_expense';
+export type TouchRequirement =
+    | 'not_activated' | 'not_pro' | 'is_pro' | 'has_email' | 'no_expense' | 'has_expense' | 'no_daily_reminder';
 
 /**
  * Where a tapped push should land the user (mapped to routes client-side).
@@ -98,6 +101,14 @@ export interface CohortUser {
      * no_expense / has_expense touch stays off.
      */
     has_expense?: boolean;
+    /**
+     * True when the app reported a daily logging reminder time
+     * (profiles.logging_reminder_minutes is not NULL). The inactivity pushes
+     * skip these users: their reminder already asks every evening, so a
+     * "we miss you" push on top would be the second push that day (retention
+     * plan 2026-09-27, D4). Optional for the same reason as has_expense.
+     */
+    has_daily_reminder?: boolean;
 }
 
 // ─── Touch catalog ──────────────────────────────────────────────────────────
@@ -145,8 +156,8 @@ const INACTIVITY_AGE_FLOOR_HOURS = 18 * 24; // 432 — strictly after onboarding
 const INACTIVITY_AGE_CEILING_HOURS = 100 * 365 * 24; // effectively +∞ on age
 
 export const INACTIVITY_TOUCHES: LifecycleTouch[] = [
-    { key: 'inactive_2d', channel: 'push', minAgeHours: INACTIVITY_AGE_FLOOR_HOURS, maxAgeHours: INACTIVITY_AGE_CEILING_HOURS, minInactiveDays: 2, maxInactiveDays: 7, target: 'dashboard' },
-    { key: 'inactive_7d', channel: 'push', minAgeHours: INACTIVITY_AGE_FLOOR_HOURS, maxAgeHours: INACTIVITY_AGE_CEILING_HOURS, minInactiveDays: 7, maxInactiveDays: 21, target: 'dashboard' },
+    { key: 'inactive_2d', channel: 'push', minAgeHours: INACTIVITY_AGE_FLOOR_HOURS, maxAgeHours: INACTIVITY_AGE_CEILING_HOURS, minInactiveDays: 2, maxInactiveDays: 7, requires: ['no_daily_reminder'], target: 'dashboard' },
+    { key: 'inactive_7d', channel: 'push', minAgeHours: INACTIVITY_AGE_FLOOR_HOURS, maxAgeHours: INACTIVITY_AGE_CEILING_HOURS, minInactiveDays: 7, maxInactiveDays: 21, requires: ['no_daily_reminder'], target: 'dashboard' },
     // "Atlas looked over your spending": only for people who have logged.
     { key: 'inactive_21d', channel: 'push', minAgeHours: INACTIVITY_AGE_FLOOR_HOURS, maxAgeHours: INACTIVITY_AGE_CEILING_HOURS, minInactiveDays: 21, maxInactiveDays: 120, requires: ['has_expense'], target: 'audit' },
 ];
@@ -195,6 +206,7 @@ function meetsRequirements(touch: LifecycleTouch, user: CohortUser): boolean {
         // Strict comparisons: undefined (column not yet returned) fails both.
         if (req === 'no_expense' && user.has_expense !== false) return false;
         if (req === 'has_expense' && user.has_expense !== true) return false;
+        if (req === 'no_daily_reminder' && user.has_daily_reminder === true) return false;
     }
     return true;
 }

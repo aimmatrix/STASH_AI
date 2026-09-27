@@ -112,6 +112,47 @@ export function capWindowStartIso(nowMs: number): string {
     return new Date(nowMs - CAP_WINDOW_HOURS * 60 * 60 * 1000).toISOString();
 }
 
+/**
+ * Mass campaigns get a second, longer cap: at most one per person in this many
+ * days (retention plan 2026-09-27, D1: six mass sends in September bought 3–6%
+ * same-day opens each and no lasting return). The 7-day cap above still covers
+ * every marketing email; this one only ever blocks a campaign, and only other
+ * campaigns count toward it.
+ */
+export const CAMPAIGN_CAP_WINDOW_DAYS = 30;
+
+/**
+ * A campaign is any counted marketing touch that is not the new-user drip
+ * (lifecycle-push's email_d3_no_log, email_d3_trial, email_d7_invite,
+ * email_d14_winback): tips, promos, review asks, win-backs and every adhoc
+ * campaign.
+ */
+export function isCampaignTouch(touchKey: string): boolean {
+    return classifyEmailTouch(touchKey) === 'marketing' && !isCapExempt(touchKey) && !touchKey.startsWith('email_d');
+}
+
+/** How far back the cap lookup reads for a send of `touchKey`. */
+export function capLookbackStartIso(touchKey: string, nowMs: number): string {
+    const days = isCampaignTouch(touchKey) ? CAMPAIGN_CAP_WINDOW_DAYS : CAP_WINDOW_DAYS;
+    return new Date(nowMs - days * 24 * 60 * 60 * 1000).toISOString();
+}
+
+/**
+ * The cap decision. `rows` are this user's counted marketing sends after
+ * capLookbackStartIso, with capIgnoredTouchKeys already left out. Any of them
+ * inside the 7-day window blocks; for a campaign, any other campaign in the
+ * 30-day window blocks too.
+ */
+export function capBlocksSend(
+    touchKey: string,
+    rows: readonly { touch_key: string; sent_at: string }[],
+    nowMs: number,
+): boolean {
+    const weekStart = nowMs - CAP_WINDOW_HOURS * 60 * 60 * 1000;
+    const campaign = isCampaignTouch(touchKey);
+    return rows.some((r) => Date.parse(r.sent_at) > weekStart || (campaign && isCampaignTouch(r.touch_key)));
+}
+
 /** lifecycle_messages' unique key; the send log upserts on it. */
 export const SEND_LOG_ON_CONFLICT = 'user_id,touch_key,channel';
 

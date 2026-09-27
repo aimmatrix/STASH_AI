@@ -19,7 +19,7 @@ import {
 } from './emailTemplates.ts';
 import { isSendableAddress } from './emailValidation.ts';
 import {
-    SEND_LOG_ON_CONFLICT, capIgnoredTouchKeys, capWindowStartIso, isMissingColumnError, postgrestInList,
+    SEND_LOG_ON_CONFLICT, capBlocksSend, capIgnoredTouchKeys, capLookbackStartIso, isMissingColumnError, postgrestInList,
     resendTagValue, runPreSendChecks, sendLogRow,
     type CheckAnswer, type SendResult,
 } from './emailPolicy.ts';
@@ -168,20 +168,22 @@ async function alreadySent(supabase: SupabaseClient, userId: string, touchKey: s
 
 /**
  * Marketing only: did this user get another counted marketing email in the
- * last CAP_WINDOW_DAYS? capIgnoredTouchKeys leaves out the caller's own touch
- * key (a claimed lifecycle-push send has already inserted its own row) and
- * every exempt key.
+ * last CAP_WINDOW_DAYS, or (for a campaign) another campaign in the last
+ * CAMPAIGN_CAP_WINDOW_DAYS? capIgnoredTouchKeys leaves out the caller's own
+ * touch key (a claimed lifecycle-push send has already inserted its own row)
+ * and every exempt key; capBlocksSend makes the call.
  */
 async function isMarketingCapped(supabase: SupabaseClient, userId: string, touchKey: string): Promise<CheckAnswer> {
+    const now = Date.now();
     const { data, error } = await supabase
         .from('lifecycle_messages')
-        .select('id')
+        .select('touch_key, sent_at')
         .eq('user_id', userId)
         .eq('channel', 'email')
         .eq('email_class', 'marketing')
-        .gt('sent_at', capWindowStartIso(Date.now()))
+        .gt('sent_at', capLookbackStartIso(touchKey, now))
         .not('touch_key', 'in', postgrestInList(capIgnoredTouchKeys(touchKey)))
-        .limit(1);
+        .limit(100);
     // The one lookup error that is not a refusal: see isMissingColumnError.
     if (isMissingColumnError(error)) {
         console.warn('[email] email_class missing (migration 20260923100400 not applied): marketing cap not enforced');
@@ -191,7 +193,7 @@ async function isMarketingCapped(supabase: SupabaseClient, userId: string, touch
         console.error('[email] frequency-cap check failed, refusing to send:', error.message);
         return null;
     }
-    return (data ?? []).length > 0;
+    return capBlocksSend(touchKey, (data ?? []) as { touch_key: string; sent_at: string }[], now);
 }
 
 /**

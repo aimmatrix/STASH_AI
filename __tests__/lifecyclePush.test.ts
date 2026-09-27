@@ -185,6 +185,17 @@ describe('selectDueTouches — inactivity win-back ladder', () => {
         expect(keys(selectDueTouches(onboardingAge, { channel: 'push', nowUtcHour: DAY, includeInactivity: true }))).toEqual(['d8_winback']);
     });
 
+    it('skips the 2d and 7d rungs for someone whose daily reminder is on (plan D4)', () => {
+        const opts = { channel: 'push' as const, nowUtcHour: DAY, includeInactivity: true };
+        const withReminder = (d: number) =>
+            at({ account_age_hours: 40 * 24, days_inactive: d, has_expense: true, has_daily_reminder: true });
+        expect(keys(selectDueTouches(withReminder(3), opts))).toEqual([]);
+        expect(keys(selectDueTouches(withReminder(10), opts))).toEqual([]);
+        // The 21d rung still reaches them, and an unreported reminder fails open.
+        expect(keys(selectDueTouches(withReminder(30), opts))).toEqual(['inactive_21d']);
+        expect(keys(selectDueTouches(at({ account_age_hours: 40 * 24, days_inactive: 3, has_expense: true, has_daily_reminder: false }), opts))).toEqual(['inactive_2d']);
+    });
+
     it('suppresses an already-sent rung (re-arm happens server-side on re-activation)', () => {
         expect(keys(selectDueTouches(dormant(3), { channel: 'push', nowUtcHour: DAY, includeInactivity: true, sentKeys: ['inactive_2d'] }))).toEqual([]);
     });

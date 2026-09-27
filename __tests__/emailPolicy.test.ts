@@ -10,15 +10,19 @@ import { readFileSync, readdirSync } from 'fs';
 import { join } from 'path';
 
 import {
+    CAMPAIGN_CAP_WINDOW_DAYS,
     CAP_EXEMPT_TOUCH_KEYS,
     CAP_WINDOW_DAYS,
     CAP_WINDOW_HOURS,
     SEND_LOG_ON_CONFLICT,
     TRANSACTIONAL_TOUCH_KEYS,
     TRANSACTIONAL_TOUCH_PREFIXES,
+    capBlocksSend,
     capIgnoredTouchKeys,
+    capLookbackStartIso,
     capWindowStartIso,
     classifyEmailTouch,
+    isCampaignTouch,
     isCapExempt,
     isMissingColumnError,
     lifecycleEmailClaimAction,
@@ -111,6 +115,46 @@ describe('frequency cap', () => {
     it('counts sends strictly inside the last 7 days', () => {
         const now = Date.UTC(2026, 9, 9, 10, 0, 0);
         expect(capWindowStartIso(now)).toBe('2026-10-02T10:00:00.000Z');
+    });
+});
+
+describe('campaign cap (one mass email per person per 30 days, plan D1)', () => {
+    const now = Date.UTC(2026, 9, 1, 10, 0, 0); // the 1 Oct win-back run
+    const daysAgo = (d: number) => new Date(now - d * 86_400_000).toISOString();
+
+    it('treats every marketing touch except the new-user drip as a campaign', () => {
+        expect(CAMPAIGN_CAP_WINDOW_DAYS).toBe(30);
+        for (const key of ['winback_monthly:1', 'adhoc:pro_ending:2026-09', 'adhoc:no_expense_backlog:2026-10',
+            'tips:sep2026_three_things', 'promo:sep2026_giveaway_teaser', 'review_ask:app_store_v1',
+            'finish_signup:2026-09', 'adhoc_winback_7d:2026-09']) {
+            expect(isCampaignTouch(key)).toBe(true);
+        }
+        for (const key of ['email_d3_no_log', 'email_d3_trial', 'email_d7_invite', 'email_d14_winback',
+            'email:welcome', 'email_welcome', 'email_d1_setup', 'email:pro_thanks', 'friend_request:x', 'adhoc:crash_apology:2026-09']) {
+            expect(isCampaignTouch(key)).toBe(false);
+        }
+    });
+
+    it('looks back 30 days for a campaign and 7 for the drip', () => {
+        expect(capLookbackStartIso('winback_monthly:1', now)).toBe('2026-09-01T10:00:00.000Z');
+        expect(capLookbackStartIso('email_d3_no_log', now)).toBe(capWindowStartIso(now));
+    });
+
+    it('holds the 1 Oct win-back for anyone who got pro_ending on 27 Sep', () => {
+        expect(capBlocksSend('winback_monthly:1', [{ touch_key: 'adhoc:pro_ending:2026-09', sent_at: daysAgo(4) }], now)).toBe(true);
+        // 29 days later it is still held; at 31 it is not (the lookup never returns it).
+        expect(capBlocksSend('winback_monthly:1', [{ touch_key: 'tips:sep2026_three_things', sent_at: daysAgo(29) }], now)).toBe(true);
+        expect(capBlocksSend('winback_monthly:1', [], now)).toBe(false);
+    });
+
+    it('never lets the drip block a campaign after 7 days, nor a campaign block the drip after 7 days', () => {
+        expect(capBlocksSend('winback_monthly:1', [{ touch_key: 'email_d7_invite', sent_at: daysAgo(10) }], now)).toBe(false);
+        expect(capBlocksSend('email_d3_no_log', [{ touch_key: 'adhoc:pro_ending:2026-09', sent_at: daysAgo(10) }], now)).toBe(false);
+    });
+
+    it('keeps the 7-day cap for every marketing email', () => {
+        expect(capBlocksSend('email_d3_no_log', [{ touch_key: 'adhoc:pro_ending:2026-09', sent_at: daysAgo(2) }], now)).toBe(true);
+        expect(capBlocksSend('winback_monthly:1', [{ touch_key: 'email_d7_invite', sent_at: daysAgo(3) }], now)).toBe(true);
     });
 });
 
@@ -366,7 +410,8 @@ describe('email.ts wires the pure policy in', () => {
         const src = fnSource('isMarketingCapped');
         expect(src).toContain(".not('touch_key', 'in', postgrestInList(capIgnoredTouchKeys(touchKey)))");
         expect(src).toContain(".eq('email_class', 'marketing')");
-        expect(src).toContain(".gt('sent_at', capWindowStartIso(Date.now()))");
+        expect(src).toContain(".gt('sent_at', capLookbackStartIso(touchKey, now))");
+        expect(src).toContain('return capBlocksSend(touchKey,');
     });
 
     it('the send log upserts the claim row with the provider message id', () => {
@@ -418,8 +463,9 @@ describe('adhoc-email dry run reports what the real send would do', () => {
     it('runs the same cap query as the gate, for marketing campaigns that are not exempt', () => {
         expect(dry).toContain("const checkCap = isMarketing && !isCapExempt(campaign.touchKey);");
         expect(dry).toContain(".eq('email_class', 'marketing')");
-        expect(dry).toContain(".gt('sent_at', capWindowStartIso(Date.now()))");
+        expect(dry).toContain(".gt('sent_at', capLookbackStartIso(campaign.touchKey, now))");
         expect(dry).toContain(".not('touch_key', 'in', postgrestInList(capIgnoredTouchKeys(campaign.touchKey)))");
+        expect(dry).toContain('capBlocksSend(campaign.touchKey, rows, now)');
     });
 
     it('checks marketing consent too, and leaves capped and opted-out people out of would_send', () => {
