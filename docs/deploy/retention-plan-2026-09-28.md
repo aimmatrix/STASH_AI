@@ -99,18 +99,23 @@ select cron.alter_job(47, active := false);
   do one real redemption in the app with a fresh account.
 
 **5. S1 OTA: prepared, not published.** Claude ran `npm run test:release` (20/20) and
-`npm run ota:prepare -- --platform ios` from origin/main e68214a6. The bundle was verified,
-source maps were uploaded to Sentry and the output sealed. It carries cd97759f (first
-session), 25bd4e68 (check-in) and every commit above. To publish (from
-`../STASH_AI-retention`, same bytes):
+`npm run ota:prepare -- --platform ios` from origin/main **1953ec76**. The bundle was
+verified, source maps were uploaded to Sentry and the output sealed. It carries cd97759f
+(first session), 25bd4e68 (check-in), every commit above, and the wallet check-in
+(1953ec76: the Home balance row opens the check-in). The earlier e68214a6 candidate
+(ota-ThSmzt) was deleted.
+Publish **from this worktree**. The receipt hashes this checkout's app.json, app.config.js
+and plugins, so a publish run from STASH_AI-main stops with "configuration changed":
 ```bash
-npm run ota:publish -- '/Users/ammad/Downloads/Projects/STASH_AI-retention/dist/ota-ThSmzt' 'Check-in, quieter first days, reminder skips checked-in days'
+cd /Users/ammad/Downloads/Projects/STASH_AI-retention && npm run ota:publish -- '/Users/ammad/Downloads/Projects/STASH_AI-retention/dist/ota-QyzzvN' 'Check-in, quieter first days, reminder skips checked-in days'
 ```
-Then do the ota-safety step 6 checks: served update ID, runtime 2.3.0, a cold launch on
-TestFlight 140 (as a plan student: no Add expense button until you check in), and a Sentry
+If other sessions land app changes you want in the same OTA, re-run `ota:prepare` here after
+`git pull` and publish the new folder instead. Then do the ota-safety step 6 checks: served
+update ID, runtime 2.3.0, a cold launch on TestFlight 140 (as a plan student: no Add expense
+button until you check in; as anyone: tapping the balance opens the check-in), and a Sentry
 test event. Rollback target: the group currently served (74f40be9). Rolling back also leaves
-duplicate reminders for up to two weeks (see S3). Don't delete that worktree before you
-publish: the prepared bundle lives in its `dist/`.
+duplicate reminders for up to two weeks (see S3). Don't delete this worktree before you
+publish: the bundle lives in its `dist/`.
 
 **6. 4 Oct: version mix (M4).** Run this HogQL query (PostHog, or
 `scratchpad/hogql.sh`-style curl). On 27 Sep it returned 2.2.6: 42, 2.3.0: 7. Those counts
