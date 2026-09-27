@@ -32,9 +32,15 @@ export interface PlanHomeSectionProps {
      * it to drop its own runway hero rather than show two headline numbers.
      */
     onReadyChange?: (ready: boolean) => void;
+    /**
+     * True while the week card is showing and today's balance check-in is
+     * still to do. The dashboard hides its "Add expense" button until then, so
+     * "Update balance" is the one primary action (retention plan S4).
+     */
+    onCheckInDueChange?: (due: boolean) => void;
 }
 
-export function PlanHomeSection({ userId, onAddSpend, refreshToken, onReadyChange }: PlanHomeSectionProps) {
+export function PlanHomeSection({ userId, onAddSpend, refreshToken, onReadyChange, onCheckInDueChange }: PlanHomeSectionProps) {
     const plan = usePlanWeek(userId, refreshToken);
     const { viewerIsPro } = useProStatus();
     const [entitlement, setEntitlement] = useState<{ expiresAt: Date | null; isTrial: boolean }>(
@@ -66,6 +72,13 @@ export function PlanHomeSection({ userId, onAddSpend, refreshToken, onReadyChang
     useEffect(() => {
         onReadyChange?.(visible);
     }, [visible, onReadyChange]);
+
+    const checkInDue = plan.status === 'ready' && !plan.checkedInToday;
+    useEffect(() => {
+        onCheckInDueChange?.(checkInDue);
+    }, [checkInDue, onCheckInDueChange]);
+    // Unmounting (sign-out, account switch) must never leave the button hidden.
+    useEffect(() => () => onCheckInDueChange?.(false), [onCheckInDueChange]);
 
     if (!visible) return null;
 

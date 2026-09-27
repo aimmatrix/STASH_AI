@@ -170,6 +170,13 @@ describe('notification pre-prompt eligibility', () => {
     });
 });
 
+describe('one primary action until the check-in (plan S4)', () => {
+    it('hides the Add expense button while a plan student\'s check-in is due', () => {
+        expect(HOME).toContain('onCheckInDueChange={setPlanCheckInDue}');
+        expect(HOME).toContain('{!editMode && !planCheckInDue && (');
+    });
+});
+
 describe('a refresh is never a paywall', () => {
     it('the realtime transactions listener refreshes the whisper', () => {
         const at = HOME.indexOf('return subscribeTransactionChanges((payload) => {');

@@ -366,6 +366,9 @@ export default function DashboardScreen() {
   // True once PlanHomeSection is drawing its own headline number, so the
   // runway hero can stand down instead of showing a second one.
   const [planHomeReady, setPlanHomeReady] = useState(false);
+  // A plan student who has not checked in today: "Update balance" on the week
+  // card is the one primary action, so the Add expense button waits (plan S4).
+  const [planCheckInDue, setPlanCheckInDue] = useState(false);
   const [solonImpulseVisible, setSolonImpulseVisible] = useState(false);
   const aiWhisperRef = useRef<AIWhisperRef>(null);
   const router = useRouter();
@@ -2740,7 +2743,7 @@ export default function DashboardScreen() {
           >
             <PromoBanner />
             {user ? <RemindersOffBanner userId={user.id} hidden={notifPromptVisible || inFirstDays} /> : null}
-            {user ? <PlanHomeSection userId={user.id} onAddSpend={handleOpenBottomSheet} refreshToken={data} onReadyChange={setPlanHomeReady} /> : null}
+            {user ? <PlanHomeSection userId={user.id} onAddSpend={handleOpenBottomSheet} refreshToken={data} onReadyChange={setPlanHomeReady} onCheckInDueChange={setPlanCheckInDue} /> : null}
             {cardAlertsFetchFailed && cardAlerts.length === 0 ? (
               <CardAlertsErrorBanner onRetry={retryCardAlerts} />
             ) : null}
@@ -3327,8 +3330,10 @@ export default function DashboardScreen() {
 
           </ScrollView>
 
-          {/* One persistent, labelled action for daily logging. */}
-          {!editMode && (
+          {/* One persistent, labelled action for daily logging. Hidden while a
+              plan student's check-in is due: the week card's "Update balance"
+              is then the one primary action, with "Add a spend" right under it. */}
+          {!editMode && !planCheckInDue && (
             <Pressable
               style={styles.fab}
               onPress={() => {
