@@ -52,6 +52,18 @@ curl -s -o /dev/null -w '%{http_code}\n' https://stashai.co.uk/log-today        
 curl -sS https://stashai.co.uk/.well-known/assetlinks.json | grep -c 'A5:0F:17'                   # 1
 ```
 
+**D2 is live (done 27 Sep 23:24 UTC, at the owner's request).** Migration
+`lifecycle_messages_email_class` (100400) is applied: 4 columns, the classify trigger, and
+all 1,022 email rows classified (1,010 marketing, 12 transactional). `winback-monthly` is
+version 12, deployed from origin/main 626c2163; the live index.ts, email.ts and
+emailPolicy.ts are byte-identical to main. The cron-path dry run returned 200,
+`dry_run: true`, cohort 0 (the promo is still on). Estimate for the 1 Oct 10:00 run: 120
+people qualify once the promo ends, and all 120 got a campaign email in the last 30 days, so
+it sends **0** ('capped' writes no row, so they stay eligible for 1 Nov). A 9 Oct backlog
+send would cap its recipients until about 8 Nov, so they'd miss the 1 Nov win-back too.
+Because 100400 is already applied, skip step 1 of §3.3 below, and leave `winback-monthly`
+out of the deploy loop.
+
 **2. Lifecycle** (uk-activation §3.3, steps 0–5). Do it on 29 Sep: the §3.3 note says not on
 the 28th or 30th, the promo-expiry push days. Two differences from that runbook:
 - also deploy `winback-monthly` and `adhoc-email` in the same loop (D1/D2). They must be live
@@ -61,7 +73,7 @@ the 28th or 30th, the promo-expiry push days. Two differences from that runbook:
 `deno` is not installed on this Mac. Either `brew install deno` for the `deno check` lines, or
 skip them: the Supabase CLI bundles on deploy.
 ```bash
-for f in lifecycle-push lifecycle-unsubscribe resend-webhook winback-monthly adhoc-email; do
+for f in lifecycle-push lifecycle-unsubscribe resend-webhook adhoc-email; do
   supabase functions deploy $f --project-ref inilmwnucqhxdnznlidt || break
 done
 ```
