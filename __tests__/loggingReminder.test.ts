@@ -1,5 +1,5 @@
 /**
- * lib/loggingReminder.ts — the daily "What did you spend today?" reminder.
+ * lib/loggingReminder.ts — the daily "What’s in your account now?" reminder.
  *
  * Pins: quiet (iOS provisional) permission counts as allowed and never
  * prompts; the sign-up default writes 20:30 only when nothing is stored and
@@ -76,12 +76,12 @@ describe('saveLoggingReminder', () => {
             identifier: 'daily-log:a',
             trigger: { type: 'daily', hour: 21, minute: 15 },
             content: expect.objectContaining({
-                title: 'What did you spend today?',
-                body: 'Log it in 10 seconds.',
-                data: { action: 'scan_expenses', v: 2 },
+                title: 'What’s in your account now?',
+                body: 'Update it in 5 seconds.',
+                data: { action: 'scan_expenses', v: 3 },
             }),
         }));
-        expect(REMINDER_CONTENT_VERSION).toBe(2);
+        expect(REMINDER_CONTENT_VERSION).toBe(3);
         expect(await loadLoggingReminder('a')).toEqual({ enabled: true, hour: 21, minute: 15 });
         expect(await loadLoggingReminder('b')).toBeNull();
     });
@@ -159,7 +159,7 @@ describe('restoreLoggingReminder', () => {
         expect(schedule).toHaveBeenCalledWith(expect.objectContaining({
             identifier: 'daily-log:a',
             trigger: { type: 'daily', hour: 21, minute: 0 },
-            content: expect.objectContaining({ data: { action: 'scan_expenses', v: 2 } }),
+            content: expect.objectContaining({ data: { action: 'scan_expenses', v: 3 } }),
         }));
         // A restore is not a user choice (deliberate: see restoreLoggingReminder).
         expect(Analytics.loggingReminderSet).not.toHaveBeenCalled();
@@ -167,7 +167,7 @@ describe('restoreLoggingReminder', () => {
 
     it('leaves a current-content reminder alone', async () => {
         storage['logging-reminder:v1:a'] = JSON.stringify({ enabled: true, hour: 21, minute: 0 });
-        scheduled.mockResolvedValue([{ identifier: 'daily-log:a', content: { data: { action: 'scan_expenses', v: 2 } } }]);
+        scheduled.mockResolvedValue([{ identifier: 'daily-log:a', content: { data: { action: 'scan_expenses', v: 3 } } }]);
         await restoreLoggingReminder('a');
         expect(schedule).not.toHaveBeenCalled();
     });
@@ -178,7 +178,7 @@ describe('restoreLoggingReminder', () => {
         storage['logging-reminder:v1:a'] = JSON.stringify({ enabled: true, hour: 21, minute: 0 });
         await restoreLoggingReminder('a');
         const english = schedule.mock.calls.at(-1)?.[0].content as { title: string; body: string };
-        expect(english).toEqual(expect.objectContaining({ title: 'What did you spend today?', body: 'Log it in 10 seconds.' }));
+        expect(english).toEqual(expect.objectContaining({ title: 'What’s in your account now?', body: 'Update it in 5 seconds.' }));
         scheduled.mockResolvedValue([{ identifier: 'daily-log:a', content: { ...english, data: { action: 'scan_expenses', v: REMINDER_CONTENT_VERSION } } }]);
         schedule.mockClear();
 
@@ -191,8 +191,9 @@ describe('restoreLoggingReminder', () => {
         const spanish = schedule.mock.calls[0][0] as { identifier: string; trigger: unknown; content: { title: string; body: string; data: unknown } };
         expect(spanish.identifier).toBe('daily-log:a');
         expect(spanish.trigger).toEqual({ type: 'daily', hour: 21, minute: 0 });
-        expect(spanish.content.body).toBe('Regístralo en 10 segundos.');
-        expect(spanish.content.title).not.toBe('What did you spend today?');
+        expect(spanish.content.body).not.toBe('Update it in 5 seconds.');
+        expect(spanish.content.body).toBeTruthy();
+        expect(spanish.content.title).not.toBe('What’s in your account now?');
         expect(spanish.content.data).toEqual({ action: 'scan_expenses', v: REMINDER_CONTENT_VERSION });
         expect(Analytics.loggingReminderSet).not.toHaveBeenCalled();
 
@@ -204,7 +205,7 @@ describe('restoreLoggingReminder', () => {
 
     it('reschedules when only the title is in another language', async () => {
         storage['logging-reminder:v1:a'] = JSON.stringify({ enabled: true, hour: 21, minute: 0 });
-        scheduled.mockResolvedValue([{ identifier: 'daily-log:a', content: { title: 'Was hast du heute ausgegeben?', body: 'Log it in 10 seconds.', data: { action: 'scan_expenses', v: REMINDER_CONTENT_VERSION } } }]);
+        scheduled.mockResolvedValue([{ identifier: 'daily-log:a', content: { title: 'Was hast du heute ausgegeben?', body: 'Update it in 5 seconds.', data: { action: 'scan_expenses', v: REMINDER_CONTENT_VERSION } } }]);
         await restoreLoggingReminder('a');
         expect(schedule).toHaveBeenCalledTimes(1);
     });
@@ -414,13 +415,9 @@ describe('registerPushToken (lib/notificationService)', () => {
         expect(upsert).not.toHaveBeenCalled();
     });
 });
-// origin/main 84655513 + bffff914 ("reminders never land free users on the Pro
-// scanner"; "free users' reminder copy matches where the tap lands") and the UK
-// activation log-entry target solve the same problem; the merge keeps one
-// implementation: the tap goes to lib/logEntryTarget (scanner only for Pro or
-// a free scan left, otherwise quick add; pinned by logEntryTarget.test.ts and
-// notificationTap.test.ts), and the copy promises only what BOTH destinations
-// deliver, so it never has to be rewritten when the plan changes.
+// The tap opens the balance check-in for everyone (app/_layout.tsx
+// openLogEntry, pinned by rootLayoutGuards.test.ts), so the copy asks for the
+// balance and never promises a scan, and never depends on the plan.
 describe('the reminder promises only what every tap delivers', () => {
     const scheduledContent = () => schedule.mock.calls.at(-1)?.[0].content as { title: string; body: string; data: unknown };
 

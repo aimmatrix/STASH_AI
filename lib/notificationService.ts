@@ -10,6 +10,7 @@ import { WeeklyPushSummary, computeWeeklyPushSummary } from './weeklyRecap';
 import { track } from './analytics';
 import { isHourlyPayType } from './hourlyPay';
 import { canDeliver, getNotificationPermissionState, permissionStateOf } from './notificationPermission';
+import { fetchLastCheckInAt, isToday } from './balanceCheckIn';
 
 function parseLocalNotificationDate(value: string): Date {
     const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
@@ -530,6 +531,9 @@ export async function scheduleDailyCheckInReminder(): Promise<void> {
     try {
         const { data: { session } } = await supabase.auth.getSession();
         if (session?.user.id) {
+            // A balance check-in today counts as logged, including an 'up' or
+            // unchanged one that leaves no negative row for the caller to see.
+            if (isToday(await fetchLastCheckInAt(session.user.id))) return;
             const { loadLoggingReminder } = await import('./loggingReminder');
             if (await loadLoggingReminder(session.user.id)) return;
         }
@@ -550,11 +554,11 @@ export async function scheduleDailyCheckInReminder(): Promise<void> {
         await Notifications.scheduleNotificationAsync({
             identifier: ID.DAILY_CHECKIN,
             content: {
-                title: translateUiString('What did you spend today?'),
-                body: translateUiString('Log it in 10 seconds.'),
+                title: translateUiString('What’s in your account now?'),
+                body: translateUiString('Update it in 5 seconds.'),
                 sound: 'default',
-                // Routed at tap time (app/_layout.tsx): the scanner when the
-                // user can scan, otherwise quick add. Never a paywall.
+                // Routed at tap time (app/_layout.tsx openLogEntry): the
+                // balance check-in. Never a paywall.
                 data: { action: 'scan_expenses' },
                 ...(Platform.OS === 'android' ? { color: '#10B981' } : {}),
             },

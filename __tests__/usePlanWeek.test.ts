@@ -36,7 +36,9 @@ jest.mock('../lib/plan/planRecovery', () => ({
 }));
 
 import { act, renderHook, waitFor } from '@testing-library/react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { usePlanWeek } from '../hooks/usePlanWeek';
+import { rememberCheckIn } from '../lib/balanceCheckIn';
 import { setActiveTranslationLanguage } from '../lib/i18n/translationStore';
 import { addDaysIso, todayIso } from '../lib/plan/planMath';
 
@@ -100,6 +102,18 @@ describe('usePlanWeek', () => {
         expect(r.current.nextPayment).toBeNull();
         expect(r.current.supportLine.template).toContain('nothing needs paying');
         expect(r.current.currencySymbol).toBe('£');
+    });
+
+    it('says whether the balance was checked in today, and never fails the card over it', async () => {
+        await AsyncStorage.removeItem('@stashai:balance_checkin_last:user-1');
+        const before = await load();
+        expect(before.current.status).toBe('ready');
+        expect(before.current.checkedInToday).toBe(false);
+
+        await rememberCheckIn('user-1');
+        const after = await load();
+        expect(after.current.status).toBe('ready');
+        expect(after.current.checkedInToday).toBe(true);
     });
 
     it('subtracts recurring payments in the period and surfaces the next one', async () => {

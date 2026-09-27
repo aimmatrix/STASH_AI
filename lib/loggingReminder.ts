@@ -1,5 +1,5 @@
 /**
- * The daily "what did you spend today?" reminder: one local notification per
+ * The daily "what's in your account now?" reminder: one local notification per
  * user, repeating at a time they chose (or 20:30 by default from the sign-up
  * reminder step).
  *
@@ -37,7 +37,7 @@ export interface LoggingReminder {
  * `data.v` differs is rescheduled on the next restore, so existing users get
  * the new copy without touching their settings.
  */
-export const REMINDER_CONTENT_VERSION = 2;
+export const REMINDER_CONTENT_VERSION = 3;
 export const DEFAULT_REMINDER = { hour: 20, minute: 30 } as const;
 
 /** lib/notificationService.ts ID.DAILY_CHECKIN, the one-off 8:30pm check-in. */
@@ -66,8 +66,10 @@ export async function loadLoggingReminder(userId: string): Promise<LoggingRemind
  */
 function reminderWords(): { title: string; body: string } {
     return {
-        title: translateUiString('What did you spend today?'),
-        body: translateUiString('Log it in 10 seconds.'),
+        // v3 (2026-09-27): the tap opens the balance check-in, so the words
+        // ask for the balance, not a list of purchases.
+        title: translateUiString('What’s in your account now?'),
+        body: translateUiString('Update it in 5 seconds.'),
     };
 }
 

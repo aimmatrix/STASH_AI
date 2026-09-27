@@ -12,7 +12,7 @@ import React from 'react';
 import { render, waitFor } from '@testing-library/react-native';
 import LogTodayScreen from '../app/log-today';
 
-// Every navigation call in order, e.g. ['dismissTo', '/(tabs)'], ['push', ...], ['quickAdd'].
+// Every navigation call in order, e.g. ['dismissTo', '/(tabs)'], ['push', ...], ['checkIn', 'link'].
 const mockNav: unknown[][] = [];
 jest.mock('expo-router', () => ({
     router: {
@@ -28,9 +28,10 @@ jest.mock('../lib/quickExpenseEvents', () => ({
     requestQuickExpenseOpen: () => { mockNav.push(['quickAdd']); },
 }));
 
-const mockResolveLogTarget = jest.fn();
-jest.mock('../lib/logEntryTarget', () => ({
-    resolveLogTarget: (...args: unknown[]) => mockResolveLogTarget(...args),
+jest.mock('../lib/balanceCheckInEvents', () => ({
+    requestBalanceCheckInOpen: (source: unknown) => { mockNav.push(['checkIn', source]); },
+    clearBalanceCheckInOpenRequest: () => {},
+    subscribeToBalanceCheckInRequests: () => () => {},
 }));
 
 let mockAuth: { user: { id: string; is_anonymous?: boolean } | null; hasCompletedOnboarding: boolean | null } = {
@@ -86,10 +87,12 @@ describe('app/_layout.tsx guards', () => {
         expect(layout).toContain("AsyncStorage.getItem('pending_quick_subscription_open')");
     });
 
-    it('routes "log today" through the log-entry target, never straight to the scanner', () => {
+    it('routes "log today" to the balance check-in, never to the scanner or a paywall', () => {
         expect(layout).not.toContain('navigateToScanExpenses');
         expect(layout).not.toMatch(/router\.push\('\/scan-expenses' as Href\)/);
-        expect(layout).toContain("pushRoute('/scan-expenses?from=log' as Href, 'stashai:///scan-expenses?from=log')");
+        expect(layout).not.toContain('scan-expenses?from=log');
+        expect(layout).toMatch(/async function openLogEntry\(\)[^{]*\{\s*requestBalanceCheckInOpen\('reminder'\);\s*return 'check_in';/);
+        expect(layout).toContain('subscribeToBalanceCheckInRequests(openBalanceCheckIn)');
         expect(layout).toMatch(/if \(target === 'log'\) \{\s*return openLogEntry\(\);/);
         expect(layout).toContain('openLog: openLogEntry');
         expect(layout).toContain('Analytics.notificationOpened(p)');
@@ -132,27 +135,14 @@ describe('app/_layout.tsx guards', () => {
 describe('/log-today', () => {
     beforeEach(() => {
         mockNav.length = 0;
-        mockResolveLogTarget.mockReset();
     });
 
     const settle = () => new Promise((resolve) => setImmediate(resolve));
 
-    it('goes Home first, then pushes the scanner (from=log) so its back button returns there', async () => {
+    it('goes Home first, then opens the balance check-in', async () => {
         mockAuth = { user: { id: 'u1' }, hasCompletedOnboarding: true };
-        mockResolveLogTarget.mockResolvedValue('scanner');
         render(React.createElement(LogTodayScreen));
-        await waitFor(() => expect(mockNav).toEqual([
-            ['dismissTo', '/(tabs)'],
-            ['push', '/scan-expenses?from=log'],
-        ]));
-        expect(mockResolveLogTarget).toHaveBeenCalledWith('u1');
-    });
-
-    it('goes Home first, then opens quick add', async () => {
-        mockAuth = { user: { id: 'u2' }, hasCompletedOnboarding: true };
-        mockResolveLogTarget.mockResolvedValue('quick_add');
-        render(React.createElement(LogTodayScreen));
-        await waitFor(() => expect(mockNav).toEqual([['dismissTo', '/(tabs)'], ['quickAdd']]));
+        await waitFor(() => expect(mockNav).toEqual([['dismissTo', '/(tabs)'], ['checkIn', 'link']]));
     });
 
     it('never replaces itself with the tabs (a warm link would mount a second copy of them)', () => {
@@ -163,10 +153,8 @@ describe('/log-today', () => {
 
     it('still routes when the onboarding status stays unknown (profile read failed, nothing cached)', async () => {
         mockAuth = { user: { id: 'u3' }, hasCompletedOnboarding: null };
-        mockResolveLogTarget.mockResolvedValue('quick_add');
         render(React.createElement(LogTodayScreen));
-        await waitFor(() => expect(mockNav).toEqual([['dismissTo', '/(tabs)'], ['quickAdd']]));
-        expect(mockResolveLogTarget).toHaveBeenCalledWith('u3');
+        await waitFor(() => expect(mockNav).toEqual([['dismissTo', '/(tabs)'], ['checkIn', 'link']]));
     });
 
     it.each([
@@ -177,35 +165,20 @@ describe('/log-today', () => {
         mockAuth = auth as typeof mockAuth;
         render(React.createElement(LogTodayScreen));
         await settle();
-        expect(mockResolveLogTarget).not.toHaveBeenCalled();
-        expect(mockNav).toEqual([]);
-    });
-
-    it('does not navigate after it unmounts', async () => {
-        mockAuth = { user: { id: 'u5' }, hasCompletedOnboarding: true };
-        let resolve!: (t: string) => void;
-        mockResolveLogTarget.mockReturnValue(new Promise((r) => { resolve = r; }));
-        const view = render(React.createElement(LogTodayScreen));
-        view.unmount();
-        resolve('scanner');
-        await settle();
         expect(mockNav).toEqual([]);
     });
 
     it('navigates once when an unknown onboarding status resolves to true mid-flight', async () => {
         mockAuth = { user: { id: 'u6' }, hasCompletedOnboarding: null };
-        mockResolveLogTarget.mockResolvedValue('quick_add');
         const view = render(React.createElement(LogTodayScreen));
         mockAuth = { user: { id: 'u6' }, hasCompletedOnboarding: true };
         view.rerender(React.createElement(LogTodayScreen));
         await settle();
-        expect(mockResolveLogTarget).toHaveBeenCalledTimes(1);
-        expect(mockNav).toEqual([['dismissTo', '/(tabs)'], ['quickAdd']]);
+        expect(mockNav).toEqual([['dismissTo', '/(tabs)'], ['checkIn', 'link']]);
     });
 
     it('shows no text', () => {
         mockAuth = { user: null, hasCompletedOnboarding: null };
-        mockResolveLogTarget.mockResolvedValue('quick_add');
         const view = render(React.createElement(LogTodayScreen));
         expect(view.toJSON()).not.toBeNull();
         const source = fs.readFileSync(path.join(__dirname, '..', 'app', 'log-today.tsx'), 'utf8');
@@ -217,6 +190,7 @@ describe('VaultGatedEntryModals: no quick add over the vault lock card', () => {
     type HostProps = {
         quickExpenseVisible: boolean;
         quickSubscriptionVisible: boolean;
+        balanceCheckInSource?: 'plan_card' | 'reminder' | 'link' | null;
         onCloseQuickExpense: () => void;
         onCloseQuickSubscription: () => void;
     };
@@ -235,12 +209,13 @@ describe('VaultGatedEntryModals: no quick add over the vault lock card', () => {
             'expo-router',
             '../context/AuthContext',
             '../lib/quickExpenseEvents',
-            '../lib/logEntryTarget',
+            '../lib/balanceCheckInEvents',
         ]);
         const controlled = new Set([
             '../components/BiometricVault',
             '../components/QuickExpenseModal',
             '../components/QuickSubscriptionModal',
+            '../components/BalanceCheckInModal',
         ]);
         const stubFn = () => null;
         const stubModule = () => new Proxy({ __esModule: true } as Record<string | symbol, unknown>, {
@@ -265,6 +240,7 @@ describe('VaultGatedEntryModals: no quick add over the vault lock card', () => {
         };
         jest.doMock('../components/QuickExpenseModal', () => ({ QuickExpenseModal: sheet('quick-expense-overlay') }));
         jest.doMock('../components/QuickSubscriptionModal', () => ({ QuickSubscriptionModal: sheet('quick-subscription-overlay') }));
+        jest.doMock('../components/BalanceCheckInModal', () => ({ BalanceCheckInModal: sheet('balance-checkin-overlay') }));
         // eslint-disable-next-line @typescript-eslint/no-require-imports
         Host = require('../app/_layout').VaultGatedEntryModals;
         expect(typeof Host).toBe('function');
@@ -314,5 +290,17 @@ describe('VaultGatedEntryModals: no quick add over the vault lock card', () => {
         const view = render(React.createElement(Host, props({ quickExpenseVisible: false })));
         expect(view.queryByTestId('quick-expense-overlay')).toBeNull();
         expect(view.queryByTestId('quick-subscription-overlay')).toBeNull();
+        expect(view.queryByTestId('balance-checkin-overlay')).toBeNull();
+    });
+
+    it('holds a reminder-tap check-in behind the vault lock and opens it on unlock', () => {
+        mockVault.unlocked = false;
+        const view = render(React.createElement(Host, props({ quickExpenseVisible: false, balanceCheckInSource: 'reminder' })));
+        expect(view.queryByTestId('balance-checkin-overlay')).toBeNull();
+        expect(mockSheetProps['balance-checkin-overlay']).toEqual({ visible: true, suspended: true });
+
+        mockVault.unlocked = true;
+        view.rerender(React.createElement(Host, props({ quickExpenseVisible: false, balanceCheckInSource: 'reminder' })));
+        expect(view.getByTestId('balance-checkin-overlay')).toBeTruthy();
     });
 });

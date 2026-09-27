@@ -15,7 +15,7 @@
 
 import React, { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { CalendarDays, Plus } from 'lucide-react-native';
+import { CalendarDays, Check, Wallet } from 'lucide-react-native';
 import { useRouter, type Href } from 'expo-router';
 import { Pressable } from '../Pressable';
 import { Text } from '../Text';
@@ -26,10 +26,14 @@ import { accent, border, control, moneyFont, radius, surface, text as textToken,
 import { DateSheet } from '../onboarding/plan/sheets/DateSheet';
 import { todayIso, targetEndDate, daysBetweenIso, formatDayMonth } from '../../lib/plan/planMath';
 import type { UsePlanWeek } from '../../hooks/usePlanWeek';
+import { requestBalanceCheckInOpen } from '../../lib/balanceCheckInEvents';
 
 export interface PlanWeekCardProps {
     plan: UsePlanWeek;
-    /** Opens the same transaction sheet the dashboard "+" opens. */
+    /**
+     * Opens the same transaction sheet the dashboard "+" opens. A quiet link:
+     * the card's one main action is the balance check-in.
+     */
     onAddSpend?: () => void;
 }
 
@@ -124,6 +128,13 @@ export function PlanWeekCard({ plan, onAddSpend }: PlanWeekCardProps) {
                     <Text style={p.label} translate={false}>{supportLine}</Text>
                 ) : null}
 
+                {plan.checkedInToday ? (
+                    <View style={styles.updatedRow} testID="plan-week-updated-today">
+                        <Check size={14} color={accent.light} strokeWidth={2.5} />
+                        <Text style={styles.updatedText}>Balance updated today</Text>
+                    </View>
+                ) : null}
+
                 <Timeline
                     startLabel={t('Today')}
                     endLabel={endShort}
@@ -151,16 +162,31 @@ export function PlanWeekCard({ plan, onAddSpend }: PlanWeekCardProps) {
                 </View>
             ) : null}
 
+            {/* The daily habit (docs/audits/logging-deep-dive-2026-09-27): type
+                the balance the bank app shows, and the number above is right
+                again. Itemising one spend stays one quiet tap away. */}
             <Pressable
                 style={styles.primary}
-                onPress={onAddSpend}
-                disabled={!onAddSpend}
+                onPress={() => requestBalanceCheckInOpen('plan_card')}
                 accessibilityRole="button"
-                accessibilityLabel={t('Add a spend')}
+                accessibilityLabel={t('Update balance')}
+                testID="plan-week-update-balance"
             >
-                <Plus size={18} color={accent.onAccent} strokeWidth={2.25} />
-                <Text style={styles.primaryText}>Add a spend</Text>
+                <Wallet size={18} color={accent.onAccent} strokeWidth={2.25} />
+                <Text style={styles.primaryText}>Update balance</Text>
             </Pressable>
+
+            {onAddSpend ? (
+                <Pressable
+                    style={styles.quietLink}
+                    onPress={onAddSpend}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('Add a spend')}
+                    testID="plan-week-add-spend"
+                >
+                    <Text style={styles.quietLinkText}>Add a spend</Text>
+                </Pressable>
+            ) : null}
 
             <Pressable
                 style={[p.card, styles.improveRow]}
@@ -204,6 +230,10 @@ const styles = StyleSheet.create({
         gap: 8,
     },
     primaryText: { ...typeToken.button, color: accent.onAccent },
+    quietLink: { alignSelf: 'center', minHeight: 44, paddingHorizontal: 12, justifyContent: 'center', marginTop: -4 },
+    quietLinkText: { ...typeToken.label, color: accent.light },
+    updatedRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+    updatedText: { ...typeToken.label, color: accent.light },
     improveRow: {
         padding: 14,
         paddingHorizontal: 16,
