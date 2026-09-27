@@ -69,6 +69,18 @@ export function parseCheckInBalance(raw: string): number {
     return Math.round(pennies) / 100;
 }
 
+/**
+ * Pure: whether the check-in's target, the main account (profiles'
+ * manual wallet), is the account this user actually keeps money in. Mirrors
+ * lib/accountPagerPages withMainAccountPage: with bank accounts and a zero
+ * wallet, Home hides the main account, so typing "your balance" there would
+ * add a phantom copy of a bank balance to Total. Those users log one spend
+ * instead.
+ */
+export function checkInFitsMainAccount(walletBalance: number | null, otherAccounts: number): boolean {
+    return !(otherAccounts > 0 && (walletBalance ?? 0) === 0);
+}
+
 /** True when an ISO timestamp falls on the device's current calendar day. */
 export function isToday(iso: string | null | undefined, now: Date = new Date()): boolean {
     if (!iso) return false;

@@ -12,19 +12,22 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react-nativ
 const mockRpc = jest.fn();
 const mockCalls: unknown[][] = [];
 let mockResult: { data: unknown; error: unknown } = { data: null, error: null };
-function mockBuilder() {
+/** Per-table overrides of mockResult (the sheet reads profiles and bank_accounts). */
+const mockTableResult: Record<string, { data: unknown; error: unknown }> = {};
+function mockBuilder(table = '') {
     const b: Record<string, unknown> = {};
     for (const m of ['select', 'eq', 'order', 'limit', 'update', 'lt']) {
         b[m] = (...args: unknown[]) => { mockCalls.push([m, ...args]); return b; };
     }
-    b.maybeSingle = async () => mockResult;
-    b.then = (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) => Promise.resolve(mockResult).then(res, rej);
+    const result = () => mockTableResult[table] ?? mockResult;
+    b.maybeSingle = async () => result();
+    b.then = (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) => Promise.resolve(result()).then(res, rej);
     return b;
 }
 jest.mock('../lib/supabase', () => ({
     supabase: {
         rpc: (...args: unknown[]) => mockRpc(...args),
-        from: (table: string) => { mockCalls.push(['from', table]); return mockBuilder(); },
+        from: (table: string) => { mockCalls.push(['from', table]); return mockBuilder(table); },
     },
 }));
 
@@ -53,10 +56,15 @@ const mockUsePlanWeek = jest.fn((..._args: unknown[]) => mockPlan.current);
 jest.mock('../hooks/usePlanWeek', () => ({ usePlanWeek: (...args: unknown[]) => mockUsePlanWeek(...args) }));
 const mockSave = jest.fn();
 const mockLabel = jest.fn();
-jest.mock('../lib/balanceCheckInSave', () => ({
-    saveBalanceCheckIn: (...args: unknown[]) => mockSave(...args),
-    labelCheckInSpend: (...args: unknown[]) => mockLabel(...args),
-}));
+jest.mock('../lib/balanceCheckInSave', () => {
+    class PendingSpendsError extends Error {}
+    return {
+        PendingSpendsError,
+        saveBalanceCheckIn: (...args: unknown[]) => mockSave(...args),
+        labelCheckInSpend: (...args: unknown[]) => mockLabel(...args),
+    };
+});
+jest.mock('../lib/walletName', () => ({ getWalletDisplayName: (n: string | null) => n ?? 'Wallet', useWalletDisplayName: () => 'Monzo' }));
 
 import { BalanceCheckInModal } from '../components/BalanceCheckInModal';
 
@@ -73,6 +81,7 @@ describe('BalanceCheckInModal', () => {
         mockPlan.current = { status: 'none' };
         mockUsePlanWeek.mockClear();
         mockResult = { data: { manual_wallet_balance: 230, wallet_balance: 230 }, error: null };
+        for (const k of Object.keys(mockTableResult)) delete mockTableResult[k];
         (Analytics.balanceCheckInOpened as jest.Mock).mockClear();
     });
 
@@ -98,6 +107,7 @@ describe('BalanceCheckInModal', () => {
     it('does not read the plan until a balance is saved', () => {
         open();
         expect(mockUsePlanWeek).toHaveBeenLastCalledWith(null, null);
+        expect(mockUsePlanWeek).not.toHaveBeenCalledWith('u1', expect.anything());
     });
 
     it('saves, shows the drop and the new daily number, then labels it from a chip', async () => {
@@ -180,6 +190,71 @@ describe('BalanceCheckInModal', () => {
         view.rerender(<BalanceCheckInModal visible source="reminder" onClose={onClose} suspended={false} />);
         await waitFor(() => expect(screen.getByTestId('balance-checkin-input').props.value).toBe('212.40'));
         expect(Analytics.balanceCheckInOpened).toHaveBeenCalledTimes(1);
+    });
+
+    it('hands over to quick add when the money lives in bank accounts and the main account is empty', async () => {
+        mockTableResult.profiles = { data: { manual_wallet_balance: 0, wallet_balance: 0 }, error: null };
+        mockTableResult.bank_accounts = { data: [{ id: 'b1' }], error: null };
+        open();
+        await waitFor(() => expect(mockQuickAdd).toHaveBeenCalled());
+        expect(onClose).toHaveBeenCalled();
+    });
+
+    it('names the account it updates when the user also has bank accounts', async () => {
+        mockTableResult.profiles = { data: { manual_wallet_balance: 230, wallet_balance: 230 }, error: null };
+        mockTableResult.bank_accounts = { data: [{ id: 'b1' }], error: null };
+        open();
+        await waitFor(() => expect(screen.getByTestId('balance-checkin-account').props.children).toBe('Monzo'));
+        expect(mockQuickAdd).not.toHaveBeenCalled();
+    });
+
+    it('tells an overdrawn user what to type (no minus key, and the RPC refuses a negative balance)', () => {
+        open();
+        expect(screen.getByText('In your overdraft? Type 0.')).toBeTruthy();
+    });
+
+    it('says why when offline spends are still saving', async () => {
+        const { PendingSpendsError } = jest.requireMock('../lib/balanceCheckInSave') as { PendingSpendsError: new () => Error };
+        mockSave.mockRejectedValue(new PendingSpendsError());
+        open();
+        fireEvent.changeText(screen.getByTestId('balance-checkin-input'), '100');
+        fireEvent.press(screen.getByTestId('balance-checkin-save'));
+        await waitFor(() => expect(screen.getByText('Some spends are still saving. Try again in a moment.')).toBeTruthy());
+    });
+
+    it('cannot be closed while the save is running', async () => {
+        let finish!: (v: unknown) => void;
+        mockSave.mockReturnValue(new Promise((r) => { finish = r; }));
+        open();
+        fireEvent.changeText(screen.getByTestId('balance-checkin-input'), '100');
+        fireEvent.press(screen.getByTestId('balance-checkin-save'));
+        fireEvent.press(screen.getByTestId('balance-checkin-close'));
+        fireEvent.press(screen.getByTestId('balance-checkin-backdrop'));
+        expect(onClose).not.toHaveBeenCalled();
+        finish({ direction: 'up', amount: 10, transactionId: 'tx9' });
+        await waitFor(() => expect(screen.getByText('Came in since last time')).toBeTruthy());
+        fireEvent.press(screen.getByTestId('balance-checkin-close'));
+        expect(onClose).toHaveBeenCalled();
+    });
+
+    it('counts an open only once it is drawn (not behind a Face ID lock)', () => {
+        const view = open('reminder', true);
+        expect(Analytics.balanceCheckInOpened).not.toHaveBeenCalled();
+        view.rerender(<BalanceCheckInModal visible source="reminder" onClose={onClose} suspended={false} />);
+        expect(Analytics.balanceCheckInOpened).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the saved result across a vault re-lock', async () => {
+        mockSave.mockResolvedValue({ direction: 'down', amount: 5, transactionId: 'tx1' });
+        const view = open();
+        fireEvent.changeText(screen.getByTestId('balance-checkin-input'), '225');
+        fireEvent.press(screen.getByTestId('balance-checkin-save'));
+        await waitFor(() => expect(screen.getByText('What was it on?')).toBeTruthy());
+        view.rerender(<BalanceCheckInModal visible source="reminder" onClose={onClose} suspended />);
+        view.rerender(<BalanceCheckInModal visible source="reminder" onClose={onClose} suspended={false} />);
+        expect(screen.getByText('What was it on?')).toBeTruthy();
+        // The plan is only read while the sheet is drawn.
+        expect(mockUsePlanWeek).toHaveBeenCalledWith('u1', expect.anything());
     });
 
     it('is presented through ScreenOverlay, never a transparent native Modal', () => {

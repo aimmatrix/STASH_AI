@@ -10,6 +10,7 @@ import { emitDashboardInvalidate } from './offlineEvents';
 import { Analytics, markActivatedOnce } from './analytics';
 import { bumpLoggingStreak } from './loggingStreak';
 import { cancelDailyCheckInReminder } from './notificationService';
+import { flushQueueSafe, getPendingCount } from './offlineQueue';
 import {
     CHECK_IN_MERCHANT,
     checkInDirection,
@@ -19,6 +20,18 @@ import {
     type CheckInResult,
     type CheckInSource,
 } from './balanceCheckIn';
+
+/**
+ * Spends typed while offline are still in the queue. The bank balance the user
+ * types already includes them, and each one deducts the wallet again when it
+ * flushes (adjust_wallet_balance), so the check-in waits for them.
+ */
+export class PendingSpendsError extends Error {
+    constructor() {
+        super('Some spends are still saving');
+        this.name = 'PendingSpendsError';
+    }
+}
 
 interface RpcResult {
     difference?: number | string | null;
@@ -62,6 +75,10 @@ export async function saveBalanceCheckIn(
     source: CheckInSource,
 ): Promise<CheckInResult> {
     if (!isValidCheckInBalance(newBalance)) throw new Error('Enter your balance as a number, like 212.40');
+    if ((await getPendingCount().catch(() => 0)) > 0) {
+        await flushQueueSafe(supabase).catch(() => undefined);
+        if ((await getPendingCount().catch(() => 0)) > 0) throw new PendingSpendsError();
+    }
     let result: CheckInResult;
     const tracked = await readTrackedBalance(userId);
     if (tracked !== null && Math.abs(newBalance - tracked) < 0.005) {
@@ -108,15 +125,19 @@ export async function labelCheckInSpend(
     transactionId: string,
     category: CheckInCategory,
 ): Promise<void> {
-    const { error } = await supabase
+    const { data, error } = await supabase
         .from('transactions')
         .update({ type: 'expense', category })
         .eq('id', transactionId)
         .eq('user_id', userId)
         .eq('merchant', CHECK_IN_MERCHANT)
         .eq('category', 'Adjustment')
-        .lt('amount', 0);
+        .lt('amount', 0)
+        .select('id');
     if (error) throw error;
+    // PostgREST answers an update that matched nothing with no error, so a
+    // missing row (or a lost grant) would otherwise look like success.
+    if (!Array.isArray(data) || data.length === 0) throw new Error('Check-in row not updated');
     emitDashboardInvalidate('balance-checkin-label');
     try { Analytics.balanceCheckInLabelled({ category }); } catch { /* best-effort */ }
 }

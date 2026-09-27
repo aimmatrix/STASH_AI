@@ -10,6 +10,7 @@ import { WeeklyPushSummary, computeWeeklyPushSummary } from './weeklyRecap';
 import { track } from './analytics';
 import { isHourlyPayType } from './hourlyPay';
 import { canDeliver, getNotificationPermissionState, permissionStateOf } from './notificationPermission';
+import { fetchLastCheckInAt, isToday } from './balanceCheckIn';
 
 function parseLocalNotificationDate(value: string): Date {
     const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
@@ -530,6 +531,9 @@ export async function scheduleDailyCheckInReminder(): Promise<void> {
     try {
         const { data: { session } } = await supabase.auth.getSession();
         if (session?.user.id) {
+            // A balance check-in today counts as logged, including an 'up' or
+            // unchanged one that leaves no negative row for the caller to see.
+            if (isToday(await fetchLastCheckInAt(session.user.id))) return;
             const { loadLoggingReminder } = await import('./loggingReminder');
             if (await loadLoggingReminder(session.user.id)) return;
         }

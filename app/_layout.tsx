@@ -727,6 +727,12 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
     return subscribeToBalanceCheckInRequests(openBalanceCheckIn);
   }, [openBalanceCheckIn]);
 
+  // An open check-in belongs to the account it was opened for: a sign-out
+  // (or a switch) closes it, so it never pops up over the next sign-in.
+  useEffect(() => {
+    setBalanceCheckInSource(null);
+  }, [realUserId]);
+
   // AppsFlyer: start the SDK once the app is actually interactive, not at
   // module load, so nothing it does lands on the splash screen (whether it
   // asks for tracking permission first is lib/appsflyer.ts's call). No user

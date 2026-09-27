@@ -38,12 +38,19 @@ jest.mock('../lib/analytics', () => ({
 const mockBumpStreak = jest.fn(async (_id: string) => {});
 jest.mock('../lib/loggingStreak', () => ({ bumpLoggingStreak: (id: string) => mockBumpStreak(id) }));
 const mockCancelCheckIn = jest.fn(async () => {});
+let mockPending = [0, 0];
+const mockFlush = jest.fn(async (_client: unknown) => ({ synced: 0, failed: 0, parked: 0, started: true }));
+jest.mock('../lib/offlineQueue', () => ({
+    getPendingCount: jest.fn(async () => mockPending.shift() ?? 0),
+    flushQueueSafe: (client: unknown) => mockFlush(client),
+}));
 jest.mock('../lib/notificationService', () => ({ cancelDailyCheckInReminder: () => mockCancelCheckIn() }));
 
 import {
     CHECK_IN_CATEGORIES,
     CHECK_IN_MERCHANT,
     checkInDirection,
+    checkInFitsMainAccount,
     fetchLastCheckInAt,
     isToday,
     isValidCheckInBalance,
@@ -51,12 +58,14 @@ import {
     rememberCheckIn,
 } from '../lib/balanceCheckIn';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { labelCheckInSpend, saveBalanceCheckIn } from '../lib/balanceCheckInSave';
+import { labelCheckInSpend, PendingSpendsError, saveBalanceCheckIn } from '../lib/balanceCheckInSave';
 import { Analytics } from '../lib/analytics';
 import { CATEGORY_NAMES } from '../constants/Categories';
 
 beforeEach(async () => {
     await AsyncStorage.clear();
+    mockPending = [0, 0];
+    mockFlush.mockClear();
     mockRpc.mockReset();
     mockCalls.length = 0;
     mockResult = { data: null, error: null };
@@ -105,6 +114,14 @@ describe('pure helpers', () => {
         expect(isToday(new Date(2026, 8, 26, 23, 55).toISOString(), now)).toBe(false);
         expect(isToday(null, now)).toBe(false);
         expect(isToday('not a date', now)).toBe(false);
+    });
+
+    it('checks in on the main account unless the money lives in bank accounts (Home hides an empty main account)', () => {
+        expect(checkInFitsMainAccount(230, 0)).toBe(true);
+        expect(checkInFitsMainAccount(0, 0)).toBe(true);
+        expect(checkInFitsMainAccount(230, 2)).toBe(true);
+        expect(checkInFitsMainAccount(0, 1)).toBe(false);
+        expect(checkInFitsMainAccount(null, 1)).toBe(false);
     });
 
     it('offers only real spending categories as chips', () => {
@@ -157,6 +174,20 @@ describe('saveBalanceCheckIn', () => {
         expect(mockRpc).toHaveBeenCalledTimes(1);
     });
 
+    it('flushes offline spends first, so a queued spend is not deducted twice', async () => {
+        mockPending = [2, 0];
+        mockRpc.mockResolvedValue({ data: { difference: -4, transaction_id: 'tx1' }, error: null });
+        await expect(saveBalanceCheckIn('u1', 96, 'reminder')).resolves.toEqual({ direction: 'down', amount: 4, transactionId: 'tx1' });
+        expect(mockFlush).toHaveBeenCalledTimes(1);
+    });
+
+    it('refuses to save while offline spends are still queued', async () => {
+        mockPending = [1, 1];
+        await expect(saveBalanceCheckIn('u1', 96, 'reminder')).rejects.toBeInstanceOf(PendingSpendsError);
+        expect(mockRpc).not.toHaveBeenCalled();
+        expect(mockBumpStreak).not.toHaveBeenCalled();
+    });
+
     it('throws on an RPC error and runs no side effects', async () => {
         mockRpc.mockResolvedValue({ data: null, error: { message: 'network' } });
         await expect(saveBalanceCheckIn('u1', 10, 'reminder')).rejects.toBeTruthy();
@@ -173,6 +204,7 @@ describe('saveBalanceCheckIn', () => {
 
 describe('labelCheckInSpend', () => {
     it('turns only this unlabelled check-in drop into real spending', async () => {
+        mockResult = { data: [{ id: 'tx1' }], error: null };
         await labelCheckInSpend('u1', 'tx1', 'Food');
         expect(mockCalls).toEqual([
             ['from', 'transactions'],
@@ -182,8 +214,15 @@ describe('labelCheckInSpend', () => {
             ['eq', 'merchant', CHECK_IN_MERCHANT],
             ['eq', 'category', 'Adjustment'],
             ['lt', 'amount', 0],
+            ['select', 'id'],
         ]);
         expect(Analytics.balanceCheckInLabelled).toHaveBeenCalledWith({ category: 'Food' });
+    });
+
+    it('throws when nothing matched (PostgREST says no error), so the user is not told it saved', async () => {
+        mockResult = { data: [], error: null };
+        await expect(labelCheckInSpend('u1', 'tx1', 'Food')).rejects.toBeTruthy();
+        expect(Analytics.balanceCheckInLabelled).not.toHaveBeenCalled();
     });
 
     it('throws when the update fails', async () => {

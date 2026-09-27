@@ -42,6 +42,8 @@ export const BALANCE_CHECKIN_UI_STRINGS = [
     'Update balance',
     'Balance updated today',
     'Enter your balance as a number, like 212.40',
+    'In your overdraft? Type 0.',
+    'Some spends are still saving. Try again in a moment.',
 ] as const;
 
 export const BALANCE_CHECKIN_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
@@ -67,6 +69,8 @@ export const BALANCE_CHECKIN_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
         'Update balance': 'تحديث الرصيد',
         'Balance updated today': 'تم تحديث الرصيد اليوم',
         'Enter your balance as a number, like 212.40': 'اكتب رصيدك كرقم، مثل 212.40',
+        'In your overdraft? Type 0.': 'رصيدك بالسالب؟ اكتب 0.',
+        'Some spends are still saving. Try again in a moment.': 'بعض المصروفات لا تزال قيد الحفظ. حاول مرة أخرى بعد قليل.',
     },
     de: {
         'What’s in your account now?': 'Was ist gerade auf deinem Konto?',
@@ -91,6 +95,8 @@ export const BALANCE_CHECKIN_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
         'Update balance': 'Kontostand aktualisieren',
         'Balance updated today': 'Kontostand heute aktualisiert',
         'Enter your balance as a number, like 212.40': 'Gib deinen Kontostand als Zahl ein, z. B. 212,40',
+        'In your overdraft? Type 0.': 'Im Dispo? Gib 0 ein.',
+        'Some spends are still saving. Try again in a moment.': 'Einige Ausgaben werden noch gespeichert. Versuch es gleich noch einmal.',
     },
     es: {
         'What’s in your account now?': '¿Qué tienes ahora en tu cuenta?',
@@ -115,6 +121,8 @@ export const BALANCE_CHECKIN_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
         'Update balance': 'Actualizar saldo',
         'Balance updated today': 'Saldo actualizado hoy',
         'Enter your balance as a number, like 212.40': 'Escribe tu saldo como un número, por ejemplo 212,40',
+        'In your overdraft? Type 0.': '¿En descubierto? Escribe 0.',
+        'Some spends are still saving. Try again in a moment.': 'Algunos gastos aún se están guardando. Inténtalo de nuevo en un momento.',
     },
     fr: {
         'What’s in your account now?': 'Combien as-tu sur ton compte en ce moment ?',
@@ -139,6 +147,8 @@ export const BALANCE_CHECKIN_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
         'Update balance': 'Mettre à jour le solde',
         'Balance updated today': 'Solde mis à jour aujourd’hui',
         'Enter your balance as a number, like 212.40': 'Saisis ton solde en chiffres, par exemple 212,40',
+        'In your overdraft? Type 0.': 'À découvert ? Saisis 0.',
+        'Some spends are still saving. Try again in a moment.': 'Certaines dépenses sont encore en cours d’enregistrement. Réessaie dans un instant.',
     },
     it: {
         'What’s in your account now?': 'Quanto hai sul tuo conto adesso?',
@@ -163,6 +173,8 @@ export const BALANCE_CHECKIN_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
         'Update balance': 'Aggiorna saldo',
         'Balance updated today': 'Saldo aggiornato oggi',
         'Enter your balance as a number, like 212.40': 'Scrivi il tuo saldo come numero, ad esempio 212,40',
+        'In your overdraft? Type 0.': 'In scoperto? Scrivi 0.',
+        'Some spends are still saving. Try again in a moment.': 'Alcune spese si stanno ancora salvando. Riprova tra un momento.',
     },
     nl: {
         'What’s in your account now?': 'Wat staat er nu op je rekening?',
@@ -187,6 +199,8 @@ export const BALANCE_CHECKIN_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
         'Update balance': 'Saldo bijwerken',
         'Balance updated today': 'Saldo vandaag bijgewerkt',
         'Enter your balance as a number, like 212.40': 'Typ je saldo als getal, bijvoorbeeld 212,40',
+        'In your overdraft? Type 0.': 'Sta je rood? Typ 0.',
+        'Some spends are still saving. Try again in a moment.': 'Sommige uitgaven worden nog opgeslagen. Probeer het zo opnieuw.',
     },
     tr: {
         'What’s in your account now?': 'Hesabında şu an ne kadar var?',
@@ -211,5 +225,7 @@ export const BALANCE_CHECKIN_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
         'Update balance': 'Bakiyeyi güncelle',
         'Balance updated today': 'Bakiye bugün güncellendi',
         'Enter your balance as a number, like 212.40': 'Bakiyeni sayı olarak yaz, örneğin 212,40',
+        'In your overdraft? Type 0.': 'Eksi bakiyede misin? 0 yaz.',
+        'Some spends are still saving. Try again in a moment.': 'Bazı harcamalar hâlâ kaydediliyor. Birazdan tekrar dene.',
     },
 };

@@ -34,15 +34,17 @@ import { Analytics } from '../lib/analytics';
 import { requestQuickExpenseOpen } from '../lib/quickExpenseEvents';
 import { formatDayMonth } from '../lib/plan/planMath';
 import { formatMoney, t, tf } from './onboarding/plan/ui/format';
+import { getWalletDisplayName, useWalletDisplayName } from '../lib/walletName';
 import {
     CHECK_IN_CATEGORIES,
+    checkInFitsMainAccount,
     isValidCheckInBalance,
     parseCheckInBalance,
     type CheckInCategory,
     type CheckInResult,
     type CheckInSource,
 } from '../lib/balanceCheckIn';
-import { labelCheckInSpend, saveBalanceCheckIn } from '../lib/balanceCheckInSave';
+import { labelCheckInSpend, PendingSpendsError, saveBalanceCheckIn } from '../lib/balanceCheckInSave';
 
 export interface BalanceCheckInModalProps {
     visible: boolean;
@@ -58,51 +60,110 @@ export function BalanceCheckInModal({ visible, source, onClose, suspended = fals
     const { user } = useAuth();
     const userId = user?.id ?? null;
     const { currencySymbol } = useCurrency();
+    const walletName = getWalletDisplayName(useWalletDisplayName(userId ?? undefined));
     const inputRef = useRef<RNTextInput>(null);
 
     const [balanceText, setBalanceText] = useState('');
     const [tracked, setTracked] = useState<number | null>(null);
+    /** The user also has bank accounts, so the sheet names the one it updates. */
+    const [hasOtherAccounts, setHasOtherAccounts] = useState(false);
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [result, setResult] = useState<CheckInResult | null>(null);
     const [labelling, setLabelling] = useState(false);
+    // Synchronous twin of saving || labelling: a close in the same frame as a
+    // tap must not slip past, and a closed-then-reopened sheet must not
+    // inherit a save or a label still in flight.
+    const busyRef = useRef(false);
+    const openedTrackedRef = useRef(false);
 
-    // The plan number is only read AFTER a save (userId stays null until then),
-    // so step 2 never flashes the old number and closed sheets cost no query.
-    const plan = usePlanWeek(result && userId ? userId : null, result);
+    // The plan number is only read AFTER a save, and only while the sheet is
+    // drawn (userId stays null otherwise), so step 2 never flashes the old
+    // number and a closed or locked sheet runs no queries.
+    const plan = usePlanWeek(shown && result && userId ? userId : null, result);
+
+    const closeNow = () => {
+        Keyboard.dismiss();
+        setResult(null);
+        onClose();
+    };
+
+    // X, the backdrop and Android Back: ignored while a save or label runs.
+    const handleClose = () => {
+        if (busyRef.current) return;
+        closeNow();
+    };
+
+    const openQuickAdd = () => {
+        if (busyRef.current) return;
+        closeNow();
+        requestQuickExpenseOpen();
+    };
 
     // Fresh form on every OPEN (`visible`), not every time it is drawn
     // (`shown`): the Face ID vault re-locks whenever the app is backgrounded,
     // and the hint sends the user to their bank app, so keying on `shown`
     // would wipe what they typed (or the saved result) on the way back.
-    // Remember what we tracked for the "Last time" line.
     useEffect(() => {
         if (!visible) return;
         setBalanceText('');
         setTracked(null);
+        setHasOtherAccounts(false);
         setSaving(false);
         setError(null);
         setResult(null);
         setLabelling(false);
-        try { Analytics.balanceCheckInOpened({ source }); } catch { /* best-effort */ }
+        busyRef.current = false;
+        openedTrackedRef.current = false;
         if (!userId) return;
         let alive = true;
         void (async () => {
             try {
-                const { data } = await supabase
-                    .from('profiles')
-                    .select('manual_wallet_balance, wallet_balance')
-                    .eq('id', userId)
-                    .maybeSingle();
-                const row = data as { manual_wallet_balance: number | null; wallet_balance: number | null } | null;
-                const value = Number(row?.manual_wallet_balance ?? row?.wallet_balance);
-                if (alive && row && Number.isFinite(value)) setTracked(value);
+                const [profileResponse, accountsResponse] = await Promise.all([
+                    supabase
+                        .from('profiles')
+                        .select('manual_wallet_balance, wallet_balance')
+                        .eq('id', userId)
+                        .maybeSingle(),
+                    supabase
+                        .from('bank_accounts')
+                        .select('id')
+                        .eq('user_id', userId)
+                        .eq('is_hidden', false)
+                        .limit(1),
+                ]);
+                if (!alive) return;
+                const row = profileResponse.data as { manual_wallet_balance: number | null; wallet_balance: number | null } | null;
+                const value = Number(row?.manual_wallet_balance ?? row?.wallet_balance ?? 0);
+                const accounts = Array.isArray(accountsResponse.data) ? accountsResponse.data.length : 0;
+                if (row && Number.isFinite(value)) {
+                    // Money kept in bank accounts with an empty main account:
+                    // updating the main account would double Total. One spend
+                    // is the right tool for them.
+                    if (!checkInFitsMainAccount(value, accounts)) {
+                        closeNow();
+                        requestQuickExpenseOpen();
+                        return;
+                    }
+                    setTracked(value);
+                }
+                setHasOtherAccounts(accounts > 0);
             } catch {
                 /* no "Last time" line is fine */
             }
         })();
         return () => { alive = false; };
+        // closeNow only reads onClose; keying on it would re-run on every render.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [visible, userId, source]);
+
+    // Counted once per open, and only when the sheet is actually drawn: a
+    // reminder tapped behind a Face ID lock that is never unlocked is not an open.
+    useEffect(() => {
+        if (!shown || openedTrackedRef.current) return;
+        openedTrackedRef.current = true;
+        try { Analytics.balanceCheckInOpened({ source }); } catch { /* best-effort */ }
+    }, [shown, source]);
 
     // Focus after the overlay's entry animation, like Quick Expense.
     useEffect(() => {
@@ -111,11 +172,6 @@ export function BalanceCheckInModal({ visible, source, onClose, suspended = fals
         return () => clearTimeout(timer);
     }, [shown, result]);
 
-    const handleClose = () => {
-        Keyboard.dismiss();
-        onClose();
-    };
-
     const parsed = parseCheckInBalance(balanceText);
     const canSave = isValidCheckInBalance(parsed) && !saving && !!userId;
     // Only once something is typed: an empty field is not an error.
@@ -123,7 +179,8 @@ export function BalanceCheckInModal({ visible, source, onClose, suspended = fals
 
     const guardSave = useSingleFlight();
     const handleSave = () => guardSave(async () => {
-        if (!userId || !isValidCheckInBalance(parsed)) return;
+        if (!userId || !isValidCheckInBalance(parsed) || busyRef.current) return;
+        busyRef.current = true;
         setSaving(true);
         setError(null);
         try {
@@ -131,33 +188,36 @@ export function BalanceCheckInModal({ visible, source, onClose, suspended = fals
             Keyboard.dismiss();
             void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
             setResult(saved);
-        } catch {
-            setError(t('Couldn’t save your balance. Check your connection and try again.'));
+        } catch (err) {
+            setError(err instanceof PendingSpendsError
+                ? t('Some spends are still saving. Try again in a moment.')
+                : t('Couldn’t save your balance. Check your connection and try again.'));
         } finally {
+            busyRef.current = false;
             setSaving(false);
         }
     });
 
     const guardLabel = useSingleFlight();
     const handleLabel = (category: CheckInCategory) => guardLabel(async () => {
-        if (!userId || !result?.transactionId) { handleClose(); return; }
+        if (busyRef.current) return;
+        if (!userId || !result?.transactionId) { closeNow(); return; }
+        busyRef.current = true;
         setLabelling(true);
         setError(null);
+        let done = false;
         try {
             await labelCheckInSpend(userId, result.transactionId, category);
             void Haptics.selectionAsync().catch(() => {});
-            handleClose();
+            done = true;
         } catch {
             setError(t('Couldn’t save that. Try again, or tap Skip.'));
         } finally {
+            busyRef.current = false;
             setLabelling(false);
         }
+        if (done) closeNow();
     });
-
-    const openQuickAdd = () => {
-        handleClose();
-        requestQuickExpenseOpen();
-    };
 
     const planLine = plan.status === 'ready'
         ? plan.kind === 'shortfall'
@@ -275,6 +335,11 @@ export function BalanceCheckInModal({ visible, source, onClose, suspended = fals
                         </>
                     ) : (
                         <>
+                            {hasOtherAccounts ? (
+                                <Text style={styles.accountName} translate={false} testID="balance-checkin-account">
+                                    {walletName}
+                                </Text>
+                            ) : null}
                             <Text style={styles.hint}>Open your bank app and type the balance you see.</Text>
 
                             <View style={styles.inputRow}>
@@ -299,6 +364,10 @@ export function BalanceCheckInModal({ visible, source, onClose, suspended = fals
                                     {tf('Last time: {amount}', { '{amount}': formatMoney(tracked, currencySymbol) })}
                                 </Text>
                             ) : null}
+                            {/* No minus key on the decimal pad, and the balance RPC
+                                refuses a negative balance: 0 is the honest answer
+                                for now (the daily number then says nothing is left). */}
+                            <Text style={styles.lastTime}>In your overdraft? Type 0.</Text>
 
                             {error ? <Text style={styles.error} translate={false}>{error}</Text> : null}
                             {!error && invalidTyped ? (
@@ -386,6 +455,11 @@ const styles = StyleSheet.create({
         ...typeToken.body,
         color: text.secondary,
         marginTop: -8,
+    },
+    accountName: {
+        ...typeToken.button,
+        color: accent.light,
+        marginTop: -10,
     },
     inputRow: {
         flexDirection: 'row',
