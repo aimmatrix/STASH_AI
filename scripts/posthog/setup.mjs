@@ -396,6 +396,56 @@ ORDER BY events DESC
 LIMIT 100`.trim(),
 
   sellFunnel: () => H.sellFunnelSql(NOT_INTERNAL),
+
+  // Retention plan M3: tells "never tried" from "opened and gave up". A tapped
+  // logging reminder carries action 'scan_expenses' (lib/loggingReminder.ts);
+  // local notifications cannot report delivery, so the funnel starts at the tap.
+  reminderCheckIn: () =>
+    `
+SELECT
+  step,
+  uniqIf(person_id, timestamp >= now() - INTERVAL 7 DAY) AS people_7d,
+  uniq(person_id) AS people_30d
+FROM (
+  SELECT person_id, timestamp,
+    multiIf(
+      event = 'notification_opened' AND properties.action = 'scan_expenses', '1 reminder tapped',
+      event = 'balance_checkin_opened' AND properties.source = 'reminder', '2 check-in opened from reminder',
+      event = 'balance_checkin_saved' AND properties.source = 'reminder', '3 check-in saved from reminder',
+      event = 'balance_checkin_opened', '4 check-in opened (any source)',
+      event = 'balance_checkin_saved', '5 check-in saved (any source)',
+      '') AS step
+  FROM events
+  WHERE timestamp >= now() - INTERVAL 30 DAY
+    AND event IN ('notification_opened', 'balance_checkin_opened', 'balance_checkin_saved')
+    AND ${NOT_INTERNAL}
+)
+WHERE step != ''
+GROUP BY step
+ORDER BY step`.trim(),
+
+  // Retention plan M4: which build signed-in people actually run, per week.
+  // OTAs only reach runtime 2.3.0, so this gates any "did it work" read.
+  versionMixByWeek: () =>
+    `
+SELECT
+  week,
+  countIf(v LIKE '2.3.%') AS on_2_3,
+  countIf(v = '2.2.6') AS on_2_2_6,
+  countIf(v NOT LIKE '2.3.%' AND v != '2.2.6') AS older_or_unknown,
+  count() AS signed_in_people
+FROM (
+  SELECT toStartOfWeek(timestamp, 1) AS week, person_id,
+    argMax(toString(properties.$app_version), timestamp) AS v
+  FROM events
+  WHERE timestamp >= now() - INTERVAL 56 DAY
+    AND properties.$lib = 'posthog-react-native'
+    AND notEmpty(toString(person.properties.first_seen_at))
+    AND ${NOT_INTERNAL}
+  GROUP BY week, person_id
+)
+GROUP BY week
+ORDER BY week DESC`.trim(),
 };
 
 // ─── Insight query nodes ─────────────────────────────────────────────────────
@@ -579,6 +629,20 @@ const DASHBOARDS = [
           filterTestAccounts: true,
           trendsFilter: { display: 'ActionsLineGraph' },
         }),
+      },
+      {
+        name: 'Reminder → check-in (7d / 30d)',
+        description:
+          'People per step: logging reminder tapped → check-in opened from it → saved from it, then check-ins from any source. Starts at the tap (local notifications cannot report delivery).',
+        hogql: Q.reminderCheckIn(),
+        query: table(Q.reminderCheckIn()),
+      },
+      {
+        name: 'App version of signed-in people, by week',
+        description:
+          'Distinct signed-in, non-internal people per week by the last app version they ran. OTAs only reach 2.3.x; read this before judging any September change.',
+        hogql: Q.versionMixByWeek(),
+        query: table(Q.versionMixByWeek()),
       },
       {
         name: 'Events per active user per day',
