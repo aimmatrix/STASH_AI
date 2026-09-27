@@ -550,11 +550,11 @@ export async function scheduleDailyCheckInReminder(): Promise<void> {
         await Notifications.scheduleNotificationAsync({
             identifier: ID.DAILY_CHECKIN,
             content: {
-                title: translateUiString('What did you spend today?'),
-                body: translateUiString('Log it in 10 seconds.'),
+                title: translateUiString('What’s in your account now?'),
+                body: translateUiString('Update it in 5 seconds.'),
                 sound: 'default',
-                // Routed at tap time (app/_layout.tsx): the scanner when the
-                // user can scan, otherwise quick add. Never a paywall.
+                // Routed at tap time (app/_layout.tsx openLogEntry): the
+                // balance check-in. Never a paywall.
                 data: { action: 'scan_expenses' },
                 ...(Platform.OS === 'android' ? { color: '#10B981' } : {}),
             },

@@ -42,6 +42,7 @@ import { ProWelcomeHost } from '../components/pro/ProWelcomeHost';
 import { AnimatedSplashScreen, SPLASH_TOTAL_MS } from '../components/AnimatedSplashScreen';
 import { BiometricVault, useVaultUnlocked } from '../components/BiometricVault';
 import { QuickExpenseModal } from '../components/QuickExpenseModal';
+import { BalanceCheckInModal } from '../components/BalanceCheckInModal';
 import { QuickSubscriptionModal } from '../components/QuickSubscriptionModal';
 import { RoundupToast } from '../components/RoundupToast';
 import { scheduleAppRatingNotification, scheduleWeeklySummaryNotification } from '../lib/notificationService';
@@ -74,7 +75,12 @@ import { supabase } from '../lib/supabase';
 import { canUseSolonCall } from '../lib/subscription';
 import { Analytics, screen as trackScreen } from '../lib/analytics';
 import { emitHourlyHoursPrompt } from '../lib/hourlyPayPromptEvents';
-import { resolveLogTarget, type LogEntryTarget } from '../lib/logEntryTarget';
+import {
+  clearBalanceCheckInOpenRequest,
+  requestBalanceCheckInOpen,
+  subscribeToBalanceCheckInRequests,
+} from '../lib/balanceCheckInEvents';
+import type { CheckInSource } from '../lib/balanceCheckIn';
 import {
   createResponseHandler,
   forwardTapDeps,
@@ -515,26 +521,14 @@ function handleTypedNotificationTap(data: unknown): Promise<string> | void {
 
 /**
  * "Log today" (the daily reminder's `action: 'scan_expenses'`, lifecycle target
- * 'log'): the scanner when the user is Pro or has a free scan left, otherwise
- * quick add. Never a paywall — the scanner re-checks access for `from=log` and
- * falls back to quick add itself. Anonymous or missing sessions get quick add.
+ * 'log', streak reminders): the balance check-in, "What's in your account
+ * now?" (docs/audits/logging-deep-dive-2026-09-27). Never a paywall, and the
+ * check-in's own link hands over to quick add for anyone who'd rather log one
+ * spend. Resolves to where the tap went, for `notification_opened`.
  */
-async function openLogEntry(): Promise<LogEntryTarget> {
-  let uid: string | null = null;
-  try {
-    const { data } = await supabase.auth.getSession();
-    const u = data.session?.user;
-    uid = u && u.is_anonymous !== true ? u.id : null;
-  } catch {
-    uid = null;
-  }
-  const target = await resolveLogTarget(uid);
-  if (target === 'scanner') {
-    pushRoute('/scan-expenses?from=log' as Href, 'stashai:///scan-expenses?from=log');
-  } else {
-    requestQuickExpenseOpen();
-  }
-  return target;
+async function openLogEntry(): Promise<'check_in'> {
+  requestBalanceCheckInOpen('reminder');
+  return 'check_in';
 }
 
 // Prevent the splash screen from auto-hiding before asset loading is complete.
@@ -630,18 +624,29 @@ function UsernameGateMount() {
 export function VaultGatedEntryModals({
   quickExpenseVisible,
   quickSubscriptionVisible,
+  balanceCheckInSource,
   onCloseQuickExpense,
   onCloseQuickSubscription,
+  onCloseBalanceCheckIn,
 }: {
   quickExpenseVisible: boolean;
   quickSubscriptionVisible: boolean;
+  /** Where the open check-in came from; null while it is closed. */
+  balanceCheckInSource?: CheckInSource | null;
   onCloseQuickExpense: () => void;
   onCloseQuickSubscription: () => void;
+  onCloseBalanceCheckIn?: () => void;
 }) {
   const unlocked = useVaultUnlocked();
   return (
     <>
       <QuickExpenseModal visible={quickExpenseVisible} suspended={!unlocked} onClose={onCloseQuickExpense} />
+      <BalanceCheckInModal
+        visible={balanceCheckInSource != null}
+        source={balanceCheckInSource ?? 'link'}
+        suspended={!unlocked}
+        onClose={onCloseBalanceCheckIn ?? (() => {})}
+      />
       <QuickSubscriptionModal visible={quickSubscriptionVisible} suspended={!unlocked} onClose={onCloseQuickSubscription} />
     </>
   );
@@ -676,6 +681,8 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
   const quickExpenseVisibleRef = useRef(false);
   const [quickSubscriptionVisible, setQuickSubscriptionVisible] = useState(false);
   const quickSubscriptionVisibleRef = useRef(false);
+  // The balance check-in: non-null while open, holding where it came from.
+  const [balanceCheckInSource, setBalanceCheckInSource] = useState<CheckInSource | null>(null);
 
   // Keep a ref in sync so the shake callback (closure) always sees current value
   useEffect(() => {
@@ -709,6 +716,16 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
   useEffect(() => {
     return subscribeToQuickSubscriptionRequests(openQuickSubscription);
   }, [openQuickSubscription]);
+
+  // A second request while it is open keeps the first source (and the draft).
+  const openBalanceCheckIn = useCallback((source: CheckInSource) => {
+    clearBalanceCheckInOpenRequest();
+    setBalanceCheckInSource((current) => current ?? source);
+  }, []);
+
+  useEffect(() => {
+    return subscribeToBalanceCheckInRequests(openBalanceCheckIn);
+  }, [openBalanceCheckIn]);
 
   // AppsFlyer: start the SDK once the app is actually interactive, not at
   // module load, so nothing it does lands on the splash screen (whether it
@@ -1092,6 +1109,8 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
         quickSubscriptionVisible={quickSubscriptionVisible}
         onCloseQuickExpense={() => setQuickExpenseVisible(false)}
         onCloseQuickSubscription={() => setQuickSubscriptionVisible(false)}
+        balanceCheckInSource={balanceCheckInSource}
+        onCloseBalanceCheckIn={() => setBalanceCheckInSource(null)}
       />
       <RoundupToast />
       {/* An invite share with no username asks for one here (D17 moved the

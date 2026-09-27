@@ -26,7 +26,7 @@
  *     dropped, so it can never open inside whichever account signs in next.
  *   - An action tap (log today, quick add, weekly recap, rate, hours) carries
  *     no account data and opens for whoever signs in.
- * - "Log today" taps go to the log-entry target (scanner or quick add), never
+ * - "Log today" taps go to the log-entry target (the balance check-in), never
  *   a paywall.
  */
 
@@ -49,7 +49,7 @@ export interface TapDeps {
      */
     isAuthPending(): boolean;
     /** Opens the log-entry target and resolves to where it went. */
-    openLog(): Promise<'scanner' | 'quick_add'>;
+    openLog(): Promise<string>;
     openQuickAdd(): void;
     markWeeklyRecap(): void;
     openReview(): void;
@@ -262,7 +262,7 @@ export function createResponseHandler(deps: TapDeps): ResponseHandler {
         const route = decideNotificationRoute(data);
         switch (route.kind) {
             case 'log': {
-                let opened: Promise<'scanner' | 'quick_add'>;
+                let opened: Promise<string>;
                 try {
                     opened = deps.openLog();
                 } catch (err) {

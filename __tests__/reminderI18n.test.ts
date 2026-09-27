@@ -91,11 +91,19 @@ describe('reminder strings module', () => {
         expect(missing).toEqual([]);
     });
 
-    it('covers the reminder notification body used by both schedulers', () => {
+    // Both schedulers open the balance check-in, so both use its words, which
+    // constants/i18n/balanceCheckInStrings.ts owns.
+    it('gives both schedulers the check-in words, translated', () => {
         for (const file of ['lib/loggingReminder.ts', 'lib/notificationService.ts']) {
             const source = readFileSync(join(__dirname, '..', file), 'utf8');
-            expect(source).toContain("translateUiString('Log it in 10 seconds.')");
+            expect(source).toContain("translateUiString('What’s in your account now?')");
+            expect(source).toContain("translateUiString('Update it in 5 seconds.')");
+            expect(source).not.toContain('Log it in 10 seconds.');
         }
-        expect(REMINDER_UI_STRINGS).toContain('Log it in 10 seconds.');
+        expect(REMINDER_UI_STRINGS).not.toContain('Log it in 10 seconds.');
+        for (const code of NON_ENGLISH) {
+            expect(AUTO_TRANSLATIONS[code]?.['What’s in your account now?']).toBeTruthy();
+            expect(AUTO_TRANSLATIONS[code]?.['Update it in 5 seconds.']).toBeTruthy();
+        }
     });
 });

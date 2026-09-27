@@ -3,14 +3,15 @@
 // Daily logging reminder copy (UK activation, W4, 23 Sep 2026):
 //   - components/onboarding/ReminderStep.tsx: the last sign-up step, which sets
 //     up the 8:30pm reminder and offers "Allow notifications".
-//   - lib/loggingReminder.ts and lib/notificationService.ts: the reminder body
-//     and the reminder save errors.
+//   - lib/loggingReminder.ts: the reminder save errors. The notification's
+//     own words ("What’s in your account now?" / "Update it in 5 seconds.",
+//     since the tap opens the balance check-in) live in
+//     balanceCheckInStrings.ts.
 //   - app/logging-reminder.tsx: the reminder settings screen.
 //
 // English-source-keyed like every other module here (see autoStrings.ts for the
 // merge order). {time} stays verbatim in every language; it is filled after
-// translation at the call site. The notification title "What did you spend
-// today?" lives in onboardingSpendStrings.ts, "Daily logging reminder" in
+// translation at the call site. "Daily logging reminder" lives in
 // profileScreensStrings.ts (with "Notifications are off for Stash"), and
 // "Not now", "Back", "Saving…", "Open Settings" and "Please try again." in
 // earlier modules; none are redeclared here.
@@ -19,8 +20,6 @@ import type { LanguageCode } from './languages';
 
 /** Every English source string this module translates. */
 export const REMINDER_UI_STRINGS = [
-    // Notification body (lib/loggingReminder.ts, lib/notificationService.ts)
-    'Log it in 10 seconds.',
     // ReminderStep
     'We’ll remind you at {time} to log today.',
     'Want a reminder at {time} to log today?',
@@ -43,7 +42,6 @@ export const REMINDER_UI_STRINGS = [
 
 export const REMINDER_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
     ar: {
-        'Log it in 10 seconds.': 'سجّله في 10 ثوانٍ.',
         'We’ll remind you at {time} to log today.': 'سنذكّرك عند {time} لتسجيل مصروف اليوم.',
         'Want a reminder at {time} to log today?': 'هل تريد تذكيرًا عند {time} لتسجيل مصروف اليوم؟',
         'Allow notifications so the reminder shows on your lock screen. You can change the time in Profile.':
@@ -65,7 +63,6 @@ export const REMINDER_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, 
             'اسمح بالإشعارات من إعدادات جهازك لتصلك التذكيرات.',
     },
     de: {
-        'Log it in 10 seconds.': 'In 10 Sekunden erfasst.',
         'We’ll remind you at {time} to log today.': 'Wir erinnern dich um {time}, den heutigen Tag zu erfassen.',
         'Want a reminder at {time} to log today?': 'Möchtest du um {time} eine Erinnerung, den heutigen Tag zu erfassen?',
         'Allow notifications so the reminder shows on your lock screen. You can change the time in Profile.':
@@ -87,7 +84,6 @@ export const REMINDER_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, 
             'Erlaube Mitteilungen in den Geräteeinstellungen, um Erinnerungen zu erhalten.',
     },
     es: {
-        'Log it in 10 seconds.': 'Regístralo en 10 segundos.',
         'We’ll remind you at {time} to log today.': 'Te recordaremos a las {time} que registres lo de hoy.',
         'Want a reminder at {time} to log today?': '¿Quieres un recordatorio a las {time} para registrar lo de hoy?',
         'Allow notifications so the reminder shows on your lock screen. You can change the time in Profile.':
@@ -109,7 +105,6 @@ export const REMINDER_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, 
             'Permite las notificaciones en los ajustes del dispositivo para recibir recordatorios.',
     },
     fr: {
-        'Log it in 10 seconds.': 'Note-le en 10 secondes.',
         'We’ll remind you at {time} to log today.': 'Nous te rappellerons à {time} de noter tes dépenses du jour.',
         'Want a reminder at {time} to log today?': 'Veux-tu un rappel à {time} pour noter tes dépenses du jour ?',
         'Allow notifications so the reminder shows on your lock screen. You can change the time in Profile.':
@@ -131,7 +126,6 @@ export const REMINDER_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, 
             'Autorise les notifications dans les réglages de ton appareil pour recevoir les rappels.',
     },
     it: {
-        'Log it in 10 seconds.': 'Registralo in 10 secondi.',
         'We’ll remind you at {time} to log today.': 'Ti ricorderemo alle {time} di registrare la giornata.',
         'Want a reminder at {time} to log today?': 'Vuoi un promemoria alle {time} per registrare la giornata?',
         'Allow notifications so the reminder shows on your lock screen. You can change the time in Profile.':
@@ -153,7 +147,6 @@ export const REMINDER_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, 
             'Consenti le notifiche nelle impostazioni del dispositivo per ricevere i promemoria.',
     },
     nl: {
-        'Log it in 10 seconds.': 'Leg het vast in 10 seconden.',
         'We’ll remind you at {time} to log today.': 'We herinneren je om {time} eraan om vandaag bij te houden.',
         'Want a reminder at {time} to log today?': 'Wil je om {time} een herinnering om vandaag bij te houden?',
         'Allow notifications so the reminder shows on your lock screen. You can change the time in Profile.':
@@ -175,7 +168,6 @@ export const REMINDER_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, 
             'Sta meldingen toe in de instellingen van je apparaat om herinneringen te ontvangen.',
     },
     tr: {
-        'Log it in 10 seconds.': '10 saniyede kaydet.',
         'We’ll remind you at {time} to log today.': 'Bugünü kaydetmen için sana {time} saatinde hatırlatacağız.',
         'Want a reminder at {time} to log today?': 'Bugünü kaydetmen için {time} saatinde hatırlatma ister misin?',
         'Allow notifications so the reminder shows on your lock screen. You can change the time in Profile.':
