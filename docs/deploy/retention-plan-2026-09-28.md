@@ -7,6 +7,42 @@ assetlinks fingerprint), `5487a45f` (S3 reminder), `5136424b` (D3 quiet days),
 `f6a67a3a` (M5 screen on resume), `2cbd3825` (S4 one primary action), `466b48ff`
 (M3/M4 PostHog insights). Nothing below has touched prod unless it says so.
 
+## Your three commands (the only steps Claude's guard won't run)
+
+State at 27 Sep 23:35 UTC: the tips cron is off; `lifecycle-push` is live on its old version
+(v42) with its cron ON; 100400 is applied; `winback-monthly` v12 is live; the OTA is prepared.
+Run these from `/Users/ammad/Downloads/Projects/STASH_AI-retention` (on main, clean):
+
+```bash
+# 1. Site: needed before 1 Oct 20:00 UTC. That's when the first 28-Sep sign-ups hit their
+#    day-3 email, the only people linked to /log-today.
+rm -rf /tmp/site && rsync -a --exclude .git marketing-site/ /tmp/site/ && mkdir -p /tmp/site/.vercel \
+  && cp ../STASH_AI-main/marketing-site/.vercel/project.json /tmp/site/.vercel/ && (cd /tmp/site && vercel --prod --yes)
+curl -s -o /dev/null -w '%{http_code}\n' https://stashai.co.uk/log-today     # 200
+
+# 2. Lifecycle functions (pause the cron first, in SQL:
+#    select cron.alter_job((select jobid from cron.job where jobname='lifecycle-push'), active := false);)
+for f in lifecycle-push lifecycle-unsubscribe resend-webhook adhoc-email; do
+  supabase functions deploy $f --project-ref inilmwnucqhxdnznlidt --use-api || break
+done
+
+# 3. OTA (bundle from 1953ec76, includes the wallet check-in)
+npm run ota:publish -- '/Users/ammad/Downloads/Projects/STASH_AI-retention/dist/ota-QyzzvN' 'Check-in, quieter first days, reminder skips checked-in days'
+```
+After step 2, tell Claude "functions deployed". It can do the rest of §3.3 through the
+Supabase MCP, which the guard allows: the dry run must show `dry_run: true`, then it applies
+100450 and 100500, runs the cohort checks and the preview list, and re-enables the cron.
+Don't apply 100450 while the old lifecycle-push is live: it would fire d2_no_aha and
+email_d1_setup at almost every new user. To let Claude run the three commands itself
+instead, add Bash allow rules for `vercel --prod`, `supabase functions deploy` and
+`npm run ota:publish` in your Claude Code settings.
+
+**A1 creator-code probe (27 Sep 23:34 UTC):** `redeem_creator_promo_screened` ran end to end
+for internal account 647b28e0 and was rolled back (no rows left). It answered
+`already_pro` because of the all-Pro promo. Re-run the same probe after 1 Oct 04:00 UTC,
+once the promo-end reconcile has removed promo Pro and JSMCC has started. Expect
+`pending`/`confirmed`. Then do one real redemption in the app.
+
 ## Already done
 
 | Item | What happened |
@@ -87,8 +123,7 @@ select count(*) filter (where has_expense), count(*) filter (where has_daily_rem
 ```
 Read the dry-run list (§3.3 step 5), then re-enable the `lifecycle-push` cron yourself.
 
-**3. Stray cron.** `tips-announce-email-oneshot` (`0 12 9 9 *`) is still active and will fire
-again on 9 Sep 2027:
+**3. Stray cron: DONE 27 Sep 23:30 UTC** (`tips-announce-email-oneshot` set inactive). It was:
 ```sql
 select cron.alter_job(47, active := false);
 ```
