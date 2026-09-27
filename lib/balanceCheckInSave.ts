@@ -9,6 +9,7 @@ import { supabase } from './supabase';
 import { emitDashboardInvalidate } from './offlineEvents';
 import { Analytics, markActivatedOnce } from './analytics';
 import { bumpLoggingStreak } from './loggingStreak';
+import { cancelTodaysLoggingReminder } from './loggingReminder';
 import { cancelDailyCheckInReminder } from './notificationService';
 import { flushQueueSafe, getPendingCount } from './offlineQueue';
 import {
@@ -107,10 +108,12 @@ export async function saveBalanceCheckIn(
     await rememberCheckIn(userId);
     emitDashboardInvalidate('balance-checkin');
     // A check-in is the daily habit, so it keeps the logging streak alive and
-    // stands down tonight's one-off "nothing logged" reminder.
+    // stands down tonight's reminders: the one-off "nothing logged" one and
+    // today's daily one (the rest of the daily window stays).
     void bumpLoggingStreak(userId).catch(() => {});
     void markActivatedOnce('balance_checkin').catch(() => {});
     void cancelDailyCheckInReminder().catch(() => {});
+    void cancelTodaysLoggingReminder(userId).catch(() => {});
     try { Analytics.balanceCheckInSaved({ direction, source }); } catch { /* analytics never fails a save */ }
     return result;
 }

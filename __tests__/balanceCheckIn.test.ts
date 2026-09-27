@@ -45,6 +45,8 @@ jest.mock('../lib/offlineQueue', () => ({
     flushQueueSafe: (client: unknown) => mockFlush(client),
 }));
 jest.mock('../lib/notificationService', () => ({ cancelDailyCheckInReminder: () => mockCancelCheckIn() }));
+const mockCancelToday = jest.fn(async (_id: string) => {});
+jest.mock('../lib/loggingReminder', () => ({ cancelTodaysLoggingReminder: (id: string) => mockCancelToday(id) }));
 
 import {
     CHECK_IN_CATEGORIES,
@@ -72,6 +74,7 @@ beforeEach(async () => {
     mockInvalidate.mockClear();
     mockBumpStreak.mockClear();
     mockCancelCheckIn.mockClear();
+    mockCancelToday.mockClear();
     (Analytics.balanceCheckInSaved as jest.Mock).mockClear();
     (Analytics.balanceCheckInLabelled as jest.Mock).mockClear();
 });
@@ -144,6 +147,24 @@ describe('saveBalanceCheckIn', () => {
         expect(mockBumpStreak).toHaveBeenCalledWith('u1');
         expect(mockCancelCheckIn).toHaveBeenCalled();
         expect(Analytics.balanceCheckInSaved).toHaveBeenCalledWith({ direction: 'down', source: 'reminder' });
+    });
+
+    // One reminder per person per day: today's daily reminder stands down once
+    // the day has a check-in, including an unchanged balance (no row written).
+    it.each([
+        ['a drop', { data: { difference: -17.6, transaction_id: 'tx1' }, error: null }],
+        ['an unchanged balance', { data: { difference: 0 }, error: null }],
+    ])('cancels today\u2019s daily reminder after %s', async (_label, rpc) => {
+        mockRpc.mockResolvedValue(rpc);
+        await saveBalanceCheckIn('u1', 212.4, 'plan_card');
+        expect(mockCancelToday).toHaveBeenCalledTimes(1);
+        expect(mockCancelToday).toHaveBeenCalledWith('u1');
+    });
+
+    it('leaves the daily reminder alone when the save fails', async () => {
+        mockRpc.mockResolvedValue({ data: null, error: new Error('network') });
+        await expect(saveBalanceCheckIn('u1', 212.4, 'plan_card')).rejects.toThrow('network');
+        expect(mockCancelToday).not.toHaveBeenCalled();
     });
 
     it('has no row to label when nothing changed, but still counts as checked in today', async () => {

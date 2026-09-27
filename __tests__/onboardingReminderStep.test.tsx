@@ -53,7 +53,7 @@ jest.mock('expo-notifications', () => ({
     scheduleNotificationAsync: jest.fn().mockResolvedValue('scheduled'),
     cancelScheduledNotificationAsync: jest.fn().mockResolvedValue(undefined),
     getAllScheduledNotificationsAsync: jest.fn().mockResolvedValue([]),
-    SchedulableTriggerInputTypes: { DAILY: 'daily' },
+    SchedulableTriggerInputTypes: { DAILY: 'daily', DATE: 'date' },
 }));
 jest.mock('../context/AuthContext', () => ({ useAuth: () => mockAuth }));
 jest.mock('../lib/analytics', () => ({
@@ -315,10 +315,13 @@ describe('logging reminder settings screen', () => {
         getState.mockResolvedValue('quiet');
         const ui = await renderScreen();
         await pressSave(ui);
+        // One dated reminder per local day (lib/loggingReminder.ts), at 20:30.
         expect(schedule).toHaveBeenCalledWith(expect.objectContaining({
-            identifier: 'daily-log:u1',
-            trigger: { type: 'daily', hour: 20, minute: 30 },
+            identifier: expect.stringMatching(/^daily-log:u1:\d{4}-\d{2}-\d{2}$/),
+            trigger: { type: 'date', date: expect.any(Date) },
         }));
+        const first = (schedule.mock.calls[0][0] as { trigger: { date: Date } }).trigger.date;
+        expect([first.getHours(), first.getMinutes()]).toEqual([20, 30]);
         expect(mockBack).toHaveBeenCalled();
     });
 
@@ -340,7 +343,7 @@ describe('logging reminder settings screen', () => {
         await pressSave(ui);
 
         expect(requestFull).not.toHaveBeenCalled();
-        expect(schedule).toHaveBeenCalledWith(expect.objectContaining({ identifier: 'daily-log:u1' }));
+        expect(schedule).toHaveBeenCalledWith(expect.objectContaining({ identifier: expect.stringMatching(/^daily-log:u1:/) }));
         expect(await jest.requireActual('../lib/loggingReminder').loadLoggingReminder('u1'))
             .toEqual({ enabled: true, hour: 20, minute: 30, source: 'settings' });
         expect(cancelDailyCheckInReminder).toHaveBeenCalled();

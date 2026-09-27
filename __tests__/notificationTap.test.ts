@@ -416,6 +416,25 @@ describe('createResponseHandler', () => {
         ]);
     });
 
+    // The daily reminder is one notification per local day
+    // (lib/loggingReminder.ts reminderSlotId): the date suffix is not part of
+    // the owner.
+    it("reads the owner of one day's reminder, and never routes it for another account", async () => {
+        const { deps, tracked, setUser } = makeDeps();
+        const handler = createResponseHandler(deps);
+        handler.handle(response('daily-log:user-1:2026-09-28', 30, { action: 'scan_expenses' }), false);
+        await flushPromises();
+        expect(deps.openLog).toHaveBeenCalledTimes(1);
+        expect(tracked).toEqual([
+            { action: 'scan_expenses', kind: 'logging_reminder', cold_start: false, destination: 'scanner' },
+        ]);
+
+        setUser('user-2');
+        handler.handle(response('daily-log:user-1:2026-09-29', 31, { action: 'scan_expenses' }), false);
+        await flushPromises();
+        expect(deps.openLog).toHaveBeenCalledTimes(1);
+    });
+
     it('ignores responses without a notification request', () => {
         const { deps, tracked } = makeDeps();
         const handler = createResponseHandler(deps);

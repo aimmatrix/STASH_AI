@@ -6,6 +6,11 @@
  * never overrides a stored choice; Android never prompts from the default;
  * old-content reminders are rescheduled; the one-off check-in is cancelled.
  *
+ * The reminder is a rolling window of one-off notifications, one per local
+ * day (`daily-log:<uid>:<YYYY-MM-DD>`), so a day with a balance check-in gets
+ * none: one reminder per person per day, cancelled on save. The old repeating
+ * `daily-log:<uid>` is migrated away on the first restore.
+ *
  * Also pins lib/notificationService's push-token guard (W4 owns both): a token
  * is written only for a real session that is the user being registered.
  */
@@ -30,14 +35,25 @@ jest.mock('../lib/notificationPermission', () => ({
     ...jest.requireActual('../lib/notificationPermission'),
     syncNotificationStateToProfile: jest.fn(async () => undefined),
 }));
+// The newest balance check-in (server row or this device's record).
+const mockLastCheckIn = { value: null as string | null };
+jest.mock('../lib/balanceCheckIn', () => ({
+    ...jest.requireActual('../lib/balanceCheckIn'),
+    fetchLastCheckInAt: jest.fn(async () => mockLastCheckIn.value),
+}));
 
 import * as Notifications from 'expo-notifications';
 import { Analytics } from '../lib/analytics';
+import { fetchLastCheckInAt } from '../lib/balanceCheckIn';
 import {
     DEFAULT_REMINDER,
     REMINDER_CONTENT_VERSION,
+    REMINDER_TOP_UP_BELOW,
+    REMINDER_WINDOW_DAYS,
+    cancelTodaysLoggingReminder,
     ensureDefaultLoggingReminder,
     loadLoggingReminder,
+    reminderSlots,
     restoreLoggingReminder,
     saveLoggingReminder,
     syncLoggingReminderOnHome,
@@ -53,37 +69,110 @@ const requestPerms = Notifications.requestPermissionsAsync as jest.Mock;
 const schedule = Notifications.scheduleNotificationAsync as jest.Mock;
 const cancel = Notifications.cancelScheduledNotificationAsync as jest.Mock;
 const scheduled = Notifications.getAllScheduledNotificationsAsync as jest.Mock;
+const lastCheckIn = fetchLastCheckInAt as jest.Mock;
 
 const FULL = { status: 'granted', granted: true, ios: { status: 2 } };
 const QUIET = { status: 'undetermined', granted: false, ios: { status: 3 } };
 const NONE = { status: 'undetermined', granted: false, ios: { status: 0 } };
 const DENIED = { status: 'denied', granted: false, ios: { status: 1 } };
 
+// Monday 28 September 2026, noon, device-local. Only Date is faked.
+const NOW = new Date(2026, 8, 28, 12, 0);
+const TODAY = '2026-09-28';
+/** Local day key `offset` days from NOW. */
+const day = (offset: number) => {
+    const d = new Date(2026, 8, 28 + offset);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+const CURRENT = { title: 'What’s in your account now?', body: 'Update it in 5 seconds.', data: { action: 'scan_expenses', v: REMINDER_CONTENT_VERSION } };
+/** What the OS would return for this user's slots on the given day offsets. */
+const slots = (userId: string, offsets: number[], content: object = CURRENT) =>
+    offsets.map(offset => ({ identifier: `daily-log:${userId}:${day(offset)}`, content }));
+const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+type ScheduleRequest = { identifier: string; content: { title: string; body: string; data: unknown }; trigger: { type: string; date?: Date; hour?: number; minute?: number } };
+const requests = () => schedule.mock.calls.map(call => call[0] as ScheduleRequest);
+
 beforeEach(() => {
     jest.clearAllMocks();
+    jest.useFakeTimers({
+        now: NOW,
+        doNotFake: ['nextTick', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'queueMicrotask', 'hrtime', 'performance'],
+    });
     for (const key of Object.keys(storage)) delete storage[key];
     platform.OS = 'ios';
     getPerms.mockResolvedValue(FULL);
     requestPerms.mockResolvedValue(DENIED);
     scheduled.mockResolvedValue([]);
+    mockLastCheckIn.value = null;
     setActiveTranslationLanguage('en');
 });
+afterEach(() => jest.useRealTimers());
 
 describe('saveLoggingReminder', () => {
-    it('schedules the chosen local time every day with versioned content', async () => {
+    it('schedules the next 14 local days as one-off reminders with versioned content', async () => {
         await saveLoggingReminder('a', { enabled: true, hour: 21, minute: 15 });
-        expect(schedule).toHaveBeenCalledWith(expect.objectContaining({
-            identifier: 'daily-log:a',
-            trigger: { type: 'daily', hour: 21, minute: 15 },
-            content: expect.objectContaining({
+        const made = requests();
+        expect(REMINDER_WINDOW_DAYS).toBe(14);
+        expect(made).toHaveLength(REMINDER_WINDOW_DAYS);
+        expect(made.map(r => r.identifier)).toEqual(range(0, 13).map(offset => `daily-log:a:${day(offset)}`));
+        expect(made[0].trigger).toEqual({ type: 'date', date: new Date(2026, 8, 28, 21, 15) });
+        expect(made[13].trigger).toEqual({ type: 'date', date: new Date(2026, 9, 11, 21, 15) });
+        for (const r of made) {
+            // Never the old repeating trigger, which cannot skip a day.
+            expect(r.trigger.type).toBe('date');
+            expect(r.content).toEqual(expect.objectContaining({
                 title: 'What’s in your account now?',
                 body: 'Update it in 5 seconds.',
                 data: { action: 'scan_expenses', v: 3 },
-            }),
-        }));
+            }));
+        }
         expect(REMINDER_CONTENT_VERSION).toBe(3);
         expect(await loadLoggingReminder('a')).toEqual({ enabled: true, hour: 21, minute: 15 });
         expect(await loadLoggingReminder('b')).toBeNull();
+    });
+
+    it('skips today when the user already checked in today', async () => {
+        mockLastCheckIn.value = new Date(2026, 8, 28, 9, 30).toISOString();
+        await saveLoggingReminder('a', { enabled: true, hour: 21, minute: 15 });
+        expect(lastCheckIn).toHaveBeenCalledWith('a');
+        const ids = requests().map(r => r.identifier);
+        expect(ids).toHaveLength(REMINDER_WINDOW_DAYS - 1);
+        expect(ids).not.toContain(`daily-log:a:${TODAY}`);
+        expect(ids[0]).toBe(`daily-log:a:${day(1)}`);
+    });
+
+    it('a check-in yesterday does not skip today', async () => {
+        mockLastCheckIn.value = new Date(2026, 8, 27, 21, 0).toISOString();
+        await saveLoggingReminder('a', { enabled: true, hour: 21, minute: 15 });
+        expect(requests()[0].identifier).toBe(`daily-log:a:${TODAY}`);
+        expect(requests()).toHaveLength(REMINDER_WINDOW_DAYS);
+    });
+
+    it('skips today when today’s time has already passed', async () => {
+        await saveLoggingReminder('a', { enabled: true, hour: 11, minute: 59 });
+        const made = requests();
+        expect(made).toHaveLength(REMINDER_WINDOW_DAYS - 1);
+        expect(made[0]).toEqual(expect.objectContaining({
+            identifier: `daily-log:a:${day(1)}`,
+            trigger: { type: 'date', date: new Date(2026, 8, 29, 11, 59) },
+        }));
+    });
+
+    it('replaces what was there: the legacy DAILY repeat and old slots are cancelled before the window is scheduled', async () => {
+        scheduled.mockResolvedValue([
+            { identifier: 'daily-log:a', content: CURRENT },
+            ...slots('a', [0, 1, 2]),
+            ...slots('b', [0, 1]),
+            { identifier: 'daily_checkin', content: {} },
+        ]);
+        await saveLoggingReminder('a', { enabled: true, hour: 21, minute: 15 });
+        const cancelled = cancel.mock.calls.map(call => call[0]);
+        expect(cancelled).toEqual(expect.arrayContaining(['daily-log:a', ...slots('a', [0, 1, 2]).map(s => s.identifier)]));
+        expect(cancelled).not.toContain(`daily-log:b:${TODAY}`);
+        const firstSchedule = Math.min(...schedule.mock.invocationCallOrder);
+        const legacyCancel = cancel.mock.invocationCallOrder[cancelled.indexOf('daily-log:a')];
+        expect(legacyCancel).toBeLessThan(firstSchedule);
+        expect(requests()).toHaveLength(REMINDER_WINDOW_DAYS);
     });
 
     it('cancels the one-off daily check-in when the daily reminder is enabled', async () => {
@@ -95,7 +184,7 @@ describe('saveLoggingReminder', () => {
         getPerms.mockResolvedValue(QUIET);
         await saveLoggingReminder('a', { enabled: true, hour: 20, minute: 30 });
         expect(requestPerms).not.toHaveBeenCalled();
-        expect(schedule).toHaveBeenCalledTimes(1);
+        expect(schedule).toHaveBeenCalledTimes(REMINDER_WINDOW_DAYS);
     });
 
     it('asks once when nothing has been asked yet, and saves when allowed', async () => {
@@ -103,7 +192,7 @@ describe('saveLoggingReminder', () => {
         requestPerms.mockResolvedValueOnce(FULL);
         await saveLoggingReminder('a', { enabled: true, hour: 20, minute: 30 });
         expect(requestPerms).toHaveBeenCalledTimes(1);
-        expect(schedule).toHaveBeenCalledTimes(1);
+        expect(schedule).toHaveBeenCalledTimes(REMINDER_WINDOW_DAYS);
     });
 
     it('never prompts when prompt is false', async () => {
@@ -120,10 +209,26 @@ describe('saveLoggingReminder', () => {
         expect(schedule).not.toHaveBeenCalled();
     });
 
-    it('disabling persists the choice and cancels only this user reminder', async () => {
+    it('disabling persists the choice and cancels every one of this user’s reminders, and nobody else’s', async () => {
+        scheduled.mockResolvedValue([
+            { identifier: 'daily-log:a', content: CURRENT },
+            ...slots('a', range(0, 13)),
+            ...slots('b', [0, 1]),
+            // An id that merely starts with this user's id is someone else's.
+            { identifier: `daily-log:ab:${TODAY}`, content: CURRENT },
+        ]);
+        await saveLoggingReminder('a', { enabled: false, hour: 21, minute: 15 });
+        const cancelled = cancel.mock.calls.map(call => call[0]);
+        expect(cancelled.sort()).toEqual(['daily-log:a', ...slots('a', range(0, 13)).map(s => s.identifier)].sort());
+        expect(cancelled).not.toContain('daily_checkin');
+        expect(schedule).not.toHaveBeenCalled();
+        expect((await loadLoggingReminder('a'))?.enabled).toBe(false);
+    });
+
+    it('disabling still cancels the legacy repeat when the OS list cannot be read', async () => {
+        scheduled.mockRejectedValue(new Error('native'));
         await saveLoggingReminder('a', { enabled: false, hour: 21, minute: 15 });
         expect(cancel).toHaveBeenCalledWith('daily-log:a');
-        expect(cancel).not.toHaveBeenCalledWith('daily_checkin');
         expect((await loadLoggingReminder('a'))?.enabled).toBe(false);
     });
 
@@ -142,44 +247,149 @@ describe('saveLoggingReminder', () => {
     });
 });
 
+describe('reminderSlots (pure)', () => {
+    it('keeps the chosen local time on every day, across a clock change and a month end', () => {
+        // UK clocks go back on Sunday 25 October 2026; the window spans it.
+        const now = new Date(2026, 9, 20, 8, 0);
+        const made = reminderSlots({ hour: 20, minute: 30 }, now, false);
+        expect(made).toHaveLength(REMINDER_WINDOW_DAYS);
+        for (const [i, slot] of made.entries()) {
+            expect(slot.date.getHours()).toBe(20);
+            expect(slot.date.getMinutes()).toBe(30);
+            const expected = new Date(2026, 9, 20 + i);
+            expect(slot.date.getDate()).toBe(expected.getDate());
+            expect(slot.dayKey).toBe(`${expected.getFullYear()}-${String(expected.getMonth() + 1).padStart(2, '0')}-${String(expected.getDate()).padStart(2, '0')}`);
+        }
+        expect(made.at(-1)?.dayKey).toBe('2026-11-02');
+    });
+
+    it('leaves today out when checked in, or when its time is exactly now', () => {
+        expect(reminderSlots({ hour: 20, minute: 30 }, NOW, true)[0].dayKey).toBe(day(1));
+        expect(reminderSlots({ hour: 12, minute: 0 }, NOW, false)[0].dayKey).toBe(day(1));
+        expect(reminderSlots({ hour: 12, minute: 1 }, NOW, false)[0].dayKey).toBe(TODAY);
+    });
+});
+
+describe('cancelTodaysLoggingReminder', () => {
+    it('cancels only today’s slot for this user', async () => {
+        await cancelTodaysLoggingReminder('a');
+        expect(cancel.mock.calls).toEqual([[`daily-log:a:${TODAY}`]]);
+    });
+
+    it('never throws', async () => {
+        cancel.mockRejectedValueOnce(new Error('not found'));
+        await expect(cancelTodaysLoggingReminder('a')).resolves.toBeUndefined();
+    });
+
+    it('runs after a reschedule that is already under way, so today stays cancelled', async () => {
+        // The reschedule reads "not checked in" before the save lands.
+        let release: () => void = () => {};
+        lastCheckIn.mockImplementationOnce(() => new Promise<null>(resolve => { release = () => resolve(null); }));
+        const saving = saveLoggingReminder('a', { enabled: true, hour: 21, minute: 15 });
+        await new Promise(resolve => setImmediate(resolve));
+        const cancelling = cancelTodaysLoggingReminder('a');
+        release();
+        await Promise.all([saving, cancelling]);
+        const todayId = `daily-log:a:${TODAY}`;
+        const scheduledToday = schedule.mock.invocationCallOrder[requests().findIndex(r => r.identifier === todayId)];
+        const cancelledToday = cancel.mock.invocationCallOrder[cancel.mock.calls.findIndex(call => call[0] === todayId)];
+        expect(cancelledToday).toBeGreaterThan(scheduledToday);
+    });
+});
+
 describe('restoreLoggingReminder', () => {
     it('restores an opted-in reminder after sign-in without asking permission again', async () => {
         storage['logging-reminder:v1:a'] = JSON.stringify({ enabled: true, hour: 20, minute: 30 });
         await restoreLoggingReminder('a');
         expect(requestPerms).not.toHaveBeenCalled();
-        expect(schedule).toHaveBeenCalledTimes(1);
+        expect(schedule).toHaveBeenCalledTimes(REMINDER_WINDOW_DAYS);
         // A restore is not a user choice.
         expect(Analytics.loggingReminderSet).not.toHaveBeenCalled();
     });
 
-    it('reschedules an old-content reminder (no version) with the new content', async () => {
+    it('migrates the legacy DAILY repeat once: cancels it and schedules the dated window', async () => {
         storage['logging-reminder:v1:a'] = JSON.stringify({ enabled: true, hour: 21, minute: 0 });
-        scheduled.mockResolvedValue([{ identifier: 'daily-log:a', content: { data: { action: 'scan_expenses' } } }]);
+        scheduled.mockResolvedValue([{ identifier: 'daily-log:a', content: CURRENT }]);
+        await restoreLoggingReminder('a');
+        expect(cancel).toHaveBeenCalledWith('daily-log:a');
+        expect(requests().map(r => r.identifier)).toEqual(range(0, 13).map(offset => `daily-log:a:${day(offset)}`));
+        expect(requests().every(r => r.trigger.type === 'date' && r.identifier !== 'daily-log:a')).toBe(true);
+        // A restore is not a user choice (deliberate: see restoreLoggingReminder).
+        expect(Analytics.loggingReminderSet).not.toHaveBeenCalled();
+
+        // Once migrated, the next focus leaves it alone.
+        scheduled.mockResolvedValue(slots('a', range(0, 13)));
+        schedule.mockClear();
+        cancel.mockClear();
+        await restoreLoggingReminder('a');
+        expect(schedule).not.toHaveBeenCalled();
+        expect(cancel).not.toHaveBeenCalled();
+    });
+
+    it('reschedules an old-content window (no version) with the new content', async () => {
+        storage['logging-reminder:v1:a'] = JSON.stringify({ enabled: true, hour: 21, minute: 0 });
+        scheduled.mockResolvedValue(slots('a', range(0, 13), { data: { action: 'scan_expenses' } }));
         await restoreLoggingReminder('a');
         expect(schedule).toHaveBeenCalledWith(expect.objectContaining({
-            identifier: 'daily-log:a',
-            trigger: { type: 'daily', hour: 21, minute: 0 },
+            identifier: `daily-log:a:${TODAY}`,
+            trigger: { type: 'date', date: new Date(2026, 8, 28, 21, 0) },
             content: expect.objectContaining({ data: { action: 'scan_expenses', v: 3 } }),
         }));
-        // A restore is not a user choice (deliberate: see restoreLoggingReminder).
         expect(Analytics.loggingReminderSet).not.toHaveBeenCalled();
     });
 
-    it('leaves a current-content reminder alone', async () => {
+    it('leaves a current window alone, and reads no check-ins once today’s has gone', async () => {
         storage['logging-reminder:v1:a'] = JSON.stringify({ enabled: true, hour: 21, minute: 0 });
-        scheduled.mockResolvedValue([{ identifier: 'daily-log:a', content: { data: { action: 'scan_expenses', v: 3 } } }]);
+        scheduled.mockResolvedValue(slots('a', range(0, 13)));
         await restoreLoggingReminder('a');
+        expect(schedule).not.toHaveBeenCalled();
+        expect(cancel).not.toHaveBeenCalled();
+
+        // Today's already delivered (or cancelled): nothing to ask the server.
+        lastCheckIn.mockClear();
+        scheduled.mockResolvedValue(slots('a', range(1, 13)));
+        await restoreLoggingReminder('a');
+        expect(lastCheckIn).not.toHaveBeenCalled();
         expect(schedule).not.toHaveBeenCalled();
     });
 
-    // The daily repeat keeps the words it was scheduled with; a language
-    // change reaches it on the next Home focus (which calls restore).
+    it(`tops the window up when fewer than ${REMINDER_TOP_UP_BELOW} days are left`, async () => {
+        storage['logging-reminder:v1:a'] = JSON.stringify({ enabled: true, hour: 21, minute: 0 });
+        scheduled.mockResolvedValue(slots('a', range(0, REMINDER_TOP_UP_BELOW - 1)));
+        await restoreLoggingReminder('a');
+        expect(schedule).not.toHaveBeenCalled();
+
+        scheduled.mockResolvedValue(slots('a', range(0, REMINDER_TOP_UP_BELOW - 2)));
+        await restoreLoggingReminder('a');
+        expect(schedule).toHaveBeenCalledTimes(REMINDER_WINDOW_DAYS);
+        expect(requests().at(-1)?.identifier).toBe(`daily-log:a:${day(13)}`);
+    });
+
+    it('another user’s window does not count towards this one', async () => {
+        storage['logging-reminder:v1:a'] = JSON.stringify({ enabled: true, hour: 21, minute: 0 });
+        scheduled.mockResolvedValue(slots('b', range(0, 13)));
+        await restoreLoggingReminder('a');
+        expect(schedule).toHaveBeenCalledTimes(REMINDER_WINDOW_DAYS);
+        expect(requests().every(r => r.identifier.startsWith('daily-log:a:'))).toBe(true);
+    });
+
+    it('cancels only today’s reminder when the user checked in today somewhere else', async () => {
+        storage['logging-reminder:v1:a'] = JSON.stringify({ enabled: true, hour: 21, minute: 0 });
+        scheduled.mockResolvedValue(slots('a', range(0, 13)));
+        mockLastCheckIn.value = new Date(2026, 8, 28, 8, 0).toISOString();
+        await restoreLoggingReminder('a');
+        expect(cancel.mock.calls).toEqual([[`daily-log:a:${TODAY}`]]);
+        expect(schedule).not.toHaveBeenCalled();
+    });
+
+    // A scheduled notification keeps the words it was scheduled with; a
+    // language change reaches it on the next Home focus (which calls restore).
     it('reschedules in the new language after the app language changes', async () => {
         storage['logging-reminder:v1:a'] = JSON.stringify({ enabled: true, hour: 21, minute: 0 });
         await restoreLoggingReminder('a');
-        const english = schedule.mock.calls.at(-1)?.[0].content as { title: string; body: string };
+        const english = requests().at(-1)?.content as { title: string; body: string };
         expect(english).toEqual(expect.objectContaining({ title: 'What’s in your account now?', body: 'Update it in 5 seconds.' }));
-        scheduled.mockResolvedValue([{ identifier: 'daily-log:a', content: { ...english, data: { action: 'scan_expenses', v: REMINDER_CONTENT_VERSION } } }]);
+        scheduled.mockResolvedValue(requests().map(r => ({ identifier: r.identifier, content: r.content })));
         schedule.mockClear();
 
         await restoreLoggingReminder('a');
@@ -187,17 +397,17 @@ describe('restoreLoggingReminder', () => {
 
         setActiveTranslationLanguage('es');
         await restoreLoggingReminder('a');
-        expect(schedule).toHaveBeenCalledTimes(1);
-        const spanish = schedule.mock.calls[0][0] as { identifier: string; trigger: unknown; content: { title: string; body: string; data: unknown } };
-        expect(spanish.identifier).toBe('daily-log:a');
-        expect(spanish.trigger).toEqual({ type: 'daily', hour: 21, minute: 0 });
+        expect(schedule).toHaveBeenCalledTimes(REMINDER_WINDOW_DAYS);
+        const spanish = requests()[0];
+        expect(spanish.identifier).toBe(`daily-log:a:${TODAY}`);
+        expect(spanish.trigger).toEqual({ type: 'date', date: new Date(2026, 8, 28, 21, 0) });
         expect(spanish.content.body).not.toBe('Update it in 5 seconds.');
         expect(spanish.content.body).toBeTruthy();
         expect(spanish.content.title).not.toBe('What’s in your account now?');
         expect(spanish.content.data).toEqual({ action: 'scan_expenses', v: REMINDER_CONTENT_VERSION });
         expect(Analytics.loggingReminderSet).not.toHaveBeenCalled();
 
-        scheduled.mockResolvedValue([{ identifier: 'daily-log:a', content: spanish.content }]);
+        scheduled.mockResolvedValue(requests().map(r => ({ identifier: r.identifier, content: r.content })));
         schedule.mockClear();
         await restoreLoggingReminder('a');
         expect(schedule).not.toHaveBeenCalled();
@@ -205,9 +415,9 @@ describe('restoreLoggingReminder', () => {
 
     it('reschedules when only the title is in another language', async () => {
         storage['logging-reminder:v1:a'] = JSON.stringify({ enabled: true, hour: 21, minute: 0 });
-        scheduled.mockResolvedValue([{ identifier: 'daily-log:a', content: { title: 'Was hast du heute ausgegeben?', body: 'Update it in 5 seconds.', data: { action: 'scan_expenses', v: REMINDER_CONTENT_VERSION } } }]);
+        scheduled.mockResolvedValue(slots('a', range(0, 13), { title: 'Was hast du heute ausgegeben?', body: 'Update it in 5 seconds.', data: { action: 'scan_expenses', v: REMINDER_CONTENT_VERSION } }));
         await restoreLoggingReminder('a');
-        expect(schedule).toHaveBeenCalledTimes(1);
+        expect(schedule).toHaveBeenCalledTimes(REMINDER_WINDOW_DAYS);
     });
 
     it('does nothing when the reminder cannot be delivered', async () => {
@@ -233,8 +443,8 @@ describe('ensureDefaultLoggingReminder', () => {
         expect(requestPerms).toHaveBeenCalledTimes(1);
         expect(requestPerms).toHaveBeenCalledWith({ ios: { allowAlert: true, allowBadge: true, allowSound: true, allowProvisional: true } });
         expect(schedule).toHaveBeenCalledWith(expect.objectContaining({
-            identifier: 'daily-log:a',
-            trigger: { type: 'daily', hour: DEFAULT_REMINDER.hour, minute: DEFAULT_REMINDER.minute },
+            identifier: `daily-log:a:${TODAY}`,
+            trigger: { type: 'date', date: new Date(2026, 8, 28, DEFAULT_REMINDER.hour, DEFAULT_REMINDER.minute) },
         }));
         expect(await loadLoggingReminder('a')).toEqual({ enabled: true, hour: 20, minute: 30, source: 'default' });
         expect(Analytics.loggingReminderSet).toHaveBeenCalledWith({ enabled: true, source: 'default', state: 'quiet' });
@@ -244,14 +454,15 @@ describe('ensureDefaultLoggingReminder', () => {
         getPerms.mockResolvedValue(QUIET);
         expect(await ensureDefaultLoggingReminder('a', { askQuiet: true })).toBe('quiet');
         expect(requestPerms).not.toHaveBeenCalled();
-        expect(schedule).toHaveBeenCalledTimes(1);
+        expect(schedule).toHaveBeenCalledTimes(REMINDER_WINDOW_DAYS);
     });
 
     it('writes 20:30 only when nothing is stored', async () => {
         storage['logging-reminder:v1:a'] = JSON.stringify({ enabled: true, hour: 7, minute: 45 });
         await ensureDefaultLoggingReminder('a', { askQuiet: true });
         expect(await loadLoggingReminder('a')).toEqual({ enabled: true, hour: 7, minute: 45 });
-        expect(schedule).toHaveBeenCalledWith(expect.objectContaining({ trigger: { type: 'daily', hour: 7, minute: 45 } }));
+        // 07:45 today has passed at noon, so the window starts tomorrow.
+        expect(schedule).toHaveBeenCalledWith(expect.objectContaining({ trigger: { type: 'date', date: new Date(2026, 8, 29, 7, 45) } }));
     });
 
     it('never overrides a stored enabled:false', async () => {

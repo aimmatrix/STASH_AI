@@ -1,7 +1,15 @@
 /**
- * The daily "what's in your account now?" reminder: one local notification per
- * user, repeating at a time they chose (or 20:30 by default from the sign-up
- * reminder step).
+ * The daily "what's in your account now?" reminder, at a time the user chose
+ * (or 20:30 by default from the sign-up reminder step).
+ *
+ * Scheduled as a rolling window of one-off notifications, one per local day
+ * (`daily-log:<uid>:<YYYY-MM-DD>`) for the next REMINDER_WINDOW_DAYS, so a
+ * single day can be skipped: a day that already has a balance check-in gets
+ * no reminder. Saving a check-in cancels today's (cancelTodaysLoggingReminder),
+ * and every (re)schedule leaves today out once the user has checked in or its
+ * time has passed. Home tops the window up (restoreLoggingReminder). Before
+ * 2026-09-28 this was ONE repeating DAILY notification under `daily-log:<uid>`,
+ * which cannot skip a day; the first restore on this build replaces it.
  *
  * Permission vocabulary comes from lib/notificationPermission.ts. iOS
  * provisional ("quiet") permission can deliver, so it counts as allowed here:
@@ -14,6 +22,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import { Analytics } from './analytics';
+import { fetchLastCheckInAt, isToday } from './balanceCheckIn';
+import { localDayKey } from './firstDaysGate';
 import { translateUiString } from './i18n/translationStore';
 import {
     canDeliver,
@@ -43,8 +53,111 @@ export const DEFAULT_REMINDER = { hour: 20, minute: 30 } as const;
 /** lib/notificationService.ts ID.DAILY_CHECKIN, the one-off 8:30pm check-in. */
 const DAILY_CHECKIN_ID = 'daily_checkin';
 
+/**
+ * Days scheduled ahead, one notification each. iOS keeps at most 64 pending
+ * notifications for the whole app, so this stays far below that.
+ */
+export const REMINDER_WINDOW_DAYS = 14;
+/** Home tops the window up when fewer days than this are still scheduled. */
+export const REMINDER_TOP_UP_BELOW = 7;
+
 const key = (userId: string) => `logging-reminder:v1:${userId}`;
-const id = (userId: string) => `daily-log:${userId}`;
+/**
+ * The old repeating DAILY reminder's identifier. Nothing schedules it now; it
+ * is only found (to migrate) and cancelled. lib/notificationTap reads the
+ * owner out of both shapes.
+ */
+const legacyId = (userId: string) => `daily-log:${userId}`;
+/** One local day's reminder. */
+export const reminderSlotId = (userId: string, dayKey: string) => `${legacyId(userId)}:${dayKey}`;
+
+/** The day of one of this user's slots, or null for anything else (including the legacy repeat). */
+function slotDay(identifier: string, userId: string): string | null {
+    const prefix = `${legacyId(userId)}:`;
+    return identifier.startsWith(prefix) ? identifier.slice(prefix.length) : null;
+}
+
+function isUsersReminder(identifier: string, userId: string): boolean {
+    return identifier === legacyId(userId) || slotDay(identifier, userId) !== null;
+}
+
+/**
+ * Pure: the window's days and times, today first. Today is left out when the
+ * user has already checked in or its time has passed. Built from local
+ * calendar parts, so a clock change or a month end keeps the chosen time.
+ */
+export function reminderSlots(
+    time: { hour: number; minute: number },
+    now: Date,
+    checkedInToday: boolean,
+): { dayKey: string; date: Date }[] {
+    const slots: { dayKey: string; date: Date }[] = [];
+    for (let day = 0; day < REMINDER_WINDOW_DAYS; day += 1) {
+        const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() + day, time.hour, time.minute, 0, 0);
+        if (day === 0 && (checkedInToday || date.getTime() <= now.getTime())) continue;
+        slots.push({ dayKey: localDayKey(date), date });
+    }
+    return slots;
+}
+
+/**
+ * Every change to this user's scheduled reminders runs one at a time, so a
+ * check-in's "cancel today" can't land before a reschedule that read the
+ * check-ins just before it and puts today back.
+ */
+let pending: Promise<unknown> = Promise.resolve();
+function serial<T>(task: () => Promise<T>): Promise<T> {
+    const run = pending.then(task, task);
+    pending = run.catch(() => undefined);
+    return run;
+}
+
+/** Cancel this user's reminders: every dated slot the OS still holds, and the legacy repeat. */
+async function cancelUsersReminders(userId: string): Promise<void> {
+    const scheduled = await Notifications.getAllScheduledNotificationsAsync().catch(() => []);
+    const ids = new Set([legacyId(userId)]);
+    for (const entry of scheduled) if (isUsersReminder(entry.identifier, userId)) ids.add(entry.identifier);
+    for (const identifier of ids) await Notifications.cancelScheduledNotificationAsync(identifier).catch(() => {});
+}
+
+/**
+ * The one reschedule every path uses: cancel what this user has scheduled,
+ * then schedule the window from now. Throws when the OS refuses a schedule.
+ */
+function reconcileWindow(userId: string, time: { hour: number; minute: number }): Promise<void> {
+    return serial(async () => {
+        const now = new Date();
+        // Never throws; a failed read just means today is not skipped.
+        const checkedInToday = isToday(await fetchLastCheckInAt(userId), now);
+        await cancelUsersReminders(userId);
+        const content = {
+            ...reminderWords(),
+            sound: 'default',
+            // Routed at tap time (the balance check-in), so the action stays
+            // the same across content versions.
+            data: { action: 'scan_expenses', v: REMINDER_CONTENT_VERSION },
+        };
+        for (const slot of reminderSlots(time, now, checkedInToday)) {
+            await Notifications.scheduleNotificationAsync({
+                identifier: reminderSlotId(userId, slot.dayKey),
+                content,
+                trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: slot.date },
+            });
+        }
+    });
+}
+
+/**
+ * A balance check-in was saved: today has nothing left to ask. Cancels only
+ * today's slot; the rest of the window stays. Never throws.
+ */
+export async function cancelTodaysLoggingReminder(userId: string, now: Date = new Date()): Promise<void> {
+    try {
+        await serial(() => Notifications.cancelScheduledNotificationAsync(reminderSlotId(userId, localDayKey(now))));
+    } catch {
+        // already delivered, cancelled, or never scheduled
+    }
+}
 
 export async function loadLoggingReminder(userId: string): Promise<LoggingReminder | null> {
     const raw = await AsyncStorage.getItem(key(userId));
@@ -61,7 +174,7 @@ export async function loadLoggingReminder(userId: string): Promise<LoggingRemind
 }
 
 /**
- * The reminder's words in the current app language. An OS-scheduled repeat
+ * The reminder's words in the current app language. A scheduled notification
  * keeps the words it was scheduled with, so restore compares against this.
  */
 function reminderWords(): { title: string; body: string } {
@@ -85,20 +198,10 @@ async function persistReminder(
         // and denied can only be undone in Settings.
         if (!canDeliver(state) && opts.prompt && state === 'none') state = await requestFullPermission();
         if (!canDeliver(state)) throw new Error('Allow notifications in your device settings to receive reminders.');
-        await Notifications.scheduleNotificationAsync({
-            identifier: id(userId),
-            content: {
-                ...reminderWords(),
-                sound: 'default',
-                // Routed at tap time (scanner or quick add), so the action
-                // stays the same across content versions.
-                data: { action: 'scan_expenses', v: REMINDER_CONTENT_VERSION },
-            },
-            trigger: { type: Notifications.SchedulableTriggerInputTypes.DAILY, hour: value.hour, minute: value.minute },
-        });
+        await reconcileWindow(userId, value);
         // One reminder per user: the daily one replaces the one-off check-in.
         await Notifications.cancelScheduledNotificationAsync(DAILY_CHECKIN_ID).catch(() => {});
-    } else await Notifications.cancelScheduledNotificationAsync(id(userId));
+    } else await serial(() => cancelUsersReminders(userId));
     await AsyncStorage.setItem(key(userId), JSON.stringify(value));
     void syncNotificationStateToProfile(userId, { reminderMinutes: value.enabled ? value.hour * 60 + value.minute : null });
     if (opts.track) {
@@ -124,14 +227,19 @@ export async function saveLoggingReminder(
 }
 
 /**
- * Restore after sign-in (sign-out clears OS schedules) or after a content
- * change, without permission prompts. Only a stored, enabled reminder that
- * can deliver is touched; it is rescheduled when missing, on old content
- * (`data.v` other than REMINDER_CONTENT_VERSION), or when its words are in a
- * language the app no longer uses (Home calls this on focus, so a language
+ * Restore after sign-in (sign-out clears OS schedules), top up the window, or
+ * pick up a content change, without permission prompts. Home calls this on
+ * every focus, so it only reads what is scheduled unless something is off.
+ * Only a stored, enabled reminder that can deliver is touched; the window is
+ * rescheduled when fewer than REMINDER_TOP_UP_BELOW days are left (none after
+ * a sign-in), when the legacy DAILY repeat is still there (the one-time
+ * migration), on old content (`data.v` other than REMINDER_CONTENT_VERSION),
+ * or when its words are in a language the app no longer uses (so a language
  * change reaches the reminder on the next visit to Home). A title or body the
  * OS does not return is not treated as a mismatch, so a platform that omits
- * them cannot reschedule on every focus.
+ * them cannot reschedule on every focus. Otherwise, when today's reminder is
+ * still to come and the user has checked in today (on another device, say),
+ * only today's is cancelled.
  *
  * Departure from BUILD_SPEC §6 W4.1, which reschedules through
  * saveLoggingReminder (listed for the W11 runbook and user sign-off): a
@@ -145,14 +253,26 @@ export async function restoreLoggingReminder(userId: string): Promise<void> {
     const value = await loadLoggingReminder(userId);
     if (!value?.enabled || !canDeliver(await getNotificationPermissionState())) return;
     const scheduled = await Notifications.getAllScheduledNotificationsAsync();
-    const item = scheduled.find(entry => entry.identifier === id(userId));
-    const content = item?.content as { title?: unknown; body?: unknown; data?: unknown } | null | undefined;
-    const data = content?.data as { v?: unknown } | null | undefined;
+    const today = localDayKey();
     const words = reminderWords();
-    const staleWords = (typeof content?.title === 'string' && content.title !== words.title)
-        || (typeof content?.body === 'string' && content.body !== words.body);
-    if (!item || data?.v !== REMINDER_CONTENT_VERSION || staleWords) {
+    let legacy = false;
+    let stale = false;
+    const days: string[] = [];
+    for (const entry of scheduled) {
+        if (entry.identifier === legacyId(userId)) { legacy = true; continue; }
+        const day = slotDay(entry.identifier, userId);
+        if (day === null) continue;
+        if (day >= today) days.push(day);
+        const content = entry.content as { title?: unknown; body?: unknown; data?: unknown } | null | undefined;
+        const data = content?.data as { v?: unknown } | null | undefined;
+        if (data?.v !== REMINDER_CONTENT_VERSION
+            || (typeof content?.title === 'string' && content.title !== words.title)
+            || (typeof content?.body === 'string' && content.body !== words.body)) stale = true;
+    }
+    if (legacy || stale || days.length < REMINDER_TOP_UP_BELOW) {
         await persistReminder(userId, value, { prompt: false, track: false });
+    } else if (days.includes(today) && isToday(await fetchLastCheckInAt(userId))) {
+        await cancelTodaysLoggingReminder(userId);
     }
 }
 

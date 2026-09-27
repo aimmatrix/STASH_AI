@@ -17,8 +17,9 @@
  *   cold start with an expired token settles signed out, then the same account
  *   comes back on the next token refresh).
  * - Which account a held tap belongs to:
- *   - A logging reminder (`daily-log:<uid>`) names its owner and is only ever
- *     routed for that account.
+ *   - A logging reminder (`daily-log:<uid>:<YYYY-MM-DD>`, or the legacy
+ *     repeating `daily-log:<uid>`) names its owner and is only ever routed for
+ *     that account.
  *   - A server push (`data.type`: a card, goal, bill, friend...) names nobody
  *     but carries that account's ids. It is held only while this launch is
  *     still restoring the session (whose account it is for); once auth settles
@@ -161,10 +162,14 @@ function isThenable(value: unknown): value is PromiseLike<unknown> {
     return !!value && typeof (value as { then?: unknown }).then === 'function';
 }
 
-/** The account a logging reminder was scheduled for (`daily-log:<uid>`), or null for any other notification. */
+/**
+ * The account a logging reminder was scheduled for, or null for any other
+ * notification. One day's reminder is `daily-log:<uid>:<YYYY-MM-DD>`; the
+ * legacy repeating one is `daily-log:<uid>`.
+ */
 function reminderOwner(identifier: string): string | null {
     if (!identifier.startsWith(REMINDER_PREFIX)) return null;
-    const owner = identifier.slice(REMINDER_PREFIX.length);
+    const owner = identifier.slice(REMINDER_PREFIX.length).replace(/:\d{4}-\d{2}-\d{2}$/, '');
     return owner.length > 0 ? owner : null;
 }
 
