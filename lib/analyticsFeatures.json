@@ -84,6 +84,7 @@
     "signup_method_selected": "onboarding",
     "first_run_hero_shown": "onboarding",
     "first_run_hero_completed": "onboarding",
+    "first_home_visit": "onboarding",
     "activated": "onboarding",
     "sign_up": "auth",
     "sign_in": "auth",

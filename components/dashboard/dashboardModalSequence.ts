@@ -12,7 +12,8 @@ export interface DashboardModalBlockingState {
     subToastVisible: boolean;
     subModalVisible: boolean;
     billedModalVisible: boolean;
-    /** First-run hero modal (FirstRunTutorial) is on screen. */
+    /** Home's first visit is not stamped yet (there is no welcome screen; the
+     *  stamp resolves on the first render with a user). */
     firstRunHeroVisible: boolean;
     /** Coach-mark walkthrough requested or actively running. */
     walkthroughActive: boolean;

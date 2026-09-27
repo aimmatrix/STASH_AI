@@ -512,6 +512,10 @@ export const Analytics = {
   // first-run actually drives session-1 activation. Added 2026-06-17.
   firstRunHeroShown: () => track('first_run_hero_shown'),
   firstRunHeroCompleted: () => track('first_run_hero_completed'),
+  // Replaced the two hero events on 2026-09-27 when the welcome hero was cut:
+  // fires once per account per device, on its first Home visit. new_account =
+  // under 72h old (a reinstall on an older account also lands here).
+  firstHomeVisit: (props: { new_account: boolean }) => track('first_home_visit', props),
   firstWinsCardShown: (props: { initial_progress: number }) =>
     track('first_wins_card_shown', props),
   // 'runway' | 'goal' are the non-salary checklist's wins (see FirstWinsCard).

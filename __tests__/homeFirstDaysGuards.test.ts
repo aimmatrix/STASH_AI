@@ -1,8 +1,9 @@
 /**
  * __tests__/homeFirstDaysGuards.test.ts
  *
- * Quiet first days on Home (D5). An account under 72h gets no auto-popup
- * except the one-time hero. Every prompt is DEFERRED to day 3, not burned, so
+ * Quiet first days on Home (D5). An account under 72h gets no auto-popup: the
+ * one thing it is asked to do is log today's spending (sign-up's spend step,
+ * then the Add expense button). Every prompt is DEFERRED to day 3, not burned, so
  * each guard must sit before its latch or seen-stamp: a later edit that moves a
  * stamp above its guard would silently retire the prompt for every new account,
  * and nothing at runtime would say so. The Home screen is ~5,000 lines of
@@ -10,9 +11,11 @@
  * homeWidgetNudge.test.tsx pins its wiring.
  *
  * Also pinned here, from the W5 reviews:
- *   - the coach walkthrough keeps the spec's guard: only the hero arms it and
- *     never inside the first days (so a new account doesn't get it), and
- *     arming consumes the trigger so closing the tour can't re-arm it;
+ *   - there is no welcome hero and no coach-mark walkthrough on Home; the first
+ *     visit is stamped silently (seen-key + legacy tour marked seen) so the old
+ *     welcome tour cannot surface on day 3 either;
+ *   - the notification pre-prompt waits, in the first days, until the account
+ *     has logged some spending;
  *   - the dashboard hints wait out the first days without being marked seen;
  *   - a refresh (realtime transaction, pull-to-refresh) never opens a paywall;
  *   - the notification pre-prompt asks whoever the OS can still ask
@@ -85,35 +88,65 @@ describe('Home quiet first days (D5): each guard sits before its stamp', () => {
         expect(HOME).toMatch(/<RemindersOffBanner userId=\{user\.id\} hidden=\{notifPromptVisible \|\| inFirstDays\} \/>/);
     });
 
+    it('giveaway entry card', () => {
+        const guard = 'if (!user?.id || !isFocused || inFirstDays) return;';
+        const bankName = effectFrom(guard);
+        const giveaway = effectFrom(guard, bankName.at + guard.length);
+        expect(giveaway.body).toContain('isGiveawayEnabled()');
+        expect(giveaway.body).toContain('setGiveawayCardVisible(true)');
+        expect(giveaway.deps).toContain('inFirstDays');
+    });
+
     it('dashboard hints wait (enabled:false is never marked seen)', () => {
         expect(HOME).toMatch(/useFeatureNudge\(NUDGE_KEYS\.dashboardEditHint, \{[^}]*enabled: !inFirstDays,/);
         expect(HOME).toMatch(/useFeatureNudge\(NUDGE_KEYS\.heroColourHintV1, \{[^}]*enabled: [^,}]*&& !inFirstDays,/);
     });
 });
 
-describe('coach walkthrough: the spec guard, one shot', () => {
-    it('only the hero arms it, and never in the first days', () => {
-        const e = effectFrom('if (!heroJustCompleted || !user?.id || inFirstDays) return;');
-        expect(e.deps).toContain('heroJustCompleted');
-        expect(e.deps).toContain('inFirstDays');
-        expect(HOME).toMatch(/setFirstRunReadyUserId\(user\.id\);[\s\S]{0,700}?if \(!inFirstDays\) setHeroJustCompleted\(true\);/);
+describe('first visit: no welcome hero, no walkthrough', () => {
+    it('Home mounts neither the hero nor the coach-mark walkthrough', () => {
+        expect(HOME).not.toContain('FirstRunTutorial');
+        expect(HOME).not.toContain('<CoachMarks');
+        expect(HOME).not.toContain('setWalkthroughActive');
     });
 
-    it('arming consumes the trigger before the tour opens', () => {
-        const e = effectFrom('if (!heroJustCompleted || !user?.id || inFirstDays) return;');
-        const consumed = e.body.indexOf('setHeroJustCompleted(false);');
-        const opened = e.body.indexOf('setWalkthroughActive(true);');
-        expect(consumed).toBeGreaterThan(-1);
-        expect(opened).toBeGreaterThan(consumed);
+    it('stamps the first visit silently, then releases the first-run blocker', () => {
+        const e = effectFrom("const key = dashboardTutorialSeenKey(userId);");
+        // Only storage is awaited; the legacy tour write is new-account-only and
+        // fire-and-forget (a network upsert with no timeout must never hold the
+        // blocker). The release sits OUTSIDE the not-seen branch, so an account
+        // that has already been stamped is released too, never blocked forever.
+        expect(e.body).toMatch(
+            /if \(seen !== '1'\) \{\s*await AsyncStorage\.setItem\(key, '1'\)\.catch\(\(\) => \{\}\);[\s\S]*?if \(inFirstDays\) void markTourSeen\(userId, 'acted'\)\.catch\(\(\) => \{\}\);\s*\}\s*if \(!cancelled\) setFirstRunReadyUserId\(userId\);/,
+        );
+        expect(e.body).not.toContain('await markTourSeen');
     });
 
-    it('no day-3 re-arm: nothing stores an owed walkthrough', () => {
-        expect(HOME).not.toContain('walkthroughOwedKey');
-        expect(HOME).not.toContain('coach-walkthrough-owed');
+    it('Reset feature tips no longer promises a dashboard tour', () => {
+        const SECURITY = readFileSync(join(__dirname, '..', 'app', 'profile', 'app-security.tsx'), 'utf8');
+        expect(SECURITY).not.toContain('replay the dashboard tour');
+        expect(SECURITY).not.toContain('stash_coach_walkthrough_v1_');
     });
 });
 
 describe('notification pre-prompt eligibility', () => {
+    it('waits for the first logged spend in the first days', () => {
+        expect(HOME).toContain('const notifAskWaitsForFirstLog = inFirstDays && !hasLoggedSpending;');
+        const e = effectFrom("if (!user?.id) { setNotifPromptPending(false); return; }");
+        const wait = e.body.indexOf('if (notifAskWaitsForFirstLog) return;');
+        expect(wait).toBeGreaterThan(-1);
+        expect(wait).toBeLessThan(e.body.indexOf('getPrepromptState()'));
+        expect(e.deps).toContain('notifAskWaitsForFirstLog');
+    });
+
+    it('queues the ask at most once per account per mount', () => {
+        const e = effectFrom("if (!user?.id) { setNotifPromptPending(false); return; }");
+        const once = e.body.indexOf('if (notifAskQueuedForRef.current === user.id) return;');
+        expect(once).toBeGreaterThan(-1);
+        expect(once).toBeLessThan(e.body.indexOf('getPrepromptState()'));
+        expect(e.body).toMatch(/notifAskQueuedForRef\.current = userId;\s*setNotifPromptPending\(true\);/);
+    });
+
     it('asks whoever the OS can still ask, after the snooze check', () => {
         const e = effectFrom("if (!user?.id) { setNotifPromptPending(false); return; }");
         const due = e.body.indexOf('if (!isPrepromptDue(state)) return;');

@@ -15,7 +15,6 @@
 // headerShown:false, SafeAreaView, own back button (every pushed screen needs
 // one — recurring regression in this repo).
 
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Stack } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { ArrowLeft, ChevronRight } from 'lucide-react-native';
@@ -164,16 +163,9 @@ export default function AppSecurityScreen() {
         if (!user?.id) return;
         await resetAllNudges(user.id);
         await resetWhatsNew();
-        // CoachMarks + first-run hero use device-local keys that
-        // resetAllNudges does not touch. Clear them so QA can
-        // replay the dashboard tour after a freeze or copy change.
-        await AsyncStorage.multiRemove([
-            `stash_coach_walkthrough_v1_${user.id}`,
-            `stash_dashboard_tutorial_v2_${user.id}`,
-        ]).catch(() => {});
         Alert.alert(
             'Tips reset',
-            'All in-app feature tips will show again the next time you visit those screens. Fully close and reopen the app to replay the dashboard tour.',
+            'All in-app feature tips will show again the next time you visit those screens.',
         );
     };
 

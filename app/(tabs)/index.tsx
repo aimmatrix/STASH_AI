@@ -11,7 +11,7 @@ import { useRouter, type Href } from 'expo-router';
 import { pushSolonCall } from '@/lib/solonCallRoute';
 import { AlertCircle, AlertTriangle, ChevronRight, Coins, CreditCard, FileText, Info, Lock, Minus, Pencil, Plus, ScanLine, SlidersHorizontal, Star, Target, Timer, TrendingUp, Upload, Wallet, WifiOff, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, Alert, AppState, Dimensions, InteractionManager, Modal, RefreshControl, ScrollView, StyleSheet, type GestureResponderEvent, View } from 'react-native';
+import { AccessibilityInfo, Alert, AppState, InteractionManager, Modal, RefreshControl, ScrollView, StyleSheet, type GestureResponderEvent, View } from 'react-native';
 // Reanimated drives the edit-mode widget layout/exit transitions per the idiom
 // already used in app/solon-call.tsx. (The alias predates the removal of the
 // RN Animated windfall pulse, kept for diff hygiene.)
@@ -36,7 +36,6 @@ import { useFeatureNudge } from '../../hooks/useFeatureNudge';
 import { NUDGE_KEYS } from '../../lib/featureNudges';
 import { AUTOMATIC_WIDGET_IDS, getWidgetMeta } from '../../lib/dashboardWidgets';
 import type { DashboardWidgetId } from '../../lib/dashboardWidgets';
-import { hasStringKey, type StringKey } from '../../constants/i18n/strings';
 import { DashboardEditRow } from '../../components/DashboardEditRow';
 // NOTE (bug-244): a single GestureHandlerRootView already wraps the whole app
 // in app/_layout.tsx. Nesting another one inside a tab screen on RN new arch
@@ -78,7 +77,6 @@ import { SubscriptionToast } from '../../components/SubscriptionToast';
 import SwipeQueue from '../../components/SwipeQueue';
 import { dashboardTutorialSeenKey } from '../../components/DashboardTutorial';
 import { PENDING_CHALLENGE_INVITE_KEY } from '../join-challenge/[code]';
-import { FirstRunTutorial } from '../../components/FirstRunTutorial';
 import GetMoneyCard from '../../components/GetMoneyCard';
 import IncomeModeCatchUpCard from '../../components/IncomeModeCatchUpCard';
 import RunwayWidget from '../../components/RunwayWidget';
@@ -87,12 +85,10 @@ import { isFeatureInNav } from '../../lib/featureGates';
 import { FirstWinsCard } from '../../components/FirstWinsCard';
 import { SolonCallCard } from '../../components/SolonCallCard';
 import { PmfSurveyModal, type PmfSurveyResult } from '../../components/PmfSurveyModal';
-import { CoachMarks, type CoachStep, type EnsureVisibleHints } from '../../components/CoachMarks';
-import { isUsableSpotlightRect, isWellFramedRect, scrollYToRevealRect } from '../../lib/coachMarkGeometry';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { useTranslation } from '../../context/LanguageContext';
 import { useIncomeMode } from '../../hooks/useIncomeMode';
-import { effectiveIncomeMode, hasPaydayFraming } from '../../lib/incomeMode';
+import { effectiveIncomeMode } from '../../lib/incomeMode';
 import { FeatureTourModal, type FeatureTourCloseReason, type TourSlide } from '../../components/FeatureTourModal';
 import { BankNameSheet } from '../../components/BankNameSheet';
 import { buildWhatsStashDoesDeck, buildWhatsStashDoesSlides } from '../../lib/whatsStashDoesSlides';
@@ -357,9 +353,8 @@ export default function DashboardScreen() {
   const { goals, refetch: refetchGoals, addSavings } = useGoals();
   const { activities, categorySpending, loading: feedLoading, error: feedError, refetch: refetchFeed } = useActivityFeed();
   const { currencyCode, currencySymbol, conversionVersion } = useCurrency();
-  // tm() = mode-aware translate: swaps payday-shaped copy for non-salary users.
-  const { t, tm } = useTranslation();
-  const { incomeMode, isNonSalary } = useIncomeMode();
+  const { t } = useTranslation();
+  const { incomeMode } = useIncomeMode();
   const { isUk, regionResolved } = useUserRegion();
   const reviewCurrencyCode = getReviewCurrencyCode(currencyCode, isUk);
   const reviewCurrencySymbol = SUPPORTED_CURRENCIES[reviewCurrencyCode]?.symbol ?? currencySymbol;
@@ -374,190 +369,10 @@ export default function DashboardScreen() {
   const aiWhisperRef = useRef<AIWhisperRef>(null);
   const router = useRouter();
 
-  // Guided coach-mark walkthrough — spotlights the real Safe-to-Spend ring,
-  // AI Whisper, + button, and (push-notif-batch U4c) the dashboard customize
-  // button after the hero. Refs are measured live by CoachMarks.
-  const heroRef = useRef<View>(null);
-  // Step 1 spotlights the RING, not the whole hero block. The hero rect swallows
-  // the balance pill, both side buttons and the pots line — four things lit at
-  // once, against the tutorial's "exactly one hero moment" rule — and its
-  // rounded-rect hole never sits concentric with the circle inside it.
-  const ringRef = useRef<View>(null);
-  const whisperRef = useRef<View>(null);
-  const fabRef = useRef<View>(null);
-  const customizeRef = useRef<View>(null);
-  const dashboardScrollRef = useRef<ScrollView>(null);
-  const dashboardScrollYRef = useRef(0);
-  const [walkthroughActive, setWalkthroughActive] = useState(false);
-  const walkthroughActiveRef = useRef(false);
-  // A user id is recorded only after persisted storage confirms the hero was
-  // already seen, or after FirstRunTutorial completes. Until then the hero is
-  // conservatively treated as blocking so secondary prompts cannot race it.
+  // A user id is recorded only after persisted storage confirms this account's
+  // first dashboard visit has been stamped (see the effect below). Until then
+  // secondary prompts treat the first run as blocking so they cannot race it.
   const [firstRunReadyUserId, setFirstRunReadyUserId] = useState<string | null>(null);
-  // Tutorial redesign (2026-08-13, "Stash Tutorial Artboards"). Kinetic copy:
-  // titles ≤ 5 words, bodies ≤ 2 lines. Step ORDER matters — the + FAB is step 2
-  // because it is absolutely positioned and therefore always framable, while the
-  // Daily insight card (step 3) is the one that has to be scrolled up first.
-  // That is the step that used to freeze.
-  //
-  // Radii are the TARGET's own radius; the overlay adds SPOT_PAD to keep the
-  // cutout concentric (ring 999 → circle, FAB 30 on a 60px button → circle,
-  // insight card 16 → 26, customise button 12 → 22).
-  const isStretch = !!data?.isStretchMode;
-  const stretchDays = data?.stretchHorizonDays ?? 30;
-  const stretchBalance = formatMoney(data?.totalBalance ?? 0, currencyCode);
-  // ── Which "no payday" signal drives tutorial copy? ────────────────────────
-  // Two INDEPENDENT facts, and payday-shaped wording is wrong if either holds:
-  //   · data.isStretchMode — the MATH has no payday. shouldUseStretchMode() is
-  //     "irregular pay_frequency AND no income estimate", so the ring divides a
-  //     pot by a horizon instead of counting down to a date.
-  //   · useIncomeMode().isNonSalary — the user TOLD us money doesn't arrive as
-  //     a paycheck (pocket money, student loan, gigs, benefits, nothing regular).
-  // They disagree legitimately in BOTH directions: a student on a known monthly
-  // loan is non-salary with payday-shaped math; a freelancer who answered "job"
-  // but has an irregular frequency is salary-declared with stretch math.
-  //
-  // The bug this replaces: one chip list mixed them. Chip 1 came from tm()
-  // (persona) while chip 2 branched on stretch (math), so a stretch-mode user
-  // could be handed "What can I safely spend before my next payday?" about a
-  // number the app computed precisely BECAUSE it has no payday to count to.
-  const hasPayday = hasPaydayFraming({ isStretchMode: isStretch, isNonSalary });
-  // Like tm(), but treats stretch math as "no payday" too. Same __nosalary
-  // naming convention, same fall-through when a key has no variant.
-  const tp = useCallback(
-    (key: StringKey): string => {
-      if (hasPayday) return t(key);
-      const variant = `${key}__nosalary`;
-      return hasStringKey(variant) ? t(variant) : t(key);
-    },
-    [hasPayday, t],
-  );
-  const coachSteps = useMemo<CoachStep[]>(() => [
-    {
-      targetRef: ringRef,
-      radius: 999,
-      title: t('coach_step_ring_title'),
-      // Step 1 explains the number INSIDE the ring, so its top-level split is
-      // the ring's own split (stretch math vs payday math), not the persona.
-      // Within the payday branch, tm() then softens "payday" → "your next money
-      // lands" for someone who told us they don't get a paycheck.
-      body: isStretch
-        // Placeholder, not concatenation, so the lookup key stays stable
-        // regardless of the user's balance.
-        ? t('coach_step_ring_body_stretch').replace('{amount}', stretchBalance)
-        : tm('coach_step_ring_body'),
-    },
-    {
-      targetRef: fabRef,
-      radius: 30,
-      title: t('coach_step_log_title'),
-      body: t('coach_step_log_body'),
-    },
-    {
-      targetRef: whisperRef,
-      radius: 16,
-      title: t('coach_step_insight_title'),
-      body: t('coach_step_insight_body'),
-      // Never-freeze state: if the card is hidden or cannot be framed, the step
-      // degrades to a centered card that still teaches, plus this one quiet
-      // line. No error icon, no apology.
-      fallbackCaption: t('coach_step_insight_caption'),
-    },
-    {
-      // FIX (push-notif-batch U4c): spotlights the SlidersHorizontal customize
-      // button. New step appended to the array only — CoachMarks' seen-state
-      // (SEEN_KEY in components/CoachMarks.tsx) is a single per-user boolean
-      // gating the WHOLE walkthrough, not versioned by step count/content, so
-      // this cannot replay the tour for users who already completed it; it
-      // only appears for users still going through a fresh run.
-      targetRef: customizeRef,
-      radius: 12,
-      title: t('coach_step_customise_title'),
-      body: t('coach_step_customise_body'),
-    },
-    {
-      // Finale — no spotlight (centered card). Tapping a chip drops the user
-      // into a live coach answer in their own numbers: the aha moment.
-      title: t('coach_finale_title'),
-      body: t('coach_finale_body'),
-      chips: [
-        // tp(), not tm(): a stretch-mode user has no payday to spend "before",
-        // whatever they answered about how money reaches them.
-        tp('coach_chip_safe_spend'),
-        // The one chip written in the user's ACTUAL numbers — the artboard's
-        // hero beat. Only stretch mode HAS a horizon to divide by, so the
-        // "make it last" question is gated on the math; everyone else gets the
-        // split question, payday-shaped only when they really have a payday.
-        isStretch
-          ? t('coach_chip_stretch_last')
-              .replace('{amount}', stretchBalance)
-              .replace('{days}', String(stretchDays))
-          : tp('coach_chip_split_pay'),
-        translateUiString('Can I afford a night out this weekend?'),
-      ],
-      onChipPress: (chip: string, index: number) => {
-        try { Analytics.coachFinaleChipTapped({ chip, position: index + 1 }); } catch { /* best-effort */ }
-        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-        router.push(`/assistant/atlas?ask=${encodeURIComponent(translateUiString(chip))}` as Href);
-      },
-    },
-  ], [router, tm, t, tp, isStretch, stretchBalance, stretchDays]);
-  // Frame the next spotlight target before the overlay measures it.
-  //
-  // The old version bailed as soon as the rect was "usable" — 32px of a card
-  // peeking over the tab bar counted, so the tour lit a sliver and clamped the
-  // tooltip on top of it. It now asks whether the hole AND its card both fit in
-  // the safe band (isWellFramedRect) and, when they don't, centres the pair as
-  // one group. The scroll always completes BEFORE the measure; the old bug
-  // measured mid-flight.
-  const ensureCoachTargetVisible = useCallback(async (
-    targetRef: React.RefObject<View | null>,
-    hints?: EnsureVisibleHints,
-  ) => {
-    const node = targetRef.current;
-    if (!node || typeof node.measureInWindow !== 'function') return;
-    const { width: screenW, height: screenH } = Dimensions.get('window');
-    const safe = hints?.safe ?? { top: 0, bottom: 0 };
-    const tooltipH = hints?.tooltipH ?? 200;
-    await new Promise<void>((resolve) => {
-      let settled = false;
-      const done = () => {
-        if (settled) return;
-        settled = true;
-        resolve();
-      };
-      const watchdog = setTimeout(done, 700);
-      try {
-        node.measureInWindow((x, y, w, h) => {
-          const rect = { x, y, w, h };
-          const alreadyFramed = isUsableSpotlightRect(rect, screenW, screenH)
-            && isWellFramedRect(rect, screenH, safe, tooltipH);
-          if (alreadyFramed || !dashboardScrollRef.current) {
-            clearTimeout(watchdog);
-            done();
-            return;
-          }
-          const nextY = scrollYToRevealRect(rect, dashboardScrollYRef.current, screenW, screenH, {
-            safe,
-            tooltipH,
-          });
-          if (nextY == null) {
-            clearTimeout(watchdog);
-            done();
-            return;
-          }
-          dashboardScrollRef.current.scrollTo({ y: nextY, animated: true });
-          setTimeout(() => {
-            clearTimeout(watchdog);
-            done();
-          }, 380);
-        });
-      } catch {
-        clearTimeout(watchdog);
-        done();
-      }
-    });
-  }, []);
   const [shakePromptVisible, setShakePromptVisible] = useState(false);
   // The widget nudge CARD renders inside the ScrollView, where it belongs in
   // the feed; its how-to sheet is an overlay and must sit at the screen root,
@@ -584,6 +399,9 @@ export default function DashboardScreen() {
   const [notifPromptVisible, setNotifPromptVisible] = useState(false);
   // Eligible-and-waiting: see `notifPromptPending` in dashboardModalSequence.ts.
   const [notifPromptPending, setNotifPromptPending] = useState(false);
+  // The account whose notification ask was queued this mount (see the
+  // eligibility effect), so a re-run can never queue it a second time.
+  const notifAskQueuedForRef = useRef<string | null>(null);
   // Back-to-school MacBook Neo giveaway (docs/GIVEAWAY_BTS_2026.md). Deliberately
   // NOT wired into `refreshing`: a background fetch sharing that flag wedges the
   // pull-to-refresh spinner. Failures are silent — the giveaway is never the
@@ -615,23 +433,23 @@ export default function DashboardScreen() {
   // tourVisibleRef/whatsNewVisibleRef so the survey never stacks on another modal.
   const [pmfVisible, setPmfVisible] = useState(false);
   const pmfVisibleRef = useRef(false);
-  const { user, nickname } = useAuth();
-  // Quiet first days (D5): accounts under 72h get no tours, walkthrough, roast,
-  // coach-style, auto weekly recap, bank-name sheet, shake prompt or dashboard
-  // hints. Each guard below sits BEFORE its latch or seen-stamp, so the prompt
-  // is deferred to day 3, not burned. The walkthrough is the exception: only
-  // the day-0 hero arms it, so a new account never gets it (spec guard).
-  // __tests__/homeFirstDaysGuards.test.ts pins every guard.
+  const { user } = useAuth();
+  // Quiet first days (D5): accounts under 72h get no tours, roast, coach-style,
+  // auto weekly recap, bank-name sheet, shake prompt, giveaway or dashboard
+  // hints, and the notification ask waits for their first logged spend. Each
+  // guard below sits BEFORE its latch or seen-stamp, so the prompt is deferred
+  // to day 3, not burned. The one thing a new account is asked to do is log
+  // today's spending. __tests__/homeFirstDaysGuards.test.ts pins every guard.
   const inFirstDays = useInFirstDays();
+  // Expenses are stored negative (the same test the daily check-in uses below).
+  // A first-days account has only a handful of rows, so the latest three are
+  // enough to tell whether it has logged any spending yet.
+  const hasLoggedSpending = (data?.recentTransactions ?? []).some((tx) => tx.amount < 0);
+  const notifAskWaitsForFirstLog = inFirstDays && !hasLoggedSpending;
   // incomeMode only changes the DEFAULT layout — non-salary users lead with the
   // runway + top-goal widgets, and mode `none` also hides income-centric ones.
   // A customised layout is untouched; it gets the one-time offer below instead.
   const dashboardLayout = useDashboardLayout(user?.id ?? null, incomeMode);
-  const whisperHidden = dashboardLayout.isHidden('aiWhisper');
-  const walkthroughSteps = useMemo(
-    () => (whisperHidden ? coachSteps.filter((s) => s.targetRef !== whisperRef) : coachSteps),
-    [coachSteps, whisperHidden],
-  );
 
   // Automatic prompts have their own contextual slot; Edit only orders widgets.
   const displayOrder = dashboardLayout.visibleOrder;
@@ -862,18 +680,31 @@ export default function DashboardScreen() {
     setCardAlertsFetchFailed(false);
   }, [user?.id]);
 
-  // Resolve the persisted first-run flag. A missing flag deliberately keeps the
-  // blocker active until FirstRunTutorial calls onDone.
+  // Resolve the persisted first-run flag. There is no welcome screen any more
+  // (the one thing a new account is asked to do is log today's spending), so a
+  // first visit is stamped straight away. A NEW account also gets the legacy
+  // welcome tour marked seen, so it doesn't land on day 3 either; an older
+  // account on a new device keeps whatever tour state it had. The tour write
+  // is fire-and-forget: it is a network upsert with no timeout, and the
+  // blocker (every secondary prompt waits on it) must only wait for storage.
   useEffect(() => {
     if (!user?.id) return;
     const userId = user.id;
     let cancelled = false;
-    AsyncStorage.getItem(dashboardTutorialSeenKey(userId))
-      .then((seen) => {
-        if (!cancelled && seen === '1') setFirstRunReadyUserId(userId);
-      })
-      .catch(() => {});
+    (async () => {
+      const key = dashboardTutorialSeenKey(userId);
+      const seen = await AsyncStorage.getItem(key).catch(() => null);
+      if (seen !== '1') {
+        await AsyncStorage.setItem(key, '1').catch(() => {});
+        try { Analytics.firstHomeVisit({ new_account: inFirstDays }); } catch { /* best-effort */ }
+        if (inFirstDays) void markTourSeen(userId, 'acted').catch(() => {});
+      }
+      if (!cancelled) setFirstRunReadyUserId(userId);
+    })();
     return () => { cancelled = true; };
+    // inFirstDays is answered in the same render as the user (useInFirstDays),
+    // so keying on the id alone never reads a stale value.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
 
   // Redeem a challenge invite that arrived by deep link before the user was
@@ -980,7 +811,9 @@ export default function DashboardScreen() {
     subModalVisible,
     billedModalVisible,
     firstRunHeroVisible: firstRunHeroBlocking,
-    walkthroughActive,
+    // The dashboard coach-mark walkthrough was removed (2026-09-27). The pure
+    // sequencing module still takes the flag; nothing here ever sets it.
+    walkthroughActive: false,
     shakePromptVisible,
     roastPromptVisible,
     giveawayCardVisible,
@@ -994,7 +827,6 @@ export default function DashboardScreen() {
     subModalVisible,
     billedModalVisible,
     firstRunHeroBlocking,
-    walkthroughActive,
     shakePromptVisible,
     tourMode,
     whatsNewSlides,
@@ -1012,7 +844,6 @@ export default function DashboardScreen() {
       whatsNewVisible: whatsNewVisibleRef.current,
       recapVisible: recapVisibleRef.current,
       pmfVisible: pmfVisibleRef.current,
-      walkthroughActive: walkthroughActiveRef.current,
       roastPromptVisible: roastPromptVisibleRef.current,
       bankNamePromptVisible: bankNamePromptVisibleRef.current,
       giveawayCardVisible: giveawayCardVisibleRef.current,
@@ -1036,55 +867,9 @@ export default function DashboardScreen() {
     [getCurrentDashboardModalState],
   );
 
-  // ── Re-enabling the tour (2026-08-13) ────────────────────────────────────
-  // This overlay was switched off after it froze the dashboard: it auto-opened
-  // on hero-onDone while the onboarding → Atlas redirect was still in flight,
-  // leaving a transparent Modal orphaned over a screen that had navigated away,
-  // eating every tap. The redesign fixes the *rendering* half of that bug (the
-  // card is always clamped into the safe area and Skip is pinned in its own
-  // scrim), but the orphaning half is a TIMING bug, so it gets its own guards:
-  //
-  //   1. NEW USERS ONLY — armed by FirstRunTutorial's onDone, which fires only
-  //      when the hero actually plays. Existing users are never retro-toured.
-  //      Never in the quiet first days (D5). The hero plays on day 0, so for
-  //      a new account the tour does not run at all.
-  //   2. FOCUSED ONLY — if we've already navigated to Atlas, isFocused is false
-  //      and the tour never opens; losing focus later tears it down.
-  //   3. NO STACKING — the same hasBlockingDashboardModal() gate every other
-  //      secondary prompt uses, re-checked after the delay, not just before it.
-  //   4. ONE SHOT — arming consumes heroJustCompleted. Closing the tour changes
-  //      the modal state and re-runs this effect; re-arming would leave
-  //      `walkthroughActive` stuck true (CoachMarks never restarts), which
-  //      blocks every other prompt for the rest of the session.
-  //
-  // CoachMarks stamps its seen-state the moment it opens, so even a wedged
-  // overlay can never replay on the next launch.
   const isFocused = useIsFocused();
   const isFocusedRef = useRef(isFocused);
   isFocusedRef.current = isFocused;
-  const [heroJustCompleted, setHeroJustCompleted] = useState(false);
-  useEffect(() => {
-    if (!heroJustCompleted || !user?.id || inFirstDays) return;
-    if (walkthroughActiveRef.current) return;
-    if (!isFocused || hasBlockingDashboardModal()) return;
-    const timer = setTimeout(() => {
-      // Re-check: the redirect may have fired during the delay.
-      if (!isFocusedRef.current || hasBlockingDashboardModal()) return;
-      setHeroJustCompleted(false);
-      walkthroughActiveRef.current = true;
-      setWalkthroughActive(true);
-    }, 600);
-    return () => clearTimeout(timer);
-  }, [heroJustCompleted, user?.id, isFocused, hasBlockingDashboardModal, inFirstDays]);
-
-  // Navigating away mid-tour must unmount the Modal, not leave it over another
-  // screen. CoachMarks already handles backgrounding; this covers navigation.
-  useEffect(() => {
-    if (isFocused || !walkthroughActiveRef.current) return;
-    walkthroughActiveRef.current = false;
-    setWalkthroughActive(false);
-  }, [isFocused]);
-
 
   const openWeeklyRecap = useCallback(() => {
     // Ungated (growth plan #4): the weekly "money check-in" is the Day-7 habit
@@ -1139,8 +924,8 @@ export default function DashboardScreen() {
   ]);
 
   // Feature tour — decide once per dashboard mount whether a tour is due.
-  // FirstRunTutorial supersedes the old DashboardTutorial chain for new users
-  // and marks the legacy tour seen itself. Existing users get the one-time tour
+  // New accounts never get it: their first visit marks the legacy tour seen
+  // (the first-run stamp above). Existing users get the one-time tour
   // shortly after the dashboard settles. Seen-state is DB-backed; see
   // lib/featureTour.ts.
   const tourUserId = user?.id;
@@ -1282,7 +1067,7 @@ export default function DashboardScreen() {
   // open time, so it can never stack over the tour / what's-new / paywall. A
   // 24h snooze is written on dismiss so it is a nudge, not a nag.
   useEffect(() => {
-    if (!user?.id || !isFocused) return;
+    if (!user?.id || !isFocused || inFirstDays) return;
     if (!isGiveawayEnabled()) return;
     if (giveawayEntryShownRef.current) return;
     const status = giveawayStatus;
@@ -1308,7 +1093,7 @@ export default function DashboardScreen() {
       cancelled = true;
       if (openTimer) clearTimeout(openTimer);
     };
-  }, [user?.id, isFocused, giveawayStatus, deferSecondaryPrompts]);
+  }, [user?.id, isFocused, giveawayStatus, deferSecondaryPrompts, inFirstDays]);
 
   // One-shot read for the Solon dashboard card's "1 free call" badge. The card
   // itself is presentational; this drives only the badge. The authoritative gate
@@ -1369,7 +1154,6 @@ export default function DashboardScreen() {
     subModalVisible,
     billedModalVisible,
     firstRunHeroBlocking,
-    walkthroughActive,
     shakePromptVisible,
   ]);
 
@@ -1407,8 +1191,8 @@ export default function DashboardScreen() {
   }, [user?.id]);
 
   // NOTE: the old DashboardTutorial chained the welcome feature-tour via its
-  // onDone. FirstRunTutorial supersedes that for new users (it marks the tour
-  // seen itself), so the chain is gone. The "what's new" deck still fires for
+  // onDone. The first-run stamp now marks that tour seen for new users, so the
+  // chain is gone. The "what's new" deck still fires for
   // existing users via the resolvePendingTour effect above (basics already seen).
 
   const handleTourClose = useCallback((reason: FeatureTourCloseReason, meta?: { slideId?: string; route?: string }) => {
@@ -1445,8 +1229,9 @@ export default function DashboardScreen() {
     });
   }, []);
 
-  // Notification permission pre-prompt — a first-class step of the first-run
-  // chain: hero → walkthrough → THIS → everything else.
+  // Notification permission pre-prompt — the first prompt after the first-run
+  // stamp, ahead of everything else. In the quiet first days it also waits
+  // for the account's first logged spend (notifAskWaitsForFirstLog).
   //
   // History. (1) It was a permanent 'seen' latch; replaced with a snooze (up to
   // 3 shows, ≥14 days apart, while OS status stays 'undetermined'). (2) It was
@@ -1465,6 +1250,14 @@ export default function DashboardScreen() {
   // it asks while the OS can still show its dialog (readNotificationAsk: 'ask').
   useEffect(() => {
     if (!user?.id) { setNotifPromptPending(false); return; }
+    // One evaluation per account per mount: the ask is only recorded when it
+    // is answered, so re-running while it is on screen would queue it twice.
+    if (notifAskQueuedForRef.current === user.id) return;
+    // Quiet first days: a new account is asked for one thing, today's
+    // spending. The dashboard's notification ask waits until they have logged
+    // some (sign-up's reminder step, right after the spend step, asks the rest).
+    if (notifAskWaitsForFirstLog) return;
+    const userId = user.id;
     let cancelled = false;
     (async () => {
       try {
@@ -1476,7 +1269,10 @@ export default function DashboardScreen() {
         // or denied once). The reminders-off banner leaves exactly those
         // Android users to this ask.
         if ((await readNotificationAsk()) !== 'ask') return;
-        if (!cancelled) setNotifPromptPending(true);
+        if (!cancelled) {
+          notifAskQueuedForRef.current = userId;
+          setNotifPromptPending(true);
+        }
       } catch {
         // ignore — no ask this session
       }
@@ -1484,7 +1280,7 @@ export default function DashboardScreen() {
     return () => {
       cancelled = true;
     };
-  }, [user?.id]);
+  }, [user?.id, notifAskWaitsForFirstLog]);
 
   useEffect(() => {
     if (!notifPromptPending) return;
@@ -2330,7 +2126,7 @@ export default function DashboardScreen() {
   //     screen is still dismissing gets silently dropped, so the request is
   //     consumed here (focus-scoped) rather than the moment it's fired.
   //  2. `focus` fires at the START of the pop transition, so the present is
-  //     deferred via InteractionManager (same reason as the walkthrough above).
+  //     deferred via InteractionManager so it presents after the transition.
   //  3. The modal only MOUNTS once `data` is loaded — consuming before that
   //     would drop the request into a skeleton screen. The pending flag is left
   //     alone until data exists; the data effect below retries it.
@@ -2627,7 +2423,7 @@ export default function DashboardScreen() {
     switch (id) {
       case 'aiWhisper':
         return (
-          <View ref={whisperRef} collapsable={false}>
+          <View>
             <AIWhisper
               ref={aiWhisperRef}
               safeToSpend={heroSafeToSpend}
@@ -2909,14 +2705,11 @@ export default function DashboardScreen() {
     <BottomSheetModalProvider>
       <View style={styles.container}>
         <ScrollView
-          ref={dashboardScrollRef}
           style={styles.scrollView}
           contentContainerStyle={styles.content}
             // Suspend scrolling while a widget is being dragged so the pan owns
             // the vertical axis (belt to activateAfterLongPress's suspenders).
             scrollEnabled={draggingIdJS === null}
-            onScroll={(e) => { dashboardScrollYRef.current = e.nativeEvent.contentOffset.y; }}
-            scrollEventThrottle={16}
             refreshControl={
               <RefreshControl
                 refreshing={refreshing}
@@ -2982,11 +2775,10 @@ export default function DashboardScreen() {
             {/* Hero Section — Wallet Balance + Safe-to-Spend */}
             {/* A plan student sees their week card instead of a second money headline. */}
             {planHomeReady ? null : (
-            <View ref={heroRef} collapsable={false} style={styles.hero}>
+            <View style={styles.hero}>
               {/* New Balance Header implementation */}
               <BalanceHeader
                 allowanceUnavailable={runwayUnavailable}
-                ringRef={ringRef}
                 /* Edit mode: colour swatches right under the ring they recolour. */
                 belowRing={editMode ? <HeroColorRow /> : null}
                 safeToSpend={heroSafeToSpend}
@@ -3009,8 +2801,6 @@ export default function DashboardScreen() {
                 leftAction={
                   !editMode ? (
                     <StashPressable
-                      ref={customizeRef}
-                      collapsable={false}
                       style={styles.heroSideButton}
                       onPress={() => {
                         try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); } catch {}
@@ -3537,8 +3327,6 @@ export default function DashboardScreen() {
           {/* One persistent, labelled action for daily logging. */}
           {!editMode && (
             <Pressable
-              ref={fabRef}
-              collapsable={false}
               style={styles.fab}
               onPress={() => {
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
@@ -3935,43 +3723,6 @@ export default function DashboardScreen() {
               </View>
             </SafeAreaProvider>
           </Modal>
-
-          {/* First-run hero — brief coach welcome; the plan card carries the
-              first days (the First Wins checklist is retired, D3). Supersedes the old
-              5-slide tutorial; the hero itself suppresses the legacy 9-slide
-              feature tour for new users, so onDone no longer chains it. */}
-          {user && (
-            <FirstRunTutorial
-              userId={user.id}
-              name={nickname ?? undefined}
-              onDone={() => {
-                setFirstRunReadyUserId(user.id);
-                // Arms the coach-mark tour. FirstRunTutorial fires onDone ONLY
-                // when the hero actually plays, so this is a genuinely new user
-                // — the already-seen path sets firstRunReadyUserId directly and
-                // leaves this false. No tour in the quiet first days (D5): the
-                // trigger isn't set at all, so a session that outlives the 72h
-                // mark can't pop it later either.
-                if (!inFirstDays) setHeroJustCompleted(true);
-              }}
-            />
-          )}
-
-          {/* Guided coach-mark walkthrough — the "show me how" tour. Runs after
-              the hero for a new user past the quiet first days (D5).
-              Spotlights the real Safe-to-Spend ring, AI Whisper, and + button. */}
-          {user && (
-            <CoachMarks
-              userId={user.id}
-              steps={walkthroughSteps}
-              active={walkthroughActive}
-              onEnsureVisible={ensureCoachTargetVisible}
-              onClose={() => {
-                walkthroughActiveRef.current = false;
-                setWalkthroughActive(false);
-              }}
-            />
-          )}
 
           {/* Debt payoff celebration — hoisted here so it survives the
               DebtSummaryCard unmounting once the paid-off debt is removed. */}
