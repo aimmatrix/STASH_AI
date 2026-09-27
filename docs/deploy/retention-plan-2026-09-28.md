@@ -98,10 +98,19 @@ select cron.alter_job(47, active := false);
   Before 1 Oct, expect a not-started answer. After 1 Oct, expect `pending`/`confirmed`. Then
   do one real redemption in the app with a fresh account.
 
-**5. S1 OTA** (after the client work below lands): `npm run ota:prepare -- --platform ios`
-from main, cold-launch the candidate on TestFlight 140, then run the printed
-`npm run ota:publish`. Per §9.4 it carries cd97759f (first session), 25bd4e68 (check-in)
-and whatever client work lands.
+**5. S1 OTA: prepared, not published.** Claude ran `npm run test:release` (20/20) and
+`npm run ota:prepare -- --platform ios` from origin/main e68214a6. The bundle was verified,
+source maps were uploaded to Sentry and the output sealed. It carries cd97759f (first
+session), 25bd4e68 (check-in) and every commit above. To publish (from
+`../STASH_AI-retention`, same bytes):
+```bash
+npm run ota:publish -- '/Users/ammad/Downloads/Projects/STASH_AI-retention/dist/ota-ThSmzt' 'Check-in, quieter first days, reminder skips checked-in days'
+```
+Then do the ota-safety step 6 checks: served update ID, runtime 2.3.0, a cold launch on
+TestFlight 140 (as a plan student: no Add expense button until you check in), and a Sentry
+test event. Rollback target: the group currently served (74f40be9). Rolling back also leaves
+duplicate reminders for up to two weeks (see S3). Don't delete that worktree before you
+publish: the prepared bundle lives in its `dist/`.
 
 **6. 4 Oct: version mix (M4).** Run this HogQL query (PostHog, or
 `scratchpad/hogql.sh`-style curl). On 27 Sep it returned 2.2.6: 42, 2.3.0: 7. Those counts
