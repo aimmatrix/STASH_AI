@@ -147,13 +147,15 @@ export function mirrorToAppsFlyer(event: string, properties?: JsonProps): void {
  */
 export function screen(
   pathname: string,
-  options?: { previous_screen?: string | null; params?: Record<string, unknown> },
+  options?: { previous_screen?: string | null; params?: Record<string, unknown>; resumed?: boolean },
 ): void {
   try {
     const keys = options?.params ? Object.keys(options.params).sort() : [];
     posthog.screen(pathname, {
       previous_screen: options?.previous_screen ?? null,
       param_keys: keys,
+      // true when the app came back from the background to this screen
+      ...(options?.resumed ? { resumed: true } : {}),
       ...screenFeatureProps(pathname),
     });
   } catch {

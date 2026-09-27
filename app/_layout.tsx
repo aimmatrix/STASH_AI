@@ -12,7 +12,7 @@ import { isSolonCallMounted } from '@/lib/solonCallRoute';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Image, Linking, Modal, Platform, View } from 'react-native';
+import { ActivityIndicator, AppState, Image, Linking, Modal, Platform, View } from 'react-native';
 import { UsernameForm } from '../components/UsernameGate';
 import { UsernamePromptHost } from '../components/UsernamePromptHost';
 import { InvitesBanner } from '../components/InvitesBanner';
@@ -1190,6 +1190,28 @@ export default function RootLayout() {
       previousPathname.current = pathname;
     }
   }, [pathname, params]);
+
+  // A daily open is usually a return from the background to the screen that
+  // was already showing: no route change, so the effect above sends nothing
+  // and the open is invisible (8 of 34 active people showed a Home screen in
+  // 14 days; retention plan M5). Send the current screen again each time the
+  // app goes background -> active. An inactive -> active change does not
+  // count: the notification shade and Control Center pass through inactive
+  // without leaving the app.
+  const lastAppState = useRef(AppState.currentState);
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (next) => {
+      const cameBack = lastAppState.current === 'background' && next === 'active';
+      lastAppState.current = next;
+      if (!cameBack || !previousPathname.current) return;
+      try {
+        trackScreen(previousPathname.current, { previous_screen: null, resumed: true });
+      } catch {
+        // Analytics must never crash the app.
+      }
+    });
+    return () => sub.remove();
+  }, []);
 
   // ── Deep link handler ─────────────────────────────────────────────────
   useEffect(() => {

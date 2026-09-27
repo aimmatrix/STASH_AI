@@ -132,6 +132,18 @@ describe('app/_layout.tsx guards', () => {
     });
 });
 
+describe('screen tracking on return from the background (retention plan M5)', () => {
+    it('re-sends the current screen only on background -> active, never from inactive', () => {
+        expect(layout).toContain("const cameBack = lastAppState.current === 'background' && next === 'active';");
+        expect(layout).toContain('trackScreen(previousPathname.current, { previous_screen: null, resumed: true });');
+    });
+
+    it('screen() marks a resumed view without leaking params', () => {
+        const analytics = fs.readFileSync(path.join(__dirname, '..', 'lib', 'analytics.ts'), 'utf8');
+        expect(analytics).toContain('...(options?.resumed ? { resumed: true } : {}),');
+    });
+});
+
 describe('/log-today', () => {
     beforeEach(() => {
         mockNav.length = 0;
