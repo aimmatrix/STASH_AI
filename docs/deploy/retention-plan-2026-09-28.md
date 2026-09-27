@@ -11,7 +11,12 @@ assetlinks fingerprint), `5487a45f` (S3 reminder), `5136424b` (D3 quiet days),
 
 State at 27 Sep 23:35 UTC: the tips cron is off; `lifecycle-push` is live on its old version
 (v42) with its cron ON; 100400 is applied; `winback-monthly` v12 is live; the OTA is prepared.
-Run these from `/Users/ammad/Downloads/Projects/STASH_AI-retention` (on main, clean):
+**One command does all three, with a check after each:**
+`cd /Users/ammad/Downloads/Projects/STASH_AI-retention && bash scripts/deploy/retention-owner-2026-09-28.sh`
+(`SKIP_OTA=1` leaves the OTA out). It no longer pauses the cron: until 100450 is applied, the
+new lifecycle-push reads `has_expense` fail-closed, so it sends fewer touches than today.
+Claude pauses the cron itself when it does the dry run. The same steps by hand, from
+`/Users/ammad/Downloads/Projects/STASH_AI-retention` (on main, clean):
 
 ```bash
 # 1. Site: needed before 1 Oct 20:00 UTC. That's when the first 28-Sep sign-ups hit their
