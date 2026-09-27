@@ -31,7 +31,8 @@ export const CHECK_IN_MERCHANT = 'Balance check-in';
 export const CHECK_IN_CATEGORIES = ['Food', 'Transport', 'Shopping', 'Entertainment', 'Other'] as const;
 export type CheckInCategory = (typeof CHECK_IN_CATEGORIES)[number];
 
-export type CheckInSource = 'plan_card' | 'reminder' | 'link';
+/** Where the sheet was opened from. 'home_balance' = the balance row on Home's hero. */
+export type CheckInSource = 'plan_card' | 'reminder' | 'link' | 'home_balance';
 
 export type CheckInDirection = 'down' | 'up' | 'same';
 

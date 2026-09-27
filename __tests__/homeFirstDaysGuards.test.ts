@@ -175,6 +175,12 @@ describe('one primary action until the check-in (plan S4)', () => {
         expect(HOME).toContain('onCheckInDueChange={setPlanCheckInDue}');
         expect(HOME).toContain('{!editMode && !planCheckInDue && (');
     });
+
+    it('the balance row on the hero opens the daily check-in, not a second balance sheet', () => {
+        expect(HOME).toContain("const handleEditWallet = useCallback(() => requestBalanceCheckInOpen('home_balance'), []);");
+        expect(HOME).not.toContain('<EditWalletModal');
+        expect(HOME).not.toContain("from '../../components/EditWalletModal'");
+    });
 });
 
 describe('a refresh is never a paywall', () => {

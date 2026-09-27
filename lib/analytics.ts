@@ -820,9 +820,9 @@ export const Analytics = {
     track('logging_reminder_set', props),
   // Balance check-in (2026-09-27): the daily habit is typing the balance the
   // bank app shows. `direction` is how it moved against what we tracked.
-  balanceCheckInOpened: (props: { source: 'plan_card' | 'reminder' | 'link' }) =>
+  balanceCheckInOpened: (props: { source: 'plan_card' | 'reminder' | 'link' | 'home_balance' }) =>
     track('balance_checkin_opened', props),
-  balanceCheckInSaved: (props: { direction: 'down' | 'up' | 'same'; source: 'plan_card' | 'reminder' | 'link' }) =>
+  balanceCheckInSaved: (props: { direction: 'down' | 'up' | 'same'; source: 'plan_card' | 'reminder' | 'link' | 'home_balance' }) =>
     track('balance_checkin_saved', props),
   balanceCheckInLabelled: (props: { category: string }) =>
     track('balance_checkin_labelled', props),

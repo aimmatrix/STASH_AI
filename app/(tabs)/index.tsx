@@ -1,4 +1,5 @@
 import { ShoppingListsCard } from '../../components/ShoppingListsCard';
+import { requestBalanceCheckInOpen } from '../../lib/balanceCheckInEvents';
 import { syncLoggingReminderOnHome } from '../../lib/loggingReminder';
 import { isGoalPastDue } from '../../lib/goalDeadlines';
 import type { RunwayState } from '../../lib/runway';
@@ -49,7 +50,6 @@ import { BalanceHeader } from '../../components/BalanceHeader';
 import { BankImportScreen } from '../../components/BankImportScreen';
 import { CategoryBudgetProgress } from '../../components/CategoryBudgetProgress';
 import { EditBudgetModal } from '../../components/EditBudgetModal';
-import { EditWalletModal } from '../../components/EditWalletModal';
 import { MonthlyReviewCardNew } from '../../components/MonthlyReviewCardNew';
 import { HabitChangeCard } from '../../components/HabitChangeCard';
 import { RecalibrateCard } from '../../components/RecalibrateCard';
@@ -481,7 +481,6 @@ export default function DashboardScreen() {
   // True while EditBudgetModal was opened FROM the RecalibrateCard — a save in
   // that flow resets the over-day chain (the plan changed; the slate is clean).
   const recalibrateOpenedBudget = useRef(false);
-  const [walletModalVisible, setWalletModalVisible] = useState(false);
   const walletDisplayName = getWalletDisplayName(useWalletDisplayName(user?.id));
   // Debt-paid celebration — hoisted to the dashboard so the modal isn't
   // unmounted when the paid-off debt is removed from DebtSummaryCard.
@@ -1973,7 +1972,13 @@ export default function DashboardScreen() {
     }
   };
 
-  const handleEditWallet = useCallback(() => setWalletModalVisible(true), []);
+  // The balance row on the hero opens the daily balance check-in: the same
+  // "what's in your account now?" as the plan card and the reminder, so a
+  // correction counts as today's check-in (streak, reminder stood down) and
+  // accounts that onboarded before the plan flow get the check-in on Home.
+  // It replaced a separate "Update balance" sheet (EditWalletModal, still
+  // used on the Accounts screen). Retention plan S4, 2026-09-28.
+  const handleEditWallet = useCallback(() => requestBalanceCheckInOpen('home_balance'), []);
   const handleOpenBudgetModal = useCallback(() => setBudgetModalVisible(true), []);
   // Money personality is an UNPROVEN feature (lib/featureGates): its route
   // still works for anyone who has one, but nothing on the dashboard pushes to
@@ -3493,16 +3498,6 @@ export default function DashboardScreen() {
             proposedCategoryLimits={budgetProposal?.limits}
             proposalRationale={budgetProposal?.rationale}
             goals={goals}
-          />
-
-          {/* Wallet Balance Edit Modal */}
-          <EditWalletModal
-            visible={walletModalVisible}
-            onClose={() => setWalletModalVisible(false)}
-            currentBalance={data.walletBalance}
-            currencySymbol={currencySymbol}
-            currencyCode={currencyCode}
-            onBalanceUpdated={() => { refetch(); refetchFeed(); }}
           />
 
           {/* Subscription Toast */}
