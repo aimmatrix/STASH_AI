@@ -825,6 +825,14 @@ export const Analytics = {
   // `state` is the NotificationPermissionState after the change.
   loggingReminderSet: (props: { enabled: boolean; source: 'default' | 'settings'; state: NotificationPermissionState }) =>
     track('logging_reminder_set', props),
+  // Balance check-in (2026-09-27): the daily habit is typing the balance the
+  // bank app shows. `direction` is how it moved against what we tracked.
+  balanceCheckInOpened: (props: { source: 'plan_card' | 'reminder' | 'link' }) =>
+    track('balance_checkin_opened', props),
+  balanceCheckInSaved: (props: { direction: 'down' | 'up' | 'same'; source: 'plan_card' | 'reminder' | 'link' }) =>
+    track('balance_checkin_saved', props),
+  balanceCheckInLabelled: (props: { category: string }) =>
+    track('balance_checkin_labelled', props),
   // Any notification tap: `kind` = what sent it, `destination` = where it routed.
   notificationOpened: (props: { action: string; kind: string; cold_start: boolean; destination: string }) =>
     track('notification_opened', props),
