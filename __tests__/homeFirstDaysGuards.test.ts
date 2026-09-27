@@ -25,6 +25,11 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+jest.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
+jest.mock('../lib/firstDaysGate', () => ({ hasEnoughActiveDays: jest.fn(), MIN_ACTIVE_DAYS_FOR_ASKS: 5, isInFirstDays: () => false }));
+// eslint-disable-next-line import/first
+import { isInQuietDays } from '../hooks/useInQuietDays';
+
 const HOME = readFileSync(join(__dirname, '..', 'app', '(tabs)', 'index.tsx'), 'utf8');
 const WHISPER = readFileSync(join(__dirname, '..', 'components', 'AIWhisper.tsx'), 'utf8');
 
@@ -46,41 +51,49 @@ describe('Home quiet first days (D5): each guard sits before its stamp', () => {
         expect(HOME).toContain('const inFirstDays = useInFirstDays();');
     });
 
+    it('auto-presented prompts wait for quiet days (72h OR under 5 active days), plan D3', () => {
+        expect(HOME).toContain('const inQuietDays = useInQuietDays();');
+        expect(isInQuietDays(true, true)).toBe(true);    // under 72h
+        expect(isInQuietDays(false, false)).toBe(true);  // day 4, second open
+        expect(isInQuietDays(false, null)).toBe(true);   // count not known yet: hold
+        expect(isInQuietDays(false, true)).toBe(false);  // fifth active day
+    });
+
     it('feature tour and What\'s New', () => {
-        const e = effectFrom('if (!tourUserId || !isFocused || inFirstDays) return;');
+        const e = effectFrom('if (!tourUserId || !isFocused || inQuietDays) return;');
         expect(e.body).toContain('resolvePendingTour(');
         expect(e.body).toContain('markWhatsNewSeen(');
-        expect(e.deps).toContain('inFirstDays');
+        expect(e.deps).toContain('inQuietDays');
     });
 
     it('bank-name sheet', () => {
-        const e = effectFrom('if (!user?.id || !isFocused || inFirstDays) return;');
+        const e = effectFrom('if (!user?.id || !isFocused || inQuietDays) return;');
         expect(e.body).toContain('markWalletNamePromptSeen(');
-        expect(e.deps).toContain('inFirstDays');
+        expect(e.deps).toContain('inQuietDays');
     });
 
     it('weekly-recap auto-popup (the week stamp)', () => {
-        const e = effectFrom('if (!recapUserId || !data || inFirstDays) return;');
+        const e = effectFrom('if (!recapUserId || !data || inQuietDays) return;');
         expect(e.body).toContain("AsyncStorage.setItem('weekly_recap_shown_week'");
-        expect(e.deps).toContain('inFirstDays');
+        expect(e.deps).toContain('inQuietDays');
     });
 
     it('Roast, then coach-style', () => {
-        const guard = 'if (!userId || !data || inFirstDays) return;';
+        const guard = 'if (!userId || !data || inQuietDays) return;';
         const roast = effectFrom(guard);
         expect(roast.body).toContain('roastMeIntroSeen');
         expect(roast.body).toContain("AsyncStorage.setItem(key, '1')");
-        expect(roast.deps).toContain('inFirstDays');
+        expect(roast.deps).toContain('inQuietDays');
 
         const coach = effectFrom(guard, roast.at + guard.length);
         expect(coach.body).toContain('coachStylePromptSeenKey(');
         expect(coach.body).toContain("AsyncStorage.setItem(key, '1')");
-        expect(coach.deps).toContain('inFirstDays');
+        expect(coach.deps).toContain('inQuietDays');
     });
 
     it('shake prompt: the seen-stamp is inside the first-days condition', () => {
         expect(HOME).toMatch(
-            /if \(!inFirstDays && !alreadyShown && !alreadyEnabled && Math\.random\(\) < 0\.3\) \{\s*setTimeout\(\(\) => setShakePromptVisible\(true\), \d+\);\s*await markShakePromptShown\(\);/,
+            /if \(!inQuietDays && !alreadyShown && !alreadyEnabled && Math\.random\(\) < 0\.3\) \{\s*setTimeout\(\(\) => setShakePromptVisible\(true\), \d+\);\s*await markShakePromptShown\(\);/,
         );
     });
 
@@ -89,17 +102,17 @@ describe('Home quiet first days (D5): each guard sits before its stamp', () => {
     });
 
     it('giveaway entry card', () => {
-        const guard = 'if (!user?.id || !isFocused || inFirstDays) return;';
+        const guard = 'if (!user?.id || !isFocused || inQuietDays) return;';
         const bankName = effectFrom(guard);
         const giveaway = effectFrom(guard, bankName.at + guard.length);
         expect(giveaway.body).toContain('isGiveawayEnabled()');
         expect(giveaway.body).toContain('setGiveawayCardVisible(true)');
-        expect(giveaway.deps).toContain('inFirstDays');
+        expect(giveaway.deps).toContain('inQuietDays');
     });
 
     it('dashboard hints wait (enabled:false is never marked seen)', () => {
-        expect(HOME).toMatch(/useFeatureNudge\(NUDGE_KEYS\.dashboardEditHint, \{[^}]*enabled: !inFirstDays,/);
-        expect(HOME).toMatch(/useFeatureNudge\(NUDGE_KEYS\.heroColourHintV1, \{[^}]*enabled: [^,}]*&& !inFirstDays,/);
+        expect(HOME).toMatch(/useFeatureNudge\(NUDGE_KEYS\.dashboardEditHint, \{[^}]*enabled: !inQuietDays,/);
+        expect(HOME).toMatch(/useFeatureNudge\(NUDGE_KEYS\.heroColourHintV1, \{[^}]*enabled: [^,}]*&& !inQuietDays,/);
     });
 });
 

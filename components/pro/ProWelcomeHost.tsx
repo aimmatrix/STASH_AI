@@ -22,6 +22,7 @@ import React from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useProStatus } from '../../context/ProStatusContext';
 import { useInFirstDays } from '../../hooks/useInFirstDays';
+import { useInQuietDays } from '../../hooks/useInQuietDays';
 import { Analytics } from '../../lib/analytics';
 import { supabase } from '../../lib/supabase';
 import {
@@ -49,6 +50,7 @@ export function ProWelcomeHost({ enabled }: { enabled: boolean }) {
     const { user, avatarUrl, username, nickname, hasCompletedOnboarding } = useAuth();
     const { viewerIsPro } = useProStatus();
     const inFirstDays = useInFirstDays();
+    const inQuietDays = useInQuietDays();
 
     const [pending, setPending] = React.useState<ProWelcomePayload | null>(null);
     const [visible, setVisible] = React.useState(false);
@@ -103,6 +105,9 @@ export function ProWelcomeHost({ enabled }: { enabled: boolean }) {
             return;
         }
         if (shownRef.current) return;
+        // Retention plan D3: past 72h but under 5 active days, wait (not
+        // retired, not checked) so the backfill can still run once quiet ends.
+        if (inQuietDays) return;
         backfillCheckedForRef.current = userId;
 
         let alive = true;
@@ -112,7 +117,7 @@ export function ProWelcomeHost({ enabled }: { enabled: boolean }) {
             if (alive && due) setPending((prev) => prev ?? { trigger: 'backfill' });
         });
         return () => { alive = false; };
-    }, [enabled, userId, viewerIsPro, inFirstDays]);
+    }, [enabled, userId, viewerIsPro, inFirstDays, inQuietDays]);
 
     /* --- promote a pending celebration to visible ----------------------- */
 

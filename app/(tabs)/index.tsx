@@ -113,6 +113,7 @@ import { readNotificationAsk, RemindersOffBanner } from '../../components/dashbo
 import { getPrepromptState, isPrepromptDue, recordPrepromptShown } from '../../lib/notificationPrePromptState';
 import { canDeliver, getNotificationPermissionState, syncNotificationStateToProfile } from '../../lib/notificationPermission';
 import { useInFirstDays } from '../../hooks/useInFirstDays';
+import { useInQuietDays } from '../../hooks/useInQuietDays';
 import { AsyncProTileError, ProTileRefreshBanner } from '../../components/dashboard/AsyncProTileError';
 import { CardAlertsErrorBanner } from '../../components/dashboard/CardAlertsErrorBanner';
 import {
@@ -441,6 +442,11 @@ export default function DashboardScreen() {
   // to day 3, not burned. The one thing a new account is asked to do is log
   // today's spending. __tests__/homeFirstDaysGuards.test.ts pins every guard.
   const inFirstDays = useInFirstDays();
+  // Every auto-presented prompt waits longer than the 72h: until the account
+  // has opened the app on 5 days (retention plan D3, hooks/useInQuietDays).
+  // inFirstDays stays for what only a brand-new account gets (the silent
+  // first-visit stamps, the default reminder, the reminders-off banner).
+  const inQuietDays = useInQuietDays();
   // Expenses are stored negative (the same test the daily check-in uses below).
   // A first-days account has only a handful of rows, so the latest three are
   // enough to tell whether it has logged any spending yet.
@@ -641,7 +647,7 @@ export default function DashboardScreen() {
   // first days (D5): a disabled nudge is never marked seen, so it waits.
   const dashboardEditNudge = useFeatureNudge(NUDGE_KEYS.dashboardEditHint, {
     surface: 'dashboard_edit_hint',
-    enabled: !inFirstDays,
+    enabled: !inQuietDays,
   });
   // "Make it yours" — the sliders button is the door to the colour swatches
   // and widget editing; nobody finds a door with no sign. Off once a colour
@@ -651,7 +657,7 @@ export default function DashboardScreen() {
     surface: 'hero_colour_hint',
     // A plan student has no hero (planHomeReady) — no ring, no sliders. It
     // also waits out the first days, like the edit hint it defers to.
-    enabled: heroColor === null && !planHomeReady && !inFirstDays,
+    enabled: heroColor === null && !planHomeReady && !inQuietDays,
   });
   // Picking a colour by any route counts as "found it": retire the hint so
   // it can't come back when they later reset to the default.
@@ -927,7 +933,7 @@ export default function DashboardScreen() {
   // lib/featureTour.ts.
   const tourUserId = user?.id;
   useEffect(() => {
-    if (!tourUserId || !isFocused || inFirstDays) return;
+    if (!tourUserId || !isFocused || inQuietDays) return;
     let cancelled = false;
     let openTimer: ReturnType<typeof setTimeout> | null = null;
     (async () => {
@@ -982,7 +988,7 @@ export default function DashboardScreen() {
       cancelled = true;
       if (openTimer) clearTimeout(openTimer);
     };
-  }, [tourUserId, deferSecondaryPrompts, isFocused, inFirstDays]);
+  }, [tourUserId, deferSecondaryPrompts, isFocused, inQuietDays]);
 
   // One-time "name your bank" sheet — existing users with a nonzero manual
   // wallet who never named it (lib/walletName.ts). Fires AFTER the tour's
@@ -991,7 +997,7 @@ export default function DashboardScreen() {
   // anything else is up it simply skips and retries on the next mount (the
   // seen-flag is only stamped once the sheet actually shows).
   useEffect(() => {
-    if (!user?.id || !isFocused || inFirstDays) return;
+    if (!user?.id || !isFocused || inQuietDays) return;
     if (loading || !data) return;
     if (!data.walletBalance || data.walletBalance === 0) return;
     let cancelled = false;
@@ -1013,7 +1019,7 @@ export default function DashboardScreen() {
       cancelled = true;
       if (openTimer) clearTimeout(openTimer);
     };
-  }, [user?.id, isFocused, loading, data, deferSecondaryPrompts, inFirstDays]);
+  }, [user?.id, isFocused, loading, data, deferSecondaryPrompts, inQuietDays]);
 
   // ── Back-to-school giveaway ──────────────────────────────────────────────
   // Status is read on mount and on every focus, outside the pull-to-refresh
@@ -1064,7 +1070,7 @@ export default function DashboardScreen() {
   // open time, so it can never stack over the tour / what's-new / paywall. A
   // 24h snooze is written on dismiss so it is a nudge, not a nag.
   useEffect(() => {
-    if (!user?.id || !isFocused || inFirstDays) return;
+    if (!user?.id || !isFocused || inQuietDays) return;
     if (!isGiveawayEnabled()) return;
     if (giveawayEntryShownRef.current) return;
     const status = giveawayStatus;
@@ -1090,7 +1096,7 @@ export default function DashboardScreen() {
       cancelled = true;
       if (openTimer) clearTimeout(openTimer);
     };
-  }, [user?.id, isFocused, giveawayStatus, deferSecondaryPrompts, inFirstDays]);
+  }, [user?.id, isFocused, giveawayStatus, deferSecondaryPrompts, inQuietDays]);
 
   // One-shot read for the Solon dashboard card's "1 free call" badge. The card
   // itself is presentational; this drives only the badge. The authoritative gate
@@ -1330,7 +1336,7 @@ export default function DashboardScreen() {
   // is skipped, not retried.)
   const recapUserId = user?.id;
   useEffect(() => {
-    if (!recapUserId || !data || inFirstDays) return;
+    if (!recapUserId || !data || inQuietDays) return;
     let cancelled = false;
     (async () => {
       try {
@@ -1358,7 +1364,7 @@ export default function DashboardScreen() {
     return () => {
       cancelled = true;
     };
-  }, [recapUserId, data, hasBlockingDashboardModal, openWeeklyRecap, inFirstDays]);
+  }, [recapUserId, data, hasBlockingDashboardModal, openWeeklyRecap, inQuietDays]);
 
   // ── "Roast Me" one-time invite ─────────────────────────────────────────────
   //
@@ -1375,7 +1381,7 @@ export default function DashboardScreen() {
   const roastPromptAttemptedUserRef = useRef<string | null>(null);
   useEffect(() => {
     const userId = user?.id;
-    if (!userId || !data || inFirstDays) return;
+    if (!userId || !data || inQuietDays) return;
     if (roastPromptAttemptedUserRef.current === userId) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -1406,7 +1412,7 @@ export default function DashboardScreen() {
     };
     // deferSecondaryPrompts is re-created whenever any blocking surface changes,
     // which is exactly when this should re-evaluate.
-  }, [user?.id, data, deferSecondaryPrompts, inFirstDays]);
+  }, [user?.id, data, deferSecondaryPrompts, inQuietDays]);
 
   // "Set your accountability" — asks accounts that onboarded before the
   // coaching-style step which tone they want, once, so they never have to
@@ -1416,7 +1422,7 @@ export default function DashboardScreen() {
   const coachPromptAttemptedUserRef = useRef<string | null>(null);
   useEffect(() => {
     const userId = user?.id;
-    if (!userId || !data || inFirstDays) return;
+    if (!userId || !data || inQuietDays) return;
     if (coachPromptAttemptedUserRef.current === userId) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -1455,7 +1461,7 @@ export default function DashboardScreen() {
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [user?.id, data, deferSecondaryPrompts, inFirstDays]);
+  }, [user?.id, data, deferSecondaryPrompts, inQuietDays]);
 
   const closeCoachPrompt = useCallback(() => {
     coachPromptVisibleRef.current = false;
@@ -1955,7 +1961,7 @@ export default function DashboardScreen() {
         hasShownShakePrompt(),
         getShakeEnabled(),
       ]);
-      if (!inFirstDays && !alreadyShown && !alreadyEnabled && Math.random() < 0.3) {
+      if (!inQuietDays && !alreadyShown && !alreadyEnabled && Math.random() < 0.3) {
         setTimeout(() => setShakePromptVisible(true), 600);
         await markShakePromptShown();
       }

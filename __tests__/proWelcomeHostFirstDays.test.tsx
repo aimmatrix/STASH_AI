@@ -26,6 +26,7 @@ const mockAuth = {
 };
 const mockPro = { viewerIsPro: true };
 const mockFirstDays = { value: true };
+const mockQuietDays = { value: false };
 const mockShouldBackfill = jest.fn<Promise<boolean>, [string]>();
 const mockMarkSeen = jest.fn<Promise<void>, [string, string]>();
 const mockConsume = jest.fn<Promise<ProWelcomePayload | null>, []>();
@@ -35,6 +36,7 @@ let mockDue: ((p: ProWelcomePayload) => void) | null = null;
 jest.mock('../context/AuthContext', () => ({ useAuth: () => mockAuth }));
 jest.mock('../context/ProStatusContext', () => ({ useProStatus: () => mockPro }));
 jest.mock('../hooks/useInFirstDays', () => ({ useInFirstDays: () => mockFirstDays.value }));
+jest.mock('../hooks/useInQuietDays', () => ({ useInQuietDays: () => mockFirstDays.value || mockQuietDays.value }));
 jest.mock('../lib/analytics', () => ({
     Analytics: {
         proWelcomeShown: (p: unknown) => mockShown(p),
@@ -164,7 +166,20 @@ describe('ProWelcomeHost in the first days (D5)', () => {
 });
 
 describe('ProWelcomeHost after the first days', () => {
-    beforeEach(() => { mockFirstDays.value = false; });
+    beforeEach(() => { mockFirstDays.value = false; mockQuietDays.value = false; });
+
+    it('waits, without retiring it, while the account has under 5 active days (plan D3)', async () => {
+        mockQuietDays.value = true;
+        const screen = await renderHost();
+        expect(screen.queryByTestId('pro-welcome-modal')).toBeNull();
+        expect(mockShouldBackfill).not.toHaveBeenCalled();
+        expect(mockMarkSeen).not.toHaveBeenCalled();
+        // The fifth active day: the same mount now runs the backfill.
+        mockQuietDays.value = false;
+        screen.rerender(<ProWelcomeHost enabled />);
+        await flush();
+        expect(mockShouldBackfill).toHaveBeenCalledWith('user-1');
+    });
 
     it('shows the backfill celebration and leaves the seen-stamp to the dismiss', async () => {
         const screen = await renderHost();
