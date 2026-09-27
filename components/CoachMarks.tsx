@@ -122,27 +122,16 @@ const DIM_FADE_MS = 220;
 const BLOOM_MS = 320;
 const CARD_FADE_MS = 120;
 const BREATHE_MS = 2400;
-const CHIP_STAGGER_MS = 60;
 const REDUCED_MS = 150;
 
 export interface CoachStep {
-    /** Element to spotlight. Omit for a centered card with no spotlight (e.g. the finale). */
+    /** Element to spotlight. Omit for a centered card with no spotlight. */
     targetRef?: React.RefObject<RNView | null>;
     title: string;
     body: string;
     /** Spotlight corner radius of the TARGET itself — the hole adds SPOT_PAD to
      *  it so the cutout stays concentric. Use a large value (999) for circles. */
     radius?: number;
-    /**
-     * Quiet 12px line shown ONLY when the target could not be framed and the
-     * step degrades to a centered card ("You'll find this on your dashboard.").
-     * Keeps the never-freeze state reading as intentional rather than broken.
-     */
-    fallbackCaption?: string;
-    /** When set, the step renders tappable example-question chips instead of Skip/Next
-        — the "try your coach" finale. The chip string is the English text to send. */
-    chips?: string[];
-    onChipPress?: (chip: string, index: number) => void;
 }
 
 /** Framing context handed to the parent so it can centre the hole+card group. */
@@ -757,112 +746,28 @@ export function CoachMarks({
                     </View>
                     <Text style={styles.title}>{step.title}</Text>
                     <Text style={styles.body}>{step.body}</Text>
-                    {/* Never-freeze state: the step still teaches, and one quiet
-                        line is the whole difference between intentional and
-                        broken. No error icon, no apology. */}
-                    {!spotlight && step.fallbackCaption ? (
-                        <Text style={styles.caption}>{step.fallbackCaption}</Text>
-                    ) : null}
-                    {step.chips ? (
-                        <View style={styles.chips}>
-                            {step.chips.map((chip, i) => (
-                                <ChipButton
-                                    key={i}
-                                    index={i}
-                                    label={translateUiString(chip)}
-                                    reduceMotion={reduceMotion}
-                                    onPress={() => { step.onChipPress?.(chip, i); finish('completed'); }}
-                                />
-                            ))}
-                            <Pressable
-                                onPress={() => finish('skipped')}
-                                hitSlop={8}
-                                style={styles.maybeLater}
-                                accessibilityRole="button"
-                                accessibilityLabel={translateUiString('Maybe later')}
-                            >
-                                <Text style={styles.skip}>{translateUiString('Maybe later')}</Text>
-                            </Pressable>
-                        </View>
-                    ) : (
-                        <View style={styles.actions}>
-                            <Pressable
-                                onPress={() => finish('skipped')}
-                                hitSlop={8}
-                                style={styles.footerSkip}
-                                accessibilityRole="button"
-                                accessibilityLabel={translateUiString('Skip')}
-                            >
-                                <Text style={styles.skip}>{translateUiString('Skip')}</Text>
-                            </Pressable>
-                            <Pressable
-                                onPress={next}
-                                style={styles.nextBtn}
-                                accessibilityRole="button"
-                                accessibilityLabel={isLast ? translateUiString('Got it') : translateUiString('Next')}
-                            >
-                                <Text style={styles.nextText}>{isLast ? translateUiString('Got it') : translateUiString('Next')}</Text>
-                            </Pressable>
-                        </View>
-                    )}
+                    <View style={styles.actions}>
+                        <Pressable
+                            onPress={() => finish('skipped')}
+                            hitSlop={8}
+                            style={styles.footerSkip}
+                            accessibilityRole="button"
+                            accessibilityLabel={translateUiString('Skip')}
+                        >
+                            <Text style={styles.skip}>{translateUiString('Skip')}</Text>
+                        </Pressable>
+                        <Pressable
+                            onPress={next}
+                            style={styles.nextBtn}
+                            accessibilityRole="button"
+                            accessibilityLabel={isLast ? translateUiString('Got it') : translateUiString('Next')}
+                        >
+                            <Text style={styles.nextText}>{isLast ? translateUiString('Got it') : translateUiString('Next')}</Text>
+                        </Pressable>
+                    </View>
                 </Animated.View>
             </View>
         </ScreenOverlay>
-    );
-}
-
-/**
- * Motion 3 (finale chips) — chips stagger in bottom-up, 60ms apart, 12px rise
- * + fade; a pressed chip scales to 0.97 before launching Atlas.
- */
-function ChipButton({
-    index,
-    label,
-    reduceMotion,
-    onPress,
-}: {
-    index: number;
-    label: string;
-    reduceMotion: boolean;
-    onPress: () => void;
-}) {
-    const enter = useRef(new Animated.Value(0)).current;
-    const press = useRef(new Animated.Value(1)).current;
-
-    useEffect(() => {
-        Animated.timing(enter, {
-            toValue: 1,
-            duration: reduceMotion ? REDUCED_MS : 220,
-            delay: reduceMotion ? 0 : index * CHIP_STAGGER_MS,
-            easing: Easing.out(Easing.cubic),
-            useNativeDriver: true,
-        }).start();
-    }, [enter, index, reduceMotion]);
-
-    const rise = enter.interpolate({ inputRange: [0, 1], outputRange: [12, 0] });
-
-    return (
-        <Animated.View
-            style={{
-                opacity: enter,
-                transform: [{ translateY: reduceMotion ? 0 : rise }, { scale: press }],
-            }}
-        >
-            <Pressable
-                style={styles.chip}
-                onPress={onPress}
-                onPressIn={() => {
-                    Animated.timing(press, { toValue: 0.97, duration: 90, useNativeDriver: true }).start();
-                }}
-                onPressOut={() => {
-                    Animated.timing(press, { toValue: 1, duration: 120, useNativeDriver: true }).start();
-                }}
-                accessibilityRole="button"
-                accessibilityLabel={label}
-            >
-                <Text style={styles.chipText}>{label}</Text>
-            </Pressable>
-        </Animated.View>
     );
 }
 
@@ -936,13 +841,6 @@ const styles = StyleSheet.create({
         lineHeight: 20,
         fontFamily: 'Inter_400Regular',
     },
-    caption: {
-        color: '#6B7280',
-        fontSize: 12,
-        lineHeight: 16,
-        fontFamily: 'Inter_400Regular',
-        marginTop: 10,
-    },
     actions: {
         flexDirection: 'row',
         alignItems: 'center',
@@ -970,38 +868,6 @@ const styles = StyleSheet.create({
         minHeight: 44,
         paddingVertical: 12,
         paddingHorizontal: 22,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    chips: {
-        marginTop: 16,
-        gap: 10,
-    },
-    chip: {
-        backgroundColor: EMERALD,
-        borderRadius: 12,
-        minHeight: 44,
-        paddingVertical: 12,
-        paddingHorizontal: 16,
-        justifyContent: 'center',
-        // The glossy pill: an inner top highlight is faked with a shadow-free
-        // emerald fill plus this soft outer bloom.
-        shadowColor: EMERALD,
-        shadowOpacity: 0.22,
-        shadowRadius: 18,
-        shadowOffset: { width: 0, height: 6 },
-    },
-    chipText: {
-        color: '#0B1220',
-        fontSize: 14,
-        lineHeight: 20,
-        fontFamily: 'Inter_700Bold',
-    },
-    maybeLater: {
-        alignSelf: 'center',
-        marginTop: 6,
-        minHeight: 44,
-        paddingHorizontal: 14,
         alignItems: 'center',
         justifyContent: 'center',
     },
