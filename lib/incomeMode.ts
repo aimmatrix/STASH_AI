@@ -106,32 +106,6 @@ export function suppressesPaydayFeatures(mode: IncomeMode | null | undefined): b
     return effective === 'none' || effective === 'irregular';
 }
 
-/**
- * True only when payday-shaped copy ("before my next payday", "spread to
- * payday") is safe to show.
- *
- * There are TWO independent reasons a user has no payday, and surfaces keep
- * getting this wrong by checking only one:
- *   · `isNonSalary` — the user TOLD us money doesn't arrive as a paycheck
- *     (pocket money, student loan, gigs, benefits, nothing regular).
- *   · `isStretchMode` — the MATH has no payday. lib/safeToSpend derives it from
- *     shouldUseStretchMode() = irregular pay_frequency AND no income estimate,
- *     so the hero ring divides a pot by a horizon instead of counting down to a
- *     date.
- *
- * They disagree legitimately in both directions — a student on a known monthly
- * loan is non-salary with payday-shaped math, and a freelancer who answered
- * "job" but has an irregular frequency is salary-declared with stretch math —
- * so neither flag alone is a safe gate. `tm()` keys off the persona only, which
- * is right for most copy; anything that names a payday DATE needs this instead.
- */
-export function hasPaydayFraming(input: {
-    isStretchMode: boolean | null | undefined;
-    isNonSalary: boolean | null | undefined;
-}): boolean {
-    return !input.isStretchMode && !input.isNonSalary;
-}
-
 /** Onboarding chip values — round-trip through `toDbPayFrequency`. */
 export type OnboardingPayFrequency = 'Weekly' | 'Bi-Weekly' | 'Monthly' | 'Irregular';
 

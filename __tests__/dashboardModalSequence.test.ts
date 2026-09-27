@@ -1,10 +1,8 @@
 import {
   hasBlockingDashboardModal,
-  isEssentialFirstRunActive,
   shouldDeferCoachPrompt,
   shouldDeferNotifPrePrompt,
   shouldDeferSecondaryPrompts,
-  shouldStartDashboardWalkthrough,
   type DashboardModalBlockingState,
 } from '../components/dashboard/dashboardModalSequence';
 
@@ -19,7 +17,6 @@ const idle: DashboardModalBlockingState = {
   subModalVisible: false,
   billedModalVisible: false,
   firstRunHeroVisible: false,
-  walkthroughActive: false,
   shakePromptVisible: false,
 };
 
@@ -38,10 +35,6 @@ describe('hasBlockingDashboardModal', () => {
 
   it('blocks on first-run hero', () => {
     expect(hasBlockingDashboardModal({ ...idle, firstRunHeroVisible: true })).toBe(true);
-  });
-
-  it('blocks on coach walkthrough', () => {
-    expect(hasBlockingDashboardModal({ ...idle, walkthroughActive: true })).toBe(true);
   });
 
   it('blocks on shake promo', () => {
@@ -66,70 +59,17 @@ describe('hasBlockingDashboardModal', () => {
   });
 });
 
-describe('isEssentialFirstRunActive', () => {
-  it('is true during hero or walkthrough', () => {
-    expect(isEssentialFirstRunActive({ ...idle, firstRunHeroVisible: true })).toBe(true);
-    expect(isEssentialFirstRunActive({ ...idle, walkthroughActive: true })).toBe(true);
-    expect(isEssentialFirstRunActive(idle)).toBe(false);
-  });
-});
-
 describe('shouldDeferSecondaryPrompts', () => {
   it('defers when any blocking modal is up', () => {
     expect(shouldDeferSecondaryPrompts({ ...idle, paywallVisible: true })).toBe(true);
   });
 
-  it('defers during essential first-run even without other modals', () => {
-    expect(shouldDeferSecondaryPrompts({ ...idle, walkthroughActive: true })).toBe(true);
+  it('defers until the first visit is stamped, even without other modals', () => {
+    expect(shouldDeferSecondaryPrompts({ ...idle, firstRunHeroVisible: true })).toBe(true);
   });
 
   it('allows secondary prompts once first-run and modals are clear', () => {
     expect(shouldDeferSecondaryPrompts(idle)).toBe(false);
-  });
-});
-
-describe('shouldStartDashboardWalkthrough', () => {
-  it('waits until persisted first-run state resolves', () => {
-    expect(shouldStartDashboardWalkthrough({
-      userId: 'user-1',
-      firstRunReady: false,
-      attemptedUserId: null,
-      modalState: idle,
-    })).toBe(false);
-  });
-
-  it('starts once for a ready user when blockers are clear', () => {
-    expect(shouldStartDashboardWalkthrough({
-      userId: 'user-1',
-      firstRunReady: true,
-      attemptedUserId: null,
-      modalState: idle,
-    })).toBe(true);
-  });
-
-  it('does not restart after CoachMarks closes', () => {
-    expect(shouldStartDashboardWalkthrough({
-      userId: 'user-1',
-      firstRunReady: true,
-      attemptedUserId: 'user-1',
-      modalState: { ...idle, walkthroughActive: false },
-    })).toBe(false);
-  });
-
-  it('retries later when a secondary blocker clears', () => {
-    const args = {
-      userId: 'user-1',
-      firstRunReady: true,
-      attemptedUserId: null,
-    };
-    expect(shouldStartDashboardWalkthrough({
-      ...args,
-      modalState: { ...idle, paywallVisible: true },
-    })).toBe(false);
-    expect(shouldStartDashboardWalkthrough({
-      ...args,
-      modalState: idle,
-    })).toBe(true);
   });
 });
 
@@ -161,22 +101,12 @@ describe('notification pre-prompt priority (notifPromptPending)', () => {
     expect(shouldDeferSecondaryPrompts({ ...idle, notifPromptPending: true })).toBe(true);
   });
 
-  it('a pending ask is NOT a blocking modal and does not gate the walkthrough', () => {
-    const state = { ...idle, notifPromptPending: true };
-    expect(hasBlockingDashboardModal(state)).toBe(false);
-    expect(
-      shouldStartDashboardWalkthrough({
-        userId: 'u1',
-        firstRunReady: true,
-        attemptedUserId: null,
-        modalState: state,
-      }),
-    ).toBe(true);
+  it('a pending ask is NOT a blocking modal', () => {
+    expect(hasBlockingDashboardModal({ ...idle, notifPromptPending: true })).toBe(false);
   });
 
   it('the ask itself ignores its own pending flag and only waits for a free dashboard', () => {
     expect(shouldDeferNotifPrePrompt({ ...idle, notifPromptPending: true })).toBe(false);
-    expect(shouldDeferNotifPrePrompt({ ...idle, notifPromptPending: true, walkthroughActive: true })).toBe(true);
     expect(shouldDeferNotifPrePrompt({ ...idle, notifPromptPending: true, firstRunHeroVisible: true })).toBe(true);
     expect(shouldDeferNotifPrePrompt({ ...idle, notifPromptPending: true, roastPromptVisible: true })).toBe(true);
   });

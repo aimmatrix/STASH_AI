@@ -15,8 +15,6 @@ export interface DashboardModalBlockingState {
     /** Home's first visit is not stamped yet (there is no welcome screen; the
      *  stamp resolves on the first render with a user). */
     firstRunHeroVisible: boolean;
-    /** Coach-mark walkthrough requested or actively running. */
-    walkthroughActive: boolean;
     shakePromptVisible: boolean;
     /**
      * One-time "Roast Me" invite (components/RoastMeModal). OPTIONAL so the
@@ -69,7 +67,6 @@ export function hasBlockingDashboardModal(state: DashboardModalBlockingState): b
         state.subModalVisible ||
         state.billedModalVisible ||
         state.firstRunHeroVisible ||
-        state.walkthroughActive ||
         state.shakePromptVisible ||
         state.roastPromptVisible === true ||
         state.bankNamePromptVisible === true ||
@@ -78,53 +75,23 @@ export function hasBlockingDashboardModal(state: DashboardModalBlockingState): b
     );
 }
 
-/** Hero + coach walkthrough — finish this before tours, PMF, notifications, etc. */
-export function isEssentialFirstRunActive(state: DashboardModalBlockingState): boolean {
-    return state.firstRunHeroVisible || state.walkthroughActive;
-}
-
-/** No overlay up and the hero + walkthrough are done — the dashboard is "free". */
-function isDashboardBusy(state: DashboardModalBlockingState): boolean {
-    return hasBlockingDashboardModal(state) || isEssentialFirstRunActive(state);
-}
-
 /**
  * The notification pre-prompt itself: waits only for a free dashboard. It does
  * NOT wait on its own pending flag (that would deadlock) and it is deliberately
  * ahead of every other secondary prompt — see `notifPromptPending`.
  */
 export function shouldDeferNotifPrePrompt(state: DashboardModalBlockingState): boolean {
-    return isDashboardBusy(state);
+    return hasBlockingDashboardModal(state);
 }
 
 /**
  * Secondary prompts (feature tour, what's-new, PMF, roast invite, coach-style
  * card, auto weekly recap, shake promo) should wait until no blocking surface
- * is up, the essential first-run chain has completed, AND a pending
- * notification pre-prompt has had its turn.
+ * is up (the unstamped first visit counts as one) AND a pending notification
+ * pre-prompt has had its turn.
  */
 export function shouldDeferSecondaryPrompts(state: DashboardModalBlockingState): boolean {
-    return isDashboardBusy(state) || state.notifPromptPending === true;
-}
-
-/**
- * Returning-user walkthrough gate. `attemptedUserId` stays set after CoachMarks
- * closes, preventing the coordinating effect from immediately re-opening it.
- */
-export function shouldStartDashboardWalkthrough(args: {
-    userId: string | null | undefined;
-    firstRunReady: boolean;
-    attemptedUserId: string | null;
-    modalState: DashboardModalBlockingState;
-}): boolean {
-    return Boolean(
-        args.userId &&
-        args.firstRunReady &&
-        args.attemptedUserId !== args.userId &&
-        // The walkthrough is part of the essential first-run chain, so a pending
-        // notification ask does not hold it back — the ask runs right after it.
-        !isDashboardBusy(args.modalState),
-    );
+    return hasBlockingDashboardModal(state) || state.notifPromptPending === true;
 }
 
 /**

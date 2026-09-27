@@ -1,10 +1,11 @@
 // components/CoachMarks.tsx
 //
-// A guided coach-mark walkthrough — the "show me how" tutorial. It runs AFTER
-// the first-run hero: an in-tree ScreenOverlay dims the dashboard and
-// spotlights the REAL on-screen elements one at a time, with a floating step
-// card and Next/Skip. Teaching by pointing at the actual UI beats a slideshow
-// of decontextualised text.
+// A guided coach-mark walkthrough — the "show me how" tutorial. An in-tree
+// ScreenOverlay dims the screen and spotlights the REAL on-screen elements one
+// at a time, with a floating step card and Next/Skip. Teaching by pointing at
+// the actual UI beats a slideshow of decontextualised text. Today's callers
+// are the Atlas screen's one-shot coach-marks (app/assistant/[id].tsx); the
+// dashboard walkthrough it was built for was removed on 2026-09-27.
 //
 // Zombie-window fix (2026-09): this used to be a transparent RN Modal. On iOS
 // a transparent Modal presented while the launch splash / Face ID sheet is
@@ -77,7 +78,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ScreenOverlay } from './ScreenOverlay';
 import { Text } from './Text';
 import { Pressable } from './Pressable';
-import { Analytics, track } from '../lib/analytics';
+import { track } from '../lib/analytics';
 import { translateUiString } from '../lib/i18n/translationStore';
 import {
     SPOT_PAD,
@@ -93,7 +94,6 @@ import {
     type SafeInsets,
 } from '../lib/coachMarkGeometry';
 
-const SEEN_KEY = 'stash_coach_walkthrough_v1';
 const DIM = 'rgba(7,12,20,0.82)';
 const EMERALD = '#10B981';
 const TOOLTIP_FALLBACK_H = 200;
@@ -167,19 +167,12 @@ interface Props {
     onClose?: () => void;
     /**
      * AsyncStorage seen-key base; the user id is appended (`${seenKey}_${userId}`).
-     * Defaults to the dashboard walkthrough's key so existing usage is unchanged.
-     * Pass a distinct key to run an INDEPENDENT one-shot coach-mark elsewhere
-     * (e.g. 'atlas_history_coachmark_v1' in the Atlas chat header) without it
-     * being suppressed by — or suppressing — the dashboard tour.
+     * Each coach-mark gets its own (e.g. 'atlas_history_coachmark_v1' in the
+     * Atlas chat header) so one never suppresses another.
      */
-    seenKey?: string;
-    /**
-     * Analytics event prefix. Omitted → the dashboard walkthrough's existing
-     * `coach_walkthrough_*` events fire exactly as before. Set → `<prefix>_shown`
-     * / `_completed` / `_skipped` fire instead, so a secondary coach-mark can't
-     * pollute the onboarding funnel.
-     */
-    analyticsEvent?: string;
+    seenKey: string;
+    /** Analytics event prefix: `<prefix>_shown` / `_completed` / `_skipped`. */
+    analyticsEvent: string;
     /**
      * Optional: scroll a below-the-fold or badly-framed target into the centred
      * band before we measure. Return a promise that resolves after the scroll
@@ -328,7 +321,7 @@ export function CoachMarks({
     steps,
     active,
     onClose,
-    seenKey = SEEN_KEY,
+    seenKey,
     analyticsEvent,
     onEnsureVisible,
 }: Props) {
@@ -407,9 +400,7 @@ export function CoachMarks({
     const finish = useCallback((reason: 'completed' | 'skipped') => {
         setRunning(false);
         AsyncStorage.setItem(`${seenKey}_${userId}`, '1').catch(() => {});
-        if (analyticsEvent) track(`${analyticsEvent}_${reason === 'completed' ? 'completed' : 'skipped'}`, reason === 'completed' ? undefined : { at_step: stepIdx });
-        else if (reason === 'completed') Analytics.coachWalkthroughCompleted();
-        else Analytics.coachWalkthroughSkipped({ at_step: stepIdx });
+        track(`${analyticsEvent}_${reason === 'completed' ? 'completed' : 'skipped'}`, reason === 'completed' ? undefined : { at_step: stepIdx });
         onClose?.();
     }, [userId, stepIdx, onClose, seenKey, analyticsEvent]);
     finishRef.current = finish;
@@ -440,8 +431,7 @@ export function CoachMarks({
             // quits, or the overlay is somehow left up, the next launch must
             // NOT replay a blocking overlay on top of the dashboard.
             AsyncStorage.setItem(`${seenKey}_${userId}`, '1').catch(() => {});
-            if (analyticsEvent) track(`${analyticsEvent}_shown`);
-            else Analytics.coachWalkthroughShown();
+            track(`${analyticsEvent}_shown`);
         })();
     }, [active, userId, onClose, seenKey, analyticsEvent]);
 

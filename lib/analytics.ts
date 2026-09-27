@@ -505,16 +505,13 @@ export const Analytics = {
   solonFreeCallBadgeShown: () => track('solon_free_call_badge_shown'),
   solonFreeCallStarted: () => track('solon_free_call_started'),
 
-  // First-run "First Wins" — the cinematic hero + persistent 3-win checklist
-  // that replaced the passive 5-slide dashboard tutorial (which everyone
-  // skipped). The funnel hero_shown → hero_completed → card_shown →
-  // row_completed(read) → first_wins_completed measures whether the new
-  // first-run actually drives session-1 activation. Added 2026-06-17.
-  firstRunHeroShown: () => track('first_run_hero_shown'),
-  firstRunHeroCompleted: () => track('first_run_hero_completed'),
-  // Replaced the two hero events on 2026-09-27 when the welcome hero was cut:
-  // fires once per account per device, on its first Home visit. new_account =
-  // under 72h old (a reinstall on an older account also lands here).
+  // First-run "First Wins" — the persistent 3-win checklist. The funnel
+  // first_home_visit → card_shown → row_completed(read) → first_wins_completed
+  // measures whether the first run actually drives session-1 activation.
+  // Added 2026-06-17. first_home_visit replaced the two welcome-hero events on
+  // 2026-09-27 when the hero was cut: it fires once per account per device, on
+  // its first Home visit. new_account = under 72h old (a reinstall on an older
+  // account also lands here).
   firstHomeVisit: (props: { new_account: boolean }) => track('first_home_visit', props),
   firstWinsCardShown: (props: { initial_progress: number }) =>
     track('first_wins_card_shown', props),
@@ -544,19 +541,9 @@ export const Analytics = {
     route?: string | null;
   }) => track('whats_new_closed', props),
 
-  // Guided coach-mark walkthrough — the "show me how" tour that spotlights real
-  // dashboard elements after the hero. shown → completed measures whether new
-  // users actually learn the UI vs skip. Added 2026-06-17.
-  coachWalkthroughShown: () => track('coach_walkthrough_shown'),
-  coachWalkthroughCompleted: () => track('coach_walkthrough_completed'),
-  coachWalkthroughSkipped: (props: { at_step: number }) =>
-    track('coach_walkthrough_skipped', props),
-  // "Ask your coach" example prompts — the aha driver. `chip` is the stable
-  // ENGLISH text (not the localized display) so events don't fragment by
-  // locale. The finale lives at the end of the walkthrough; the empty-prompt
-  // chips live on the coach's empty thread (the long-run habit). Added 2026-06-17.
-  coachFinaleChipTapped: (props: { chip: string; position: number }) =>
-    track('coach_finale_chip_tapped', props),
+  // "Ask your coach" example prompts on the coach's empty thread — the aha
+  // driver and the long-run habit. `chip` is the stable ENGLISH text (not the
+  // localized display) so events don't fragment by locale. Added 2026-06-17.
   coachEmptyPromptTapped: (props: { chip: string; position: number; persona?: 'atlas' | 'solon' }) =>
     track('coach_empty_prompt_tapped', props),
   // Tap-to-retry on a failed Atlas/Solon turn (timeout, offline, 5xx). A high

@@ -75,7 +75,7 @@ import { ProPaywallModal } from '../../components/ProPaywallModal';
 import { SubscriptionBilledModal } from '../../components/SubscriptionBilledModal';
 import { SubscriptionToast } from '../../components/SubscriptionToast';
 import SwipeQueue from '../../components/SwipeQueue';
-import { dashboardTutorialSeenKey } from '../../components/DashboardTutorial';
+import { dashboardTutorialSeenKey } from '../../lib/dashboardFirstVisit';
 import { PENDING_CHALLENGE_INVITE_KEY } from '../join-challenge/[code]';
 import GetMoneyCard from '../../components/GetMoneyCard';
 import IncomeModeCatchUpCard from '../../components/IncomeModeCatchUpCard';
@@ -811,9 +811,6 @@ export default function DashboardScreen() {
     subModalVisible,
     billedModalVisible,
     firstRunHeroVisible: firstRunHeroBlocking,
-    // The dashboard coach-mark walkthrough was removed (2026-09-27). The pure
-    // sequencing module still takes the flag; nothing here ever sets it.
-    walkthroughActive: false,
     shakePromptVisible,
     roastPromptVisible,
     giveawayCardVisible,

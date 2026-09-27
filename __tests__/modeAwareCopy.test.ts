@@ -95,12 +95,12 @@ describe('tm() lookup rule', () => {
     const NON_SALARY: IncomeMode[] = ['irregular', 'allowance', 'student', 'none'];
 
     it.each(SALARY_LIKE)('returns the base string for %s mode', (mode) => {
-        expect(tmFor(mode, 'coach_chip_safe_spend', 'en')).toBe(EN_STRINGS.coach_chip_safe_spend);
+        expect(tmFor(mode, 'afford_yes_headline', 'en')).toBe(EN_STRINGS.afford_yes_headline);
     });
 
     it.each(NON_SALARY)('returns the __nosalary string for %s mode', (mode) => {
-        expect(tmFor(mode, 'coach_chip_safe_spend', 'en'))
-            .toBe(EN_STRINGS.coach_chip_safe_spend__nosalary);
+        expect(tmFor(mode, 'afford_yes_headline', 'en'))
+            .toBe(EN_STRINGS.afford_yes_headline__nosalary);
     });
 
     it('falls back to the base string when a key has no variant', () => {
@@ -109,13 +109,13 @@ describe('tm() lookup rule', () => {
     });
 
     it('resolves the variant in a non-English language', () => {
-        expect(tmFor('none', 'coach_chip_safe_spend', 'de'))
-            .toBe(STRINGS.de?.coach_chip_safe_spend__nosalary);
+        expect(tmFor('none', 'afford_yes_headline', 'de'))
+            .toBe(STRINGS.de?.afford_yes_headline__nosalary);
     });
 
     it('is unaffected by an unknown mode value from the DB', () => {
-        expect(tmFor('nonsense' as IncomeMode, 'coach_chip_safe_spend', 'en'))
-            .toBe(EN_STRINGS.coach_chip_safe_spend);
+        expect(tmFor('nonsense' as IncomeMode, 'afford_yes_headline', 'en'))
+            .toBe(EN_STRINGS.afford_yes_headline);
     });
 });
 
