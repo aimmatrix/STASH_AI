@@ -51,6 +51,10 @@ with msgs as (
   where m.sent_at >= {{SINCE}}
     and m.sent_at < now() - interval '48 hours'
     and not p.is_internal
+    -- Friend requests and their reminders (friend_request:<id>[:reminder]) are
+    -- one row per request, not a lifecycle touch; "logged in 48h" means
+    -- nothing for them. scripts/metrics/friend_request_home_card.sql reads them.
+    and m.touch_key not like 'friend_request:%'
     and (m.channel = 'push' or m.email_class is not null)),
 effect as (
   select msgs.*,

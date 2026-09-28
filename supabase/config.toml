@@ -326,6 +326,11 @@ enabled = true
 verify_jwt = true
 entrypoint = "./functions/notify-friend-request/index.ts"
 
+[functions.notify-friend-request-reminder]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/notify-friend-request-reminder/index.ts"
+
 [functions.notify-referral]
 enabled = true
 # Called by a DB trigger with the referral_notify_secret (not a JWT); the
