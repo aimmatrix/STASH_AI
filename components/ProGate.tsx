@@ -4,22 +4,26 @@
 //
 //   <ProGate featureKey="netWorth"><NetWorthContent/></ProGate>
 //
-// If the viewer is Pro, the children render. If not, a dark gold lock card
-// renders instead, with copy pulled from lib/proFeatures GATE_COPY and an
-// "Unlock with Pro" button that opens the app-level paywall.
+// If the viewer is Pro, the children render. If not, this shows a faded,
+// non-interactive preview (neutral skeleton shapes, never real numbers) with
+// the shared ProUpsellPanel below it: the feature's copy from lib/proFeatures
+// GATE_COPY and one emerald button that opens the app-level paywall. It
+// scrolls itself, with no absolute positioning, so it works full-screen and
+// inline inside a ScrollView (net-worth, runway, money-personality, region-tax-chat,
+// scan-expenses, split-bill/scan, DebtPayoffPlan, SimulationScreen).
 //
 // Back-compat: existing callers pass { feature, description, isPro } explicitly
 // (e.g. cashflow, manual-bank). Those still work — isPro overrides the context,
 // and feature/description override the catalog copy.
 
 import React, { useEffect, useRef } from 'react';
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
-import { Text } from './Text';
-import { Pressable } from './Pressable';
-import { Crown } from 'lucide-react-native';
+import { ActivityIndicator, ScrollView, StyleSheet, View } from 'react-native';
+import { translateUiString } from '../lib/i18n/translationStore';
 import { useProStatus } from '../context/ProStatusContext';
 import { getGateCopy } from '../lib/proFeatures';
 import { Analytics } from '../lib/analytics';
+import { ProUpsellPanel } from './ProUpsellPanel';
+import { accent, border, surface } from '../constants/designTokens';
 
 interface ProGateProps {
   children?: React.ReactNode;
@@ -32,13 +36,16 @@ interface ProGateProps {
   isPro?: boolean;
 }
 
+/** Bar heights (px) for the faded rising-line preview — neutral, not real data. */
+const CHART_BAR_HEIGHTS = [18, 28, 22, 38, 32, 50];
+
 export function ProGate({ children, featureKey, feature, description, isPro }: ProGateProps) {
   const { viewerIsPro, proStatusLoading, openPaywall } = useProStatus();
   const pro = isPro ?? viewerIsPro;
   // viewerIsPro is `false` while entitlement is still being read — an initial
   // value, not a verdict. Callers passing an explicit isPro own that decision;
-  // for everyone else, hold a neutral spinner instead of flashing the gold
-  // lock card (and a proGateViewed event) at a real Pro member.
+  // for everyone else, hold a neutral spinner instead of flashing the gate
+  // (and a proGateViewed event) at a real Pro member.
   const entitlementPending = isPro === undefined && proStatusLoading;
   const viewedRef = useRef(false);
 
@@ -57,83 +64,108 @@ export function ProGate({ children, featureKey, feature, description, isPro }: P
 
   if (entitlementPending) {
     return (
-      <View style={styles.container}>
-        <ActivityIndicator color="#FBBF24" />
+      <View style={styles.spinnerContainer}>
+        <ActivityIndicator color={accent.base} />
       </View>
     );
   }
 
   return (
-    <View style={styles.container}>
-      <View style={styles.iconRing}>
-        <Crown size={26} color="#FBBF24" fill="#FBBF24" />
-      </View>
-      <Text style={styles.title}>{title}</Text>
-      <Text style={styles.description}>{desc}</Text>
-      <Pressable
-        style={styles.button}
-        onPress={() => openPaywall(featureKey)}
-        accessibilityRole="button"
-        accessibilityLabel={`Unlock ${title} with Stash Pro`}
+    // Its own ScrollView: full-screen callers put the gate straight in a
+    // SafeAreaView, and on a small phone (or a long translation) the button
+    // would otherwise sit below the fold with no way to reach it. Inside a
+    // parent ScrollView it just takes its content height.
+    <ScrollView
+      style={styles.scroll}
+      contentContainerStyle={styles.container}
+      bounces={false}
+      showsVerticalScrollIndicator={false}
+    >
+      <View
+        style={styles.preview}
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+        pointerEvents="none"
       >
-        <Crown size={15} color="#000000" fill="#000000" />
-        <Text style={styles.buttonText}>Unlock with Pro</Text>
-      </Pressable>
-    </View>
+        <View style={styles.skeletonBlock} />
+        <View style={styles.skeletonPill} />
+        <View style={styles.chartCard}>
+          <View style={styles.chartRow}>
+            {CHART_BAR_HEIGHTS.map((h, i) => (
+              <View key={i} style={[styles.chartBar, { height: h }]} />
+            ))}
+          </View>
+        </View>
+      </View>
+      <View style={styles.panel}>
+        <ProUpsellPanel
+          title={translateUiString(title)}
+          body={translateUiString(desc)}
+          onUpgrade={() => openPaywall(featureKey)}
+          testID="pro-gate"
+        />
+      </View>
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  spinnerContainer: {
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 12,
     padding: 28,
-    margin: 16,
-    borderRadius: 20,
-    backgroundColor: '#1F2937',
+  },
+  scroll: {
+    flexGrow: 0,
+  },
+  container: {
+    paddingBottom: 24,
+  },
+  preview: {
+    opacity: 0.32,
+    gap: 18,
+    paddingHorizontal: 20,
+    paddingTop: 8,
+  },
+  skeletonBlock: {
+    width: 190,
+    height: 40,
+    borderRadius: 10,
+    backgroundColor: 'rgba(148,163,184,0.22)',
+  },
+  skeletonPill: {
+    width: 110,
+    height: 14,
+    borderRadius: 7,
+    backgroundColor: 'rgba(16,185,129,0.45)',
+  },
+  chartCard: {
+    height: 110,
+    backgroundColor: surface.card,
     borderWidth: 1,
-    borderColor: '#FBBF2440',
+    borderColor: border.hairline,
+    borderRadius: 16,
+    justifyContent: 'flex-end',
+    padding: 16,
   },
-  iconRing: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(251,191,36,0.10)',
-    borderWidth: 1,
-    borderColor: 'rgba(251,191,36,0.25)',
-  },
-  title: {
-    fontSize: 19,
-    fontFamily: 'Inter_700Bold',
-    fontWeight: '700',
-    color: '#FFFFFF',
-    textAlign: 'center',
-  },
-  description: {
-    fontSize: 14,
-    fontFamily: 'Inter_400Regular',
-    color: '#9CA3AF',
-    textAlign: 'center',
-    lineHeight: 20,
-    maxWidth: 320,
-  },
-  button: {
+  chartRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-end',
     gap: 8,
-    marginTop: 4,
-    backgroundColor: '#FBBF24',
-    paddingHorizontal: 22,
-    paddingVertical: 12,
-    borderRadius: 14,
   },
-  buttonText: {
-    color: '#000000',
-    fontFamily: 'Inter_700Bold',
-    fontWeight: '800',
-    fontSize: 15,
+  chartBar: {
+    flex: 1,
+    borderRadius: 4,
+    backgroundColor: accent.base,
+  },
+  panel: {
+    backgroundColor: surface.card,
+    borderWidth: 1,
+    borderColor: border.hairline,
+    borderRadius: 24,
+    marginHorizontal: 16,
+    marginTop: 16,
+    padding: 20,
+    gap: 14,
   },
 });

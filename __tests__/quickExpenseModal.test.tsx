@@ -17,6 +17,7 @@ import { confirmSubscription } from '../lib/subscriptionDetector';
 
 const mockPush = jest.fn();
 const mockOpenGlobalPaywall = jest.fn((_key?: string) => true);
+const mockOpenPaywall = jest.fn();
 const mockScanRefresh = jest.fn(async () => {});
 let mockScanAccess = { loading: false, isPro: true, freeLeft: null as number | null, canScan: true };
 /** What this open's cached allowance read returns (the scanner writes it). */
@@ -42,7 +43,10 @@ jest.mock('../hooks/useReceiptExpense', () => {
     return { useReceiptExpense: () => receipt };
 });
 jest.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: { id: 'u1', created_at: '2026-01-01T00:00:00Z' } }) }));
-jest.mock('../context/ProStatusContext', () => ({ openGlobalPaywall: (key?: string) => mockOpenGlobalPaywall(key) }));
+jest.mock('../context/ProStatusContext', () => ({
+    openGlobalPaywall: (key?: string) => mockOpenGlobalPaywall(key),
+    useProStatus: () => ({ openPaywall: (key?: string) => mockOpenPaywall(key) }),
+}));
 jest.mock('../hooks/useScanAccess', () => ({ useScanAccess: () => ({ ...mockScanAccess, refresh: mockScanRefresh }) }));
 jest.mock('../lib/scanAllowance', () => ({ readCachedScanAllowance: (userId: string) => mockReadCachedAllowance(userId) }));
 jest.mock('../context/CurrencyContext', () => ({ useCurrency: () => ({ currencySymbol: '£', currencyCode: 'GBP' }) }));
@@ -67,8 +71,13 @@ jest.mock('../lib/analytics', () => ({
         logSheetScanTapped: jest.fn(),
         scanUpsellTapped: jest.fn(),
         logSheetOpened: jest.fn(),
+        proGateViewed: jest.fn(),
     },
     markActivatedOnce: jest.fn(async () => {}),
+}));
+jest.mock('../hooks/useProOffer', () => ({ useProOffer: () => null }));
+jest.mock('react-native-safe-area-context', () => ({
+    useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
 jest.mock('../lib/loggingStreak', () => ({ bumpLoggingStreak: jest.fn(async () => {}) }));
 jest.mock('../lib/referral', () => ({ claimReferrerRewardOnce: jest.fn(async () => {}) }));
@@ -256,8 +265,10 @@ describe('QuickExpenseModal', () => {
     });
 
     // 2026-09-23: free scan used → no scan cards, only the Pro link, which
-    // opens the paywall over the sheet (the draft stays underneath).
-    it('locked: hides both scan cards and the Pro link opens the paywall without closing', async () => {
+    // now opens the shared Pro upsell sheet over the draft (never a bare
+    // paywall call), and the draft stays underneath until the sheet's own
+    // button or link is pressed.
+    it('locked: hides both scan cards and the Pro link opens the upsell sheet without closing', async () => {
         mockScanAccess = { loading: false, isPro: false, freeLeft: 0, canScan: false };
         const onClose = jest.fn();
         render(<QuickExpenseModal visible onClose={onClose} />);
@@ -266,21 +277,16 @@ describe('QuickExpenseModal', () => {
         expect(screen.queryByText('Scan receipt')).toBeNull();
         fireEvent.press(screen.getByRole('button', { name: 'Tired of typing? Screenshot it with Pro' }));
         expect(Analytics.scanUpsellTapped).toHaveBeenCalledWith({ surface: 'quick_add' });
-        expect(mockOpenGlobalPaywall).toHaveBeenCalledWith('scanReceipts');
+        expect(mockOpenGlobalPaywall).not.toHaveBeenCalled();
+        expect(screen.getByTestId('pro-upsell-sheet')).toBeTruthy();
         expect(Analytics.logSheetScanTapped).not.toHaveBeenCalled();
         expect(mockPush).not.toHaveBeenCalled();
         expect(onClose).not.toHaveBeenCalled();
-    });
 
-    it('locked with no paywall host: closes and falls back to the upgrade screen', async () => {
-        mockScanAccess = { loading: false, isPro: false, freeLeft: null, canScan: false };
-        mockOpenGlobalPaywall.mockReturnValueOnce(false);
-        const onClose = jest.fn();
-        render(<QuickExpenseModal visible onClose={onClose} />);
-        await screen.findByText('Costa Coffee');
-        fireEvent.press(screen.getByRole('button', { name: 'Tired of typing? Screenshot it with Pro' }));
-        expect(onClose).toHaveBeenCalledTimes(1);
-        expect(mockPush).toHaveBeenCalledWith('/upgrade');
+        // The sheet's own button opens the shared paywall with the feature's trigger.
+        fireEvent.press(screen.getByTestId('pro-upsell-sheet-upgrade'));
+        expect(mockOpenPaywall).toHaveBeenCalledWith('scanReceipts');
+        expect(onClose).not.toHaveBeenCalled();
     });
 
     it('re-reads the free-scan allowance each time it opens, for free accounts only', async () => {

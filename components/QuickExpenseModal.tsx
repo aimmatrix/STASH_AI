@@ -2,6 +2,7 @@ import { ExpenseEntry, SAVED_HOLD_MS, entryScanRow, type ExpenseDay } from './Ex
 import { useReceiptExpense } from '../hooks/useReceiptExpense';
 import { useScanAccess } from '../hooks/useScanAccess';
 import { readCachedScanAllowance } from '../lib/scanAllowance';
+import { useProUpsellSheet } from './ProUpsellSheet';
 // components/QuickExpenseModal.tsx
 //
 // The one expense form (launch review 2026-09-27, 5.2). Home's "Add expense",
@@ -71,7 +72,6 @@ import { advanceSubscriptionIfMatch } from '../lib/subscriptionBilling';
 import { unnamedSpendMerchant } from '../lib/unnamedSpend';
 import { cacheCategory } from '../lib/merchantCategoryCache';
 import { useAuth } from '../context/AuthContext';
-import { openGlobalPaywall } from '../context/ProStatusContext';
 import { useCurrency } from '../context/CurrencyContext';
 import { useNetwork } from '../context/NetworkContext';
 import { fetchBankAccountOptions, type BankAccountOption } from '../lib/accountOptions';
@@ -193,6 +193,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
     const entryRef = useRef<LogSheetEntry>('unknown');
     const onAddMoneyRef = useRef<(() => void) | null>(null);
     const [hasAddMoney, setHasAddMoney] = useState(false);
+    const proSheet = useProUpsellSheet();
     const receipt = useReceiptExpense({
         surface: 'quick_expense',
         onResult: ({ merchant: name, amountText }) => {
@@ -200,10 +201,14 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
             setAmount(amountText);
             Keyboard.dismiss();
         },
+        // Already in the type-it-in form, so the sheet's link just closes it.
+        onProRequired: () => proSheet.open('receiptExpense'),
     });
     // Read through a ref so the reset-on-open effect keys on `visible` alone.
     const resetReceiptRef = useRef(receipt.reset);
     resetReceiptRef.current = receipt.reset;
+    const closeProSheetRef = useRef(proSheet.close);
+    closeProSheetRef.current = proSheet.close;
 
     const amountRef = useRef<TextInput>(null);
     // True when this open arrived fully prefilled (amount AND name), so the
@@ -215,6 +220,9 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
     // leaves a one-shot prefill (lib/quickExpensePrefill.ts), taken here.
     useEffect(() => {
         if (visible) {
+            // This modal stays mounted between opens; a Pro sheet left up last
+            // time must not greet the next one.
+            closeProSheetRef.current();
             setMerchant('');
             setAmount('');
             setCategory(DEFAULT_CATEGORY);
@@ -763,14 +771,11 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                         scanPending={scanPending}
                         onScanBankApp={() => {
                             if (scanLocked) {
-                                // The paywall presents over this sheet, so a
-                                // "not now" lands back on the draft.
+                                // The sheet presents over this draft, so "not
+                                // now" (or the fallback link) lands right back on it.
                                 try { Analytics.scanUpsellTapped({ surface: 'quick_add' }); } catch { /* best-effort */ }
                                 Keyboard.dismiss();
-                                if (!openGlobalPaywall('scanReceipts')) {
-                                    handleClose();
-                                    router.push('/upgrade' as never);
-                                }
+                                proSheet.open('scanReceipts');
                                 return;
                             }
                             try { Analytics.logSheetScanTapped(); } catch { /* best-effort */ }
@@ -815,6 +820,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                 </ScrollView>
             </OverlayKeyboardAvoidingView>
 
+            {proSheet.element}
         </ScreenOverlay>
     );
 }

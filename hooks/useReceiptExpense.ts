@@ -60,9 +60,11 @@ async function permissionGranted(mode: 'camera' | 'library'): Promise<boolean> {
     return result.granted;
 }
 
-export function useReceiptExpense({ surface, onResult }: {
+export function useReceiptExpense({ surface, onResult, onProRequired }: {
     surface: ReceiptExpenseSurface;
     onResult: (receipt: ReceiptExpenseResult) => void;
+    /** Free tap on a Pro-gated receipt scan. Defaults to the global paywall when omitted. */
+    onProRequired?: () => void;
 }) {
     const { viewerIsPro } = useProStatus();
     const { currencyCode } = useCurrency();
@@ -72,6 +74,8 @@ export function useReceiptExpense({ surface, onResult }: {
     const busy = useRef(false);
     const onResultRef = useRef(onResult);
     onResultRef.current = onResult;
+    const onProRequiredRef = useRef(onProRequired);
+    onProRequiredRef.current = onProRequired;
 
     const capture = useCallback(async (mode: 'camera' | 'library') => {
         if (busy.current) return;
@@ -119,7 +123,8 @@ export function useReceiptExpense({ surface, onResult }: {
             setStatus('idle');
             const message = error instanceof Error ? error.message : '';
             if (message === 'PRO_REQUIRED') {
-                openGlobalPaywall('scanReceipt');
+                if (onProRequiredRef.current) onProRequiredRef.current();
+                else openGlobalPaywall('scanReceipt');
                 return;
             }
             Alert.alert(
@@ -134,7 +139,8 @@ export function useReceiptExpense({ surface, onResult }: {
     const run = useCallback(() => {
         if (busy.current) return;
         if (!viewerIsPro) {
-            openGlobalPaywall('scanReceipt');
+            if (onProRequiredRef.current) onProRequiredRef.current();
+            else openGlobalPaywall('scanReceipt');
             return;
         }
         const camera = { text: translateUiString('Take a photo'), onPress: () => { void capture('camera'); } };

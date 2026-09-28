@@ -35,6 +35,7 @@ import PayMeCard from '../../components/PayMeCard';
 import { useAuth } from '../../context/AuthContext';
 import { useCurrency } from '../../context/CurrencyContext';
 import { useProStatus } from '../../context/ProStatusContext';
+import { useProUpsellSheet } from '../../components/ProUpsellSheet';
 import {
     collectDebtCurrencies,
     computeExposure,
@@ -71,11 +72,12 @@ export default function SplitBillsHubScreen() {
     const router = useRouter();
     const { user } = useAuth();
     const { currencyCode } = useCurrency();
-    const { viewerIsPro, proStatusLoading, openPaywall } = useProStatus();
+    const { viewerIsPro, proStatusLoading } = useProStatus();
     const { bills, participantsByBill, namesByUserId, loading, refreshing, refresh } = useSplitBills();
     const [rates, setRates] = useState<Record<string, number>>({});
     const [ratesLoading, setRatesLoading] = useState(false);
     const [joinCode, setJoinCode] = useState('');
+    const proSheet = useProUpsellSheet();
 
     const viewerId = user?.id;
 
@@ -97,7 +99,9 @@ export default function SplitBillsHubScreen() {
         // one, once resolved) goes through.
         if (proStatusLoading) return;
         if (!viewerIsPro) {
-            openPaywall('scanReceipt');
+            // "Split it by hand" falls back to the same manual flow as the
+            // "Split manually" tile below.
+            proSheet.open('splitReceipt', { onFallback: handleCreatePress });
             return;
         }
         router.push('/split-bill/scan' as any);
@@ -517,6 +521,7 @@ export default function SplitBillsHubScreen() {
                     }
                 />
             )}
+            {proSheet.element}
         </SafeAreaView>
     );
 }

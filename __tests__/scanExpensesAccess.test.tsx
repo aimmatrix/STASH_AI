@@ -99,7 +99,7 @@ const ROW = {
     id: 'r1', merchant: 'Tesco', amount: 4.2, category: 'Food', dateISO: '2026-09-23', direction: 'expense',
     confidence: 0.9, duplicate: false,
 };
-const UNLOCK = 'Unlock with Pro';
+const UNLOCK_TESTID = 'pro-gate-upgrade';
 const CHOOSE = 'Choose screenshots to scan';
 const SCAN_MORE = 'Scan more screenshots';
 const APPLIED = {
@@ -139,14 +139,14 @@ describe('scanner access', () => {
         await renderScreen();
         expect(screen.getByTestId('scan-access-pending')).toBeTruthy();
         expect(screen.queryByLabelText(CHOOSE)).toBeNull();
-        expect(screen.queryByText(UNLOCK)).toBeNull();
+        expect(screen.queryByTestId(UNLOCK_TESTID)).toBeNull();
     });
 
     it('one free scan left: the pick step, with "1 free scan left"', async () => {
         await renderScreen();
         expect(screen.getByLabelText(CHOOSE)).toBeTruthy();
         expect(screen.getByText('1 free scan left')).toBeTruthy();
-        expect(screen.queryByText(UNLOCK)).toBeNull();
+        expect(screen.queryByTestId(UNLOCK_TESTID)).toBeNull();
     });
 
     // Review 2026-09-23: the line is information, so it must not look like the
@@ -177,7 +177,7 @@ describe('scanner access', () => {
     it('no free scan left: the lock card', async () => {
         mockAccess = { loading: false, isPro: false, freeLeft: 0, canScan: false };
         await renderScreen();
-        expect(screen.getByText(UNLOCK)).toBeTruthy();
+        expect(screen.getByTestId(UNLOCK_TESTID)).toBeTruthy();
         expect(screen.queryByLabelText(CHOOSE)).toBeNull();
         expect(mockReplace).not.toHaveBeenCalled();
     });
@@ -198,7 +198,7 @@ describe('?from=log', () => {
         expect(mockBack).toHaveBeenCalledTimes(1);
         expect(mockReplace).not.toHaveBeenCalled();
         expect(mockRequestQuickExpenseOpen).toHaveBeenCalledTimes(1);
-        expect(screen.queryByText(UNLOCK)).toBeNull();
+        expect(screen.queryByTestId(UNLOCK_TESTID)).toBeNull();
         expect(lockCardEverShown()).toBe(false);
         expect(screen.getByTestId('scan-access-pending')).toBeTruthy();
     });
@@ -224,7 +224,7 @@ describe('?from=log', () => {
         await rerenderWith(view, { loading: false, isPro: false, freeLeft: 0, canScan: false });
         expect(mockBack).toHaveBeenCalledTimes(1);
         expect(mockRequestQuickExpenseOpen).toHaveBeenCalledTimes(1);
-        expect(screen.queryByText(UNLOCK)).toBeNull();
+        expect(screen.queryByTestId(UNLOCK_TESTID)).toBeNull();
         await rerenderWith(view, { loading: false, isPro: false, freeLeft: 0, canScan: false });
         expect(mockBack).toHaveBeenCalledTimes(1);
         expect(mockRequestQuickExpenseOpen).toHaveBeenCalledTimes(1);
@@ -237,7 +237,7 @@ describe('?from=log', () => {
         await rerenderWith(view, { loading: false, isPro: false, freeLeft: null, canScan: false });
         expect(mockBack).toHaveBeenCalledTimes(1);
         expect(mockRequestQuickExpenseOpen).toHaveBeenCalledTimes(1);
-        expect(screen.queryByText(UNLOCK)).toBeNull();
+        expect(screen.queryByTestId(UNLOCK_TESTID)).toBeNull();
     });
 
     it('handed over while the picker was open: the picked screenshots are dropped, nothing is scanned', async () => {
@@ -265,7 +265,7 @@ describe('?from=log', () => {
         await act(async () => {});
         expect(mockBack).toHaveBeenCalledTimes(1);
         expect(mockRequestQuickExpenseOpen).toHaveBeenCalledTimes(1);
-        expect(screen.queryByText(UNLOCK)).toBeNull();
+        expect(screen.queryByTestId(UNLOCK_TESTID)).toBeNull();
     });
 
     it('with a free scan left: stays on the scanner', async () => {
@@ -312,7 +312,7 @@ describe('?from=log', () => {
         expect(mockBack).toHaveBeenCalledTimes(1);
         expect(mockRequestQuickExpenseOpen).toHaveBeenCalledTimes(1);
         expect(alertSpy).not.toHaveBeenCalled();
-        expect(screen.queryByText(UNLOCK)).toBeNull();
+        expect(screen.queryByTestId(UNLOCK_TESTID)).toBeNull();
         expect(lockCardEverShown()).toBe(false);
     });
 
@@ -363,7 +363,7 @@ describe('scan attempts by a free account', () => {
         expect(mockScan).toHaveBeenCalledWith('u1', [SHOT], 'GBP');
         expect(mockRefresh).toHaveBeenCalledTimes(1);
         await waitFor(() => expect(screen.getByText(/Found 1 transaction/)).toBeTruthy());
-        expect(screen.queryByText(UNLOCK)).toBeNull();
+        expect(screen.queryByTestId(UNLOCK_TESTID)).toBeNull();
     });
 
     // Review 2026-09-23: after the one free scan, "Scan more" would only lead
@@ -381,7 +381,7 @@ describe('scan attempts by a free account', () => {
         expect(screen.getByText('Close')).toBeTruthy();
         expect(screen.queryByText('Done')).toBeNull();
         expect(screen.queryByText(SCAN_MORE)).toBeNull();
-        expect(screen.queryByText(UNLOCK)).toBeNull();
+        expect(screen.queryByTestId(UNLOCK_TESTID)).toBeNull();
     });
 
     // Review 2026-09-23: the re-read after the scan can fail, and the fallback
@@ -449,7 +449,7 @@ describe('scan attempts by a free account', () => {
         expect(mockOpenPaywall).toHaveBeenCalledWith('scanReceipts');
         expect(alertSpy).not.toHaveBeenCalled();
         // Back on the pick step, which is now behind the lock card.
-        expect(screen.getByText(UNLOCK)).toBeTruthy();
+        expect(screen.getByTestId(UNLOCK_TESTID)).toBeTruthy();
         expect(mockBack).not.toHaveBeenCalled();
         expect(mockRequestQuickExpenseOpen).not.toHaveBeenCalled();
     });
@@ -459,7 +459,7 @@ describe('scan attempts by a free account', () => {
         await renderScreen();
         await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
         expect(mockOpenPaywall).toHaveBeenCalledWith('scanReceipts');
-        expect(screen.getByText(UNLOCK)).toBeTruthy();
+        expect(screen.getByTestId(UNLOCK_TESTID)).toBeTruthy();
         expect(screen.queryByText('1 free scan left')).toBeNull();
     });
 });

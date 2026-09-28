@@ -14,8 +14,7 @@ import { useAuth } from '../context/AuthContext';
 import { useCurrency } from '../context/CurrencyContext';
 import { parseFunctionInvokeError } from '../lib/functionErrors';
 import { maybeRequestReview } from '../lib/reviewPrompt';
-import { getCurrentOffering, getSubscriptionStatus, purchasePackage } from '../lib/subscription';
-import { emitProWelcome } from '../lib/proWelcome';
+import { getSubscriptionStatus } from '../lib/subscription';
 import { notifySubscriptionsChanged } from '../lib/subscriptionEvents';
 import { scheduleAllSubscriptionReminders } from '../lib/subscriptionNotifications';
 import { shortAccountName } from '../lib/accountOptions';
@@ -34,6 +33,8 @@ import { auditFromCategoryAverages, buildBudgetFromAudit } from '../lib/spending
 import { foldBudgetLinesToCanonical } from '../lib/budgetCategories';
 import type { StashBudgetResponse } from '../lib/aiService';
 import { BankNameSheet } from './BankNameSheet';
+import { useProUpsellSheet } from './ProUpsellSheet';
+import { ProPaywallModal } from './ProPaywallModal';
 import { StatementAccountPicker, type ImportableBankAccount } from './StatementAccountPicker';
 import { statementScoreFromAnalysis, subscriptionsMonthlyTotal, type StatementAnalysisLike, type StatementReconciliation } from '../lib/statementAnalysis';
 import { formatIsolatedAmount } from '../lib/currencyBidi';
@@ -238,6 +239,11 @@ function isQuotaError(parsed: { status?: number; code?: string }): boolean {
 export function BankImportScreen() {
     const { user } = useAuth();
     const { currencySymbol, currencyCode } = useCurrency();
+    // The dashboard opens this screen inside a native pageSheet Modal, and
+    // UIKit will not present the root paywall over it. So the Pro sheet opens
+    // this screen's own paywall, which presents from the sheet.
+    const [paywallTrigger, setPaywallTrigger] = useState<string | null>(null);
+    const proSheet = useProUpsellSheet({ onUpgrade: setPaywallTrigger });
     const [isPro, setIsPro] = useState<boolean | null>(null);
     const [loadingPro, setLoadingPro] = useState(true);
 
@@ -412,47 +418,13 @@ export function BankImportScreen() {
     }, [isAnalyzing]);
 
     /**
-     * Buy Pro from this screen. Extracted from the old locked-state button so
-     * the 402 "free scans used up" alert can reuse the exact same purchase path
-     * instead of bouncing the user to another surface.
+     * Free-scan quota exhausted — say so once, with the shared Pro sheet (the
+     * old inline Alert bought a package directly with no trial, no price shown
+     * and no disclosures).
      */
-    const handleUpgrade = async () => {
-        try {
-            const offering = await getCurrentOffering();
-            if (!offering) {
-                Alert.alert('Not available', 'Purchases are not available right now. Please try again later.');
-                return;
-            }
-            const pkg = offering.availablePackages[0];
-            if (!pkg) {
-                Alert.alert('Not available', 'No subscription packages found.');
-                return;
-            }
-            const result = await purchasePackage(pkg);
-            if (result.userCancelled) return;
-            if (result.success && result.isPro) {
-                const { isPro: refreshedIsPro } = await getSubscriptionStatus({ forceSync: true });
-                setIsPro(refreshedIsPro);
-                // Full-screen celebration replaces the old alert. This
-                // upsell is inline (no modal to dismiss), so it can fire
-                // straight away. No `arm` — this path never reads an
-                // offering variant.
-                void emitProWelcome({ trigger: 'purchase' });
-            } else if (result.error) {
-                Alert.alert('Purchase failed', result.error);
-            }
-        } catch (e: any) {
-            Alert.alert('Error', e.message || 'Something went wrong.');
-        }
-    };
-
-    /** Free-scan quota exhausted — say so once, and offer the way out inline. */
-    const promptUpgrade = (message: string) => {
+    const promptUpgrade = () => {
         setScannedBefore(true); // the wall itself is proof — stop promising free scans
-        Alert.alert('Free scans used', message, [
-            { text: 'Not now', style: 'cancel' },
-            { text: 'Upgrade', onPress: () => { void handleUpgrade(); } },
-        ]);
+        proSheet.open('statementScan');
     };
 
     /**
@@ -676,7 +648,7 @@ export function BankImportScreen() {
                     // Canonical copy, not parsedError.message — a PRO_REQUIRED
                     // code without a 402 status carries the server's raw
                     // untranslated string.
-                    promptUpgrade(ANALYSIS_ERROR_MESSAGES[402]);
+                    promptUpgrade();
                     return;
                 }
                 if (parsedError.code === 'INVALID_PROVIDER_RESPONSE') {
@@ -889,7 +861,7 @@ export function BankImportScreen() {
             });
             track('statement_scan_failed', { code: parsedError.code ?? String(parsedError.status ?? 'unknown') });
             if (isQuotaError(parsedError)) {
-                promptUpgrade(ANALYSIS_ERROR_MESSAGES[402]);
+                promptUpgrade();
             } else if (parsedError.code === 'INVALID_PROVIDER_RESPONSE') {
                 Alert.alert(
                     'Analysis Failed',
@@ -2089,6 +2061,17 @@ export function BankImportScreen() {
 
                 </BottomSheetScrollView>
             </BottomSheet>
+
+            {proSheet.element}
+            <ProPaywallModal
+                visible={paywallTrigger !== null}
+                trigger={paywallTrigger ?? undefined}
+                onClose={() => setPaywallTrigger(null)}
+                onSubscribe={async () => {
+                    const { isPro: refreshedIsPro } = await getSubscriptionStatus({ forceSync: true });
+                    setIsPro(refreshedIsPro);
+                }}
+            />
         </BottomSheetModalProvider>
     );
 }

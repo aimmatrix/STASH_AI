@@ -16,35 +16,7 @@ import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 import { accent, border, control, radius, surface, text } from '../constants/designTokens';
 import { emitProWelcome } from '../lib/proWelcome';
 import { eligibleTrialProducts, freeTrialDays } from '../lib/trialEligibility';
-
-// ─── Student plan detection ──────────────────────────────────────────────────
-// The student annual is an OPTIONAL extra product on the same offering, added
-// in App Store Connect / RevenueCat. Mirrors the FAMILY_PRODUCT_MARKER pattern
-// in lib/subscription.ts: substring-based, null-safe, and a complete no-op when
-// no such product is configured.
-
-/** Substring that marks a Student product/package id (e.g. `stash_ai_student_annual`). */
-const STUDENT_PRODUCT_MARKER = 'student';
-
-/** True when a RevenueCat package is the Student plan. Never throws. */
-/**
- * Yearly-period check that also covers RevenueCat CUSTOM packages (the
- * normal way an extra product such as the student annual is added to an
- * existing offering): `packageType` is 'CUSTOM' there, so fall back to the
- * store product's ISO-8601 subscription period ("P1Y").
- */
-function isAnnualPeriod(pkg: PurchasesPackage | null | undefined): boolean {
-    if (!pkg) return false;
-    if (pkg.packageType === PACKAGE_TYPE.ANNUAL) return true;
-    const period = (pkg.product as { subscriptionPeriod?: string | null }).subscriptionPeriod ?? '';
-    return /^P\d+Y$/i.test(period);
-}
-
-function isStudentPackage(pkg: PurchasesPackage | null | undefined): boolean {
-    if (!pkg) return false;
-    const ids = [pkg.product?.identifier, pkg.identifier];
-    return ids.some(v => typeof v === 'string' && v.toLowerCase().includes(STUDENT_PRODUCT_MARKER));
-}
+import { isAnnualPeriod, isStudentPackage, pickDefaultPackage } from '../lib/proOffer';
 
 /** Which plan the paywall preselected — analytics only. */
 type DefaultPackageKind = 'student' | 'annual' | 'monthly' | 'lifetime' | 'other';
@@ -246,15 +218,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
             // headline offer and the only one with a founding price), then
             // annual: RevenueCat's 2026 benchmarks put yearly renewal at
             // roughly 2x monthly, so the recurring fallback is best-value-first.
-            const regular = individual.filter(p => !isStudentPackage(p) && !isLifetimePackage(p));
-            const defaultPkg =
-                individual.find(isLifetimePackage)
-                ?? regular.find(isAnnualPeriod)
-                ?? regular.find(p => p.packageType === PACKAGE_TYPE.MONTHLY)
-                ?? regular[0]
-                ?? individual[0]
-                ?? pkgs[0]
-                ?? null;
+            const defaultPkg = pickDefaultPackage(individual);
             setSelectedPkg(defaultPkg);
             const defaultKind: DefaultPackageKind = !defaultPkg
                 ? 'other'

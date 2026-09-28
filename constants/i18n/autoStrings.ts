@@ -64,6 +64,7 @@ import { HOME_ACTIVATION_TRANSLATIONS } from './homeActivationStrings';
 import { OPEN_BANKING_HIDE_TRANSLATIONS } from './openBankingHideStrings';
 import { WHISPER_TRANSLATIONS } from './whisperStrings';
 import { ATLAS_ACTION_TRANSLATIONS } from './atlasActionStrings';
+import { PRO_UPSELL_TRANSLATIONS } from './proUpsellStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -257,6 +258,10 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // person/bill screens' screenshot + cash self-report copy, the split-bill
     // notification opt-in row, and the dashboard/list "tap to check" nudges.
     Object.assign(table, SPLIT_PROOF_TRANSLATIONS[code]);
+    // Shared Pro upsell copy (2026-09-28): the proOfferCopy button/price line,
+    // the per-feature PRO_UPSELL_SHEETS title/body/fallback, and the
+    // out-of-free-chats panel + "1 free chat left today" counter.
+    Object.assign(table, PRO_UPSELL_TRANSLATIONS[code]);
     return table;
 }
 

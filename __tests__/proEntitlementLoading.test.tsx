@@ -17,7 +17,7 @@
 
 import React from 'react';
 import { Text } from 'react-native';
-import { render } from '@testing-library/react-native';
+import { fireEvent, render } from '@testing-library/react-native';
 import { ProGate } from '../components/ProGate';
 import { ProBadge } from '../components/ProBadge';
 
@@ -46,8 +46,8 @@ beforeEach(() => {
 describe('ProGate during the entitlement-loading window', () => {
   it('holds a neutral state (no lock card, no analytic) while loading', () => {
     mockUseProStatus.mockReturnValue(loadingStatus);
-    const { queryByText } = render(<ProGate featureKey="netWorth" />);
-    expect(queryByText('Unlock with Pro')).toBeNull();
+    const { queryByTestId } = render(<ProGate featureKey="netWorth" />);
+    expect(queryByTestId('pro-gate-upgrade')).toBeNull();
     expect(mockProGateViewed).not.toHaveBeenCalled();
   });
 
@@ -61,9 +61,16 @@ describe('ProGate during the entitlement-loading window', () => {
 
   it('shows the lock card once entitlement RESOLVES to non-Pro', () => {
     mockUseProStatus.mockReturnValue(freeStatus);
-    const { getByText } = render(<ProGate featureKey="netWorth" />);
-    expect(getByText('Unlock with Pro')).toBeTruthy();
+    const { getByTestId } = render(<ProGate featureKey="netWorth" />);
+    expect(getByTestId('pro-gate-upgrade')).toBeTruthy();
     expect(mockProGateViewed).toHaveBeenCalledTimes(1);
+  });
+
+  it('the upgrade button opens the paywall with the featureKey', () => {
+    mockUseProStatus.mockReturnValue(freeStatus);
+    const { getByTestId } = render(<ProGate featureKey="netWorth" />);
+    fireEvent.press(getByTestId('pro-gate-upgrade'));
+    expect(freeStatus.openPaywall).toHaveBeenCalledWith('netWorth');
   });
 
   it('renders children for a resolved Pro viewer', () => {
@@ -76,8 +83,8 @@ describe('ProGate during the entitlement-loading window', () => {
 
   it('respects an explicit isPro={false} even while context is loading — the caller owns that verdict', () => {
     mockUseProStatus.mockReturnValue(loadingStatus);
-    const { getByText } = render(<ProGate featureKey="netWorth" isPro={false} />);
-    expect(getByText('Unlock with Pro')).toBeTruthy();
+    const { getByTestId } = render(<ProGate featureKey="netWorth" isPro={false} />);
+    expect(getByTestId('pro-gate-upgrade')).toBeTruthy();
   });
 });
 

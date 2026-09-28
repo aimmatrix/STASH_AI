@@ -17,6 +17,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ActivityIndicator, Alert, FlatList, Keyboard, KeyboardAvoidingView, Platform, StyleSheet, View, type View as RNView } from 'react-native';
 import { Pressable } from '../../components/Pressable';
 import { ScreenOverlay } from '../../components/ScreenOverlay';
+import { ProUpsellPanel } from '../../components/ProUpsellPanel';
+import { useProUpsellSheet } from '../../components/ProUpsellSheet';
 import { TextInput } from '../../components/TextInput';
 import { Text } from '../../components/Text';
 import { fillTokens, translateUiString } from '../../lib/i18n/translationStore';
@@ -785,9 +787,22 @@ export default function Chat() {
     const [solonFreeCallAvailable, setSolonFreeCallAvailable] = useState(false);
     // Fire the `solon_free_call_offered` funnel event once per mount.
     const solonOfferedRef = useRef(false);
-    const [lastMessageConfirmVisible, setLastMessageConfirmVisible] = useState(false);
-    const pendingLastMessage = useRef('');
-    const bypassLastMsgCheck = useRef(false);
+    // The question a free user tried to send after their free chats ran out.
+    // The composer is hidden while locked, so it is shown above the Pro panel
+    // and sent as soon as they go Pro (or handed back when the window resets).
+    const [heldQuestion, setHeldQuestion] = useState<string | null>(null);
+    // The held question we auto-sent on going Pro (guards a double send).
+    const heldAutoSentRef = useRef<string | null>(null);
+    // The sheet's button opens THIS screen's paywall: its onSubscribe flips
+    // isPro and lifts the quota lock here, which the root paywall would not.
+    const proSheet = useProUpsellSheet({
+        onUpgrade: (trigger) => {
+            setPaywallTrigger(trigger);
+            setPaywallVisible(true);
+        },
+    });
+    const openProSheet = proSheet.open;
+    const proSheetVisible = proSheet.visible;
     // Unit A1 — synchronous double-send guard. `sending` state doesn't flip true
     // until after two awaits inside executeSend, leaving a window where a fast
     // double-tap (or the auto-ask effect racing a manual tap) fires two sends.
@@ -3117,13 +3132,20 @@ export default function Chat() {
             // it like startNewChat does, so the funnel isn't blind to it.
             // paywall_viewed (with trigger + arm) is fired centrally by the modal.
             Analytics.atlasLimitReached();
-            setPaywallTrigger('atlas_limit');
-            setPaywallVisible(true);
+            // A held question auto-sent right after buying can be refused once
+            // more while the entitlement syncs; don't put the paywall back in
+            // front of someone who just paid (the question returns as a draft).
+            if (heldAutoSentRef.current !== userMessage) {
+                setPaywallTrigger('atlas_limit');
+                setPaywallVisible(true);
+            }
             setAtlasRemaining(0);
             isSendingRef.current = false;
-            // Abandoned send: a queued question becomes a draft, exactly as a
-            // typed one would have stayed in the composer.
-            if (fromQueue) setInputText(userMessage);
+            // Refused send: the composer is about to give way to the Pro panel,
+            // so a draft there would be invisible. Hold the question above the
+            // panel instead; it sends when they go Pro.
+            setHeldQuestion(userMessage);
+            setInputText('');
             // This send is abandoned, so the roast flag must not survive into
             // whatever the user types next.
             roastModeRef.current = false;
@@ -3133,22 +3155,9 @@ export default function Chat() {
         if (atlasCheck.limit !== Infinity) {
             const remaining = atlasCheck.limit - atlasCheck.used;
 
-            // Last message — show confirmation modal before sending
-            if (remaining === 1 && !bypassLastMsgCheck.current) {
-                pendingLastMessage.current = userMessage;
-                // "Upgrade to Pro" dismisses without sending — keep the
-                // question as a draft like a typed message would be.
-                if (fromQueue) setInputText(userMessage);
-                setLastMessageConfirmVisible(true);
-                isSendingRef.current = false;
-                return;
-            }
-            bypassLastMsgCheck.current = false;
-
-            // Optimistically reflect this send in the positive "N of 5 free chats
-            // left today" counter banner (atlasCheck.used is the pre-send count;
-            // the server consumes one on send). Re-synced from the server on the
-            // next focus.
+            // Optimistically reflect this send in the free-chat count
+            // (atlasCheck.used is the pre-send count; the server consumes one on
+            // send). Re-synced from the server on the next focus.
             setAtlasRemaining(Math.max(0, remaining - 1));
         }
 
@@ -3162,7 +3171,34 @@ export default function Chat() {
             isSendingRef.current = false;
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [inputText, sending, context, user, messages, currentConversationId, createNewConversation, saveMessage, isOnline]);
+    }, [inputText, sending, context, user, messages, currentConversationId, createNewConversation, saveMessage, isOnline, isPro]);
+
+    // They went Pro with a question held → send it through the normal path.
+    // The ref remembers the one we auto-sent, so a second refusal of the same
+    // question (entitlement still syncing) hands it back as a draft instead of
+    // looping.
+    useEffect(() => {
+        // Never during a check-in interview: sendMessage would take the held
+        // chat question as the interview's answer.
+        if (isPro !== true || !heldQuestion || sending || !context) return;
+        if (activeCheckinRef.current || isSendingRef.current) return;
+        const question = heldQuestion;
+        setHeldQuestion(null);
+        if (heldAutoSentRef.current === question) {
+            setInputText(question);
+            return;
+        }
+        heldAutoSentRef.current = question;
+        void sendMessage(question);
+    }, [isPro, heldQuestion, sending, context, sendMessage]);
+
+    // The free window reset while a question was held → it goes back in the
+    // composer, which is showing again.
+    useEffect(() => {
+        if (isPro !== false || !heldQuestion || atlasRemaining <= 0) return;
+        setInputText(heldQuestion);
+        setHeldQuestion(null);
+    }, [isPro, atlasRemaining, heldQuestion]);
 
     // Deep-link auto-ask. stashai://assistant/<persona>?ask=<question> (from an
     // iOS Shortcut / Siri phrase, "Discuss with Atlas" buttons) queues the
@@ -3623,7 +3659,7 @@ export default function Chat() {
         if (priorCount < 1) return;
         // Never stack on top of a focus-capturing surface — including the other
         // coach-mark and the roast heat sheet.
-        if (drawerVisible || paywallVisible || atlasIntroVisible || lastMessageConfirmVisible || sending) return;
+        if (drawerVisible || paywallVisible || atlasIntroVisible || sending || proSheetVisible) return;
         if (personaCoachActive || heatSheetVisible) return;
         const timer = setTimeout(() => {
             historyCoachAttemptedRef.current = true;
@@ -3632,7 +3668,7 @@ export default function Chat() {
         return () => clearTimeout(timer);
     }, [
         user?.id, loading, conversations, currentConversationId,
-        drawerVisible, paywallVisible, atlasIntroVisible, lastMessageConfirmVisible,
+        drawerVisible, paywallVisible, atlasIntroVisible, proSheetVisible,
         sending, historyCoachActive, personaCoachActive, heatSheetVisible,
     ]);
 
@@ -3665,7 +3701,7 @@ export default function Chat() {
         if (roastEntryAtMountRef.current || heatSheetVisible || roastPreparing) return;
         // Never stack on top of a focus-capturing surface (the history mark
         // wins if both are eligible — it fires on a shorter timer).
-        if (drawerVisible || paywallVisible || atlasIntroVisible || lastMessageConfirmVisible || sending) return;
+        if (drawerVisible || paywallVisible || atlasIntroVisible || sending || proSheetVisible) return;
         // One teaching moment per mount: if the history mark fired (or is up),
         // the persona mark waits for a future visit rather than queuing behind it.
         if (personaMenuVisible || historyCoachActive || historyCoachAttemptedRef.current) return;
@@ -3676,7 +3712,7 @@ export default function Chat() {
         return () => clearTimeout(timer);
     }, [
         user?.id, loading, heatSheetVisible, roastPreparing,
-        drawerVisible, paywallVisible, atlasIntroVisible, lastMessageConfirmVisible,
+        drawerVisible, paywallVisible, atlasIntroVisible, proSheetVisible,
         sending, personaMenuVisible, historyCoachActive, personaCoachActive,
     ]);
 
@@ -3690,7 +3726,7 @@ export default function Chat() {
         AsyncStorage.setItem(`${PERSONA_COACH_SEEN_KEY}_${user.id}`, '1').catch(() => { });
     }, [personaMenuVisible, user?.id]);
 
-    // Atlas Nearby toggle — free users hit the paywall; Pro users get the
+    // Atlas Nearby toggle — free users get the Pro sheet; Pro users get the
     // permission request (and a clear denial path) right when they tap the
     // pin, NOT discovered later at send time.
     const handleNearbyTogglePress = useCallback(async () => {
@@ -3698,8 +3734,7 @@ export default function Chat() {
         // the paywall at a user who may well be Pro.
         if (isPro === null) return;
         if (isPro === false) {
-            setPaywallTrigger('nearbyRecommendations');
-            setPaywallVisible(true);
+            openProSheet('nearbyRecommendations');
             return;
         }
         if (nearbyEnabled) {
@@ -3729,7 +3764,7 @@ export default function Chat() {
         } finally {
             setNearbyRequesting(false);
         }
-    }, [isPro, nearbyEnabled, nearbyRequesting, user?.id]);
+    }, [isPro, nearbyEnabled, nearbyRequesting, user?.id, openProSheet]);
 
     // Atlas check-in — cheaper swaps for what the user told us they buy. Same
     // contract as PlacesCard/FindMoneyCard: rendered from the validated server
@@ -4529,29 +4564,6 @@ export default function Chat() {
                 }
             />
 
-            {/* Free-tier Atlas cap — positively framed (come back tomorrow OR go
-                unlimited), not a hard wall. Guard: render only once Pro status +
-                count have resolved — prevents a flash for new accounts during the
-                auth transition where canUseAtlas() may momentarily block. */}
-            {isPro === false && atlasRemaining === 0 && (
-                <Pressable style={styles.usageBlockedBanner} onPress={() => setPaywallVisible(true)}>
-                    <Text style={styles.usageBlockedText}>
-                        {fillTemplate("That's all 5 free chats for today — fresh batch in {time}.", { '{time}': getResetCountdown(atlasResetAt) })}{' '}
-                        <Text style={{ color: '#10B981', fontFamily: 'Inter_600SemiBold' }}>{translateUiString('Upgrade to Pro →')}</Text>
-                    </Text>
-                </Pressable>
-            )}
-
-            {/* Positive free-chat counter — celebratory, not a warning. Appears
-                once the user has spent at least one of their 5 free daily chats. */}
-            {isPro === false && atlasRemaining > 0 && atlasRemaining < FREE_ATLAS_LIMIT && (
-                <Pressable style={styles.usageWarningBanner} onPress={() => setPaywallVisible(true)}>
-                    <Text style={styles.usageWarningText}>
-                        {fillTemplate("{n} of 5 free chats left today", { '{n}': String(atlasRemaining) })}
-                    </Text>
-                </Pressable>
-            )}
-
             {/* Check-in interview — the "or snap a photo of your receipt" half
                 of the opener, as a real affordance. Mounted only while Atlas is
                 waiting on the answer to its own question, so it can never be
@@ -4615,17 +4627,48 @@ export default function Chat() {
             )}
 
             {/* Input */}
-            {/* The daily-cap lock must NOT apply while a check-in interview is
-                armed: answering one costs no Atlas quota (sendMessage's
-                interception returns before the quota gate), so locking the
-                composer here would have Atlas ask a question and then refuse to
-                let the user answer it — with "Upgrade to Pro to keep chatting"
-                sitting under a question they never asked for. */}
+            {/* Out of free chats: the composer gives way to one docked panel
+                (and the question they tried to send, held until they go Pro or
+                the window resets). quotaLocked is never true while a check-in
+                interview is armed: answering one costs no Atlas quota, so the
+                user can always reply to Atlas's own question. */}
+            {quotaLocked ? (
+                <>
+                    {heldQuestion ? (
+                        <View style={styles.heldQuestionWrap} testID="atlas-held-question">
+                            <View style={styles.heldQuestionBubble}>
+                                <Text style={styles.heldQuestionText} translate={false}>{heldQuestion}</Text>
+                            </View>
+                            <Text style={styles.heldQuestionCaption}>{translateUiString('Sends when you go Pro')}</Text>
+                        </View>
+                    ) : null}
+                    <View style={[styles.quotaPanel, { paddingBottom: Math.max(insets.bottom, 10) + 8 }]}>
+                        <ProUpsellPanel
+                            title={translateUiString("That's your 5 free chats for today")}
+                            body={['soon', 'any moment'].includes(getResetCountdown(atlasResetAt))
+                                ? translateUiString('Go Pro to keep chatting now, or come back later.')
+                                : fillTemplate('Go Pro to keep chatting now, or come back in {time}.', { '{time}': getResetCountdown(atlasResetAt) })}
+                            onUpgrade={() => {
+                                setPaywallTrigger('atlas_limit');
+                                setPaywallVisible(true);
+                            }}
+                            testID="atlas-quota-panel"
+                        />
+                    </View>
+                </>
+            ) : (
+            <>
+            {/* The last free chat of the window: said once, plainly, nothing to tap. */}
+            {isPro === false && atlasRemaining === 1 && (
+                <Text style={styles.lastFreeChatText} testID="atlas-last-free-chat">
+                    {translateUiString('1 free chat left today')}
+                </Text>
+            )}
             <View style={[styles.inputContainer, { paddingBottom: Math.max(insets.bottom, 10) + 8 }]}>
-            <View style={[styles.composerField, persona !== 'atlas' && styles.composerFieldNoPin, quotaLocked && styles.composerFieldLocked]}>
+            <View style={[styles.composerField, persona !== 'atlas' && styles.composerFieldNoPin]}>
                 {/* Atlas Nearby toggle — atlas persona only. Pro users toggle
                     live-location on/off; free users see a locked pin that opens
-                    the paywall. Never shown for solon/voice. */}
+                    the Pro sheet. Never shown for solon/voice. */}
                 {persona === 'atlas' && (
                     <Pressable
                         style={styles.nearbyToggle}
@@ -4662,15 +4705,15 @@ export default function Chat() {
                 )}
                 <TextInput
                     ref={composerRef}
-                    style={[styles.input, quotaLocked && styles.inputLocked]}
-                    placeholder={translateUiString(quotaLocked ? "Upgrade to Pro to keep chatting →" : persona === 'solon' ? "Ask Solon..." : "Ask Atlas...")}
-                    placeholderTextColor={quotaLocked ? C.danger : textTok.muted}
+                    style={styles.input}
+                    placeholder={translateUiString(persona === 'solon' ? "Ask Solon..." : "Ask Atlas...")}
+                    placeholderTextColor={textTok.muted}
                     value={inputText}
                     onChangeText={setInputText}
                     multiline
                     maxLength={500}
                     textAlignVertical="center"
-                    editable={!sending && !!context && !quotaLocked}
+                    editable={!sending && !!context}
                     accessible={true}
                     accessibilityLabel={translateUiString(persona === 'solon' ? 'Type a message to Solon' : 'Type a message to Atlas')}
                     onFocus={async () => {
@@ -4695,9 +4738,8 @@ export default function Chat() {
                     {!inputText.trim() && !sending ? (
                         <VoiceInputButton
                             onTranscriptReady={(text) => setInputText((prev) => prev ? `${prev} ${text}` : text)}
-                            onProRequired={() => setPaywallVisible(true)}
+                            onProRequired={() => proSheet.open('voice', { onFallback: () => composerRef.current?.focus() })}
                             onError={(msg) => Alert.alert('Voice Input Failed', msg)}
-                            disabled={quotaLocked}
                         />
                     ) : (
                         <Pressable
@@ -4718,6 +4760,8 @@ export default function Chat() {
                 </View>
             </View>
             </View>
+            </>
+            )}
 
 
             {/* Conversation Drawer */}
@@ -4903,42 +4947,10 @@ export default function Chat() {
                 </View>
             </ScreenOverlay>
 
-            {/* Last message confirmation */}
-            <ScreenOverlay visible={lastMessageConfirmVisible} animationType="fade" onRequestClose={() => setLastMessageConfirmVisible(false)}>
-                <View style={styles.modalOverlay}>
-                    <View style={styles.modalCard}>
-                        <Text style={styles.modalEmoji}>⚠️</Text>
-                        <Text style={styles.modalTitle}>{translateUiString('Last Free Message')}</Text>
-                        <Text style={styles.modalBody}>
-                            This is your <Text style={styles.modalHighlight}>last free Atlas message</Text> in this 24-hour window.{'\n\n'}Your count resets in {getResetCountdown(atlasResetAt) === 'soon' ? 'about 24h' : getResetCountdown(atlasResetAt)} — or upgrade to Pro for unlimited chat.
-                        </Text>
-                        <Pressable
-                            style={styles.modalPrimaryBtn}
-                            onPress={() => {
-                                setLastMessageConfirmVisible(false);
-                                setPaywallVisible(true);
-                            }}
-                        >
-                            <Text style={styles.modalPrimaryBtnText}>Upgrade to Pro</Text>
-                        </Pressable>
-                        <Pressable
-                            style={styles.modalSecondaryBtn}
-                            onPress={() => {
-                                setLastMessageConfirmVisible(false);
-                                bypassLastMsgCheck.current = true;
-                                // Sending the last free chat — reflect the spent
-                                // count immediately (re-synced on next focus).
-                                setAtlasRemaining(0);
-                                executeSend(pendingLastMessage.current);
-                            }}
-                        >
-                            <Text style={styles.modalSecondaryBtnText}>{translateUiString('Send anyway')}</Text>
-                        </Pressable>
-                    </View>
-                </View>
-            </ScreenOverlay>
-
             {cameraElement}
+
+            {/* Pro sheet for voice + Atlas Nearby (in-tree ScreenOverlay). */}
+            {proSheet.element}
         </KeyboardAvoidingView>
     );
 }
@@ -4963,19 +4975,6 @@ const styles = StyleSheet.create({
     container: {
         flex: 1,
         backgroundColor: surface.screen,
-    },
-    usageWarningBanner: {
-        backgroundColor: 'rgba(251, 191, 36, 0.12)',
-        borderTopWidth: 1,
-        borderTopColor: 'rgba(251, 191, 36, 0.25)',
-        paddingHorizontal: 16,
-        paddingVertical: 10,
-    },
-    usageWarningText: {
-        fontSize: 13,
-        color: '#FBBF24',
-        fontFamily: 'Inter_400Regular',
-        textAlign: 'center',
     },
     // Growth plan #7 — celebratory free Solon call banner (green accent).
     solonFreeCallBanner: {
@@ -5455,9 +5454,6 @@ const styles = StyleSheet.create({
     composerFieldNoPin: {
         paddingLeft: 12,
     },
-    composerFieldLocked: {
-        borderColor: C.danger,
-    },
     input: {
         flex: 1,
         minHeight: control.height - 2,
@@ -5509,22 +5505,52 @@ const styles = StyleSheet.create({
         opacity: 0.5,
     },
 
-    usageBlockedBanner: {
-        backgroundColor: 'rgba(239, 68, 68, 0.10)',
+    // Out of free chats — the composer's place, docked to the bottom.
+    quotaPanel: {
+        backgroundColor: surface.card,
         borderTopWidth: 1,
-        borderTopColor: 'rgba(239, 68, 68, 0.25)',
-        paddingHorizontal: 16,
-        paddingVertical: 12,
+        borderTopColor: borderTok.hairline,
+        borderTopLeftRadius: 24,
+        borderTopRightRadius: 24,
+        paddingTop: 24,
+        paddingHorizontal: 20,
     },
-    usageBlockedText: {
+    // The question the user tried to send once the free chats ran out.
+    heldQuestionWrap: {
+        alignItems: 'flex-end',
+        paddingHorizontal: 16,
+        paddingBottom: 12,
+        gap: 6,
+    },
+    heldQuestionBubble: {
+        maxWidth: '78%',
+        paddingVertical: 12,
+        paddingHorizontal: 14,
+        borderRadius: 18,
+        borderBottomRightRadius: 4,
+        backgroundColor: accentTok.washStrong,
+        borderWidth: 1,
+        borderStyle: 'dashed',
+        borderColor: 'rgba(52,211,153,0.45)',
+    },
+    heldQuestionText: {
+        color: '#d1fae5',
+        fontSize: 15,
+        lineHeight: 21,
+        fontFamily: 'Inter_400Regular',
+    },
+    heldQuestionCaption: {
+        fontSize: 12,
+        color: textTok.secondary,
+        fontFamily: 'Inter_400Regular',
+        textAlign: 'right',
+    },
+    lastFreeChatText: {
         fontSize: 13,
-        color: '#F87171',
+        color: textTok.secondary,
         fontFamily: 'Inter_400Regular',
         textAlign: 'center',
-        lineHeight: 18,
-    },
-    inputLocked: {
-        color: C.danger,
+        paddingBottom: 8,
     },
     // Roast tail CTAs — wrap so long translations (de/nl/tr run ~30% longer
     // than English) drop to a second row instead of squashing.
@@ -5601,10 +5627,6 @@ const styles = StyleSheet.create({
         textAlign: 'center',
         lineHeight: 22,
         marginBottom: 8,
-    },
-    modalHighlight: {
-        color: '#10B981',
-        fontFamily: 'Inter_600SemiBold',
     },
     modalSubtext: {
         fontSize: 13,
