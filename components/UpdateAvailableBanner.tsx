@@ -220,7 +220,8 @@ const styles = StyleSheet.create({
         borderRadius: 14,
         paddingHorizontal: 14,
         paddingVertical: 12,
-        marginHorizontal: 16,
+        // No side margin: it sits at the top of the dashboard's scroll content,
+        // which already pads by 20, like the PromoBanner under it.
         marginBottom: 12,
         backgroundColor: 'rgba(16, 185, 129, 0.12)',
         borderColor: 'rgba(16, 185, 129, 0.25)',

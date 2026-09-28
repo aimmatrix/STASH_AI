@@ -2749,6 +2749,11 @@ export default function DashboardScreen() {
               />
             }
           >
+            {/* First on the dashboard: we want everyone on the latest build. OTA
+                can't reach a device already behind the store (runtimeVersion
+                policy = appVersion), so this App Store check is the only path
+                forward for those users. Renders nothing when up to date. */}
+            <UpdateAvailableBanner />
             <PromoBanner />
             {user ? <RemindersOffBanner userId={user.id} hidden={notifPromptVisible || inFirstDays} /> : null}
             {user ? <PlanHomeSection userId={user.id} onAddSpend={handlePlanAddSpend} refreshToken={data} onReadyChange={setPlanHomeReady} onCheckInDueChange={setPlanCheckInDue} /> : null}
@@ -3336,10 +3341,6 @@ export default function DashboardScreen() {
             ) : null}
 
             <StudentDiscountBanner />
-            {/* Stranded-on-old-version nag: OTA can't reach a device that's already
-                behind (runtimeVersion policy = appVersion), so this in-app check
-                against the App Store is the only path back for those users. */}
-            <UpdateAvailableBanner />
 
           </ScrollView>
 

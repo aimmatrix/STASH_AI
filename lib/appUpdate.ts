@@ -35,7 +35,7 @@ const DISMISSAL_KEY = '@stashai:app_update_dismissed';
 
 const STORE_VERSION_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // one lookup a day, max
 const MIN_BUILD_CACHE_TTL_MS = 60 * 60 * 1000; // re-check the floor hourly: it is the only remote off-switch for the wall
-const DISMISS_WINDOW_MS = 7 * 24 * 60 * 60 * 1000; // re-show a week after a dismiss
+const DISMISS_WINDOW_MS = 24 * 60 * 60 * 1000; // re-show a day after a dismiss: we want everyone on the latest build
 const FETCH_TIMEOUT_MS = 8000;
 
 /** The `app_config` row holding the oldest iOS native build we still support. */
@@ -116,7 +116,7 @@ export interface ShouldShowUpdateBannerInput {
  *
  * - Never shows when the installed build is newer than or equal to the store
  *   (dev/TestFlight builds run ahead of the store and must not be nagged).
- * - A dismissal only suppresses the SAME store version, and only for 7 days —
+ * - A dismissal only suppresses the SAME store version, and only for a day —
  *   a newer store version appearing resets the dismissal immediately, and an
  *   old dismissal past the window re-shows the banner.
  */

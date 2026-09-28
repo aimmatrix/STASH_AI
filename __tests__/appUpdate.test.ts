@@ -164,20 +164,20 @@ describe('shouldShowUpdateBanner', () => {
         })).toBe(false);
     });
 
-    it('stays hidden inside the 7-day dismissal window for the same store version', () => {
+    it('stays hidden inside the 1-day dismissal window for the same store version', () => {
         expect(shouldShowUpdateBanner({
             installedVersion: '2.2.4',
             storeVersion: '2.2.5',
-            dismissal: { version: '2.2.5', dismissedAt: now - (6 * DAY_MS) },
+            dismissal: { version: '2.2.5', dismissedAt: now - (DAY_MS - 60_000) },
             now,
         })).toBe(false);
     });
 
-    it('re-shows once 7 days have passed since the dismissal', () => {
+    it('re-shows a day after the dismissal: we want everyone on the latest build', () => {
         expect(shouldShowUpdateBanner({
             installedVersion: '2.2.4',
             storeVersion: '2.2.5',
-            dismissal: { version: '2.2.5', dismissedAt: now - (7 * DAY_MS) - 1 },
+            dismissal: { version: '2.2.5', dismissedAt: now - DAY_MS - 1 },
             now,
         })).toBe(true);
     });
