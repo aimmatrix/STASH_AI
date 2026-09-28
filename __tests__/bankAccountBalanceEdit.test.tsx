@@ -9,6 +9,7 @@
  */
 import React from 'react';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+import { ScrollView } from 'react-native';
 import BankAccountDetailScreen from '../app/bank-account/[id]';
 import { emitDashboardInvalidate } from '../lib/offlineEvents';
 
@@ -107,6 +108,14 @@ it("saves the new balance on this account, and tells Home", async () => {
     expect(emitDashboardInvalidate).toHaveBeenCalledWith('bank-account-balance-updated');
     expect(ui.getByText('£727.46')).toBeTruthy();
     expect(ui.queryByText('Save balance')).toBeNull();
+});
+
+// The first tap on Save used to only close the keyboard.
+it('lets Save take the tap while the keyboard is up', async () => {
+    const ui = await openBalanceEditor();
+    const scroll = ui.UNSAFE_getByType(ScrollView);
+    expect(scroll.props.keyboardShouldPersistTaps).toBe('handled');
+    expect(scroll.findByProps({ accessibilityLabel: 'Your balance' })).toBeTruthy();
 });
 
 it('keeps an overdrawn current account negative', async () => {

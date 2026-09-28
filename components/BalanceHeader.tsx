@@ -248,6 +248,19 @@ function otherAccountFigure(page: SafeToSpendPage): string {
         : figure;
 }
 
+/**
+ * Whether "Spend this much today so the rest lasts N days" describes the page
+ * on show. A savings or card balance, or an overdrawn account, is not money
+ * spread over days, so the line would contradict the figure above it. The
+ * combined page is always the stretch figure, even without spreadDays (no
+ * budget, or a page cached before totalPageNaming set it).
+ */
+export function stretchLineFits(page: SafeToSpendPage | null | undefined): boolean {
+    if (!page || page.kind !== 'account') return true;
+    if (page.isNegativeBalance) return false;
+    return page.accountType !== 'CREDIT_CARD' && page.accountType !== 'SAVINGS';
+}
+
 /** The line under the pager dots: how the current page's figure is made. */
 export function pagerFootnote(page: SafeToSpendPage | null | undefined, hidden: boolean): string | null {
     // Cards show credit you can borrow, never a spread balance.
@@ -768,7 +781,7 @@ const BalanceHeaderImpl = ({
                 </Animated.Text>
             ) : null}
 
-            {isStretchMode && !allowanceUnavailable && (
+            {isStretchMode && !allowanceUnavailable && stretchLineFits(current) && (
                 <Text style={styles.stretchSubtitle}>
                     {translateUiString('Spend this much today so the rest lasts {days} days.')
                         .replace('{days}', String(stretchHorizonDays))}
