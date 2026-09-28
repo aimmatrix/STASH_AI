@@ -12,7 +12,7 @@
 
 import React, { memo } from 'react';
 import * as Haptics from 'expo-haptics';
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { Pressable } from '../Pressable';
 import { Text } from '../Text';
 import { ProBadge } from '../ProBadge';
@@ -57,16 +57,22 @@ function PendingRequestsBase({
     );
 }
 
-function RequestCard({
+/** One incoming request: who, Accept, Ignore. Also the Home card's body, with
+ *  the dashboard's surface passed in as `style`. */
+export function RequestCard({
     row,
     busy,
     onRespond,
     copy,
+    style,
+    testID,
 }: {
     row: PendingRow;
     busy: boolean;
     onRespond: (row: PendingRow, accept: boolean) => void;
     copy: PendingRequestsCopy;
+    style?: StyleProp<ViewStyle>;
+    testID?: string;
 }) {
     // Same naming rule as the accordion's IncomingCard — nickname when it says
     // something @username doesn't, otherwise the handle itself.
@@ -85,7 +91,7 @@ function RequestCard({
     };
 
     return (
-        <View style={styles.card}>
+        <View style={[styles.card, style]} testID={testID}>
             <View style={styles.head}>
                 <FriendAvatar username={row.username} avatarUrl={row.avatar_url} size={44} />
                 <View style={styles.body}>

@@ -232,11 +232,50 @@ export async function sendFriendRequest(username: string): Promise<SendFriendReq
     }
 }
 
-export async function respondToFriendRequest(requestId: string, accept: boolean): Promise<{ ok: boolean; code?: string }> {
+/** Where a friend request was answered. The Home card is on trial: this is
+ *  how we tell whether it gets answers the Friends screen wouldn't have. */
+export type FriendRequestResponseSource = 'home_card' | 'friends_screen';
+
+/** Hours since a request was sent, one decimal; null when the date is bad. */
+export function friendRequestAgeHours(createdAt: string | null | undefined, now: number = Date.now()): number | null {
+    const sent = createdAt ? Date.parse(createdAt) : NaN;
+    if (!Number.isFinite(sent)) return null;
+    return Math.max(0, Math.round(((now - sent) / 3_600_000) * 10) / 10);
+}
+
+/** The request no longer exists to answer: already answered (not_pending) or
+ *  withdrawn by the sender, which deletes the row (not_found). */
+export function isFriendRequestGone(code: string | undefined): boolean {
+    return code === 'not_pending' || code === 'not_found';
+}
+
+export async function respondToFriendRequest(
+    requestId: string,
+    accept: boolean,
+    context: { source: FriendRequestResponseSource; createdAt?: string | null },
+): Promise<{ ok: boolean; code?: string }> {
     try {
         const { data, error } = await supabase.rpc('respond_to_friend_request', { p_request_id: requestId, p_accept: accept });
         if (error || !data) return { ok: false, code: 'network_error' };
         const result = data as { ok: boolean; code?: string };
+
+        if (result.ok) {
+            try {
+                // Lazy require, not a static import: lib/analytics pulls in
+                // posthog-react-native, and every screen and test that imports
+                // this hook would load it just to answer a request.
+                // eslint-disable-next-line @typescript-eslint/no-require-imports
+                const { Analytics } = require('../lib/analytics') as typeof import('../lib/analytics');
+                Analytics.friendRequestResponded({
+                    request_id: requestId,
+                    accepted: accept,
+                    source: context.source,
+                    request_age_hours: friendRequestAgeHours(context.createdAt),
+                });
+            } catch {
+                // best-effort; analytics must never break answering a request
+            }
+        }
 
         // Fire-and-forget push to the sender so they're told immediately
         // (and get an in-app banner if they have the app open). The edge

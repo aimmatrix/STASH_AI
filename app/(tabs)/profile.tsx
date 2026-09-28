@@ -52,6 +52,8 @@ import { isHourlyPayType } from '../../lib/hourlyPay';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { Analytics, track } from '../../lib/analytics';
 import { useSolonCharacter } from '../../hooks/useSolonCharacter';
+import { usePendingFriendRequestCount } from '../../hooks/usePendingFriendRequestCount';
+import { friendsRequestsCopy } from '../../components/friends/friendsCopy';
 import { SOLON_CHARACTER_META, SOLON_CHARACTER_ROW_A11Y_HINT, SOLON_CHARACTER_ROW_TITLE } from '../../lib/solonCharacter';
 import { SolonCharacterPickerSheet } from '@/components/SolonCharacterPicker';
 import { NEEDS_ATTENTION_ROUTE } from '../../lib/navigation';
@@ -183,6 +185,7 @@ export default function Profile() {
     // Solon character — shared with the chat header, Roast Me sheet and call
     // screen via the single in-memory store (hooks/useSolonCharacter.ts).
     const { character: solonCharacter, setCharacter: setSolonCharacter } = useSolonCharacter(user?.id);
+    const { count: pendingFriendRequests } = usePendingFriendRequestCount();
     const [characterPickerVisible, setCharacterPickerVisible] = useState(false);
     const [osNotifStatus, setOsNotifStatus] = useState<'granted' | 'denied' | 'undetermined' | null>(null);
     const [referralCount, setReferralCount] = useState<number | null>(null);
@@ -667,11 +670,20 @@ export default function Profile() {
                     {nextPaydayLabel ? <Row label="Next payday" value={nextPaydayLabel} /> : null}
                     {/* Friends sit with money on purpose: shared goals and split
                         bills are the reason to add one, and the tab is easy to miss. */}
+                    {/* A waiting request takes the value's place as a red count,
+                        the same red as the Profile tab badge that led here. */}
                     <Row
                         label="Friends"
-                        value={translateUiString('Split bills & share goals')}
+                        value={pendingFriendRequests > 0 ? null : translateUiString('Split bills & share goals')}
+                        right={pendingFriendRequests > 0 ? (
+                            <View style={styles.requestPill} testID="profile-row-friends-pending">
+                                <Text style={styles.requestPillText} translate={false}>{String(pendingFriendRequests)}</Text>
+                            </View>
+                        ) : null}
                         onPress={() => router.push('/(tabs)/friends' as any)}
-                        accessibilityLabel="Friends: split bills and share goals"
+                        accessibilityLabel={pendingFriendRequests > 0
+                            ? friendsRequestsCopy().toggleAccessibilityLabel(false, pendingFriendRequests)
+                            : 'Friends: split bills and share goals'}
                         testID="profile-row-friends"
                         last
                     />
@@ -1010,6 +1022,16 @@ const styles = StyleSheet.create({
     rowDivider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.divider },
     rowLabel: { flexShrink: 1, fontSize: 14, color: C.label, fontFamily: 'Inter_400Regular' },
     rowFigure: { flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1 },
+    requestPill: {
+        minWidth: 22,
+        height: 22,
+        paddingHorizontal: 6,
+        borderRadius: 11,
+        backgroundColor: '#EF4444',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    requestPillText: { color: '#FFFFFF', fontSize: 12, fontFamily: 'Inter_700Bold' },
     rowValue: { flexShrink: 1, fontSize: 16, color: C.text, fontFamily: 'Inter_600SemiBold', letterSpacing: -0.2 },
     // Emphasis by TYPEFACE, never colour — same rule as the wallet card.
     rowValueMono: { fontFamily: 'JetBrainsMono_700Bold' },

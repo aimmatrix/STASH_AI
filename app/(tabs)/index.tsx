@@ -67,6 +67,7 @@ import {
 import { canonicalizeBudgetCategory } from '../../lib/budgetCategories';
 import { WEEKS_PER_MONTH } from '../../lib/budgetPeriod';
 import { AtlasCheckinCard } from '../../components/AtlasCheckinCard';
+import { FriendRequestHomeCard } from '../../components/dashboard/FriendRequestHomeCard';
 import { SubscriptionCarousel } from '../../components/SubscriptionCarousel';
 import { UkTaxCard } from '../../components/UkTaxCard';
 import { RegionTaxCard } from '../../components/RegionTaxCard';
@@ -2910,6 +2911,11 @@ export default function DashboardScreen() {
             </ScrollView>
 
             {!editMode && AUTOMATIC_WIDGET_IDS.map(id => <View key={id}>{renderDashboardWidget(id)}</View>)}
+
+            {/* Only while a friend request waits on you; on trial, see the file. */}
+            {!editMode && (
+              <FriendRequestHomeCard visible={isFocused && !checkBlockingDashboardModal(dashboardModalState)} />
+            )}
 
             {/* "Did you know?" one-shot hint (U1) — points at the edit-mode
                 flow below. Hidden while already editing so it never overlaps

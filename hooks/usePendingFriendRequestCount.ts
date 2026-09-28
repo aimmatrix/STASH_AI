@@ -1,18 +1,23 @@
 // hooks/usePendingFriendRequestCount.ts
 //
 // Lightweight count-only fetcher for incoming pending friend requests. Used
-// by the tab bar to render a red badge on the Friends tab. Subscribes to
-// realtime changes on `friend_requests` so the badge updates as soon as a
-// request lands, without the user needing to open the Friends tab.
+// by the tab bar (red badge on Profile), Profile's Friends row and the Home
+// friend-request card. Subscribes to realtime changes on `friend_requests` so
+// the count updates as soon as a request lands, without opening Friends.
+// Mounted three times at once, so the realtime topic is per instance: a shared
+// topic makes supabase.channel() hand every mount one channel, and the first
+// unmount kills realtime for the rest.
 
 import { useCallback, useEffect, useState } from 'react';
 import { AppState } from 'react-native';
+import { useInstanceTopic } from '../lib/realtimeTopic';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
 
 export function usePendingFriendRequestCount() {
     const { user } = useAuth();
     const [count, setCount] = useState(0);
+    const realtimeTopic = useInstanceTopic(`friend_requests_count:${user?.id ?? ''}`);
 
     const refresh = useCallback(async () => {
         if (!user?.id) {
@@ -34,7 +39,7 @@ export function usePendingFriendRequestCount() {
     useEffect(() => {
         if (!user?.id) return;
         const channel = supabase
-            .channel(`friend_requests_count:${user.id}`)
+            .channel(realtimeTopic)
             .on(
                 'postgres_changes',
                 {
@@ -51,7 +56,7 @@ export function usePendingFriendRequestCount() {
         return () => {
             void supabase.removeChannel(channel);
         };
-    }, [user?.id, refresh]);
+    }, [user?.id, refresh, realtimeTopic]);
 
     useEffect(() => {
         const subscription = AppState.addEventListener('change', state => {

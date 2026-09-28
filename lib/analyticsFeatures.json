@@ -201,6 +201,8 @@
     "settle_submitted": "split_bill",
     "settle_confirmed": "split_bill",
     "settle_rejected": "split_bill",
+    "friend_request_card_shown": "friends_challenges",
+    "friend_request_responded": "friends_challenges",
     "challenge_created": "friends_challenges",
     "challenge_joined": "friends_challenges",
     "challenge_left": "friends_challenges",

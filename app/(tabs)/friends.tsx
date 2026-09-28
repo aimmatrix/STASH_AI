@@ -40,6 +40,7 @@ import { Text } from '../../components/Text';
 import {
     removeFriend,
     respondToFriendRequest,
+    isFriendRequestGone,
     useFriends,
     type FriendRow as FriendRowData,
     type PendingRow,
@@ -52,6 +53,7 @@ import { useNetwork } from '../../context/NetworkContext';
 import FriendsListSkeleton from '../../components/skeletons/FriendsListSkeleton';
 import { FriendRow } from '../../components/friends/FriendRow';
 import { PendingRequests } from '../../components/friends/PendingRequests';
+import { friendShortName } from '../../components/friends/friendName';
 import { FriendsSearchField } from '../../components/friends/FriendsSearchField';
 import { FriendsEmptyState, EMPTY_STATE_ICON_COLOR } from '../../components/friends/FriendsEmptyState';
 import { FriendsToast } from '../../components/friends/FriendsToast';
@@ -74,15 +76,6 @@ import { Pressable } from '../../components/Pressable';
  * docs/design/PRINCIPLES.md.
  */
 export const FILTER_THRESHOLD = 8;
-
-/** Best short name for toasts and dialog titles — a first name where we have one. */
-function shortName(row: FriendRowData): string {
-    const nickname = row.nickname?.trim();
-    if (nickname) return nickname.split(' ')[0];
-    const full = row.full_name?.trim();
-    if (full) return full.split(' ')[0];
-    return `@${row.username}`;
-}
 
 export default function FriendsScreen() {
     const { data, loading, error, refresh } = useFriends();
@@ -156,7 +149,7 @@ export default function FriendsScreen() {
             owesYou: b.owesYou,
             settleLabel: c.screen.settleUp,
             accessibilityLabel: b.owesYou
-                ? c.screen.seeWhatTheyOwe(shortName(sheetFriend))
+                ? c.screen.seeWhatTheyOwe(friendShortName(sheetFriend))
                 : c.screen.settleUp,
         };
     }, [sheetFriend, balances, balanceLabelFor, c]);
@@ -185,18 +178,24 @@ export default function FriendsScreen() {
 
     const handleRespond = useCallback(async (row: PendingRow, accept: boolean) => {
         setBusyId(row.request_id);
-        const res = await respondToFriendRequest(row.request_id, accept);
+        const res = await respondToFriendRequest(row.request_id, accept, {
+            source: 'friends_screen',
+            createdAt: row.created_at,
+        });
         setBusyId(null);
 
         if (!res.ok) {
-            void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => { });
-            Alert.alert(c.alerts.actionFailedTitle, c.alerts.pleaseTryAgain);
+            // Answered elsewhere or withdrawn by the sender: just drop it.
+            if (!isFriendRequestGone(res.code)) {
+                void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => { });
+                Alert.alert(c.alerts.actionFailedTitle, c.alerts.pleaseTryAgain);
+            }
             await refresh();
             return;
         }
 
         void Haptics.selectionAsync().catch(() => { });
-        showToast(accept ? c.screen.nowFriendsWith(shortName(row)) : c.screen.requestDeclined);
+        showToast(accept ? c.screen.nowFriendsWith(friendShortName(row)) : c.screen.requestDeclined);
         await refreshAll();
     }, [refresh, refreshAll, showToast, c]);
 
@@ -214,7 +213,7 @@ export default function FriendsScreen() {
             return;
         }
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => { });
-        showToast(c.screen.removedFriend(shortName(target)));
+        showToast(c.screen.removedFriend(friendShortName(target)));
         await refreshAll();
     }, [pendingRemoval, refreshAll, showToast, c]);
 
@@ -258,7 +257,7 @@ export default function FriendsScreen() {
         );
     }, [sharedGoals, balances, balanceLabelFor, openPerson, c]);
 
-    const removeCopy = friendsRemoveDialogCopy(pendingRemoval ? shortName(pendingRemoval) : '');
+    const removeCopy = friendsRemoveDialogCopy(pendingRemoval ? friendShortName(pendingRemoval) : '');
 
     return (
         <View style={styles.root}>

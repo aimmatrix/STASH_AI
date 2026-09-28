@@ -31,6 +31,7 @@ jest.mock('../hooks/useFriends', () => ({
     searchUsersByPrefix: jest.fn().mockResolvedValue([]),
     sendFriendRequest: jest.fn(),
     respondToFriendRequest: jest.fn(),
+    isFriendRequestGone: (code?: string) => code === 'not_pending' || code === 'not_found',
     cancelFriendRequest: jest.fn(),
     removeFriend: jest.fn(),
 }));

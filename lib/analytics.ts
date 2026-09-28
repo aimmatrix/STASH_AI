@@ -872,6 +872,13 @@ export const Analytics = {
     track('balance_checkin_saved', props),
   balanceCheckInLabelled: (props: { category: string }) =>
     track('balance_checkin_labelled', props),
+  // Friend requests (2026-09-28). The Home card is on trial: `source` says
+  // where a request was answered, so we can see whether the card earns its
+  // place (scripts/metrics/friend_request_home_card.sql has the decision rule).
+  friendRequestCardShown: (props: { request_id: string; request_age_hours: number | null }) =>
+    track('friend_request_card_shown', props),
+  friendRequestResponded: (props: { request_id: string; accepted: boolean; source: 'home_card' | 'friends_screen'; request_age_hours: number | null }) =>
+    track('friend_request_responded', props),
   // Any notification tap: `kind` = what sent it, `destination` = where it routed.
   notificationOpened: (props: { action: string; kind: string; cold_start: boolean; destination: string }) =>
     track('notification_opened', props),
