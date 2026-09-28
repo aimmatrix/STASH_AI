@@ -71,6 +71,7 @@ import {
 import { parseMoneyInput } from '../../lib/parseMoneyInput';
 import { resolveDisplayName } from '../../lib/userDisplay';
 import { translateUiString } from '../../lib/i18n/translationStore';
+import { trackFriendsUsed } from '../../lib/friendsTracking';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -578,6 +579,7 @@ export default function ScanReceiptScreen() {
                 item_count: items.length,
                 participant_count: participantPayload.length,
             });
+            trackFriendsUsed('split_bill_scan', participantPayload.filter((p) => !p.isSelf && !!p.userId).length);
 
             router.replace(`/split-bill/${data.billId}` as any);
         } catch (err) {

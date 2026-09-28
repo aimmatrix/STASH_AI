@@ -22,6 +22,7 @@ import { ScreenOverlay } from './ScreenOverlay';
 import type { FeatureTourMode } from '../lib/featureTour';
 import { isFeatureAvailable } from '../lib/featureGates';
 import { Text } from './Text';
+import { friendsRoute } from '../lib/friendsTracking';
 
 export type FeatureTourCloseReason = 'completed' | 'skipped' | 'cta' | 'interrupted';
 
@@ -102,7 +103,7 @@ export function buildTourSlides(mode: FeatureTourMode, taxRoute: string): TourSl
             kicker: 'Better together',
             title: 'Save with your people',
             body: "Add friends and share a savings goal with a simple invite code. Everyone's contributions land in one place — even across different currencies.",
-            route: '/(tabs)/friends',
+            route: friendsRoute('tour'),
             ctaLabel: 'Open Friends',
         },
         {

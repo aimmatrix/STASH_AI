@@ -39,6 +39,7 @@ import { createChallenge, notifyChallengeInvite } from '../../lib/challengeStore
 import { dismissModal, leaveModalTo } from '../../lib/navigation';
 import { fetchActiveRunway } from '../../lib/runwayStore';
 import { fillTemplate } from '../../lib/runway';
+import { trackFriendsUsed } from '../../lib/friendsTracking';
 
 const COLORS = {
     bg: '#0B1120',
@@ -215,6 +216,7 @@ export default function NewChallengeScreen() {
             if (invitees.length > 0) {
                 await notifyChallengeInvite(challenge.id, invitees);
                 Analytics.challengeInviteShared({ channel: 'friends', count: invitees.length });
+                trackFriendsUsed('challenge_create', invitees.length);
             }
 
             // Dismiss first, then push the detail onto the hub: backing out of a

@@ -26,6 +26,7 @@ import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
 import type { FriendRow as FriendRowData } from '../../hooks/useFriends';
 import { F, RADIUS } from './friendsTokens';
+import { trackFriendsUsed } from '../../lib/friendsTracking';
 
 export interface ShareGoalSheetRef {
     open: (friend: FriendRowData) => void;
@@ -178,6 +179,7 @@ export const ShareGoalSheet = forwardRef<
 
                 void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => { });
                 sheetRef.current?.close();
+                trackFriendsUsed('goal_share', 1);
                 onResult(copy.invited(goal.name));
             } catch {
                 onResult(copy.failed);

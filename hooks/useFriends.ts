@@ -6,6 +6,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { AppState } from 'react-native';
+import { trackFriendRequestSent, type FriendRequestSendSource } from '../lib/friendsTracking';
 import { useInstanceTopic } from '../lib/realtimeTopic';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
@@ -210,11 +211,15 @@ export interface SendFriendRequestResult {
     result?: 'sent' | 'accepted_reciprocal';
 }
 
-export async function sendFriendRequest(username: string): Promise<SendFriendRequestResult> {
+export async function sendFriendRequest(
+    username: string,
+    context: { source: FriendRequestSendSource },
+): Promise<SendFriendRequestResult> {
     try {
         const { data, error } = await supabase.rpc('send_friend_request', { p_username: username });
         if (error || !data) return { ok: false, code: 'network_error' };
         const result = data as SendFriendRequestResult;
+        if (result.ok) trackFriendRequestSent(context.source, result.result === 'accepted_reciprocal' ? 'accepted_reciprocal' : 'sent');
 
         // Fire-and-forget push to the recipient. We don't `await` so the UI
         // stays snappy and an Expo Push outage can't block the in-app flow.

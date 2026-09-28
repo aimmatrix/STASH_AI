@@ -22,6 +22,7 @@ import { Text } from './Text';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { supabase } from '../lib/supabase';
 import { FriendPicker } from './FriendPicker';
+import { trackFriendsUsed } from '../lib/friendsTracking';
 
 export interface InviteFriendsToGoalSheetRef {
     open: () => void;
@@ -121,6 +122,7 @@ export const InviteFriendsToGoalSheet = forwardRef<InviteFriendsToGoalSheetRef, 
             }
 
             setSending(false);
+            trackFriendsUsed('goal_invite', sent);
             const parts: string[] = [];
             if (sent > 0) parts.push(`${sent} invite${sent === 1 ? '' : 's'} sent`);
             if (alreadyPending > 0) parts.push(`${alreadyPending} already pending`);

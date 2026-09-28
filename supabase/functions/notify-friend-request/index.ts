@@ -94,7 +94,9 @@ async function emailFriendRequest(
             // marketing site rewrites it to invite-friend.html, so an
             // installed app opens directly and everyone else gets a landing
             // page instead of the generic homepage.
-            ctaUrl: 'https://stashai.co.uk/add-friend',
+            // ?from=email: the app passes these arrivals on to Friends, where the
+            // request waits (app/add-friend/index.tsx), and records the arrival.
+            ctaUrl: 'https://stashai.co.uk/add-friend?from=email',
             // Keyed on the request id: a retry from the client, or a second
             // call for the same request, must not send a second email.
             touchKey: `friend_request:${requestId}`,

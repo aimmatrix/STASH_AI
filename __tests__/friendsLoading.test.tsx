@@ -70,10 +70,18 @@ jest.mock('../lib/avatarColor', () => ({
 jest.mock('../lib/supabase', () => ({ supabase: { from: jest.fn(), rpc: jest.fn(), functions: { invoke: jest.fn() } } }));
 jest.mock('../components/ProBadge', () => ({ ProBadge: () => null }));
 jest.mock('../components/VerifiedBadge', () => ({ VerifiedBadge: () => null }));
+const mockRouteParams: { from?: string } = {};
+const mockSetParams = jest.fn();
+const mockTrackFriendsOpened = jest.fn();
+jest.mock('../lib/friendsTracking', () => ({
+    ...jest.requireActual('../lib/friendsTracking'),
+    trackFriendsOpened: (...args: unknown[]) => mockTrackFriendsOpened(...args),
+}));
 jest.mock('expo-router', () => {
     const ReactModule = require('react');
     return {
-        router: { push: jest.fn() },
+        router: { push: jest.fn(), setParams: (...args: unknown[]) => mockSetParams(...args) },
+        useLocalSearchParams: () => mockRouteParams,
         // The screen refreshes balances on focus so a settled bill stops
         // showing as owed; in tests a plain effect is the right stand-in.
         useFocusEffect: (cb: () => void) => ReactModule.useEffect(cb, [cb]),
@@ -114,6 +122,34 @@ jest.mock('lucide-react-native', () => new Proxy({}, {
 }));
 
 import FriendsScreen from '../app/(tabs)/friends';
+
+describe('FriendsScreen arrival', () => {
+    beforeEach(() => {
+        mockFriendsState.loading = false;
+        mockFriendsState.data = { friends: [], incoming_pending: [], outgoing_pending: [] };
+        mockFriendsState.error = null;
+        mockNetworkState.isOnline = true;
+        mockTrackFriendsOpened.mockClear();
+        mockSetParams.mockClear();
+    });
+    afterEach(() => { delete mockRouteParams.from; });
+
+    it('records where Friends was opened from, once, then clears it', () => {
+        mockRouteParams.from = 'home';
+        render(<FriendsScreen />);
+        expect(mockTrackFriendsOpened).toHaveBeenCalledTimes(1);
+        expect(mockTrackFriendsOpened).toHaveBeenCalledWith('home');
+        expect(mockSetParams).toHaveBeenCalledWith({ from: undefined });
+    });
+
+    it('records nothing for an arrival with no known source', () => {
+        mockRouteParams.from = 'somewhere';
+        render(<FriendsScreen />);
+        delete mockRouteParams.from;
+        render(<FriendsScreen />);
+        expect(mockTrackFriendsOpened).not.toHaveBeenCalled();
+    });
+});
 
 describe('FriendsScreen initial loading', () => {
     beforeEach(() => {

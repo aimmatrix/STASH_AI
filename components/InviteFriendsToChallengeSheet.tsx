@@ -28,6 +28,7 @@ import { translateUiString } from '../lib/i18n/translationStore';
 import { Analytics } from '../lib/analytics';
 import { notifyChallengeInvite } from '../lib/challengeStore';
 import { buildShareMessage } from '../lib/inviteLinks';
+import { trackFriendsUsed } from '../lib/friendsTracking';
 
 export interface InviteFriendsToChallengeSheetRef {
     open: () => void;
@@ -92,6 +93,7 @@ export const InviteFriendsToChallengeSheet = forwardRef<InviteFriendsToChallenge
             setFeedback(null);
             await notifyChallengeInvite(challengeId, selected);
             Analytics.challengeInviteShared({ channel: 'friends', count: selected.length });
+            trackFriendsUsed('challenge_invite', selected.length);
             setSending(false);
             setFeedback(t('challenge_new_invite_hint'));
             onInvitesSent?.(selected.length);

@@ -93,6 +93,7 @@ import {
 import { shouldShowUsernameGate } from '../lib/usernameGate';
 import { refreshScanAllowance } from '../lib/scanAllowance';
 import { registerDeviceMarket, syncAnalyticsTraits } from '../lib/analyticsTraits';
+import { friendsRoute } from '../lib/friendsTracking';
 import "../global.css";
 // Storage key for a pending split-bill invite. Read by app/join-split/[code]
 // or the split-bill list screen after auth completes.
@@ -316,9 +317,9 @@ function handleTypedNotificationTap(data: unknown): Promise<string> | void {
   }
   if (data.type === 'friend_request' || data.type === 'friend_accepted') {
     try {
-      router.push('/(tabs)/friends' as Href);
+      router.push(friendsRoute('push') as Href);
     } catch {
-      try { Linking.openURL('stashai:///(tabs)/friends').catch(() => {}); } catch {}
+      try { Linking.openURL(`stashai://${friendsRoute('push')}`).catch(() => {}); } catch {}
     }
     return;
   }

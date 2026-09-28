@@ -26,6 +26,7 @@ import { invokeAuthedFunction } from '../../lib/functionAuth';
 import { useFriends } from '../../hooks/useFriends';
 import { resolveDisplayName } from '../../lib/userDisplay';
 import { fillTokens, translateUiString } from '../../lib/i18n/translationStore';
+import { trackFriendsUsed } from '../../lib/friendsTracking';
 
 const C = {
     bg: '#111827', surface: '#1F2937', surfaceAlt: '#0B1220', border: '#374151',
@@ -360,6 +361,7 @@ export default function CreateSplitBillScreen() {
                 }
             }
 
+            trackFriendsUsed('split_bill_create', participants.filter((p) => !!p.friendUserId).length);
             router.replace(`/split-bill/${result.billId}`);
         } catch (err) {
             console.error('[split-bill] create failed:', err);

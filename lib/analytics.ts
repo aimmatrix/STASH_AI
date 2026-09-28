@@ -12,6 +12,7 @@ import { featureProps, screenFeatureProps } from './analyticsFeatures';
 import { logAppsFlyerEvent, setAppsFlyerCustomerUserId } from './appsflyer';
 import { appsFlyerEventFor } from './appsflyerEvents';
 import { posthog } from './posthog';
+import type { FriendRequestSendSource, FriendsOpenSource, FriendsUseArea, FriendsUseScreen } from './friendsTracking';
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 type JsonProps = { [key: string]: JsonValue };
@@ -879,6 +880,13 @@ export const Analytics = {
     track('friend_request_card_shown', props),
   friendRequestResponded: (props: { request_id: string; accepted: boolean; source: 'home_card' | 'friends_screen'; request_age_hours: number | null }) =>
     track('friend_request_responded', props),
+  // Where Friends is reached, added from and used (lib/friendsTracking.ts).
+  friendsOpened: (props: { source: FriendsOpenSource }) =>
+    track('friends_opened', props),
+  friendRequestSent: (props: { source: FriendRequestSendSource; result: 'sent' | 'accepted_reciprocal' }) =>
+    track('friend_request_sent', props),
+  friendsUsed: (props: { area: FriendsUseArea; screen: FriendsUseScreen; friends: number }) =>
+    track('friends_used', props),
   // Any notification tap: `kind` = what sent it, `destination` = where it routed.
   notificationOpened: (props: { action: string; kind: string; cold_start: boolean; destination: string }) =>
     track('notification_opened', props),

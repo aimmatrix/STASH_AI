@@ -179,8 +179,9 @@ async function sendReminderEmail(
                     paragraphs: copy.paragraphs,
                     cta: copy.cta,
                     // Same landing as the request email: the app opens directly
-                    // when installed, everyone else gets a page.
-                    ctaUrl: 'https://stashai.co.uk/add-friend',
+                    // when installed (and ?from=email passes them on to Friends),
+                    // everyone else gets a page.
+                    ctaUrl: 'https://stashai.co.uk/add-friend?from=email',
                     touchKey,
                     emailClass: 'transactional',
                     // The claim row above is the dedupe; the gate refreshes it on send.

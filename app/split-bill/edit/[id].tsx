@@ -31,6 +31,7 @@ import { FriendPicker } from '../../../components/FriendPicker';
 import { useFriends } from '../../../hooks/useFriends';
 import { resolveDisplayName } from '../../../lib/userDisplay';
 import { invokeAuthedFunction } from '../../../lib/functionAuth';
+import { trackFriendsUsed } from '../../../lib/friendsTracking';
 
 const C = {
     bg: '#111827', surface: '#1F2937', surfaceAlt: '#0B1220', border: '#374151',
@@ -362,6 +363,8 @@ export default function EditSplitBillScreen() {
                 }
             }
 
+            // Only the friends this edit added: the rest were counted at create.
+            trackFriendsUsed('split_bill_edit', newLinkedIds.length);
             if (newLinkedIds.length > 0) {
                 // Fire-and-forget, scoped to the people just added — the edge
                 // function re-pushes everyone it is given, so never send it the

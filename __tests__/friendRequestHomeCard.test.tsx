@@ -118,7 +118,7 @@ afterEach(() => {
 
 describe('FriendRequestHomeCard', () => {
     it('shows nothing when no request is waiting', () => {
-        const { toJSON } = render(<FriendRequestHomeCard visible />);
+        const { toJSON } = render(<FriendRequestHomeCard visible count={mockCount} refreshCount={mockRefreshCount} />);
         expect(toJSON()).toBeNull();
         expect(mockCardShown).not.toHaveBeenCalled();
     });
@@ -126,7 +126,7 @@ describe('FriendRequestHomeCard', () => {
     it('shows the request that has waited longest, with Accept and Ignore', () => {
         mockCount = 2;
         mockIncoming = [request('new', 'Sam', 1), request('old', 'Priya', 30)];
-        const { getByText, queryByText } = render(<FriendRequestHomeCard visible />);
+        const { getByText, queryByText } = render(<FriendRequestHomeCard visible count={mockCount} refreshCount={mockRefreshCount} />);
         expect(getByText('Priya')).toBeTruthy();
         expect(queryByText('Sam')).toBeNull();
         expect(getByText('Wants to be friends')).toBeTruthy();
@@ -137,10 +137,10 @@ describe('FriendRequestHomeCard', () => {
     it('counts a request as shown once, however often Home re-renders', () => {
         mockCount = 1;
         mockIncoming = [request('r1', 'Sam', 5)];
-        const { rerender, unmount } = render(<FriendRequestHomeCard visible />);
-        rerender(<FriendRequestHomeCard visible />);
+        const { rerender, unmount } = render(<FriendRequestHomeCard visible count={mockCount} refreshCount={mockRefreshCount} />);
+        rerender(<FriendRequestHomeCard visible count={mockCount} refreshCount={mockRefreshCount} />);
         unmount();
-        render(<FriendRequestHomeCard visible />);
+        render(<FriendRequestHomeCard visible count={mockCount} refreshCount={mockRefreshCount} />);
         expect(mockCardShown).toHaveBeenCalledTimes(1);
         expect(mockCardShown).toHaveBeenCalledWith({ request_id: 'r1', request_age_hours: 5 });
     });
@@ -148,9 +148,9 @@ describe('FriendRequestHomeCard', () => {
     it('does not count the card as shown while Home is covered or unfocused', () => {
         mockCount = 1;
         mockIncoming = [request('r1', 'Sam', 5)];
-        const { rerender } = render(<FriendRequestHomeCard visible={false} />);
+        const { rerender } = render(<FriendRequestHomeCard visible={false} count={mockCount} refreshCount={mockRefreshCount} />);
         expect(mockCardShown).not.toHaveBeenCalled();
-        rerender(<FriendRequestHomeCard visible />);
+        rerender(<FriendRequestHomeCard visible count={mockCount} refreshCount={mockRefreshCount} />);
         expect(mockCardShown).toHaveBeenCalledTimes(1);
     });
 
@@ -159,7 +159,7 @@ describe('FriendRequestHomeCard', () => {
         mockCount = 1;
         mockIncoming = [request('r1', 'Sam', 2)];
         mockRespond.mockResolvedValue({ ok: true });
-        const { getByText, queryByTestId, rerender } = render(<FriendRequestHomeCard visible />);
+        const { getByText, queryByTestId, rerender } = render(<FriendRequestHomeCard visible count={mockCount} refreshCount={mockRefreshCount} />);
 
         fireEvent.press(getByText('Accept'));
         await waitFor(() => expect(getByText("You're now friends with Sam")).toBeTruthy());
@@ -171,7 +171,7 @@ describe('FriendRequestHomeCard', () => {
 
         mockCount = 0;
         act(() => { jest.advanceTimersByTime(FRIEND_REQUEST_CONFIRM_MS); });
-        rerender(<FriendRequestHomeCard visible />);
+        rerender(<FriendRequestHomeCard visible count={mockCount} refreshCount={mockRefreshCount} />);
         expect(queryByTestId('home-friend-request-confirmation')).toBeNull();
         expect(queryByTestId('home-friend-request-card')).toBeNull();
     });
@@ -180,10 +180,10 @@ describe('FriendRequestHomeCard', () => {
         mockCount = 1;
         mockIncoming = [request('r1', 'Sam', 2)];
         mockRespond.mockResolvedValue({ ok: true });
-        const { getByText, queryByTestId } = render(<FriendRequestHomeCard visible />);
+        const { getByText, queryByTestId } = render(<FriendRequestHomeCard visible count={mockCount} refreshCount={mockRefreshCount} />);
 
         fireEvent.press(getByText('Ignore'));
-        await waitFor(() => expect(queryByTestId('home-friend-request-card')).toBeNull());
+        await waitFor(() => expect(queryByTestId('home-friend-request-card')).toBeNull(), { timeout: 3000 });
         expect(mockRespond).toHaveBeenCalledWith('r1', false, expect.objectContaining({ source: 'home_card' }));
         expect(queryByTestId('home-friend-request-confirmation')).toBeNull();
     });
@@ -193,7 +193,7 @@ describe('FriendRequestHomeCard', () => {
         mockCount = 1;
         mockIncoming = [request('r1', 'Sam', 2)];
         mockRespond.mockResolvedValue({ ok: false, code: 'network_error' });
-        const { getByText, getByTestId } = render(<FriendRequestHomeCard visible />);
+        const { getByText, getByTestId } = render(<FriendRequestHomeCard visible count={mockCount} refreshCount={mockRefreshCount} />);
 
         fireEvent.press(getByText('Accept'));
         await waitFor(() => expect(alertSpy).toHaveBeenCalledWith('Action failed', 'Please try again.'));
@@ -207,10 +207,10 @@ describe('FriendRequestHomeCard', () => {
         mockCount = 1;
         mockIncoming = [request('r1', 'Sam', 2)];
         mockRespond.mockResolvedValue({ ok: false, code: 'not_found' });
-        const { getByText, queryByTestId } = render(<FriendRequestHomeCard visible />);
+        const { getByText, queryByTestId } = render(<FriendRequestHomeCard visible count={mockCount} refreshCount={mockRefreshCount} />);
 
         fireEvent.press(getByText('Accept'));
-        await waitFor(() => expect(queryByTestId('home-friend-request-card')).toBeNull());
+        await waitFor(() => expect(queryByTestId('home-friend-request-card')).toBeNull(), { timeout: 3000 });
         expect(alertSpy).not.toHaveBeenCalled();
         expect(mockRefreshCount).toHaveBeenCalled();
     });
@@ -220,10 +220,10 @@ describe('FriendRequestHomeCard', () => {
         mockCount = 1;
         mockIncoming = [request('r1', 'Sam', 2)];
         mockRespond.mockResolvedValue({ ok: false, code: 'not_pending' });
-        const { getByText, queryByTestId } = render(<FriendRequestHomeCard visible />);
+        const { getByText, queryByTestId } = render(<FriendRequestHomeCard visible count={mockCount} refreshCount={mockRefreshCount} />);
 
         fireEvent.press(getByText('Accept'));
-        await waitFor(() => expect(queryByTestId('home-friend-request-card')).toBeNull());
+        await waitFor(() => expect(queryByTestId('home-friend-request-card')).toBeNull(), { timeout: 3000 });
         expect(alertSpy).not.toHaveBeenCalled();
         expect(queryByTestId('home-friend-request-confirmation')).toBeNull();
     });

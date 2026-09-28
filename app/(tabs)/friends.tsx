@@ -31,9 +31,9 @@
 // All copy lives in components/friends/friendsCopy.ts so interpolated strings
 // stay translatable; see the note at the top of that file.
 
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, FlatList, RefreshControl, StyleSheet, View } from 'react-native';
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { UserPlus, Users, WifiOff } from 'lucide-react-native';
 import { Text } from '../../components/Text';
@@ -69,6 +69,7 @@ import { isFeatureInNav } from '../../lib/featureGates';
 import { friendsRemoveDialogCopy, useFriendsCopy } from '../../components/friends/friendsCopy';
 import { F, SPACING } from '../../components/friends/friendsTokens';
 import { Pressable } from '../../components/Pressable';
+import { parseFriendsOpenSource, trackFriendsOpened } from '../../lib/friendsTracking';
 
 /**
  * How many friends before the list earns a filter field. Below this you can see
@@ -81,6 +82,21 @@ export default function FriendsScreen() {
     const { data, loading, error, refresh } = useFriends();
     const { isOnline } = useNetwork();
     const c = useFriendsCopy();
+
+    // How they got here (Home row, Profile, a push, the tour, a shared link):
+    // recorded once per arrival, then cleared so coming back from Add a friend
+    // doesn't count as another arrival.
+    const { from } = useLocalSearchParams<{ from?: string }>();
+    useEffect(() => {
+        const source = parseFriendsOpenSource(from);
+        if (!source) return;
+        trackFriendsOpened(source);
+        try {
+            router.setParams({ from: undefined });
+        } catch {
+            // non-fatal: at worst a later arrival from the same source isn't recorded
+        }
+    }, [from]);
 
     const [busyId, setBusyId] = useState<string | null>(null);
     const [toast, setToast] = useState<string | null>(null);

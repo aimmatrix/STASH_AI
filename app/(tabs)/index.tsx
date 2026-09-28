@@ -60,7 +60,7 @@ import {
 import { canonicalizeBudgetCategory } from '../../lib/budgetCategories';
 import { WEEKS_PER_MONTH } from '../../lib/budgetPeriod';
 import { AtlasCheckinCard } from '../../components/AtlasCheckinCard';
-import { FriendRequestHomeCard } from '../../components/dashboard/FriendRequestHomeCard';
+import { FriendsHomeSection } from '../../components/dashboard/FriendsHomeSection';
 import { SubscriptionCarousel } from '../../components/SubscriptionCarousel';
 import { UkTaxCard } from '../../components/UkTaxCard';
 import { RegionTaxCard } from '../../components/RegionTaxCard';
@@ -2702,8 +2702,9 @@ export default function DashboardScreen() {
 
             {AUTOMATIC_WIDGET_IDS.map(id => <View key={id}>{renderDashboardWidget(id)}</View>)}
 
-            {/* Only while a friend request waits on you; on trial, see the file. */}
-            <FriendRequestHomeCard visible={isFocused && !checkBlockingDashboardModal(dashboardModalState)} />
+            {/* Friends row, always, plus the request card while one waits; on
+                trial, see the file. */}
+            <FriendsHomeSection visible={isFocused && !checkBlockingDashboardModal(dashboardModalState)} />
 
             {/* One-time mode-aware layout offer. Only reachable by a non-salary
                 user who already has a SAVED layout — we never reorder it for

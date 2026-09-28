@@ -30,6 +30,7 @@ import {
 } from '../../lib/referral';
 import { Analytics } from '../../lib/analytics';
 import { translateUiString } from '../../lib/i18n/translationStore';
+import { friendsRoute } from '../../lib/friendsTracking';
 
 type LookupState =
     | { kind: 'loading' }
@@ -116,7 +117,7 @@ export default function AddFriendScreen() {
     const handleAdd = useCallback(async () => {
         if (state.kind !== 'found' || sending) return;
         setSending(true);
-        const res = await sendFriendRequest(state.user.username);
+        const res = await sendFriendRequest(state.user.username, { source: 'shared_link' });
         setSending(false);
         if (!res.ok) {
             const msg = res.code === 'already_friends' ? "You're already friends."
@@ -130,11 +131,11 @@ export default function AddFriendScreen() {
         const friendlyName = state.user.nickname || state.user.username;
         if (res.result === 'accepted_reciprocal') {
             Alert.alert('Friends!', `You and ${friendlyName} are now friends.`, [
-                { text: 'OK', onPress: () => router.replace('/(tabs)/friends' as never) },
+                { text: 'OK', onPress: () => router.replace(friendsRoute('shared_link') as never) },
             ]);
         } else {
             Alert.alert('Request sent', `We'll let you know when ${friendlyName} responds.`, [
-                { text: 'OK', onPress: () => router.replace('/(tabs)/friends' as never) },
+                { text: 'OK', onPress: () => router.replace(friendsRoute('shared_link') as never) },
             ]);
         }
     }, [state, sending, router]);

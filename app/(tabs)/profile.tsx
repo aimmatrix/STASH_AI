@@ -54,6 +54,7 @@ import { Analytics, track } from '../../lib/analytics';
 import { useSolonCharacter } from '../../hooks/useSolonCharacter';
 import { usePendingFriendRequestCount } from '../../hooks/usePendingFriendRequestCount';
 import { friendsRequestsCopy } from '../../components/friends/friendsCopy';
+import { friendsRoute } from '../../lib/friendsTracking';
 import { SOLON_CHARACTER_META, SOLON_CHARACTER_ROW_A11Y_HINT, SOLON_CHARACTER_ROW_TITLE } from '../../lib/solonCharacter';
 import { SolonCharacterPickerSheet } from '@/components/SolonCharacterPicker';
 import { NEEDS_ATTENTION_ROUTE } from '../../lib/navigation';
@@ -680,7 +681,7 @@ export default function Profile() {
                                 <Text style={styles.requestPillText} translate={false}>{String(pendingFriendRequests)}</Text>
                             </View>
                         ) : null}
-                        onPress={() => router.push('/(tabs)/friends' as any)}
+                        onPress={() => router.push(friendsRoute('profile') as any)}
                         accessibilityLabel={pendingFriendRequests > 0
                             ? friendsRequestsCopy().toggleAccessibilityLabel(false, pendingFriendRequests)
                             : 'Friends: split bills and share goals'}

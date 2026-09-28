@@ -3,13 +3,13 @@
  *
  * A friend request waiting on you, answered on Home: who it is, Accept,
  * Ignore. It shows only while a request is pending and goes once it is
- * answered, so Home carries nothing permanent for Friends (the tab left the
- * bar on 2026-09-28; Friends lives on Profile).
+ * answered. It sits under the always-on Friends row (FriendsHomeSection),
+ * which owns the pending count.
  *
  * On trial. `friend_request_card_shown` and `friend_request_responded` with
  * source 'home_card' say whether it earns its place, against the rule in
  * scripts/metrics/friend_request_home_card.sql. Removing it is this file and
- * one line in app/(tabs)/index.tsx.
+ * its one use in FriendsHomeSection.tsx.
  *
  * The card body is the Friends screen's own RequestCard on the dashboard's
  * surface, so a request looks and reads the same in both places, and every
@@ -31,7 +31,6 @@ import {
     useFriends,
     type PendingRow,
 } from '../../hooks/useFriends';
-import { usePendingFriendRequestCount } from '../../hooks/usePendingFriendRequestCount';
 import { Analytics } from '../../lib/analytics';
 import { QUIET } from './QuietCard';
 
@@ -56,14 +55,15 @@ export function oldestPendingRequest(rows: PendingRow[], skip: ReadonlySet<strin
     return oldest;
 }
 
-export function FriendRequestHomeCard({ visible }: {
+export function FriendRequestHomeCard({ visible, count, refreshCount }: {
     /** Home is the focused tab and no blocking prompt covers it. "Shown" is
      *  recorded only then: Home also mounts under a push that opens Friends. */
     visible: boolean;
+    /** Pending incoming requests (FriendsHomeSection's head-only count query);
+     *  the full friends overview loads only once there is something to show. */
+    count: number;
+    refreshCount: () => Promise<void> | void;
 }) {
-    // The count is a head-only query; the full friends overview loads only
-    // once there is something to show.
-    const { count, refresh: refreshCount } = usePendingFriendRequestCount();
     const [confirmation, setConfirmation] = useState<string | null>(null);
 
     useEffect(() => {

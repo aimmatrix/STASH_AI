@@ -1188,7 +1188,7 @@ export default function GoalChatScreen() {
         // Optimistically flip to "pending" so the row updates immediately. This
         // also fires a friend-request push from inside sendFriendRequest.
         setRequestedFriendIds((prev) => new Set(prev).add(userId));
-        const res = await sendFriendRequest(username);
+        const res = await sendFriendRequest(username, { source: 'goal_chat' });
         if (!res.ok && res.code !== 'already_pending' && res.code !== 'already_friends') {
             setRequestedFriendIds((prev) => {
                 const next = new Set(prev);

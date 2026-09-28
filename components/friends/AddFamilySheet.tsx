@@ -46,6 +46,7 @@ import {
 import { FriendAvatar } from './FriendAvatar';
 import { F } from './friendsTokens';
 import type { friendsAddFamilyCopy } from './friendsCopy';
+import { trackFriendsUsed } from '../../lib/friendsTracking';
 
 export interface AddFamilySheetRef {
     open: (friend: FriendRowData) => void;
@@ -149,6 +150,7 @@ export const AddFamilySheet = forwardRef<
 
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => { });
         notifyFamilyLinkEvent(res.link_id, 'link_requested');
+        trackFriendsUsed('family_add', 1);
         sheetRef.current?.close();
         onResult(copy.sent(friendName(target)));
         onSent?.();

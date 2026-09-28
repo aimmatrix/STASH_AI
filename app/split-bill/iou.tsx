@@ -30,6 +30,7 @@ import { confirmAction } from '../../lib/webConfirm';
 import { resolveDisplayName } from '../../lib/userDisplay';
 import { track } from '../../lib/analytics';
 import { translateUiString, fillTokens } from '../../lib/i18n/translationStore';
+import { trackFriendsUsed } from '../../lib/friendsTracking';
 
 const C = {
     bg: '#111827', surface: '#1F2937', border: '#374151',
@@ -84,6 +85,7 @@ export default function IouQuickAddScreen() {
                 note: note.trim() || undefined,
             });
             track('iou_created', { direction, has_friend: !!friendUserId });
+            trackFriendsUsed('split_bill_iou', friendUserId ? 1 : 0);
             // Same best-effort push + email create.tsx fires: without it a friend
             // logged as owing you never learns the IOU exists. Only the
             // owed_to_me shape needs it from here — a linked i_owe_them IOU is

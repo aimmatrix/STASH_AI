@@ -17,7 +17,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, ScrollView, StyleSheet, View } from 'react-native';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { ChevronLeft, Link2, Search, UserPlus } from 'lucide-react-native';
 import { Text } from '../../components/Text';
@@ -41,8 +41,18 @@ import { FriendsEmptyState, EMPTY_STATE_ICON_COLOR } from '../../components/frie
 import { FriendsToast } from '../../components/friends/FriendsToast';
 import { useFriendsCopy } from '../../components/friends/friendsCopy';
 import { F, HIT, MOTION, PRESS_SCALE, RADIUS, SPACING } from '../../components/friends/friendsTokens';
+import { friendsRoute } from '../../lib/friendsTracking';
 
 export default function AddFriendScreen() {
+    // The friend-request emails say "Open Stash to accept" and link to
+    // https://stashai.co.uk/add-friend (the universal link lands here). With
+    // ?from=email the person came to answer a request, and requests live on
+    // Friends, not in search: pass them straight through.
+    const { from } = useLocalSearchParams<{ from?: string }>();
+    useEffect(() => {
+        if (from === 'email') router.replace(friendsRoute('email') as never);
+    }, [from]);
+
     const { data, refresh } = useFriends();
     const { username: myUsername, nickname: myNickname } = useAuth();
     const c = useFriendsCopy();
@@ -107,7 +117,7 @@ export default function AddFriendScreen() {
 
     const handleSendRequest = useCallback(async (username: string) => {
         setSendingFor(username);
-        const res = await sendFriendRequest(username);
+        const res = await sendFriendRequest(username, { source: 'friends_search' });
         setSendingFor(null);
 
         if (!res.ok) {

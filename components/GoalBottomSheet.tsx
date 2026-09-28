@@ -25,6 +25,7 @@ import {
     applyTemplate,
     templatesForCategory,
 } from '../lib/goalTemplates';
+import { trackFriendsUsed } from '../lib/friendsTracking';
 
 interface GoalBottomSheetProps {
     onGoalAdded: () => void;
@@ -166,9 +167,10 @@ export const GoalBottomSheet = forwardRef<BottomSheet, GoalBottomSheetProps>(
                 // Fire friend invites (best-effort — each invite also kicks
                 // a push notification edge function from inside sendGoalInvite).
                 if (isShared && invitedFriendIds.length > 0) {
-                    await Promise.all(invitedFriendIds.map((uid) =>
+                    const invites = await Promise.all(invitedFriendIds.map((uid) =>
                         sendGoalInvite(insertedGoal.id, uid).catch(() => null),
                     ));
+                    trackFriendsUsed('goal_create', invites.filter((invite) => invite != null).length);
                 }
 
                 if (isShared) {
