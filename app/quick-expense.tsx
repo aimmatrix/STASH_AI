@@ -9,7 +9,7 @@ export default function QuickExpenseShortcutRoute() {
 
     useEffect(() => {
         AsyncStorage.setItem('pending_quick_expense_open', '1').catch(() => {});
-        requestQuickExpenseOpen();
+        requestQuickExpenseOpen({ entry: 'siri_widget' });
         router.replace('/(tabs)');
     }, [router]);
 

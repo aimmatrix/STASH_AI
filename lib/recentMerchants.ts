@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { isUnnamedSpend } from './unnamedSpend';
 import { buildKey, getCache, hydrateCacheEntry, setCache } from './cache/persistentCache';
 
 /**
@@ -28,6 +29,8 @@ export function dedupeRecentMerchants(rows: Row[], limit = RECENT_MERCHANTS_LIMI
     for (const row of rows) {
         const merchant = (row.merchant ?? '').trim();
         if (!merchant) continue;
+        // An amount-only spend is filed under its category's name: not a chip.
+        if (isUnnamedSpend(merchant, row.category)) continue;
         const key = normalise(merchant);
         if (seen.has(key)) continue;
         seen.add(key);

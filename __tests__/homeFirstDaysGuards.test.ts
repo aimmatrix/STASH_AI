@@ -91,11 +91,6 @@ describe('Home quiet first days (D5): each guard sits before its stamp', () => {
         expect(coach.deps).toContain('inQuietDays');
     });
 
-    it('shake prompt: the seen-stamp is inside the first-days condition', () => {
-        expect(HOME).toMatch(
-            /if \(!inQuietDays && !alreadyShown && !alreadyEnabled && Math\.random\(\) < 0\.3\) \{\s*setTimeout\(\(\) => setShakePromptVisible\(true\), \d+\);\s*await markShakePromptShown\(\);/,
-        );
-    });
 
     it('reminders-off banner is hidden in the first days', () => {
         expect(HOME).toMatch(/<RemindersOffBanner userId=\{user\.id\} hidden=\{notifPromptVisible \|\| inFirstDays\} \/>/);

@@ -41,7 +41,6 @@ const POT_AMOUNT_COLUMNS = new Set(['amount_locked']);
 
 /** Whole files the dashboard hears about another way, and how. */
 const COVERED_FILES: Record<string, string> = {
-    'components/TransactionBottomSheet.tsx': 'the dashboard renders it with onTransactionAdded, which calls refetch()',
     'lib/debtPayments.ts': 'callers refetch through onUpdate or notifyDebtsChanged, which the dashboard subscribes to',
     'lib/plan/planPersist.ts': 'runs in onboarding, before the dashboard mounts and does its initial fetch',
     'lib/solonTrigger.ts': 'only writes the solon_* flag columns, which safe-to-spend never reads',

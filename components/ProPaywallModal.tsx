@@ -1,4 +1,4 @@
-import { router } from 'expo-router';
+import { router, usePathname } from 'expo-router';
 import { getStudentStatus } from '../lib/studentVerification';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Check, X } from 'lucide-react-native';
@@ -70,6 +70,32 @@ function foundingDeadlineFrom(metadata: unknown): Date | null {
     return Number.isNaN(when.getTime()) ? null : when;
 }
 
+// ─── Route pattern (privacy) ─────────────────────────────────────────────────
+// Mirrors the privacy rule in lib/analytics.ts `screen()`: route param VALUES
+// never leave the device, only shapes. A raw pathname like "/goals/3f2c…-uuid"
+// or "/shopping-lists/482" would ship a real id as if it were a route name, so
+// any segment that looks like a UUID or is purely numeric is replaced with the
+// stable placeholder ":id" before the pathname is sent as `paywallViewed.route`.
+
+const UUID_SEGMENT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const NUMERIC_SEGMENT_RE = /^\d+$/;
+
+/**
+ * Turns a pathname into a privacy-safe route pattern: every path segment that
+ * is a UUID or all-digits (a record id) becomes ":id"; everything else
+ * (screen names, static segments) passes through unchanged. Pure and total —
+ * never throws, and null/undefined/empty input yields undefined so callers can
+ * omit the prop entirely rather than send an empty string.
+ */
+export function routePatternFrom(pathname: string | null | undefined): string | undefined {
+    if (!pathname) return undefined;
+    const pattern = pathname
+        .split('/')
+        .map(segment => (UUID_SEGMENT_RE.test(segment) || NUMERIC_SEGMENT_RE.test(segment) ? ':id' : segment))
+        .join('/');
+    return pattern || undefined;
+}
+
 // ─── Component ───────────────────────────────────────────────────────────────
 
 /**
@@ -119,6 +145,16 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
     // Fire paywall_viewed exactly once per open (after the offering resolves, so
     // the arm is attached). Reset whenever the modal reopens.
     const viewedRef = useRef(false);
+    // This modal is mounted once at the root (ProStatusContext) as well as
+    // inline in some screens, so the pathname under it changes over the app's
+    // lifetime. fireViewedOnce can fire from an async offering-load callback
+    // that started on an earlier render, so the CURRENT pathname is read
+    // through a ref rather than closed over, to avoid shipping a stale route.
+    const pathname = usePathname();
+    const pathnameRef = useRef(pathname);
+    useEffect(() => {
+        pathnameRef.current = pathname;
+    }, [pathname]);
 
     const fireViewedOnce = (
         arm: string | null,
@@ -129,6 +165,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
         viewedRef.current = true;
         Analytics.paywallViewed({
             trigger,
+            route: routePatternFrom(pathnameRef.current),
             arm: arm ?? undefined,
             has_student_package: hasStudentPackage,
             default_package: defaultPackage,
@@ -403,8 +440,18 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
 
     const handleManageSubscription = async () => {
         setIsPurchasing(true);
+        // Reported once per tap: a throw from onSubscribe after the restore
+        // answered must not add an 'error' on top of its real result.
+        let reported = false;
         try {
             const result = await restorePurchases();
+            reported = true;
+            try {
+                Analytics.purchasesRestored({
+                    surface: 'paywall',
+                    result: !result.success ? 'error' : result.isPro ? 'restored' : 'nothing_to_restore',
+                });
+            } catch { /* best-effort */ }
             if (result.isPro) {
                 Alert.alert('Restored!', 'Your Pro subscription has been restored.');
                 await onSubscribe?.();
@@ -413,6 +460,11 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                 Alert.alert('No subscription found', 'No active subscription was found for this account.');
             }
         } catch (e: any) {
+            if (!reported) {
+                try {
+                    Analytics.purchasesRestored({ surface: 'paywall', result: 'error' });
+                } catch { /* best-effort */ }
+            }
             Alert.alert('Error', e.message || 'Something went wrong.');
         } finally {
             setIsPurchasing(false);

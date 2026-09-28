@@ -9,6 +9,11 @@ import { DASHBOARD_INVALIDATE_EVENT } from '../lib/offlineEvents';
 import { fetchRecentMerchants, rememberRecentMerchant } from '../lib/recentMerchants';
 import { rememberWalletCurrency } from '../lib/walletCurrency';
 import { setQuickExpensePrefill, takeQuickExpensePrefill } from '../lib/quickExpensePrefill';
+import { noteQuickExpenseOpen } from '../lib/quickExpenseEvents';
+import { EXPENSE_LOGGED_EVENT } from '../lib/expenseLoggedEvents';
+import { enqueue } from '../lib/offlineQueue';
+import { cancelTodaysLoggingReminder } from '../lib/loggingReminder';
+import { confirmSubscription } from '../lib/subscriptionDetector';
 
 const mockPush = jest.fn();
 const mockOpenGlobalPaywall = jest.fn((_key?: string) => true);
@@ -40,7 +45,7 @@ jest.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: { id: 'u1',
 jest.mock('../context/ProStatusContext', () => ({ openGlobalPaywall: (key?: string) => mockOpenGlobalPaywall(key) }));
 jest.mock('../hooks/useScanAccess', () => ({ useScanAccess: () => ({ ...mockScanAccess, refresh: mockScanRefresh }) }));
 jest.mock('../lib/scanAllowance', () => ({ readCachedScanAllowance: (userId: string) => mockReadCachedAllowance(userId) }));
-jest.mock('../context/CurrencyContext', () => ({ useCurrency: () => ({ currencySymbol: '£' }) }));
+jest.mock('../context/CurrencyContext', () => ({ useCurrency: () => ({ currencySymbol: '£', currencyCode: 'GBP' }) }));
 let mockIsOnline = true;
 jest.mock('../context/NetworkContext', () => ({ useNetwork: () => ({ isOnline: mockIsOnline, refreshPendingCount: jest.fn() }) }));
 jest.mock('../hooks/useFeatureNudge', () => ({ useFeatureNudge: () => ({ visible: false, markActed: jest.fn(), dismiss: jest.fn() }) }));
@@ -48,6 +53,9 @@ jest.mock('../lib/accountOptions', () => ({ fetchBankAccountOptions: jest.fn(asy
 jest.mock('../lib/featureNudges', () => ({ NUDGE_KEYS: { scanScreenshots: 'scan' } }));
 jest.mock('../lib/supabase', () => ({ supabase: {} }));
 jest.mock('../lib/notificationService', () => ({ cancelDailyCheckInReminder: jest.fn(async () => {}) }));
+jest.mock('../lib/loggingReminder', () => ({ cancelTodaysLoggingReminder: jest.fn(async () => {}) }));
+jest.mock('../lib/subscriptionDetector', () => ({ confirmSubscription: jest.fn(async () => true) }));
+jest.mock('../lib/subscriptionBilling', () => ({ advanceSubscriptionIfMatch: jest.fn(async () => {}) }));
 jest.mock('../lib/offlineQueue', () => ({ enqueue: jest.fn(async () => {}) }));
 jest.mock('../lib/solonTrigger', () => ({ evaluateTransactionForSolon: jest.fn(async () => {}) }));
 jest.mock('../lib/cache/persistentCache', () => ({ invalidate: jest.fn(async () => {}), buildKey: (...p: string[]) => p.join(':') }));
@@ -58,6 +66,7 @@ jest.mock('../lib/analytics', () => ({
         quickExpenseCategorySuggested: jest.fn(),
         logSheetScanTapped: jest.fn(),
         scanUpsellTapped: jest.fn(),
+        logSheetOpened: jest.fn(),
     },
     markActivatedOnce: jest.fn(async () => {}),
 }));
@@ -294,14 +303,18 @@ describe('QuickExpenseModal', () => {
         expect(screen.queryByLabelText('Change account')).toBeNull();
     });
 
-    it('enables Save expense only once amount and name are in', async () => {
+    it('enables Save expense as soon as there is an amount', async () => {
         await open();
         const save = () => screen.getByRole('button', { name: 'Save expense' });
         expect(save().props.accessibilityState.disabled).toBe(true);
+        // The amount is all Save needs (launch review 2026-09-27, 5.2).
         fireEvent.changeText(amountInput(), '3');
-        expect(save().props.accessibilityState.disabled).toBe(true);
+        expect(save().props.accessibilityState.disabled).toBe(false);
         fireEvent.changeText(nameInput(), 'Tea');
         expect(save().props.accessibilityState.disabled).toBe(false);
+        fireEvent.changeText(amountInput(), '');
+        fireEvent.changeText(nameInput(), '');
+        expect(save().props.accessibilityState.disabled).toBe(true);
     });
 
     // 2026-09-22: the insert never set currency_code, so the column default
@@ -380,7 +393,7 @@ describe('QuickExpenseModal', () => {
         await open();
         const [first, second] = inputs();
         expect(first.props.keyboardType).toBe('decimal-pad');
-        expect(second.props.placeholder).toMatch(/Coffee/);
+        expect(second.props.placeholder).toBe('What was it? (optional)');
     });
 
     it('shows recent chips with their last amount', async () => {
@@ -588,4 +601,229 @@ describe('QuickExpenseModal presentation', () => {
         expect(src).not.toMatch(/<KeyboardAvoidingView\b/);
     });
 });
+/**
+ * Launch review 2026-09-27 (5.2): the amount is the only thing Save needs, an
+ * unnamed spend files under its category (never remembered as a merchant),
+ * "When" backdates yesterday's spend, each open's entry/onAddMoney come from
+ * lib/quickExpenseEvents, a typed line like "3.5k bolt" splits into amount +
+ * name at Save, Split pushes to /split-bill/create after Save, and the
+ * confirmation event only fires once the row AND the balance debit have both
+ * landed.
+ */
+describe('QuickExpenseModal: the one form (launch review 2026-09-27)', () => {
+    const mockSuccess = () => {
+        const { supabase } = jest.requireMock('../lib/supabase');
+        const insert = jest.fn(() => ({ select: () => ({ single: async () => ({ data: { id: 'row-1' }, error: null }) }) }));
+        supabase.from = jest.fn(() => ({ insert }));
+        supabase.rpc = jest.fn(async () => ({ error: null }));
+        return insert;
+    };
+    const cleanupSupabase = () => {
+        const { supabase } = jest.requireMock('../lib/supabase');
+        delete supabase.from;
+        delete supabase.rpc;
+    };
+    const pressSave = async (label = 'Save expense') => {
+        await act(async () => { fireEvent.press(screen.getByRole('button', { name: label })); });
+        await act(async () => { jest.advanceTimersByTime(5000); });
+    };
+    const openDay = () => fireEvent.press(screen.getByLabelText('Change day'));
+
+    it("an amount-only save files under the category, in the user's language, and is never remembered as a merchant", async () => {
+        const insert = mockSuccess();
+        try {
+            await open();
+            fireEvent.changeText(amountInput(), '5');
+            await pressSave();
+            await waitFor(() => expect(insert).toHaveBeenCalled());
+            expect(insert).toHaveBeenCalledWith(
+                expect.objectContaining({ amount: -5, merchant: 'Food', category: 'Food' }),
+            );
+            expect(Analytics.transactionLogged).toHaveBeenCalledWith(
+                expect.objectContaining({ category: 'Food', named: false }),
+            );
+            expect(rememberRecentMerchant).not.toHaveBeenCalled();
+        } finally {
+            cleanupSupabase();
+        }
+    });
+
+    it('Yesterday files the row about 24h earlier and marks transaction_logged backdated', async () => {
+        const insert = mockSuccess();
+        try {
+            await open();
+            fireEvent.changeText(amountInput(), '6');
+            fireEvent.changeText(nameInput(), 'Late toast');
+            openDay();
+            fireEvent.press(screen.getByTestId('expense-day-yesterday'));
+            const before = Date.now();
+            await pressSave();
+            await waitFor(() => expect(insert).toHaveBeenCalled());
+            const createdAt = ((insert.mock.calls as unknown as [{ created_at: string }][])[0][0]).created_at;
+            const expected = before - 24 * 60 * 60 * 1000;
+            expect(Math.abs(new Date(createdAt).getTime() - expected)).toBeLessThan(60_000);
+            expect(Analytics.transactionLogged).toHaveBeenCalledWith(
+                expect.objectContaining({ backdated: true }),
+            );
+        } finally {
+            cleanupSupabase();
+        }
+    });
+
+    it('opens with the noted entry on log_sheet_opened', async () => {
+        noteQuickExpenseOpen({ entry: 'plan_card' });
+        render(<QuickExpenseModal visible onClose={jest.fn()} />);
+        await act(async () => {});
+        expect(Analytics.logSheetOpened).toHaveBeenCalledWith({ entry: 'plan_card' });
+    });
+
+    it('defaults entry to "unknown" when nothing was noted for this open', async () => {
+        render(<QuickExpenseModal visible onClose={jest.fn()} />);
+        await act(async () => {});
+        expect(Analytics.logSheetOpened).toHaveBeenCalledWith({ entry: 'unknown' });
+    });
+
+    it('shows the Expense | Add money switch only when the open carried onAddMoney, and it closes then calls it', async () => {
+        const onAddMoney = jest.fn();
+        noteQuickExpenseOpen({ onAddMoney });
+        const onClose = jest.fn();
+        render(<QuickExpenseModal visible onClose={onClose} />);
+        await act(async () => {});
+        expect(screen.getByTestId('quick-expense-add-money')).toBeTruthy();
+        expect(screen.queryByText('Log expense')).toBeNull();
+        fireEvent.press(screen.getByTestId('quick-expense-add-money'));
+        expect(onClose).toHaveBeenCalledTimes(1);
+        expect(onAddMoney).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows the plain "Log expense" title without onAddMoney', async () => {
+        render(<QuickExpenseModal visible onClose={jest.fn()} />);
+        await act(async () => {});
+        expect(screen.queryByTestId('quick-expense-add-money')).toBeNull();
+        expect(screen.getByText('Log expense')).toBeTruthy();
+    });
+
+    // previewTypedExpense('3.5k bolt', 'GBP') => { amount: 3500, merchant: 'Bolt' }.
+    it('a typed line with no amount splits into amount and name at Save', async () => {
+        const insert = mockSuccess();
+        try {
+            await open();
+            fireEvent.changeText(nameInput(), '3.5k bolt');
+            await pressSave();
+            await waitFor(() => expect(insert).toHaveBeenCalled());
+            expect(insert).toHaveBeenCalledWith(
+                expect.objectContaining({ amount: -3500, merchant: 'Bolt' }),
+            );
+        } finally {
+            cleanupSupabase();
+        }
+    });
+
+    it('Split this with others pushes to /split-bill/create with the merchant and amount after Save', async () => {
+        mockSuccess();
+        try {
+            await open();
+            fireEvent.changeText(amountInput(), '12.50');
+            fireEvent.changeText(nameInput(), 'Dinner');
+            fireEvent.press(screen.getByLabelText('Split this with others'));
+            await pressSave();
+            expect(mockPush).toHaveBeenCalledWith({
+                pathname: '/split-bill/create',
+                params: { merchant: 'Dinner', amount: '12.50' },
+            });
+        } finally {
+            cleanupSupabase();
+        }
+    });
+
+    it('fires expense:logged once the row and the wallet debit have both landed', async () => {
+        mockSuccess();
+        const onLogged = jest.fn();
+        const sub = DeviceEventEmitter.addListener(EXPENSE_LOGGED_EVENT, onLogged);
+        try {
+            await open();
+            fireEvent.changeText(amountInput(), '4.50');
+            fireEvent.changeText(nameInput(), 'Coffee');
+            await pressSave();
+            await waitFor(() => expect(onLogged).toHaveBeenCalledWith(
+                expect.objectContaining({ id: 'row-1', userId: 'u1', amount: 4.5, currencySymbol: '£', entry: 'unknown' }),
+            ));
+        } finally {
+            sub.remove();
+            cleanupSupabase();
+        }
+    });
+
+    it('never fires expense:logged when the wallet debit fails and the insert is rolled back', async () => {
+        const { supabase } = jest.requireMock('../lib/supabase');
+        const insert = jest.fn(() => ({ select: () => ({ single: async () => ({ data: { id: 'row-1' }, error: null }) }) }));
+        const eqUser = jest.fn(async () => ({ error: null }));
+        supabase.from = jest.fn(() => ({ insert, delete: () => ({ eq: () => ({ eq: eqUser }) }) }));
+        supabase.rpc = jest.fn(async () => ({ error: { message: 'debit failed' } }));
+        const onLogged = jest.fn();
+        const sub = DeviceEventEmitter.addListener(EXPENSE_LOGGED_EVENT, onLogged);
+        try {
+            await open();
+            fireEvent.changeText(amountInput(), '4.50');
+            fireEvent.changeText(nameInput(), 'Coffee');
+            await pressSave();
+            await waitFor(() => expect(eqUser).toHaveBeenCalled());
+            expect(onLogged).not.toHaveBeenCalled();
+        } finally {
+            sub.remove();
+            cleanupSupabase();
+        }
+    });
+
+    it("cancels today's logging reminder for the signed-in user after a successful online save", async () => {
+        mockSuccess();
+        try {
+            await open();
+            fireEvent.changeText(amountInput(), '3');
+            fireEvent.changeText(nameInput(), 'Snack');
+            await pressSave();
+            await waitFor(() => expect(cancelTodaysLoggingReminder).toHaveBeenCalledWith('u1'));
+        } finally {
+            cleanupSupabase();
+        }
+    });
+
+    it('category Subscriptions confirms it as a tracked subscription with the merchant and amount', async () => {
+        mockSuccess();
+        try {
+            await open();
+            fireEvent.changeText(amountInput(), '9.99');
+            fireEvent.changeText(nameInput(), 'Netflix');
+            openCategories();
+            fireEvent.press(screen.getByText('Subscriptions'));
+            await pressSave();
+            await waitFor(() => expect(confirmSubscription).toHaveBeenCalled());
+            expect(confirmSubscription).toHaveBeenCalledWith(
+                'Netflix', 9.99, 'Subscriptions', expect.any(Number), 'monthly', undefined, undefined, undefined, null,
+            );
+        } finally {
+            cleanupSupabase();
+        }
+    });
+
+    it('an offline save with Yesterday enqueues created_at about 24h ago', async () => {
+        await open();
+        mockIsOnline = false;
+        fireEvent.changeText(amountInput(), '7');
+        fireEvent.changeText(nameInput(), 'Market');
+        openDay();
+        fireEvent.press(screen.getByTestId('expense-day-yesterday'));
+        const before = Date.now();
+        await act(async () => {
+            fireEvent.press(screen.getByRole('button', { name: 'Save expense offline' }));
+            await Promise.resolve();
+            jest.advanceTimersByTime(2000);
+        });
+        await waitFor(() => expect(enqueue).toHaveBeenCalled());
+        const queued = (enqueue as jest.Mock).mock.calls[0][0] as { created_at: string };
+        const expected = before - 24 * 60 * 60 * 1000;
+        expect(Math.abs(new Date(queued.created_at).getTime() - expected)).toBeLessThan(60_000);
+    });
+});
+
 jest.mock('../modules/expense-dictation', () => ({ ExpenseDictation: null }));

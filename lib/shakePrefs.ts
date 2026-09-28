@@ -2,10 +2,10 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 // Whether the user has opted into shake-to-log-expense. Default = false
 // (disabled) so users don't get spammed with notifications every time they
-// move their phone. They opt-in from the Profile tab or via the one-time
-// prompt shown when logging an expense manually.
+// move their phone. They opt in from the Profile tab. (The 30% "Enable shake
+// to add?" overlay on the log sheet was removed on 2026-09-28: it sat on top
+// of the one thing we ask new users to do.)
 const SHAKE_ENABLED_KEY = 'shake_to_log_enabled';
-const SHAKE_PROMPT_SHOWN_KEY = 'shake_prompt_shown';
 
 const listeners = new Set<(enabled: boolean) => void>();
 
@@ -30,20 +30,4 @@ export async function setShakeEnabled(enabled: boolean): Promise<void> {
 export function onShakeEnabledChange(cb: (enabled: boolean) => void): () => void {
     listeners.add(cb);
     return () => listeners.delete(cb);
-}
-
-export async function hasShownShakePrompt(): Promise<boolean> {
-    try {
-        return (await AsyncStorage.getItem(SHAKE_PROMPT_SHOWN_KEY)) === '1';
-    } catch {
-        return true; // Fail safe — don't spam
-    }
-}
-
-export async function markShakePromptShown(): Promise<void> {
-    try {
-        await AsyncStorage.setItem(SHAKE_PROMPT_SHOWN_KEY, '1');
-    } catch {
-        // ignore
-    }
 }

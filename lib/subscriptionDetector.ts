@@ -1,4 +1,5 @@
 import { roundMoney } from '../constants/Currencies';
+import { isUnnamedSpend } from './unnamedSpend';
 import { shortAccountName, unwrapEmbeddedAccount } from './accountOptions';
 import {
     scheduleFreeTrialEndingReminder,
@@ -155,6 +156,9 @@ export async function detectRecurringPayments(currencyCode = 'GBP'): Promise<Det
     for (const tx of transactions) {
         const merchantName = (tx.merchant || '').trim();
         if (!merchantName) continue;
+        // Amount-only spends share their category's name ("Food"): two £5
+        // lunches are not a subscription.
+        if (isUnnamedSpend(merchantName, tx.category)) continue;
 
         const key = merchantName.toLowerCase();
 

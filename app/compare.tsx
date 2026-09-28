@@ -14,7 +14,7 @@
 import React, { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Stack } from 'expo-router';
+import { Stack, useRouter } from 'expo-router';
 import { ArrowLeft } from 'lucide-react-native';
 import { PACKAGE_TYPE } from 'react-native-purchases';
 import { Pressable } from '../components/Pressable';
@@ -31,7 +31,8 @@ import { HOME_ROUTE, safeGoBack } from '../lib/navigation';
 
 export default function CompareScreen() {
   const insets = useSafeAreaInsets();
-  const { openPaywall } = useProStatus();
+  const router = useRouter();
+  const { openPaywall, viewerIsPro, proStatusLoading } = useProStatus();
   const { username, nickname } = useAuth();
 
   // Fetch the live RevenueCat monthly priceString exactly like ProPaywallModal.
@@ -65,6 +66,16 @@ export default function CompareScreen() {
   };
 
   const handleSeePro = () => {
+    // Entitlement hasn't been read yet — do nothing rather than guess (same
+    // proStatusLoading gate as app/upgrade.tsx and the profile Pro card: a
+    // false viewerIsPro during this window is "unknown", not "not Pro").
+    if (proStatusLoading) return;
+    // Already Pro: this button must never re-open the sales paywall for a
+    // paying member. Send them to the subscription management screen instead.
+    if (viewerIsPro) {
+      router.push('/customer-center');
+      return;
+    }
     openPaywall('compare');
   };
 

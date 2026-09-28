@@ -15,7 +15,6 @@ export interface DashboardModalBlockingState {
     /** Home's first visit is not stamped yet (there is no welcome screen; the
      *  stamp resolves on the first render with a user). */
     firstRunHeroVisible: boolean;
-    shakePromptVisible: boolean;
     /**
      * One-time "Roast Me" invite (components/RoastMeModal). OPTIONAL so the
      * existing callers/tests that predate it keep compiling and behaving
@@ -67,7 +66,6 @@ export function hasBlockingDashboardModal(state: DashboardModalBlockingState): b
         state.subModalVisible ||
         state.billedModalVisible ||
         state.firstRunHeroVisible ||
-        state.shakePromptVisible ||
         state.roastPromptVisible === true ||
         state.bankNamePromptVisible === true ||
         state.giveawayCardVisible === true ||

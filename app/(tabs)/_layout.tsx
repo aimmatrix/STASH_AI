@@ -1,6 +1,6 @@
 import * as Haptics from 'expo-haptics';
 import { Tabs } from 'expo-router';
-import { LayoutDashboard, MessageSquare, Target, User, Users } from 'lucide-react-native';
+import { LayoutDashboard, MessageSquare, Target, User } from 'lucide-react-native';
 import React from 'react';
 import Header from '../../components/ui/Header';
 import { useTranslation } from '../../context/LanguageContext';
@@ -85,10 +85,7 @@ export default function TabLayout() {
       <Tabs.Screen
         name="friends"
         options={{
-          title: t('tab_friends'),
-          tabBarIcon: ({ color }) => <Users size={24} color={color} />,
-          tabBarBadge: pendingFriendRequests > 0 ? pendingFriendRequests : undefined,
-          tabBarBadgeStyle: { backgroundColor: '#EF4444', color: '#FFFFFF', fontWeight: '700' },
+          href: null, // Hidden from tab bar — accessible from Profile's Friends row
         }}
       />
       <Tabs.Screen
@@ -96,6 +93,8 @@ export default function TabLayout() {
         options={{
           title: t('tab_profile'),
           tabBarIcon: ({ color }) => <User size={24} color={color} />,
+          tabBarBadge: pendingFriendRequests > 0 ? pendingFriendRequests : undefined,
+          tabBarBadgeStyle: { backgroundColor: '#EF4444', color: '#FFFFFF', fontWeight: '700' },
         }}
       />
       <Tabs.Screen

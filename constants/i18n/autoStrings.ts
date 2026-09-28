@@ -57,6 +57,7 @@ import { ONBOARDING_SPEND_TRANSLATIONS } from './onboardingSpendStrings';
 import { SCAN_ACCESS_TRANSLATIONS } from './scanAccessStrings';
 import { REMINDER_TRANSLATIONS } from './reminderStrings';
 import { BALANCE_CHECKIN_TRANSLATIONS } from './balanceCheckInStrings';
+import { LOGGING_PASS_TRANSLATIONS } from './loggingPassStrings';
 import { HOME_ACTIVATION_TRANSLATIONS } from './homeActivationStrings';
 import { OPEN_BANKING_HIDE_TRANSLATIONS } from './openBankingHideStrings';
 import { WHISPER_TRANSLATIONS } from './whisperStrings';
@@ -237,6 +238,9 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // checked-in row, and the reminder notification's new balance wording
     // (2026-09-27).
     Object.assign(table, BALANCE_CHECKIN_TRANSLATIONS[code]);
+    // Launch logging pass (2026-09-28): optional name + "When" row, the logged
+    // toast, Atlas's "Can I afford…" starter, the plan card's week count.
+    Object.assign(table, LOGGING_PASS_TRANSLATIONS[code]);
     // Home first days: reminders-off banner and the daily plan card (W5).
     Object.assign(table, HOME_ACTIVATION_TRANSLATIONS[code]);
     // Open Banking hidden: Your accounts notes, FAQ and Cards tile (W6).

@@ -163,3 +163,19 @@ describe('evaluateRules — no rule trips', () => {
         expect(r).toBeNull();
     });
 });
+
+describe('shouldPushSolonFlag (launch review 2026-09-27: no "Heads up" push for free or new accounts)', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { shouldPushSolonFlag, SOLON_PUSH_MIN_ACTIVE_DAYS } = require('../lib/solonTrigger') as typeof import('../lib/solonTrigger');
+
+    it('pushes only for an established Pro account', () => {
+        expect(shouldPushSolonFlag({ isPro: true, established: true })).toBe(true);
+        expect(shouldPushSolonFlag({ isPro: false, established: true })).toBe(false);
+        expect(shouldPushSolonFlag({ isPro: true, established: false })).toBe(false);
+        expect(shouldPushSolonFlag({ isPro: false, established: false })).toBe(false);
+    });
+
+    it('waits two weeks of active days, well past the five-day quiet period', () => {
+        expect(SOLON_PUSH_MIN_ACTIVE_DAYS).toBe(14);
+    });
+});

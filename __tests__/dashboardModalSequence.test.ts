@@ -17,7 +17,6 @@ const idle: DashboardModalBlockingState = {
   subModalVisible: false,
   billedModalVisible: false,
   firstRunHeroVisible: false,
-  shakePromptVisible: false,
 };
 
 describe('hasBlockingDashboardModal', () => {
@@ -37,9 +36,6 @@ describe('hasBlockingDashboardModal', () => {
     expect(hasBlockingDashboardModal({ ...idle, firstRunHeroVisible: true })).toBe(true);
   });
 
-  it('blocks on shake promo', () => {
-    expect(hasBlockingDashboardModal({ ...idle, shakePromptVisible: true })).toBe(true);
-  });
 
   it('blocks on PMF survey', () => {
     expect(hasBlockingDashboardModal({ ...idle, pmfVisible: true })).toBe(true);

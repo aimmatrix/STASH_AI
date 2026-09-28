@@ -32,6 +32,7 @@ function plan(overrides: Partial<UsePlanWeek> = {}): UsePlanWeek {
         ticks: [],
         currencySymbol: '£',
         checkedInToday: false,
+        checkInDaysThisWeek: 0,
         refresh: jest.fn(async () => {}),
         setEndDate: jest.fn(async () => {}),
         ...overrides,
@@ -65,7 +66,13 @@ describe('PlanWeekCard: the balance check-in is the daily action', () => {
     it('says the balance was updated today only after a check-in today', () => {
         const view = render(<PlanWeekCard plan={plan()} onAddSpend={jest.fn()} />);
         expect(screen.queryByTestId('plan-week-updated-today')).toBeNull();
-        view.rerender(<PlanWeekCard plan={plan({ checkedInToday: true })} onAddSpend={jest.fn()} />);
+        view.rerender(<PlanWeekCard plan={plan({ checkedInToday: true, checkInDaysThisWeek: 1 })} onAddSpend={jest.fn()} />);
         expect(screen.getByText('Balance updated today')).toBeTruthy();
+    });
+
+    it('counts the week once the habit has held for two days (launch review 5.3)', () => {
+        render(<PlanWeekCard plan={plan({ checkedInToday: true, checkInDaysThisWeek: 3 })} onAddSpend={jest.fn()} />);
+        expect(screen.getByText('Balance updated today · 3 days this week')).toBeTruthy();
+        expect(screen.queryByText('Balance updated today')).toBeNull();
     });
 });

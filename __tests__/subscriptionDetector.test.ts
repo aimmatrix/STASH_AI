@@ -104,6 +104,20 @@ describe('detectRecurringPayments', () => {
     expect(result).toEqual([]);
   });
 
+  // ── amount-only Quick Expense spends (2026-09-28) ───────────────────────
+
+  it('never treats amount-only spends (merchant = their category) as a subscription', async () => {
+    setupDetectorMocks([
+      { merchant: 'Food', amount: -5, category: 'Food', created_at: '2025-01-01T00:00:00Z' },
+      { merchant: 'Food', amount: -5, category: 'Food', created_at: '2025-01-02T00:00:00Z' },
+      { merchant: 'Food', amount: -5, category: 'Food', created_at: '2025-01-03T00:00:00Z' },
+    ]);
+
+    const result = await detectRecurringPayments();
+
+    expect(result).toEqual([]);
+  });
+
   // ── 2+ similar amounts ──────────────────────────────────────────────────
 
   it('detects a merchant with 2+ identical amounts as recurring', async () => {

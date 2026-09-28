@@ -293,7 +293,7 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
                 // the server's guess (amount / description / category) left for
                 // the sheet to take as it opens (lib/quickExpensePrefill.ts).
                 setQuickExpensePrefill(action.prefill);
-                requestQuickExpenseOpen();
+                requestQuickExpenseOpen({ entry: 'whisper' });
                 return;
             case 'open_atlas':
                 router.push('/assistant/atlas');

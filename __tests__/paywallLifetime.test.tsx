@@ -1,4 +1,4 @@
-jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
+jest.mock('expo-router', () => ({ router: { push: jest.fn() }, usePathname: () => '/upgrade' }));
 jest.mock('../lib/studentVerification', () => ({ getStudentStatus: jest.fn().mockResolvedValue({ eligible: false, pricingEnabled: false }) }));
 import React from 'react';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
@@ -57,6 +57,7 @@ jest.mock('../lib/analytics', () => ({
         paywallViewed: jest.fn(),
         subscriptionStarted: jest.fn(),
         freeTrialStarted: jest.fn(),
+        purchasesRestored: jest.fn(),
     },
 }));
 
@@ -66,9 +67,9 @@ jest.mock('../lib/notificationService', () => ({
 
 jest.mock('../lib/proWelcome', () => ({ emitProWelcome: jest.fn() }));
 
-import { ProPaywallModal } from '../components/ProPaywallModal';
+import { ProPaywallModal, routePatternFrom } from '../components/ProPaywallModal';
 import { Analytics } from '../lib/analytics';
-import { purchasePackage } from '../lib/subscription';
+import { purchasePackage, restorePurchases } from '../lib/subscription';
 import { scheduleTrialEndingReminder } from '../lib/notificationService';
 
 const monthly = {
@@ -241,5 +242,83 @@ describe('student pricing gate', () => {
         const ui = renderPaywall();
         await waitFor(() => expect(ui.getByText('£3.49')).toBeTruthy());
         expect(ui.getByText('£24.99')).toBeTruthy();
+    });
+});
+
+// ─── route pattern (privacy-safe pathname on paywall_viewed) ────────────────
+// 491 of 509 paywall_viewed events since April carried no `trigger` because
+// most screen-level <ProPaywallModal> mounts pass none — `route` (the
+// pathname under the modal) is the one reliable "where" for those. Route
+// param VALUES must never leave the device, so any id-shaped segment is
+// replaced with ":id" before it ships (mirrors lib/analytics.ts `screen()`).
+describe('routePatternFrom', () => {
+    it('passes a plain static pathname through unchanged', () => {
+        expect(routePatternFrom('/goals')).toBe('/goals');
+        expect(routePatternFrom('/shopping-lists')).toBe('/shopping-lists');
+    });
+
+    it('replaces a UUID segment with :id', () => {
+        expect(routePatternFrom('/goals/3f2504e0-4f89-11d3-9a0c-0305e82c3301')).toBe('/goals/:id');
+    });
+
+    it('replaces a purely numeric segment with :id', () => {
+        expect(routePatternFrom('/shopping-lists/482')).toBe('/shopping-lists/:id');
+    });
+
+    it('replaces every dynamic segment when there are several', () => {
+        expect(routePatternFrom('/assistant/42/message/7')).toBe('/assistant/:id/message/:id');
+    });
+
+    it('leaves a non-id alphanumeric segment untouched', () => {
+        // A screen slug like "student-verification" is not a record id and must
+        // not be masked — only UUID-shaped or purely-numeric segments are ids.
+        expect(routePatternFrom('/student-verification')).toBe('/student-verification');
+    });
+
+    it('returns undefined for empty, null or undefined input', () => {
+        expect(routePatternFrom('')).toBeUndefined();
+        expect(routePatternFrom(null)).toBeUndefined();
+        expect(routePatternFrom(undefined)).toBeUndefined();
+    });
+});
+
+describe('paywall_viewed carries the route pattern', () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+        mockGetCurrentOffering.mockResolvedValue(offering());
+    });
+
+    it('stamps the current pathname as `route` alongside `trigger`', async () => {
+        renderPaywall();
+        await waitFor(() => {
+            expect(Analytics.paywallViewed).toHaveBeenCalledWith(
+                expect.objectContaining({ trigger: 'upgrade', route: '/upgrade' }),
+            );
+        });
+    });
+});
+
+// ─── Restore Purchases analytics (surface: 'paywall') ────────────────────────
+// Restore Purchases used to fire no analytics at all from any surface. This
+// pins the paywall's own Restore link (handleManageSubscription).
+describe('Restore Purchases analytics', () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+        mockGetCurrentOffering.mockResolvedValue(offering());
+    });
+
+    it.each([
+        { resolved: { success: true, isPro: true }, expected: 'restored' },
+        { resolved: { success: true, isPro: false }, expected: 'nothing_to_restore' },
+        { resolved: { success: false, isPro: false, error: 'boom' }, expected: 'error' },
+    ])('fires purchases_restored(surface: paywall, result: $expected) exactly once per tap', async ({ resolved, expected }) => {
+        jest.mocked(restorePurchases).mockResolvedValueOnce(resolved as any);
+        const { findByText } = renderPaywall();
+        await waitFor(() => expect(Analytics.paywallViewed).toHaveBeenCalled());
+        fireEvent.press(await findByText('Restore Purchase'));
+        await waitFor(() => {
+            expect(Analytics.purchasesRestored).toHaveBeenCalledWith({ surface: 'paywall', result: expected });
+        });
+        expect(Analytics.purchasesRestored).toHaveBeenCalledTimes(1);
     });
 });

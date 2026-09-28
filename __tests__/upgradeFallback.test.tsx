@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, waitFor } from '@testing-library/react-native';
+import { render, waitFor, fireEvent } from '@testing-library/react-native';
 
 const mockReplace = jest.fn();
 const mockBack = jest.fn();
@@ -17,9 +17,10 @@ jest.mock('@/lib/navigation', () => ({
     safeGoBack: (...args: unknown[]) => mockSafeGoBack(...args),
 }));
 
+const mockRestorePurchases = jest.fn().mockResolvedValue({ success: false, isPro: false });
 jest.mock('@/lib/subscription', () => ({
     ensureStashProSync: jest.fn(),
-    restorePurchases: jest.fn().mockResolvedValue({ success: false, isPro: false }),
+    restorePurchases: (...args: unknown[]) => mockRestorePurchases(...args),
 }));
 
 const mockOpenPaywall = jest.fn();
@@ -28,7 +29,12 @@ jest.mock('@/context/ProStatusContext', () => ({
     useProStatus: () => ({ ...mockProState, openPaywall: mockOpenPaywall, refreshProStatus: jest.fn() }),
 }));
 
+jest.mock('@/lib/analytics', () => ({
+    Analytics: { purchasesRestored: jest.fn() },
+}));
+
 import UpgradeScreen from '../app/upgrade';
+import { Analytics } from '@/lib/analytics';
 
 // /upgrade no longer presents the RevenueCat-HOSTED paywall (it cannot render
 // the Lifetime product). It hands off to the in-app ProPaywallModal, which is
@@ -79,5 +85,21 @@ describe('UpgradeScreen', () => {
         mockProState = { viewerIsPro: false, proStatusLoading: true };
         const { getByLabelText } = render(<UpgradeScreen />);
         expect(getByLabelText('Restore purchases')).toBeTruthy();
+    });
+
+    // Restore Purchases used to fire no analytics from this screen at all.
+    it.each([
+        { resolved: { success: true, isPro: true }, expected: 'restored' },
+        { resolved: { success: true, isPro: false }, expected: 'nothing_to_restore' },
+        { resolved: { success: false, isPro: false, error: 'boom' }, expected: 'error' },
+    ])('fires purchases_restored(surface: upgrade, result: $expected) on tap', async ({ resolved, expected }) => {
+        mockProState = { viewerIsPro: false, proStatusLoading: true };
+        mockRestorePurchases.mockResolvedValueOnce(resolved);
+        const { getByLabelText } = render(<UpgradeScreen />);
+        fireEvent.press(getByLabelText('Restore purchases'));
+        await waitFor(() => {
+            expect(Analytics.purchasesRestored).toHaveBeenCalledWith({ surface: 'upgrade', result: expected });
+        });
+        expect(Analytics.purchasesRestored).toHaveBeenCalledTimes(1);
     });
 });

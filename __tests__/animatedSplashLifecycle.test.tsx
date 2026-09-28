@@ -1,5 +1,5 @@
 import React from 'react';
-import { AnimatedSplashScreen, SPLASH_TOTAL_MS } from '../components/AnimatedSplashScreen';
+import { AnimatedSplashScreen, SPLASH_QUICK_MS, SPLASH_TOTAL_MS } from '../components/AnimatedSplashScreen';
 import { act, render } from '@testing-library/react-native';
 
 let mockReducedMotion = false;
@@ -51,4 +51,36 @@ it('uses a short static presentation for reduced motion and cancels on unmount',
     render(<AnimatedSplashScreen onFinish={abandoned} />).unmount();
     act(() => { jest.runOnlyPendingTimers(); });
     expect(abandoned).not.toHaveBeenCalled();
+});
+
+it("mode 'quick' finishes on the short static presentation", () => {
+    const finish = jest.fn();
+    const screen = render(<AnimatedSplashScreen onFinish={finish} mode="quick" />);
+    act(() => { jest.advanceTimersByTime(SPLASH_QUICK_MS + 250); });
+    expect(finish).toHaveBeenCalledTimes(1);
+    screen.unmount();
+});
+
+it("mode 'pending' never finishes on its own, then runs the full animation once switched to 'full'", () => {
+    const finish = jest.fn();
+    const screen = render(<AnimatedSplashScreen onFinish={finish} mode="pending" />);
+    act(() => { jest.advanceTimersByTime(10000); });
+    expect(finish).not.toHaveBeenCalled();
+
+    screen.rerender(<AnimatedSplashScreen onFinish={finish} mode="full" />);
+    act(() => { jest.advanceTimersByTime(SPLASH_TOTAL_MS + 250); });
+    expect(finish).toHaveBeenCalledTimes(1);
+    screen.unmount();
+});
+
+it("mode 'pending' switched to 'quick' finishes on the short static presentation", () => {
+    const finish = jest.fn();
+    const screen = render(<AnimatedSplashScreen onFinish={finish} mode="pending" />);
+    act(() => { jest.advanceTimersByTime(5000); });
+    expect(finish).not.toHaveBeenCalled();
+
+    screen.rerender(<AnimatedSplashScreen onFinish={finish} mode="quick" />);
+    act(() => { jest.advanceTimersByTime(700); });
+    expect(finish).toHaveBeenCalledTimes(1);
+    screen.unmount();
 });

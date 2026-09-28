@@ -1,20 +1,25 @@
 // components/ExpenseEntry.tsx
 //
-// The one expense form. Both logging surfaces render it — QuickExpenseModal
-// (root-mounted overlay) and TransactionBottomSheet (dashboard sheet) — and
-// keep the draft + save logic themselves; this file is presentation only.
+// The one expense form, rendered by QuickExpenseModal (root-mounted overlay),
+// which keeps the draft and save logic; this file is presentation only. (The
+// dashboard's own TransactionBottomSheet was deleted on 2026-09-28: Home opens
+// Quick Expense now.)
 //
 // Shape (design: "Add Expense Redesign", option A, 2026-09-19; input tiles +
 // split row from "Log Expense Cleanup", option A, 2026-09-24):
-//   input tiles (scan app / scan receipt / speak) → big amount → what it was →
-//   [recents] → Category / Pay from / Split rows → [extras] → Save. One primary action, at the bottom. Category and
-//   account choices open inline under their row and close on pick, so the
-//   draft above never moves out of view and no nested overlay is needed
-//   inside a gorhom sheet.
-import { type ComponentProps, type ComponentType, type ReactNode, type Ref, useEffect, useState } from 'react';
+//   input tiles (scan app / scan receipt / speak) → big amount → what it was
+//   (optional) → [recents] → Category / When / Pay from / Split rows → [extras]
+//   → Save. One primary action, at the bottom. Category, day and account
+//   choices open inline under their row and close on pick, so the draft above
+//   never moves out of view and no nested overlay is needed.
+//
+// Launch review 2026-09-27 (5.2): the amount is the only thing Save needs.
+// The name is optional (the parent files an unnamed spend under its
+// category), and "When" catches up yesterday's spending by hand.
+import { type ReactNode, type Ref, useEffect, useState } from 'react';
 import { ActivityIndicator, Keyboard, StyleSheet, Switch, View, type LayoutChangeEvent, type TextInput as RNTextInput } from 'react-native';
 import Animated, { Easing, Extrapolation, FadeInDown, interpolate, useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withSpring, withTiming } from 'react-native-reanimated';
-import { Check, ChevronRight, Mic, Receipt, Smartphone, Users, Wallet, WifiOff } from 'lucide-react-native';
+import { CalendarDays, Check, ChevronRight, Mic, Receipt, Smartphone, Users, Wallet, WifiOff } from 'lucide-react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { TextInput } from './TextInput';
@@ -65,6 +70,9 @@ export type ExpenseEntryProps = {
     /** Receipt scanning has no backend mode yet; the card renders only once a handler exists. */
     onScanReceipt?: () => void;
     onSpeakExpense?: () => void;
+    /** Which day the spend happened. The "When" row only shows with a handler. */
+    day?: ExpenseDay;
+    onDayChange?: (day: ExpenseDay) => void;
     /** Split-with-others switch, the last choice row. Hidden offline or without a handler. */
     splitWithOthers?: boolean;
     onSplitWithOthersChange?: (value: boolean) => void;
@@ -72,20 +80,18 @@ export type ExpenseEntryProps = {
     recents?: ReactNode;
     /** Rendered between the choice rows and Save (the split-with-others toggle). */
     children?: ReactNode;
-    /** gorhom sheets must use BottomSheetTextInput so the keyboard is handled by the sheet. */
-    Input?: ExpenseInputComponent;
     amountRef?: Ref<RNTextInput>;
-    /** Which inline picker is open. Control it from a parent that stays mounted between openings. */
-    openPicker?: ExpensePicker | null;
-    onOpenPickerChange?: (picker: ExpensePicker | null) => void;
 };
 
-export type ExpensePicker = 'category' | 'account';
+export type ExpensePicker = 'category' | 'day' | 'account';
+export type ExpenseDay = 'today' | 'yesterday';
+const DAY_OPTIONS: readonly { id: ExpenseDay; label: string }[] = [
+    { id: 'today', label: 'Today' },
+    { id: 'yesterday', label: 'Yesterday' },
+];
 export type ReceiptStatus = 'idle' | 'reading' | 'done';
 /** How long the tick stays before the parent closes the sheet: press → morph → tick lands. */
 export const SAVED_HOLD_MS = 650;
-
-export type ExpenseInputComponent = ComponentType<ComponentProps<typeof TextInput>>;
 
 /**
  * What an entry sheet's scan row does. Both entry sheets stay mounted all
@@ -116,8 +122,9 @@ const SCAN_WITH_PRO = 'Tired of typing? Screenshot it with Pro';
 export function ExpenseEntry({
     currencySymbol, amount, onAmountChange, merchant, onMerchantChange, onMerchantEndEditing, category, onCategoryChange,
     accounts, walletLabel, selectedAccountId, onAccountChange, isOnline, loading, canSave, onSave,
-    onScanBankApp, onScanReceipt, onSpeakExpense, splitWithOthers = false, onSplitWithOthersChange, recents, children, Input = TextInput, amountRef, saveOnNameSubmit = false,
-    openPicker, onOpenPickerChange, saved = false, receiptStatus = 'idle', receiptRunId = 0, scanLocked = false,
+    onScanBankApp, onScanReceipt, onSpeakExpense, splitWithOthers = false, onSplitWithOthersChange, recents, children, amountRef, saveOnNameSubmit = false,
+    day = 'today', onDayChange,
+    saved = false, receiptStatus = 'idle', receiptRunId = 0, scanLocked = false,
     scanPending = false,
 }: ExpenseEntryProps) {
     const reduceMotion = useReducedMotion();
@@ -125,12 +132,7 @@ export function ExpenseEntry({
     // run so it replays per read and never on ordinary re-renders.
     const land = (delay: number) => (receiptRunId > 0 && !reduceMotion ? FadeInDown.duration(280).delay(delay) : undefined);
     const runKey = `run-${receiptRunId}`;
-    const [localOpen, setLocalOpen] = useState<ExpensePicker | null>(null);
-    const open = openPicker === undefined ? localOpen : openPicker;
-    const setOpen = (next: ExpensePicker | null) => {
-        setLocalOpen(next);
-        onOpenPickerChange?.(next);
-    };
+    const [open, setOpen] = useState<ExpensePicker | null>(null);
     const toggle = (which: ExpensePicker) => {
         Keyboard.dismiss();
         setOpen(open === which ? null : which);
@@ -140,6 +142,9 @@ export function ExpenseEntry({
     const accountLabel = selectedAccount ? accountDisplayLabel(selectedAccount) : walletLabel;
     const saveDisabled = loading || !canSave;
     const showSplit = isOnline && !!onSplitWithOthersChange;
+    const showDay = !!onDayChange;
+    const hasAccounts = accounts.length > 0;
+    const dayLabel = translateUiString(day === 'yesterday' ? 'Yesterday' : 'Today');
     const canSpeak = !!ExpenseDictation && !!onSpeakExpense;
 
     return (
@@ -179,7 +184,7 @@ export function ExpenseEntry({
             ) : (
             <Animated.View key={`${runKey}-amount`} entering={land(0)} style={styles.amountRow}>
                 <Text style={styles.currency} translate={false}>{currencySymbol}</Text>
-                <Input
+                <TextInput
                     ref={amountRef}
                     style={styles.amount}
                     value={amount}
@@ -197,11 +202,11 @@ export function ExpenseEntry({
 
             {receiptStatus !== 'reading' && (
             <Animated.View key={`${runKey}-name`} entering={land(120)}>
-                <Input
+                <TextInput
                     style={styles.name}
                     value={merchant}
                     onChangeText={onMerchantChange}
-                    placeholder={translateUiString('What was it? Coffee, Tesco, rent')}
+                    placeholder={translateUiString('What was it? (optional)')}
                     placeholderTextColor={text.muted}
                     accessibilityLabel={translateUiString('Expense name')}
                     returnKeyType="done"
@@ -234,10 +239,10 @@ export function ExpenseEntry({
                     expanded={open === 'category'}
                     onPress={() => toggle('category')}
                     accessibilityLabel={translateUiString('Change category')}
-                    divider={open === 'category' || accounts.length > 0 || showSplit}
+                    divider={open === 'category' || showDay || hasAccounts || showSplit}
                 />
                 {open === 'category' && (
-                    <View style={[styles.options, (accounts.length > 0 || showSplit) && styles.optionsDivider]}>
+                    <View style={[styles.options, (showDay || hasAccounts || showSplit) && styles.optionsDivider]}>
                         {CATEGORIES.map((cat) => {
                             const selected = cat.name === selectedCategory.name;
                             return (
@@ -258,7 +263,39 @@ export function ExpenseEntry({
                         })}
                     </View>
                 )}
-                {accounts.length > 0 && (
+                {showDay && (
+                    <ChoiceRow
+                        icon={<CalendarDays size={18} color={DAY_TINT} />}
+                        tint={DAY_TINT}
+                        label="When"
+                        value={dayLabel}
+                        expanded={open === 'day'}
+                        onPress={() => toggle('day')}
+                        accessibilityLabel={translateUiString('Change day')}
+                        divider={open === 'day' || hasAccounts || showSplit}
+                    />
+                )}
+                {showDay && open === 'day' && (
+                    <View style={[styles.list, (hasAccounts || showSplit) && styles.optionsDivider]}>
+                        {DAY_OPTIONS.map((option) => {
+                            const selected = option.id === day;
+                            return (
+                                <Pressable
+                                    key={option.id}
+                                    onPress={() => { onDayChange?.(option.id); setOpen(null); }}
+                                    style={styles.listRow}
+                                    accessibilityRole="button"
+                                    accessibilityState={{ selected }}
+                                    testID={`expense-day-${option.id}`}
+                                >
+                                    <Text style={[styles.listLabel, selected && styles.listLabelSelected]} numberOfLines={1}>{option.label}</Text>
+                                    {selected && <Check size={18} color={accent.light} />}
+                                </Pressable>
+                            );
+                        })}
+                    </View>
+                )}
+                {hasAccounts && (
                     <ChoiceRow
                         icon={<Wallet size={18} color={accent.light} />}
                         tint={accent.base}
@@ -456,6 +493,7 @@ function ChoiceRow({ icon, tint, label, value, expanded, onPress, accessibilityL
 
 const OFFLINE = '#fbbf24';
 const SPLIT_TINT = '#a5b4fc';
+const DAY_TINT = '#7dd3fc';
 
 const styles = StyleSheet.create({
     form: { gap: 16 },

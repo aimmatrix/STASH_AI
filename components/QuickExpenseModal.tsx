@@ -1,14 +1,20 @@
-import { ExpenseEntry, SAVED_HOLD_MS, entryScanRow } from './ExpenseEntry';
+import { ExpenseEntry, SAVED_HOLD_MS, entryScanRow, type ExpenseDay } from './ExpenseEntry';
 import { useReceiptExpense } from '../hooks/useReceiptExpense';
 import { useScanAccess } from '../hooks/useScanAccess';
 import { readCachedScanAllowance } from '../lib/scanAllowance';
 // components/QuickExpenseModal.tsx
 //
-// The one-tap expense logger. Root-mounted in app/_layout.tsx (inside
-// BiometricVault) rather than on a screen, because every one of its entry
-// points comes from OUTSIDE the app: a cold-start `quick_expense` notification
-// tap (getLastNotificationResponseAsync), the warm notification listener, a
-// shake, and the Siri/widget `stashai://quick-expense` deep link.
+// The one expense form (launch review 2026-09-27, 5.2). Home's "Add expense",
+// the plan card's "Add a spend" and the weekly recap open it too, through
+// lib/quickExpenseEvents, so there is one form with one behaviour: the amount
+// is all Save needs, it closes on Save and commits in the background (the
+// root ExpenseLoggedToast confirms it and offers Undo), and it works offline.
+//
+// Root-mounted in app/_layout.tsx (inside BiometricVault) rather than on a
+// screen, because most of its entry points come from OUTSIDE the app: a
+// cold-start `quick_expense` notification tap (getLastNotificationResponseAsync),
+// the warm notification listener, a shake, and the Siri/widget
+// `stashai://quick-expense` deep link.
 //
 // That mount is exactly why it presents through components/ScreenOverlay and
 // never a transparent native RN Modal. A cold-start tap opens it while the
@@ -47,7 +53,7 @@ import { readCachedScanAllowance } from '../lib/scanAllowance';
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
 import { X } from 'lucide-react-native';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Keyboard, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { OverlayKeyboardAvoidingView, ScreenOverlay } from './ScreenOverlay';
 import { Pressable } from './Pressable';
@@ -56,6 +62,13 @@ import { Text } from './Text';
 import { border, surface, text } from '../constants/designTokens';
 import { isKnownCategory, suggestCategory } from '../lib/categorySuggest';
 import { takeQuickExpensePrefill } from '../lib/quickExpensePrefill';
+import { takeQuickExpenseOpenOptions } from '../lib/quickExpenseEvents';
+import { emitExpenseLogged } from '../lib/expenseLoggedEvents';
+import { cancelTodaysLoggingReminder } from '../lib/loggingReminder';
+import { previewTypedExpense } from '../lib/siriExpense';
+import { confirmSubscription } from '../lib/subscriptionDetector';
+import { advanceSubscriptionIfMatch } from '../lib/subscriptionBilling';
+import { unnamedSpendMerchant } from '../lib/unnamedSpend';
 import { cacheCategory } from '../lib/merchantCategoryCache';
 import { useAuth } from '../context/AuthContext';
 import { openGlobalPaywall } from '../context/ProStatusContext';
@@ -70,7 +83,7 @@ import { currencyCodeField, resolveWalletCurrency } from '../lib/walletCurrency'
 import { evaluateTransactionForSolon } from '../lib/solonTrigger';
 import { invalidate, buildKey } from '../lib/cache/persistentCache';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
-import { Analytics, markActivatedOnce } from '../lib/analytics';
+import { Analytics, markActivatedOnce, type LogSheetEntry } from '../lib/analytics';
 import { bumpLoggingStreak } from '../lib/loggingStreak';
 import { claimReferrerRewardOnce } from '../lib/referral';
 import {
@@ -98,8 +111,26 @@ interface QuickExpenseModalProps {
     suspended?: boolean;
 }
 
-// Where an expense goes until its name says otherwise (same as TransactionBottomSheet).
+/** What the background commit needs, captured when Save is tapped. */
+interface OnlineExpense {
+    /** The row's merchant: the typed name, or the category's name when unnamed. */
+    merchant: string;
+    /** The amount as the user saw it, for the retry alerts. */
+    amount: string;
+    category: string;
+    bankAccountId: string | null;
+    /** ISO timestamp the row is filed at (yesterday, same time, when backdated). */
+    createdAt: string;
+    named: boolean;
+    backdated: boolean;
+    entry: LogSheetEntry;
+    /** "Split this with others" was on: open the split once the expense is safe. */
+    splitAfterSave: boolean;
+}
+
+// Where an expense goes until its name says otherwise.
 const DEFAULT_CATEGORY = 'Food';
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** The category the name points to (recents → learned → keyword rules), else the default. */
 function suggestedCategory(name: string, recents: RecentMerchant[]): Promise<string> {
@@ -113,7 +144,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
     const { user } = useAuth();
     // Custom name for the manual balance ("Wallet" until the user names it).
     const walletLabel = getWalletDisplayName(useWalletDisplayName(user?.id));
-    const { currencySymbol } = useCurrency();
+    const { currencySymbol, currencyCode } = useCurrency();
     const { isOnline, refreshPendingCount } = useNetwork();
     const router = useRouter();
     // Free accounts get one screenshot scan; once it's used the scan cards give
@@ -155,6 +186,13 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
     const [categoryTouched, setCategoryTouched] = useState(false);
     // The Save button holds a tick for SAVED_HOLD_MS before the sheet closes.
     const [saved, setSaved] = useState(false);
+    // Which day it happened: yesterday's spending can be caught up by hand.
+    const [day, setDay] = useState<ExpenseDay>('today');
+    const [splitWithOthers, setSplitWithOthers] = useState(false);
+    // Where this open came from, and Home's "Add money" switch (taken once per open).
+    const entryRef = useRef<LogSheetEntry>('unknown');
+    const onAddMoneyRef = useRef<(() => void) | null>(null);
+    const [hasAddMoney, setHasAddMoney] = useState(false);
     const receipt = useReceiptExpense({
         surface: 'quick_expense',
         onResult: ({ merchant: name, amountText }) => {
@@ -184,7 +222,15 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
             setCategoryTouched(false);
             setLoading(false);
             setSaved(false);
+            setDay('today');
+            setSplitWithOthers(false);
             resetReceiptRef.current();
+
+            const options = takeQuickExpenseOpenOptions();
+            entryRef.current = options.entry ?? 'unknown';
+            onAddMoneyRef.current = options.onAddMoney ?? null;
+            setHasAddMoney(!!options.onAddMoney);
+            try { Analytics.logSheetOpened({ entry: entryRef.current }); } catch { /* best-effort */ }
 
             const prefill = takeQuickExpensePrefill();
             const prefillName = typeof prefill?.description === 'string' ? prefill.description.trim() : '';
@@ -242,6 +288,21 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
 
     const visibleRecents = filterRecentMerchants(recentMerchants, merchant);
 
+    // With the amount still empty, the name field takes the whole line:
+    // "3.5k bolt", "₦3,500 bolt ride", "£4.50 Greggs" (the voice grammar, so one
+    // purchase only), but only when the amount is clearly money: "Forever 21"
+    // and "2 coffees" stay names. Leaving the field splits it into both.
+    const typedLine = useMemo(
+        () => (amount.trim() ? null : previewTypedExpense(merchant, currencyCode)),
+        [amount, merchant, currencyCode],
+    );
+    const splitTypedLine = () => {
+        if (!typedLine) return;
+        setAmount(formatRecentAmount(typedLine.amount));
+        setMerchant(typedLine.merchant);
+    };
+    const suggestName = typedLine?.merchant ?? merchant;
+
     // Auto-pick a category from the typed name (recent history → what they
     // chose for it before → keyword rules), debounced so it settles after
     // typing stops. Stops the moment the user picks a category themselves.
@@ -253,7 +314,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
         if (!visible || categoryTouched) return;
         const seq = ++suggestSeq.current;
         const timer = setTimeout(() => {
-            suggestCategory(merchant, recentMerchants).catch(() => null).then((suggestion) => {
+            suggestCategory(suggestName, recentMerchants).catch(() => null).then((suggestion) => {
                 if (seq !== suggestSeq.current) return;
                 if (!suggestion) {
                     setCategory(DEFAULT_CATEGORY);
@@ -268,7 +329,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
             });
         }, 250);
         return () => clearTimeout(timer);
-    }, [merchant, recentMerchants, visible, categoryTouched]);
+    }, [suggestName, recentMerchants, visible, categoryTouched]);
 
     const pickRecentMerchant = (recent: RecentMerchant) => {
         Haptics.selectionAsync().catch(() => {});
@@ -299,22 +360,29 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
     };
 
     const saveExpense = async () => {
-        const amountValue = parseMoneyInput(amount);
-        if (isNaN(amountValue) || amountValue <= 0) {
+        // "3.5k bolt" typed into the name with no amount: the line is both.
+        const line = amount.trim() ? null : previewTypedExpense(merchant, currencyCode);
+        const amountValue = line ? line.amount : parseMoneyInput(amount);
+        if (!Number.isFinite(amountValue) || amountValue <= 0) {
             Alert.alert('Invalid Amount', 'Please enter an amount greater than zero.');
             return;
         }
-        if (!merchant.trim()) {
-            Alert.alert('Missing Name', 'Please enter a name for this expense.');
-            return;
-        }
         if (!user) return;
+        const name = (line ? line.merchant : merchant).trim();
+        const named = name.length > 0;
 
         // The suggestion settles 250 ms after typing stops, so a quick Save
         // (Return on the name field saves) asks for it directly instead of
         // filing a stale category. A category they picked always wins.
-        const saveCategory = categoryTouched ? category : await suggestedCategory(merchant.trim(), recentMerchants);
+        const saveCategory = categoryTouched ? category : await suggestedCategory(name, recentMerchants);
         setCategory(saveCategory);
+        // The amount is all Save needs: an unnamed spend is filed under its
+        // category, in the user's language (it is their own row).
+        const merchantName = named ? name : unnamedSpendMerchant(saveCategory);
+        const backdated = day === 'yesterday';
+        const loggedAtIso = new Date(Date.now() - (backdated ? DAY_MS : 0)).toISOString();
+        const entry = entryRef.current;
+        const splitAfterSave = splitWithOthers && isOnline;
 
         // ONE idempotency key per save attempt, minted before the first
         // network call and reused by the offline-queue fallback (localId ===
@@ -339,18 +407,22 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                     localId: opId,
                     user_id: user.id,
                     amount: -Math.abs(amountValue),
-                    merchant: merchant.trim(),
+                    merchant: merchantName,
                     category: saveCategory,
                     type: 'expense',
-                    created_at: new Date().toISOString(),
+                    created_at: loggedAtIso,
                     queued_at: new Date().toISOString(),
                 };
                 await enqueue(offlineTxn);
                 await refreshPendingCount();
                 await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-                setRecentMerchants(rememberRecentMerchant(user.id, merchant.trim(), saveCategory, amountValue));
-                void cacheCategory(merchant.trim(), saveCategory);
-                Analytics.transactionLogged({ category: saveCategory, amount: amountValue, currency: currencySymbol, surface: 'quick_expense' });
+                if (named) {
+                    setRecentMerchants(rememberRecentMerchant(user.id, merchantName, saveCategory, amountValue));
+                    void cacheCategory(merchantName, saveCategory);
+                }
+                Analytics.transactionLogged({ category: saveCategory, amount: amountValue, currency: currencySymbol, surface: 'quick_expense', entry, named, backdated });
+                cancelDailyCheckInReminder().catch(() => {});
+                void cancelTodaysLoggingReminder(user.id).catch(() => {});
                 markActivatedOnce('transaction_logged').catch(() => {});
                 void bumpLoggingStreak(user?.id ?? '').catch(() => {});
                 void claimReferrerRewardOnce();
@@ -370,13 +442,25 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
         // ── Online path: optimistic — close modal instantly, run insert in
         // background, invalidate caches so the next focus refetches with
         // the new expense included. Failure → alert + restore caches.
-        const expenseSnapshot = { merchant: merchant.trim(), amount, category: saveCategory, bankAccountId: selectedBankAccountId };
+        const expenseSnapshot: OnlineExpense = {
+            merchant: merchantName,
+            amount: formatRecentAmount(amountValue) || amount,
+            category: saveCategory,
+            bankAccountId: selectedBankAccountId,
+            createdAt: loggedAtIso,
+            named,
+            backdated,
+            entry,
+            splitAfterSave,
+        };
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-        // Optimistic, like the close: a failed insert alerts the user to
-        // retry, and the chip is exactly what they'd retry with.
-        setRecentMerchants(rememberRecentMerchant(user.id, expenseSnapshot.merchant, saveCategory, amountValue));
-        // Teach the suggester: next time this name is typed, this category wins.
-        void cacheCategory(expenseSnapshot.merchant, saveCategory);
+        if (named) {
+            // Optimistic, like the close: a failed insert alerts the user to
+            // retry, and the chip is exactly what they'd retry with.
+            setRecentMerchants(rememberRecentMerchant(user.id, expenseSnapshot.merchant, saveCategory, amountValue));
+            // Teach the suggester: next time this name is typed, this category wins.
+            void cacheCategory(expenseSnapshot.merchant, saveCategory);
+        }
         await showSaved();
         handleClose();
 
@@ -395,9 +479,19 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
         amountValue: number,
         opId: string,
         externalId: string,
-        expenseSnapshot: { merchant: string; amount: string; category: string; bankAccountId?: string | null },
+        expenseSnapshot: OnlineExpense,
     ) => {
         if (!user) return;
+        // "Split this with others": the split starts with this amount filled
+        // in, once the expense is saved (queued counts), never for one that
+        // failed, so a retry can't leave a second split behind.
+        const openSplit = () => {
+            if (!expenseSnapshot.splitAfterSave) return;
+            router.push({
+                pathname: '/split-bill/create',
+                params: { merchant: expenseSnapshot.merchant, amount: amountValue.toFixed(2) },
+            } as never);
+        };
         const expensePrefix = buildKey(user.id, 'cashflow');
         const spendingPrefix = buildKey(user.id, 'spending');
         // Invalidate eagerly so any visible screen that re-mounts refetches.
@@ -426,15 +520,21 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                     merchant: expenseSnapshot.merchant,
                     category: expenseSnapshot.category,
                     type: 'expense',
-                    created_at: new Date().toISOString(),
+                    created_at: expenseSnapshot.createdAt,
                     queued_at: new Date().toISOString(),
                 };
                 await enqueue(offlineTxn);
                 await refreshPendingCount();
-                Analytics.transactionLogged({ category: expenseSnapshot.category, amount: amountValue, currency: currencySymbol, surface: 'quick_expense' });
+                Analytics.transactionLogged({
+                    category: expenseSnapshot.category, amount: amountValue, currency: currencySymbol, surface: 'quick_expense',
+                    entry: expenseSnapshot.entry, named: expenseSnapshot.named, backdated: expenseSnapshot.backdated,
+                });
+                cancelDailyCheckInReminder().catch(() => {});
+                void cancelTodaysLoggingReminder(user.id).catch(() => {});
                 markActivatedOnce('transaction_logged').catch(() => {});
                 void bumpLoggingStreak(user?.id ?? '').catch(() => {});
                 void claimReferrerRewardOnce();
+                openSplit();
                 return true;
             } catch {
                 return false;
@@ -448,7 +548,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                 amount: -Math.abs(amountValue),
                 merchant: expenseSnapshot.merchant,
                 category: expenseSnapshot.category,
-                created_at: new Date().toISOString(),
+                created_at: expenseSnapshot.createdAt,
                 external_id: externalId,
                 ...currencyCodeField(walletCurrency),
                 ...(expenseSnapshot.bankAccountId ? { bank_account_id: expenseSnapshot.bankAccountId } : {}),
@@ -510,7 +610,14 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
             // it directly, now that the row and the balance both agree.
             emitDashboardInvalidate('quick-expense');
 
-            Analytics.transactionLogged({ category: expenseSnapshot.category, amount: amountValue, currency: currencySymbol, surface: 'quick_expense' });
+            // The confirmation and its Undo: the row and the balance agree now.
+            emitExpenseLogged({ id: inserted.id, userId: user.id, amount: amountValue, currencySymbol, entry: expenseSnapshot.entry });
+            openSplit();
+
+            Analytics.transactionLogged({
+                category: expenseSnapshot.category, amount: amountValue, currency: currencySymbol, surface: 'quick_expense',
+                entry: expenseSnapshot.entry, named: expenseSnapshot.named, backdated: expenseSnapshot.backdated,
+            });
             markActivatedOnce('transaction_logged').catch(() => {});
             void bumpLoggingStreak(user?.id ?? '').catch(() => {});
             void claimReferrerRewardOnce();
@@ -521,7 +628,39 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
             evaluateTransactionForSolon(inserted.id).catch((e) => {
                 if (__DEV__) console.warn('[solon] post-quick-expense eval failed', e);
             });
+            // Logged today: tonight's "what's in your account" reminder has nothing to ask.
             cancelDailyCheckInReminder().catch(() => {});
+            void cancelTodaysLoggingReminder(user.id).catch(() => {});
+
+            // Subscription bookkeeping (was the dashboard sheet's): a spend at a
+            // saved subscription's merchant moves its next billing date on, and
+            // one filed under Subscriptions becomes a tracked subscription.
+            // Neither may undo or delay a saved expense.
+            const billingUpdate = expenseSnapshot.named
+                ? advanceSubscriptionIfMatch(user.id, expenseSnapshot.merchant).catch((error) => {
+                    if (__DEV__) console.warn('[QuickExpense] subscription date update failed', error);
+                })
+                : Promise.resolve();
+            // An amount-only spend has no merchant to track a subscription under.
+            if (expenseSnapshot.category === 'Subscriptions' && expenseSnapshot.named) {
+                await billingUpdate;
+                try {
+                    await confirmSubscription(
+                        expenseSnapshot.merchant,
+                        amountValue,
+                        'Subscriptions',
+                        new Date(expenseSnapshot.createdAt).getDate(),
+                        'monthly',
+                        undefined,
+                        undefined,
+                        undefined,
+                        expenseSnapshot.bankAccountId ?? null,
+                    );
+                } catch (subErr) {
+                    console.error('[QuickExpense] Failed to auto-add subscription:', subErr);
+                    Alert.alert('Note', 'Transaction saved but we couldn\'t auto-detect it as a subscription. You can add it manually in the Subscriptions tab.');
+                }
+            }
         } catch (e) {
             // Same already-inserted case, if the client throws instead of
             // returning the error — skip the balance RPC for the same reason.
@@ -539,7 +678,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
     // insert; the single-flight claim happens synchronously with the tap.
     const guardSave = useSingleFlight();
     const handleSave = () => guardSave(saveExpense);
-    const canSave = parseMoneyInput(amount) > 0 && merchant.trim().length > 0;
+    const canSave = parseMoneyInput(amount) > 0 || !!typedLine;
 
     return (
         <ScreenOverlay
@@ -562,8 +701,33 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                     showsVerticalScrollIndicator={false}
                 >
                     {/* Header */}
+                    {/* Header. Opened from Home, the title is the Expense | Add
+                        money switch (money out vs in); the selected side is
+                        neutral so Save stays the only green. */}
                     <View style={styles.header}>
-                        <Text style={styles.title}>Log expense</Text>
+                        {hasAddMoney ? (
+                            <View style={styles.modeSegment} accessibilityRole="tablist">
+                                <View style={[styles.modeSegmentBtn, styles.modeSegmentBtnActive]} accessibilityRole="tab" accessibilityState={{ selected: true }}>
+                                    <Text style={[styles.modeSegmentText, styles.modeSegmentTextActive]}>Expense</Text>
+                                </View>
+                                <Pressable
+                                    style={styles.modeSegmentBtn}
+                                    onPress={() => {
+                                        Haptics.selectionAsync().catch(() => {});
+                                        const addMoney = onAddMoneyRef.current;
+                                        handleClose();
+                                        addMoney?.();
+                                    }}
+                                    accessibilityRole="tab"
+                                    accessibilityState={{ selected: false }}
+                                    testID="quick-expense-add-money"
+                                >
+                                    <Text style={styles.modeSegmentText}>Add money</Text>
+                                </Pressable>
+                            </View>
+                        ) : (
+                            <Text style={styles.title}>Log expense</Text>
+                        )}
                         <Pressable onPress={handleClose} style={styles.closeBtn} hitSlop={8} testID="quick-expense-close">
                             <X color="#9CA3AF" size={20} />
                         </Pressable>
@@ -575,6 +739,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                         onAmountChange={setAmount}
                         merchant={merchant}
                         onMerchantChange={setMerchant}
+                        onMerchantEndEditing={splitTypedLine}
                         category={category}
                         onCategoryChange={(name) => {
                             setCategoryTouched(true);
@@ -590,6 +755,10 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                         onSave={handleSave}
                         onSpeakExpense={() => { handleClose(); router.push('/voice-expense'); }}
                         saveOnNameSubmit
+                        day={day}
+                        onDayChange={setDay}
+                        splitWithOthers={splitWithOthers}
+                        onSplitWithOthersChange={setSplitWithOthers}
                         scanLocked={scanLocked}
                         scanPending={scanPending}
                         onScanBankApp={() => {
@@ -684,6 +853,32 @@ const styles = StyleSheet.create({
     title: {
         fontSize: 20,
         fontWeight: '600',
+        color: text.primary,
+    },
+    modeSegment: {
+        flexDirection: 'row',
+        backgroundColor: surface.track,
+        borderRadius: 12,
+        padding: 3,
+        gap: 2,
+    },
+    modeSegmentBtn: {
+        minHeight: 38,
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingHorizontal: 14,
+        borderRadius: 9,
+    },
+    modeSegmentBtnActive: {
+        backgroundColor: '#1c2638',
+    },
+    modeSegmentText: {
+        fontSize: 14,
+        color: text.secondary,
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    modeSegmentTextActive: {
         color: text.primary,
     },
     closeBtn: {

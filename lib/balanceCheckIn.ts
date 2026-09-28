@@ -23,6 +23,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from './supabase';
 import { parseMoneyInput } from './parseMoneyInput';
+import { getWeekWindow } from './budgetPeriod';
 
 /** Written as the audit row's merchant. Never translated: it is a marker. */
 export const CHECK_IN_MERCHANT = 'Balance check-in';
@@ -93,6 +94,20 @@ export function isToday(iso: string | null | undefined, now: Date = new Date()):
 }
 
 const localKey = (userId: string) => `@stashai:balance_checkin_last:${userId}`;
+/** This device's recent check-ins, newest first: the week count's source for no-change check-ins. */
+const recentKey = (userId: string) => `@stashai:balance_checkin_recent:${userId}`;
+/** Two weeks is plenty for a this-week count. */
+const RECENT_CHECKINS_KEPT = 14;
+
+async function readRecentCheckIns(userId: string): Promise<string[]> {
+    try {
+        const raw = await AsyncStorage.getItem(recentKey(userId));
+        const list: unknown = raw ? JSON.parse(raw) : [];
+        return Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : [];
+    } catch {
+        return [];
+    }
+}
 
 /**
  * Remember this device's latest check-in. A check-in that finds the balance
@@ -104,6 +119,14 @@ export async function rememberCheckIn(userId: string, at: Date = new Date()): Pr
         await AsyncStorage.setItem(localKey(userId), at.toISOString());
     } catch {
         /* the server row still covers every check-in that moved money */
+    }
+    // And the recent list, so a week of "same as last time" check-ins (no
+    // rows) still counts on the plan card's "N days this week".
+    try {
+        const next = [at.toISOString(), ...(await readRecentCheckIns(userId))].slice(0, RECENT_CHECKINS_KEPT);
+        await AsyncStorage.setItem(recentKey(userId), JSON.stringify(next));
+    } catch {
+        /* the count falls back to rows + the latest marker */
     }
 }
 
@@ -139,5 +162,60 @@ export async function fetchLastCheckInAt(userId: string): Promise<string | null>
         return latest((data as { created_at?: string } | null)?.created_at ?? null, local);
     } catch {
         return local;
+    }
+}
+
+/** Local calendar day key (device time), e.g. "2026-09-28". */
+function localDay(d: Date): string {
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/**
+ * Pure: how many distinct local days in [start, end) have a check-in, from
+ * row timestamps plus this device's own marker (a no-change check-in writes no
+ * row). Unparseable values are ignored.
+ */
+export function countCheckInDays(
+    timestamps: readonly (string | null | undefined)[],
+    window: { start: Date; end: Date },
+): number {
+    const days = new Set<string>();
+    for (const iso of timestamps) {
+        if (!iso) continue;
+        const at = new Date(iso);
+        const time = at.getTime();
+        if (!Number.isFinite(time) || time < window.start.getTime() || time >= window.end.getTime()) continue;
+        days.add(localDay(at));
+    }
+    return days.size;
+}
+
+/**
+ * Days this calendar week (Mon–Sun, device time) with a balance check-in: the
+ * reward line on the plan card ("Balance updated today · 3 days this week",
+ * launch review 2026-09-27, 5.3). Never throws; a failed read counts only what
+ * this device remembers.
+ */
+export async function fetchCheckInDaysThisWeek(userId: string, now: Date = new Date()): Promise<number> {
+    const window = getWeekWindow(now);
+    let local: string | null = null;
+    try {
+        local = await AsyncStorage.getItem(localKey(userId));
+    } catch {
+        local = null;
+    }
+    const recent = await readRecentCheckIns(userId);
+    try {
+        const { data, error } = await supabase
+            .from('transactions')
+            .select('created_at')
+            .eq('user_id', userId)
+            .eq('merchant', CHECK_IN_MERCHANT)
+            .gte('created_at', window.start.toISOString())
+            .limit(50);
+        const rows = error ? [] : ((data ?? []) as { created_at?: string | null }[]);
+        return countCheckInDays([...rows.map((row) => row.created_at), local, ...recent], window);
+    } catch {
+        return countCheckInDays([local, ...recent], window);
     }
 }

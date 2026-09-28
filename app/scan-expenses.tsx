@@ -142,7 +142,7 @@ export default function ScanExpensesScreen() {
         // deep link has nothing underneath, so it lands on Home instead.
         if (router.canGoBack()) router.back();
         else router.replace('/(tabs)');
-        requestQuickExpenseOpen();
+        requestQuickExpenseOpen({ entry: 'scanner' });
     }, [handOffToQuickAdd, router]);
 
     useEffect(() => {

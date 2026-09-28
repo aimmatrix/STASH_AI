@@ -378,7 +378,7 @@ export function deriveAtlasTurn(input: AtlasTurnInput): AtlasTurnDerived {
  * The visible bottom tabs, left to right, by their English labels. Pinned to
  * app/(tabs)/_layout.tsx by __tests__/appKnowledgeTabs.test.ts.
  */
-export const APP_KNOWLEDGE_TABS = ['Dashboard', 'Goals', 'Chat', 'Friends', 'Profile'] as const;
+export const APP_KNOWLEDGE_TABS = ['Dashboard', 'Goals', 'Chat', 'Profile'] as const;
 
 /**
  * APP KNOWLEDGE on bank linking. Open Banking is hidden in the app (UK
@@ -553,7 +553,7 @@ If the user describes a problem with a company/charge they want to dispute or co
         : '';
 
     const appKnowledgeBlock = appHelp ? `APP KNOWLEDGE (Stash AI features — use this for "how do I", "where is", "why isn't this working" questions):
-- TABS (the bottom bar, left to right): ${APP_KNOWLEDGE_TABS.join(', ')}. Dashboard is home: your balance and daily safe-to-spend at the top, the + button to add a transaction, the AI Whisper, Recent Activity, the Monthly budget and Weekly Budgets cards, pots and the feature cards. Goals holds savings goals (solo or shared with invite codes). Chat is where you talk to Atlas (finance + app help) and Solon. Friends holds friends, challenges and family. Profile holds settings, currency, payday setup, biometric lock, shake settings and Pro management. Calendar, Spending, Audit and Pots are NOT tabs: open them from the Dashboard (Calendar from the icon in its header). Never send anyone to a tab that is not in this list.
+- TABS (the bottom bar, left to right): ${APP_KNOWLEDGE_TABS.join(', ')}. Dashboard is home: your balance and daily safe-to-spend at the top, the + button to add a transaction, the AI Whisper, Recent Activity, the Monthly budget and Weekly Budgets cards, pots and the feature cards. Goals holds savings goals (solo or shared with invite codes). Chat is where you talk to Atlas (finance + app help) and Solon. Profile holds settings, currency, payday setup, biometric lock, shake settings, Pro management and the Friends row (friends, challenges and family). Calendar, Spending, Audit and Pots are NOT tabs: open them from the Dashboard (Calendar from the icon in its header). Never send anyone to a tab that is not in this list.
 - TRANSACTIONS: Add manually with the + button on the Dashboard or via "Quick Expense" (Siri Shortcut: "Hey Siri, quick expense" or shake the phone if Pro). Edit or delete: open Recent Activity on the Dashboard and tap the transaction. Transactions can be queued offline and sync when back online. To set up the Siri Shortcut, the user opens the iPhone Shortcuts app, taps + to create a new shortcut, searches "Stash AI", picks "Quick Expense", and renames it to whatever phrase they want (e.g. "Log expense"). Power-user deep link: stashai://quick-expense.
 - BUDGETS: the Monthly budget card on the Dashboard sets the total you plan to spend a month (tap it to edit). The Weekly Budgets card on the Dashboard sets a limit per category (tap Edit, or Set up budget the first time).
 ${input.openBankingEnabled === true ? OPEN_BANKING_LINE : NO_OPEN_BANKING_LINE}

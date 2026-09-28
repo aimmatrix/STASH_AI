@@ -517,6 +517,16 @@ export async function scheduleSolonFlagNotification(params: {
     }
 }
 
+/**
+ * The expense a Solon flag was about was undone (the logged toast's Undo):
+ * take its "Heads up" off the lock screen / Notification Centre. Never throws.
+ */
+export async function clearSolonFlagNotification(transactionId: string): Promise<void> {
+    const id = ID.solonFlag(transactionId);
+    await Notifications.cancelScheduledNotificationAsync(id).catch(() => {});
+    await Notifications.dismissNotificationAsync(id).catch(() => {});
+}
+
 // ─── Daily Check-in Reminder ─────────────────────────────────────────────────
 
 /**

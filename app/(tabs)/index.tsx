@@ -12,7 +12,7 @@ import { useRouter, type Href } from 'expo-router';
 import { pushSolonCall } from '@/lib/solonCallRoute';
 import { AlertCircle, AlertTriangle, ChevronRight, Coins, CreditCard, FileText, Info, Lock, Minus, Pencil, Plus, ScanLine, SlidersHorizontal, Star, Target, Timer, TrendingUp, Upload, Wallet, WifiOff, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, Alert, AppState, InteractionManager, Modal, RefreshControl, ScrollView, StyleSheet, type GestureResponderEvent, View } from 'react-native';
+import { AccessibilityInfo, Alert, AppState, DeviceEventEmitter, InteractionManager, Modal, RefreshControl, ScrollView, StyleSheet, type GestureResponderEvent, View } from 'react-native';
 // Reanimated drives the edit-mode widget layout/exit transitions per the idiom
 // already used in app/solon-call.tsx. (The alias predates the removal of the
 // RN Animated windfall pulse, kept for diff hygiene.)
@@ -101,7 +101,9 @@ import { subscribeToDebtChanges } from '../../lib/debtEvents';
 import { DebtPaidCelebration } from '../../components/DebtPaidCelebration';
 import { SplitBillCard } from '../../components/SplitBillCard';
 import { SolonImpulseModal } from '../../components/SolonImpulseModal';
-import { TransactionBottomSheet } from '../../components/TransactionBottomSheet';
+import { requestQuickExpenseOpen } from '../../lib/quickExpenseEvents';
+import { DASHBOARD_INVALIDATE_EVENT } from '../../lib/offlineEvents';
+import type { LogSheetEntry } from '../../lib/analytics';
 import { RoastMeModal } from '../../components/RoastMeModal';
 import { CoachStylePrompt } from '../../components/CoachStylePrompt';
 import { PlanHomeSection } from '../../components/plan/PlanHomeSection';
@@ -149,7 +151,6 @@ import { scheduleAllObligationReminders } from '../../lib/obligationNotification
 import { getSubscriptionStatus, ensureStashProSync, canUseSolonCall } from '../../lib/subscription';
 import { shouldShowPmfSurvey, recordPmfResponse, dismissPmfSurvey } from '../../lib/pmfSurvey';
 import { clearSampleSubscriptionsIfReal } from '../../lib/onboardingSeed';
-import { getShakeEnabled, setShakeEnabled, hasShownShakePrompt, markShakePromptShown } from '../../lib/shakePrefs';
 import { useNetwork } from '../../context/NetworkContext';
 import { useProStatus } from '../../context/ProStatusContext';
 import { supabase } from '../../lib/supabase';
@@ -360,7 +361,6 @@ export default function DashboardScreen() {
   const reviewCurrencyCode = getReviewCurrencyCode(currencyCode, isUk);
   const reviewCurrencySymbol = SUPPORTED_CURRENCIES[reviewCurrencyCode]?.symbol ?? currencySymbol;
   const { isOnline } = useNetwork();
-  const bottomSheetRef = useRef<BottomSheet>(null);
   const debtSheetRef = useRef<BottomSheet>(null);
   const [runwaySnapshot, setRunwaySnapshot] = useState<{ userId: string; state: RunwayState | null; error: string | null; loading: boolean } | null>(null);
   // True once PlanHomeSection is drawing its own headline number, so the
@@ -377,7 +377,6 @@ export default function DashboardScreen() {
   // first dashboard visit has been stamped (see the effect below). Until then
   // secondary prompts treat the first run as blocking so they cannot race it.
   const [firstRunReadyUserId, setFirstRunReadyUserId] = useState<string | null>(null);
-  const [shakePromptVisible, setShakePromptVisible] = useState(false);
   // The widget nudge CARD renders inside the ScrollView, where it belongs in
   // the feed; its how-to sheet is an overlay and must sit at the screen root,
   // so the open state lives here rather than inside the card.
@@ -819,7 +818,6 @@ export default function DashboardScreen() {
     subModalVisible,
     billedModalVisible,
     firstRunHeroVisible: firstRunHeroBlocking,
-    shakePromptVisible,
     roastPromptVisible,
     giveawayCardVisible,
     coachPromptVisible,
@@ -832,7 +830,6 @@ export default function DashboardScreen() {
     subModalVisible,
     billedModalVisible,
     firstRunHeroBlocking,
-    shakePromptVisible,
     tourMode,
     whatsNewSlides,
     weeklyRecapVisible,
@@ -1159,7 +1156,6 @@ export default function DashboardScreen() {
     subModalVisible,
     billedModalVisible,
     firstRunHeroBlocking,
-    shakePromptVisible,
   ]);
 
   const handlePmfSubmit = useCallback((result: PmfSurveyResult) => {
@@ -1952,25 +1948,34 @@ export default function DashboardScreen() {
     refetchFeed();
   };
 
-  const handleOpenBottomSheet = async () => {
-    bottomSheetRef.current?.expand();
+  // Every "log a spend" on Home opens the one expense form, Quick Expense
+  // (launch review 2026-09-27, 5.2): amount-only, closes on Save, works
+  // offline. The dashboard's old sheet and its 30% shake-to-add overlay are
+  // gone. From Home the form carries the Add money switch.
+  const openLogSheet = useCallback((entry: LogSheetEntry) => {
+    requestQuickExpenseOpen({
+      entry,
+      // The offline fallback screen doesn't mount AddCashModal, so there is
+      // no Add money to switch to there.
+      onAddMoney: entry === 'offline' ? undefined : () => setAddCashVisible(true),
+    });
+  }, []);
+  const handleOpenBottomSheet = useCallback(() => openLogSheet('home'), [openLogSheet]);
+  const handlePlanAddSpend = useCallback(() => openLogSheet('plan_card'), [openLogSheet]);
 
-    // Show one-time shake-gesture prompt (~30% chance per log) if the user
-    // hasn't seen it yet and hasn't already enabled shake-to-log. Never in the
-    // first days (D5); the seen-stamp is only written when it shows.
-    try {
-      const [alreadyShown, alreadyEnabled] = await Promise.all([
-        hasShownShakePrompt(),
-        getShakeEnabled(),
-      ]);
-      if (!inQuietDays && !alreadyShown && !alreadyEnabled && Math.random() < 0.3) {
-        setTimeout(() => setShakePromptVisible(true), 600);
-        await markShakePromptShown();
-      }
-    } catch {
-      // ignore
-    }
-  };
+  // Quick Expense commits after it closes and tells the dashboard (its data
+  // hook listens for the same event). The feed and the subscription card
+  // refresh here too, so a save or an Undo shows without waiting for realtime.
+  const refetchFeedRef = useRef(refetchFeed);
+  refetchFeedRef.current = refetchFeed;
+  useEffect(() => {
+    const sub = DeviceEventEmitter.addListener(DASHBOARD_INVALIDATE_EVENT, (event?: { reason?: string }) => {
+      if (event?.reason !== 'quick-expense' && event?.reason !== 'quick-expense-undo') return;
+      refetchFeedRef.current();
+      setSubRefetchToken((k) => k + 1);
+    });
+    return () => sub.remove();
+  }, []);
 
   // The balance row on the hero opens the daily balance check-in: the same
   // "what's in your account now?" as the plan card and the reminder, so a
@@ -2037,9 +2042,7 @@ export default function DashboardScreen() {
   }, [router]);
 
   /** An empty week's only useful action. */
-  const handleRecapAddSpend = useCallback(() => {
-    bottomSheetRef.current?.expand();
-  }, []);
+  const handleRecapAddSpend = useCallback(() => openLogSheet('weekly_recap'), [openLogSheet]);
   // Text half of a Solon-flag tap — the pre-existing Atlas route, unchanged.
   const routeSolonFlagToAtlas = useCallback((payload: SolonTapPayload) => {
     router.push(`/assistant/atlas?solonFlag=${encodeURIComponent(JSON.stringify(payload))}` as Href);
@@ -2225,7 +2228,7 @@ export default function DashboardScreen() {
             style={styles.fab}
             onPress={() => {
               Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-              handleOpenBottomSheet();
+              openLogSheet('offline');
             }}
             accessible
             accessibilityRole="button"
@@ -2234,7 +2237,6 @@ export default function DashboardScreen() {
             <Plus color="#000000" size={22} strokeWidth={2.5} />
             <Text style={styles.fabLabel}>Add expense</Text>
           </Pressable>
-          <TransactionBottomSheet ref={bottomSheetRef} onTransactionAdded={handleTransactionAdded} currencySymbol={currencySymbol} />
           <DebtBottomSheet ref={debtSheetRef} onDebtAdded={handleDebtAdded} currencySymbol={currencySymbol} />
           <SolonImpulseModal
             visible={solonImpulseVisible}
@@ -2468,7 +2470,7 @@ export default function DashboardScreen() {
             // Only read by the non-salary checklist, where "set a goal and pick
             // its priority" is one of the wins.
             hasGoal={goals.length > 0}
-            onLogExpense={handleOpenBottomSheet}
+            onLogExpense={() => openLogSheet('first_wins')}
             onCallSolon={startSolonCall}
           />
         ) : null;
@@ -2748,7 +2750,7 @@ export default function DashboardScreen() {
           >
             <PromoBanner />
             {user ? <RemindersOffBanner userId={user.id} hidden={notifPromptVisible || inFirstDays} /> : null}
-            {user ? <PlanHomeSection userId={user.id} onAddSpend={handleOpenBottomSheet} refreshToken={data} onReadyChange={setPlanHomeReady} onCheckInDueChange={setPlanCheckInDue} /> : null}
+            {user ? <PlanHomeSection userId={user.id} onAddSpend={handlePlanAddSpend} refreshToken={data} onReadyChange={setPlanHomeReady} onCheckInDueChange={setPlanCheckInDue} /> : null}
             {cardAlertsFetchFailed && cardAlerts.length === 0 ? (
               <CardAlertsErrorBanner onRetry={retryCardAlerts} />
             ) : null}
@@ -3390,15 +3392,6 @@ export default function DashboardScreen() {
             </View>
           )}
 
-          {/* Transaction Bottom Sheet — the "+" can switch to Add money (income)
-              instead of only logging an expense. */}
-          <TransactionBottomSheet
-            ref={bottomSheetRef}
-            onTransactionAdded={handleTransactionAdded}
-            currencySymbol={currencySymbol}
-            onAddMoney={() => setAddCashVisible(true)}
-          />
-
           {/* Debt Bottom Sheet — parallel to Add Transaction. */}
           <DebtBottomSheet ref={debtSheetRef} onDebtAdded={handleDebtAdded} currencySymbol={currencySymbol} />
           <SolonImpulseModal
@@ -3533,41 +3526,6 @@ export default function DashboardScreen() {
             onClose={() => setWidgetHowToOpen(false)}
           />
 
-          {/* Shake-to-log promo nudge */}
-          {/* In-tree overlay, not a native Modal — see components/ScreenOverlay.tsx (dashboard freeze class). */}
-          <ScreenOverlay
-            visible={shakePromptVisible}
-            animationType="fade"
-            onRequestClose={() => setShakePromptVisible(false)}
-          >
-            <Pressable
-              style={styles.nudgeBackdrop}
-              onPress={() => setShakePromptVisible(false)}
-            />
-            <View style={styles.nudgeCard}>
-              <Text style={styles.nudgeEmoji}>📳</Text>
-              <Text style={styles.nudgeTitle}>Enable shake to add?</Text>
-              <Text style={styles.nudgeBody}>
-                Shake your phone 3 times while the app is open to log an expense in seconds. Turn this off anytime in your profile.
-              </Text>
-              <Pressable
-                style={styles.nudgeUpgradeBtn}
-                onPress={async () => {
-                  await setShakeEnabled(true);
-                  Analytics.shakeToLogToggled({ enabled: true, source: 'nudge' });
-                  setShakePromptVisible(false);
-                }}
-              >
-                <Text style={styles.nudgeUpgradeText}>Enable Shake</Text>
-              </Pressable>
-              <Pressable
-                style={styles.nudgeManualBtn}
-                onPress={() => setShakePromptVisible(false)}
-              >
-                <Text style={styles.nudgeManualText}>Not now</Text>
-              </Pressable>
-            </View>
-          </ScreenOverlay>
 
           {/* Back-to-school giveaway entry card */}
           {/* In-tree overlay, not a native Modal — see components/ScreenOverlay.tsx (dashboard freeze class). */}
@@ -3719,7 +3677,7 @@ export default function DashboardScreen() {
                   onClose={() => { setShowSwipeQueue(false); fetchPendingReviewCount(); }}
                   onAddTransaction={() => {
                     setShowSwipeQueue(false);
-                    setTimeout(() => handleOpenBottomSheet(), 300);
+                    setTimeout(() => openLogSheet('review_queue'), 300);
                   }}
                   currencySymbol={currencySymbol}
                 />
@@ -4803,62 +4761,4 @@ const styles = StyleSheet.create({
     color: '#EF4444',
   },
   // Pro upsell nudge
-  nudgeBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.6)',
-  },
-  nudgeCard: {
-    backgroundColor: '#1F2937',
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
-    paddingHorizontal: 24,
-    paddingTop: 28,
-    paddingBottom: 40,
-    alignItems: 'center',
-    borderTopWidth: 1,
-    borderColor: '#FBBF2430',
-    gap: 12,
-  },
-  nudgeEmoji: {
-    fontSize: 40,
-    marginBottom: 4,
-  },
-  nudgeTitle: {
-    fontSize: 20,
-    fontWeight: '700',
-    color: '#FFFFFF',
-    fontFamily: 'Inter_700Bold',
-    textAlign: 'center',
-  },
-  nudgeBody: {
-    fontSize: 14,
-    color: '#9CA3AF',
-    fontFamily: 'Inter_400Regular',
-    textAlign: 'center',
-    lineHeight: 21,
-    marginBottom: 4,
-  },
-  nudgeUpgradeBtn: {
-    backgroundColor: '#FBBF24',
-    borderRadius: 14,
-    paddingVertical: 14,
-    width: '100%',
-    alignItems: 'center',
-  },
-  nudgeUpgradeText: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#000000',
-    fontFamily: 'Inter_700Bold',
-  },
-  nudgeManualBtn: {
-    paddingVertical: 12,
-    width: '100%',
-    alignItems: 'center',
-  },
-  nudgeManualText: {
-    fontSize: 14,
-    color: '#6B7280',
-    fontFamily: 'Inter_400Regular',
-  },
 });

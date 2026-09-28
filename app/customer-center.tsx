@@ -255,8 +255,18 @@ export default function CustomerCenterScreen() {
 
   const handleRestore = useCallback(async () => {
     setRestoring(true);
+    // Reported once per tap: a throw AFTER the restore answered (the Pro sync)
+    // must not add an 'error' on top of its real result.
+    let reported = false;
     try {
-      const { isPro } = await restorePurchases();
+      const { success, isPro } = await restorePurchases();
+      reported = true;
+      try {
+        Analytics.purchasesRestored({
+          surface: 'customer_center',
+          result: !success ? 'error' : isPro ? 'restored' : 'nothing_to_restore',
+        });
+      } catch { /* best-effort */ }
       if (isPro) {
         await ensureStashProSync();
         refreshProStatus?.();
@@ -271,6 +281,11 @@ export default function CustomerCenterScreen() {
         );
       }
     } catch (e: any) {
+      if (!reported) {
+        try {
+          Analytics.purchasesRestored({ surface: 'customer_center', result: 'error' });
+        } catch { /* best-effort */ }
+      }
       Alert.alert(translateUiString('Error'), e?.message ?? translateUiString('Something went wrong'));
     } finally {
       setRestoring(false);

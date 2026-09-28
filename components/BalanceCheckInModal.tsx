@@ -97,7 +97,7 @@ export function BalanceCheckInModal({ visible, source, onClose, suspended = fals
     const openQuickAdd = () => {
         if (busyRef.current) return;
         closeNow();
-        requestQuickExpenseOpen();
+        requestQuickExpenseOpen({ entry: 'check_in' });
     };
 
     // Fresh form on every OPEN (`visible`), not every time it is drawn
@@ -142,7 +142,7 @@ export function BalanceCheckInModal({ visible, source, onClose, suspended = fals
                     // is the right tool for them.
                     if (!checkInFitsMainAccount(value, accounts)) {
                         closeNow();
-                        requestQuickExpenseOpen();
+                        requestQuickExpenseOpen({ entry: 'check_in' });
                         return;
                     }
                     setTracked(value);

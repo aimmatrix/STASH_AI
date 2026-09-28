@@ -8,6 +8,12 @@
  *
  * Idempotent — re-evaluating an already-flagged txn is a no-op.
  *
+ * The push is gated (launch review 2026-09-27): a free account, or one still
+ * in its first weeks, gets the in-app flag only. "Past its first weeks" is
+ * lib/firstDaysGate's hasEnoughActiveDays(14): 14 distinct active days, or an
+ * activated account (it has logged) that is at least 14 days old. A new user who does exactly what we ask (log a spend)
+ * must not be told off for it by a "Heads up" push that evening.
+ *
  * Rule set (V1, OR-combined — any one trips):
  *   R1 — Amount    : txn.amount > 30% of safe_to_spend_today
  *   R2 — Velocity  : 3+ txns in same category over the last 7 days
@@ -21,6 +27,7 @@
 
 import { supabase } from './supabase';
 import { scheduleSolonFlagNotification } from './notificationService';
+import { hasEnoughActiveDays } from './firstDaysGate';
 import {
     countSameCategoryOutflowsIn24hWindow,
     isSinglePurchaseOverSafeFraction,
@@ -45,6 +52,18 @@ const LATE_NIGHT_CATEGORIES = new Set<string>([
 /** Late-night window (22:00 inclusive – 04:00 exclusive, local time). */
 const LATE_NIGHT_START_HOUR = 22;
 const LATE_NIGHT_END_HOUR = 4;
+
+/** hasEnoughActiveDays threshold before a flag may also push (the in-app flag has no gate). */
+export const SOLON_PUSH_MIN_ACTIVE_DAYS = 14;
+
+/**
+ * Pure: whether a flag may push, on top of the in-app card. Pro only (the
+ * impulse guard is a coaching feature), and only once the account is past its
+ * first weeks. Unknown (a failed read) counts as no.
+ */
+export function shouldPushSolonFlag(opts: { isPro: boolean; established: boolean }): boolean {
+    return opts.isPro && opts.established;
+}
 
 /** R1 — % of safe-to-spend that defines a "big" purchase. */
 const RULE_AMOUNT_FRACTION = 0.30;
@@ -287,7 +306,15 @@ export async function evaluateTransactionForSolon(transactionId: string): Promis
             console.warn('[solon-write-failed] solon_flags insert', flagInsErr.message);
         }
 
-        // 6. Fire the push notification (best-effort — caller does not block).
+        // 6. Fire the push notification (best-effort — caller does not block),
+        // only for an established Pro account. Both reads are local: the
+        // last-known-Pro cache and the active-day log, never the network.
+        // lib/subscription loads RevenueCat, so it is imported lazily, here.
+        const [isPro, established] = await Promise.all([
+            import('./subscription').then(({ readLastKnownPro }) => readLastKnownPro(userId)).catch(() => false),
+            hasEnoughActiveDays(SOLON_PUSH_MIN_ACTIVE_DAYS, { userId }).catch(() => false),
+        ]);
+        if (!shouldPushSolonFlag({ isPro, established })) return;
         await scheduleSolonFlagNotification({
             transactionId,
             merchant: ctx.merchant,

@@ -28,6 +28,7 @@ import { PostHogProvider } from 'posthog-react-native';
 import { posthog } from '../lib/posthog';
 import {
   clearQuickExpenseOpenRequest,
+  noteQuickExpenseOpen,
   requestQuickExpenseOpen,
   subscribeToQuickExpenseRequests,
 } from '../lib/quickExpenseEvents';
@@ -39,7 +40,9 @@ import {
 
 import { NewBadgeModal } from '../components/achievements/NewBadgeModal';
 import { ProWelcomeHost } from '../components/pro/ProWelcomeHost';
-import { AnimatedSplashScreen, SPLASH_TOTAL_MS } from '../components/AnimatedSplashScreen';
+import { AnimatedSplashScreen, SPLASH_QUICK_MS, SPLASH_TOTAL_MS } from '../components/AnimatedSplashScreen';
+import { markFullSplashSeen, readSplashMode } from '../lib/splashPrefs';
+import { ExpenseLoggedToast } from '../components/ExpenseLoggedToast';
 import { BiometricVault, useVaultUnlocked } from '../components/BiometricVault';
 import { QuickExpenseModal } from '../components/QuickExpenseModal';
 import { BalanceCheckInModal } from '../components/BalanceCheckInModal';
@@ -894,6 +897,7 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
             // made the gesture silently dead for free users.
             if (quickExpenseVisibleRef.current) return;
             Analytics.shakeToLogTriggered();
+            noteQuickExpenseOpen({ entry: 'shake' });
             setQuickExpenseVisible(true);
           });
         }
@@ -934,7 +938,9 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
     isAuthPending: () => tapAuthPending,
     openLog: openLogEntry,
     openQuickAdd: () => {
-      if (!quickExpenseVisibleRef.current) openQuickExpense();
+      if (quickExpenseVisibleRef.current) return;
+      noteQuickExpenseOpen({ entry: 'push' });
+      openQuickExpense();
     },
     markWeeklyRecap: () => {
       // Signal the dashboard to open the weekly recap modal.
@@ -1001,6 +1007,7 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
     try {
       AsyncStorage.getItem('pending_quick_expense_open').then((v) => {
         if (v === '1') {
+          noteQuickExpenseOpen({ entry: 'siri_widget' });
           openQuickExpense();
         }
       }).catch(() => {});
@@ -1119,6 +1126,7 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
         onCloseBalanceCheckIn={() => setBalanceCheckInSource(null)}
       />
       <RoundupToast />
+      <ExpenseLoggedToast />
       {/* An invite share with no username asks for one here (D17 moved the
           ask from sign-up to the first share; lib/usernamePrompt.ts). Real
           accounts only: the anonymous scan session never shares. */}
@@ -1171,6 +1179,15 @@ export default function RootLayout() {
     JetBrainsMono_700Bold,
   });
   const [showSplash, setShowSplash] = useState(true);
+  // The full 3.8 s animation plays once per install; every later cold start
+  // (including a reminder tap) gets the 450 ms static lockup (launch review
+  // 2026-09-27). 'pending' holds the plate for the few ms the read takes.
+  const [splashMode, setSplashMode] = useState<'pending' | 'full' | 'quick'>('pending');
+  useEffect(() => {
+    let live = true;
+    void readSplashMode().then((mode) => { if (live) setSplashMode(mode); });
+    return () => { live = false; };
+  }, []);
   const pathname = usePathname();
   const params = useGlobalSearchParams();
   const previousPathname = useRef<string | undefined>(undefined);
@@ -1269,7 +1286,7 @@ export default function RootLayout() {
       // Quick Expense modal. Works even when the app is cold-started.
       if (/^stashai:\/\/quick-expense(?:\/?$|\?)/i.test(url)) {
         AsyncStorage.setItem('pending_quick_expense_open', '1').catch(() => {});
-        requestQuickExpenseOpen();
+        requestQuickExpenseOpen({ entry: 'siri_widget' });
         return;
       }
 
@@ -1315,6 +1332,7 @@ export default function RootLayout() {
 
   const handleSplashFinish = useCallback(() => {
     setShowSplash(false);
+    void markFullSplashSeen();
   }, []);
 
   useEffect(() => {
@@ -1322,12 +1340,19 @@ export default function RootLayout() {
 
     // Reanimated should call onFinish after ~3.35s, but native cold starts can
     // occasionally miss that callback. Never let the splash overlay trap the UI.
+    // Re-armed when the mode read lands: the full animation only starts then,
+    // so its backstop counts from then (a slow first-launch read must not
+    // hard-cut it), and the quick one gets a quick backstop.
+    const fallbackMs = splashMode === 'pending'
+      ? SPLASH_FALLBACK_MS
+      : (splashMode === 'full' ? SPLASH_TOTAL_MS : SPLASH_QUICK_MS) + 650;
     const fallbackId = setTimeout(() => {
       setShowSplash(false);
-    }, SPLASH_FALLBACK_MS);
+      void markFullSplashSeen();
+    }, fallbackMs);
 
     return () => clearTimeout(fallbackId);
-  }, [showSplash]);
+  }, [showSplash, splashMode]);
 
   // FIX (BUG-26-1): splash only waits for its own animation to finish — it
   // no longer holds the UI back on font loading. The Inter fonts load in
@@ -1377,7 +1402,7 @@ export default function RootLayout() {
                     <InvitesBanner />
                     <GoalInviteCard />
                     <StatusBar style="light" />
-                    {splashVisible && <AnimatedSplashScreen onFinish={handleSplashFinish} />}
+                    {splashVisible && <AnimatedSplashScreen mode={splashMode} onFinish={handleSplashFinish} />}
                     </GoalsProvider>
                   </ProStatusProvider>
                   </IncomeModeProvider>

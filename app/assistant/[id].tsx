@@ -3214,12 +3214,15 @@ export default function Chat() {
     // "ask AI for help" habit that keeps users coming back. Tapping one arms the
     // same one-shot auto-send the ?ask= deep-link uses, so it flows through the
     // normal gated sendMessage path (free-cap + paywall handled, no raw error).
-    // Three, not five: with "Find me money" and "Roast my spending" ahead of
-    // them the list is five rows, which is what fits above the keyboard
-    // without scrolling. Every prompt is fully readable.
+    // Two, not three: "Can I afford a night out this weekend?" moved out to
+    // become the "Can I afford…" starter above — Atlas's number-one real
+    // question per the Sep 2026 launch review, so it leads the whole list
+    // instead of hiding in this one. With "Can I afford…", "Find me money"
+    // and "Roast my spending" ahead of these two, the list stays five rows,
+    // which is what fits above the keyboard without scrolling. Every prompt
+    // is fully readable.
     const coachPromptChips = useMemo(() => [
         'What can I spend today without breaking anything?',
-        'Can I afford a night out this weekend?',
         'Give me one money win I can do this week.',
     ], []);
     const handlePromptChip = useCallback((chipEn: string, index: number) => {
@@ -3227,6 +3230,16 @@ export default function Chat() {
         try { Analytics.coachEmptyPromptTapped({ chip: chipEn, position: index + 1, persona: 'atlas' }); } catch { /* best-effort */ }
         armAutoAsk(text);
     }, [armAutoAsk]);
+    // The new #1 starter: Atlas's most common real question ("can I afford
+    // X") needs the item and the price a chip can't know, so — like Solon's
+    // "Should I buy…" — it hands the user the composer mid-sentence instead
+    // of auto-sending.
+    const handleAffordStarter = useCallback(() => {
+        try { Analytics.coachEmptyPromptTapped({ chip: 'Can I afford…', position: 1, persona: 'atlas' }); } catch { /* best-effort */ }
+        const text = translateUiString('Can I afford ');
+        setInputText(text);
+        requestAnimationFrame(() => composerRef.current?.focus());
+    }, []);
 
     // Tap-to-retry on a failed AI turn. The user's question was already saved
     // before the model call failed, so a naive "put it back in the composer"
@@ -4428,9 +4441,24 @@ export default function Chat() {
                         <View style={styles.starterList} testID={persona === 'solon' ? 'solon-prompt-strip' : 'atlas-prompt-strip'}>
                             {persona === 'atlas' ? (
                                 <>
-                                    {/* Leads the list: for the no-income cohort this is
-                                        the only question that matters, and it runs a
-                                        dedicated action rather than arming the composer. */}
+                                    {/* Leads the whole list: Atlas's number-one real
+                                        question (Sep 2026 launch review) is "can I
+                                        afford X" — a starter, not an auto-send, since
+                                        it needs the item and the price a chip can't
+                                        know. Same mechanism as Solon's "Should I buy…". */}
+                                    <Pressable
+                                        style={styles.starterRow}
+                                        onPress={handleAffordStarter}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={translateUiString('Can I afford…')}
+                                        testID="atlas-afford-starter"
+                                    >
+                                        <Text style={styles.starterText} numberOfLines={2}>{translateUiString('Can I afford…')}</Text>
+                                        <ArrowRight size={16} color={textTok.muted} />
+                                    </Pressable>
+                                    {/* For the no-income cohort this is the only question
+                                        that matters, and it runs a dedicated action
+                                        rather than arming the composer. */}
                                     <Pressable
                                         style={styles.starterRow}
                                         onPress={handleFindMoney}
@@ -4459,7 +4487,7 @@ export default function Chat() {
                                         <Pressable
                                             key={i}
                                             style={styles.starterRow}
-                                            onPress={() => handlePromptChip(chip, i)}
+                                            onPress={() => handlePromptChip(chip, i + 3)}
                                             accessibilityRole="button"
                                             accessibilityLabel={translateUiString(chip)}
                                         >

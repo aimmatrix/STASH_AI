@@ -6,6 +6,7 @@ import { useRouter } from 'expo-router';
 import { safeGoBack } from '@/lib/navigation';
 import { ensureStashProSync, restorePurchases } from '@/lib/subscription';
 import { useProStatus } from '@/context/ProStatusContext';
+import { Analytics } from '@/lib/analytics';
 
 const BG = '#111827';
 const TEXT_PRIMARY = '#F9FAFB';
@@ -58,6 +59,12 @@ export default function UpgradeScreen() {
     setRestoring(true);
     const { success, isPro } = await restorePurchases();
     setRestoring(false);
+    try {
+      Analytics.purchasesRestored({
+        surface: 'upgrade',
+        result: !success ? 'error' : isPro ? 'restored' : 'nothing_to_restore',
+      });
+    } catch { /* best-effort */ }
 
     if (success && isPro) {
       await ensureStashProSync();

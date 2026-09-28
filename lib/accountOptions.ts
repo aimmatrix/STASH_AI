@@ -2,7 +2,7 @@
 //
 // Shared "Pay from" account-picker helpers. One source of truth for the
 // option shape, display labels, and the bank_accounts fetch used by
-// TransactionBottomSheet, QuickExpenseModal, and the screenshot scanner —
+// QuickExpenseModal and the screenshot scanner —
 // these used to drift apart (Quick Expense had no account picker at all).
 
 import { supabase } from './supabase';

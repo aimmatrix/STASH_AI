@@ -1,4 +1,4 @@
-jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
+jest.mock('expo-router', () => ({ router: { push: jest.fn() }, usePathname: () => '/upgrade' }));
 jest.mock('../lib/studentVerification', () => ({
     getStudentStatus: jest.fn().mockResolvedValue({ eligible: false, pricingEnabled: false }),
 }));

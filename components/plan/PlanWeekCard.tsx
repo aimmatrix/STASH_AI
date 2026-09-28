@@ -131,7 +131,14 @@ export function PlanWeekCard({ plan, onAddSpend }: PlanWeekCardProps) {
                 {plan.checkedInToday ? (
                     <View style={styles.updatedRow} testID="plan-week-updated-today">
                         <Check size={14} color={accent.light} strokeWidth={2.5} />
-                        <Text style={styles.updatedText}>Balance updated today</Text>
+                        {/* The reward for the habit: how many days it held this week. */}
+                        {plan.checkInDaysThisWeek >= 2 ? (
+                            <Text style={styles.updatedText} translate={false}>
+                                {tf('Balance updated today · {n} days this week', { '{n}': String(plan.checkInDaysThisWeek) })}
+                            </Text>
+                        ) : (
+                            <Text style={styles.updatedText}>Balance updated today</Text>
+                        )}
                     </View>
                 ) : null}
 

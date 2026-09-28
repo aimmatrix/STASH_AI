@@ -15,6 +15,9 @@ import { Text } from './Text';
  * tile and slice it along a diagonal (verified on iOS 26 sim).
  */
 export const SPLASH_TOTAL_MS = 3800;
+/** Duration of the short static presentation: OS reduced-motion, and every
+ * cold start after the first (mode 'quick'). */
+export const SPLASH_QUICK_MS = 450;
 const TILE_SIZE = 156;
 const TILE_TOP = 22;
 const DEPTH_LAYERS = [7, 5, 3, 1];
@@ -35,14 +38,14 @@ const PARTICLES = [
 /** Ambient light: six faint concentric discs read as one soft radial glow (no offscreen blur pass). */
 const GLOW_RINGS = [330, 290, 250, 215, 185, 160];
 
-function Particle({ progress, reducedMotion, x, y, size, color, delay }: {
-  progress: SharedValue<number>; reducedMotion: boolean;
+function Particle({ progress, staticMode, x, y, size, color, delay }: {
+  progress: SharedValue<number>; staticMode: boolean;
   x: number; y: number; size: number; color: string; delay: number;
 }) {
   const style = useAnimatedStyle(() => {
     const p = progress.value;
     return {
-      opacity: reducedMotion ? 0 : interpolate(p, [delay, delay + 0.14, 0.82, 0.95], [0, 0.9, 0.9, 0], Extrapolation.CLAMP),
+      opacity: staticMode ? 0 : interpolate(p, [delay, delay + 0.14, 0.82, 0.95], [0, 0.9, 0.9, 0], Extrapolation.CLAMP),
       transform: [
         { translateY: interpolate(p, [delay, 1], [10, -22], Extrapolation.CLAMP) },
         { scale: interpolate(p, [delay, delay + 0.14], [0.4, 1], Extrapolation.CLAMP) },
@@ -52,20 +55,30 @@ function Particle({ progress, reducedMotion, x, y, size, color, delay }: {
   return <Animated.View style={[styles.particle, { left: x, top: y, width: size, height: size, borderRadius: size / 2, backgroundColor: color }, style]} />;
 }
 
-export function AnimatedSplashScreen({ onFinish }: { onFinish: () => void }) {
+export function AnimatedSplashScreen({ onFinish, mode = 'full' }: {
+  onFinish: () => void;
+  /** 'full' = the whole brand animation (first launch on this device).
+   * 'quick' = the short static presentation, same as OS reduced motion.
+   * 'pending' = the decision isn't in yet: hold on the progress=0 frame of
+   * the full animation (so a later switch to 'full' starts seamlessly) and
+   * don't start any timer until the caller picks 'full' or 'quick'. */
+  mode?: 'full' | 'quick' | 'pending';
+}) {
   const progress = useSharedValue(0);
   const reducedMotion = useReducedMotion();
+  const staticMode = reducedMotion || mode === 'quick';
   const finishRef = useRef(onFinish);
   finishRef.current = onFinish;
 
   useEffect(() => {
+    if (mode === 'pending') return undefined;
     let finished = false;
     const finish = () => {
       if (finished) return;
       finished = true;
       finishRef.current();
     };
-    const duration = reducedMotion ? 450 : SPLASH_TOTAL_MS;
+    const duration = staticMode ? SPLASH_QUICK_MS : SPLASH_TOTAL_MS;
     progress.value = 0;
     progress.value = withTiming(1, { duration, easing: Easing.linear, reduceMotion: ReduceMotion.Never }, (done) => {
       if (done) runOnJS(finish)();
@@ -77,7 +90,7 @@ export function AnimatedSplashScreen({ onFinish }: { onFinish: () => void }) {
       clearTimeout(fallback);
       cancelAnimation(progress);
     };
-  }, [progress, reducedMotion]);
+  }, [progress, staticMode, mode]);
 
   const plateStyle = useAnimatedStyle(() => ({
     opacity: interpolate(progress.value, [0, 0.9, 1], [1, 1, 0], Extrapolation.CLAMP),
@@ -85,62 +98,62 @@ export function AnimatedSplashScreen({ onFinish }: { onFinish: () => void }) {
   const tileStyle = useAnimatedStyle(() => {
     const p = progress.value;
     return {
-      opacity: reducedMotion ? 1 : interpolate(p, [0, 0.12], [0, 1], Extrapolation.CLAMP),
+      opacity: staticMode ? 1 : interpolate(p, [0, 0.12], [0, 1], Extrapolation.CLAMP),
       transform: [
         { perspective: 800 },
-        { translateY: reducedMotion ? 0 : interpolate(p, [0, 0.25, 0.45, 0.62, 0.78, 1], [32, -10, -3, -12, 0, 0], Extrapolation.CLAMP) },
-        { rotateX: `${reducedMotion ? 0 : interpolate(p, [0, 0.28, 0.5, 0.75, 1], [24, -6, 8, 0, 0], Extrapolation.CLAMP)}deg` },
-        { rotateY: `${reducedMotion ? 0 : interpolate(p, [0, 0.28, 0.5, 0.75, 1], [-38, 12, -10, 0, 0], Extrapolation.CLAMP)}deg` },
-        { rotateZ: `${reducedMotion ? 0 : interpolate(p, [0, 0.28, 0.5, 0.75, 1], [-8, 3, -2, 0, 0], Extrapolation.CLAMP)}deg` },
-        { scale: reducedMotion ? 1 : interpolate(p, [0, 0.28, 0.62, 0.78, 1], [0.84, 1.035, 1.015, 1, 1], Extrapolation.CLAMP) },
+        { translateY: staticMode ? 0 : interpolate(p, [0, 0.25, 0.45, 0.62, 0.78, 1], [32, -10, -3, -12, 0, 0], Extrapolation.CLAMP) },
+        { rotateX: `${staticMode ? 0 : interpolate(p, [0, 0.28, 0.5, 0.75, 1], [24, -6, 8, 0, 0], Extrapolation.CLAMP)}deg` },
+        { rotateY: `${staticMode ? 0 : interpolate(p, [0, 0.28, 0.5, 0.75, 1], [-38, 12, -10, 0, 0], Extrapolation.CLAMP)}deg` },
+        { rotateZ: `${staticMode ? 0 : interpolate(p, [0, 0.28, 0.5, 0.75, 1], [-8, 3, -2, 0, 0], Extrapolation.CLAMP)}deg` },
+        { scale: staticMode ? 1 : interpolate(p, [0, 0.28, 0.62, 0.78, 1], [0.84, 1.035, 1.015, 1, 1], Extrapolation.CLAMP) },
       ],
     };
   });
   const shadowStyle = useAnimatedStyle(() => ({
-    opacity: reducedMotion ? 0.8 : interpolate(progress.value, [0, 0.25, 0.45, 0.62, 0.78, 1], [0, 0.48, 0.8, 0.48, 1, 1]),
-    transform: [{ scaleX: reducedMotion ? 1 : interpolate(progress.value, [0, 0.25, 0.45, 0.62, 0.78, 1], [0.65, 0.8, 0.95, 0.8, 1, 1]) }],
+    opacity: staticMode ? 0.8 : interpolate(progress.value, [0, 0.25, 0.45, 0.62, 0.78, 1], [0, 0.48, 0.8, 0.48, 1, 1]),
+    transform: [{ scaleX: staticMode ? 1 : interpolate(progress.value, [0, 0.25, 0.45, 0.62, 0.78, 1], [0.65, 0.8, 0.95, 0.8, 1, 1]) }],
   }));
   const textStyle = useAnimatedStyle(() => ({
-    opacity: reducedMotion ? 1 : interpolate(progress.value, [0.5, 0.68], [0, 1], Extrapolation.CLAMP),
-    transform: [{ translateY: reducedMotion ? 0 : interpolate(progress.value, [0.5, 0.68], [8, 0], Extrapolation.CLAMP) }],
+    opacity: staticMode ? 1 : interpolate(progress.value, [0.5, 0.68], [0, 1], Extrapolation.CLAMP),
+    transform: [{ translateY: staticMode ? 0 : interpolate(progress.value, [0.5, 0.68], [8, 0], Extrapolation.CLAMP) }],
   }));
 
   const sweepStyle = useAnimatedStyle(() => ({
-    opacity: reducedMotion ? 0 : interpolate(progress.value, [0.3, 0.36, 0.54, 0.6], [0, 0.7, 0.7, 0], Extrapolation.CLAMP),
+    opacity: staticMode ? 0 : interpolate(progress.value, [0.3, 0.36, 0.54, 0.6], [0, 0.7, 0.7, 0], Extrapolation.CLAMP),
     transform: [
       { translateX: interpolate(progress.value, [0.3, 0.6], [-110, 210], Extrapolation.CLAMP) },
       { rotateZ: '-20deg' },
     ],
   }));
   const haloStyle = useAnimatedStyle(() => ({
-    opacity: reducedMotion ? 0 : interpolate(progress.value, [0.56, 0.64, 0.83], [0, 0.3, 0], Extrapolation.CLAMP),
+    opacity: staticMode ? 0 : interpolate(progress.value, [0.56, 0.64, 0.83], [0, 0.3, 0], Extrapolation.CLAMP),
     transform: [{ scale: interpolate(progress.value, [0.56, 0.83], [0.7, 1.28], Extrapolation.CLAMP) }],
   }));
   const glowStyle = useAnimatedStyle(() => ({
-    opacity: reducedMotion ? 1 : interpolate(progress.value, [0.05, 0.4, 0.62, 0.78, 1], [0, 0.7, 0.55, 1, 1], Extrapolation.CLAMP),
-    transform: [{ scale: reducedMotion ? 1 : interpolate(progress.value, [0.05, 0.4, 0.78, 1], [0.8, 1, 1.06, 1.06], Extrapolation.CLAMP) }],
+    opacity: staticMode ? 1 : interpolate(progress.value, [0.05, 0.4, 0.62, 0.78, 1], [0, 0.7, 0.55, 1, 1], Extrapolation.CLAMP),
+    transform: [{ scale: staticMode ? 1 : interpolate(progress.value, [0.05, 0.4, 0.78, 1], [0.8, 1, 1.06, 1.06], Extrapolation.CLAMP) }],
   }));
   // 2D only: a second perspective sibling makes CoreAnimation depth-intersect
   // the tile and slice it along a diagonal.
   const reflectionStyle = useAnimatedStyle(() => {
     const p = progress.value;
     return {
-      opacity: reducedMotion ? 0.14 : interpolate(p, [0.08, 0.3, 0.78, 1], [0, 0.1, 0.16, 0.16], Extrapolation.CLAMP),
+      opacity: staticMode ? 0.14 : interpolate(p, [0.08, 0.3, 0.78, 1], [0, 0.1, 0.16, 0.16], Extrapolation.CLAMP),
       transform: [
         // Mirror of the tile's lift: it rises as the tile drops toward the floor.
-        { translateY: reducedMotion ? 0 : interpolate(p, [0, 0.25, 0.45, 0.62, 0.78, 1], [-32, 10, 3, 12, 0, 0], Extrapolation.CLAMP) },
+        { translateY: staticMode ? 0 : interpolate(p, [0, 0.25, 0.45, 0.62, 0.78, 1], [-32, 10, 3, 12, 0, 0], Extrapolation.CLAMP) },
         { scaleY: -1 },
-        { scale: reducedMotion ? 1 : interpolate(p, [0, 0.28, 0.62, 0.78, 1], [0.84, 1.035, 1.015, 1, 1], Extrapolation.CLAMP) },
+        { scale: staticMode ? 1 : interpolate(p, [0, 0.28, 0.62, 0.78, 1], [0.84, 1.035, 1.015, 1, 1], Extrapolation.CLAMP) },
       ],
     };
   });
   const ruleStyle = useAnimatedStyle(() => ({
-    opacity: reducedMotion ? 1 : interpolate(progress.value, [0.62, 0.7], [0, 1], Extrapolation.CLAMP),
-    transform: [{ scaleX: reducedMotion ? 1 : interpolate(progress.value, [0.62, 0.8], [0, 1], Extrapolation.CLAMP) }],
+    opacity: staticMode ? 1 : interpolate(progress.value, [0.62, 0.7], [0, 1], Extrapolation.CLAMP),
+    transform: [{ scaleX: staticMode ? 1 : interpolate(progress.value, [0.62, 0.8], [0, 1], Extrapolation.CLAMP) }],
   }));
   const taglineStyle = useAnimatedStyle(() => ({
-    opacity: reducedMotion ? 1 : interpolate(progress.value, [0.64, 0.78], [0, 1], Extrapolation.CLAMP),
-    transform: [{ translateY: reducedMotion ? 0 : interpolate(progress.value, [0.64, 0.78], [6, 0], Extrapolation.CLAMP) }],
+    opacity: staticMode ? 1 : interpolate(progress.value, [0.64, 0.78], [0, 1], Extrapolation.CLAMP),
+    transform: [{ translateY: staticMode ? 0 : interpolate(progress.value, [0.64, 0.78], [6, 0], Extrapolation.CLAMP) }],
   }));
 
   return (
@@ -151,7 +164,7 @@ export function AnimatedSplashScreen({ onFinish }: { onFinish: () => void }) {
           <Animated.View style={[styles.glow, glowStyle]}>
             {GLOW_RINGS.map(size => <View key={size} style={[styles.glowRing, { width: size, height: size, borderRadius: size / 2 }]} />)}
           </Animated.View>
-          {PARTICLES.map(particle => <Particle key={`${particle.x}-${particle.y}`} progress={progress} reducedMotion={reducedMotion} {...particle} />)}
+          {PARTICLES.map(particle => <Particle key={`${particle.x}-${particle.y}`} progress={progress} staticMode={staticMode} {...particle} />)}
           <Animated.View style={[styles.halo, haloStyle]} />
           <View style={styles.reflectionClip}>
             <Animated.View style={[styles.reflection, reflectionStyle]}>

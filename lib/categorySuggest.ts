@@ -5,7 +5,7 @@ import { inferCategoryFromMerchant } from './transactionEmoji';
 
 /**
  * Category suggestion for a typed merchant name in the Quick Expense sheet and
- * the dashboard "+" sheet (TransactionBottomSheet).
+ * the dashboard's "Add expense" (which opens Quick Expense too).
  *
  * Signal order, strongest first:
  *   1. recent   — the user logged exactly this name before: reuse its category.

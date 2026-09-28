@@ -183,6 +183,29 @@ export type TransactionLogSurface =
   | 'atlas_proposal'
   | 'atlas_affordability';
 
+/**
+ * What opened the Quick Expense sheet, stamped on `log_sheet_opened` and on the
+ * `transaction_logged` it leads to, so "never tried" and "opened and gave up"
+ * can be told apart per entry point (launch review 2026-09-27, 5.4).
+ */
+export type LogSheetEntry =
+  | 'home'
+  | 'plan_card'
+  | 'weekly_recap'
+  | 'offline'
+  | 'shake'
+  | 'push'
+  | 'siri_widget'
+  | 'whisper'
+  | 'check_in'
+  | 'scanner'
+  | 'first_wins'
+  | 'review_queue'
+  | 'unknown';
+
+/** Where Restore Purchases was tapped. */
+export type RestoreSurface = 'paywall' | 'customer_center' | 'upgrade';
+
 export const Analytics = {
   // Auth
   signUp: () => track('sign_up'),
@@ -258,13 +281,31 @@ export const Analytics = {
   // Exact amounts intentionally never leave the device — banded via amountBand().
   // `surface` (optional) says where the expense was logged, so logging can be
   // split by surface; call sites that pass none send no `surface` key at all.
-  transactionLogged: (props: { category: string; amount: number; currency?: string | null; surface?: TransactionLogSurface }) =>
+  transactionLogged: (props: {
+    category: string;
+    amount: number;
+    currency?: string | null;
+    surface?: TransactionLogSurface;
+    /** Quick Expense only: what opened the sheet. */
+    entry?: LogSheetEntry;
+    /** Quick Expense only: false when saved with the amount alone. */
+    named?: boolean;
+    /** Quick Expense only: logged for yesterday. */
+    backdated?: boolean;
+  }) =>
     track('transaction_logged', {
       category: props.category,
       amount_band: amountBand(props.amount),
       currency: props.currency ?? null,
       ...(props.surface ? { surface: props.surface } : {}),
+      ...(props.entry ? { entry: props.entry } : {}),
+      ...(props.named !== undefined ? { named: props.named } : {}),
+      ...(props.backdated ? { backdated: true } : {}),
     }),
+  /** The Quick Expense sheet opened (fires once per open, before anything is typed). */
+  logSheetOpened: (props: { entry: LogSheetEntry }) => track('log_sheet_opened', props),
+  /** "Undo" on the logged toast removed the expense it just saved. */
+  transactionLogUndone: (props: { entry: LogSheetEntry }) => track('transaction_log_undone', props),
   potCreated: () => track('pot_created'),
   // Shake-to-log gesture: opt-in toggles and each recognised shake that opened
   // the Quick Expense sheet (fires before the sheet, so it counts attempts).
@@ -585,6 +626,8 @@ export const Analytics = {
   // — these say which plan the user was actually shown preselected.
   paywallViewed: (props?: {
     trigger?: string;
+    /** The route under the paywall. Most screen-level paywalls pass no trigger, so this is the one reliable "where". */
+    route?: string;
     arm?: string;
     has_student_package?: boolean;
     default_package?: 'student' | 'annual' | 'monthly' | 'lifetime' | 'other';
@@ -603,6 +646,9 @@ export const Analytics = {
   // `plan` (2026-09-07) names the product family that was bought — the store
   // product id already says it, but only after a join against App Store Connect.
   // 'lifetime' is the one-time non-consumable, which is NOT a subscription.
+  /** Restore Purchases finished. `result` says whether it found an active Pro entitlement. */
+  purchasesRestored: (props: { surface: RestoreSurface; result: 'restored' | 'nothing_to_restore' | 'error' }) =>
+    track('purchases_restored', props),
   subscriptionStarted: (props: { product_id: string; price: number; currency?: string; arm?: string; trigger?: string; trial_length?: number; plan?: ProPlan }) => {
     track('subscription_started', {
       product_id: props.product_id,
