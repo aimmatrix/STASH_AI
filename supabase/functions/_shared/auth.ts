@@ -263,10 +263,10 @@ export async function requireProUser(req: Request): Promise<AuthContext> {
     return ctx;
 }
 
-// Solon free-call window — MUST match consume_solon_call (migration
-// 20260614000000) and SOLON_FREE_WINDOW_MS in lib/subscription.ts.
-const SOLON_SIGNUP_WINDOW_MS = 7 * 24 * 60 * 60 * 1000; // one free call within 7 days of signup
-const SOLON_GRANT_WINDOW_MS = 30 * 60 * 1000;           // the single in-progress call's turns
+// Solon free call — MUST match consume_solon_call (migration
+// 20260928155900_solon_free_call_lifetime): one free call per account, at any
+// account age (owner decision 2026-09-28; it used to be the first 7 days).
+const SOLON_GRANT_WINDOW_MS = 30 * 60 * 1000; // the single in-progress call's turns
 
 /**
  * Allow a Solon VOICE turn (STT/TTS) for a Pro user OR a free user who is within
@@ -289,16 +289,15 @@ export async function requireSolonVoiceAccess(req: Request): Promise<AuthContext
 
     const { data: profile } = await ctx.serviceClient
         .from('profiles')
-        .select('created_at, solon_free_call_used, solon_free_call_used_at')
+        .select('solon_free_call_used, solon_free_call_used_at')
         .eq('id', ctx.user.id)
         .maybeSingle();
 
     const now = Date.now();
-    const createdAt = profile?.created_at ? new Date(profile.created_at).getTime() : null;
-    const withinSignupWindow = createdAt !== null && createdAt > now - SOLON_SIGNUP_WINDOW_MS;
-    if (withinSignupWindow) {
+    // No profiles row → no free call (consume_solon_call says 'no_profile' too).
+    if (profile) {
         // Free call not yet claimed → consume on first voice request (starts grant).
-        if (!profile?.solon_free_call_used) {
+        if (!profile.solon_free_call_used) {
             try {
                 const { data, error } = await ctx.serviceClient
                     .rpc('consume_solon_call', { p_user_id: ctx.user.id });
@@ -318,7 +317,7 @@ export async function requireSolonVoiceAccess(req: Request): Promise<AuthContext
             return ctx;
         }
         // Claimed → read-only: allow in-progress call turns for the bounded grant.
-        const usedAt = profile?.solon_free_call_used_at
+        const usedAt = profile.solon_free_call_used_at
             ? new Date(profile.solon_free_call_used_at).getTime()
             : null;
         if (usedAt !== null && usedAt > now - SOLON_GRANT_WINDOW_MS) return ctx;
@@ -328,6 +327,11 @@ export async function requireSolonVoiceAccess(req: Request): Promise<AuthContext
 }
 
 /**
+ * UNUSED today (whisper-stt/tts-stream call requireSolonVoiceAccess, since the
+ * clients now send voice_call:true). has_active_solon_grant deliberately KEEPS
+ * its 7-day window (2026-09-28): without it, this helper would hand every free
+ * account that never called unlimited STT/TTS. Revisit both before wiring it in.
+ *
  * Like requireProUser, but also lets a free user through while they have an
  * active (or not-yet-claimed-but-eligible) free Solon call grant, per
  * has_active_solon_grant — a READ-ONLY mirror of consume_solon_call's
