@@ -1,7 +1,7 @@
 import React from 'react';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { ScrollView } from 'react-native';
-import { BalanceHeader, pagerFootnote, type SafeToSpendPage } from '../components/BalanceHeader';
+import { BalanceHeader, pagerFootnote, stretchLineFits, type SafeToSpendPage } from '../components/BalanceHeader';
 import { accountPageFigure, accountPageHref, accountPagerPages, accountPageStandsAlone, disambiguateAccountLabels, widgetAccountPages, MAIN_ACCOUNT_PAGE_ID, totalPageNaming, withMainAccountPage } from '../lib/accountPagerPages';
 
 jest.mock('../lib/widgetSnapshot', () => ({ refreshWidgetSnapshot: jest.fn() }));
@@ -251,6 +251,36 @@ describe('pagerFootnote', () => {
         expect(pagerFootnote({ ...account, isNegativeBalance: true }, false)).toBeNull();
         expect(pagerFootnote({ ...account, spreadDays: 29 }, true)).toBeNull();
         expect(pagerFootnote(null, false)).toBeNull();
+    });
+});
+
+describe('stretchLineFits', () => {
+    it('keeps "Spend this much today" on pages that spread money over days', () => {
+        expect(stretchLineFits(null)).toBe(true);
+        expect(stretchLineFits({ ...account, spreadDays: 29 })).toBe(true);
+        expect(stretchLineFits({ ...total, basis: 'cash', spreadDays: 29 })).toBe(true);
+        // The combined page without spreadDays (no budget, or an old cache).
+        expect(stretchLineFits(total)).toBe(true);
+    });
+    it('drops it on a savings balance, a card, and an overdrawn account', () => {
+        expect(stretchLineFits({ ...account, accountType: 'SAVINGS', spreadDays: undefined })).toBe(false);
+        // A savings page cached while savings were still spread per day.
+        expect(stretchLineFits({ ...account, accountType: 'SAVINGS', spreadDays: 29 })).toBe(false);
+        expect(stretchLineFits({ ...account, accountType: 'CREDIT_CARD', spreadDays: undefined })).toBe(false);
+        expect(stretchLineFits({ ...account, isNegativeBalance: true, spreadDays: 29 })).toBe(false);
+    });
+    it('follows the page on screen as you move through the pager', () => {
+        const isa: SafeToSpendPage = {
+            id: 'isa', kind: 'account', label: 'ISA', amount: 1200,
+            currency: 'GBP', accountType: 'SAVINGS', balanceMajor: 1200,
+        };
+        const line = /Spend this much today so the rest lasts 30 days/;
+        const ui = render(<BalanceHeader {...props} isStretchMode stretchHorizonDays={30} safeToSpendPages={[total, account, isa]} />);
+        expect(ui.getByText(line)).toBeTruthy();
+        fireEvent.press(ui.getByLabelText('Show ISA'));
+        expect(ui.queryByText(line)).toBeNull();
+        fireEvent.press(ui.getByLabelText('Show My bank'));
+        expect(ui.getByText(line)).toBeTruthy();
     });
 });
 

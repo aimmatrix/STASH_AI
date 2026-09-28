@@ -436,6 +436,8 @@ export default function BankAccountDetailScreen() {
 
             <ScrollView
                 contentContainerStyle={styles.content}
+                // Without this the first tap on "Save" only closes the keyboard.
+                keyboardShouldPersistTaps="handled"
                 refreshControl={
                     <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={COLORS.emerald} colors={[COLORS.emerald]} />
                 }
