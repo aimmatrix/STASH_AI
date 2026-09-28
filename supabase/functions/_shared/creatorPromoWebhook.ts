@@ -73,6 +73,61 @@ export function creatorPromoConfirmation(event: Record<string, unknown>, allowSa
   };
 }
 
+function nonEmptyString(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value : null;
+}
+
+function finiteNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+/**
+ * Payload for `record_store_offer_event` (migration 20260928160100): the
+ * store-only creator ledger. A creator's App Store custom offer code (e.g. SARA,
+ * shared as an apps.apple.com/redeem link) never passes through the app, so the
+ * in-app ledger above never sees it. Every store event is offered; the database
+ * keeps the ones carrying an offer_code plus every later event of the same
+ * subscription (store + original_transaction_id), because RENEWAL, CANCELLATION
+ * and EXPIRATION carry no offer_code. The environment is sent as-is: SANDBOX
+ * rows are recorded, the report views count PRODUCTION only. Returns null when
+ * the event cannot be keyed to a store subscription.
+ */
+export function storeOfferEvent(event: Record<string, unknown>) {
+  if (!['APP_STORE', 'PLAY_STORE'].includes(String(event.store))) return null;
+  const eventId = nonEmptyString(event.id);
+  const eventType = nonEmptyString(event.type);
+  const appUserId = nonEmptyString(event.app_user_id);
+  const originalTransactionId = nonEmptyString(event.original_transaction_id);
+  const environment = nonEmptyString(event.environment);
+  const eventMs = finiteNumber(event.event_timestamp_ms);
+  if (!eventId || !eventType || !appUserId || !originalTransactionId || !environment || eventMs === null) return null;
+  const eventAt = new Date(eventMs);
+  if (!Number.isFinite(eventAt.getTime())) return null;
+  const purchasedMs = finiteNumber(event.purchased_at_ms);
+  const purchasedAt = purchasedMs === null ? null : new Date(purchasedMs);
+  // The purchased-currency price pairs with `currency`; RevenueCat's `price` is
+  // USD, so it is only the fallback and is labelled as such.
+  const localPrice = finiteNumber(event.price_in_purchased_currency);
+  const usdPrice = finiteNumber(event.price);
+  const offer = typeof event.offer_code === 'string' ? event.offer_code.trim() : '';
+  return {
+    event_id: eventId,
+    environment,
+    store: String(event.store),
+    event_type: eventType,
+    app_user_id: appUserId,
+    original_transaction_id: originalTransactionId,
+    product_id: nonEmptyString(event.product_id),
+    offer_code: offer || null,
+    period_type: nonEmptyString(event.period_type),
+    price: localPrice ?? usdPrice,
+    currency: localPrice !== null ? nonEmptyString(event.currency) : (usdPrice !== null ? 'USD' : null),
+    purchased_at: purchasedAt && Number.isFinite(purchasedAt.getTime()) ? purchasedAt.toISOString() : null,
+    event_at: eventAt.toISOString(),
+    cancel_reason: nonEmptyString(event.cancel_reason),
+  };
+}
+
 export function creatorLifecycleEvent(event: Record<string, unknown>, allowSandbox = false) {
   if (!['APP_STORE','PLAY_STORE'].includes(String(event.store)) ||
     (event.environment !== 'PRODUCTION' && !(allowSandbox && event.environment === 'SANDBOX')) ||

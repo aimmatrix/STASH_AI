@@ -6,6 +6,8 @@ import { createClient } from '@supabase/supabase-js';
 
 const CREATOR_PROMOS_LAUNCH_ISO = '2026-10-01T00:00:00Z';
 const CREATOR_PROMOS_LAUNCH_MS = Date.parse(CREATOR_PROMOS_LAUNCH_ISO);
+const APP_STORE_APP_ID = '6760971684';
+const storeRedeemLink = code => `https://apps.apple.com/redeem?ctx=offercodes&id=${APP_STORE_APP_ID}&code=${encodeURIComponent(code)}`;
 
 const { values: flags, positionals } = parseArgs({ allowPositionals: true, options: {
   name: { type: 'string' }, code: { type: 'string' }, contact: { type: 'string' },
@@ -15,6 +17,7 @@ const { values: flags, positionals } = parseArgs({ allowPositionals: true, optio
   'apple-trial-verified': { type: 'boolean' }, 'no-renew-verified': { type: 'boolean' }, gift: { type: 'boolean' },
   'play-product': { type: 'string' }, 'play-option': { type: 'string' }, 'play-offer': { type: 'string' },
   'play-trial-verified': { type: 'boolean' },
+  creator: { type: 'string' }, 'offer-ref': { type: 'string' },
   activate: { type: 'boolean' }, apply: { type: 'boolean' }, help: { type: 'boolean' },
 } });
 const command = positionals[0];
@@ -38,6 +41,14 @@ stays blocked until then.
   activate --code JSMCC --apply
   pause --code JSMCC --apply
   report --apply
+
+Store offer codes (from 8 Oct; a separate ledger, no in-app claim involved):
+  store-code --creator "Sara" --code SARA [--offer-ref "<ASC offer reference name>"] --apply
+  store-report --apply
+store-code attributes an App Store custom offer code the OWNER already created in
+App Store Connect (one offer + one custom code per creator). It reuses the oldest
+creator partner with the same name, or creates one. Re-run it with --offer-ref once
+store-report shows the reference name under "unmatched". Codes are 3–64 A–Z/0–9.
 
 Optional: --creator-id UUID (add a code to an existing agreed partner), --contact handle/email,
 --limit 1000 (default), --expires ISO_DATE, --starts-at ISO_DATE. Issue creates a draft
@@ -156,17 +167,31 @@ function handoff(code, mode, options, status) {
   return `\nCreator handoff draft:\nYour Stash code is ${code}. ${when} Your audience enters it in the Creator code field while signing up. ${terms}${who}${where}\nStatus: ${status}. Share only after activation and a tested redemption.`;
 }
 
+function storeCodeOptions(code) {
+  const creator = flags.creator?.trim();
+  if (!creator || creator.length > 120) throw new Error('--creator is required (1–120 characters).');
+  const offerRef = flags['offer-ref']?.trim() || null;
+  if (offerRef && offerRef.length > 200) throw new Error('--offer-ref must be at most 200 characters.');
+  return { p_name: creator, p_code: code, p_offer_reference: offerRef };
+}
+
 async function main() {
   if (flags.help || !command) { console.log(help); return; }
-  if (!['issue', 'activate', 'pause', 'report'].includes(command)) throw new Error('Unknown command. Use --help.');
+  if (!['issue', 'activate', 'pause', 'report', 'store-code', 'store-report'].includes(command)) throw new Error('Unknown command. Use --help.');
   const code = flags.code?.trim().toUpperCase();
   // The in-app entry field shows this as its example placeholder; issuing it
   // would hand a real code to everyone who reads the hint.
   if (code === 'CREATOR01') throw new Error('CREATOR01 is the reserved UI placeholder — pick another code.');
-  if (command !== 'report' && !/^[A-Z0-9]{4,32}$/.test(code ?? '')) throw new Error('Use a 4–32 character code: A–Z and 0–9.');
+  if (command === 'store-code') {
+    if (!/^[A-Z0-9]{3,64}$/.test(code ?? '')) throw new Error('Use a 3–64 character store code: A–Z and 0–9.');
+  } else if (!['report', 'store-report'].includes(command) && !/^[A-Z0-9]{4,32}$/.test(code ?? '')) throw new Error('Use a 4–32 character code: A–Z and 0–9.');
   const options = command === 'issue' ? issueOptions() : undefined;
+  const storeCode = command === 'store-code' ? storeCodeOptions(code) : undefined;
   if (!flags.apply) {
-    console.log(JSON.stringify({ dry_run: true, command, name: flags.name, code, options }, null, 2));
+    if (storeCode) {
+      console.log(JSON.stringify({ dry_run: true, command, creator: storeCode.p_name, code, offer_reference: storeCode.p_offer_reference, redeem_link: storeRedeemLink(code) }, null, 2));
+      console.log('\nThe owner must already have created this custom code under its own offer in App Store Connect.');
+    } else console.log(JSON.stringify({ dry_run: true, command, name: flags.name, code, options }, null, 2));
     if (command === 'issue') console.log(handoff(code, flags.mode ?? 'trial', options, options.status));
     console.log('\nReview the details, then add --apply to execute.');
     return;
@@ -177,7 +202,21 @@ async function main() {
   const parsed = new URL(url);
   if (parsed.protocol !== 'https:' && !['localhost','127.0.0.1'].includes(parsed.hostname)) throw new Error('Use HTTPS for remote Supabase.');
   const client = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
-  if (command === 'issue') {
+  if (command === 'store-code') {
+    const { data, error } = await client.rpc('register_creator_store_code', storeCode);
+    if (error) throw new Error(error.message);
+    console.log(JSON.stringify({ code, creator: storeCode.p_name, creator_id: data, offer_reference: storeCode.p_offer_reference, redeem_link: storeRedeemLink(code) }, null, 2));
+  } else if (command === 'store-report') {
+    const report = await client.from('creator_store_code_report').select('*').order('creator').order('code');
+    if (report.error) throw new Error(report.error.message);
+    if (!report.data?.length) console.log('Store offer codes: none registered yet (store-code --creator ... --code ... --apply).');
+    else { console.log('Store offer codes (production subscriptions per code):'); console.table(report.data); }
+    const unmatched = await client.from('store_offer_codes_unmatched').select('*').order('last_seen_at', { ascending: false });
+    if (unmatched.error) throw new Error(unmatched.error.message);
+    // This is where the first redemption tells us what Apple actually sends.
+    if (!unmatched.data?.length) console.log('Unmatched offer codes: none — every production offer code matches a registered code or reference.');
+    else { console.log('Unmatched offer codes (register the right one with --offer-ref, or ignore non-creator offers):'); console.table(unmatched.data); }
+  } else if (command === 'issue') {
     const { data, error } = await client.rpc('issue_creator_promo', { p_name: flags.name ?? '', p_code: code, p_options: options });
     if (error) throw new Error(error.message);
     console.log(JSON.stringify(data, null, 2));

@@ -278,6 +278,56 @@ the App Store redemption URL directly bypasses Stash attribution. No deferred
 install attribution is promised. This implementation does not send outreach or
 set up creator commissions, payouts or a public creator dashboard.
 
+## Store offer codes (from 8 Oct)
+
+A separate, simpler track from the in-app codes above. The creator shares an
+App Store link and the offer is redeemed in the App Store. The app is never
+involved, so the attribution warning above does not apply: these codes are
+attributed from RevenueCat's store event instead. They use their own ledger
+(migration `20260928160100_creator_store_codes`, applied by the name
+`creator_store_codes`). None of the in-app tables are touched.
+
+1. **Owner, in App Store Connect:** create one offer per creator on the
+   subscription, with ONE custom code (e.g. `SARA`). Claude cannot create ASC offers.
+2. **Register it** (dry run first, then `--apply`):
+   `node scripts/creator-promos.mjs store-code --creator "Sara" --code SARA --offer-ref "<ASC offer reference name>" --apply`
+   or via MCP: `select public.register_creator_store_code('Sara', 'SARA', '<reference>');`
+   It reuses the oldest creator partner with that name (case-insensitive) or
+   creates one. It refuses a code or reference that already belongs to someone
+   else. Re-running it for the same creator is safe, and is how `--offer-ref`
+   gets added later.
+3. **Links for the creator:**
+   - Redeem: `https://apps.apple.com/redeem?ctx=offercodes&id=6760971684&code=SARA`
+   - Download counts: `https://apps.apple.com/app/apple-store/id6760971684?pt=<provider token>&ct=<creator>&mt=8`.
+     Downloads show in App Store Connect → App Analytics → Campaigns. Apple
+     only counts users who opted in to sharing analytics, so this undercounts.
+
+**Reading the numbers:** run `node scripts/creator-promos.mjs store-report --apply`
+(or `select * from public.creator_store_code_report;`). You get one row per
+code, counting PRODUCTION subscriptions only:
+- `redemptions`: subscriptions whose first offer-code event matched the code
+  or its reference.
+- `paid`: subscriptions with a charge above zero. A discounted first month
+  counts.
+- `renewed`: subscriptions with a paid RENEWAL.
+- `cancelled`: subscriptions where the user turned off auto-renew
+  (CANCELLATION with reason UNSUBSCRIBE).
+- `expired`: subscriptions that reached EXPIRATION.
+
+The webhook records every event that carries an offer code, plus every later
+event of the same subscription. Sandbox rows are stored but never counted.
+
+**First-redemption check:** we do not yet know whether Apple reports the custom
+code or the offer's reference name. After the first real redemption, run
+`select * from public.store_offer_codes_unmatched;`.
+- If the creator's reference name shows up there, re-run `store-code` with
+  `--offer-ref` set to that exact value. Its history then moves into the report.
+- If nothing shows up and the report's `redemptions` went up, the code matched
+  directly.
+
+Other offer codes land in this view too (STAYWITHSTASH, the in-app trial
+offers, Play promotion codes). That is expected.
+
 ## Attribution, controls and support
 
 - `creator_promo_report`: creator, code, mode, status, dates, pending claims,

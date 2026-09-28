@@ -3,7 +3,7 @@
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { sendProductEmail } from '../_shared/email.ts';
 import { fetchRevenueCatState } from '../_shared/revenueCatState.ts';
-import { creatorPromoConfirmation, creatorLifecycleEvent } from '../_shared/creatorPromoWebhook.ts';
+import { creatorPromoConfirmation, creatorLifecycleEvent, storeOfferEvent } from '../_shared/creatorPromoWebhook.ts';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -309,6 +309,39 @@ async function callCreatorLedger<T>(
     throw error;
 }
 
+const STORE_OFFER_LEDGER_TIMEOUT_MS = 5000;
+
+/**
+ * Store-only creator ledger (migration 20260928160100): App Store custom offer
+ * codes redeemed from a creator's apps.apple.com/redeem link never touch the
+ * app, so this is the only place they can be attributed. Pure bookkeeping,
+ * after every billing write: it swallows every failure (missing function,
+ * database error, bad payload, a hang past the timeout) with a warning, so it
+ * can never turn a 200 into a retry or delay the answer RevenueCat waits for.
+ * CREATOR_PROMOS_ENABLED=false turns it off with the rest of the program.
+ */
+async function recordStoreOfferEvent(supabase: SupabaseClient, eventPayload: Record<string, unknown>): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+        if (Deno.env.get('CREATOR_PROMOS_ENABLED') === 'false') return;
+        const payload = storeOfferEvent(eventPayload);
+        if (!payload) return;
+        const timeout = new Promise<'timeout'>((resolve) => {
+            timer = setTimeout(() => resolve('timeout'), STORE_OFFER_LEDGER_TIMEOUT_MS);
+        });
+        const result = await Promise.race([supabase.rpc('record_store_offer_event', { p: payload }), timeout]);
+        if (result === 'timeout') {
+            console.warn('[store-offer-code] record_store_offer_event timed out; skipped', payload.event_id);
+        } else if (result?.error) {
+            console.warn('[store-offer-code] record_store_offer_event failed (continuing):', result.error.code, result.error.message);
+        }
+    } catch (e) {
+        console.warn('[store-offer-code] record_store_offer_event threw (continuing):', e instanceof Error ? e.message : e);
+    } finally {
+        if (timer !== undefined) clearTimeout(timer);
+    }
+}
+
 export async function handleRevenueCatWebhook(req: Request): Promise<Response> {
     try {
         const authHeader = req.headers.get('Authorization');
@@ -382,6 +415,9 @@ export async function handleRevenueCatWebhook(req: Request): Promise<Response> {
                 }
             }
         }
+
+        // Every event, once, after all processing above has succeeded. Never throws.
+        await recordStoreOfferEvent(supabase, eventPayload);
 
         return new Response(JSON.stringify({ received: true }), {
             headers: { 'Content-Type': 'application/json' },

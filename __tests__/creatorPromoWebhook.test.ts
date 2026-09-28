@@ -1,4 +1,4 @@
-import { creatorLifecycleEvent, creatorPromoConfirmation } from '../supabase/functions/_shared/creatorPromoWebhook';
+import { creatorLifecycleEvent, creatorPromoConfirmation, storeOfferEvent } from '../supabase/functions/_shared/creatorPromoWebhook';
 const DAY = 86400000;
 const start = Date.parse('2026-10-01T00:00:00Z');
 const event = { type:'INITIAL_PURCHASE', store:'APP_STORE', environment:'PRODUCTION', price:0,
@@ -89,4 +89,66 @@ test('lifecycle events are recorded with their price and cancel reason for conve
   expect(creatorLifecycleEvent({...event, type:'RENEWAL', price:6.99, event_timestamp_ms:start+31*DAY})).toMatchObject({ p_price:6.99 });
   expect(creatorLifecycleEvent({...event, type:'TEST', event_timestamp_ms:start})).toBeNull();
   expect(creatorLifecycleEvent({...event, environment:'SANDBOX', event_timestamp_ms:start})).toBeNull();
+});
+
+describe('storeOfferEvent (store-only creator codes, migration 20260928160100)', () => {
+  const redeem = { type:'INITIAL_PURCHASE', store:'APP_STORE', environment:'PRODUCTION', id:'ev-sara',
+    app_user_id:'user1', original_transaction_id:'orig-sara', transaction_id:'tx-sara', offer_code:'SARA',
+    product_id:'stash_ai_pro_monthly', period_type:'TRIAL', price:0, price_in_purchased_currency:0, currency:'GBP',
+    purchased_at_ms:start, event_timestamp_ms:start+1000, expiration_at_ms:start+31*DAY };
+
+  test('an App Store custom-code redemption becomes the record_store_offer_event payload', () => {
+    expect(storeOfferEvent(redeem)).toEqual({
+      event_id:'ev-sara', environment:'PRODUCTION', store:'APP_STORE', event_type:'INITIAL_PURCHASE',
+      app_user_id:'user1', original_transaction_id:'orig-sara', product_id:'stash_ai_pro_monthly',
+      offer_code:'SARA', period_type:'TRIAL', price:0, currency:'GBP',
+      purchased_at:'2026-10-01T00:00:00.000Z', event_at:'2026-10-01T00:00:01.000Z', cancel_reason:null,
+    });
+  });
+
+  test('a later event with no offer_code is still offered; the database keys it by subscription', () => {
+    const renewal = { ...redeem, type:'RENEWAL', id:'ev-renew', offer_code:null, period_type:'NORMAL',
+      price:8.49, price_in_purchased_currency:6.99, event_timestamp_ms:start+31*DAY };
+    expect(storeOfferEvent(renewal)).toMatchObject({ event_type:'RENEWAL', offer_code:null, price:6.99, currency:'GBP',
+      original_transaction_id:'orig-sara' });
+    const cancel = { ...redeem, type:'CANCELLATION', id:'ev-cancel', offer_code:undefined, cancel_reason:'UNSUBSCRIBE' };
+    expect(storeOfferEvent(cancel)).toMatchObject({ offer_code:null, cancel_reason:'UNSUBSCRIBE' });
+  });
+
+  test('keeps an anonymous RevenueCat id, Play events and sandbox exactly as sent', () => {
+    expect(storeOfferEvent({ ...redeem, app_user_id:'$RCAnonymousID:abc' })).toMatchObject({ app_user_id:'$RCAnonymousID:abc' });
+    expect(storeOfferEvent({ ...redeem, store:'PLAY_STORE' })).toMatchObject({ store:'PLAY_STORE' });
+    expect(storeOfferEvent({ ...redeem, environment:'SANDBOX' })).toMatchObject({ environment:'SANDBOX' });
+  });
+
+  test('pairs the purchased-currency price with its currency and labels the USD fallback', () => {
+    expect(storeOfferEvent({ ...redeem, price:3.5, price_in_purchased_currency:undefined })).toMatchObject({ price:3.5, currency:'USD' });
+    expect(storeOfferEvent({ ...redeem, price:null, price_in_purchased_currency:null })).toMatchObject({ price:null, currency:null });
+    expect(storeOfferEvent({ ...redeem, price_in_purchased_currency:2.99, currency:undefined })).toMatchObject({ price:2.99, currency:null });
+    expect(storeOfferEvent({ ...redeem, price:Infinity, price_in_purchased_currency:NaN })).toMatchObject({ price:null, currency:null });
+  });
+
+  test('trims the offer code and treats a blank one as none', () => {
+    expect(storeOfferEvent({ ...redeem, offer_code:'  SARA ' })).toMatchObject({ offer_code:'SARA' });
+    expect(storeOfferEvent({ ...redeem, offer_code:'   ' })).toMatchObject({ offer_code:null });
+    expect(storeOfferEvent({ ...redeem, offer_code:42 })).toMatchObject({ offer_code:null });
+  });
+
+  test('drops an unusable purchase time but keeps the event', () => {
+    expect(storeOfferEvent({ ...redeem, purchased_at_ms:undefined })).toMatchObject({ purchased_at:null });
+    expect(storeOfferEvent({ ...redeem, purchased_at_ms:8.64e15 + 1 })).toMatchObject({ purchased_at:null });
+  });
+
+  test.each([
+    { store:'STRIPE' }, { store:undefined }, { id:undefined }, { id:'' }, { type:undefined },
+    { app_user_id:undefined }, { app_user_id:'' }, { original_transaction_id:'' }, { original_transaction_id:undefined },
+    { environment:undefined }, { event_timestamp_ms:undefined }, { event_timestamp_ms:'1700000000000' },
+    { event_timestamp_ms:Infinity }, { event_timestamp_ms:8.64e15 + 1 },
+  ])('returns null when the event cannot be keyed to a store subscription: %j', change => {
+    expect(storeOfferEvent({ ...redeem, ...change })).toBeNull();
+  });
+
+  test('a TRANSFER (no app_user_id, no store) is never offered', () => {
+    expect(storeOfferEvent({ type:'TRANSFER', id:'ev-t', transferred_from:['a'], transferred_to:['b'], event_timestamp_ms:start })).toBeNull();
+  });
 });

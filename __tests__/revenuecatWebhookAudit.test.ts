@@ -144,3 +144,72 @@ test('only a gift suppresses the purchase email; a creator trial is a real subsc
     await handleRevenueCatWebhook(request({ ...payerRenewal, type: 'INITIAL_PURCHASE' }));
     expect(mockEmail).toHaveBeenCalledTimes(1);
 });
+
+describe('store offer code ledger (record_store_offer_event)', () => {
+    const storeCalls = () => mockRpc.mock.calls.filter(c => c[0] === 'record_store_offer_event');
+    const sara = { ...payerRenewal, type: 'INITIAL_PURCHASE', price: 0, offer_code: 'SARA', id: 'ev-sara',
+        transaction_id: 'tx-sara', original_transaction_id: 'orig-sara' };
+    beforeEach(() => {
+        mockState.mockResolvedValue({ isPro: true, productId: 'stash_ai_pro_monthly', expiresAt: new Date(START + MONTH_MS).toISOString() });
+    });
+
+    test('every store event is offered once, after all existing processing', async () => {
+        expect((await handleRevenueCatWebhook(request(sara))).status).toBe(200);
+        expect(storeCalls()).toEqual([['record_store_offer_event', { p: expect.objectContaining({
+            event_id: 'ev-sara', offer_code: 'SARA', original_transaction_id: 'orig-sara', environment: 'PRODUCTION' }) }]]);
+        expect(mockRpc.mock.calls.at(-1)?.[0]).toBe('record_store_offer_event');
+        // A payer with no code is offered too: the database keeps it only for a tracked subscription.
+        mockRpc.mockClear();
+        await handleRevenueCatWebhook(request(payerRenewal));
+        expect(storeCalls()).toEqual([['record_store_offer_event', { p: expect.objectContaining({ event_id: 'ev-payer', offer_code: null }) }]]);
+        // Non-state events and anonymous RevenueCat ids are offered as well.
+        mockRpc.mockClear();
+        await handleRevenueCatWebhook(request({ ...payerRenewal, type: 'SUBSCRIPTION_PAUSED', app_user_id: '$RCAnonymousID:x', id: 'ev-anon' }));
+        expect(storeCalls()).toEqual([['record_store_offer_event', { p: expect.objectContaining({ app_user_id: '$RCAnonymousID:x' }) }]]);
+        expect(mockState).toHaveBeenCalledTimes(2);
+    });
+
+    test('a failing, missing or throwing ledger never changes the response', async () => {
+        for (const outcome of [
+            () => ({ data: null, error: { code: 'PGRST202', message: 'Could not find the function public.record_store_offer_event' } }),
+            () => ({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }),
+            () => { throw new Error('socket hang up'); },
+        ]) {
+            mockRpc.mockImplementation((fn: string) => fn === 'record_store_offer_event' ? outcome() : { data: null, error: null });
+            const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+            const response = await handleRevenueCatWebhook(request(sara));
+            expect(response.status).toBe(200);
+            expect(await response.json()).toEqual({ received: true });
+            expect(warn.mock.calls.map(c => String(c[0]))).toEqual([expect.stringContaining('[store-offer-code]')]);
+            warn.mockRestore();
+        }
+    });
+
+    test('a hung ledger call is abandoned after the timeout and still answers 200', async () => {
+        jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask'] });
+        try {
+            mockRpc.mockImplementation((fn: string) => fn === 'record_store_offer_event' ? new Promise(() => {}) : { data: null, error: null });
+            const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+            let settled = false;
+            const pending = handleRevenueCatWebhook(request(sara)).then((r: Response) => { settled = true; return r; });
+            await jest.advanceTimersByTimeAsync(4999);
+            expect(settled).toBe(false);
+            await jest.advanceTimersByTimeAsync(1);
+            expect((await pending).status).toBe(200);
+            expect(warn).toHaveBeenCalledWith(expect.stringContaining('timed out'), 'ev-sara');
+            warn.mockRestore();
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+
+    test('nothing is offered when the event already failed, or the program is switched off', async () => {
+        mockDbFailure = true;
+        expect((await handleRevenueCatWebhook(request(sara))).status).toBe(503);
+        expect(storeCalls()).toEqual([]);
+        mockDbFailure = false;
+        mockEnv = { CREATOR_PROMOS_ENABLED: 'false' };
+        expect((await handleRevenueCatWebhook(request(sara))).status).toBe(200);
+        expect(storeCalls()).toEqual([]);
+    });
+});
