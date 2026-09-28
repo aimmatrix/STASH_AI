@@ -1,14 +1,15 @@
 import { useFocusEffect } from 'expo-router';
 import { Building2, ChevronRight, Pencil } from 'lucide-react-native';
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, DeviceEventEmitter, StyleSheet, View } from 'react-native';
 import { useAuth } from '../context/AuthContext';
 import { useCurrency } from '../context/CurrencyContext';
 import { formatMoney } from '../constants/Currencies';
+import { requestBalanceCheckInOpen } from '../lib/balanceCheckInEvents';
+import { DASHBOARD_INVALIDATE_EVENT } from '../lib/offlineEvents';
 import { supabase } from '../lib/supabase';
 import { manualWalletFromProfile } from '../lib/walletMath';
 import { getWalletDisplayName, useWalletDisplayName } from '../lib/walletName';
-import { EditWalletModal } from './EditWalletModal';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 
@@ -26,12 +27,11 @@ interface MainAccountCardProps {
 /** The existing wallet is the main account; naming it never adds a balance. */
 export function MainAccountCard({ refreshing = false, onRequestName }: MainAccountCardProps) {
     const { user } = useAuth();
-    const { currencyCode, currencySymbol } = useCurrency();
+    const { currencyCode } = useCurrency();
     const savedName = useWalletDisplayName(user?.id);
     const name = getWalletDisplayName(savedName);
     const [snapshot, setSnapshot] = useState<{ userId: string; balance: number } | null>(null);
     const [error, setError] = useState(false);
-    const [editing, setEditing] = useState(false);
     const balance = snapshot?.userId === user?.id ? snapshot?.balance : null;
 
     const load = useCallback(async () => {
@@ -49,6 +49,13 @@ export function MainAccountCard({ refreshing = false, onRequestName }: MainAccou
 
     useFocusEffect(useCallback(() => { void load(); }, [load]));
     useEffect(() => { if (refreshing) void load(); }, [refreshing, load]);
+    // "Update balance" opens the same root-mounted sheet as Home's balance
+    // row (the daily check-in), which sits over this screen without blurring
+    // it, so the new balance arrives through the save's dashboard refresh.
+    useEffect(() => {
+        const sub = DeviceEventEmitter.addListener(DASHBOARD_INVALIDATE_EVENT, () => { void load(); });
+        return () => sub.remove();
+    }, [load]);
 
     return (
         <View style={styles.card}>
@@ -79,14 +86,11 @@ export function MainAccountCard({ refreshing = false, onRequestName }: MainAccou
                     </Pressable>
                 ) : null}
                 <Pressable style={[styles.action, balance == null && styles.disabled]}
-                    disabled={balance == null || error} onPress={() => setEditing(true)} accessibilityRole="button">
+                    disabled={balance == null || error} onPress={() => requestBalanceCheckInOpen('accounts')} accessibilityRole="button">
                     <Text style={styles.actionText}>Update balance</Text>
                     <ChevronRight size={16} color="#34D399" />
                 </Pressable>
             </View>
-            {balance != null ? <EditWalletModal visible={editing} onClose={() => setEditing(false)}
-                currentBalance={balance} currencyCode={currencyCode} currencySymbol={currencySymbol}
-                onBalanceUpdated={() => void load()} /> : null}
         </View>
     );
 }

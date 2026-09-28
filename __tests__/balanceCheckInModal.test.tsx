@@ -67,10 +67,22 @@ jest.mock('../lib/balanceCheckInSave', () => {
 jest.mock('../lib/walletName', () => ({ getWalletDisplayName: (n: string | null) => n ?? 'Wallet', useWalletDisplayName: () => 'Monzo' }));
 
 import { BalanceCheckInModal } from '../components/BalanceCheckInModal';
+import type { CheckInSource } from '../lib/balanceCheckIn';
+
+/** The text a host Text draws, nested Texts included (styled amounts). */
+function textOf(node: { props: { children?: unknown } }): string {
+    const walk = (child: unknown): string => {
+        if (child == null || typeof child === 'boolean') return '';
+        if (typeof child === 'string' || typeof child === 'number') return String(child);
+        if (Array.isArray(child)) return child.map(walk).join('');
+        return walk((child as { props?: { children?: unknown } }).props?.children);
+    };
+    return walk(node.props.children);
+}
 
 describe('BalanceCheckInModal', () => {
     const onClose = jest.fn();
-    const open = (source: 'plan_card' | 'reminder' | 'link' = 'reminder', suspended = false) =>
+    const open = (source: CheckInSource = 'reminder', suspended = false) =>
         render(<BalanceCheckInModal visible source={source} onClose={onClose} suspended={suspended} />);
 
     beforeEach(() => {
@@ -120,7 +132,9 @@ describe('BalanceCheckInModal', () => {
         await waitFor(() => expect(screen.getByText('Spent since last time')).toBeTruthy());
         expect(mockSave).toHaveBeenCalledWith('u1', 212.4, 'plan_card');
         expect(screen.getByTestId('balance-checkin-change').props.children).toMatch(/17\.60/);
-        expect(screen.getByTestId('balance-checkin-plan-line').props.children).toMatch(/You can spend .*12\.50.* a day until/);
+        expect(textOf(screen.getByTestId('balance-checkin-plan-line'))).toMatch(/You can spend .*12\.50.* a day until/);
+        // Measured from what the save found, not a re-read: 212.40 + 17.60.
+        expect(screen.getByTestId('balance-checkin-from-to').props.children).toMatch(/230.*→.*212\.40/);
         expect(screen.getByText('What was it on?')).toBeTruthy();
         fireEvent.press(screen.getByTestId('balance-checkin-chip-Food'));
         await waitFor(() => expect(onClose).toHaveBeenCalled());
@@ -198,6 +212,42 @@ describe('BalanceCheckInModal', () => {
         open();
         await waitFor(() => expect(mockQuickAdd).toHaveBeenCalled());
         expect(onClose).toHaveBeenCalled();
+    });
+
+    it('sets the main account when opened from its own card on Accounts, even with it empty', async () => {
+        mockTableResult.profiles = { data: { manual_wallet_balance: 0, wallet_balance: 0 }, error: null };
+        mockTableResult.bank_accounts = { data: [{ id: 'b1' }], error: null };
+        open('accounts');
+        await waitFor(() => expect(screen.getByTestId('balance-checkin-account')).toBeTruthy());
+        expect(mockQuickAdd).not.toHaveBeenCalled();
+        expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it('shows how far the balance moved while the user types, before saving', async () => {
+        open();
+        await waitFor(() => expect(screen.getByText(/Last time: .*230/)).toBeTruthy());
+        fireEvent.changeText(screen.getByTestId('balance-checkin-input'), '212.40');
+        expect(textOf(screen.getByTestId('balance-checkin-live-change'))).toMatch(/17\.60\S* less than last time/);
+        expect(screen.queryByText(/Last time: /)).toBeNull();
+        fireEvent.changeText(screen.getByTestId('balance-checkin-input'), '250');
+        expect(textOf(screen.getByTestId('balance-checkin-live-change'))).toMatch(/20\S* more than last time/);
+        fireEvent.changeText(screen.getByTestId('balance-checkin-input'), '230');
+        expect(textOf(screen.getByTestId('balance-checkin-live-change'))).toBe('Same as last time');
+        fireEvent.changeText(screen.getByTestId('balance-checkin-input'), '2424.382424.38');
+        expect(screen.queryByTestId('balance-checkin-live-change')).toBeNull();
+        expect(mockSave).not.toHaveBeenCalled();
+    });
+
+    it('greys last time\'s balance into the empty field', async () => {
+        open();
+        await waitFor(() => expect(screen.getByTestId('balance-checkin-input').props.placeholder).toBe('230'));
+    });
+
+    it('is also what Accounts opens: the old Update balance sheet is gone', () => {
+        const card = fs.readFileSync(path.join(__dirname, '../components/MainAccountCard.tsx'), 'utf8');
+        expect(card).toContain("requestBalanceCheckInOpen('accounts')");
+        expect(card).not.toContain('EditWalletModal');
+        expect(fs.existsSync(path.join(__dirname, '../components/EditWalletModal.tsx'))).toBe(false);
     });
 
     it('names the account it updates when the user also has bank accounts', async () => {

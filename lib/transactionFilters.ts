@@ -51,7 +51,7 @@ export function isLinkedCreditCardRepayment(tx: TransferAwareTransaction): boole
 
 /** True when the row represents a real outflow (negative amount, not a transfer).
  *
- * 'Adjustment' rows are manual balance reconciliations (EditWalletModal), not
+ * 'Adjustment' rows are manual balance reconciliations (the balance check-in), not
  * real spending — the new wallet balance is already stored on the profile, so
  * the row exists only to explain the shift in history. Counting a downward
  * adjustment as spend inflates cycle/monthly spend and zeroes safe-to-spend.

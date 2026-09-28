@@ -32,7 +32,7 @@ describe('isCountableSpend', () => {
         expect(isCountableSpend({ ...repayment, bank_account_id: null })).toBe(true);
     });
 
-    // Regression: a downward "Manual Balance Adjustment" (EditWalletModal) must
+    // Regression: a downward "Manual Balance Adjustment" (a balance reset) must
     // NOT count as spend, or it inflates cycle/monthly spend and zeroes
     // safe-to-spend. Symmetric with isCountableIncome.
     it('excludes manual balance Adjustment rows', () => {

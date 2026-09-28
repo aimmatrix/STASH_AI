@@ -1805,8 +1805,8 @@ export default function DashboardScreen() {
   // "what's in your account now?" as the plan card and the reminder, so a
   // correction counts as today's check-in (streak, reminder stood down) and
   // accounts that onboarded before the plan flow get the check-in on Home.
-  // It replaced a separate "Update balance" sheet (EditWalletModal, still
-  // used on the Accounts screen). Retention plan S4, 2026-09-28.
+  // It replaced a separate "Update balance" sheet (EditWalletModal, since
+  // deleted: Accounts opens this sheet too). Retention plan S4, 2026-09-28.
   const handleEditWallet = useCallback(() => requestBalanceCheckInOpen('home_balance'), []);
   // Another account's balance lives on its own screen; the pencil only ever
   // updates the main account (user report 2026-09-28: a manual account's

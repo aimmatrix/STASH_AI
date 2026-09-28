@@ -44,6 +44,8 @@ export const BALANCE_CHECKIN_UI_STRINGS = [
     'Enter your balance as a number, like 212.40',
     'In your overdraft? Type 0.',
     'Some spends are still saving. Try again in a moment.',
+    '{amount} less than last time',
+    '{amount} more than last time',
 ] as const;
 
 export const BALANCE_CHECKIN_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
@@ -71,6 +73,8 @@ export const BALANCE_CHECKIN_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
         'Enter your balance as a number, like 212.40': 'اكتب رصيدك كرقم، مثل 212.40',
         'In your overdraft? Type 0.': 'رصيدك بالسالب؟ اكتب 0.',
         'Some spends are still saving. Try again in a moment.': 'بعض المصروفات لا تزال قيد الحفظ. حاول مرة أخرى بعد قليل.',
+        '{amount} less than last time': '{amount} أقل من آخر مرة',
+        '{amount} more than last time': '{amount} أكثر من آخر مرة',
     },
     de: {
         'What’s in your account now?': 'Was ist gerade auf deinem Konto?',
@@ -97,6 +101,8 @@ export const BALANCE_CHECKIN_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
         'Enter your balance as a number, like 212.40': 'Gib deinen Kontostand als Zahl ein, z. B. 212,40',
         'In your overdraft? Type 0.': 'Im Dispo? Gib 0 ein.',
         'Some spends are still saving. Try again in a moment.': 'Einige Ausgaben werden noch gespeichert. Versuch es gleich noch einmal.',
+        '{amount} less than last time': '{amount} weniger als letztes Mal',
+        '{amount} more than last time': '{amount} mehr als letztes Mal',
     },
     es: {
         'What’s in your account now?': '¿Qué tienes ahora en tu cuenta?',
@@ -123,6 +129,8 @@ export const BALANCE_CHECKIN_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
         'Enter your balance as a number, like 212.40': 'Escribe tu saldo como un número, por ejemplo 212,40',
         'In your overdraft? Type 0.': '¿En descubierto? Escribe 0.',
         'Some spends are still saving. Try again in a moment.': 'Algunos gastos aún se están guardando. Inténtalo de nuevo en un momento.',
+        '{amount} less than last time': '{amount} menos que la última vez',
+        '{amount} more than last time': '{amount} más que la última vez',
     },
     fr: {
         'What’s in your account now?': 'Combien as-tu sur ton compte en ce moment ?',
@@ -149,6 +157,8 @@ export const BALANCE_CHECKIN_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
         'Enter your balance as a number, like 212.40': 'Saisis ton solde en chiffres, par exemple 212,40',
         'In your overdraft? Type 0.': 'À découvert ? Saisis 0.',
         'Some spends are still saving. Try again in a moment.': 'Certaines dépenses sont encore en cours d’enregistrement. Réessaie dans un instant.',
+        '{amount} less than last time': '{amount} de moins que la dernière fois',
+        '{amount} more than last time': '{amount} de plus que la dernière fois',
     },
     it: {
         'What’s in your account now?': 'Quanto hai sul tuo conto adesso?',
@@ -175,6 +185,8 @@ export const BALANCE_CHECKIN_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
         'Enter your balance as a number, like 212.40': 'Scrivi il tuo saldo come numero, ad esempio 212,40',
         'In your overdraft? Type 0.': 'In scoperto? Scrivi 0.',
         'Some spends are still saving. Try again in a moment.': 'Alcune spese si stanno ancora salvando. Riprova tra un momento.',
+        '{amount} less than last time': '{amount} in meno dell’ultima volta',
+        '{amount} more than last time': '{amount} in più dell’ultima volta',
     },
     nl: {
         'What’s in your account now?': 'Wat staat er nu op je rekening?',
@@ -201,6 +213,8 @@ export const BALANCE_CHECKIN_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
         'Enter your balance as a number, like 212.40': 'Typ je saldo als getal, bijvoorbeeld 212,40',
         'In your overdraft? Type 0.': 'Sta je rood? Typ 0.',
         'Some spends are still saving. Try again in a moment.': 'Sommige uitgaven worden nog opgeslagen. Probeer het zo opnieuw.',
+        '{amount} less than last time': '{amount} minder dan vorige keer',
+        '{amount} more than last time': '{amount} meer dan vorige keer',
     },
     tr: {
         'What’s in your account now?': 'Hesabında şu an ne kadar var?',
@@ -227,5 +241,7 @@ export const BALANCE_CHECKIN_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
         'Enter your balance as a number, like 212.40': 'Bakiyeni sayı olarak yaz, örneğin 212,40',
         'In your overdraft? Type 0.': 'Eksi bakiyede misin? 0 yaz.',
         'Some spends are still saving. Try again in a moment.': 'Bazı harcamalar hâlâ kaydediliyor. Birazdan tekrar dene.',
+        '{amount} less than last time': 'Son seferden {amount} az',
+        '{amount} more than last time': 'Son seferden {amount} fazla',
     },
 };
