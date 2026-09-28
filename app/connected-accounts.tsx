@@ -873,24 +873,6 @@ export default function ConnectedAccountsScreen() {
                                     <Text style={styles.manualCardBtnText}>Connect a bank (Plaid · beta)</Text>
                                 </Pressable>
                             ) : null}
-                            <Pressable
-                                onPress={() => router.push('/credit-card/manual/new' as Href)}
-                                style={styles.manualCardBtn}
-                                accessibilityRole="button"
-                                accessibilityLabel="Track a credit card manually"
-                            >
-                                <CreditCard size={18} color={COLORS.emerald} />
-                                <Text style={styles.manualCardBtnText}>Track a credit card manually</Text>
-                            </Pressable>
-                            <Pressable
-                                onPress={() => router.push('/debit-card/manual/new' as Href)}
-                                style={styles.manualCardBtn}
-                                accessibilityRole="button"
-                                accessibilityLabel="Track a debit card manually"
-                            >
-                                <CreditCard size={18} color={COLORS.emerald} />
-                                <Text style={styles.manualCardBtnText}>Track a debit card manually</Text>
-                            </Pressable>
                             {isBankLinkingEnabled() ? <View style={styles.securityFooter}>
                                 <Text style={styles.securityFooterText}>
                                     Bank linking uses TrueLayer. We never see your bank password.

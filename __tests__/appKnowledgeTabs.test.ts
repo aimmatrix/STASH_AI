@@ -79,7 +79,7 @@ describe('APP KNOWLEDGE tab names', () => {
 
     it('describes bank linking only when the server re-enables Open Banking', () => {
         const off = buildAtlasSystemPrompt({ ...helpTurn, userMessage: 'can I connect my bank account?' });
-        expect(off).toContain('"Track a credit card manually" or "Track a debit card manually"');
+        expect(off).toContain('Connected accounts → "Add another account"');
         const on = buildAtlasSystemPrompt({ ...helpTurn, userMessage: 'can I connect my bank account?', openBankingEnabled: true });
         expect(on).toContain('Tap "Connect a bank"');
         expect(on).not.toContain('no bank linking works in Stash right now');

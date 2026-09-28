@@ -262,7 +262,7 @@ describe('gemini proxy boundary guards', () => {
             expect(source).toContain('openBankingEnabled: OPEN_BANKING_ENABLED,');
             expect(promptSource).toContain('${input.openBankingEnabled === true ? OPEN_BANKING_LINE : NO_OPEN_BANKING_LINE}');
             expect(promptSource).toContain('- BANK LINKING: no bank linking works in Stash right now');
-            expect(promptSource).toContain('"Track a credit card manually" or "Track a debit card manually"');
+            expect(promptSource).toContain('Connected accounts → "Add another account"');
             // The TrueLayer walkthrough exists only in the gated constant.
             expect(source).not.toContain('Tap "Connect a bank"');
             expect(promptSource.split('Tap "Connect a bank"').length - 1).toBe(1);

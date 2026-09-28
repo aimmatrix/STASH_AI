@@ -256,8 +256,11 @@ describe('shipped config and Your accounts (D10)', () => {
 
     it('keeps manual entry, sync and disconnect; connect buttons hide through the getters', () => {
         const src = source('app/connected-accounts.tsx');
-        for (const route of ["'/manual-bank/new'", "'/credit-card/manual/new'", "'/debit-card/manual/new'"]) {
-            expect(src).toContain(route);
+        expect(src).toContain("'/manual-bank/new'");
+        // Bank accounts only: a card spends from its bank account, so a
+        // separate card entry just duplicated the same money.
+        for (const route of ["'/credit-card/manual/new'", "'/debit-card/manual/new'"]) {
+            expect(src).not.toContain(route);
         }
         expect(src).toContain('<MainAccountCard');
         expect(src).toContain('onPress={() => handleSync(conn.id)}');
