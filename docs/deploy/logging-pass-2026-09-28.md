@@ -58,22 +58,32 @@ app.json change, so an OTA to runtime 2.3.0 is compatible. Nothing here has touc
 
 ## You fire, in this order
 
-1. **Nothing server-side is required for the app changes.** One optional server change:
-   `supabase/functions/_shared/atlasPrompt.ts` now tells Atlas the tab bar has no Friends tab.
-   It goes live with the next gemini-proxy deploy (it is in the eval-gated prompt; re-run the
-   Atlas eval before deploying if you deploy it on its own). Until then Atlas may still mention
-   a Friends tab.
-2. **OTA.** The retention session's prepared candidate (`../STASH_AI-retention/dist/ota-ThSmzt`,
-   from e68214a6) does NOT contain this pass or 1953ec76. Do not publish that directory. From
-   main after this lands:
+1. **OTA (prepared, not published).** Candidate: `../STASH_AI-logging/dist/ota-yu2LuF`, prepared
+   on 28 Sep from main 10061eb9 with `npm run ota:prepare -- --platform ios` (runtime 2.3.0, EAS
+   production variables, launch bundle checked, sealed; source maps already in Sentry).
+   `npm run test:release` passed 20/20. It carries everything on main: the first-session change
+   (cd97759f), the balance check-in (25bd4e68), the retention plan (up to 1953ec76) and this pass.
+   It is the only candidate; the retention session deleted its older one.
+   - Cold-launch it on TestFlight build 140 and run the checks in step 3.
+   - Then publish **from `../STASH_AI-logging`**, not STASH_AI-main. The receipt hashes this
+     checkout's app.json, app.config.js and plugins, so a publish from another checkout fails
+     the check:
+     ```bash
+     cd ../STASH_AI-logging
+     ```
+     ```bash
+     npm run ota:publish -- '/Users/ammad/Downloads/Projects/STASH_AI-logging/dist/ota-yu2LuF' 'Logging pass + retention plan + check-in'
+     ```
+   - Keep the `../STASH_AI-logging` worktree until the publish is done.
+2. **gemini-proxy deploy (optional, server).** `supabase/functions/_shared/atlasPrompt.ts` changed:
+   Atlas's app knowledge no longer lists a Friends tab. The OTA does not ship server code, so
+   Atlas keeps describing a Friends tab until gemini-proxy (which imports that file) is
+   deployed. The "Can I afford…" starter itself is client-side and ships with the OTA. The
+   prompt is eval-gated, so re-run the Atlas eval before deploying, and diff the live
+   gemini-proxy against main first (local functions have drifted from live before):
    ```bash
-   npm run test:release
+   supabase functions deploy gemini-proxy --project-ref inilmwnucqhxdnznlidt
    ```
-   ```bash
-   npm run ota:prepare -- --platform ios
-   ```
-   Cold-launch the candidate on TestFlight build 140 and run the checks below, then run the
-   exact `npm run ota:publish` command the preparation prints.
 3. **TestFlight checks for this pass** (plus the retention runbook's):
    - Cold launch twice: the first shows the full splash, the second the short one.
    - Home "Add expense": the sheet opens on the amount; type 3; Save is enabled; save.
