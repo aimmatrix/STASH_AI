@@ -13,6 +13,17 @@ export function accountPagerPages<T extends { kind?: string }>(pages?: T[]): T[]
 export const MAIN_ACCOUNT_PAGE_ID = MAIN_ACCOUNT_ID;
 
 /**
+ * The screen an account page opens: a card's own screen, or the bank account
+ * screen (current and savings, manual or linked), where a manual account's
+ * balance is changed. The main account and the combined page have no screen
+ * of their own (the main account is updated by the check-in).
+ */
+export function accountPageHref(page: { id: string; kind?: string; accountType?: string }): string | null {
+    if (page.kind !== 'account' || page.id === MAIN_ACCOUNT_PAGE_ID) return null;
+    return page.accountType === 'CREDIT_CARD' ? `/credit-card/${page.id}` : `/bank-account/${page.id}`;
+}
+
+/**
  * The main account is an account too. It gets its own page only when the
  * user also has a bank account: a main account alone keeps the plain
  * safe-to-spend hero. Without this page, a main account plus one bank

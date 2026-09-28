@@ -2,7 +2,7 @@ import React from 'react';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { ScrollView } from 'react-native';
 import { BalanceHeader, pagerFootnote, type SafeToSpendPage } from '../components/BalanceHeader';
-import { disambiguateAccountLabels, MAIN_ACCOUNT_PAGE_ID, totalPageNaming, withMainAccountPage } from '../lib/accountPagerPages';
+import { accountPageHref, disambiguateAccountLabels, MAIN_ACCOUNT_PAGE_ID, totalPageNaming, withMainAccountPage } from '../lib/accountPagerPages';
 
 jest.mock('../lib/widgetSnapshot', () => ({ refreshWidgetSnapshot: jest.fn() }));
 beforeEach(() => jest.useFakeTimers());
@@ -89,6 +89,19 @@ it('shows the main account as its own page beside one bank account', () => {
     // The Tide pager page plus its own row under the main account.
     expect(screen.getAllByText('Tide')).toHaveLength(2);
     expect(screen.UNSAFE_getByType(ScrollView).props.scrollEnabled).toBe(true);
+});
+
+describe('accountPageHref', () => {
+    it('opens a card on its card screen and a current or savings account on the account screen', () => {
+        expect(accountPageHref({ id: 'amex', kind: 'account', accountType: 'CREDIT_CARD' })).toBe('/credit-card/amex');
+        expect(accountPageHref({ id: 'tide', kind: 'account', accountType: 'TRANSACTION' })).toBe('/bank-account/tide');
+        expect(accountPageHref({ id: 'isa', kind: 'account', accountType: 'SAVINGS' })).toBe('/bank-account/isa');
+    });
+
+    it('has no screen for the main account or the combined page', () => {
+        expect(accountPageHref({ id: MAIN_ACCOUNT_PAGE_ID, kind: 'account', accountType: 'TRANSACTION' })).toBeNull();
+        expect(accountPageHref({ id: 'total', kind: 'total' })).toBeNull();
+    });
 });
 
 describe('withMainAccountPage', () => {
@@ -228,6 +241,25 @@ describe('other accounts under the main account', () => {
         fireEvent.press(ui.getByText('Show 3 more'));
         expect(ui.getAllByText('Bank E')).toHaveLength(2);
         expect(ui.queryByText('Show 3 more')).toBeNull();
+    });
+
+    // User report 2026-09-28: a manual account's balance "could not be
+    // changed". Home's only pencil updates the main account, so the balance
+    // edit landed there; each other account's row now opens its own screen.
+    it('opens the tapped account, not the main account', () => {
+        const onOpenAccount = jest.fn();
+        const onEditWallet = jest.fn();
+        const ui = render(<BalanceHeader {...props} onEditWallet={onEditWallet} onOpenAccount={onOpenAccount}
+            walletName="Chase" safeToSpendPages={[budgetTotal, main, tide]} />);
+        fireEvent.press(ui.getByRole('button', { name: 'Tide, £794.53' }));
+        expect(onOpenAccount).toHaveBeenCalledWith(expect.objectContaining({ id: 'tide' }));
+        expect(onEditWallet).not.toHaveBeenCalled();
+    });
+
+    it('keeps the rows read-only when there is nowhere to open', () => {
+        const ui = render(<BalanceHeader {...props} walletName="Chase" safeToSpendPages={[budgetTotal, main, tide]} />);
+        expect(ui.queryByRole('button', { name: 'Tide, £794.53' })).toBeNull();
+        expect(ui.queryByRole('button', { name: 'Tide' })).toBeNull();
     });
 
     it('hides every other-account balance when balances are hidden', () => {

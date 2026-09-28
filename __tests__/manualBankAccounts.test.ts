@@ -1,9 +1,48 @@
 import {
     buildManualBankAccountPayload,
     parseMajorToMinor,
+    parseManualBalanceEdit,
     parseOverdraftEar,
     type ManualBankAccountInput,
 } from '../lib/manualBankAccounts';
+
+// A manual current/savings account's balance could not be changed anywhere
+// after it was created (user report 2026-09-28): this is the edit's parser.
+describe('parseManualBalanceEdit', () => {
+    it('reads a plain, symbol, thousands or comma-decimal balance at the currency scale', () => {
+        expect(parseManualBalanceEdit('727.46', 'TRANSACTION', 'GBP')).toEqual({ ok: true, balanceMinor: 72746 });
+        expect(parseManualBalanceEdit(' £1,234.56 ', 'SAVINGS', 'GBP')).toEqual({ ok: true, balanceMinor: 123456 });
+        expect(parseManualBalanceEdit('12,50', 'TRANSACTION', 'EUR')).toEqual({ ok: true, balanceMinor: 1250 });
+        expect(parseManualBalanceEdit('1.500', 'TRANSACTION', 'OMR')).toEqual({ ok: true, balanceMinor: 1500 });
+        expect(parseManualBalanceEdit('0', 'SAVINGS', 'GBP')).toEqual({ ok: true, balanceMinor: 0 });
+    });
+
+    it('keeps an overdrawn current account negative, including the typographic minus', () => {
+        expect(parseManualBalanceEdit('-45.20', 'TRANSACTION', 'GBP')).toEqual({ ok: true, balanceMinor: -4520 });
+        expect(parseManualBalanceEdit('−45.20', 'TRANSACTION', 'GBP')).toEqual({ ok: true, balanceMinor: -4520 });
+        expect(parseManualBalanceEdit('-0', 'TRANSACTION', 'GBP')).toEqual({ ok: true, balanceMinor: 0 });
+    });
+
+    it('reads thousands groups, and refuses "1.250" where it could mean 1,250 or 1.25', () => {
+        expect(parseManualBalanceEdit('1.234,56', 'TRANSACTION', 'EUR')).toEqual({ ok: true, balanceMinor: 123456 });
+        expect(parseManualBalanceEdit('12,500', 'TRANSACTION', 'GBP')).toEqual({ ok: true, balanceMinor: 1250000 });
+        expect(parseManualBalanceEdit('1.250', 'TRANSACTION', 'EUR')).toEqual({ ok: false, error: 'Enter your balance as a number, like 212.40' });
+        expect(parseManualBalanceEdit('1.250', 'TRANSACTION', 'OMR')).toEqual({ ok: true, balanceMinor: 1250 });
+    });
+
+    it('refuses a negative savings balance', () => {
+        expect(parseManualBalanceEdit('-5', 'SAVINGS', 'GBP')).toEqual({ ok: false, error: "A savings balance can't be below 0." });
+    });
+
+    it('refuses anything that is not plainly a number instead of reading a different amount', () => {
+        for (const junk of ['', '   ', '-', 'abc', '12abc', '1e5', '£', '5-', '1.2.3', '1,,5', '1,2,3']) {
+            expect(parseManualBalanceEdit(junk, 'TRANSACTION', 'GBP')).toEqual({
+                ok: false,
+                error: 'Enter your balance as a number, like 212.40',
+            });
+        }
+    });
+});
 
 describe('manual bank account helpers', () => {
     it('scales x100 for GBP (default) and explicit 2-decimal currencies', () => {

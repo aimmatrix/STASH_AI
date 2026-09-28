@@ -9,6 +9,8 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    // Manual account balance edit (app/bank-account/[id]) — 2026-09-28
+    "A savings balance can't be below 0.": "لا يمكن أن يقل رصيد حساب التوفير عن 0.",
     // Sign-up password rules (lib/authValidation), onboarding save step + signup — 2026-09-24
     "Add an uppercase letter": "أضف حرفًا كبيرًا",
     "Add a number": "أضف رقمًا",
@@ -3274,6 +3276,8 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "أنت مدين بمبلغ {amount}",
   },
   "de": {
+    // Manual account balance edit (app/bank-account/[id]) — 2026-09-28
+    "A savings balance can't be below 0.": "Ein Sparguthaben kann nicht unter 0 liegen.",
     // Sign-up password rules (lib/authValidation), onboarding save step + signup — 2026-09-24
     "Add an uppercase letter": "Füge einen Großbuchstaben hinzu",
     "Add a number": "Füge eine Zahl hinzu",
@@ -6544,6 +6548,8 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Du schuldest {amount}",
   },
   "fr": {
+    // Manual account balance edit (app/bank-account/[id]) — 2026-09-28
+    "A savings balance can't be below 0.": "Le solde d’un compte épargne ne peut pas être inférieur à 0.",
     // Sign-up password rules (lib/authValidation), onboarding save step + signup — 2026-09-24
     "Add an uppercase letter": "Ajoute une majuscule",
     "Add a number": "Ajoute un chiffre",
@@ -9815,6 +9821,8 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Tu dois {amount}",
   },
   "es": {
+    // Manual account balance edit (app/bank-account/[id]) — 2026-09-28
+    "A savings balance can't be below 0.": "El saldo de una cuenta de ahorro no puede ser menor que 0.",
     // Sign-up password rules (lib/authValidation), onboarding save step + signup — 2026-09-24
     "Add an uppercase letter": "Añade una letra mayúscula",
     "Add a number": "Añade un número",
@@ -13086,6 +13094,8 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Debes {amount}",
   },
   "it": {
+    // Manual account balance edit (app/bank-account/[id]) — 2026-09-28
+    "A savings balance can't be below 0.": "Il saldo di un conto risparmio non può essere inferiore a 0.",
     // Sign-up password rules (lib/authValidation), onboarding save step + signup — 2026-09-24
     "Add an uppercase letter": "Aggiungi una lettera maiuscola",
     "Add a number": "Aggiungi un numero",
@@ -16356,6 +16366,8 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Devi {amount}",
   },
   "nl": {
+    // Manual account balance edit (app/bank-account/[id]) — 2026-09-28
+    "A savings balance can't be below 0.": "Een spaarsaldo kan niet onder 0 zijn.",
     // Sign-up password rules (lib/authValidation), onboarding save step + signup — 2026-09-24
     "Add an uppercase letter": "Voeg een hoofdletter toe",
     "Add a number": "Voeg een cijfer toe",
@@ -19627,6 +19639,8 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Je moet {amount} betalen",
   },
   "tr": {
+    // Manual account balance edit (app/bank-account/[id]) — 2026-09-28
+    "A savings balance can't be below 0.": "Birikim hesabı bakiyesi 0’ın altında olamaz.",
     // Sign-up password rules (lib/authValidation), onboarding save step + signup — 2026-09-24
     "Add an uppercase letter": "Bir büyük harf ekle",
     "Add a number": "Bir rakam ekle",

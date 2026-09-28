@@ -1,7 +1,7 @@
-import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
-import { ArrowLeft, MoreVertical, Receipt } from 'lucide-react-native';
+import { Stack, useLocalSearchParams } from 'expo-router';
+import { ArrowLeft, MoreVertical, Pencil, Receipt } from 'lucide-react-native';
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, ActivityIndicator, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { Alert, ActivityIndicator, Platform, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from '../../components/Pressable';
 import { Text } from '../../components/Text';
 import { TextInput } from '../../components/TextInput';
@@ -10,11 +10,12 @@ import { BankCardArt } from '../../components/BankCardArt';
 import { CardColorPicker } from '../../components/CardColorPicker';
 import { currencyMinorUnitFactor, type CurrencyCode } from '../../constants/Currencies';
 import { formatBalance, humanizeAccountType } from '../../lib/banking/trueLayer';
-import { parseMajorToMinor, parseOverdraftEar } from '../../lib/manualBankAccounts';
+import { parseMajorToMinor, parseManualBalanceEdit, parseOverdraftEar } from '../../lib/manualBankAccounts';
 import { sanitizeCardColor } from '../../lib/manualCreditCards';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { safeGoBack } from '../../lib/navigation';
 import { emitDashboardInvalidate } from '../../lib/offlineEvents';
+import { flushQueueSafe, getPendingCount } from '../../lib/offlineQueue';
 import { supabase } from '../../lib/supabase';
 import { confirmAction } from '../../lib/webConfirm';
 
@@ -42,6 +43,15 @@ interface BankAccountRow {
     bank_connections?: { institution_name: string | null } | null;
 }
 
+/** The one inline editor open at a time on a manual account. */
+type DetailEditor = 'balance' | 'name';
+
+/** The typed balance, prefilled as it was saved ("794.53", "-45.2"). */
+function minorToDraft(minor: number | null, currency: string): string {
+    if (minor == null) return '';
+    return String(minor / currencyMinorUnitFactor(currency));
+}
+
 interface RecentTransaction {
     id: string;
     amount: number;
@@ -53,7 +63,6 @@ interface RecentTransaction {
 
 export default function BankAccountDetailScreen() {
     const { id } = useLocalSearchParams<{ id: string }>();
-    const router = useRouter();
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [account, setAccount] = useState<BankAccountRow | null>(null);
@@ -63,6 +72,9 @@ export default function BankAccountDetailScreen() {
     const [overdraftLimitDraft, setOverdraftLimitDraft] = useState('');
     const [overdraftEarDraft, setOverdraftEarDraft] = useState('');
     const [overdraftError, setOverdraftError] = useState<string | null>(null);
+    const [editor, setEditor] = useState<DetailEditor | null>(null);
+    const [editorDraft, setEditorDraft] = useState('');
+    const [editorError, setEditorError] = useState<string | null>(null);
 
     const load = useCallback(async () => {
         if (!id) return;
@@ -131,12 +143,98 @@ export default function BankAccountDetailScreen() {
             .eq('id', account.id);
         if (error) {
             setAccount({ ...account, card_color: account.card_color });
+            Alert.alert(translateUiString('Update failed'), error.message);
         } else {
             // The home dashboard shows this account; realtime alone is not guaranteed.
             emitDashboardInvalidate('bank-account-color-updated');
         }
         setSaving(false);
     };
+
+    // A manual account's balance and name are the user's to keep current (a
+    // linked account's come from the bank sync, which would overwrite them).
+    // User report 2026-09-28: the balance could not be changed anywhere after
+    // the account was created.
+    const openEditor = useCallback((next: DetailEditor) => {
+        if (!account?.is_manual) return;
+        setEditingOverdraft(false);
+        setEditorError(null);
+        setEditorDraft(next === 'balance'
+            ? minorToDraft(account.balance_minor, account.currency)
+            : account.account_name ?? '');
+        setEditor(next);
+    }, [account]);
+
+    const closeEditor = useCallback(() => {
+        setEditor(null);
+        setEditorError(null);
+    }, []);
+
+    const saveEditor = useCallback(async () => {
+        if (!account || !editor || saving) return;
+        let patch: Partial<Pick<BankAccountRow, 'balance_minor' | 'account_name'>> & { last_balance_at?: string };
+        if (editor === 'balance') {
+            const parsed = parseManualBalanceEdit(editorDraft, account.account_type, account.currency);
+            if (!parsed.ok) {
+                setEditorError(parsed.error);
+                return;
+            }
+            // Always written, even when it matches the figure on screen: that
+            // figure can be stale (a Siri or widget spend while backgrounded),
+            // and last_balance_at records that the user just confirmed it.
+            patch = { balance_minor: parsed.balanceMinor, last_balance_at: new Date().toISOString() };
+        } else {
+            const name = editorDraft.trim();
+            if (!name) {
+                setEditorError('Please enter a name.');
+                return;
+            }
+            if (name === account.account_name) {
+                closeEditor();
+                return;
+            }
+            patch = { account_name: name };
+        }
+        const previous = account;
+        setSaving(true);
+        setEditorError(null);
+        try {
+            // The balance the user types already includes spends still in the
+            // offline queue, and each one debits this account again when it
+            // flushes (apply_transaction_to_account). Same rule as the main
+            // account's check-in (lib/balanceCheckInSave.ts).
+            if (editor === 'balance' && (await getPendingCount().catch(() => 0)) > 0) {
+                await flushQueueSafe(supabase).catch(() => undefined);
+                if ((await getPendingCount().catch(() => 0)) > 0) {
+                    setEditorError('Some spends are still saving. Try again in a moment.');
+                    return;
+                }
+            }
+            const { data, error } = await supabase
+                .from('bank_accounts')
+                .update(patch)
+                .eq('id', previous.id)
+                .eq('is_manual', true)
+                .select('id');
+            // PostgREST answers an update that matched no row with no error.
+            if (error || !Array.isArray(data) || data.length === 0) {
+                setEditorError(editor === 'balance'
+                    ? 'Couldn’t save your balance. Check your connection and try again.'
+                    : 'Rename failed');
+                return;
+            }
+            // Functional: a pull-to-refresh that landed mid-save is kept.
+            setAccount(current => (current ? { ...current, ...patch } : current));
+            emitDashboardInvalidate(editor === 'balance' ? 'bank-account-balance-updated' : 'bank-account-renamed');
+            closeEditor();
+        } catch {
+            setEditorError(editor === 'balance'
+                ? 'Couldn’t save your balance. Check your connection and try again.'
+                : 'Rename failed');
+        } finally {
+            setSaving(false);
+        }
+    }, [account, closeEditor, editor, editorDraft, saving]);
 
     // Writes overdraft_minor + apr on the manual row — same shape as the
     // card_color update above (optimistic set, revert on error).
@@ -175,6 +273,7 @@ export default function BankAccountDetailScreen() {
         );
         setOverdraftEarDraft(account.apr != null ? String(account.apr) : '');
         setOverdraftError(null);
+        setEditor(null);
         setEditingOverdraft(true);
     }, [account]);
 
@@ -223,25 +322,29 @@ export default function BankAccountDetailScreen() {
                     text: 'Delete',
                     style: 'destructive',
                     onPress: async () => {
+                        setSaving(true);
                         const { error: deleteErr } = await supabase
                             .from('bank_accounts')
                             .delete()
                             .eq('id', acct.id)
                             .eq('is_manual', true);
+                        setSaving(false);
                         if (deleteErr) Alert.alert('Delete failed', deleteErr.message);
                         else {
                             emitDashboardInvalidate('bank-account-deleted');
-                            router.back();
+                            safeGoBack('/connected-accounts');
                         }
                     },
                 },
             ],
         );
-    }, [account, router]);
+    }, [account]);
 
     const openHeaderMenu = useCallback(() => {
         if (!account || !account.is_manual) return;
         Alert.alert('Account', undefined, [
+            { text: 'Update balance', onPress: () => openEditor('balance') },
+            { text: 'Rename', onPress: () => openEditor('name') },
             {
                 text: 'Delete manual account',
                 style: 'destructive',
@@ -249,7 +352,7 @@ export default function BankAccountDetailScreen() {
             },
             { text: 'Cancel', style: 'cancel' },
         ]);
-    }, [account, deleteAccount]);
+    }, [account, deleteAccount, openEditor]);
 
     if (loading || !account) {
         return (
@@ -322,10 +425,75 @@ export default function BankAccountDetailScreen() {
                     badge={account.is_manual ? 'MANUAL' : undefined}
                 />
 
-                <View style={styles.row}>
-                    <Text style={styles.rowLabel}>Balance</Text>
-                    <Text style={styles.rowValue}>{balance}</Text>
-                </View>
+                {editor ? (
+                    <View style={styles.sectionCard}>
+                        <Text style={styles.fieldLabel}>{editor === 'balance' ? 'Your balance' : 'Account name'}</Text>
+                        <TextInput
+                            style={[styles.input, styles.editorInput]}
+                            value={editorDraft}
+                            onChangeText={text => {
+                                setEditorDraft(text);
+                                if (editorError) setEditorError(null);
+                            }}
+                            autoFocus
+                            selectTextOnFocus
+                            autoCorrect={false}
+                            // A current account can be overdrawn, and iOS's decimal pad
+                            // has no minus key.
+                            keyboardType={editor === 'name'
+                                ? 'default'
+                                : account.account_type === 'TRANSACTION'
+                                    ? (Platform.OS === 'ios' ? 'numbers-and-punctuation' : 'numeric')
+                                    : 'decimal-pad'}
+                            returnKeyType="done"
+                            onSubmitEditing={() => void saveEditor()}
+                            placeholder={editor === 'balance' ? '0.00' : translateUiString('Account name')}
+                            placeholderTextColor="#6B7280"
+                            accessibilityLabel={translateUiString(editor === 'balance' ? 'Your balance' : 'Account name')}
+                            translate={false}
+                        />
+                        {editorError ? <Text style={styles.fieldHint}>{editorError}</Text> : null}
+                        <Pressable
+                            style={[styles.editorSave, saving && styles.overdraftBtnDisabled]}
+                            onPress={() => void saveEditor()}
+                            disabled={saving}
+                            accessibilityRole="button"
+                        >
+                            {saving ? (
+                                <ActivityIndicator color="#00130C" />
+                            ) : (
+                                <Text style={styles.overdraftBtnPrimaryText}>{editor === 'balance' ? 'Save balance' : 'Save name'}</Text>
+                            )}
+                        </Pressable>
+                        {!saving ? (
+                            <Pressable onPress={closeEditor} hitSlop={8} style={styles.editorCancel} accessibilityRole="button">
+                                <Text style={styles.editorCancelText}>Cancel</Text>
+                            </Pressable>
+                        ) : null}
+                    </View>
+                ) : null}
+
+                {editor !== 'balance' ? (
+                    account.is_manual ? (
+                        <Pressable
+                            style={styles.row}
+                            onPress={() => openEditor('balance')}
+                            accessibilityRole="button"
+                            accessibilityLabel={`${translateUiString('Update balance')}, ${balance}`}
+                        >
+                            <Text style={styles.rowLabel}>Balance</Text>
+                            <View style={styles.rowFigure}>
+                                <Text translate={false} style={[styles.rowValue, (account.balance_minor ?? 0) < 0 && { color: COLORS.rose }]}>{balance}</Text>
+                                <Pencil size={14} color="#64748B" />
+                            </View>
+                        </Pressable>
+                    ) : (
+                        <View style={styles.row}>
+                            <Text style={styles.rowLabel}>Balance</Text>
+                            <Text translate={false} style={styles.rowValue}>{balance}</Text>
+                        </View>
+                    )
+                ) : null}
                 <View style={styles.row}>
                     <Text style={styles.rowLabel}>Type</Text>
                     <Text style={styles.rowValue}>{accountTypeLabel}</Text>
@@ -474,7 +642,10 @@ export default function BankAccountDetailScreen() {
 
                 {account.is_manual ? (
                     <View style={styles.actionsBlock}>
-                        <Pressable style={styles.actionRow} onPress={deleteAccount}>
+                        <Pressable style={[styles.actionRow, styles.actionRowDivider]} onPress={() => openEditor('name')} disabled={saving}>
+                            <Text style={styles.actionText}>Rename</Text>
+                        </Pressable>
+                        <Pressable style={styles.actionRow} onPress={deleteAccount} disabled={saving}>
                             <Text style={[styles.actionText, { color: COLORS.rose }]}>Delete manual account</Text>
                         </Pressable>
                     </View>
@@ -516,6 +687,19 @@ const styles = StyleSheet.create({
     },
     rowLabel: { color: COLORS.textMuted, fontSize: 13, fontFamily: 'Inter_500Medium' },
     rowValue: { color: COLORS.text, fontSize: 15, fontWeight: '700', fontFamily: 'Inter_600SemiBold' },
+    rowFigure: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    editorInput: { marginTop: 8, fontSize: 18 },
+    editorSave: {
+        marginTop: 12,
+        minHeight: 48,
+        borderRadius: 12,
+        backgroundColor: COLORS.emerald,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    editorCancel: { alignSelf: 'center', paddingVertical: 10 },
+    editorCancelText: { color: COLORS.textMuted, fontSize: 14, fontFamily: 'Inter_500Medium' },
+    actionRowDivider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: COLORS.border },
     rowValueMuted: { color: COLORS.textMuted, fontSize: 15, fontWeight: '600', fontFamily: 'Inter_600SemiBold' },
     sectionCard: {
         backgroundColor: COLORS.surface,

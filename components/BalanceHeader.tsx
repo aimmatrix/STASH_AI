@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { ChevronDown, Eye, EyeOff, Minus, Pencil, TrendingDown, TrendingUp } from 'lucide-react-native';
+import { ChevronDown, ChevronRight, Eye, EyeOff, Minus, Pencil, TrendingDown, TrendingUp } from 'lucide-react-native';
 import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { accountPagerPages, disambiguateAccountLabels, MAIN_ACCOUNT_PAGE_ID } from '../lib/accountPagerPages';
 import { AccessibilityInfo, Animated, Easing, NativeScrollEvent, NativeSyntheticEvent, Platform, ScrollView, StyleSheet, View } from 'react-native';
@@ -199,6 +199,9 @@ interface BalanceHeaderProps {
     dailyBudget?: number;
     currencyCode: string;
     onEditWallet: () => void;
+    /** Opens another account's own screen from its "Other accounts" row,
+     *  where its balance is edited. Rows are read-only without it. */
+    onOpenAccount?: (page: SafeToSpendPage) => void;
     totalDebt?: number;
     /** Money sitting in Pots (goals) — rendered as the card's last row when > 0. */
     lockedInPots?: number;
@@ -275,6 +278,7 @@ const BalanceHeaderImpl = ({
     dailyBudget,
     currencyCode,
     onEditWallet,
+    onOpenAccount,
     totalDebt = 0,
     lockedInPots,
     yesterdaySafeToSpend,
@@ -879,23 +883,39 @@ const BalanceHeaderImpl = ({
                 ) : null}
             </View>
             {/* Every other account in its own card, so the main account's
-                total above never looks like it includes them. Read-only:
-                each account's own page in the pager is where it lives. */}
+                total above never looks like it includes them. Each row opens
+                that account's own screen, where its balance is changed (the
+                pencil above only ever updates the main account). */}
             {otherAccounts.length ? (
                 <View style={styles.otherAccounts}>
                     <Text style={styles.otherAccountsTitle}>Other accounts</Text>
                     <View style={[styles.walletCard, styles.otherAccountsCard]}>
-                        {visibleOtherAccounts.map((acc, idx) => (
-                            <View key={acc.id} style={[styles.walletRow, idx < visibleOtherAccounts.length - 1 || hiddenOtherCount > 0 ? styles.walletRowDivider : null]}>
-                                <Text translate={false} style={styles.walletLabel} numberOfLines={1}>{acc.label}</Text>
-                                {isBalanceHidden ? <HiddenAmount currencyCode={currencyCode} variant="inline" /> : (
-                                    <Text translate={false} numberOfLines={1}
-                                        style={[styles.walletSecondary, acc.isNegativeBalance ? { color: RING_OVERDRAWN } : null]}>
-                                        {otherAccountFigure(acc)}
-                                    </Text>
-                                )}
-                            </View>
-                        ))}
+                        {visibleOtherAccounts.map((acc, idx) => {
+                            const rowStyle = [styles.walletRow, idx < visibleOtherAccounts.length - 1 || hiddenOtherCount > 0 ? styles.walletRowDivider : null];
+                            const content = (
+                                <>
+                                    <Text translate={false} style={styles.walletLabel} numberOfLines={1}>{acc.label}</Text>
+                                    <View style={styles.walletFigure}>
+                                        {isBalanceHidden ? <HiddenAmount currencyCode={currencyCode} variant="inline" /> : (
+                                            <Text translate={false} numberOfLines={1}
+                                                style={[styles.walletSecondary, acc.isNegativeBalance ? { color: RING_OVERDRAWN } : null]}>
+                                                {otherAccountFigure(acc)}
+                                            </Text>
+                                        )}
+                                        {onOpenAccount ? <ChevronRight size={16} color="#64748B" /> : null}
+                                    </View>
+                                </>
+                            );
+                            return onOpenAccount ? (
+                                <Pressable key={acc.id} onPress={() => onOpenAccount(acc)} style={rowStyle}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={isBalanceHidden ? acc.label : `${acc.label}, ${otherAccountFigure(acc)}`}>
+                                    {content}
+                                </Pressable>
+                            ) : (
+                                <View key={acc.id} style={rowStyle}>{content}</View>
+                            );
+                        })}
                         {hiddenOtherCount > 0 ? (
                             <Pressable onPress={() => setShowAllAccounts(true)} style={styles.walletRow} accessibilityRole="button">
                                 <Text translate={false} style={styles.walletLabel}>

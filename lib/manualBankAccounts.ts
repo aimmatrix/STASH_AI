@@ -75,6 +75,44 @@ export function parseOverdraftEar(value: string): number | null {
     return Math.round(parsed * 100) / 100;
 }
 
+export type ManualBalanceEdit =
+    | { ok: true; balanceMinor: number }
+    | { ok: false; error: string };
+
+/**
+ * The balance typed on a manual account's own screen. A current account can
+ * be overdrawn, so a leading minus is kept ("-45.20", or the typographic
+ * "−45.20" some keyboards insert); a savings account never goes below 0.
+ * Anything that is not plainly a number ("12abc", "1e5") is refused rather
+ * than read as a different amount. Errors are i18n source strings.
+ */
+export function parseManualBalanceEdit(
+    text: string,
+    accountType: string | null | undefined,
+    currency: string,
+): ManualBalanceEdit {
+    const cleaned = text.trim().replace(/−/g, '-').replace(/[£$€¥₹\s]/g, '');
+    // Digits, optional thousands groups ("1,234" / "1.234"), one decimal part.
+    // "1.2.3" or "1,,5" would otherwise parse as a different amount.
+    if (!/^-?(?:\d+|\d{1,3}(?:,\d{3})+|\d{1,3}(?:\.\d{3})+)(?:[.,]\d+)?$|^-?[.,]\d+$/.test(cleaned)) {
+        return { ok: false, error: 'Enter your balance as a number, like 212.40' };
+    }
+    // "1.250" is 1,250 to a German, Dutch or Turkish user and 1.25 to
+    // parseMoneyInput. Only a 3-decimal currency (OMR) can mean it as decimals.
+    if (/^-?\d{1,3}(?:\.\d{3})+$/.test(cleaned) && currencyMinorUnitFactor(currency) < 1000) {
+        return { ok: false, error: 'Enter your balance as a number, like 212.40' };
+    }
+    const balanceMinor = parseMajorToMinor(cleaned, currency as CurrencyCode);
+    if (balanceMinor == null) {
+        return { ok: false, error: 'Enter your balance as a number, like 212.40' };
+    }
+    if (balanceMinor < 0 && accountType !== 'TRANSACTION') {
+        return { ok: false, error: "A savings balance can't be below 0." };
+    }
+    // "-0" would otherwise be stored as -0 and read back as overdrawn.
+    return { ok: true, balanceMinor: balanceMinor === 0 ? 0 : balanceMinor };
+}
+
 export function manualBankExternalId(userId: string): string {
     return `manual-bank-${userId}-${Date.now()}`;
 }

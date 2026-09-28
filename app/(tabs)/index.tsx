@@ -47,7 +47,8 @@ import { DashboardEditRow } from '../../components/DashboardEditRow';
 import { ActivityModal } from '../../components/ActivityModal';
 import { AIWhisper, AIWhisperRef } from '../../components/AIWhisper';
 import { CoinFlipSpinner } from '../../components/animations/CoinFlipSpinner';
-import { BalanceHeader } from '../../components/BalanceHeader';
+import { BalanceHeader, type SafeToSpendPage } from '../../components/BalanceHeader';
+import { accountPageHref } from '../../lib/accountPagerPages';
 import { BankImportScreen } from '../../components/BankImportScreen';
 import { CategoryBudgetProgress } from '../../components/CategoryBudgetProgress';
 import { EditBudgetModal } from '../../components/EditBudgetModal';
@@ -1986,6 +1987,13 @@ export default function DashboardScreen() {
   // It replaced a separate "Update balance" sheet (EditWalletModal, still
   // used on the Accounts screen). Retention plan S4, 2026-09-28.
   const handleEditWallet = useCallback(() => requestBalanceCheckInOpen('home_balance'), []);
+  // Another account's balance lives on its own screen; the pencil only ever
+  // updates the main account (user report 2026-09-28: a manual account's
+  // balance "could not be changed", the edit landed on the main account).
+  const handleOpenAccount = useCallback((page: SafeToSpendPage) => {
+    const href = accountPageHref(page);
+    if (href) router.push(href as Href);
+  }, [router]);
   const handleOpenBudgetModal = useCallback(() => setBudgetModalVisible(true), []);
   // Money personality is an UNPROVEN feature (lib/featureGates): its route
   // still works for anyone who has one, but nothing on the dashboard pushes to
@@ -2807,6 +2815,7 @@ export default function DashboardScreen() {
                 dailyBudget={dailyBudget}
                 currencyCode={currencyCode}
                 onEditWallet={handleEditWallet}
+                onOpenAccount={handleOpenAccount}
                 totalDebt={data.totalDebt}
                 lockedInPots={data.totalLocked}
                 yesterdaySafeToSpend={data.yesterdaySafeToSpend}
