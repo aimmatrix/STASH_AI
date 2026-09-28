@@ -179,4 +179,19 @@ select count(*) filter (where rc_active) kept, count(*) filter (where reverted_a
 
 ## OTA
 
-See the release note at the end of this file once the candidate is prepared.
+- **Candidate:** `ota-x9NyzZ`, prepared (NOT published) on 28 Sep ~01:48 BST from main **f87cdd82** with `npm run ota:prepare -- --platform ios`. `test:release` passed 20/20 and the source maps are on Sentry.
+- **What's in it:** everything in the previous candidates, which are the logging pass (10061eb9), the retention work and the Q4 monetisation (7cac0864), plus this offer. The offer shows nothing until step 2's metadata exists.
+- **Runtime 2.3.0 only.** Nothing in `package.json`, `app.json`, `eas.json`, plugins or native code has changed since build 140 (097f23a2).
+- **Before publishing, check on a release build:**
+  - cold launch;
+  - sign-in;
+  - the paywall shows monthly and yearly with "Start 7-Day Free Trial";
+  - the dashboard is normal.
+- **Publish** from this worktree, because the receipt is tied to its checkout:
+
+```bash
+cd /Users/ammad/Downloads/Projects/STASH_AI-promo-offer
+npm run ota:publish -- '/Users/ammad/Downloads/Projects/STASH_AI-promo-offer/dist/ota-x9NyzZ' '<release message>'
+```
+
+It supersedes `ota-wY9ikJ` (../STASH_AI-q4), `ota-yu2LuF` (../STASH_AI-logging) and `ota-ThSmzt` (../STASH_AI-retention). Publish only this one.
