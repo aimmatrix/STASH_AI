@@ -110,3 +110,28 @@ describe('settleNearbyFreeTry', () => {
         expect(settleNearbyFreeTry(null, false)).toEqual({ refund: false, reportSpent: false });
     });
 });
+
+describe('gemini-proxy wiring guards (review 2026-09-28)', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const fs = require('fs') as typeof import('fs');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const path = require('path') as typeof import('path');
+    const src = fs.readFileSync(path.join(__dirname, '../supabase/functions/gemini-proxy/index.ts'), 'utf8');
+
+    it('never gives an anonymous session the free try (checked before the peek)', () => {
+        const anon = src.indexOf("authContext.user.is_anonymous === true");
+        const peek = src.indexOf(".eq('action', NEARBY_FREE_TRY_ACTION)");
+        expect(anon).toBeGreaterThan(-1);
+        expect(peek).toBeGreaterThan(anon);
+    });
+
+    it('caps free tries per hashed IP after the consume and refunds when over', () => {
+        const consume = src.indexOf(".rpc('consume_free_try'");
+        const ip = src.indexOf('`nearby-ip:${await hashIpForRateLimit(');
+        const loop = src.indexOf('[NEARBY_FREE_TRY_LOOP_WINDOW]');
+        expect(consume).toBeGreaterThan(-1);
+        expect(ip).toBeGreaterThan(consume);
+        expect(loop).toBeGreaterThan(ip);
+        expect(src.slice(ip, loop)).toMatch(/if \(ipLimited\) \{\s*await refund\(\);\s*return 'unavailable';/);
+    });
+});

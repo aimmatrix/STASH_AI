@@ -596,15 +596,18 @@ export default function Chat() {
     // A free user gets ONE free Nearby search (lib/freeTries.ts). While it is
     // left, their pin works like Pro's; once spent (or unknown: null tries),
     // the pin is locked and opens the paywall, exactly as before.
-    const { tries: freeTries, refresh: refreshFreeTries, markSpent: markFreeTrySpent } = useFreeTries(persona === 'atlas' && isPro === false);
+    const { tries: freeTries, loading: freeTriesLoading, refresh: refreshFreeTries, markSpent: markFreeTrySpent } = useFreeTries(persona === 'atlas' && isPro === false);
     const nearbyFreeTry = isPro === false && (freeTries?.nearby ?? 0) > 0;
+    // A free user turns the pin on themselves, in this screen. The saved
+    // toggle is per device (a Pro period, another account), so on its own it
+    // never sends a free user's location or spends their try.
+    const [freeNearbyOptIn, setFreeNearbyOptIn] = useState(false);
+    const nearbyFreeLive = nearbyFreeTry && freeNearbyOptIn;
     // Ref twin for executeSend, same reason as nearbyEnabledRef above.
     const nearbyFreeTryRef = useRef(false);
-    nearbyFreeTryRef.current = nearbyFreeTry;
-    // Nearby is only live for Pro or a free try; a saved toggle (from a Pro
-    // period, or another account on this device) never switches it on for a
-    // free user without one.
-    const nearbyActive = nearbyEnabled && (isPro === true || nearbyFreeTry);
+    nearbyFreeTryRef.current = nearbyFreeLive;
+    // Nearby is only live for Pro or a free try the user switched on here.
+    const nearbyActive = nearbyEnabled && (isPro === true || nearbyFreeLive);
     const showNearbyTryPill = isPro === false && freeTries?.nearby === 1;
     // Halal-only food search preference (profiles.dietary_halal). A REF, not
     // state: executeSend is captured by the sendMessage useCallback, so state
@@ -769,6 +772,7 @@ export default function Chat() {
     // the saved toggle), so the pin locks and the next tap opens the paywall.
     const endNearbyFreeTry = useCallback(() => {
         nearbyFreeTryRef.current = false;
+        setFreeNearbyOptIn(false);
         nearbyEnabledRef.current = false;
         setNearbyEnabled(false);
         AsyncStorage.setItem(ATLAS_NEARBY_ENABLED_KEY, 'false').catch(() => { /* non-fatal */ });
@@ -3773,13 +3777,20 @@ export default function Chat() {
         // Entitlement not resolved yet — ignore the tap rather than flashing
         // the paywall at a user who may well be Pro.
         if (isPro === null) return;
+        // Same for a free user whose free tries are still loading: the pin
+        // shows no lock yet, so a tap must not open the paywall either.
+        if (isPro === false && freeTriesLoading) return;
         if (isPro === false && !nearbyFreeTry) {
             openProSheet('nearbyRecommendations');
             return;
         }
-        if (nearbyEnabled) {
+        // What the pin SHOWS decides on/off: a free user's saved toggle alone
+        // renders as off, so their tap turns Nearby on rather than off.
+        if (isPro === true ? nearbyEnabled : nearbyActive) {
             setNearbyEnabled(false);
             nearbyEnabledRef.current = false;
+            setFreeNearbyOptIn(false);
+            nearbyFreeTryRef.current = false;
             try { await AsyncStorage.setItem(ATLAS_NEARBY_ENABLED_KEY, 'false'); } catch { /* non-fatal */ }
             return;
         }
@@ -3799,12 +3810,16 @@ export default function Chat() {
             }
             setNearbyEnabled(true);
             nearbyEnabledRef.current = true;
+            if (isPro === false) {
+                setFreeNearbyOptIn(true);
+                nearbyFreeTryRef.current = true;
+            }
             try { await AsyncStorage.setItem(ATLAS_NEARBY_ENABLED_KEY, 'true'); } catch { /* non-fatal */ }
             if (user?.id) void maybeOfferHalalPreference(user.id, (enabled) => { halalOnlyRef.current = enabled; });
         } finally {
             setNearbyRequesting(false);
         }
-    }, [isPro, nearbyFreeTry, nearbyEnabled, nearbyRequesting, user?.id, openProSheet]);
+    }, [isPro, freeTriesLoading, nearbyFreeTry, nearbyActive, nearbyEnabled, nearbyRequesting, user?.id, openProSheet]);
 
     // Atlas check-in — cheaper swaps for what the user told us they buy. Same
     // contract as PlacesCard/FindMoneyCard: rendered from the validated server
@@ -4745,7 +4760,7 @@ export default function Chat() {
                             handleNearbyTogglePress, so an unlocked-looking pin
                             can't leak the feature. A free user with their one
                             free try left gets an unlocked pin. */}
-                        {isPro === false && !nearbyFreeTry && !nearbyRequesting && (
+                        {isPro === false && !nearbyFreeTry && !freeTriesLoading && !nearbyRequesting && (
                             <View style={styles.nearbyLockBadge}>
                                 <Lock size={9} color="#0B0F14" strokeWidth={3} />
                             </View>

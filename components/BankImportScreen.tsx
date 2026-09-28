@@ -249,7 +249,7 @@ export function BankImportScreen() {
     const [loadingPro, setLoadingPro] = useState(true);
     // Free statement scans left, from the server (lib/freeTries.ts). Null =
     // unknown, which keeps the old "First scans are free" note.
-    const { tries: freeTries, refresh: refreshFreeTries } = useFreeTries(isPro === false);
+    const { tries: freeTries, loading: freeTriesLoading, refresh: refreshFreeTries } = useFreeTries(isPro === false);
 
     const [isAnalyzing, setIsAnalyzing] = useState(false);
     const [analysisStage, setAnalysisStage] = useState(0);
@@ -1749,7 +1749,7 @@ export function BankImportScreen() {
                         {isPro === false && freeScanLabel !== null && (
                             <Text style={styles.freeScanNote} translate={false}>{freeScanLabel}</Text>
                         )}
-                        {isPro === false && freeTries === null && !scannedBefore && (
+                        {isPro === false && freeTries === null && !freeTriesLoading && !scannedBefore && (
                             <Text style={styles.freeScanNote}>First scans are free — no card needed.</Text>
                         )}
                     </>

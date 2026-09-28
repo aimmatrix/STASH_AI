@@ -1531,6 +1531,10 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                         const nearbyIsPro = await reconcileProEntitlement(authContext.serviceClient, authContext.user.id);
                         if (nearbyIsPro) {
                             nearbyMode = 'on';
+                        } else if (authContext.user.is_anonymous === true) {
+                            // Anonymous sessions can be minted in bulk; the one
+                            // free try belongs to a real account.
+                            nearbyMode = 'upsell';
                         } else {
                             // PEEK only: the try is consumed when find_nearby_food
                             // actually runs, so an unrelated question with the pin
@@ -1761,6 +1765,25 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                             }
                         };
                         freeNearby.refund = refund;
+                        // Per-address ceiling, same pattern as the free scan's
+                        // scan-ip bucket: one try per account is only a cap when
+                        // accounts are not scripted in bulk. Salted hash, no raw
+                        // IP stored. Over the limit (or the limiter down), the try
+                        // is handed back and this search reports unavailable.
+                        const nearbyIp = rateLimitKeyForIp(clientIpFrom(req.headers) ?? 'unknown');
+                        const ipLimited = await assertUserRateLimit(
+                            authContext.serviceClient,
+                            `nearby-ip:${await hashIpForRateLimit(nearbyIp, await rateLimitIpSalt())}`,
+                            [
+                                { bucket: 'ai:nearby:free-ip:hour', limit: 10, windowSecs: 3600 },
+                                { bucket: 'ai:nearby:free-ip:day', limit: 30, windowSecs: 24 * 3600 },
+                            ],
+                            getCorsHeaders(req),
+                        );
+                        if (ipLimited) {
+                            await refund();
+                            return 'unavailable';
+                        }
                         // Counts only allowed tries: bounds the refund-on-nothing loop.
                         const loopLimited = await assertUserRateLimit(
                             authContext.serviceClient,

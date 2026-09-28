@@ -41,6 +41,8 @@ export async function fetchFreeTries(): Promise<FreeTries | null> {
 export interface FreeTriesState {
     /** Null while loading, when disabled, or when the server can't say. */
     tries: FreeTries | null;
+    /** True until the first read for this user settles (tries is null meanwhile). */
+    loading: boolean;
     /** Re-read from the server. Resolves to what it read (null on failure). */
     refresh: () => Promise<FreeTries | null>;
     /** The server just spent this try: show 0 at once, before the re-read lands. */
@@ -90,6 +92,7 @@ export function useFreeTries(enabled: boolean): FreeTriesState {
             : prev));
     }, []);
 
-    const tries = userId && settled && settled.userId === userId ? settled.tries : null;
-    return { tries, refresh, markSpent };
+    const isSettled = !!userId && !!settled && settled.userId === userId;
+    const tries = isSettled ? settled.tries : null;
+    return { tries, loading: !!userId && !isSettled, refresh, markSpent };
 }
