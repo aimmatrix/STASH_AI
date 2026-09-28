@@ -30,7 +30,10 @@ interface FeatureFlags {
      *  alongside TrueLayer. Stays false in production until the integration is
      *  deployed + commercial/production access is confirmed. `isEnableBankingEnabled()`
      *  additionally forces it ON in __DEV__ so it can be exercised in the
-     *  simulator without flipping the OTA flag. */
+     *  simulator without flipping the OTA flag.
+     *  Before turning it on for users: its "Disconnect" (app/connected-accounts.tsx)
+     *  deletes bank_connections client-side, which is SELECT-only, so it always
+     *  fails. It needs a server route first (__tests__/bankAccountClientWritesGuard.test.ts). */
     enableBanking: boolean;
     /** Salt Edge (FCA AISP #822499) "Connect a bank" flow — Test-access
      *  request submitted 2026-08-31, awaiting Salt Edge's manual review.
