@@ -24,6 +24,7 @@ import { fetchFinancialPersonality, fetchPersonalityDrift } from '../lib/financi
 import {
     buildRestructureProposal,
     computeMonthlyGoalContribution,
+    fillReasonPart,
     obligationBudgetCategory,
     type GoalLite,
     type RestructureProposal,
@@ -41,6 +42,12 @@ interface Props {
     goals: GoalLite[];
     currencySymbol: string;
     onApply: (proposedLimits: Record<string, number>, rationale: string) => void;
+}
+
+/** Changes the editor will show: it fills whole amounts, so a pennies-only
+ *  delta is not a change anyone can see. */
+function visibleChangeCount(p: RestructureProposal): number {
+    return p.proposals.filter((c) => Math.round(c.proposed) !== Math.round(c.current)).length;
 }
 
 export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ currentBudgets, monthlyIncome, goals, currencySymbol, onApply }: Props) {
@@ -168,7 +175,7 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
                 setDismissed(false);
                 setProposal(p);
                 if (appearing) Analytics.budgetRebalanceShown({
-                    change_count: p.proposals.length,
+                    change_count: visibleChangeCount(p),
                     bills_covered: p.billsCovered,
                     goals_covered: p.goalsCovered,
                 });
@@ -185,9 +192,7 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
 
     if (!visible) return null;
 
-    // Count what the editor will show as different: it fills whole amounts, so
-    // a pennies-only delta is not a change the user can see.
-    const changeCount = proposal.proposals.filter((p) => Math.round(p.proposed) !== Math.round(p.current)).length;
+    const changeCount = visibleChangeCount(proposal);
     // With no budget yet every category is new, so "N changes" would say nothing.
     const title = translateUiString(proposal.noBudget ? 'Your budget is ready' : 'Rebalance your budget');
     const value = proposal.noBudget || changeCount === 0
@@ -199,13 +204,18 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
     // Opening the review counts as acting on it: snooze for a long rest so it
     // doesn't re-nag from a residual rounding delta after the budget is saved.
     const handleApply = () => {
-        Analytics.budgetRebalanceReviewed({ change_count: proposal.proposals.length });
+        Analytics.budgetRebalanceReviewed({ change_count: changeCount });
         if (user) {
             localSnooze.current = { userId: user.id, until: Date.now() + APPLY_SNOOZE_MS };
             void snoozeRebalance(user.id, APPLY_SNOOZE_MS);
         }
         setDismissed(true);
-        onApply(proposal.proposedLimits, proposal.reason);
+        // Each sentence is translated before its amount goes in: a filled-in
+        // string never matches a translation.
+        const rationale = proposal.reasonParts
+            .map((part) => fillReasonPart(part, translateUiString(part.text)))
+            .join(' ');
+        onApply(proposal.proposedLimits, rationale);
     };
 
     return (
@@ -213,6 +223,9 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
             icon={Scale}
             title={title}
             value={value}
+            // A second line only for a problem: a plan whose essentials cost
+            // more than comes in must not look like a routine tidy-up.
+            detail={proposal.overIncome ? translateUiString('Your costs are more than your income.') : null}
             onPress={handleApply}
             testID="budget-rebalance-row"
         />

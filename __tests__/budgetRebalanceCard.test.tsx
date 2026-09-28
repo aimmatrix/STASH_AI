@@ -1,7 +1,7 @@
 import React from 'react';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { BudgetRebalanceCard } from '../components/BudgetRebalanceCard';
-import { buildRestructureProposal } from '../lib/budgetRestructure';
+import { buildRestructureProposal, REBALANCE_REASONS } from '../lib/budgetRestructure';
 import { Analytics } from '../lib/analytics';
 
 const mockRpc = jest.fn();
@@ -56,8 +56,10 @@ jest.mock('../lib/budgetRebalanceSnooze', () => ({
     isRebalanceSnoozed: (until: number, now: number) => until > now,
     snoozeRebalance: jest.fn(async (_userId: string, duration: number) => { mockSnoozeUntil = Date.now() + duration; }),
 }));
+// English unless a test swaps in a few translations.
+let mockDictionary: Record<string, string> = {};
 jest.mock('../lib/i18n/translationStore', () => ({
-    translateUiString: (text: string) => text,
+    translateUiString: (text: string) => mockDictionary[text] ?? text,
     fillTokens: (template: string, vars: Record<string, string>) =>
         Object.entries(vars).reduce((acc, [token, value]) => acc.split(token).join(value), template),
     getActiveTranslationLanguage: () => 'en', subscribeActiveLanguage: () => () => {},
@@ -89,7 +91,10 @@ beforeEach(() => {
     mockRpc.mockResolvedValue({ data: { obligations: [] }, error: null });
     mockConvert.mockResolvedValue(null);
 });
-afterEach(() => jest.restoreAllMocks());
+afterEach(() => {
+    jest.restoreAllMocks();
+    mockDictionary = {};
+});
 
 it('passes complete-month sample counts and the selected currency into the real proposal engine', async () => {
     const provisional = [{ category: 'Food', mean_monthly: 900, sample_count: 0 }];
@@ -157,7 +162,7 @@ it('does not promise bill coverage when an obligation cannot be converted', asyn
     expect(ui.queryByTestId('budget-rebalance-row')).toBeNull();
 });
 
-it('shows the forecast separately from the constrained limits and applies the forecast-based proposal', async () => {
+it('applies the forecast-based limits with a plain explanation', async () => {
     const targetMonth = new Date().toISOString().slice(0, 7);
     const forecast = { target_month: targetMonth, expected_amount: 750, lower_amount: 650, upper_amount: 850,
         method: 'trend', confidence: 'medium', sample_months: 3, backtest_mae: null };
@@ -172,10 +177,11 @@ it('shows the forecast separately from the constrained limits and applies the fo
     fireEvent.press(ui.getByTestId('budget-rebalance-row'));
     expect(onApply).toHaveBeenCalledTimes(1);
     const [limits, rationale] = onApply.mock.calls[0];
+    // The forecast reaching the editor is proven by the LIMITS, not the wording:
+    // forecast ranges and model names no longer show in the reason text.
     expect(limits).toMatchObject({ Food: 750 });
-    expect(rationale).toMatch(/expected tracked spending is about £750/);
-    expect(rationale).toMatch(/Food: £750 \(estimated range £650–£850; recent trend\)/);
-    expect(rationale).toMatch(/Suggested limits account for your income/);
+    expect(rationale).not.toMatch(/estimated range|recent trend|seasonal pattern|Forecast confidence|Suggested limits/);
+    expect(rationale).toContain('Built from how you spend, with room for your bills and goals.');
 });
 
 it('does not claim to cover bills when forecast essentials exceed income', async () => {
@@ -187,12 +193,14 @@ it('does not claim to cover bills when forecast essentials exceed income', async
     const onApply = jest.fn();
     const ui = render(<BudgetRebalanceCard {...defaultProps} monthlyIncome={1200} onApply={onApply} />);
     await waitFor(() => expect(ui.getByTestId('budget-rebalance-row')).toBeTruthy());
+    // Over income is flagged on the row itself, before the proposal is reviewed.
+    expect(ui.getByText('Your costs are more than your income.')).toBeTruthy();
     fireEvent.press(ui.getByTestId('budget-rebalance-row'));
     expect(onApply).toHaveBeenCalledTimes(1);
-    const rationale = onApply.mock.calls[0][1];
-    expect(rationale).toMatch(/exceed your income/);
+    const [limits, rationale] = onApply.mock.calls[0];
+    expect(limits).toMatchObject({ Food: 750 });
+    expect(rationale).toMatch(/more than your income/);
     expect(rationale).not.toMatch(/covers your bills/);
-    expect(rationale).toMatch(/expected tracked spending is about £750/);
 });
 
 it('reads the newly learned forecast when the mounted dashboard regains focus', async () => {
@@ -452,4 +460,21 @@ it('shows the real proposal\'s change count in the row value, and the ready titl
     await waitFor(() => expect(readyUi.getByTestId(rowTestId)).toBeTruthy());
     expect(readyUi.getByText('Your budget is ready')).toBeTruthy();
     expect(readyUi.queryByText(/change/i)).toBeNull();
+});
+
+it('hands the budget editor its explanation in the reader\'s language', async () => {
+    // The sentence is translated before any amount goes in; a filled-in English
+    // string never matches a translation and would show in English everywhere.
+    mockDictionary = { [REBALANCE_REASONS.noBudget]: 'Basé sur tes dépenses, avec de la place pour tes factures et tes objectifs.' };
+    const targetMonth = new Date().toISOString().slice(0, 7);
+    const forecast = { target_month: targetMonth, expected_amount: 750, lower_amount: 650, upper_amount: 850,
+        method: 'trend', confidence: 'medium', sample_months: 3, backtest_mae: null };
+    mockFetchPersonality.mockResolvedValue({ baselines: [{ category: 'Food', mean_monthly: 450, sample_count: 3, forecast }] });
+    const onApply = jest.fn();
+    const ui = render(<BudgetRebalanceCard {...defaultProps} onApply={onApply} />);
+    await waitFor(() => expect(ui.getByTestId('budget-rebalance-row')).toBeTruthy());
+    fireEvent.press(ui.getByTestId('budget-rebalance-row'));
+    const rationale: string = onApply.mock.calls[0][1];
+    expect(rationale.startsWith('Basé sur tes dépenses, avec de la place pour tes factures et tes objectifs.')).toBe(true);
+    expect(rationale).not.toContain(REBALANCE_REASONS.noBudget);
 });

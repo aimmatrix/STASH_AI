@@ -13,7 +13,7 @@
 // Pure given its inputs → unit-tested in __tests__/budgetRestructure.test.ts.
 
 import { auditFromCategoryAverages, buildBudgetFromAudit } from './spendingAudit';
-import { canonicalizeBudgetCategory, foldBudgetLinesToCanonical } from './budgetCategories';
+import { canonicalizeTransactionCategory, foldBudgetLinesToCanonical } from './budgetCategories';
 import { roundMoney } from '../constants/Currencies';
 import type { SpendingForecast } from '../supabase/functions/_shared/spendingForecast';
 
@@ -65,11 +65,42 @@ export interface CategoryProposal {
     delta: number; // proposed - current
 }
 
+/** Every sentence a proposal can explain itself with. Fixed English sources:
+ *  screens translate them, then fill `{amount}` (see fillReasonPart). */
+export const REBALANCE_REASONS = {
+    noIncome: 'Built from how you spend. Add your monthly income to check this plan fits.',
+    overIncome: 'Your essentials and signed-up costs are {amount} a month more than your income. Look at those before saving this plan.',
+    goalsShort: 'This covers your bills, but your goal deadlines need {amount} more a month. Move a deadline or lower a target first.',
+    noBudget: 'Built from how you spend, with room for your bills and goals.',
+    drift: 'Your spending has changed. This plan fits how you spend now and still covers your bills and goals.',
+    underReserved: 'Your budget left too little for your bills and goals. This plan fixes that.',
+    shifted: 'Your spending has moved away from your budget. This plan fits how you spend now and still covers your bills and goals.',
+    spareToSavings: 'Your budget leaves {amount} a month spare. This plan saves it.',
+    belowUsual: 'Some limits are below what you usually spend, so you would need to spend less there.',
+} as const;
+
+/** One sentence of the proposal's explanation: a fixed English source, with
+ *  `tokens` filled in after translation (a filled-in string never matches a
+ *  translation key). */
+export interface ReasonPart {
+    text: (typeof REBALANCE_REASONS)[keyof typeof REBALANCE_REASONS];
+    tokens?: Record<string, string>;
+}
+
+/** The English sentence, tokens filled. Callers that show it translate `text` first. */
+export function fillReasonPart(part: ReasonPart, text: string = part.text): string {
+    return Object.entries(part.tokens ?? {}).reduce((s, [token, value]) => s.split(token).join(value), text);
+}
+
 export interface RestructureProposal {
     warranted: boolean;
     /** The user has no budget yet, so every proposed limit is new. */
     noBudget: boolean;
+    /** Income is known and the plan's bills and commitments cost more than it. */
+    overIncome: boolean;
+    /** English explanation for logs and tests; screens translate `reasonParts`. */
     reason: string;
+    reasonParts: ReasonPart[];
     proposals: CategoryProposal[]; // sorted by |delta| desc
     proposedLimits: Record<string, number>; // canonical → monthly limit (seeds EditBudgetModal)
     spendableTotal: number; // sum excl Savings (becomes profile.monthly_budget)
@@ -114,7 +145,9 @@ function emptyProposal(): RestructureProposal {
     return {
         warranted: false,
         noBudget: false,
+        overIncome: false,
         reason: '',
+        reasonParts: [],
         proposals: [],
         proposedLimits: {},
         spendableTotal: 0,
@@ -136,6 +169,21 @@ function currentForecast(baseline: BaselineLite, targetMonth: string | null): Sp
     return value;
 }
 
+/**
+ * The amount a forecast predicts, or the observed average when a level or
+ * trend forecast misses by more than it predicts: a falling trend clamped to
+ * £0, with a £68 average miss, said Subscriptions would cost nothing next
+ * month. The forecast's confidence and months still count as evidence.
+ * Seasonal forecasts keep their amount: outside the peak month their average
+ * miss includes the spike months, and the plain average would be the inflated one.
+ */
+function expectedAmount(baseline: BaselineLite, forecast: SpendingForecast | null): number {
+    if (!forecast) return baseline.mean_monthly;
+    const missesMoreThanItSays = forecast.method !== 'seasonal'
+        && forecast.backtest_mae !== null && forecast.backtest_mae > forecast.expected_amount;
+    return missesMoreThanItSays ? baseline.mean_monthly : forecast.expected_amount;
+}
+
 export function buildRestructureProposal(input: RestructureInput): RestructureProposal {
     const cs = input.currencySymbol || '$';
     const currencyCode = input.currencyCode || 'GBP';
@@ -148,7 +196,7 @@ export function buildRestructureProposal(input: RestructureInput): RestructurePr
     const targetMonth = Number.isFinite(now.getTime()) ? now.toISOString().slice(0, 7) : null;
     const learned = input.baselines.map(baseline => {
         const forecast = currentForecast(baseline, targetMonth);
-        const expected = forecast?.expected_amount ?? baseline.mean_monthly;
+        const expected = expectedAmount(baseline, forecast);
         return { baseline, forecast, expected: Number.isFinite(expected) ? Math.max(0, expected) : 0 };
     });
     const baselineTotal = learned.reduce((sum, row) => sum + row.expected, 0);
@@ -188,6 +236,7 @@ export function buildRestructureProposal(input: RestructureInput): RestructurePr
         monthlyObligationFloors: input.monthlyObligationFloors,
         monthlyGoalsNeed: Math.min(goalsNeed, income * 0.25),
         committedMonthly: input.committedMonthly,
+        keepSavedLimits: true,
     });
     const proposed = foldBudgetLinesToCanonical(
         [...budget.needs.breakdown, ...budget.wants.breakdown, ...budget.savings.breakdown],
@@ -236,58 +285,63 @@ export function buildRestructureProposal(input: RestructureInput): RestructurePr
     // re-applying the same numbers helps nobody, so don't nag.
     const warranted = baselineTotal > 0 && (noBudget || materialChange);
 
-    let reason: string;
-    if (noBudget) {
-        reason = "You don't have a budget yet — here's one built from how you actually spend, with room kept for your bills and goals.";
+    // What the budget editor shows above the plan: one plain sentence for the
+    // state that matters most, plus a warning when a limit sits below what the
+    // person usually spends. Forecast ranges and model names stay out; they
+    // give nobody anything to act on.
+    // Whole units: a sentence reads "£602 a month", not "£601.08". A shortfall
+    // rounds up (40p short is never "£0"); money to spare rounds down.
+    const money = (amount: number, up = true) => `${cs}${(up ? Math.ceil : Math.floor)(round(amount)).toLocaleString('en-GB')}`;
+    // Nothing moves but Savings: the plan only saves money the budget left spare.
+    const visibleChanges = proposals.filter(c => Math.round(c.proposed) !== Math.round(c.current));
+    const savingsOnly = visibleChanges.length > 0
+        && visibleChanges.every(c => c.category === 'Savings' && c.delta > 0);
+    const reasonParts: ReasonPart[] = [];
+    if (income <= 0) {
+        reasonParts.push({ text: REBALANCE_REASONS.noIncome });
+    } else if (!affordable) {
+        reasonParts.push({
+            text: REBALANCE_REASONS.overIncome,
+            tokens: { '{amount}': money(spendableTotal + proposedSavings - income) },
+        });
+    } else if (!goalsCovered) {
+        reasonParts.push({
+            text: REBALANCE_REASONS.goalsShort,
+            tokens: { '{amount}': money(Math.max(0, goalsNeed - proposedSavings)) },
+        });
+    } else if (noBudget) {
+        reasonParts.push({ text: REBALANCE_REASONS.noBudget });
+    } else if (savingsOnly) {
+        const spare = visibleChanges.reduce((sum, c) => sum + c.delta, 0);
+        reasonParts.push({ text: REBALANCE_REASONS.spareToSavings, tokens: { '{amount}': money(spare, false) } });
     } else if (input.driftDetected) {
-        reason = "Your spending habits have changed — here's a rebalanced budget that fits your new pattern and still protects your bills and goals.";
+        reasonParts.push({ text: REBALANCE_REASONS.drift });
     } else if (currentUnderReserved) {
-        reason = "Your current budget doesn't leave enough for your bills and goals — here's a rebalance that does.";
+        reasonParts.push({ text: REBALANCE_REASONS.underReserved });
     } else {
-        reason = "Your spending's shifted from your budget — here's a rebalance that fits your new pattern and still protects your bills and goals.";
+        reasonParts.push({ text: REBALANCE_REASONS.shifted });
     }
-
-    const forecasts = learned.filter((row): row is typeof row & { forecast: SpendingForecast } => row.forecast !== null);
-    let forecastReason = '';
-    if (forecasts.length > 0) {
-        const monthName = now.toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
-        const money = (amount: number) => `${cs}${round(amount).toLocaleString('en-GB', { maximumFractionDigits: 3 })}`;
-        const changing = forecasts.filter(row => row.forecast.method !== 'level')
-            .sort((a, b) => Math.abs(b.expected - b.baseline.mean_monthly) - Math.abs(a.expected - a.baseline.mean_monthly))[0];
-        forecastReason = `For ${monthName}, expected tracked spending is about ${money(baselineTotal)}.`;
-        if (changing) {
-            const forecast = changing.forecast;
-            forecastReason += ` ${changing.baseline.category}: ${money(forecast.expected_amount)} (estimated range ${money(forecast.lower_amount)}–${money(forecast.upper_amount)}; ${forecast.method === 'seasonal' ? 'seasonal pattern' : 'recent trend'}).`;
-        }
-        if (forecasts.some(row => row.forecast.confidence === 'low')) {
-            forecastReason += ' Forecast confidence is low; changes to existing flexible limits are gradual.';
-        }
-        reason = `${forecastReason} Suggested limits account for your income, existing commitments and savings.`;
+    // Only once the plan fits does a limit under usual spending matter: it is
+    // the plan asking them to spend less there to reach their savings.
+    if (affordable) {
         const expectedByCategory = new Map<string, number>();
-        for (const row of forecasts) {
-            const category = canonicalizeBudgetCategory(row.baseline.category);
+        for (const row of learned) {
+            // The audit files spending with the transaction canonicaliser; match it.
+            const category = canonicalizeTransactionCategory(row.baseline.category);
             expectedByCategory.set(category, (expectedByCategory.get(category) ?? 0) + row.expected);
         }
-        if (affordable && [...expectedByCategory].some(([category, expected]) => expected > (proposed[category] ?? 0) + 0.01)) {
-            reason += ' Some limits are below expected spending, so staying within them will require spending less.';
+        if ([...expectedByCategory].some(([category, expected]) => category !== 'Savings' && expected > (proposed[category] ?? 0) + 0.01)) {
+            reasonParts.push({ text: REBALANCE_REASONS.belowUsual });
         }
     }
-
-    if (income <= 0) {
-        reason = 'Add your monthly income to check whether this spending plan is affordable. These amounts reflect your spending and existing commitments.';
-        if (forecastReason) reason += ` ${forecastReason}`;
-    } else if (!affordable) {
-        reason = `Your essential commitments exceed your income by ${cs}${round(spendableTotal + proposedSavings - income).toLocaleString()} a month. Review those costs before applying this plan; there is no spare money for savings yet.`;
-        if (forecastReason) reason += ` ${forecastReason}`;
-    } else if (!goalsCovered) {
-        reason = `This plan keeps room for your bills, but your goal deadlines need ${cs}${round(Math.max(0, goalsNeed - proposedSavings)).toLocaleString()} more a month. Adjust the deadlines or targets before relying on them.`;
-        if (forecastReason) reason += ` ${forecastReason}`;
-    }
+    const reason = reasonParts.map(part => fillReasonPart(part)).join(' ');
 
     return {
         warranted,
         noBudget,
+        overIncome: income > 0 && !affordable,
         reason,
+        reasonParts,
         proposals,
         proposedLimits: proposed,
         spendableTotal: round(spendableTotal),

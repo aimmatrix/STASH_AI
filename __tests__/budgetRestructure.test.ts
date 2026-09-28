@@ -104,25 +104,31 @@ describe('buildRestructureProposal', () => {
         expect(r.proposedLimits.Housing).toBe(1100);
         expect(r.proposedLimits.Bills).toBe(100);
         expect(r.billsCovered).toBe(false);
-        expect(r.reason).toContain('exceed your income');
+        expect(r.overIncome).toBe(true);
+        expect(r.reason).toContain('more than your income');
     });
     it('preserves existing categories while learning from a provisional partial month', () => {
         const r = buildRestructureProposal(input({
             baselines: [{ category: 'Food', mean_monthly: 200, sample_count: 0 }],
             currentBudgets: { Food: 400, Transport: 150, Shopping: 100 },
         }));
-        expect(r.proposedLimits.Food).toBe(350);
+        // Logging less than a limit never cuts it in a rebalance.
+        expect(r.proposedLimits.Food).toBe(400);
         expect(r.proposedLimits.Transport).toBe(150);
         expect(r.proposedLimits.Shopping).toBe(100);
     });
 
-    it('lets established history replace an obsolete discretionary allocation', () => {
+    it('keeps budgeted lines when less or nothing is tracked (hand-logged apps miss spending)', () => {
         const r = buildRestructureProposal(input({
             baselines: [{ category: 'Food', mean_monthly: 200, sample_count: 3 }],
             currentBudgets: { Food: 400, Shopping: 100 },
         }));
-        expect(r.proposedLimits.Food).toBe(200);
-        expect(r.proposedLimits.Shopping ?? 0).toBe(0);
+        // Food logged less than its limit: a rebalance never cuts a line for that.
+        expect(r.proposedLimits.Food).toBe(400);
+        // Shopping has no tracked spending at all — hand-logged or an unlinked
+        // account never shows up in a baseline — so its budgeted line is kept,
+        // not wiped to 0.
+        expect(r.proposedLimits.Shopping).toBe(100);
     });
 
     it('does not blend a newly observed fixed rent below its actual cost in an early estimate', () => {
@@ -141,7 +147,8 @@ describe('buildRestructureProposal', () => {
     it('proposes a grounded budget when the user has none, guaranteeing a savings floor', () => {
         const r = buildRestructureProposal(input({ currentBudgets: {} }));
         expect(r.warranted).toBe(true);
-        expect(r.reason.toLowerCase()).toContain("don't have a budget");
+        expect(r.noBudget).toBe(true);
+        expect(r.reason.toLowerCase()).toContain('built from how you spend, with room');
         // Income-scaled with a >=15% savings floor.
         expect(r.proposedSavings).toBeGreaterThanOrEqual(Math.round(3000 * 0.15) - 1);
         // Spendable total never exceeds income.
@@ -225,12 +232,14 @@ it('does not silently lower fixed rent to make an unaffordable plan fit', () => 
     expect(result.proposedSavings).toBe(0);
     expect(result.billsCovered).toBe(false);
     expect(result.goalsCovered).toBe(false);
-    expect(result.reason).toContain('exceed your income');
+    expect(result.overIncome).toBe(true);
+    expect(result.reason).toContain('more than your income');
 });
 it('explains goal shortfalls instead of claiming that every goal is covered', () => {
     const result = buildRestructureProposal(input({ monthlyGoalsNeed: 5000 }));
     expect(result.goalsCovered).toBe(false);
-    expect(result.reason).toContain('Adjust the deadlines');
+    expect(result.overIncome).toBe(false);
+    expect(result.reason).toContain('goal deadlines need');
 });
 
 describe('forecast-based budget proposals', () => {
@@ -241,11 +250,11 @@ describe('forecast-based budget proposals', () => {
 
     it('uses the current forecast rather than the backward-looking rolling mean', () => {
         const result = buildRestructureProposal(input({ now, baselines: [foodBaseline] }));
+        // The forecast driving the LIMIT is what proves it reached the plan;
+        // forecast ranges and model names are gone from the reason by design.
         expect(result.proposedLimits.Food).toBe(750);
-        expect(result.reason).toContain('September 2026');
-        expect(result.reason).toContain('Food: £750');
-        expect(result.reason).toContain('£650–£850');
-        expect(result.reason).toContain('recent trend');
+        expect(result.reason).not.toMatch(/estimated range|recent trend|seasonal pattern|Forecast confidence/);
+        expect(result.reason).toContain('Built from how you spend, with room for your bills and goals.');
         expect(foodBaseline.mean_monthly).toBe(450);
     });
 
@@ -253,7 +262,8 @@ describe('forecast-based budget proposals', () => {
         const result = buildRestructureProposal(input({ now, baselines: [{ category: 'Shopping', mean_monthly: 0, sample_count: 3,
             forecast: { ...forecast, method: 'seasonal', expected_amount: 600, lower_amount: 500, upper_amount: 700, sample_months: 24 } }] }));
         expect(result.proposedLimits.Shopping).toBe(600);
-        expect(result.reason).toContain('seasonal pattern');
+        expect(result.reason).not.toMatch(/estimated range|recent trend|seasonal pattern|Forecast confidence/);
+        expect(result.reason).toContain('Built from how you spend, with room for your bills and goals.');
     });
 
     it.each([
@@ -265,7 +275,7 @@ describe('forecast-based budget proposals', () => {
     ])('falls back to the rolling mean for an invalid or stale forecast: %p', patch => {
         const result = buildRestructureProposal(input({ now, baselines: [{ ...foodBaseline, forecast: { ...forecast, ...patch } as typeof forecast }] }));
         expect(result.proposedLimits.Food).toBe(450);
-        expect(result.reason).not.toContain('expected tracked spending');
+        expect(result.reason).not.toMatch(/estimated range|recent trend|seasonal pattern|Forecast confidence/);
     });
 
     it('keeps legacy baselines usable and ignores predictions when the reference date is invalid', () => {
@@ -306,9 +316,11 @@ describe('forecast-based budget proposals', () => {
         expect(result.proposedLimits.Bills).toBe(200);
         expect(result.proposedLimits.Shopping).toBeLessThan(900);
         expect(result.spendableTotal + result.proposedSavings).toBeLessThanOrEqual(2000);
-        expect(result.reason).toContain('expected tracked spending');
-        expect(result.reason).toContain('below expected spending');
-        expect(result.reason).toContain('require spending less');
+        expect(result.reason).not.toMatch(/estimated range|recent trend|seasonal pattern|Forecast confidence/);
+        // Drifted from the existing budget, and a forecast-driven limit (Shopping)
+        // sits below what the person usually spends there.
+        expect(result.reason).toContain('Your spending has moved away from your budget');
+        expect(result.reason).toContain('Some limits are below what you usually spend');
     });
 });
 
@@ -323,7 +335,11 @@ it('adapts existing variable limits gradually when forecast confidence is low de
     expect(result.proposedLimits.Food).toBe(487.5);
     expect(result.proposedLimits.Transport).toBe(150);
     expect(result.proposedLimits.Shopping).toBe(100);
-    expect(result.reason).toContain('Forecast confidence is low');
+    expect(result.reason).not.toMatch(/estimated range|recent trend|seasonal pattern|Forecast confidence/);
+    expect(result.reason).toContain('Your spending has moved away from your budget');
+    // The low-confidence forecast's expected amount still exceeds the blended
+    // (gradually-adapted) limit, so the under-spend warning still fires.
+    expect(result.reason).toContain('Some limits are below what you usually spend');
 });
 
 it('uses established seasonal evidence even when recent rolling observations are empty', () => {
@@ -335,6 +351,6 @@ it('uses established seasonal evidence even when recent rolling observations are
         currentBudgets: { Shopping: 100 },
     }));
     expect(result.proposedLimits.Shopping).toBe(600);
-    expect(result.reason).toContain('seasonal pattern');
-    expect(result.reason).not.toContain('Forecast confidence is low');
+    expect(result.reason).not.toMatch(/estimated range|recent trend|seasonal pattern|Forecast confidence/);
+    expect(result.reason).toContain('Your spending has moved away from your budget');
 });

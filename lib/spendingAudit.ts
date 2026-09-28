@@ -124,6 +124,17 @@ export interface BudgetBuildOptions {
    * category is never budgeted below it and a cut never touches it.
    */
   committedMonthly?: Partial<Record<string, number>>;
+  /**
+   * Rebalance: a saved limit is where the plan starts, and logging less than
+   * it never cuts it (most spending here is logged by hand). Each line starts
+   * at the larger of what they set and what we saw them spend (with sparse
+   * data, a gradual step toward what we saw). The part above tracked spending
+   * gives way only when income can't cover the plan and its promised savings,
+   * and it goes first; the gradual savings step touches logged wants only.
+   * Build from spending leaves this off: there they asked for lines that
+   * follow their spending.
+   */
+  keepSavedLimits?: boolean;
 }
 
 /**
@@ -552,6 +563,7 @@ export function buildBudgetFromAudit(
 
   const proposed = new Map<string, number>();
   for (const c of audit.byCategory) proposed.set(c.category, Math.max(0, c.monthlyAvg));
+  const tracked = new Map(proposed);
   const proposedBefore = (category: string) => proposed.get(category) ?? 0;
 
   // Protect fixed categories that may be paid from cash or an unlinked account.
@@ -567,9 +579,24 @@ export function buildBudgetFromAudit(
       // Fixed commitments were already protected above. Blending a rent
       // increase with an older limit would invent a cheaper bill.
       if (ESSENTIAL_FIXED_CATEGORIES.has(category)) continue;
+      // A £0 row is an unset category (the editor saves all ten), not a plan
+      // to spend nothing: blending it would quarter what they really spend.
+      if (saved <= 0) continue;
       const observed = proposed.get(category);
       proposed.set(category, observed == null ? saved : saved * 0.75 + observed * 0.25);
     }
+  }
+
+  // No tracked spending in a budgeted category is not evidence the money goes
+  // unspent: most spending here is logged by hand, and cash or an unlinked
+  // account never shows up at all. Keep the line as they set it, at any
+  // confidence. A rebalance goes further and never cuts a line for logging
+  // less than it (keepSavedLimits). (Proposing what was logged took one
+  // account's Other from £2,500 to nothing, and a no-income plan with it.)
+  for (const [category, saved] of Object.entries(current)) {
+    if (category === 'Savings' || saved <= 0) continue;
+    const planned = proposed.get(category);
+    if (planned == null || (opts.keepSavedLimits && saved > planned)) proposed.set(category, saved);
   }
 
   const billsFloor = Math.max(0, Number(opts.monthlyBillsNeed) || 0);
@@ -616,8 +643,18 @@ export function buildBudgetFromAudit(
   let trimmed = 0;
   let savingsTarget = 0;
 
+  // What a line holds beyond evidence gives way first when money is short:
+  // for wants, anything above signed-up costs; for needs, anything above the
+  // spending tracked there (a kept or saved limit). Fixed costs, obligation
+  // floors and tracked essentials never do. Otherwise an untracked Food limit
+  // could squeeze real spending to 0, or read as bills costing more than income.
+  const needsFlex = needsCats.map((c) => (ESSENTIAL_FIXED_CATEGORIES.has(c.category)
+    ? 0
+    : Math.max(0, c.monthlyAvg - Math.max(tracked.get(c.category) ?? 0, committed[c.category] ?? 0))));
+  const needsFlexTotal = needsFlex.reduce((s, n) => s + n, 0);
+
   if (income > 0) {
-    const remainingAfterNeeds = Math.max(0, income - needsTotal);
+    const remainingAfterNeeds = Math.max(0, income - (needsTotal - needsFlexTotal));
     const goalNeed = Math.max(0, Number(opts.monthlyGoalsNeed) || 0);
     savingsTarget = Math.min(Math.max(income * SAVINGS_FLOOR_PCT, goalNeed, observedSavings), remainingAfterNeeds);
     // Goal deadlines and a savings line the person set themselves are promises,
@@ -628,17 +665,48 @@ export function buildBudgetFromAudit(
     // the savings target. Spending that already fits is left as it is (the old
     // blanket 30%-of-income cap cut a third off everything and assigned the
     // freed money to nothing). The savings step is gradual; fitting income is not.
-    const flexible = wantsCats.map((c) => Math.max(0, c.monthlyAvg - (committed[c.category] ?? 0)));
-    const flexibleTotal = flexible.reduce((s, n) => s + n, 0);
-    const mustCut = Math.max(0, observedWants + promisedSavings - remainingAfterNeeds);
-    const wantedCut = Math.max(0, observedWants + savingsTarget - remainingAfterNeeds);
-    trimmed = Math.min(flexibleTotal, wantedCut, Math.max(mustCut, flexibleTotal * MAX_GRADUAL_CUT_PCT));
-    if (trimmed > 0 && flexibleTotal > 0) {
-      wantsCats.forEach((c, i) => { c.monthlyAvg -= trimmed * (flexible[i] / flexibleTotal); });
+    const wantsFlex = wantsCats.map((c) => Math.max(0, c.monthlyAvg - (committed[c.category] ?? 0)));
+    const spendAboveHardNeeds = needsFlexTotal + observedWants;
+    const mustCut = Math.max(0, spendAboveHardNeeds + promisedSavings - remainingAfterNeeds);
+    const wantedCut = Math.max(0, spendAboveHardNeeds + savingsTarget - remainingAfterNeeds);
+    // Take `amount` from the pool in proportion to each line's share of it.
+    const trimPool = (pool: { c: CategorySpend; share: number }[], amount: number): number => {
+      const total = pool.reduce((s, p) => s + p.share, 0);
+      const take = Math.min(Math.max(0, amount), total);
+      if (take > 0) pool.forEach((p) => { p.c.monthlyAvg -= take * (p.share / total); });
+      return take;
+    };
+    if (opts.keepSavedLimits) {
+      // What they didn't log gives way only when income can't cover the plan
+      // and its promised savings, and before anything they did log. The
+      // gradual savings step then touches logged wants only, as when every
+      // line is logged: saving is never a reason to cut money they didn't log.
+      const wantsLogged = wantsCats.map((c, i) => Math.min(
+        wantsFlex[i],
+        Math.max(0, (tracked.get(c.category) ?? 0) - (committed[c.category] ?? 0)),
+      ));
+      const unlogged = [
+        ...needsCats.map((c, i) => ({ c, share: needsFlex[i] })),
+        ...wantsCats.map((c, i) => ({ c, share: wantsFlex[i] - wantsLogged[i] })),
+      ];
+      const fromUnlogged = trimPool(unlogged, mustCut);
+      const loggedTotal = wantsLogged.reduce((s, n) => s + n, 0);
+      const fromLogged = trimPool(
+        wantsCats.map((c, i) => ({ c, share: wantsLogged[i] })),
+        Math.min(wantedCut - fromUnlogged, Math.max(mustCut - fromUnlogged, loggedTotal * MAX_GRADUAL_CUT_PCT)),
+      );
+      trimmed = fromUnlogged + fromLogged;
+    } else {
+      const flexibleTotal = needsFlexTotal + wantsFlex.reduce((s, n) => s + n, 0);
+      trimmed = trimPool([
+        ...needsCats.map((c, i) => ({ c, share: needsFlex[i] })),
+        ...wantsCats.map((c, i) => ({ c, share: wantsFlex[i] })),
+      ], Math.min(wantedCut, Math.max(mustCut, flexibleTotal * MAX_GRADUAL_CUT_PCT)));
     }
-    wantsTotal = observedWants - trimmed;
+    needsTotal = needsCats.reduce((s, c) => s + c.monthlyAvg, 0);
+    wantsTotal = wantsCats.reduce((s, c) => s + c.monthlyAvg, 0);
     // Savings is goal-aware but can never exceed the cash left after spending.
-    savingsTotal = Math.min(savingsTarget, Math.max(0, remainingAfterNeeds - wantsTotal));
+    savingsTotal = Math.min(savingsTarget, Math.max(0, income - needsTotal - wantsTotal));
   } else {
     // Without any trustworthy income signal, never invent extra savings.
     savingsTotal = observedSavings;
@@ -703,11 +771,18 @@ export function buildBudgetFromAudit(
   } else if (income <= 0) {
     advice += 'Add a rough monthly figure for what comes in to get a safe savings target; for now this keeps the spending pattern only.';
   } else {
-    advice += committedTotal > 0
-      ? `Essentials and the ${fmt(committedTotal)} you've signed up for each month stay as they are. `
-      : 'Essentials stay as they are. ';
+    // Needs give way too now (a limit above what was logged), so only say they
+    // stay when none moved.
+    const needsMoved = needsCats.some((c) => proposedBefore(c.category) - c.monthlyAvg > 0.5);
+    if (!needsMoved) {
+      advice += committedTotal > 0
+        ? `Essentials and the ${fmt(committedTotal)} you've signed up for each month stay as they are. `
+        : 'Essentials stay as they are. ';
+    } else if (committedTotal > 0) {
+      advice += `The ${fmt(committedTotal)} you've signed up for each month stays as it is. `;
+    }
     if (trimmed > 0.5) {
-      const biggest = wantsCats
+      const biggest = [...needsCats, ...wantsCats]
         .map((c) => ({ c, cut: proposedBefore(c.category) - c.monthlyAvg }))
         .sort((a, b) => b.cut - a.cut)[0];
       const change = `${biggest.c.category} ${fmt(proposedBefore(biggest.c.category))} → ${fmt(biggest.c.monthlyAvg)}`;

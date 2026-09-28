@@ -72,7 +72,8 @@ describe('adaptive budgeting with longitudinal dummy histories', () => {
             } else {
                 expect(proposal.billsCovered).toBe(false);
                 expect(proposal.proposedSavings).toBe(0);
-                expect(proposal.reason).toContain('exceed your income');
+                expect(proposal.overIncome).toBe(true);
+                expect(proposal.reason).toContain('more than your income');
             }
         }
     });
@@ -87,8 +88,10 @@ it('uses a genuine current-month trend forecast without confusing it with the le
     const proposal = buildRestructureProposal({ baselines: personality.baselines, currentBudgets: {}, monthlyIncome: 3000,
         monthlyBillsNeed: 200, monthlyGoalsNeed: 0, currencySymbol: '£', currencyCode: 'GBP', now: NOW });
     expect(proposal.proposedLimits.Food).toBe(750);
-    expect(proposal.reason).toContain('September 2026');
-    expect(proposal.reason).toContain('Food: £750');
+    // The forecast month/amount reaching the plan is proven by the LIMIT above;
+    // forecast wording itself is gone from the reason by design.
+    expect(proposal.reason).not.toMatch(/estimated range|recent trend|seasonal pattern|Forecast confidence/);
+    expect(proposal.reason).toContain('Built from how you spend, with room for your bills and goals.');
     expect(proposal.spendableTotal + proposal.proposedSavings).toBeLessThanOrEqual(3000);
 });
 
@@ -105,6 +108,6 @@ it('uses recurring December spending when three years of history support an annu
     const proposal = buildRestructureProposal({ baselines: personality.baselines, currentBudgets: {}, monthlyIncome: 3000,
         monthlyBillsNeed: 0, monthlyGoalsNeed: 0, currencySymbol: '£', currencyCode: 'GBP', now });
     expect(proposal.proposedLimits.Food).toBe(600);
-    expect(proposal.reason).toContain('December 2026');
-    expect(proposal.reason).toContain('seasonal pattern');
+    expect(proposal.reason).not.toMatch(/estimated range|recent trend|seasonal pattern|Forecast confidence/);
+    expect(proposal.reason).toContain('Built from how you spend, with room for your bills and goals.');
 });

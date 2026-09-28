@@ -160,8 +160,9 @@ describe('FriendRequestHomeCard', () => {
         mockIncoming = [request('r1', 'Sam', 2)];
         mockRespond.mockResolvedValue({ ok: true });
         const { getByText, queryByTestId, rerender } = render(<FriendRequestHomeCard visible count={mockCount} refreshCount={mockRefreshCount} />);
-
-        fireEvent.press(getByText('Accept'));
+        // Let the answer settle inside act: waiting on a timer raced slow
+        // re-renders under a loaded test run and failed at random.
+        await act(async () => { fireEvent.press(getByText('Accept')); });
         await waitFor(() => expect(getByText("You're now friends with Sam")).toBeTruthy());
         expect(mockRespond).toHaveBeenCalledWith('r1', true, {
             source: 'home_card',
@@ -181,8 +182,9 @@ describe('FriendRequestHomeCard', () => {
         mockIncoming = [request('r1', 'Sam', 2)];
         mockRespond.mockResolvedValue({ ok: true });
         const { getByText, queryByTestId } = render(<FriendRequestHomeCard visible count={mockCount} refreshCount={mockRefreshCount} />);
-
-        fireEvent.press(getByText('Ignore'));
+        // Let the answer settle inside act: waiting on a timer raced slow
+        // re-renders under a loaded test run and failed at random.
+        await act(async () => { fireEvent.press(getByText('Ignore')); });
         await waitFor(() => expect(queryByTestId('home-friend-request-card')).toBeNull(), { timeout: 3000 });
         expect(mockRespond).toHaveBeenCalledWith('r1', false, expect.objectContaining({ source: 'home_card' }));
         expect(queryByTestId('home-friend-request-confirmation')).toBeNull();
@@ -194,8 +196,9 @@ describe('FriendRequestHomeCard', () => {
         mockIncoming = [request('r1', 'Sam', 2)];
         mockRespond.mockResolvedValue({ ok: false, code: 'network_error' });
         const { getByText, getByTestId } = render(<FriendRequestHomeCard visible count={mockCount} refreshCount={mockRefreshCount} />);
-
-        fireEvent.press(getByText('Accept'));
+        // Let the answer settle inside act: waiting on a timer raced slow
+        // re-renders under a loaded test run and failed at random.
+        await act(async () => { fireEvent.press(getByText('Accept')); });
         await waitFor(() => expect(alertSpy).toHaveBeenCalledWith('Action failed', 'Please try again.'));
         expect(getByTestId('home-friend-request-card')).toBeTruthy();
         // The badge count is refetched on failure too, not only on success.
@@ -208,8 +211,9 @@ describe('FriendRequestHomeCard', () => {
         mockIncoming = [request('r1', 'Sam', 2)];
         mockRespond.mockResolvedValue({ ok: false, code: 'not_found' });
         const { getByText, queryByTestId } = render(<FriendRequestHomeCard visible count={mockCount} refreshCount={mockRefreshCount} />);
-
-        fireEvent.press(getByText('Accept'));
+        // Let the answer settle inside act: waiting on a timer raced slow
+        // re-renders under a loaded test run and failed at random.
+        await act(async () => { fireEvent.press(getByText('Accept')); });
         await waitFor(() => expect(queryByTestId('home-friend-request-card')).toBeNull(), { timeout: 3000 });
         expect(alertSpy).not.toHaveBeenCalled();
         expect(mockRefreshCount).toHaveBeenCalled();
@@ -221,8 +225,9 @@ describe('FriendRequestHomeCard', () => {
         mockIncoming = [request('r1', 'Sam', 2)];
         mockRespond.mockResolvedValue({ ok: false, code: 'not_pending' });
         const { getByText, queryByTestId } = render(<FriendRequestHomeCard visible count={mockCount} refreshCount={mockRefreshCount} />);
-
-        fireEvent.press(getByText('Accept'));
+        // Let the answer settle inside act: waiting on a timer raced slow
+        // re-renders under a loaded test run and failed at random.
+        await act(async () => { fireEvent.press(getByText('Accept')); });
         await waitFor(() => expect(queryByTestId('home-friend-request-card')).toBeNull(), { timeout: 3000 });
         expect(alertSpy).not.toHaveBeenCalled();
         expect(queryByTestId('home-friend-request-confirmation')).toBeNull();
