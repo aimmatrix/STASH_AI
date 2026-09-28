@@ -13,6 +13,14 @@ State at 27 Sep 23:35 UTC: the tips cron is off; `lifecycle-push` is live on its
 (v42) with its cron ON; 100400 is applied; `winback-monthly` v12 is live; the OTA is prepared.
 **One command does the site and the functions, with a check after each:**
 `cd /Users/ammad/Downloads/Projects/STASH_AI-retention && git pull --ff-only && bash scripts/deploy/retention-owner-2026-09-28.sh`
+> **Superseded 2026-09-28 ~01:40 BST:** a newer candidate, `ota-wY9ikJ`, was prepared from
+> origin/main 7cac0864. It is 10061eb9 (everything below plus the logging pass) plus the Q4
+> monetisation commits: family plan removed, yearly button leads with the 7-day trial,
+> referral free-week invitation, Apple Search Ads attribution. Publish THAT one instead,
+> from `../STASH_AI-q4` (the receipt is tied to that checkout), after the device check:
+> `npm run ota:publish -- '/Users/ammad/Downloads/Projects/STASH_AI-q4/dist/ota-wY9ikJ' '<release message>'`
+> Runtime 2.3.0 only: no package, app.json or native change since build 140 (097f23a2).
+
 **The OTA is one separate command, from the logging-pass worktree:** its candidate (from
 10061eb9) contains everything here plus the logging pass. The exact `ota:publish` line is
 in `docs/deploy/logging-pass-2026-09-28.md`, run from `../STASH_AI-logging`. Claude's
@@ -153,7 +161,7 @@ select cron.alter_job(47, active := false);
   Before 1 Oct, expect a not-started answer. After 1 Oct, expect `pending`/`confirmed`. Then
   do one real redemption in the app with a fresh account.
 
-**5. S1 OTA: publish the logging pass's candidate.** It was prepared from origin/main
+**5. S1 OTA: publish the logging pass's candidate** (superseded: publish `ota-wY9ikJ` from `../STASH_AI-q4`, see the note at the top). It was prepared from origin/main
 10061eb9, which contains cd97759f (first session), 25bd4e68 (check-in), every commit here,
 the wallet check-in (1953ec76) and the logging pass. The directory and the exact command are
 in `docs/deploy/logging-pass-2026-09-28.md`, run from `../STASH_AI-logging` (the receipt

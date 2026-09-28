@@ -80,4 +80,5 @@ The automated safety check stopped me changing RevenueCat pricing configuration 
 4. **RevenueCat → Integrations → Apple Search Ads** → switch on (needed for week 2).
 5. **App Store Connect → Student Annual and Student Monthly → Introductory Offers → Free, 1 week, all territories, no end date** (decision 2 above).
 6. **Prod database:** apply `supabase/migrations/20260928230000_referral_referee_card_trial.sql` (referral grants no free Pro) and run `select cron.unschedule('family-pro-reconcile');`. Then `supabase functions delete family-pro-reconcile`.
-7. **OTA:** the referral invitation, the yearly trial button and Search Ads attribution are JavaScript and ship in the next OTA from main. Prepare it with `npm run ota:prepare` after the retention OTA decision, then publish with `npm run ota:publish`.
+7. **OTA:** candidate `ota-wY9ikJ` is prepared (not published) from main 7cac0864. It holds the logging pass plus the referral invitation, the yearly trial button and Search Ads attribution. Runtime 2.3.0 only. After the release-build device check (cold launch, sign-in, paywall shows monthly + yearly with "Start 7-Day Free Trial"), publish from `../STASH_AI-q4`:
+   `npm run ota:publish -- '/Users/ammad/Downloads/Projects/STASH_AI-q4/dist/ota-wY9ikJ' '<release message>'`
