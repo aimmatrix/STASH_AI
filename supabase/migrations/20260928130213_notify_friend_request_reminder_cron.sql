@@ -1,4 +1,4 @@
--- 20260928180000_notify_friend_request_reminder_cron.sql
+-- 20260928130213_notify_friend_request_reminder_cron.sql
 --
 -- Daily 10:40 UTC: notify-friend-request-reminder, one push + email reminder
 -- for a friend request still pending 48 hours after it was sent (never for

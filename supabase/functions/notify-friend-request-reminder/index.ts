@@ -26,7 +26,7 @@
 // Deploy with verify_jwt=false (config.toml; the MCP deploy defaults to true,
 // which makes the gateway 401 the cron while cron.job_run_details still says
 // "succeeded"). Deploy the function before migration
-// 20260928180000_notify_friend_request_reminder_cron.sql schedules it.
+// 20260928130213_notify_friend_request_reminder_cron.sql schedules it.
 
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { assertCronAuth } from '../_shared/cronAuth.ts';
