@@ -908,6 +908,12 @@ export interface AtlasResponse {
      */
     places_data?: NearbyPlacesData | null;
     /**
+     * 'spent' when this turn used the free user's one free Nearby try (a
+     * sibling field of the response body, like places_data). The screen turns
+     * Nearby off so the pin locks again. Null on every other turn.
+     */
+    nearby_free_try?: 'spent' | null;
+    /**
      * A concrete money action the model is proposing (log this expense, create
      * this pot, put this into that goal). Validated by
      * lib/api/geminiWrapper.ts::parseActionProposal — null whenever the server
@@ -1773,6 +1779,7 @@ export const getAtlasResponse = async (
                 simulation_data: null,
                 action_proposal: null,
                 places_data: normalizeNearbyPlacesData(atlasChatData?.places_data),
+                nearby_free_try: atlasChatData?.nearby_free_try === 'spent' ? 'spent' : null,
             };
         }
 
@@ -1863,6 +1870,7 @@ export const getAtlasResponse = async (
             // ran a Places search this turn. Normalized/validated so a
             // malformed venue never reaches PlacesCard.
             places_data: normalizeNearbyPlacesData(atlasChatData?.places_data),
+            nearby_free_try: atlasChatData?.nearby_free_try === 'spent' ? 'spent' : null,
             // Re-validated from the raw envelope — a malformed proposal becomes
             // null (no card) rather than a half-formed write. The wallet
             // currency sets the amount cap (NGN allows up to 100,000,000).

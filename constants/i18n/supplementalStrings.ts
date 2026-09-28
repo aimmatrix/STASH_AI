@@ -9,6 +9,9 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    // Free tries: Atlas Nearby pin + map-mode pill (app/assistant/[id]) — 2026-09-28
+    "1 free try": "تجربة مجانية واحدة",
+    "Nearby recommendations, 1 free try": "توصيات قريبة، تجربة مجانية واحدة",
     // Manual account balance edit (app/bank-account/[id]) — 2026-09-28
     "A savings balance can't be below 0.": "لا يمكن أن يقل رصيد حساب التوفير عن 0.",
     // Your accounts: load error + hidden account marker — 2026-09-28
@@ -3288,6 +3291,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "أنت مدين بمبلغ {amount}",
   },
   "de": {
+    // Free tries: Atlas Nearby pin + map-mode pill (app/assistant/[id]) — 2026-09-28
+    "1 free try": "1 Gratis-Versuch",
+    "Nearby recommendations, 1 free try": "Empfehlungen in der Nähe, 1 Gratis-Versuch",
     // Manual account balance edit (app/bank-account/[id]) — 2026-09-28
     "A savings balance can't be below 0.": "Ein Sparguthaben kann nicht unter 0 liegen.",
     // Your accounts: load error + hidden account marker — 2026-09-28
@@ -6572,6 +6578,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Du schuldest {amount}",
   },
   "fr": {
+    // Free tries: Atlas Nearby pin + map-mode pill (app/assistant/[id]) — 2026-09-28
+    "1 free try": "1 essai gratuit",
+    "Nearby recommendations, 1 free try": "Recommandations à proximité, 1 essai gratuit",
     // Manual account balance edit (app/bank-account/[id]) — 2026-09-28
     "A savings balance can't be below 0.": "Le solde d’un compte épargne ne peut pas être inférieur à 0.",
     // Your accounts: load error + hidden account marker — 2026-09-28
@@ -9857,6 +9866,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Tu dois {amount}",
   },
   "es": {
+    // Free tries: Atlas Nearby pin + map-mode pill (app/assistant/[id]) — 2026-09-28
+    "1 free try": "1 prueba gratis",
+    "Nearby recommendations, 1 free try": "Recomendaciones cercanas, 1 prueba gratis",
     // Manual account balance edit (app/bank-account/[id]) — 2026-09-28
     "A savings balance can't be below 0.": "El saldo de una cuenta de ahorro no puede ser menor que 0.",
     // Your accounts: load error + hidden account marker — 2026-09-28
@@ -13142,6 +13154,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Debes {amount}",
   },
   "it": {
+    // Free tries: Atlas Nearby pin + map-mode pill (app/assistant/[id]) — 2026-09-28
+    "1 free try": "1 prova gratuita",
+    "Nearby recommendations, 1 free try": "Consigli nelle vicinanze, 1 prova gratuita",
     // Manual account balance edit (app/bank-account/[id]) — 2026-09-28
     "A savings balance can't be below 0.": "Il saldo di un conto risparmio non può essere inferiore a 0.",
     // Your accounts: load error + hidden account marker — 2026-09-28
@@ -16426,6 +16441,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Devi {amount}",
   },
   "nl": {
+    // Free tries: Atlas Nearby pin + map-mode pill (app/assistant/[id]) — 2026-09-28
+    "1 free try": "1 keer gratis",
+    "Nearby recommendations, 1 free try": "Aanbevelingen in de buurt, 1 keer gratis",
     // Manual account balance edit (app/bank-account/[id]) — 2026-09-28
     "A savings balance can't be below 0.": "Een spaarsaldo kan niet onder 0 zijn.",
     // Your accounts: load error + hidden account marker — 2026-09-28
@@ -19711,6 +19729,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Je moet {amount} betalen",
   },
   "tr": {
+    // Free tries: Atlas Nearby pin + map-mode pill (app/assistant/[id]) — 2026-09-28
+    "1 free try": "1 ücretsiz deneme",
+    "Nearby recommendations, 1 free try": "Yakındaki öneriler, 1 ücretsiz deneme",
     // Manual account balance edit (app/bank-account/[id]) — 2026-09-28
     "A savings balance can't be below 0.": "Birikim hesabı bakiyesi 0’ın altında olamaz.",
     // Your accounts: load error + hidden account marker — 2026-09-28

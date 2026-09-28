@@ -64,6 +64,7 @@ import { buildCategorySpendingHistory, type CategorySpendingHistory } from '../.
 import { computeMerchantAverages, type MerchantAverage } from '../../lib/merchantAverages';
 import { getNearbyCoords, hasLocationPermission, type NearbyCoords } from '../../lib/locationService';
 import { fetchHalalPreference, maybeOfferHalalPreference } from '../../lib/halalPreference';
+import { useFreeTries } from '../../lib/freeTries';
 import { PlacesCard } from '../../components/PlacesCard';
 import { manualWalletFromProfile } from '../../lib/wallet';
 import { currencyMinorUnitFactor, formatMoneyAnyCurrency } from '../../constants/Currencies';
@@ -581,7 +582,8 @@ export default function Chat() {
     // null = not yet resolved; false = free user; true = Pro.
     // The hard-block banner must NOT render until this is resolved (not null).
     const [isPro, setIsPro] = useState<boolean | null>(null);
-    // Atlas Nearby — device-persisted toggle (atlas persona only, Pro-gated).
+    // Atlas Nearby — device-persisted toggle (atlas persona only; Pro, or a
+    // free user's one free try — see nearbyActive below).
     const [nearbyEnabled, setNearbyEnabled] = useState(false);
     // A REF TWIN of nearbyEnabled, for the same reason as halalOnlyRef below:
     // executeSend is captured by the sendMessage useCallback (whose deps omit
@@ -591,6 +593,19 @@ export default function Chat() {
     // pin sat there lit. State stays for rendering; sends read the ref.
     const nearbyEnabledRef = useRef(false);
     const [nearbyRequesting, setNearbyRequesting] = useState(false);
+    // A free user gets ONE free Nearby search (lib/freeTries.ts). While it is
+    // left, their pin works like Pro's; once spent (or unknown: null tries),
+    // the pin is locked and opens the paywall, exactly as before.
+    const { tries: freeTries, refresh: refreshFreeTries, markSpent: markFreeTrySpent } = useFreeTries(persona === 'atlas' && isPro === false);
+    const nearbyFreeTry = isPro === false && (freeTries?.nearby ?? 0) > 0;
+    // Ref twin for executeSend, same reason as nearbyEnabledRef above.
+    const nearbyFreeTryRef = useRef(false);
+    nearbyFreeTryRef.current = nearbyFreeTry;
+    // Nearby is only live for Pro or a free try; a saved toggle (from a Pro
+    // period, or another account on this device) never switches it on for a
+    // free user without one.
+    const nearbyActive = nearbyEnabled && (isPro === true || nearbyFreeTry);
+    const showNearbyTryPill = isPro === false && freeTries?.nearby === 1;
     // Halal-only food search preference (profiles.dietary_halal). A REF, not
     // state: executeSend is captured by the sendMessage useCallback, so state
     // read there can go stale — the first search right after opting in would
@@ -749,6 +764,19 @@ export default function Chat() {
             } catch { /* non-fatal — default off */ }
         })();
     }, [persona]);
+
+    // The free Nearby try is gone: turn Nearby off everywhere (state, ref and
+    // the saved toggle), so the pin locks and the next tap opens the paywall.
+    const endNearbyFreeTry = useCallback(() => {
+        nearbyFreeTryRef.current = false;
+        nearbyEnabledRef.current = false;
+        setNearbyEnabled(false);
+        AsyncStorage.setItem(ATLAS_NEARBY_ENABLED_KEY, 'false').catch(() => { /* non-fatal */ });
+    }, []);
+    // Same when a re-read says this free user has no Nearby try left.
+    useEffect(() => {
+        if (isPro === false && freeTries?.nearby === 0 && nearbyEnabled) endNearbyFreeTry();
+    }, [isPro, freeTries?.nearby, nearbyEnabled, endNearbyFreeTry]);
 
     // Load the halal-only preference on focus — covers both first mount and
     // returning from the Profile toggle.
@@ -2206,13 +2234,15 @@ export default function Chat() {
             // The location service shares pending fixes and falls back only to
             // a recent OS fix after checking permission on every send.
             let nearbyForSend: NearbyCoords | null = null;
+            let nearbyOnForSend = false;
             // nearbyEnabledRef (not state): this closure is captured by the
             // sendMessage useCallback, so the state here can be a render stale.
             if (nearbyEnabledRef.current && persona === 'atlas') {
                 // Pro guard: a device-persisted toggle can survive a Pro→free
                 // transition (or another account on the same device) — a free
-                // user's coords must never leave the device (the server would
-                // refuse the search anyway, but don't even transmit them).
+                // user's coords never leave the device unless the server says
+                // they have a free Nearby try left (nearbyFreeTryRef), which
+                // the server spends and re-checks itself.
                 // The captured isPro is trusted only when it's already true;
                 // null (entitlement still resolving — the fast-typer race) or a
                 // stale false get one cheap cached re-check, the same fix
@@ -2221,7 +2251,8 @@ export default function Chat() {
                 const proForNearby = isPro === true
                     ? true
                     : (await getSubscriptionStatus().catch(() => ({ isPro: false }))).isPro;
-                if (proForNearby === true) {
+                if (proForNearby === true || nearbyFreeTryRef.current) {
+                    nearbyOnForSend = true;
                     nearbyForSend = await getNearbyCoords();
                 }
             }
@@ -2294,7 +2325,7 @@ export default function Chat() {
                         shoppingListId: persona === 'atlas' ? shoppingListRef.current : undefined,
                         shoppingListSnapshot,
                         nearby: nearbyForSend,
-                        nearbyEnabled: nearbyEnabledRef.current,
+                        nearbyEnabled: nearbyOnForSend,
                         halalOnly: halalOnlyRef.current,
                         roastMode: roastTurn,
                         roastLevel: roastLevelForTurn,
@@ -2331,6 +2362,14 @@ export default function Chat() {
 
             if (atlasResponse.places_data?.halal_filter === true) {
                 track('halal_search_shown', { surface: 'atlas' });
+            }
+
+            // This reply used the free user's one Nearby try: lock the pin now,
+            // then re-read what is left.
+            if (atlasResponse.nearby_free_try === 'spent') {
+                endNearbyFreeTry();
+                markFreeTrySpent('nearby');
+                void refreshFreeTries();
             }
 
             // Measure whether the new brief-by-default contract is holding in
@@ -3726,14 +3765,15 @@ export default function Chat() {
         AsyncStorage.setItem(`${PERSONA_COACH_SEEN_KEY}_${user.id}`, '1').catch(() => { });
     }, [personaMenuVisible, user?.id]);
 
-    // Atlas Nearby toggle — free users get the Pro sheet; Pro users get the
+    // Atlas Nearby toggle — free users get the Pro sheet (unless they still
+    // have their one free try); Pro users and free-try users get the
     // permission request (and a clear denial path) right when they tap the
     // pin, NOT discovered later at send time.
     const handleNearbyTogglePress = useCallback(async () => {
         // Entitlement not resolved yet — ignore the tap rather than flashing
         // the paywall at a user who may well be Pro.
         if (isPro === null) return;
-        if (isPro === false) {
+        if (isPro === false && !nearbyFreeTry) {
             openProSheet('nearbyRecommendations');
             return;
         }
@@ -3764,7 +3804,7 @@ export default function Chat() {
         } finally {
             setNearbyRequesting(false);
         }
-    }, [isPro, nearbyEnabled, nearbyRequesting, user?.id, openProSheet]);
+    }, [isPro, nearbyFreeTry, nearbyEnabled, nearbyRequesting, user?.id, openProSheet]);
 
     // Atlas check-in — cheaper swaps for what the user told us they buy. Same
     // contract as PlacesCard/FindMoneyCard: rendered from the validated server
@@ -4606,14 +4646,20 @@ export default function Chat() {
 
             {/* Map mode banner — the lit pin alone was too quiet for a state
                 that changes what Atlas does with the next message. Mirrors the
-                solonFreeCallBanner strip above the composer. Pro-only: free
+                solonFreeCallBanner strip above the composer. Pro, or a free
+                user on their one free try (with a pill saying so); other free
                 users see the locked pin, never this. */}
-            {persona === 'atlas' && nearbyEnabled && isPro === true && (
+            {persona === 'atlas' && nearbyActive && (
                 <View style={styles.mapModeBanner} testID="map-mode-banner">
                     <MapPin size={14} color={accentTok.light} strokeWidth={2} />
                     <Text style={styles.mapModeBannerText} numberOfLines={2}>
                         {translateUiString('Suggesting places near you')}
                     </Text>
+                    {showNearbyTryPill && (
+                        <View style={styles.mapModeTryPill} testID="map-mode-free-try">
+                            <Text style={styles.mapModeTryPillText} translate={false}>{translateUiString('1 free try')}</Text>
+                        </View>
+                    )}
                     <Pressable
                         onPress={handleNearbyTogglePress}
                         accessibilityRole="button"
@@ -4676,9 +4722,11 @@ export default function Chat() {
                         disabled={nearbyRequesting}
                         accessibilityRole="button"
                         accessibilityLabel={translateUiString(
-                            isPro === false
+                            isPro === false && !nearbyFreeTry
                                 ? 'Nearby recommendations — Pro feature'
-                                : (nearbyEnabled ? 'Turn off nearby recommendations' : 'Turn on nearby recommendations'),
+                                : nearbyActive
+                                    ? 'Turn off nearby recommendations'
+                                    : (showNearbyTryPill ? 'Nearby recommendations, 1 free try' : 'Turn on nearby recommendations'),
                         )}
                     >
                         {nearbyRequesting ? (
@@ -4686,7 +4734,7 @@ export default function Chat() {
                         ) : (
                             <MapPin
                                 size={20}
-                                color={isPro === true && nearbyEnabled ? accentTok.base : textTok.muted}
+                                color={nearbyActive ? accentTok.base : textTok.muted}
                                 strokeWidth={2}
                             />
                         )}
@@ -4695,8 +4743,9 @@ export default function Chat() {
                             lock there flashes it at every Pro (and promo-granted)
                             user on open. Taps during null are ignored by
                             handleNearbyTogglePress, so an unlocked-looking pin
-                            can't leak the feature. */}
-                        {isPro === false && !nearbyRequesting && (
+                            can't leak the feature. A free user with their one
+                            free try left gets an unlocked pin. */}
+                        {isPro === false && !nearbyFreeTry && !nearbyRequesting && (
                             <View style={styles.nearbyLockBadge}>
                                 <Lock size={9} color="#0B0F14" strokeWidth={3} />
                             </View>
@@ -5022,6 +5071,20 @@ const styles = StyleSheet.create({
         color: textTok.muted,
         fontFamily: 'Inter_500Medium',
         paddingVertical: 4,
+    },
+    // "1 free try" — a status pill like the calendar's today pill: a tinted
+    // wash, no border, so it reads as a label and not a button.
+    mapModeTryPill: {
+        borderRadius: 999,
+        backgroundColor: accentTok.washStrong,
+        paddingHorizontal: 8,
+        paddingVertical: 2,
+    },
+    mapModeTryPillText: {
+        fontSize: 11,
+        lineHeight: 15,
+        color: accentTok.light,
+        fontFamily: 'Inter_600SemiBold',
     },
     loadingContainer: {
         flex: 1,

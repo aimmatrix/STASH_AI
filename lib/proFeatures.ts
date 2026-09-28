@@ -153,8 +153,8 @@ export const FREE_VS_PRO: { label: string; free: string; pro: string; visibleWhe
   { label: 'Shared goals + sub-goals', free: '—', pro: '✓' },
   { label: 'Group chat history', free: 'Last 50', pro: 'Unlimited' },
   { label: 'CSV / PDF export', free: '—', pro: '✓' },
-  { label: 'Screenshot transaction scan', free: '—', pro: '✓' },
-  { label: 'Nearby food finder (real prices)', free: '—', pro: '✓' },
+  { label: 'Screenshot transaction scan', free: '1 free try', pro: '✓' },
+  { label: 'Nearby food finder (real prices)', free: '1 free try', pro: '✓' },
   { label: 'Group challenges', free: 'Join any · run 1', pro: 'Run unlimited' },
   { label: 'Family chores & rewards', free: 'Join a family', pro: 'Create chores, approve & send money', visibleWhen: 'unprovenNav' },
 ];

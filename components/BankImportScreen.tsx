@@ -41,7 +41,8 @@ import { formatIsolatedAmount } from '../lib/currencyBidi';
 import { type StatementScore } from '../lib/statementScore';
 import { buildScoreBreakdown, confidenceLine, isProvisionalScan } from '../lib/scoreBreakdown';
 import { pillarsFromScore } from '../lib/scorePillars';
-import { translateUiString } from '../lib/i18n/translationStore';
+import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
+import { useFreeTries } from '../lib/freeTries';
 import { ScoreBlock } from './score/ScoreBlock';
 import { PillarStack } from './score/PillarStack';
 import { BreakdownUnlocked } from './score/BreakdownLocked';
@@ -246,6 +247,9 @@ export function BankImportScreen() {
     const proSheet = useProUpsellSheet({ onUpgrade: setPaywallTrigger });
     const [isPro, setIsPro] = useState<boolean | null>(null);
     const [loadingPro, setLoadingPro] = useState(true);
+    // Free statement scans left, from the server (lib/freeTries.ts). Null =
+    // unknown, which keeps the old "First scans are free" note.
+    const { tries: freeTries, refresh: refreshFreeTries } = useFreeTries(isPro === false);
 
     const [isAnalyzing, setIsAnalyzing] = useState(false);
     const [analysisStage, setAnalysisStage] = useState(0);
@@ -876,6 +880,8 @@ export function BankImportScreen() {
             }
         } finally {
             setIsAnalyzing(false);
+            // A scan that landed or hit the 402 wall changes what is left.
+            void refreshFreeTries();
         }
     };
 
@@ -1537,6 +1543,13 @@ export function BankImportScreen() {
     const totalInputs = uploadedFiles.length + screenshots.length;
     const analyseLabel = translateUiString(totalInputs === 1 ? 'Analyse {n} item' : 'Analyse {n} items')
         .replace('{n}', String(totalInputs));
+    // Same words as the screenshot scanner's free-scan line (app/scan-expenses.tsx).
+    const freeScansLeft = freeTries?.statementScan ?? 0;
+    const freeScanLabel = freeScansLeft === 1
+        ? translateUiString('1 free scan left')
+        : freeScansLeft > 1
+            ? fillTokens(translateUiString('{count} free scans left'), { '{count}': String(freeScansLeft) })
+            : null;
 
     return (
         <BottomSheetModalProvider>
@@ -1726,12 +1739,17 @@ export function BankImportScreen() {
                             </Pressable>
                         )}
 
-                        {/* The quota lives on the server; all this says is that
-                            starting costs nothing. Hidden once local evidence
-                            says this user has scanned (or hit the wall) before —
-                            promising "free" to someone the server will 402 is
-                            worse than saying nothing. */}
-                        {isPro === false && !scannedBefore && (
+                        {/* The quota lives on the server. When it can say how many
+                            free scans are left, say exactly that (nothing at 0).
+                            Otherwise all this says is that starting costs
+                            nothing, hidden once local evidence says this user
+                            has scanned (or hit the wall) before — promising
+                            "free" to someone the server will 402 is worse than
+                            saying nothing. */}
+                        {isPro === false && freeScanLabel !== null && (
+                            <Text style={styles.freeScanNote} translate={false}>{freeScanLabel}</Text>
+                        )}
+                        {isPro === false && freeTries === null && !scannedBefore && (
                             <Text style={styles.freeScanNote}>First scans are free — no card needed.</Text>
                         )}
                     </>
