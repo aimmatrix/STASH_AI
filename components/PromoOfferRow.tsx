@@ -9,8 +9,8 @@
  */
 
 import { ChevronRight } from 'lucide-react-native';
-import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, Platform, StyleSheet, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Alert, Platform, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { track } from '../lib/analytics';
@@ -25,10 +25,18 @@ interface PromoOfferRowProps {
     trigger?: string;
     /** Called once the App Store page has opened (the paywall closes itself). */
     onOpened: () => void;
+    /** Called once the row decides to show (the paywall hides its benefits). */
+    onShown?: () => void;
+    /** Placement in the host layout (margins). */
+    style?: StyleProp<ViewStyle>;
 }
 
-export function PromoOfferRow({ trigger, onOpened }: PromoOfferRowProps) {
+export function PromoOfferRow({ trigger, onOpened, onShown, style }: PromoOfferRowProps) {
     const [offer, setOffer] = useState<PromoOffer | null>(null);
+    // Read through a ref: an inline callback from the host must not re-run
+    // the load (and re-send promo_offer_shown) on every host render.
+    const onShownRef = useRef(onShown);
+    onShownRef.current = onShown;
 
     useEffect(() => {
         let cancelled = false;
@@ -40,6 +48,7 @@ export function PromoOfferRow({ trigger, onOpened }: PromoOfferRowProps) {
             if (cancelled) return;
             if (!shouldShowPromoOffer({ now, offer: live, platformOS: Platform.OS, ...facts })) return;
             setOffer(live);
+            onShownRef.current?.();
             track('promo_offer_shown', { surface: 'paywall', trigger: trigger ?? null });
         })().catch(() => {
             // A row that fails to load is simply not there.
@@ -71,7 +80,7 @@ export function PromoOfferRow({ trigger, onOpened }: PromoOfferRowProps) {
             onPress={handlePress}
             accessibilityRole="button"
             accessibilityLabel={`${title}. ${detail}`}
-            style={styles.row}
+            style={[styles.row, style]}
             testID="promo-offer-row"
         >
             <View style={styles.textWrap}>

@@ -1,20 +1,19 @@
 import { router, usePathname } from 'expo-router';
 import { getStudentStatus } from '../lib/studentVerification';
-import { LinearGradient } from 'expo-linear-gradient';
-import { Check, X } from 'lucide-react-native';
+import { Check, ChevronRight, WifiOff, X } from 'lucide-react-native';
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Animated, Linking, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { PromoOfferRow } from './PromoOfferRow';
 import { Text } from './Text';
-import { PACKAGE_TYPE, PurchasesPackage } from 'react-native-purchases';
+import { PACKAGE_TYPE, PurchasesPackage, type SubscriptionOption } from 'react-native-purchases';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { getCurrentOffering, isExpoGo, isLifetimePackage, playStudentOption, purchasePackage, restorePurchases, studentOptionPriceString } from '../lib/subscription';
+import { getCurrentOffering, isExpoGo, isLifetimePackage, playStudentOption, purchasePackage, restorePurchases } from '../lib/subscription';
 import { Analytics, type ProPlan } from '../lib/analytics';
 import { scheduleTrialEndingReminder } from '../lib/notificationService';
 import { LEGAL_URLS } from '../constants/Legal';
-import { translateUiString } from '../lib/i18n/translationStore';
-import { accent, border, surface } from '../constants/designTokens';
+import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
+import { accent, border, control, radius, surface, text } from '../constants/designTokens';
 import { emitProWelcome } from '../lib/proWelcome';
 import { eligibleTrialProducts, freeTrialDays } from '../lib/trialEligibility';
 
@@ -56,6 +55,30 @@ function planFor(pkg: PurchasesPackage | null | undefined): ProPlan | undefined 
     if (isLifetimePackage(pkg)) return 'lifetime';
     if (isStudentPackage(pkg)) return isAnnualPeriod(pkg) ? 'student_annual' : 'student_monthly';
     return isAnnualPeriod(pkg) ? 'annual' : 'monthly';
+}
+
+/**
+ * Plan row order: the plan the paywall leads with first (Lifetime when it
+ * exists, then Yearly), then Monthly, student plans last. The offering's own
+ * order puts Monthly first, above the plan that is preselected.
+ */
+function planRank(pkg: PurchasesPackage): number {
+    if (isLifetimePackage(pkg)) return 0;
+    return (isStudentPackage(pkg) ? 3 : 0) + (isAnnualPeriod(pkg) ? 1 : 2);
+}
+
+/**
+ * The Play student offer is one discounted period that then reverts to the
+ * base plan (lib/subscription.ts), so its first price must never be shown as
+ * the price that renews. Returns both prices when they differ; null when the
+ * option carries no paid discount (none, a free phase only, or equal prices).
+ */
+function discountedFirstPeriod(option: SubscriptionOption | null): { first: string; renewal: string } | null {
+    const intro = option?.introPhase;
+    const full = option?.fullPricePhase;
+    if (!intro || !full || !(intro.price.amountMicros > 0)) return null;
+    if (intro.price.amountMicros === full.price.amountMicros) return null;
+    return { first: intro.price.formatted, renewal: full.price.formatted };
 }
 
 /**
@@ -134,6 +157,20 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
     // student offer, which unlike the iOS student product is not a package and
     // so is never removed by the offering filter.
     const [studentPricing, setStudentPricing] = useState(false);
+    // Verified student email, whether or not pricing is switched on: a
+    // verified student is never sent to verify again.
+    const [studentEligible, setStudentEligible] = useState(false);
+    // Prices and trial eligibility are still on their way. The button waits:
+    // a tap before then would buy a plan the screen never priced.
+    const [offeringsLoading, setOfferingsLoading] = useState(false);
+    // The promo-end offer row is showing, so it stands in for the benefits.
+    const [promoShown, setPromoShown] = useState(false);
+    // Bumped on every open so the offer row starts fresh, even on an iOS
+    // reopen that lands before the previous dismiss finished.
+    const [openCount, setOpenCount] = useState(0);
+    // The fixed bottom bar grows with its text (long languages, large type),
+    // so the scroll content is padded by its measured height.
+    const [bottomBarHeight, setBottomBarHeight] = useState(0);
     const offeringLoadRef = useRef(0);
     // Founding-price deadline for the Lifetime product, from the offering's
     // `founding_ends_at` metadata. null = no founding window configured.
@@ -178,20 +215,27 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
         const load = ++offeringLoadRef.current;
         setTrialEligible(new Set());
         setOfferingsError(false);
+        setOfferingsLoading(true);
         Promise.all([getCurrentOffering(), getStudentStatus().catch(() => null)]).then(([offering, student]) => {
             if (load !== offeringLoadRef.current) return;
             if (!offering) {
                 setOfferingsError(true);
+                setOfferingsLoading(false);
                 fireViewedOnce(null);
                 return;
             }
             armRef.current = offering.identifier;
             const mayUseStudentPricing = student?.eligible === true && student.pricingEnabled === true;
             setStudentPricing(mayUseStudentPricing);
+            setStudentEligible(student?.eligible === true);
             const pkgs = offering.availablePackages.filter(p => !isStudentPackage(p) || mayUseStudentPricing);
             setPackages(pkgs);
+            // eligibleTrialProducts never rejects (a timeout resolves to "no
+            // trial"), so the button always comes back.
             void eligibleTrialProducts(pkgs).then(eligible => {
-                if (load === offeringLoadRef.current) setTrialEligible(eligible);
+                if (load !== offeringLoadRef.current) return;
+                setTrialEligible(eligible);
+                setOfferingsLoading(false);
             });
             const individual = pkgs;
             setFoundingEndsAt(foundingDeadlineFrom(offering.metadata));
@@ -227,6 +271,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
         }).catch(() => {
             if (load !== offeringLoadRef.current) return;
             setOfferingsError(true);
+            setOfferingsLoading(false);
             fireViewedOnce(null);
         });
     };
@@ -234,6 +279,8 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
     useEffect(() => {
         if (visible) {
             viewedRef.current = false;
+            setPromoShown(false);
+            setOpenCount(c => c + 1);
             setFoundingEndsAt(null);
             setPackages([]);
             setSelectedPkg(null);
@@ -318,7 +365,6 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
         return Math.ceil(lifetimePrice / monthlyPrice);
     })();
     const studentPkg = individualPackages.find(p => isStudentPackage(p) && isAnnualPeriod(p)) ?? individualPackages.find(isStudentPackage) ?? null;
-    const isStudentSelected = !!selectedPkg && isStudentPackage(selectedPkg);
     /** "≈ £2.50" — the student annual broken down per month. */
     const studentPerMonth = (() => {
         const product = studentPkg?.product;
@@ -458,15 +504,64 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
 
     const isMonthly = !!selectedPkg && !isAnnualPeriod(selectedPkg) && !isLifetimeSelected;
     const trialDays = isLifetimeSelected ? null : freeTrialDays(selectedPkg, trialEligible);
-    const ctaLabel = isLifetimeSelected
-        ? translateUiString('Get Lifetime — Pay Once')
-        : isStudentSelected
-        ? (trialDays ? `Start ${trialDays}-Day Free Trial` : translateUiString('Get the Student Plan'))
+    const isAndroid = Platform.OS === 'android';
+    // The Play student offer: a discounted first period, then the base plan.
+    const selectedDiscount = discountedFirstPeriod(selectedPkg && studentPricing ? playStudentOption(selectedPkg) : null);
+    // The price that renews. The disclosure and the deal line quote it, never
+    // a one-off first-period discount.
+    const selectedPrice = selectedPkg ? selectedDiscount?.renewal ?? selectedPkg.product.priceString : null;
+    const days = trialDays ? String(trialDays) : '';
+    // Prices or trial eligibility still loading: the button waits.
+    const ctaWaiting = offeringsLoading && !offeringsError;
+
+    // One button, and it says what happens: the trial when there is one, the
+    // price when there isn't, "Try again" when the prices never arrived.
+    const ctaLabel = offeringsError
+        ? translateUiString('Try again')
+        : isLifetimeSelected
+            ? translateUiString('Get Lifetime — Pay Once')
+            : !selectedPrice
+                ? translateUiString('Get Stash Pro')
+                : trialDays
+                    ? fillTokens(translateUiString('Start {days}-day free trial'), { '{days}': days })
+                    : selectedDiscount
+                        ? translateUiString('Get the Student Plan')
+                        : fillTokens(
+                            translateUiString(isMonthly ? 'Subscribe for {price} a month' : 'Subscribe for {price} a year'),
+                            { '{price}': selectedPrice },
+                        );
+
+    // The deal in one line under the button, then how to cancel. Nothing
+    // renews on the one-time plan, so it gets no cancel line.
+    const termsLine = offeringsError || !selectedPrice
+        ? null
+        : isLifetimeSelected
+            ? translateUiString('One payment. Nothing renews.')
+            : selectedDiscount
+                ? fillTokens(
+                    translateUiString(isMonthly
+                        ? '{first} for the first month, then {price} a month.'
+                        : '{first} for the first year, then {price} a year.'),
+                    { '{first}': selectedDiscount.first, '{price}': selectedDiscount.renewal },
+                )
+            : trialDays
+                ? fillTokens(
+                    translateUiString(isMonthly ? 'Free for {days} days, then {price} a month.' : 'Free for {days} days, then {price} a year.'),
+                    { '{days}': days, '{price}': selectedPrice },
+                )
+                : translateUiString(isMonthly ? 'Renews every month until you cancel.' : 'Renews every year until you cancel.');
+    const cancelLine = !termsLine || isLifetimeSelected
+        ? null
         : trialDays
-            // The trial is the offer on BOTH plans; the annual button used to
-            // hide it behind 'Get Annual — Best Value' for trial-eligible users.
-            ? `Start ${trialDays}-Day Free Trial`
-            : isMonthly ? 'Subscribe Monthly' : 'Get Annual — Best Value';
+            ? translateUiString(isAndroid ? 'Cancel any time in Google Play.' : 'Cancel any time in App Store settings.')
+            : translateUiString(isAndroid
+                ? 'Cancel in Google Play at least 24 hours before it renews.'
+                : 'Cancel in App Store settings at least 24 hours before it renews.');
+
+    const openStudentVerification = () => {
+        onClose();
+        setTimeout(() => router.push('/student-verification'), PAYWALL_DISMISS_MS);
+    };
 
     return (
         <Modal
@@ -478,33 +573,35 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
         >
             <Animated.View style={[styles.root, { opacity: fadeAnim }]}>
                 <Animated.View style={[styles.content, { transform: [{ translateY: slideAnim }] }]}>
-                    {/* ── Close button ───────────────────────────────── */}
-                    <Pressable
-                        style={[styles.closeBtn, { top: insets.top + 12 }]}
-                        onPress={onClose}
-                        hitSlop={16}
-                     accessibilityRole="button" accessibilityLabel="Close paywall">
-                        <View style={styles.closeBtnBg}>
-                            <X color="#999" size={20} />
+                    {/* ── What this is, and the way out ───────────────── */}
+                    <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
+                        <View style={styles.pill}>
+                            <Text style={styles.pillText}>{translateUiString('STASH PRO')}</Text>
                         </View>
-                    </Pressable>
+                        <Pressable
+                            style={styles.closeBtn}
+                            onPress={onClose}
+                            hitSlop={12}
+                            accessibilityRole="button"
+                            accessibilityLabel={translateUiString('Close')}
+                        >
+                            <View style={styles.closeBtnBg}>
+                                <X color={text.secondary} size={16} strokeWidth={2.4} />
+                            </View>
+                        </Pressable>
+                    </View>
 
                     <ScrollView
                         contentContainerStyle={[
                             styles.scrollContent,
-                            { paddingTop: insets.top + 60, paddingBottom: insets.bottom + 150 },
+                            { paddingBottom: (bottomBarHeight || insets.bottom + 190) + 16 },
                         ]}
                         showsVerticalScrollIndicator={false}
                         bounces={false}
                     >
-                        {/* ── One idea: days of money left ─────────────── */}
-                        <View style={styles.pill}>
-                            <Text style={styles.pillText}>{translateUiString('STASH PRO')}</Text>
-                        </View>
+                        {/* ── One idea, one picture of it ─────────────────── */}
                         <Text style={styles.heading}>{translateUiString('Know how many days your money lasts.')}</Text>
-                        <Text style={styles.subtitle}>{translateUiString('Every morning: what is safe to spend today, and how many days you have left.')}</Text>
 
-                        {/* ── One visual: the runway card Pro puts on the home screen ── */}
                         <View style={styles.hero}>
                             <View style={styles.heroHeader}>
                                 <Text style={styles.heroLabel}>{translateUiString('Days of money left')}</Text>
@@ -519,134 +616,136 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                             </View>
                         </View>
 
-                        {/* ── Three benefits, no more ─────────────────── */}
-                        <View style={styles.benefits}>
-                            {[
-                                translateUiString('Your bank statement, scored pillar by pillar'),
-                                translateUiString('Unlimited Atlas: ask anything about your money'),
-                                translateUiString('Runway history and where the money went'),
-                            ].map((line) => (
-                                <View key={line} style={styles.benefitRow}>
-                                    <View style={styles.benefitCheck}>
-                                        <Check color={accent.light} size={13} strokeWidth={3} />
+                        {/* ── Promo-end offer (only for accounts that had free Pro).
+                            They already know what Pro does, so it takes the
+                            benefits' place instead of stacking under them. ── */}
+                        <PromoOfferRow
+                            key={openCount}
+                            trigger={trigger}
+                            onOpened={onClose}
+                            onShown={() => setPromoShown(true)}
+                            style={styles.promoRow}
+                        />
+                        {!promoShown && (
+                            <View style={styles.benefits}>
+                                {[
+                                    translateUiString('Ask Atlas anything, as often as you like'),
+                                    translateUiString('Your bank statement, checked and scored'),
+                                    translateUiString('See where your money went, month by month'),
+                                ].map((line) => (
+                                    <View key={line} style={styles.benefitRow}>
+                                        <View style={styles.benefitCheck}>
+                                            <Check color={accent.light} size={13} strokeWidth={3} />
+                                        </View>
+                                        <Text style={styles.benefitText}>{line}</Text>
                                     </View>
-                                    <Text style={styles.benefitText}>{line}</Text>
-                                </View>
-                            ))}
-                        </View>
+                                ))}
+                            </View>
+                        )}
 
-                        {/* ── Promo-end offer (only for accounts that had free Pro) ── */}
-                        <PromoOfferRow trigger={trigger} onOpened={onClose} />
-
-                        {/* ── Plan selector ──────────────────────────────── */}
+                        {/* ── Plans: one row each, the price written out ──── */}
                         {offeringsError ? (
                             <View style={styles.errorBox}>
-                                <Text style={styles.errorText}>Couldn't load subscription plans. Check your connection and try again.</Text>
-                                <Pressable style={styles.retryButton} onPress={fetchOfferings}>
-                                    <Text style={styles.retryText}>Retry</Text>
-                                </Pressable>
+                                <WifiOff color={text.secondary} size={22} strokeWidth={2} />
+                                <Text style={styles.errorTitle}>{translateUiString("Couldn't load prices.")}</Text>
+                                <Text style={styles.errorBody}>{translateUiString('Check your connection, then tap Try again.')}</Text>
                             </View>
                         ) : packages.length > 0 ? (
-                            <View style={styles.planRow}>
-                                {individualPackages.map((p) => {
+                            <View style={styles.plans}>
+                                {[...individualPackages].sort((a, b) => planRank(a) - planRank(b)).map((p) => {
                                     const isAnnual = isAnnualPeriod(p);
                                     const studentOption = studentPricing ? playStudentOption(p) : null;
-                                    const studentOptionPrice = studentOptionPriceString(studentOption);
+                                    const discount = discountedFirstPeriod(studentOption);
                                     const isStudent = isStudentPackage(p) || !!studentOption;
                                     const isLifetime = isLifetimePackage(p);
                                     const isSelected = selectedPkg?.product.identifier === p.product.identifier;
-                                    const pkgTrialDays = isLifetime ? null : freeTrialDays(p, trialEligible);
+                                    const badge = isLifetime
+                                        ? translateUiString(foundingActive ? 'Founding price' : 'Pay once')
+                                        : isStudent
+                                            ? translateUiString('Student')
+                                            : isAnnual && savingsPercent && savingsPercent > 0
+                                                ? fillTokens(translateUiString('Save {percent}%'), { '{percent}': String(savingsPercent) })
+                                                : null;
+                                    const perMonth = isStudent ? studentPerMonth : p.product.pricePerMonthString;
+                                    const detail = discount
+                                        ? fillTokens(translateUiString(isAnnual ? 'Then {price} a year' : 'Then {price} a month'), { '{price}': discount.renewal })
+                                        : isLifetime
+                                        ? foundingEndsLabel
+                                            ? translateUiString('Founding price until {date}').replace('{date}', foundingEndsLabel)
+                                            : lifetimePaybackMonths
+                                                ? translateUiString('Pays for itself in {count} months').replace('{count}', String(lifetimePaybackMonths))
+                                                : null
+                                        : isAnnual && perMonth
+                                            ? fillTokens(translateUiString('{price} a month'), { '{price}': perMonth })
+                                            : null;
                                     return (
                                         <Pressable
                                             key={p.product.identifier}
-                                            style={[styles.planCard, isSelected && styles.planCardSelected]}
+                                            style={[styles.planRow, isSelected && styles.planRowSelected]}
                                             onPress={() => setSelectedPkg(p)}
                                             accessibilityRole="button"
                                             accessibilityState={{ selected: isSelected }}
                                         >
-                                            {isSelected && (
-                                                <View style={styles.planTick}>
-                                                    <Check color={accent.onAccent} size={11} strokeWidth={3.5} />
-                                                </View>
-                                            )}
-                                            {isLifetime ? (
-                                                <View style={styles.savingsBadge}>
-                                                    <Text style={styles.savingsBadgeText}>
-                                                        {foundingActive ? translateUiString('Founding price') : translateUiString('Pay once')}
+                                            <View style={[styles.radio, isSelected && styles.radioSelected]}>
+                                                {isSelected && <Check color={accent.onAccent} size={12} strokeWidth={3.6} />}
+                                            </View>
+                                            <View style={styles.planMain}>
+                                                <View style={styles.planLabelRow}>
+                                                    <Text style={styles.planLabel}>
+                                                        {translateUiString(isLifetime ? 'Lifetime' : isAnnual ? 'Yearly' : 'Monthly')}
                                                     </Text>
+                                                    {badge && (
+                                                        <View style={styles.badge}>
+                                                            <Text style={styles.badgeText}>{badge}</Text>
+                                                        </View>
+                                                    )}
                                                 </View>
-                                            ) : isStudent ? (
-                                                <View style={styles.savingsBadge}>
-                                                    <Text style={styles.savingsBadgeText}>{translateUiString('Student')}</Text>
-                                                </View>
-                                            ) : isAnnual && savingsPercent && savingsPercent > 0 ? (
-                                                <View style={styles.savingsBadge}>
-                                                    <Text style={styles.savingsBadgeText}>Save {savingsPercent}%</Text>
-                                                </View>
-                                            ) : null}
-                                            <Text style={[styles.planLabel, isSelected && styles.planLabelSelected]}>
-                                                {isLifetime ? translateUiString('Lifetime') : isAnnual ? 'Yearly' : 'Monthly'}
-                                            </Text>
-                                            <Text style={[styles.planPrice, isSelected && styles.planPriceSelected]}>
-                                                {isLifetime
-                                                    ? translateUiString('{price} once').replace('{price}', p.product.priceString)
-                                                    : studentOptionPrice ?? p.product.priceString}
-                                            </Text>
-                                            <Text style={styles.planPeriod}>
-                                                {isLifetime ? translateUiString('one-time') : isAnnual ? '/ year' : '/ month'}
-                                            </Text>
-                                            {isLifetime && foundingEndsLabel && (
-                                                <Text style={styles.planTrial}>
-                                                    {translateUiString('Founding price until {date}').replace('{date}', foundingEndsLabel)}
+                                                {detail && <Text style={styles.planDetail}>{detail}</Text>}
+                                            </View>
+                                            <View style={styles.planPriceCol}>
+                                                <Text style={styles.planPrice}>
+                                                    {isLifetime
+                                                        ? translateUiString('{price} once').replace('{price}', p.product.priceString)
+                                                        : discount?.first ?? p.product.priceString}
                                                 </Text>
-                                            )}
-                                            {isLifetime && lifetimePaybackMonths && (
-                                                <Text style={styles.planTrial}>
-                                                    {translateUiString('Pays for itself in {count} months').replace('{count}', String(lifetimePaybackMonths))}
+                                                <Text style={styles.planPeriod}>
+                                                    {translateUiString(isLifetime
+                                                        ? 'one-time'
+                                                        : discount
+                                                            ? (isAnnual ? 'first year' : 'first month')
+                                                            : isAnnual ? 'a year' : 'a month')}
                                                 </Text>
-                                            )}
-                                            {isStudent && isAnnualPeriod(p) && studentPerMonth && (
-                                                <Text style={styles.planTrial}>
-                                                    {translateUiString('≈ {price} / month').replace('{price}', studentPerMonth)}
-                                                </Text>
-                                            )}
-                                            {!isLifetime && pkgTrialDays && (
-                                                <Text style={styles.planTrial}>{pkgTrialDays}-day free trial</Text>
-                                            )}
+                                            </View>
                                         </Pressable>
                                     );
                                 })}
                             </View>
                         ) : (
-                            <View style={styles.planRow}>
-                                <View style={[styles.planCard, styles.planCardSelected, { flex: 1 }]}>
-                                    <Text style={styles.planLabel}>Loading plans...</Text>
+                            <View style={styles.plans}>
+                                <View style={[styles.planRow, styles.planRowLoading]}>
+                                    <ActivityIndicator color={accent.light} />
                                 </View>
                             </View>
                         )}
 
-                        {/* One line for the selected one-time plan, under the row so a
-                            four-plan row never has to fit it inside a card. */}
-                        {!offeringsError && isLifetimeSelected && (
-                            <Text style={styles.planNote}>{translateUiString('Pay once. Yours for good.')}</Text>
+                        {/* A verified student is never sent to verify again. */}
+                        {!offeringsError && !studentEligible && (
+                            <Pressable
+                                style={styles.studentLink}
+                                onPress={openStudentVerification}
+                                accessibilityRole="button"
+                            >
+                                <Text style={styles.studentLinkText}>{translateUiString('Student? Get the student price')}</Text>
+                                <ChevronRight color={accent.light} size={15} strokeWidth={2.6} />
+                            </Pressable>
                         )}
-
-                        <Pressable accessibilityRole="button" onPress={() => {
-                            onClose();
-                            setTimeout(() => router.push('/student-verification'), PAYWALL_DISMISS_MS);
-                        }} style={{ paddingVertical: 14 }}>
-                            <Text style={{ color: '#10B981', textAlign: 'center' }}>Verify or renew your student discount</Text>
-                        </Pressable>
-                        {/* ── Student eligibility note (only when a student product exists) ── */}
                         {!offeringsError && studentPkg && (
-                            <View style={styles.cancelRow}>
-                                <Text style={styles.cancelText}>
-                                    {translateUiString('Student discount requires a verified student email. Reverify each September to qualify for future discounts.')}
-                                </Text>
-                            </View>
+                            <Text style={styles.studentNote}>
+                                {translateUiString('Student discount requires a verified student email. Reverify each September to qualify for future discounts.')}
+                            </Text>
                         )}
 
-                        {/* ── Purchase disclosure (Apple 3.1.2) ──────────── */}
+                        {/* ── Purchase disclosure (Apple 3.1.2), below the fold ── */}
                         {isLifetimeSelected && selectedPkg ? (
                             <View style={styles.disclosureBlock}>
                                 <Text style={styles.disclosureTitle}>
@@ -656,7 +755,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                                     {translateUiString('{price} once').replace('{price}', selectedPkg.product.priceString)}
                                 </Text>
                                 <Text style={styles.disclosureBody}>
-                                    {Platform.OS === 'android'
+                                    {isAndroid
                                         ? translateUiString('Payment will be charged to your Google Play account at confirmation of purchase. This is a one-time purchase, not a subscription: it does not renew and there is nothing to cancel. Restore Purchases brings it to your other devices.')
                                         : translateUiString('Payment will be charged to your Apple ID account at confirmation of purchase. This is a one-time purchase, not a subscription: it does not renew and there is nothing to cancel. Restore Purchases brings it to your other devices.')}
                                 </Text>
@@ -664,18 +763,24 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                         ) : (
                             <View style={styles.disclosureBlock}>
                                 <Text style={styles.disclosureTitle}>
-                                    {selectedPkg
-                                        ? `Stash Pro — ${isMonthly ? 'Monthly' : 'Annual'} Subscription`
-                                        : 'Stash Pro Subscription'}
+                                    {translateUiString(!selectedPkg
+                                        ? 'Stash Pro Subscription'
+                                        : isMonthly ? 'Stash Pro — Monthly Subscription' : 'Stash Pro — Annual Subscription')}
                                 </Text>
-                                {selectedPkg ? (
+                                {selectedPrice ? (
                                     <Text style={styles.disclosurePrice}>
-                                        {`${selectedPkg.product.priceString} per ${isMonthly ? 'month' : 'year'}`}
-                                        {trialDays ? ` after ${trialDays}-day free trial` : ''}
+                                        {trialDays
+                                            ? fillTokens(
+                                                translateUiString(isMonthly
+                                                    ? '{price} per month after {days}-day free trial'
+                                                    : '{price} per year after {days}-day free trial'),
+                                                { '{price}': selectedPrice, '{days}': days },
+                                            )
+                                            : fillTokens(translateUiString(isMonthly ? '{price} per month' : '{price} per year'), { '{price}': selectedPrice })}
                                     </Text>
                                 ) : null}
                                 <Text style={styles.disclosureBody}>
-                                    {Platform.OS === 'android'
+                                    {isAndroid
                                         ? translateUiString('Payment will be charged to your Google Play account at confirmation of purchase. Subscription automatically renews unless it is cancelled at least 24 hours before the end of the current period. Your account will be charged for renewal within 24 hours prior to the end of the current period. You can manage and cancel your subscription in Google Play under Payments and subscriptions after purchase.')
                                         : translateUiString('Payment will be charged to your Apple ID account at confirmation of purchase. Subscription automatically renews unless auto-renew is turned off at least 24 hours before the end of the current period. Your account will be charged for renewal within 24 hours prior to the end of the current period. You can manage and cancel your subscription by going to your App Store account settings after purchase.')}
                                 </Text>
@@ -683,48 +788,46 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                         )}
                     </ScrollView>
 
-                    {/* ── Floating CTA + Legal ──────────────────────── */}
-                    <View style={[styles.bottomBar, { paddingBottom: insets.bottom + 16 }]}>
+                    {/* ── The one action, what it costs, the legal links ── */}
+                    <View
+                        style={[styles.bottomBar, { paddingBottom: insets.bottom + 12 }]}
+                        onLayout={(e) => setBottomBarHeight(e.nativeEvent.layout.height)}
+                    >
                         <Pressable
-                            onPress={handleSubscribe}
-                            disabled={isPurchasing}
+                            onPress={offeringsError ? fetchOfferings : handleSubscribe}
+                            disabled={isPurchasing || ctaWaiting}
                             style={({ pressed }) => [
+                                styles.ctaButton,
                                 pressed && { opacity: 0.9 },
                                 isPurchasing && { opacity: 0.6 },
                             ]}
+                            accessibilityRole="button"
+                            accessibilityState={{ disabled: isPurchasing || ctaWaiting, busy: isPurchasing || ctaWaiting }}
                         >
-                            <LinearGradient
-                                colors={[accent.light, accent.base]}
-                                start={{ x: 0, y: 0 }}
-                                end={{ x: 0, y: 1 }}
-                                style={styles.ctaButton}
-                            >
-                                {isPurchasing ? (
-                                    <ActivityIndicator color={accent.onAccent} />
-                                ) : (
-                                    <Text style={styles.ctaText}>{ctaLabel}</Text>
-                                )}
-                            </LinearGradient>
+                            {isPurchasing || ctaWaiting ? (
+                                <ActivityIndicator color={accent.onAccent} />
+                            ) : (
+                                <Text style={styles.ctaText}>{ctaLabel}</Text>
+                            )}
                         </Pressable>
-                        {/* Nothing renews on the one-time plan, so "cancel anytime"
-                            would be describing a subscription the buyer isn't taking. */}
-                        <Text style={styles.underCta}>
-                            {isLifetimeSelected
-                                ? translateUiString('One payment. Nothing renews.')
-                                : 'Cancel anytime · No commitment'}
-                        </Text>
+                        {termsLine && (
+                            <View style={styles.terms}>
+                                <Text style={styles.termsLine}>{termsLine}</Text>
+                                {cancelLine && <Text style={styles.cancelLine}>{cancelLine}</Text>}
+                            </View>
+                        )}
 
                         <View style={styles.legalRow}>
-                            <Pressable onPress={handleManageSubscription} disabled={isPurchasing}>
-                                <Text style={styles.legalLink}>Restore Purchase</Text>
+                            <Pressable onPress={handleManageSubscription} disabled={isPurchasing} hitSlop={8} accessibilityRole="button">
+                                <Text style={styles.legalLink}>{translateUiString('Restore purchase')}</Text>
                             </Pressable>
                             <Text style={styles.legalDot}>·</Text>
-                            <Pressable onPress={() => Linking.openURL(LEGAL_URLS.terms)}>
-                                <Text style={styles.legalLink}>Terms of Service</Text>
+                            <Pressable onPress={() => Linking.openURL(LEGAL_URLS.terms)} hitSlop={8} accessibilityRole="link">
+                                <Text style={styles.legalLink}>{translateUiString('Terms')}</Text>
                             </Pressable>
                             <Text style={styles.legalDot}>·</Text>
-                            <Pressable onPress={() => Linking.openURL(LEGAL_URLS.privacy)}>
-                                <Text style={styles.legalLink}>Privacy Policy</Text>
+                            <Pressable onPress={() => Linking.openURL(LEGAL_URLS.privacy)} hitSlop={8} accessibilityRole="link">
+                                <Text style={styles.legalLink}>{translateUiString('Privacy')}</Text>
                             </Pressable>
                         </View>
                     </View>
@@ -745,37 +848,18 @@ const styles = StyleSheet.create({
         flex: 1,
     },
 
-    // Close
-    closeBtn: {
-        position: 'absolute',
-        right: 16,
-        zIndex: 20,
-    },
-    closeBtnBg: {
-        width: 36,
-        height: 36,
-        borderRadius: 18,
-        backgroundColor: surface.subtle,
+    // Header: what this is (left), the way out (right)
+    header: {
+        flexDirection: 'row',
         alignItems: 'center',
-        justifyContent: 'center',
-    },
-
-    // Scroll
-    scrollContent: {
-        alignItems: 'stretch',
+        justifyContent: 'space-between',
         paddingHorizontal: 24,
     },
-
-    // Header
     pill: {
-        alignSelf: 'flex-start',
-        backgroundColor: accent.washStrong,
-        borderWidth: 1,
-        borderColor: border.accentStrong,
-        borderRadius: 999,
-        paddingVertical: 5,
         paddingHorizontal: 10,
-        marginBottom: 14,
+        paddingVertical: 5,
+        backgroundColor: accent.washStrong,
+        borderRadius: 999,
     },
     pillText: {
         fontSize: 11,
@@ -784,60 +868,83 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_700Bold',
         letterSpacing: 1.2,
     },
+    closeBtn: {
+        width: 44,
+        height: 44,
+        marginRight: -6,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    closeBtnBg: {
+        width: 32,
+        height: 32,
+        borderRadius: 16,
+        backgroundColor: surface.track,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+
+    // Scroll
+    scrollContent: {
+        alignItems: 'stretch',
+        paddingHorizontal: 24,
+        paddingTop: 12,
+    },
     heading: {
-        fontSize: 30,
+        fontSize: 28,
         lineHeight: 34,
-        fontWeight: '800',
-        color: '#FFFFFF',
+        fontWeight: '700',
+        color: text.primary,
         fontFamily: 'Inter_700Bold',
         letterSpacing: -0.4,
-        textAlign: 'left',
-        marginBottom: 8,
     },
-    subtitle: {
-        fontSize: 15,
-        lineHeight: 21,
-        color: '#9CA3AF',
-        fontFamily: 'Inter_400Regular',
-        textAlign: 'left',
-        marginBottom: 18,
-    },
-    // Hero: the runway card
+
+    // Hero: the runway card Pro puts on the home screen
     hero: {
+        marginTop: 18,
+        paddingTop: 16,
+        paddingBottom: 18,
+        paddingHorizontal: 18,
         backgroundColor: surface.card,
+        borderRadius: radius.panel,
         borderWidth: 1,
         borderColor: border.hairline,
-        borderRadius: 20,
-        paddingTop: 16,
-        paddingBottom: 14,
-        paddingHorizontal: 18,
-        marginBottom: 18,
+        gap: 8,
+    },
+    heroHeader: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
     },
     heroLabel: {
-        fontSize: 12,
+        fontSize: 13,
         fontWeight: '600',
-        color: '#9CA3AF',
+        color: text.secondary,
         fontFamily: 'Inter_600SemiBold',
-        letterSpacing: 0.3,
+    },
+    heroCaption: {
+        fontSize: 11,
+        fontWeight: '600',
+        color: text.muted,
+        fontFamily: 'Inter_600SemiBold',
     },
     heroNumberRow: {
         flexDirection: 'row',
         alignItems: 'baseline',
-        gap: 6,
-        marginTop: 2,
+        gap: 8,
     },
     heroNumber: {
         fontSize: 44,
         lineHeight: 50,
-        fontWeight: '800',
-        color: '#FFFFFF',
+        fontWeight: '700',
+        color: text.primary,
         fontFamily: 'Inter_700Bold',
         letterSpacing: -1,
     },
     heroNumberUnit: {
-        fontSize: 18,
+        fontSize: 17,
         fontWeight: '600',
-        color: '#9CA3AF',
+        color: text.secondary,
         fontFamily: 'Inter_600SemiBold',
     },
     heroTrack: {
@@ -845,31 +952,23 @@ const styles = StyleSheet.create({
         borderRadius: 3,
         backgroundColor: surface.track,
         overflow: 'hidden',
-        marginTop: 10,
     },
     heroFill: {
-        width: '77%', // 23 of 30, the figure above it
+        width: '77%',
         height: 6,
         borderRadius: 3,
         backgroundColor: accent.base,
     },
-    heroHeader: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: 8,
+
+    promoRow: {
+        marginTop: 20,
+        marginBottom: 0,
     },
-    heroCaption: {
-        fontSize: 11,
-        color: '#9CA3AF',
-        fontFamily: 'Inter_600SemiBold',
-        fontWeight: '600',
-        letterSpacing: 0.3,
-    },
+
     // Benefits
     benefits: {
-        gap: 11,
-        marginBottom: 22,
+        marginTop: 20,
+        gap: 12,
     },
     benefitRow: {
         flexDirection: 'row',
@@ -887,146 +986,151 @@ const styles = StyleSheet.create({
     benefitText: {
         flex: 1,
         fontSize: 15,
-        lineHeight: 20,
-        color: '#E5E7EB',
-        fontFamily: 'Inter_600SemiBold',
-        fontWeight: '600',
-        textAlign: 'left',
+        fontWeight: '500',
+        color: text.day,
+        fontFamily: 'Inter_500Medium',
     },
-    // Plan selector
+
+    // Plans
+    plans: {
+        marginTop: 24,
+        gap: 10,
+    },
     planRow: {
+        minHeight: 64,
         flexDirection: 'row',
-        alignSelf: 'stretch',
-        gap: 12,
-        marginBottom: 12,
-    },
-    planCard: {
-        flex: 1,
-        backgroundColor: surface.subtle,
-        borderWidth: 1.5,
-        borderColor: 'rgba(148,163,184,0.12)',
-        borderRadius: 18,
-        paddingTop: 22,
-        paddingBottom: 16,
-        paddingHorizontal: 12,
         alignItems: 'center',
-        gap: 3,
-        overflow: 'visible',
+        gap: 14,
+        paddingHorizontal: 16,
+        paddingVertical: 10,
+        borderRadius: radius.control,
+        borderWidth: 1.5,
+        borderColor: surface.track,
+        backgroundColor: surface.subtle,
     },
-    planCardSelected: {
+    planRowSelected: {
         borderColor: accent.base,
         backgroundColor: accent.wash,
     },
-    planTick: {
-        position: 'absolute',
-        top: 10,
-        right: 10,
-        width: 18,
-        height: 18,
-        borderRadius: 9,
-        backgroundColor: accent.base,
+    planRowLoading: {
+        justifyContent: 'center',
+    },
+    radio: {
+        width: 22,
+        height: 22,
+        borderRadius: 11,
+        borderWidth: 2,
+        borderColor: text.muted,
         alignItems: 'center',
         justifyContent: 'center',
     },
-    planNote: {
-        fontSize: 12,
-        color: accent.light,
-        fontFamily: 'Inter_600SemiBold',
-        fontWeight: '600',
-        textAlign: 'center',
-        marginTop: 2,
-        marginBottom: 8,
-    },
-    savingsBadge: {
-        position: 'absolute',
-        top: -12,
+    radioSelected: {
+        borderColor: accent.base,
         backgroundColor: accent.base,
-        borderRadius: 20,
-        paddingHorizontal: 10,
-        paddingVertical: 3,
     },
-    savingsBadgeText: {
+    planMain: {
+        flex: 1,
+        gap: 3,
+    },
+    planLabelRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        flexWrap: 'wrap',
+        gap: 8,
+    },
+    planLabel: {
+        fontSize: 16,
+        fontWeight: '600',
+        color: text.primary,
+        fontFamily: 'Inter_600SemiBold',
+    },
+    badge: {
+        paddingHorizontal: 8,
+        paddingVertical: 2,
+        borderRadius: 999,
+        backgroundColor: accent.base,
+    },
+    badgeText: {
         fontSize: 11,
-        fontWeight: '800',
+        fontWeight: '700',
         color: accent.onAccent,
         fontFamily: 'Inter_700Bold',
     },
-    planLabel: {
+    planDetail: {
         fontSize: 13,
-        fontWeight: '600',
-        color: '#6B7280',
-        fontFamily: 'Inter_600SemiBold',
-        textTransform: 'uppercase',
-        letterSpacing: 0.5,
+        color: text.secondary,
+        fontFamily: 'Inter_400Regular',
     },
-    planLabelSelected: {
-        color: accent.light,
+    planPriceCol: {
+        alignItems: 'flex-end',
+        gap: 2,
     },
     planPrice: {
-        fontSize: 26,
-        fontWeight: '800',
-        color: '#FFFFFF',
+        fontSize: 17,
+        fontWeight: '700',
+        color: text.primary,
         fontFamily: 'Inter_700Bold',
-        marginTop: 4,
-    },
-    planPriceSelected: {
-        color: '#FFFFFF',
     },
     planPeriod: {
-        fontSize: 13,
-        color: '#6B7280',
+        fontSize: 12,
+        color: text.secondary,
         fontFamily: 'Inter_400Regular',
     },
-    planTrial: {
-        fontSize: 11,
+
+    // Prices didn't load
+    errorBox: {
+        marginTop: 24,
+        minHeight: 138,
+        paddingHorizontal: 24,
+        paddingVertical: 20,
+        borderRadius: radius.control,
+        borderWidth: 1,
+        borderColor: surface.track,
+        backgroundColor: surface.subtle,
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 6,
+    },
+    errorTitle: {
+        marginTop: 4,
+        fontSize: 15,
+        fontWeight: '600',
+        color: text.primary,
+        fontFamily: 'Inter_600SemiBold',
+        textAlign: 'center',
+    },
+    errorBody: {
+        fontSize: 13,
+        color: text.secondary,
+        fontFamily: 'Inter_400Regular',
+        textAlign: 'center',
+    },
+
+    // Student
+    studentLink: {
+        marginTop: 4,
+        minHeight: 44,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 4,
+    },
+    studentLinkText: {
+        fontSize: 14,
+        fontWeight: '600',
         color: accent.light,
         fontFamily: 'Inter_600SemiBold',
-        fontWeight: '600',
-        marginTop: 4,
     },
 
-    errorBox: {
-        alignSelf: 'stretch',
-        alignItems: 'center',
-        gap: 12,
-        backgroundColor: 'rgba(239, 68, 68, 0.08)',
-        borderWidth: 1,
-        borderColor: 'rgba(239, 68, 68, 0.20)',
-        borderRadius: 16,
-        padding: 20,
-        marginBottom: 12,
-    },
-    errorText: {
-        fontSize: 14,
-        color: '#F87171',
-        fontFamily: 'Inter_400Regular',
-        textAlign: 'center',
-        lineHeight: 20,
-    },
-    retryButton: {
-        backgroundColor: 'rgba(239, 68, 68, 0.15)',
-        borderRadius: 10,
-        paddingVertical: 8,
-        paddingHorizontal: 24,
-    },
-    retryText: {
-        fontSize: 14,
-        fontWeight: '600',
-        color: '#F87171',
-        fontFamily: 'Inter_600SemiBold',
-    },
-    cancelRow: {
-        marginTop: 4,
-        marginBottom: 8,
-    },
-    cancelText: {
+    studentNote: {
         fontSize: 12,
-        color: '#4B5563',
+        lineHeight: 17,
+        color: text.muted,
         fontFamily: 'Inter_400Regular',
         textAlign: 'center',
     },
 
-    // Required by Apple 3.1.2 — must be visible on the paywall before purchase.
+    // Disclosure (below the fold)
     disclosureBlock: {
         alignSelf: 'stretch',
         marginTop: 20,
@@ -1035,14 +1139,14 @@ const styles = StyleSheet.create({
     disclosureTitle: {
         fontSize: 13,
         fontWeight: '700',
-        color: '#E5E7EB',
+        color: text.day,
         fontFamily: 'Inter_700Bold',
         textAlign: 'center',
         marginBottom: 4,
     },
     disclosurePrice: {
         fontSize: 12,
-        color: '#9CA3AF',
+        color: text.secondary,
         fontFamily: 'Inter_600SemiBold',
         fontWeight: '600',
         textAlign: 'center',
@@ -1050,43 +1154,58 @@ const styles = StyleSheet.create({
     },
     disclosureBody: {
         fontSize: 11,
-        color: '#6B7280',
+        color: text.muted,
         fontFamily: 'Inter_400Regular',
         textAlign: 'center',
         lineHeight: 16,
     },
 
-    // Bottom CTA bar
+    // Bottom bar
     bottomBar: {
         position: 'absolute',
         bottom: 0,
         left: 0,
         right: 0,
-        paddingHorizontal: 20,
+        paddingHorizontal: 24,
         paddingTop: 12,
         backgroundColor: surface.screen,
         borderTopWidth: 1,
         borderTopColor: border.hairline,
     },
     ctaButton: {
-        borderRadius: 16,
-        height: 56,
+        minHeight: control.height,
+        paddingVertical: 12,
+        paddingHorizontal: 16,
+        borderRadius: radius.control,
+        backgroundColor: accent.base,
         alignItems: 'center',
         justifyContent: 'center',
     },
     ctaText: {
+        textAlign: 'center',
         fontSize: 17,
-        fontWeight: '800',
+        fontWeight: '700',
         color: accent.onAccent,
         fontFamily: 'Inter_700Bold',
         letterSpacing: 0.2,
     },
-    underCta: {
+    terms: {
+        marginTop: 10,
+        gap: 3,
+    },
+    termsLine: {
+        fontSize: 14,
+        fontWeight: '600',
+        color: text.day,
+        fontFamily: 'Inter_600SemiBold',
+        textAlign: 'center',
+    },
+    cancelLine: {
         fontSize: 12,
-        color: '#9CA3AF',
+        lineHeight: 17,
+        color: text.secondary,
         fontFamily: 'Inter_400Regular',
         textAlign: 'center',
-        marginTop: 10,
     },
 
     // Legal
@@ -1094,16 +1213,16 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
-        marginTop: 8,
+        marginTop: 10,
         gap: 8,
     },
     legalLink: {
-        fontSize: 11,
-        color: '#4B5563',
+        fontSize: 12,
+        color: text.muted,
         fontFamily: 'Inter_400Regular',
     },
     legalDot: {
-        fontSize: 11,
-        color: '#374151',
+        fontSize: 12,
+        color: text.weekday,
     },
 });

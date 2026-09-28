@@ -131,9 +131,9 @@ describe('ProPaywallModal — Lifetime plan', () => {
         expect(await findAllByText('£39.99 once')).toHaveLength(2);
         expect(await findByText('Pay once')).toBeTruthy();
         expect(await findByText('one-time')).toBeTruthy();
-        // The bare price would read as a recurring amount next to "/ month".
+        // The bare price would read as a recurring amount next to "a month".
         expect(queryByText('£39.99')).toBeNull();
-        expect(queryByText('/ month')).toBeTruthy(); // the monthly card still says it
+        expect(queryByText('a month')).toBeTruthy(); // the monthly row still says it
     });
 
     it('shows the payback line against the monthly price', async () => {
@@ -147,15 +147,16 @@ describe('ProPaywallModal — Lifetime plan', () => {
         expect(await findByText('Get Lifetime — Pay Once')).toBeTruthy();
         // A non-consumable has no introductory offer, so the CTA must never
         // become the trial button (the monthly card keeps its own trial line).
-        expect(queryByText(/Start \d+-Day Free Trial/)).toBeNull();
-        expect(queryByText('Subscribe Monthly')).toBeNull();
+        expect(queryByText(/Start \d+-day free trial/i)).toBeNull();
+        expect(queryByText(/^Subscribe for/)).toBeNull();
     });
 
     it('swaps the auto-renew disclosure for the one-time one', async () => {
         const { findByText, queryByText } = renderPaywall();
         expect(await findByText('Stash Pro — Lifetime (one-time purchase)')).toBeTruthy();
         expect(queryByText(/automatically renews/i)).toBeNull();
-        expect(queryByText('Cancel anytime · No commitment')).toBeNull();
+        expect(await findByText('One payment. Nothing renews.')).toBeTruthy();
+        expect(queryByText(/^Cancel/)).toBeNull();
         expect(
             await findByText(/This is a one-time purchase, not a subscription/),
         ).toBeTruthy();
@@ -189,8 +190,9 @@ test('a paid introductory discount is never advertised as a free trial', async (
         ...monthly, product: { ...monthly.product, introPrice: { price: 1.99, periodNumberOfUnits: 1, periodUnit: 'MONTH' } },
     }], metadata: {} });
     const view = renderPaywall();
-    await waitFor(() => expect(view.getByText('Subscribe Monthly')).toBeTruthy());
+    await waitFor(() => expect(view.getByText('Subscribe for £6.99 a month')).toBeTruthy());
     expect(view.queryAllByText(/free trial/i)).toHaveLength(0);
+    expect(view.queryAllByText(/^Free for/)).toHaveLength(0);
 });
 
 
@@ -199,7 +201,8 @@ test('a previous trial user sees the normal monthly CTA and no trial promises', 
     mockGetCurrentOffering.mockResolvedValue({ identifier: 'monthly', availablePackages: [monthly], metadata: {} });
     try {
         const view = renderPaywall();
-        await waitFor(() => expect(view.getByText('Subscribe Monthly')).toBeTruthy());
+        await waitFor(() => expect(view.getByText('Subscribe for £6.99 a month')).toBeTruthy());
+        expect(view.getByText('Renews every month until you cancel.')).toBeTruthy();
         expect(view.queryAllByText(/free trial/i)).toHaveLength(0);
     } finally { mockEligibilityStatus = 2; }
 });
@@ -210,11 +213,24 @@ test('a purchase that charged immediately does not emit trial analytics or sched
     mockGetCurrentOffering.mockResolvedValue({ identifier: 'monthly', availablePackages: [monthly], metadata: {} });
     jest.mocked(purchasePackage).mockResolvedValue({ success: true, isPro: true, isTrial: false });
     const view = renderPaywall();
-    await waitFor(() => expect(view.getByText('Start 7-Day Free Trial')).toBeTruthy());
-    fireEvent.press(view.getByText('Start 7-Day Free Trial'));
+    await waitFor(() => expect(view.getByText('Start 7-day free trial')).toBeTruthy());
+    fireEvent.press(view.getByText('Start 7-day free trial'));
     await waitFor(() => expect(Analytics.subscriptionStarted).toHaveBeenCalled());
     expect(Analytics.freeTrialStarted).not.toHaveBeenCalled();
     expect(scheduleTrialEndingReminder).not.toHaveBeenCalled();
+});
+
+test('prices that never load say so, and the one button retries', async () => {
+    jest.clearAllMocks();
+    mockGetCurrentOffering.mockResolvedValue(null);
+    const view = renderPaywall();
+    await waitFor(() => expect(view.getByText("Couldn't load prices.")).toBeTruthy());
+    expect(view.queryByText(/^Free for|^Renews/)).toBeNull();
+    mockGetCurrentOffering.mockResolvedValue({ identifier: 'monthly', availablePackages: [monthly], metadata: {} });
+    fireEvent.press(view.getByText('Try again'));
+    await waitFor(() => expect(view.getByText('£6.99')).toBeTruthy());
+    expect(view.queryByText("Couldn't load prices.")).toBeNull();
+    expect(purchasePackage).not.toHaveBeenCalled();
 });
 
 describe('student pricing gate', () => {
@@ -315,7 +331,7 @@ describe('Restore Purchases analytics', () => {
         jest.mocked(restorePurchases).mockResolvedValueOnce(resolved as any);
         const { findByText } = renderPaywall();
         await waitFor(() => expect(Analytics.paywallViewed).toHaveBeenCalled());
-        fireEvent.press(await findByText('Restore Purchase'));
+        fireEvent.press(await findByText('Restore purchase'));
         await waitFor(() => {
             expect(Analytics.purchasesRestored).toHaveBeenCalledWith({ surface: 'paywall', result: expected });
         });
@@ -350,8 +366,8 @@ describe('ProPaywallModal — monthly + yearly lineup', () => {
         await waitFor(() => expect(Analytics.paywallViewed).toHaveBeenCalledWith(
             expect.objectContaining({ default_package: 'annual' }),
         ));
-        await waitFor(() => expect(view.getByText('Start 7-Day Free Trial')).toBeTruthy());
-        expect(view.queryByText('Get Annual — Best Value')).toBeNull();
+        await waitFor(() => expect(view.getByText('Start 7-day free trial')).toBeTruthy());
+        expect(view.queryByText(/^Subscribe for/)).toBeNull();
     });
 
     it('keeps the plain yearly button for someone who already used a trial', async () => {
@@ -359,8 +375,9 @@ describe('ProPaywallModal — monthly + yearly lineup', () => {
         try {
             mockGetCurrentOffering.mockResolvedValue({ identifier: 'default', availablePackages: [monthly, annual], metadata: {} });
             const view = renderPaywall();
-            await waitFor(() => expect(view.getByText('Get Annual — Best Value')).toBeTruthy());
-            expect(view.queryAllByText(/Start \d+-Day Free Trial/)).toHaveLength(0);
+            await waitFor(() => expect(view.getByText(/^Subscribe for .+ a year$/)).toBeTruthy());
+            expect(view.getByText('Renews every year until you cancel.')).toBeTruthy();
+            expect(view.queryAllByText(/Start \d+-day free trial/i)).toHaveLength(0);
         } finally { mockEligibilityStatus = 2; }
     });
 
@@ -370,6 +387,7 @@ describe('ProPaywallModal — monthly + yearly lineup', () => {
         await waitFor(() => expect(Analytics.paywallViewed).toHaveBeenCalledWith(
             expect.objectContaining({ default_package: 'monthly' }),
         ));
-        await waitFor(() => expect(view.getByText('Start 7-Day Free Trial')).toBeTruthy());
+        await waitFor(() => expect(view.getByText('Start 7-day free trial')).toBeTruthy());
+        expect(view.getByText('Free for 7 days, then £6.99 a month.')).toBeTruthy();
     });
 });
