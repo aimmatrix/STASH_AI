@@ -1,4 +1,4 @@
--- STAGED 2026-09-28 (feat/free-tries-creator-tracking, U5). NOT APPLIED.
+-- APPLIED 2026-09-28 to prod (inilmwnucqhxdnznlidt) as 20260928224832 creator_store_codes. Staged on feat/free-tries-creator-tracking (U5).
 -- Apply by NAME through MCP apply_migration (name: creator_store_codes), never
 -- `supabase db push`. Apply this BEFORE deploying the revenuecat-webhook that
 -- calls record_store_offer_event. The webhook never fails on this call (it

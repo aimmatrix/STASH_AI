@@ -1,10 +1,10 @@
--- STAGED 2026-09-28 (feat/free-tries-creator-tracking, U1). NOT APPLIED.
+-- APPLIED 2026-09-28 to prod (inilmwnucqhxdnznlidt) as 20260928224618 free_tries. Staged on feat/free-tries-creator-tracking (U1).
 -- Apply by NAME through MCP apply_migration (name: free_tries), never
 -- `supabase db push`. Apply this BEFORE deploying the gemini-proxy and
 -- analyze-bank-statement changes that call consume_free_try / refund_free_try
 -- or rely on get_free_tries: a caller that reaches a missing function must fail
 -- closed, and Pro traffic never touches any of these. INDEPENDENT of
--- 20260928155900_solon_free_call_lifetime.sql (Solon's free call): either
+-- 20260928224937_solon_free_call_lifetime.sql (Solon's free call): either
 -- file can be applied, held or dropped without the other. This file does not
 -- touch consume_solon_call or has_active_solon_grant.
 --

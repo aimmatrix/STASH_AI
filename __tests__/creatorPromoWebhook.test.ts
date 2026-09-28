@@ -91,7 +91,7 @@ test('lifecycle events are recorded with their price and cancel reason for conve
   expect(creatorLifecycleEvent({...event, environment:'SANDBOX', event_timestamp_ms:start})).toBeNull();
 });
 
-describe('storeOfferEvent (store-only creator codes, migration 20260928160100)', () => {
+describe('storeOfferEvent (store-only creator codes, migration 20260928224832)', () => {
   const redeem = { type:'INITIAL_PURCHASE', store:'APP_STORE', environment:'PRODUCTION', id:'ev-sara',
     app_user_id:'user1', original_transaction_id:'orig-sara', transaction_id:'tx-sara', offer_code:'SARA',
     product_id:'stash_ai_pro_monthly', period_type:'TRIAL', price:0, price_in_purchased_currency:0, currency:'GBP',

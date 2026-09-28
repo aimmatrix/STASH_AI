@@ -1,10 +1,10 @@
 /**
- * Guards for the staged free-tries migration (U1, 20260928160000).
+ * Guards for the staged free-tries migration (U1, 20260928224618).
  * The SQL is applied by name through MCP, never from this repo, so the test
  * pins the contract the edge functions and the app code against: one
  * lifetime 'nearby_free_lifetime' try with service-role-only consume/refund,
  * and a self-only read for the app. Independent of the Solon file
- * (20260928155900, __tests__/solonFreeCallLifetimeMigration.test.ts). The
+ * (20260928224937, __tests__/solonFreeCallLifetimeMigration.test.ts). The
  * text guards always run; the PGlite smoke at the bottom executes the SQL
  * when PGLITE_MODULE is set.
  */
@@ -13,7 +13,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import { pathToFileURL } from 'url';
 
-const MIGRATION_PATH = join(__dirname, '../supabase/migrations/20260928160000_free_tries.sql');
+const MIGRATION_PATH = join(__dirname, '../supabase/migrations/20260928224618_free_tries.sql');
 const raw = readFileSync(MIGRATION_PATH, 'utf8');
 // Executable SQL only: the header holds the runbook and rollback.
 const sql = raw
@@ -140,10 +140,10 @@ describe('free tries migration: get_free_tries', () => {
 
 describe('free tries migration: header', () => {
     it('is staged, applied by name, independent, with verification SQL and a rollback', () => {
-        expect(raw).toMatch(/^-- STAGED 2026-09-28/);
+        expect(raw).toMatch(/^-- APPLIED 2026-09-28 to prod/);
         expect(raw).toContain('MCP apply_migration (name: free_tries)');
         expect(raw).toContain('never\n-- `supabase db push`');
-        expect(raw).toContain('INDEPENDENT of\n-- 20260928155900_solon_free_call_lifetime.sql');
+        expect(raw).toContain('INDEPENDENT of\n-- 20260928224937_solon_free_call_lifetime.sql');
         expect(raw).toContain('-- ── Verify after applying (read-only)');
         expect(raw).toContain('DROP FUNCTION IF EXISTS public.consume_free_try(uuid, text);');
         expect(raw).toContain("DELETE FROM public.free_action_usage WHERE action = 'nearby_free_lifetime';");

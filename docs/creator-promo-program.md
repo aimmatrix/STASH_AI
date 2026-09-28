@@ -284,7 +284,7 @@ A separate, simpler track from the in-app codes above. The creator shares an
 App Store link and the offer is redeemed in the App Store. The app is never
 involved, so the attribution warning above does not apply: these codes are
 attributed from RevenueCat's store event instead. They use their own ledger
-(migration `20260928160100_creator_store_codes`, applied by the name
+(migration `20260928224832_creator_store_codes`, applied by the name
 `creator_store_codes`). None of the in-app tables are touched.
 
 1. **Owner, in App Store Connect:** create one offer per creator on the

@@ -1,6 +1,6 @@
--- STAGED 2026-09-28 (feat/free-tries-creator-tracking, U1). NOT APPLIED.
+-- APPLIED 2026-09-28 to prod (inilmwnucqhxdnznlidt) as 20260928224937 solon_free_call_lifetime, with whisper-stt + tts-stream redeployed. Staged on feat/free-tries-creator-tracking (U1).
 -- Apply by NAME through MCP apply_migration (name: solon_free_call_lifetime),
--- never `supabase db push`. INDEPENDENT of 20260928160000_free_tries.sql:
+-- never `supabase db push`. INDEPENDENT of 20260928224618_free_tries.sql:
 -- either file can be applied, held or dropped without the other.
 --
 -- !! Apply TOGETHER with redeploying whisper-stt AND tts-stream carrying a

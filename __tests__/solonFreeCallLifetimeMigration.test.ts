@@ -1,6 +1,6 @@
 /**
  * Guards for the staged Solon lifetime free-call migration (U1,
- * 20260928155900). The SQL is applied by name through MCP, never from this
+ * 20260928224937). The SQL is applied by name through MCP, never from this
  * repo, so the test pins the contract gemini-proxy and _shared/auth.ts code
  * against: one free Solon call per account for any account age, with the same
  * Pro branch / row lock / 30-minute grant. has_active_solon_grant is left
@@ -12,7 +12,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import { pathToFileURL } from 'url';
 
-const MIGRATION_PATH = join(__dirname, '../supabase/migrations/20260928155900_solon_free_call_lifetime.sql');
+const MIGRATION_PATH = join(__dirname, '../supabase/migrations/20260928224937_solon_free_call_lifetime.sql');
 const raw = readFileSync(MIGRATION_PATH, 'utf8');
 // Executable SQL only: the header quotes the live definitions for the rollback.
 const sql = raw
@@ -85,10 +85,10 @@ describe('solon lifetime free call migration: scope and header', () => {
     });
 
     it('is staged, applied by name, independent, with verification SQL and a rollback', () => {
-        expect(raw).toMatch(/^-- STAGED 2026-09-28/);
+        expect(raw).toMatch(/^-- APPLIED 2026-09-28 to prod/);
         expect(raw).toContain('MCP apply_migration (name: solon_free_call_lifetime)');
         expect(raw).toContain('never `supabase db push`');
-        expect(raw).toContain('INDEPENDENT of 20260928160000_free_tries.sql');
+        expect(raw).toContain('INDEPENDENT of 20260928224618_free_tries.sql');
         expect(raw).toContain('-- ── Verify after applying (read-only)');
         expect(raw).toContain("where name = 'solon_free_call_lifetime';");
         expect(raw).toContain('--   CREATE OR REPLACE FUNCTION public.consume_solon_call(p_user_id uuid)');

@@ -1,5 +1,5 @@
 /**
- * Guards for the staged store-offer-code ledger (U5, 20260928160100).
+ * Guards for the staged store-offer-code ledger (U5, 20260928224832).
  * Creators' App Store custom offer codes (redeemed from an apps.apple.com
  * link, never in the app) are attributed from RevenueCat events. The SQL is
  * applied by name through MCP, never from this repo, so this test pins the
@@ -13,7 +13,7 @@ import { join } from 'path';
 import { pathToFileURL } from 'url';
 import { storeOfferEvent } from '../supabase/functions/_shared/creatorPromoWebhook';
 
-const MIGRATION_PATH = join(__dirname, '../supabase/migrations/20260928160100_creator_store_codes.sql');
+const MIGRATION_PATH = join(__dirname, '../supabase/migrations/20260928224832_creator_store_codes.sql');
 const raw = readFileSync(MIGRATION_PATH, 'utf8');
 // Executable SQL only: the header quotes live definitions, verification and rollback.
 const sql = raw
@@ -34,7 +34,7 @@ const viewBody = (name: string) => block(`create view public.${name} `, ';\n');
 
 describe('creator store codes migration', () => {
     it('is staged, applied by name, with a pre-apply smoke, read-only checks and a rollback', () => {
-        expect(raw).toMatch(/^-- STAGED 2026-09-28/);
+        expect(raw).toMatch(/^-- APPLIED 2026-09-28 to prod/);
         expect(raw).toContain('apply_migration (name: creator_store_codes)');
         expect(raw).toContain('never\n-- `supabase db push`');
         const pre = raw.indexOf('-- ── Before applying: execute this file in PGlite');
