@@ -31,14 +31,19 @@ jest.mock('react-native-safe-area-context', () => ({
     useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
 
+// iOS answers per test. Android always answers UNKNOWN, as the SDK documents
+// (react-native-purchases checkTrialOrIntroductoryPriceEligibility): mocking
+// ELIGIBLE there once hid that no Android buyer was ever shown the Play trial.
 let mockEligibilityStatus = 2;
 jest.mock('react-native-purchases', () => ({
     __esModule: true,
     default: {
-        checkTrialOrIntroductoryPriceEligibility: async (ids: string[]) =>
-            Object.fromEntries(ids.map(id => [id, { status: mockEligibilityStatus }])),
+        checkTrialOrIntroductoryPriceEligibility: async (ids: string[]) => {
+            const status = require('react-native').Platform.OS === 'android' ? 0 : mockEligibilityStatus;
+            return Object.fromEntries(ids.map(id => [id, { status }]));
+        },
     },
-    INTRO_ELIGIBILITY_STATUS: { INTRO_ELIGIBILITY_STATUS_ELIGIBLE: 2 },
+    INTRO_ELIGIBILITY_STATUS: { INTRO_ELIGIBILITY_STATUS_UNKNOWN: 0, INTRO_ELIGIBILITY_STATUS_ELIGIBLE: 2 },
     PACKAGE_TYPE: { MONTHLY: 'MONTHLY', ANNUAL: 'ANNUAL', LIFETIME: 'LIFETIME', CUSTOM: 'CUSTOM' },
 }));
 
@@ -72,6 +77,24 @@ jest.mock('../components/PromoOfferRow', () => ({ PromoOfferRow: () => null }));
 import { ProPaywallModal } from '../components/ProPaywallModal';
 import { purchasePackage } from '../lib/subscription';
 
+// A Play option: optional free and paid intro phases, then the base price.
+// RevenueCat's purchasePackage buys the product's defaultOption on Android.
+function playOption(full: { formatted: string; amountMicros: number }, phases: {
+    free?: string;
+    intro?: { formatted: string; amountMicros: number };
+} = {}) {
+    return {
+        id: phases.free ? 'base:free-trial' : 'base',
+        isBasePlan: !phases.free && !phases.intro,
+        tags: [],
+        freePhase: phases.free
+            ? { billingPeriod: { iso8601: phases.free }, billingCycleCount: 1, price: { formatted: 'Free', amountMicros: 0 } }
+            : null,
+        introPhase: phases.intro ? { price: phases.intro } : null,
+        fullPricePhase: { price: full },
+    };
+}
+
 const monthly = {
     identifier: '$rc_monthly',
     packageType: 'MONTHLY',
@@ -82,6 +105,7 @@ const monthly = {
         currencyCode: 'GBP',
         subscriptionPeriod: 'P1M',
         introPrice: { price: 0, periodNumberOfUnits: 7, periodUnit: 'DAY' },
+        defaultOption: playOption({ formatted: '£6.99', amountMicros: 6_990_000 }, { free: 'P7D' }),
     },
 };
 
@@ -95,8 +119,15 @@ const annual = {
         currencyCode: 'GBP',
         subscriptionPeriod: 'P1Y',
         introPrice: { price: 0, periodNumberOfUnits: 7, periodUnit: 'DAY' },
+        // Play writes a 7-day trial as P1W as often as P7D.
+        defaultOption: playOption({ formatted: '£49.99', amountMicros: 49_990_000 }, { free: 'P1W' }),
     },
 };
+
+/** The yearly plan as Play lists it when this account's default option is `option`. */
+function annualWithDefault(option: ReturnType<typeof playOption>) {
+    return { ...annual, product: { ...annual.product, defaultOption: option } };
+}
 
 function setPlatform(os: 'ios' | 'android') {
     Object.defineProperty(Platform, 'OS', { configurable: true, get: () => os });
@@ -174,6 +205,55 @@ describe('ProPaywallModal — the trial leads on the preselected yearly plan', (
     });
 });
 
+describe('ProPaywallModal — the Play trial comes from the default option', () => {
+    beforeEach(() => setPlatform('android'));
+
+    it('reads the monthly trial from its P7D free phase', async () => {
+        const { findByText, getByText } = render(
+            <ProPaywallModal visible onClose={() => {}} trigger="upgrade" />,
+        );
+        await findByText('Free for 7 days, then £49.99 a year.');
+        fireEvent.press(getByText('Monthly'));
+        expect(await findByText('Free for 7 days, then £6.99 a month.')).toBeTruthy();
+        expect(getByText('Start 7-day free trial')).toBeTruthy();
+        expect(getByText('£6.99 per month after 7-day free trial')).toBeTruthy();
+    });
+
+    it('shows the plain price when Play lists no trial for this account', async () => {
+        // Someone who already had the trial: Play leaves the offer out, so the
+        // default option is the base plan.
+        mockGetCurrentOffering.mockResolvedValue({
+            identifier: 'default',
+            metadata: {},
+            availablePackages: [monthly, annualWithDefault(playOption({ formatted: '£49.99', amountMicros: 49_990_000 }))],
+        });
+        const { findByText, getByText, queryAllByText } = render(
+            <ProPaywallModal visible onClose={() => {}} trigger="upgrade" />,
+        );
+        expect(await findByText('Subscribe for £49.99 a year')).toBeTruthy();
+        expect(getByText('Renews every year until you cancel.')).toBeTruthy();
+        expect(getByText('Cancel in Google Play at least 24 hours before it renews.')).toBeTruthy();
+        expect(queryAllByText(/free trial/i)).toHaveLength(0);
+    });
+
+    it('never advertises a paid introductory phase as a free trial', async () => {
+        mockGetCurrentOffering.mockResolvedValue({
+            identifier: 'discount',
+            metadata: {},
+            availablePackages: [monthly, annualWithDefault(playOption(
+                { formatted: '£49.99', amountMicros: 49_990_000 },
+                { intro: { formatted: '£29.99', amountMicros: 29_990_000 } },
+            ))],
+        });
+        const { findByText, queryAllByText } = render(
+            <ProPaywallModal visible onClose={() => {}} trigger="upgrade" />,
+        );
+        expect(await findByText('Subscribe for £49.99 a year')).toBeTruthy();
+        expect(queryAllByText(/free trial/i)).toHaveLength(0);
+        expect(queryAllByText(/^Free for/)).toHaveLength(0);
+    });
+});
+
 describe('ProPaywallModal — waits for prices before it can buy', () => {
     it('keeps the one button locked while the offering loads, so a tap buys nothing', async () => {
         setPlatform('ios');
@@ -191,19 +271,19 @@ describe('ProPaywallModal — waits for prices before it can buy', () => {
 });
 
 describe('ProPaywallModal — Play student offer', () => {
-    // One discounted year on the annual base plan, then the base price.
+    // One discounted year on the annual base plan, then the base price. No
+    // free phase of its own.
     const studentOption = {
         id: 'student-offer',
         isBasePlan: false,
         tags: ['student'],
+        freePhase: null,
         introPhase: { price: { formatted: '£19.99', amountMicros: 19_990_000 } },
         fullPricePhase: { price: { formatted: '£49.99', amountMicros: 49_990_000 } },
     };
 
     beforeEach(() => {
         setPlatform('android');
-        // Play reports intro eligibility as unknown, so no trial copy.
-        mockEligibilityStatus = 0;
         mockStudentStatus.mockResolvedValue({ eligible: true, pricingEnabled: true });
         mockPlayStudentOption = (pkg: any) => (pkg?.product?.identifier === 'stash_ai_pro_yearly' ? studentOption : null);
     });
@@ -222,5 +302,16 @@ describe('ProPaywallModal — Play student offer', () => {
         expect(queryByText('Renews every year until you cancel.')).toBeNull();
         // A verified student is not sent to verify again.
         expect(queryByText('Student? Get the student price')).toBeNull();
+    });
+
+    it("never shows the default option's free week, since the student offer is what gets bought", async () => {
+        // The yearly default option carries a P1W trial (fixture), but the
+        // button buys the student offer, which has no free phase.
+        const { findByText, queryAllByText } = render(
+            <ProPaywallModal visible onClose={() => {}} trigger="upgrade" />,
+        );
+        expect(await findByText('Get the Student Plan')).toBeTruthy();
+        expect(queryAllByText(/free trial/i)).toHaveLength(0);
+        expect(queryAllByText(/^Free for/)).toHaveLength(0);
     });
 });

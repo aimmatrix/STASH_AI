@@ -503,10 +503,13 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
     };
 
     const isMonthly = !!selectedPkg && !isAnnualPeriod(selectedPkg) && !isLifetimeSelected;
-    const trialDays = isLifetimeSelected ? null : freeTrialDays(selectedPkg, trialEligible);
-    const isAndroid = Platform.OS === 'android';
     // The Play student offer: a discounted first period, then the base plan.
-    const selectedDiscount = discountedFirstPeriod(selectedPkg && studentPricing ? playStudentOption(selectedPkg) : null);
+    // handlePurchase buys it instead of the default option, so the trial on
+    // screen is read from it too.
+    const selectedStudentOption = selectedPkg && studentPricing ? playStudentOption(selectedPkg) : null;
+    const trialDays = isLifetimeSelected ? null : freeTrialDays(selectedPkg, trialEligible, selectedStudentOption);
+    const isAndroid = Platform.OS === 'android';
+    const selectedDiscount = discountedFirstPeriod(selectedStudentOption);
     // The price that renews. The disclosure and the deal line quote it, never
     // a one-off first-period discount.
     const selectedPrice = selectedPkg ? selectedDiscount?.renewal ?? selectedPkg.product.priceString : null;
