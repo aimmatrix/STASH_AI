@@ -18,6 +18,11 @@ import { languageDirective, makeProfileLanguageGetter } from '../_shared/languag
 import { regionAdviceFor } from '../_shared/regionAdvice.ts';
 import { inferMerchantCategory } from '../_shared/merchantCategoryRules.ts';
 import {
+    FREE_STATEMENT_SCANS,
+    isUsableStatementAnalysis,
+    refundFreeStatementScan,
+} from './freeScan.ts';
+import {
     DEFAULT_NUMBER_FORMAT,
     detectDateOrder,
     detectNumberFormat,
@@ -63,16 +68,10 @@ const MAX_IMAGES_TOTAL_B64_CHARS = 24_000_000;
 const MAX_IMAGES = 6;
 /** Image formats the multimodal path accepts. Anything else is a 400. */
 const ALLOWED_IMAGE_MIME = /^image\/(jpeg|jpg|png|webp|heic|heif)$/;
-// Free statement scans every user gets before the Pro gate. Decision
-// 2026-08-23: these are lifetime FIRST scans for ALL users, not an
-// onboarding-only window — the first analyses sell the feature. Small (>1) to
-// absorb honest retries on unreadable files; the counter is incremented BEFORE
-// the Gemini call so failures also consume allowance.
-const ONBOARDING_FREE_SCANS = 3;
-// Anonymous sessions come from the pre-sign-up statement upload in onboarding;
-// one scan each, because a new anonymous user is a new profile — the lifetime
-// cap above is only a cap when the identity behind it is durable.
-const ANON_FREE_SCANS = 1;
+// Free statement scans before the Pro gate: FREE_STATEMENT_SCANS (= 1 per user
+// id, anonymous or not, decision 2026-09-28) lives in ./freeScan.ts with the
+// refund for scans that read nothing. Keep it in lockstep with the SQL
+// get_free_tries() (greatest(1 - onboarding_scan_count, 0)).
 
 // NOTE: the 0–100 Spending Score is computed CLIENT-SIDE via
 // lib/statementScore.computeStatementScore (the same scorer the dashboard Money
@@ -1346,6 +1345,11 @@ Deno.serve(async (req: Request) => {
         return new Response('ok', { headers: getCorsHeaders(req) });
     }
 
+    // Set by the gate below once THIS request spent a free scan. Every exit
+    // that ends without a usable analysis calls it (the 502, the outer catch,
+    // an empty success); it runs at most once per request.
+    let refundFreeScan: ((reason: string) => Promise<void>) | null = null;
+
     try {
         // ── 1. Authenticate caller ──────────────────────────────────────────
         const authHeader = req.headers.get('Authorization');
@@ -1357,7 +1361,8 @@ Deno.serve(async (req: Request) => {
 
         let userId: string;
         // Anonymous sessions come from the pre-sign-up statement upload in
-        // onboarding; see ANON_FREE_SCANS below.
+        // onboarding; they get the per-IP bucket below. Their free scan is
+        // the same FREE_STATEMENT_SCANS as any account (see the gate).
         let isAnonymousUser = false;
 
         if (authHeader) {
@@ -1624,22 +1629,28 @@ Deno.serve(async (req: Request) => {
         // release builds so we verify server-side too — otherwise anyone with
         // a valid session could bypass the paywall and burn Gemini quota.
         //
-        // Free scans (decision 2026-08-23: free first scans, then Pro gate):
-        // EVERY user gets up to ONBOARDING_FREE_SCANS analyses, lifetime, at
-        // any point — not only while onboarding is incomplete. The allowance
-        // also covers honest retries on unreadable files. The counter is a
-        // service-role-only profiles column (no client grant), incremented
-        // AFTER request validation (malformed/oversized uploads never spend a
-        // slot) but BEFORE the Gemini call, so failed parses still consume
-        // allowance — otherwise a looping client could burn quota on our key
-        // indefinitely.
+        // Free scans (decision 2026-09-28, after the all-Pro promo): every
+        // user id gets FREE_STATEMENT_SCANS (= 1) analyses, lifetime, at any
+        // point. The onboarding scan runs on an ANONYMOUS id, so a user who
+        // scanned during onboarding still gets one on the account they create
+        // afterwards; a user who skipped it has one. The SQL get_free_tries()
+        // mirrors the same 1 — keep them in lockstep.
+        //
+        // The counter is a service-role-only profiles column (no client
+        // grant), incremented AFTER request validation (malformed/oversized
+        // uploads never spend a slot) but BEFORE the Gemini call. With a
+        // single try, a scan that ends without a usable analysis (provider
+        // error, unparseable response, nothing read, any throw) is REFUNDED —
+        // bounded by FREE_SCAN_REFUND_BOUND (5 refunds / 30 days per id) so a
+        // looping client cannot turn refunds into free Gemini calls. Over the
+        // bound, or if the limiter errors, the scan stays spent.
         // Once the counter reaches the cap the Pro gate applies for good.
         //
         // ORDER MATTERS: the Pro check runs FIRST. Pro scans must never touch
-        // the free counter — otherwise a Pro user's first three scans would
-        // silently spend the lifetime allowance, and if they later churn they'd
-        // arrive at the paywall with the free tier already consumed. The
-        // counter is reserved for scans that only the free allowance permits.
+        // the free counter — otherwise a Pro user's first scan would silently
+        // spend the lifetime allowance, and if they later churn they'd arrive
+        // at the paywall with the free tier already consumed. The counter is
+        // reserved for scans that only the free allowance permits.
         //
         // reconcileProEntitlement is the shared gate: it trusts profiles.is_pro
         // (written by revenuecat-webhook / cron) and, when that
@@ -1654,8 +1665,7 @@ Deno.serve(async (req: Request) => {
                 .eq('id', userId)
                 .single();
             const scansUsed = Number(prof?.onboarding_scan_count ?? 0);
-            const freeScans = isAnonymousUser ? ANON_FREE_SCANS : ONBOARDING_FREE_SCANS;
-            if (prof && scansUsed < freeScans) {
+            if (prof && scansUsed < FREE_STATEMENT_SCANS) {
                 // Compare-and-swap increment: the .eq on the read value makes
                 // concurrent requests race for the same slot — exactly one wins,
                 // losers fall through to the Pro gate. Plain read-then-write
@@ -1673,6 +1683,13 @@ Deno.serve(async (req: Request) => {
                     console.warn('[analyze-bank-statement] onboarding_scan_count CAS failed:', countErr.message);
                 }
                 usedFreeOnboardingScan = !!bumped && bumped.length > 0;
+                if (usedFreeOnboardingScan) {
+                    const spentCount = scansUsed + 1;
+                    refundFreeScan = async (reason: string) => {
+                        refundFreeScan = null;
+                        await refundFreeStatementScan(serviceClient, userId, spentCount, reason);
+                    };
+                }
             }
             if (!usedFreeOnboardingScan) {
                 return errorResponse(
@@ -1685,6 +1702,7 @@ Deno.serve(async (req: Request) => {
         // CSV exports should not depend on an AI provider response at all. If
         // we can parse transaction rows locally, return a deterministic
         // analysis immediately and reserve Gemini for PDFs / unreadable text.
+        // A usable analysis: a free scan spent on it stays spent.
         if (filePdfs.length === 0 && fileImages.length === 0 && parsedTransactions.length > 0) {
             console.log('[analyze-bank-statement] using deterministic CSV analysis', {
                 fileCount: fileTexts.length,
@@ -1863,6 +1881,8 @@ ${readableText ? `\nTRANSACTION DATA (text/CSV):\n${readableText}` : ''}`;
                 action: 'statement_analysis',
             });
         } catch (providerErr) {
+            // Deterministic fallback = a usable analysis (scan stays spent).
+            // The rethrow lands in the outer catch, which refunds.
             if (parsedTransactions.length > 0 && !(providerErr instanceof FunctionHttpError && providerErr.code === 'RATE_LIMIT')) {
                 console.warn('[analyze-bank-statement] Gemini failed; using deterministic CSV fallback:', providerErr instanceof Error ? providerErr.message : String(providerErr));
                 return jsonResponse({
@@ -1955,6 +1975,7 @@ ${readableText ? `\nTRANSACTION DATA:\n${readableText.slice(0, 4000)}` : ''}`;
                         analysis = buildDeterministicAnalysis(parsedTransactions, currencySymbol);
                         console.warn('Recovered via deterministic CSV fallback');
                     } else {
+                        await refundFreeScan?.('invalid_provider_response');
                         return errorResponse(
                             req,
                             new FunctionHttpError(
@@ -2223,6 +2244,11 @@ ${readableText ? `\nTRANSACTION DATA:\n${readableText.slice(0, 4000)}` : ''}`;
         }
 
         // ── 7. RETURN ANALYSIS TO FRONTEND ───────────────────────────────────
+        // The model read nothing the user can see: hand the free scan back.
+        // The (empty) response is unchanged.
+        if (!isUsableStatementAnalysis(analysis)) {
+            await refundFreeScan?.('empty_analysis');
+        }
         return jsonResponse({
             success: true,
             analysis,
@@ -2233,6 +2259,11 @@ ${readableText ? `\nTRANSACTION DATA:\n${readableText.slice(0, 4000)}` : ''}`;
         }, 200, req);
 
     } catch (err: any) {
+        // Any throw after the gate (provider error, Gemini rate limit, a bug
+        // in post-processing) ended without an analysis: refund the free scan.
+        // No-op when this request spent none. refundFreeStatementScan never
+        // throws.
+        await refundFreeScan?.(err instanceof FunctionHttpError ? err.code : 'internal_error');
         if (err instanceof FunctionHttpError) {
             return errorResponse(req, err);
         }
