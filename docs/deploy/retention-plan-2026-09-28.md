@@ -7,13 +7,17 @@ assetlinks fingerprint), `5487a45f` (S3 reminder), `5136424b` (D3 quiet days),
 `f6a67a3a` (M5 screen on resume), `2cbd3825` (S4 one primary action), `466b48ff`
 (M3/M4 PostHog insights). Nothing below has touched prod unless it says so.
 
-## Your three commands (the only steps Claude's guard won't run)
+## Your three steps (the only ones Claude's guard won't run)
 
 State at 27 Sep 23:35 UTC: the tips cron is off; `lifecycle-push` is live on its old version
 (v42) with its cron ON; 100400 is applied; `winback-monthly` v12 is live; the OTA is prepared.
-**One command does all three, with a check after each:**
-`cd /Users/ammad/Downloads/Projects/STASH_AI-retention && bash scripts/deploy/retention-owner-2026-09-28.sh`
-(`SKIP_OTA=1` leaves the OTA out). It no longer pauses the cron: until 100450 is applied, the
+**One command does the site and the functions, with a check after each:**
+`cd /Users/ammad/Downloads/Projects/STASH_AI-retention && git pull --ff-only && bash scripts/deploy/retention-owner-2026-09-28.sh`
+**The OTA is one separate command, from the logging-pass worktree:** its candidate (from
+10061eb9) contains everything here plus the logging pass. The exact `ota:publish` line is
+in `docs/deploy/logging-pass-2026-09-28.md`, run from `../STASH_AI-logging`. Claude's
+candidate `ota-QyzzvN` (1953ec76) was deleted on 28 Sep so the older bundle can't be
+published by mistake. It no longer pauses the cron: until 100450 is applied, the
 new lifecycle-push reads `has_expense` fail-closed, so it sends fewer touches than today.
 Claude pauses the cron itself when it does the dry run. The same steps by hand, from
 `/Users/ammad/Downloads/Projects/STASH_AI-retention` (on main, clean):
@@ -31,8 +35,7 @@ for f in lifecycle-push lifecycle-unsubscribe resend-webhook adhoc-email; do
   supabase functions deploy $f --project-ref inilmwnucqhxdnznlidt --use-api || break
 done
 
-# 3. OTA (bundle from 1953ec76, includes the wallet check-in)
-npm run ota:publish -- '/Users/ammad/Downloads/Projects/STASH_AI-retention/dist/ota-QyzzvN' 'Check-in, quieter first days, reminder skips checked-in days'
+# 3. OTA: from ../STASH_AI-logging, using the exact line in docs/deploy/logging-pass-2026-09-28.md
 ```
 After step 2, tell Claude "functions deployed". It can do the rest of §3.3 through the
 Supabase MCP, which the guard allows: the dry run must show `dry_run: true`, then it applies
@@ -150,24 +153,15 @@ select cron.alter_job(47, active := false);
   Before 1 Oct, expect a not-started answer. After 1 Oct, expect `pending`/`confirmed`. Then
   do one real redemption in the app with a fresh account.
 
-**5. S1 OTA: prepared, not published.** Claude ran `npm run test:release` (20/20) and
-`npm run ota:prepare -- --platform ios` from origin/main **1953ec76**. The bundle was
-verified, source maps were uploaded to Sentry and the output sealed. It carries cd97759f
-(first session), 25bd4e68 (check-in), every commit above, and the wallet check-in
-(1953ec76: the Home balance row opens the check-in). The earlier e68214a6 candidate
-(ota-ThSmzt) was deleted.
-Publish **from this worktree**. The receipt hashes this checkout's app.json, app.config.js
-and plugins, so a publish run from STASH_AI-main stops with "configuration changed":
-```bash
-cd /Users/ammad/Downloads/Projects/STASH_AI-retention && npm run ota:publish -- '/Users/ammad/Downloads/Projects/STASH_AI-retention/dist/ota-QyzzvN' 'Check-in, quieter first days, reminder skips checked-in days'
-```
-If other sessions land app changes you want in the same OTA, re-run `ota:prepare` here after
-`git pull` and publish the new folder instead. Then do the ota-safety step 6 checks: served
-update ID, runtime 2.3.0, a cold launch on TestFlight 140 (as a plan student: no Add expense
-button until you check in; as anyone: tapping the balance opens the check-in), and a Sentry
-test event. Rollback target: the group currently served (74f40be9). Rolling back also leaves
-duplicate reminders for up to two weeks (see S3). Don't delete this worktree before you
-publish: the bundle lives in its `dist/`.
+**5. S1 OTA: publish the logging pass's candidate.** It was prepared from origin/main
+10061eb9, which contains cd97759f (first session), 25bd4e68 (check-in), every commit here,
+the wallet check-in (1953ec76) and the logging pass. The directory and the exact command are
+in `docs/deploy/logging-pass-2026-09-28.md`, run from `../STASH_AI-logging` (the receipt
+hashes that checkout's config, so a publish from anywhere else stops). Then do the
+ota-safety step 6 checks: served update ID, runtime 2.3.0, a cold launch on TestFlight 140
+(plan student: no Add expense button until checked in; anyone: tapping the balance opens
+the check-in), and a Sentry test event. Rollback target: the group currently served
+(74f40be9). Rolling back also leaves duplicate reminders for up to two weeks (see S3).
 
 **6. 4 Oct: version mix (M4).** Run this HogQL query (PostHog, or
 `scratchpad/hogql.sh`-style curl). On 27 Sep it returned 2.2.6: 42, 2.3.0: 7. Those counts
