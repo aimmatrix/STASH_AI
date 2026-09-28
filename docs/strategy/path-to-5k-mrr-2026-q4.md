@@ -10,9 +10,9 @@ MRR = active payers × ARPU. Nothing else.
 |---|---|---|---|---|
 | £6.99 (monthly-first) | 715 | 36K | 18K | 9K |
 | £5.50 (realistic blend) | 910 | 45K | 23K | 11K |
-| £4.17 (annual-default) | 1,200 | 60K | 30K | 15K |
+| £3.75 (yearly-default, £44.99/yr) | 1,335 | 67K | 33K | 17K |
 
-Lineup (owner decision 2026-09-28): **monthly £6.99, yearly £49.99, and the student plans** (student yearly £29.99, student monthly). Family plan removed. Lifetime was never approved by Apple and is switched off. Monthly and yearly carry a 7-day free trial that takes a card up front. The paywall defaults to yearly. Finance apps convert install→paid at 2–4% (7-day trial, soft paywall); 8% is top decile.
+Lineup (owner decision 2026-09-28): **monthly £6.99, yearly £44.99 (US $49.99), and the student plans** (student yearly £19.99, student monthly £3.99; UK prices read from App Store Connect 2026-09-28). Family plan removed. Lifetime was never approved by Apple and is switched off. Monthly and yearly carry a 7-day free trial that takes a card up front. The paywall defaults to yearly. Finance apps convert install→paid at 2–4% (7-day trial, soft paywall); 8% is top decile.
 
 **So £5K by 31 Dec means roughly 20–30K installs in Q4 through a 3–4% funnel, or ~11K installs through a top-decile one.** 1,000 users cannot get there at any conversion rate. The plan is therefore an acquisition plan at 10x the scale we have been operating, with conversion work to keep the installs-needed number small.
 
