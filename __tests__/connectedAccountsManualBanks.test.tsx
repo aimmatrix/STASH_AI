@@ -58,6 +58,11 @@ jest.mock('../lib/banking/trueLayer', () => ({
     isDebitCard: (a: { account_type: string | null }) => a.account_type === 'DEBIT_CARD',
 }));
 jest.mock('../lib/banking/enableBanking', () => ({ syncEnableBanking: jest.fn() }));
+// Your accounts now also imports lib/banking/finexer.ts for the Finexer beta
+// button. Same reason as the enableBanking/trueLayer mocks above: the real
+// module reaches expo-linking/expo-web-browser → expo-modules-core, which
+// explodes at load under jest.
+jest.mock('../lib/banking/finexer', () => ({ connectFinexer: jest.fn(), disconnectFinexer: jest.fn(), syncFinexer: jest.fn() }));
 jest.mock('../lib/banking/plaid', () => ({}));
 let mockConnections: unknown[] = [];
 let mockAccounts: unknown[] = [];

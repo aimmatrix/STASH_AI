@@ -494,6 +494,10 @@
       "family"
     ],
     [
+      "/finexer-callback",
+      "bank_linking"
+    ],
+    [
       "/get-money",
       "get_money"
     ],

@@ -21,6 +21,7 @@ import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
 import { supabase } from '../supabase';
 import { BankConnectError, syncBankConnections, type SyncResult } from './trueLayer';
+import { syncFinexer } from './finexer';
 
 export interface EnableBankingAspsp {
     name: string;
@@ -178,6 +179,7 @@ async function runSyncAllBankProviders(): Promise<SyncResult> {
     const jobs: Promise<SyncResult>[] = [];
     if (providers.has('truelayer')) jobs.push(syncBankConnections());
     if (providers.has('enable_banking')) jobs.push(syncEnableBanking());
+    if (providers.has('finexer')) jobs.push(syncFinexer());
 
     const settled = await Promise.allSettled(jobs);
     const totals = { accounts: 0, transactions: 0 };

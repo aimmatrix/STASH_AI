@@ -49,6 +49,13 @@ interface FeatureFlags {
      *  in production until the plaid-link-token/plaid-exchange edge functions
      *  are deployed and Plaid production access is confirmed. */
     plaid: boolean;
+    /** Finexer (UK AISP, FRN 925695) "Connect a bank" flow — sandbox trial,
+     *  off in production until chosen as the production provider. Same
+     *  pure-JS shape as TrueLayer/Enable Banking/Plaid (expo-web-browser
+     *  auth session, no native SDK), so `isFinexerEnabled()` force-enables it
+     *  in __DEV__ like those. The Open Banking master switch still wins over
+     *  the dev force-on. */
+    finexer: boolean;
     /** Defer the end-of-onboarding Pro paywall (PMF activation fix 2026-06-29).
      *  When true (default), a brand-new user hands straight off from onboarding
      *  into the seeded affordability AHA instead of hitting a paywall first —
@@ -90,6 +97,7 @@ const DEFAULT_FLAGS: FeatureFlags = {
     enableBanking: false,
     saltEdge: false,
     plaid: false,
+    finexer: false,
     deferOnboardingPaywall: true,
     summerChallenge: false,
     giveaway: false,
@@ -110,6 +118,7 @@ function resolve(): FeatureFlags {
         enableBanking: typeof raw.enableBanking === 'boolean' ? raw.enableBanking : DEFAULT_FLAGS.enableBanking,
         saltEdge: typeof raw.saltEdge === 'boolean' ? raw.saltEdge : DEFAULT_FLAGS.saltEdge,
         plaid: typeof raw.plaid === 'boolean' ? raw.plaid : DEFAULT_FLAGS.plaid,
+        finexer: typeof raw.finexer === 'boolean' ? raw.finexer : DEFAULT_FLAGS.finexer,
         deferOnboardingPaywall:
             typeof raw.deferOnboardingPaywall === 'boolean'
                 ? raw.deferOnboardingPaywall
@@ -162,6 +171,11 @@ export function isSaltEdgeEnabled(): boolean {
 // The Open Banking master switch wins over the dev force-on.
 export function isPlaidEnabled(): boolean {
     return FLAGS.openBanking && (FLAGS.plaid || __DEV__);
+}
+
+// Forced on in dev, same as the other pure-JS providers above — Finexer sandbox trial.
+export function isFinexerEnabled(): boolean {
+    return FLAGS.openBanking && (FLAGS.finexer || __DEV__);
 }
 
 // Forced on in dev so the challenge flow is reachable in the simulator without

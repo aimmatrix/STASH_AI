@@ -316,6 +316,31 @@ enabled = true
 verify_jwt = true
 entrypoint = "./functions/enablebanking-sync/index.ts"
 
+# Finexer (UK AISP) — sandbox trial. All four are called by the signed-in app
+# with the user's JWT; none is a public redirect or webhook, so the gateway JWT
+# check stays on. Return URL is the stashai:// deep link, so no bounce function.
+[functions.finexer-connect]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/finexer-connect/index.ts"
+
+[functions.finexer-callback]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/finexer-callback/index.ts"
+
+[functions.finexer-sync]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/finexer-sync/index.ts"
+
+# Revokes the consent at Finexer. Signed-in user, not Pro (consent withdrawal
+# must always work).
+[functions.finexer-disconnect]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/finexer-disconnect/index.ts"
+
 [functions.notify-friend-accepted]
 enabled = true
 verify_jwt = true

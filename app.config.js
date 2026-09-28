@@ -90,6 +90,10 @@ module.exports = {
       // plaid-exchange are deployed and Plaid production access is confirmed.
       // isPlaidEnabled() forces it on in __DEV__, same as enableBanking/saltEdge.
       plaid: false,
+      // Finexer (UK AISP, FRN 925695) sandbox trial — off until chosen for
+      // production. isFinexerEnabled() forces it on in __DEV__, same as
+      // enableBanking/plaid.
+      finexer: false,
       // Summer Challenge client (docs/SUMMER_CHALLENGE_SPEC.md). OFF until
       // the season launches; flipping this ON is half the launch switch —
       // the server's summer_config.active row is the other half. Dev builds

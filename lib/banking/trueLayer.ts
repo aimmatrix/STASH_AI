@@ -24,7 +24,7 @@ export type BankConnectionStatus =
 export interface BankConnection {
     id: string;
     user_id: string;
-    provider: 'truelayer' | 'plaid' | 'stripe_fc' | 'mono' | 'flutterwave' | 'manual' | 'enable_banking';
+    provider: 'truelayer' | 'plaid' | 'stripe_fc' | 'mono' | 'flutterwave' | 'manual' | 'enable_banking' | 'salt_edge' | 'finexer';
     institution_id: string | null;
     institution_name: string | null;
     institution_logo_url: string | null;

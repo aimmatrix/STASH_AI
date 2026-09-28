@@ -74,6 +74,15 @@ const mockSyncEnableBanking = jest.fn();
 jest.mock('../lib/banking/enableBanking', () => ({
     syncEnableBanking: (...args: unknown[]) => mockSyncEnableBanking(...args),
 }));
+// Your accounts now also imports lib/banking/finexer.ts for the Finexer beta
+// button (D5). Same reason as the enableBanking mock above: the real module
+// reaches expo-linking/expo-web-browser → expo-modules-core, which explodes
+// at load under jest.
+jest.mock('../lib/banking/finexer', () => ({
+    connectFinexer: jest.fn(),
+    disconnectFinexer: jest.fn(),
+    syncFinexer: jest.fn(),
+}));
 // Your accounts (rendered in section 6): one grandfathered connection, no accounts.
 let mockConnections: unknown[] = [];
 jest.mock('../hooks/useBankConnections', () => ({

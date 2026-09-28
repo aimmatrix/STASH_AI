@@ -48,9 +48,10 @@ import {
     syncBankConnections,
 } from '../lib/banking/trueLayer';
 import { syncEnableBanking } from '../lib/banking/enableBanking';
+import { connectFinexer, disconnectFinexer, syncFinexer } from '../lib/banking/finexer';
 import { supabase } from '../lib/supabase';
 import { confirmAction } from '../lib/webConfirm';
-import { isBankLinkingEnabled, isEnableBankingEnabled, isOpenBankingEnabled, isPlaidEnabled } from '../lib/featureFlags';
+import { isBankLinkingEnabled, isEnableBankingEnabled, isFinexerEnabled, isOpenBankingEnabled, isPlaidEnabled } from '../lib/featureFlags';
 import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 import { emitDashboardInvalidate } from '../lib/offlineEvents';
 import { openGlobalPaywall } from '../context/ProStatusContext';
@@ -265,6 +266,7 @@ export default function ConnectedAccountsScreen() {
         [connections, accounts, accountsFailed],
     );
     const [connecting, setConnecting] = useState(false);
+    const [finexerConnecting, setFinexerConnecting] = useState(false);
     const [syncingId, setSyncingId] = useState<string | null>(null);
     // Which country's providers to show in TrueLayer's hosted picker. GB
     // preselected since that's the only market live today; the chip row only
@@ -416,6 +418,55 @@ export default function ConnectedAccountsScreen() {
         }
     };
 
+    // Finexer (beta) — unlike the EB/Plaid buttons, this runs the connect flow
+    // inline instead of navigating to a dedicated route: Finexer hosts its own
+    // bank picker inside the auth session, so there is nothing left for a
+    // separate screen to do.
+    const handleFinexerConnect = async () => {
+        if (finexerConnecting) return;
+        setFinexerConnecting(true);
+        try {
+            const res = await connectFinexer();
+            await syncFinexer(res.connectionId).catch(() => {});
+            await refresh();
+            Alert.alert(
+                'Bank Connected',
+                `${res.institutionName} linked with ${res.accountCount} account${res.accountCount === 1 ? '' : 's'}.`,
+            );
+        } catch (err) {
+            console.error('[connected-accounts] finexer connect failed', err);
+
+            if (err instanceof BankConnectError) {
+                if (err.code === 'cancelled') {
+                    // Quiet outcome — the user backed out of the hosted page.
+                } else if (err.code === 'pro_required') {
+                    Alert.alert(
+                        'Pro Required',
+                        'Bank linking is a Pro feature. Upgrade to connect your accounts.',
+                        [
+                            { text: 'Cancel', style: 'cancel' },
+                            { text: 'Upgrade', onPress: () => {
+                                if (!openGlobalPaywall('bank_linking')) {
+                                    router.push('/upgrade');
+                                }
+                            } },
+                        ],
+                    );
+                } else {
+                    Alert.alert('Connection Failed', err.message);
+                }
+            } else {
+                const msg = err instanceof Error ? err.message : String(err);
+                Alert.alert(
+                    'Connection Failed',
+                    msg && msg.length < 400 ? msg : 'An unexpected error occurred.',
+                );
+            }
+        } finally {
+            setFinexerConnecting(false);
+        }
+    };
+
     const handleSync = async (connectionId: string) => {
         if (syncingId) return;
         setSyncingId(connectionId);
@@ -425,7 +476,9 @@ export default function ConnectedAccountsScreen() {
             const provider = connections.find(c => c.id === connectionId)?.provider;
             const result = provider === 'enable_banking'
                 ? await syncEnableBanking(connectionId)
-                : await syncBankConnections(connectionId);
+                : provider === 'finexer'
+                    ? await syncFinexer(connectionId)
+                    : await syncBankConnections(connectionId);
             if (result.failed > 0) {
                 const message = result.errors[0]?.message ?? 'Sync failed.';
                 // Open Banking hidden (D10): a lapsed consent can't be renewed,
@@ -521,7 +574,10 @@ export default function ConnectedAccountsScreen() {
                     style: 'destructive',
                     onPress: async () => {
                         try {
-                            await disconnectBankConnection(conn.id);
+                            // Finexer revokes the consent at the provider; the
+                            // generic path only marks our row revoked.
+                            if (conn.provider === 'finexer') await disconnectFinexer(conn.id);
+                            else await disconnectBankConnection(conn.id);
                             await refresh();
                         } catch (err) {
                             const msg = err instanceof Error ? err.message : 'Disconnect failed.';
@@ -860,6 +916,20 @@ export default function ConnectedAccountsScreen() {
                                 >
                                     <LinkIcon size={18} color={COLORS.emerald} />
                                     <Text style={styles.manualCardBtnText}>Connect a bank (Enable Banking · beta)</Text>
+                                </Pressable>
+                            ) : null}
+                            {isFinexerEnabled() ? (
+                                <Pressable
+                                    onPress={handleFinexerConnect}
+                                    disabled={finexerConnecting}
+                                    style={[styles.manualCardBtn, finexerConnecting && { opacity: 0.6 }]}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Connect a bank via Finexer (beta)"
+                                >
+                                    <LinkIcon size={18} color={COLORS.emerald} />
+                                    <Text style={styles.manualCardBtnText}>
+                                        {finexerConnecting ? 'Opening secure browser…' : 'Connect a bank (Finexer · beta)'}
+                                    </Text>
                                 </Pressable>
                             ) : null}
                             {isPlaidEnabled() ? (
