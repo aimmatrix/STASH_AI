@@ -48,7 +48,7 @@ jest.mock('../lib/budgetRestructure', () => {
     return { ...actual, buildRestructureProposal: jest.fn(actual.buildRestructureProposal) };
 });
 jest.mock('../lib/analytics', () => ({ Analytics: {
-    budgetRebalanceShown: jest.fn(), budgetRebalanceReviewed: jest.fn(), budgetRebalanceDismissed: jest.fn(),
+    budgetRebalanceShown: jest.fn(), budgetRebalanceReviewed: jest.fn(),
 } }));
 jest.mock('../lib/budgetRebalanceSnooze', () => ({
     APPLY_SNOOZE_MS: 30 * 24 * 60 * 60 * 1000, DISMISS_SNOOZE_MS: 14 * 24 * 60 * 60 * 1000,
@@ -58,6 +58,8 @@ jest.mock('../lib/budgetRebalanceSnooze', () => ({
 }));
 jest.mock('../lib/i18n/translationStore', () => ({
     translateUiString: (text: string) => text,
+    fillTokens: (template: string, vars: Record<string, string>) =>
+        Object.entries(vars).reduce((acc, [token, value]) => acc.split(token).join(value), template),
     getActiveTranslationLanguage: () => 'en', subscribeActiveLanguage: () => () => {},
 }));
 
@@ -117,13 +119,13 @@ it('converts each obligation and reserves rent in Housing separately from Bills 
     });
     const onApply = jest.fn();
     const ui = render(<BudgetRebalanceCard {...defaultProps} onApply={onApply} />);
-    await waitFor(() => expect(ui.getByLabelText('Review and apply the rebalanced budget')).toBeTruthy());
+    await waitFor(() => expect(ui.getByTestId('budget-rebalance-row')).toBeTruthy());
     expect(mockRpc).toHaveBeenCalledWith('calculate_monthly_obligation_need', { p_user_id: 'budget-user' });
     expect(mockConvert).toHaveBeenCalledTimes(2);
     expect(mockConvert).toHaveBeenCalledWith(1200, 'USD', 'GBP');
     expect(mockConvert).toHaveBeenCalledWith(100, 'EUR', 'GBP');
     expect(build.mock.calls[0][0]).toMatchObject({ monthlyBillsNeed: 170, monthlyObligationFloors: { Housing: 960, Bills: 170 } });
-    fireEvent.press(ui.getByLabelText('Review and apply the rebalanced budget'));
+    fireEvent.press(ui.getByTestId('budget-rebalance-row'));
     expect(onApply).toHaveBeenCalledTimes(1);
     const [limits] = onApply.mock.calls[0];
     expect(limits.Housing).toBeGreaterThanOrEqual(960);
@@ -152,7 +154,7 @@ it('does not promise bill coverage when an obligation cannot be converted', asyn
     await waitFor(() => expect(mockConvert).toHaveBeenCalledWith(1200, 'USD', 'GBP'));
     await act(async () => {});
     expect(build).not.toHaveBeenCalled();
-    expect(ui.queryByLabelText('Review and apply the rebalanced budget')).toBeNull();
+    expect(ui.queryByTestId('budget-rebalance-row')).toBeNull();
 });
 
 it('shows the forecast separately from the constrained limits and applies the forecast-based proposal', async () => {
@@ -163,13 +165,17 @@ it('shows the forecast separately from the constrained limits and applies the fo
     mockFetchPersonality.mockResolvedValue({ baselines: forecastBaselines });
     const onApply = jest.fn();
     const ui = render(<BudgetRebalanceCard {...defaultProps} onApply={onApply} />);
-    await waitFor(() => expect(ui.getByLabelText('Review and apply the rebalanced budget')).toBeTruthy());
+    await waitFor(() => expect(ui.getByTestId('budget-rebalance-row')).toBeTruthy());
     expect(build.mock.calls[0][0].baselines).toBe(forecastBaselines);
-    expect(ui.getByText(/expected tracked spending is about £750/)).toBeTruthy();
-    expect(ui.getByText(/Food: £750 \(estimated range £650–£850; recent trend\)/)).toBeTruthy();
-    expect(ui.getByText(/Suggested limits account for your income/)).toBeTruthy();
-    fireEvent.press(ui.getByLabelText('Review and apply the rebalanced budget'));
-    expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ Food: 750 }), expect.stringContaining('recent trend'));
+    // The reason text is no longer on screen; it only reaches the parent via
+    // onApply's 2nd argument once the row is pressed.
+    fireEvent.press(ui.getByTestId('budget-rebalance-row'));
+    expect(onApply).toHaveBeenCalledTimes(1);
+    const [limits, rationale] = onApply.mock.calls[0];
+    expect(limits).toMatchObject({ Food: 750 });
+    expect(rationale).toMatch(/expected tracked spending is about £750/);
+    expect(rationale).toMatch(/Food: £750 \(estimated range £650–£850; recent trend\)/);
+    expect(rationale).toMatch(/Suggested limits account for your income/);
 });
 
 it('does not claim to cover bills when forecast essentials exceed income', async () => {
@@ -178,10 +184,15 @@ it('does not claim to cover bills when forecast essentials exceed income', async
         forecast: { target_month: targetMonth, expected_amount: 750, lower_amount: 650, upper_amount: 850,
             method: 'trend', confidence: 'medium', sample_months: 3, backtest_mae: null } }] });
     mockRpc.mockResolvedValue({ data: { obligations: [{ name: 'Rent', monthly_needed: 1000, currency_code: 'GBP' }] }, error: null });
-    const ui = render(<BudgetRebalanceCard {...defaultProps} monthlyIncome={1200} />);
-    await waitFor(() => expect(ui.getByText(/exceed your income/)).toBeTruthy());
-    expect(ui.queryByText(/covers your bills/)).toBeNull();
-    expect(ui.getByText(/expected tracked spending is about £750/)).toBeTruthy();
+    const onApply = jest.fn();
+    const ui = render(<BudgetRebalanceCard {...defaultProps} monthlyIncome={1200} onApply={onApply} />);
+    await waitFor(() => expect(ui.getByTestId('budget-rebalance-row')).toBeTruthy());
+    fireEvent.press(ui.getByTestId('budget-rebalance-row'));
+    expect(onApply).toHaveBeenCalledTimes(1);
+    const rationale = onApply.mock.calls[0][1];
+    expect(rationale).toMatch(/exceed your income/);
+    expect(rationale).not.toMatch(/covers your bills/);
+    expect(rationale).toMatch(/expected tracked spending is about £750/);
 });
 
 it('reads the newly learned forecast when the mounted dashboard regains focus', async () => {
@@ -192,15 +203,22 @@ it('reads the newly learned forecast when the mounted dashboard regains focus', 
     mockFetchPersonality.mockResolvedValueOnce({ baselines: [initial] });
     const onApply = jest.fn();
     const ui = render(<BudgetRebalanceCard {...defaultProps} onApply={onApply} />);
-    await waitFor(() => expect(ui.getByText(/Food: £450/)).toBeTruthy());
+    // Wait for the first load to settle rather than reading the (no longer
+    // on-screen) reason text.
+    await waitFor(() => expect(ui.getByTestId('budget-rebalance-row')).toBeTruthy());
+    await waitFor(() => expect(build).toHaveBeenCalledTimes(1));
+    expect(build.mock.calls[0][0].baselines[0].mean_monthly).toBe(300);
     setDashboardFocus(false);
     mockFetchPersonality.mockResolvedValue({ baselines: [{ ...initial, mean_monthly: 450,
         forecast: { ...initial.forecast, expected_amount: 750, lower_amount: 650, upper_amount: 850 } }] });
     expect(mockFetchPersonality).toHaveBeenCalledTimes(1);
     setDashboardFocus(true);
-    await waitFor(() => expect(ui.getByText(/Food: £750/)).toBeTruthy());
-    expect(mockFetchPersonality).toHaveBeenCalledTimes(2);
-    fireEvent.press(ui.getByLabelText('Review and apply the rebalanced budget'));
+    await waitFor(() => expect(mockFetchPersonality).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(build).toHaveBeenCalledTimes(2));
+    expect(build.mock.calls[1][0].baselines[0].mean_monthly).toBe(450);
+    // The row is still on screen with the freshly learned forecast wired
+    // through to the rationale handed to onApply.
+    fireEvent.press(ui.getByTestId('budget-rebalance-row'));
     expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ Food: 750 }), expect.any(String));
 });
 
@@ -211,22 +229,24 @@ it('ignores a delayed backend forecast after the dashboard loses focus', async (
     await waitFor(() => expect(mockFetchPersonality).toHaveBeenCalledTimes(1));
     setDashboardFocus(false);
     await act(async () => { resolveFetch({ baselines }); });
-    expect(ui.queryByLabelText('Review and apply the rebalanced budget')).toBeNull();
+    expect(ui.queryByTestId('budget-rebalance-row')).toBeNull();
     expect(mockRpc).not.toHaveBeenCalled();
     expect(build).not.toHaveBeenCalled();
 });
 
-it('keeps a dismissed card snoozed on refocus and allows new forecasts after expiry in the same session', async () => {
+it('keeps a reviewed card snoozed on refocus and allows new forecasts after expiry in the same session', async () => {
     const clock = jest.spyOn(Date, 'now').mockReturnValue(1000000);
     const ui = render(<BudgetRebalanceCard {...defaultProps} />);
-    await waitFor(() => expect(ui.getByLabelText('Dismiss')).toBeTruthy());
-    fireEvent.press(ui.getByLabelText('Dismiss'));
-    expect(ui.queryByLabelText('Review and apply the rebalanced budget')).toBeNull();
+    await waitFor(() => expect(ui.getByTestId('budget-rebalance-row')).toBeTruthy());
+    // Pressing the row is the only user action now (there is no dismiss button);
+    // it reviews-and-applies, which snoozes the card the same way a dismiss used to.
+    fireEvent.press(ui.getByTestId('budget-rebalance-row'));
+    expect(ui.queryByTestId('budget-rebalance-row')).toBeNull();
     setDashboardFocus(false);
     setDashboardFocus(true);
     await act(async () => {});
     expect(mockFetchPersonality).toHaveBeenCalledTimes(1);
-    expect(ui.queryByLabelText('Review and apply the rebalanced budget')).toBeNull();
+    expect(ui.queryByTestId('budget-rebalance-row')).toBeNull();
     const expiry = mockSnoozeUntil;
     // A pending/failed storage write must not immediately undo the local snooze.
     mockSnoozeUntil = 0;
@@ -234,12 +254,12 @@ it('keeps a dismissed card snoozed on refocus and allows new forecasts after exp
     setDashboardFocus(true);
     await act(async () => {});
     expect(mockFetchPersonality).toHaveBeenCalledTimes(1);
-    expect(ui.queryByLabelText('Review and apply the rebalanced budget')).toBeNull();
+    expect(ui.queryByTestId('budget-rebalance-row')).toBeNull();
     clock.mockReturnValue(expiry + 1);
     mockFetchPersonality.mockResolvedValue({ baselines: [{ category: 'Food', mean_monthly: 600, sample_count: 3 }] });
     setDashboardFocus(false);
     setDashboardFocus(true);
-    await waitFor(() => expect(ui.getByLabelText('Review and apply the rebalanced budget')).toBeTruthy());
+    await waitFor(() => expect(ui.getByTestId('budget-rebalance-row')).toBeTruthy());
     expect(mockFetchPersonality).toHaveBeenCalledTimes(2);
     expect(build.mock.calls[1][0].baselines[0].mean_monthly).toBe(600);
 });
@@ -252,7 +272,7 @@ function refocusDashboard() {
 }
 // Lets every already-resolved mock in the refresh chain run to completion.
 const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
-const applyLabel = 'Review and apply the rebalanced budget';
+const rowTestId = 'budget-rebalance-row';
 
 it('keeps a visible card on screen while a focus refresh is loading, then updates it in place', async () => {
     const targetMonth = new Date().toISOString().slice(0, 7);
@@ -260,17 +280,24 @@ it('keeps a visible card on screen while a focus refresh is loading, then update
         forecast: { target_month: targetMonth, expected_amount: 450, lower_amount: 350, upper_amount: 550,
             method: 'trend', confidence: 'medium', sample_months: 3, backtest_mae: null } };
     mockFetchPersonality.mockResolvedValueOnce({ baselines: [food] });
-    const ui = render(<BudgetRebalanceCard {...defaultProps} />);
-    await waitFor(() => expect(ui.getByText(/Food: £450/)).toBeTruthy());
+    const onApply = jest.fn();
+    const ui = render(<BudgetRebalanceCard {...defaultProps} onApply={onApply} />);
+    await waitFor(() => expect(ui.getByTestId(rowTestId)).toBeTruthy());
+    await waitFor(() => expect(build).toHaveBeenCalledTimes(1));
+    expect(build.mock.calls[0][0].baselines[0].mean_monthly).toBe(300);
     let finishRefresh!: (value: unknown) => void;
     mockFetchPersonality.mockImplementationOnce(() => new Promise(resolve => { finishRefresh = resolve; }));
     refocusDashboard();
     await waitFor(() => expect(mockFetchPersonality).toHaveBeenCalledTimes(2));
-    expect(ui.getByText(/Food: £450/)).toBeTruthy();
-    expect(ui.getByLabelText(applyLabel)).toBeTruthy();
+    // The card stays up (with the OLD proposal) while the refresh is pending.
+    expect(ui.queryByTestId(rowTestId)).toBeTruthy();
     await act(async () => { finishRefresh({ baselines: [{ ...food, mean_monthly: 450,
         forecast: { ...food.forecast, expected_amount: 750, lower_amount: 650, upper_amount: 850 } }] }); });
-    await waitFor(() => expect(ui.getByText(/Food: £750/)).toBeTruthy());
+    await waitFor(() => expect(build).toHaveBeenCalledTimes(2));
+    // Updated in place: the NEW forecast is what's now behind the row.
+    expect(build.mock.calls[1][0].baselines[0].mean_monthly).toBe(450);
+    fireEvent.press(ui.getByTestId(rowTestId));
+    expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ Food: 750 }), expect.any(String));
 });
 
 // The proposal on screen was built from data that did load, so a refresh that
@@ -283,13 +310,13 @@ it.each([
     }],
 ])('keeps the card when a focus refresh finds %s', async (_case, prepareRefresh) => {
     const ui = render(<BudgetRebalanceCard {...defaultProps} />);
-    await waitFor(() => expect(ui.getByLabelText(applyLabel)).toBeTruthy());
+    await waitFor(() => expect(ui.getByTestId(rowTestId)).toBeTruthy());
     prepareRefresh();
     refocusDashboard();
     await settle();
     expect(mockFetchPersonality).toHaveBeenCalledTimes(2);
     expect(build).toHaveBeenCalledTimes(1);
-    expect(ui.getByLabelText(applyLabel)).toBeTruthy();
+    expect(ui.getByTestId(rowTestId)).toBeTruthy();
 });
 
 it.each([
@@ -297,12 +324,12 @@ it.each([
     ['the budget now fits', () => { build.mockReturnValueOnce({ ...build.mock.results[0].value, warranted: false }); }],
 ])('hides the card when a focus refresh settles on %s', async (_case, prepareRefresh) => {
     const ui = render(<BudgetRebalanceCard {...defaultProps} />);
-    await waitFor(() => expect(ui.getByLabelText(applyLabel)).toBeTruthy());
+    await waitFor(() => expect(ui.getByTestId(rowTestId)).toBeTruthy());
     prepareRefresh();
     refocusDashboard();
     await settle();
     expect(mockFetchPersonality).toHaveBeenCalledTimes(2);
-    expect(ui.queryByLabelText(applyLabel)).toBeNull();
+    expect(ui.queryByTestId(rowTestId)).toBeNull();
 });
 
 // A proposal for old inputs must not linger (e.g. right after saving a budget),
@@ -322,51 +349,54 @@ it.each([
         () => expect(build.mock.calls[1][0]).toMatchObject({ currencyCode: 'USD', currencySymbol: '$' })],
 ])('hides the card at once and recomputes when %s changes', async (_case, change, expectRecomputed) => {
     const ui = render(<BudgetRebalanceCard {...defaultProps} />);
-    await waitFor(() => expect(ui.getByLabelText(applyLabel)).toBeTruthy());
+    await waitFor(() => expect(ui.getByTestId(rowTestId)).toBeTruthy());
     let finishRefresh!: (value: unknown) => void;
     mockFetchPersonality.mockImplementationOnce(() => new Promise(resolve => { finishRefresh = resolve; }));
     // A fresh onApply makes the memoised card re-read the mocked hooks.
     ui.rerender(<BudgetRebalanceCard {...defaultProps} {...change()} onApply={jest.fn()} />);
-    expect(ui.queryByLabelText(applyLabel)).toBeNull();
+    expect(ui.queryByTestId(rowTestId)).toBeNull();
     await waitFor(() => expect(mockFetchPersonality).toHaveBeenCalledTimes(2));
     await act(async () => { finishRefresh({ baselines }); });
     await waitFor(() => expect(build).toHaveBeenCalledTimes(2));
     expectRecomputed();
 });
 
-it('brings a dismissed card back only with a freshly computed proposal', async () => {
+it('brings a snoozed card back only with a freshly computed proposal', async () => {
     const clock = jest.spyOn(Date, 'now').mockReturnValue(1000000);
-    const ui = render(<BudgetRebalanceCard {...defaultProps} />);
-    await waitFor(() => expect(ui.getByLabelText('Dismiss')).toBeTruthy());
-    // Dismissed while a focus refresh is still loading: its result must not undo that.
+    const onApply = jest.fn();
+    const ui = render(<BudgetRebalanceCard {...defaultProps} onApply={onApply} />);
+    await waitFor(() => expect(ui.getByTestId(rowTestId)).toBeTruthy());
+    // Reviewed (pressed) while a focus refresh is still loading: its result must not undo that.
     let finishRefresh!: (value: unknown) => void;
     mockFetchPersonality.mockImplementationOnce(() => new Promise(resolve => { finishRefresh = resolve; }));
     refocusDashboard();
     await waitFor(() => expect(mockFetchPersonality).toHaveBeenCalledTimes(2));
-    fireEvent.press(ui.getByLabelText('Dismiss'));
+    fireEvent.press(ui.getByTestId(rowTestId));
     await act(async () => { finishRefresh({ baselines }); });
     await settle();
-    expect(ui.queryByLabelText(applyLabel)).toBeNull();
-    // The snooze lapses with no refocus in between. The pre-dismiss proposal must
+    expect(ui.queryByTestId(rowTestId)).toBeNull();
+    // The snooze lapses with no refocus in between. The pre-press proposal must
     // not flash back while the next refresh loads; only its result may show.
     clock.mockReturnValue(mockSnoozeUntil + 1);
     let finishNext!: (value: unknown) => void;
     mockFetchPersonality.mockImplementationOnce(() => new Promise(resolve => { finishNext = resolve; }));
     refocusDashboard();
     await waitFor(() => expect(mockFetchPersonality).toHaveBeenCalledTimes(3));
-    expect(ui.queryByLabelText(applyLabel)).toBeNull();
+    expect(ui.queryByTestId(rowTestId)).toBeNull();
     await act(async () => { finishNext({ baselines: [{ category: 'Food', mean_monthly: 600, sample_count: 3 }] }); });
-    await waitFor(() => expect(ui.getByLabelText(applyLabel)).toBeTruthy());
+    await waitFor(() => expect(ui.getByTestId(rowTestId)).toBeTruthy());
     const lastBuild = build.mock.calls[build.mock.calls.length - 1][0];
     expect(lastBuild.baselines[0].mean_monthly).toBe(600);
     // First appearance and the fresh one; the dropped mid-refresh result never showed.
     expect(Analytics.budgetRebalanceShown).toHaveBeenCalledTimes(2);
+    // The earlier proposal (before it lapsed) was reviewed-and-applied exactly once.
+    expect(onApply).toHaveBeenCalledTimes(1);
 });
 
 it('logs one impression per appearance, not one per refresh', async () => {
     const shown = jest.mocked(Analytics.budgetRebalanceShown);
     const ui = render(<BudgetRebalanceCard {...defaultProps} />);
-    await waitFor(() => expect(ui.getByLabelText(applyLabel)).toBeTruthy());
+    await waitFor(() => expect(ui.getByTestId(rowTestId)).toBeTruthy());
     expect(shown).toHaveBeenCalledTimes(1);
     // Refreshes that update the card in place are the same impression.
     refocusDashboard();
@@ -378,7 +408,7 @@ it('logs one impression per appearance, not one per refresh', async () => {
     // New inputs hide it; coming back with a new proposal is a new impression.
     ui.rerender(<BudgetRebalanceCard {...defaultProps} currentBudgets={{ Food: 300 }} />);
     await settle();
-    expect(ui.getByLabelText(applyLabel)).toBeTruthy();
+    expect(ui.getByTestId(rowTestId)).toBeTruthy();
     expect(shown).toHaveBeenCalledTimes(2);
 });
 
@@ -399,4 +429,27 @@ it('proposes nothing when subscriptions cannot load', async () => {
     await waitFor(() => expect(mockLoadCommitted).toHaveBeenCalled());
     await act(async () => { await Promise.resolve(); });
     expect(build).not.toHaveBeenCalled();
+});
+
+// The row now carries the count that used to be a "3 change rows" list: the
+// title names the situation ("Rebalance" vs "no budget yet") and the value is
+// a plain count of categories the real proposal actually changes.
+it('shows the real proposal\'s change count in the row value, and the ready title with no count when there is no budget yet', async () => {
+    const currentBudgets = { Housing: 100, Bills: 10, Food: 50 };
+    const ui = render(<BudgetRebalanceCard {...defaultProps} currentBudgets={currentBudgets} />);
+    await waitFor(() => expect(build).toHaveBeenCalledTimes(1));
+    const proposal = build.mock.results[0].value as ReturnType<typeof realBuild>;
+    expect(proposal.warranted).toBe(true);
+    const changeCount = proposal.proposals.filter(p => p.delta !== 0).length;
+    expect(changeCount).toBeGreaterThan(0); // otherwise this fixture proves nothing below
+    await waitFor(() => expect(ui.getByTestId(rowTestId)).toBeTruthy());
+    expect(ui.getByText('Rebalance your budget')).toBeTruthy();
+    expect(ui.getByText(changeCount === 1 ? '1 change' : `${changeCount} changes`)).toBeTruthy();
+
+    // Separately: with no budget at all the row switches to the "ready" title
+    // and shows no count (every category would be "new", so a count says nothing).
+    const readyUi = render(<BudgetRebalanceCard {...defaultProps} currentBudgets={{}} />);
+    await waitFor(() => expect(readyUi.getByTestId(rowTestId)).toBeTruthy());
+    expect(readyUi.getByText('Your budget is ready')).toBeTruthy();
+    expect(readyUi.queryByText(/change/i)).toBeNull();
 });

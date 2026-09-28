@@ -67,6 +67,8 @@ export interface CategoryProposal {
 
 export interface RestructureProposal {
     warranted: boolean;
+    /** The user has no budget yet, so every proposed limit is new. */
+    noBudget: boolean;
     reason: string;
     proposals: CategoryProposal[]; // sorted by |delta| desc
     proposedLimits: Record<string, number>; // canonical → monthly limit (seeds EditBudgetModal)
@@ -111,6 +113,7 @@ export function sumMonthlyGoalsNeed(goals: GoalLite[], nowIso: string): number {
 function emptyProposal(): RestructureProposal {
     return {
         warranted: false,
+        noBudget: false,
         reason: '',
         proposals: [],
         proposedLimits: {},
@@ -283,6 +286,7 @@ export function buildRestructureProposal(input: RestructureInput): RestructurePr
 
     return {
         warranted,
+        noBudget,
         reason,
         proposals,
         proposedLimits: proposed,

@@ -2,23 +2,22 @@
 //
 // Money Personality — Phase 3 surface. When the user's spending has drifted from
 // their budget (or they have none, or it no longer leaves room for bills +
-// goals), this card proposes a rebalanced budget grounded in how they actually
-// spend — and "Review & apply" opens the budget editor PRE-FILLED with the
-// proposal. Nothing is written until they approve. Renders nothing for free
+// goals), this row offers a rebalanced budget grounded in how they actually
+// spend. It is one quiet dashboard row ("Rebalance your budget · 3 changes"):
+// tapping it opens the budget editor PRE-FILLED with the proposal and its
+// reasons, and nothing is written until they approve. Renders nothing for free
 // users or when no rebalance is warranted.
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
-import { StyleSheet, View } from 'react-native';
-import { Scale, X } from 'lucide-react-native';
-import { Pressable } from './Pressable';
-import { Text } from './Text';
+import { Scale } from 'lucide-react-native';
+import { QuietRow } from './dashboard/QuietCard';
+import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 import { useAuth } from '../context/AuthContext';
 import { useProStatus } from '../context/ProStatusContext';
 import { supabase } from '../lib/supabase';
 import { loadCommittedMonthly } from '../lib/budgetCommitments';
 import { useCurrency } from '../context/CurrencyContext';
-import { formatMoneyAnyCurrency } from '../constants/Currencies';
 import { convertMajorDebt } from '../lib/splitBillConversion';
 import { Analytics } from '../lib/analytics';
 import { fetchFinancialPersonality, fetchPersonalityDrift } from '../lib/financialPersonality';
@@ -31,7 +30,6 @@ import {
 } from '../lib/budgetRestructure';
 import {
     APPLY_SNOOZE_MS,
-    DISMISS_SNOOZE_MS,
     getRebalanceSnoozeUntil,
     isRebalanceSnoozed,
     snoozeRebalance,
@@ -78,8 +76,8 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
         if (!viewerIsPro || !user) return () => { active = false; };
         (async () => {
             try {
-                // Respect a persisted snooze FIRST. Once the user dismisses or
-                // reviews & applies a proposal, the card stays gone until the
+                // Respect a persisted snooze FIRST. Once the user opens a
+                // proposal to review it, the row stays gone until the
                 // cooldown passes — even across dashboard re-mounts and app
                 // relaunches. This is what stops it re-appearing "after every
                 // purchase" / right after the user already accepted it. If their
@@ -161,8 +159,8 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
                 });
                 if (!active) return;
                 if (!p.warranted) { setProposal(null); return; } // budget now fits → hide the card
-                // The card stays up while a refresh runs, so a dismiss or apply tapped
-                // meanwhile wins over this result. Un-dismiss only with a fresh proposal.
+                // The row stays up while a refresh runs, so a tap to review it
+                // meanwhile wins over this result. Un-hide only with a fresh proposal.
                 if (localSnooze.current) return;
                 // One impression per appearance: a refresh that updates a card
                 // already on screen is not a new "shown".
@@ -187,13 +185,21 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
 
     if (!visible) return null;
 
-    const m = (n: number) => formatMoneyAnyCurrency(n, currencyCode);
-    const topChanges = proposal.proposals.filter((p) => p.delta !== 0).slice(0, 3);
+    // Count what the editor will show as different: it fills whole amounts, so
+    // a pennies-only delta is not a change the user can see.
+    const changeCount = proposal.proposals.filter((p) => Math.round(p.proposed) !== Math.round(p.current)).length;
+    // With no budget yet every category is new, so "N changes" would say nothing.
+    const title = translateUiString(proposal.noBudget ? 'Your budget is ready' : 'Rebalance your budget');
+    const value = proposal.noBudget || changeCount === 0
+        ? null
+        : changeCount === 1
+            ? translateUiString('1 change')
+            : fillTokens(translateUiString('{count} changes'), { '{count}': String(changeCount) });
 
+    // Opening the review counts as acting on it: snooze for a long rest so it
+    // doesn't re-nag from a residual rounding delta after the budget is saved.
     const handleApply = () => {
         Analytics.budgetRebalanceReviewed({ change_count: proposal.proposals.length });
-        // They acted on it — snooze for a long rest so it doesn't immediately
-        // re-nag from a residual rounding delta after the budget is saved.
         if (user) {
             localSnooze.current = { userId: user.id, until: Date.now() + APPLY_SNOOZE_MS };
             void snoozeRebalance(user.id, APPLY_SNOOZE_MS);
@@ -201,122 +207,14 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
         setDismissed(true);
         onApply(proposal.proposedLimits, proposal.reason);
     };
-    const handleDismiss = () => {
-        Analytics.budgetRebalanceDismissed({ change_count: proposal.proposals.length });
-        // Persist the dismiss so it doesn't return on the next dashboard mount.
-        if (user) {
-            localSnooze.current = { userId: user.id, until: Date.now() + DISMISS_SNOOZE_MS };
-            void snoozeRebalance(user.id, DISMISS_SNOOZE_MS);
-        }
-        setDismissed(true);
-    };
 
     return (
-        <View style={styles.card}>
-            <View style={styles.header}>
-                <View style={styles.iconBadge}>
-                    <Scale size={20} color="#10B981" />
-                </View>
-                <Text style={styles.title}>Rebalance your budget</Text>
-                <Pressable onPress={handleDismiss} style={styles.close} hitSlop={10} accessibilityRole="button" accessibilityLabel="Dismiss">
-                    <X size={16} color="#6B7280" />
-                </Pressable>
-            </View>
-
-            <Text style={styles.reason}>{proposal.reason}</Text>
-
-            {topChanges.length > 0 && (
-                <View style={styles.changes}>
-                    {topChanges.map((c) => (
-                        <View key={c.category} style={styles.changeRow}>
-                            <Text style={styles.changeCat}>{c.category}</Text>
-                            <Text style={[styles.changeDelta, { color: c.delta > 0 ? '#10B981' : '#F59E0B' }]}>
-                                {c.delta > 0 ? '+' : '−'}{m(Math.abs(c.delta))}/mo
-                            </Text>
-                        </View>
-                    ))}
-                </View>
-            )}
-
-            <Text style={styles.protects}>
-                Keeps {m(proposal.proposedSavings)}/mo for savings & goals{proposal.billsCovered ? ', and covers your bills' : ''}.
-            </Text>
-
-            <Pressable
-                onPress={handleApply}
-                style={({ pressed }) => [styles.cta, pressed && { opacity: 0.9 }]}
-                accessibilityRole="button"
-                accessibilityLabel="Review and apply the rebalanced budget"
-            >
-                <Text style={styles.ctaText}>Review &amp; apply</Text>
-            </Pressable>
-        </View>
+        <QuietRow
+            icon={Scale}
+            title={title}
+            value={value}
+            onPress={handleApply}
+            testID="budget-rebalance-row"
+        />
     );
-});
-
-const styles = StyleSheet.create({
-    card: {
-        backgroundColor: '#0A0A0A',
-        borderRadius: 16,
-        borderWidth: 1,
-        borderColor: '#1A1A1A',
-        padding: 16,
-        marginBottom: 16,
-        // Subtle emerald glow, matching the AI Whisper / habit-shift banners.
-        shadowColor: '#10B981',
-        shadowOpacity: 0.15,
-        shadowRadius: 12,
-        shadowOffset: { width: 0, height: 2 },
-    },
-    header: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-    iconBadge: {
-        width: 36,
-        height: 36,
-        borderRadius: 11,
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: 'rgba(16,185,129,0.12)',
-    },
-    title: {
-        flex: 1,
-        fontSize: 15,
-        fontFamily: 'Inter_700Bold',
-        fontWeight: '700',
-        color: '#FFFFFF',
-    },
-    close: { padding: 4 },
-    reason: {
-        fontSize: 13,
-        lineHeight: 19,
-        color: '#9CA3AF',
-        fontFamily: 'Inter_400Regular',
-        marginTop: 10,
-    },
-    changes: {
-        marginTop: 12,
-        gap: 6,
-    },
-    changeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, justifyContent: 'space-between', alignItems: 'center' },
-    changeCat: { fontSize: 13, color: '#E5E7EB', fontFamily: 'Inter_500Medium' },
-    changeDelta: { fontSize: 13, fontFamily: 'Inter_600SemiBold', fontWeight: '600' },
-    protects: {
-        fontSize: 12,
-        lineHeight: 17,
-        color: '#6B7280',
-        fontFamily: 'Inter_400Regular',
-        marginTop: 12,
-    },
-    cta: {
-        marginTop: 14,
-        backgroundColor: '#10B981',
-        borderRadius: 12,
-        paddingVertical: 12,
-        alignItems: 'center',
-    },
-    ctaText: {
-        color: '#FFFFFF',
-        fontSize: 14,
-        fontFamily: 'Inter_600SemiBold',
-        fontWeight: '700',
-    },
 });

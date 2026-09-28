@@ -247,6 +247,13 @@ describe('quiet card strings', () => {
         '{count} active lists',
         'Open your lists or try again.',
         'Shopping lists are not available yet.',
+        'Rebalance your budget',
+        'Your budget is ready',
+        '1 change',
+        '{count} changes',
+        'Arrange your dashboard',
+        'Hide or reorder your cards.',
+        'Edit dashboard',
     ];
     const LANGS = ['ar', 'de', 'fr', 'es', 'it', 'nl', 'tr'] as const;
 

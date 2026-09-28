@@ -10,7 +10,7 @@ import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
 import { useRouter, type Href } from 'expo-router';
 import { pushSolonCall } from '@/lib/solonCallRoute';
-import { AlertCircle, AlertTriangle, ChevronRight, Coins, CreditCard, FileText, Info, Lock, Minus, Pencil, Plus, ScanLine, SlidersHorizontal, Star, Target, Timer, TrendingUp, Upload, Wallet, WifiOff, X } from 'lucide-react-native';
+import { AlertCircle, AlertTriangle, ChevronRight, Coins, CreditCard, FileText, Info, LayoutGrid, Lock, Minus, Pencil, Plus, ScanLine, SlidersHorizontal, Star, Target, Timer, TrendingUp, Upload, Wallet, WifiOff, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Alert, AppState, DeviceEventEmitter, InteractionManager, Modal, RefreshControl, ScrollView, StyleSheet, type GestureResponderEvent, View } from 'react-native';
 // Reanimated drives the edit-mode widget layout/exit transitions per the idiom
@@ -25,6 +25,7 @@ import { DashboardCustomizeModal } from '../../components/DashboardCustomizeModa
 import { HeroColorRow } from '../../components/HeroColorRow';
 import { useSafeToSpendColor } from '../../lib/safeToSpendColor';
 import { NudgeBanner } from '../../components/NudgeBanner';
+import { QuietNotice } from '../../components/dashboard/QuietCard';
 import { StudentDiscountBanner } from '../../components/StudentDiscountBanner';
 import { PromoBanner } from '../../components/PromoBanner';
 import { UpdateAvailableBanner } from '../../components/UpdateAvailableBanner';
@@ -2922,24 +2923,28 @@ export default function DashboardScreen() {
               <FriendRequestHomeCard visible={isFocused && !checkBlockingDashboardModal(dashboardModalState)} />
             )}
 
-            {/* "Did you know?" one-shot hint (U1) — points at the edit-mode
-                flow below. Hidden while already editing so it never overlaps
-                the edit-mode chrome it's advertising. */}
+            {/* One-shot "Arrange your dashboard" hint (U1) — points at the
+                edit-mode flow. Its own title, not "Make it yours": the hero
+                colour nudge above takes over once this one is dismissed.
+                Hidden while already editing so it never overlaps the
+                edit-mode chrome it's advertising. */}
             {dashboardEditNudge.shouldShow && !editMode && (
-              <View style={styles.dashboardEditHintWrap}>
-                <NudgeBanner
-                  title={translateUiString('Did you know?')}
-                  body={translateUiString('You can edit your dashboard — remove or rearrange widgets to make it yours.')}
-                  ctaLabel={translateUiString('Try it')}
-                  onPressCta={() => {
-                    dashboardEditNudge.markActed();
-                    try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); } catch {}
-                    setEditMode(true);
-                  }}
-                  onDismiss={dashboardEditNudge.dismiss}
-                  testID="dashboard-edit-hint-banner"
-                />
-              </View>
+              <QuietNotice
+                icon={LayoutGrid}
+                title={translateUiString('Arrange your dashboard')}
+                detail={translateUiString('Hide or reorder your cards.')}
+                action={translateUiString('Edit dashboard')}
+                onPress={() => {
+                  dashboardEditNudge.markActed();
+                  try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); } catch {}
+                  setEditMode(true);
+                }}
+                onDismiss={dashboardEditNudge.dismiss}
+                dismissLabel={translateUiString('Dismiss')}
+                testID="dashboard-edit-hint-banner"
+                pressTestID="dashboard-edit-hint-open"
+                dismissTestID="dashboard-edit-hint-dismiss"
+              />
             )}
 
             {/* One-time mode-aware layout offer. Only reachable by a non-salary

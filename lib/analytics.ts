@@ -932,8 +932,6 @@ export const Analytics = {
     track('budget_rebalance_shown', p),
   budgetRebalanceReviewed: (p: { change_count: number }) =>
     track('budget_rebalance_reviewed', p),
-  budgetRebalanceDismissed: (p: { change_count: number }) =>
-    track('budget_rebalance_dismissed', p),
 
   // Receipt scan → split bill (Feature C) — added 2026-06-21.
   // `splitBillCreated` fires on successful manual/even/itemised split bill creation
