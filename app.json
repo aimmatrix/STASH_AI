@@ -168,7 +168,7 @@
       "predictiveBackGestureEnabled": false,
       "softwareKeyboardLayoutMode": "pan",
       "package": "com.ammadd04.stashai",
-      "versionCode": 15,
+      "versionCode": 17,
       "permissions": [
         "android.permission.READ_CALENDAR"
       ],
