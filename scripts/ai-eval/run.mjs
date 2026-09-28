@@ -565,6 +565,7 @@ async function main() {
                 calls: r.calls?.length ?? null,
                 tokens: r.usage ?? null,
                 finishReason: r.finishReason ?? null,
+                call_model: r.callModel ?? config.model,
                 model_version: r.modelVersion ?? null,
                 tool_calls: r.toolCalls ?? [],
                 regenerated: r.regenerated ?? false,

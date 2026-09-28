@@ -46,7 +46,8 @@ import { withTimeout } from '../_shared/withTimeout.ts';
 import { regionAdviceFor } from '../_shared/regionAdvice.ts';
 import { personaCore, personaIdentity } from '../_shared/personaCore.ts';
 import { normalizeSolonCharacter, type SolonCharacter } from '../_shared/solonCharacters.ts';
-import { buildAtlasRequest, deriveAtlasTurn, type AtlasTurnInput } from '../_shared/atlasPrompt.ts';
+import { ATLAS_CODE_HELP_MODEL, buildAtlasRequest, deriveAtlasTurn, type AtlasTurnInput } from '../_shared/atlasPrompt.ts';
+import { isCodeHelpRequest } from '../_shared/atlasIntent.ts';
 import { CANONICAL_CATEGORIES, finalizeAtlasResponse, purchaseFallbackEnvelope, sliceJsonEnvelope } from '../_shared/atlasResponse.ts';
 import { resolveGroundedLinks } from '../_shared/grounding.ts';
 import { sanitizeCaps } from '../_shared/clientCaps.ts';
@@ -1276,8 +1277,10 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                     : userMessage;
 
                 // The Atlas family model (ATLAS_GEMINI_MODEL), over REST: the SDK
-                // sends tool results as role "function", which 3.x rejects.
-                const groupModel = modelFor('atlas', Deno.env);
+                // sends tool results as role "function", which 3.x rejects. A
+                // code question goes to the lite model, as on atlas_chat:
+                // 3.8-flash takes 25–45 s to answer one.
+                const groupModel = isCodeHelpRequest(userMessage) ? ATLAS_CODE_HELP_MODEL : modelFor('atlas', Deno.env);
                 const groupAI = new GeminiRestClient(apiKey);
                 if (groupNearbyMode === 'on' && groupPlacesApiKey && groupNearbyReq) {
                     // Tool-enabled path. group_chat replies are plain prose (no
@@ -1603,6 +1606,7 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                         caps: [...atlasDerived.caps].sort(),
                         allowed_kinds: atlasDerived.allowedKinds,
                         intent: atlasDerived.intent.primary,
+                        code_help: atlasDerived.intent.codeHelp || null,
                         prompt_chars: systemPrompt.length,
                         path: atlasRequest.path,
                         voice: isSolonVoiceCall,
@@ -1622,7 +1626,8 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                     path: 'tools' | 'json',
                 ): Promise<GeminiCallResult> => generateWithModelFallback(
                     atlasAI,
-                    atlasModel,
+                    // Usually atlasModel; a code-help turn runs on the lite model (atlasModelConfigFor).
+                    atlasRequest.model,
                     modelOpts,
                     run,
                     {

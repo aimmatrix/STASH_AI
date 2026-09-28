@@ -68,6 +68,16 @@ export function applyThinking(config, generationConfig, withTools) {
     return out;
 }
 
+/**
+ * The config a turn's calls run with. The builder can route a turn to another
+ * model (atlasModelConfigFor: code help → lite); that call gets prod's policy
+ * thinking ('minimal'), not the config's level or budget.
+ */
+export function callConfigFor(config, req) {
+    if (!req?.model || req.model === config.model) return config;
+    return { ...config, model: req.model, level: 'minimal', budget: null };
+}
+
 // ── Transport ────────────────────────────────────────────────────────────────
 
 function scrub(s, key) {
@@ -247,8 +257,10 @@ async function attemptTurn({ builder, input, req, config, apiKey, deadlineMs }) 
  */
 export async function runTurn({ builder, input, config, apiKey, deadlineMs = null, onRetry }) {
     const req = builder.buildAtlasRequest(input, { model: config.model, ...(config.schema ? { responseSchema: true } : {}) });
-    const firstBody = builder.toGeminiRestBody({ ...req, generationConfig: applyThinking(config, req.generationConfig, !!req.tools) });
+    const callConfig = callConfigFor(config, req);
+    const firstBody = builder.toGeminiRestBody({ ...req, generationConfig: applyThinking(callConfig, req.generationConfig, !!req.tools) });
     const ident = {
+        callModel: callConfig.model,
         promptSha: sha256(req.systemInstruction).slice(0, 16),
         bodySha: sha256(JSON.stringify(firstBody)).slice(0, 16),
         promptChars: req.systemInstruction.length,
@@ -259,7 +271,7 @@ export async function runTurn({ builder, input, config, apiKey, deadlineMs = nul
     for (let attempt = 0; ; attempt++) {
         const attemptStart = Date.now();
         try {
-            const r = await attemptTurn({ builder, input, req, config, apiKey, deadlineMs });
+            const r = await attemptTurn({ builder, input, req, config: callConfig, apiKey, deadlineMs });
             const fin = builder.finalizeAtlasResponse({ text: r.text, path: r.path, functionCalls: r.functionCalls }, input, {});
             return { ...ident, ...r, finalPath: r.path, envelope: fin.envelope, telemetry: fin.telemetry, transportTries };
         } catch (err) {
@@ -289,12 +301,13 @@ export async function runTurn({ builder, input, config, apiKey, deadlineMs = nul
  */
 export async function probe({ builder, input, config, apiKey }) {
     const req = builder.buildAtlasRequest(input, { model: config.model, ...(config.schema ? { responseSchema: true } : {}) });
-    const body = builder.toGeminiRestBody({ ...req, generationConfig: applyThinking(config, req.generationConfig, !!req.tools) });
+    const callConfig = callConfigFor(config, req);
+    const body = builder.toGeminiRestBody({ ...req, generationConfig: applyThinking(callConfig, req.generationConfig, !!req.tools) });
     const client = new REST.GeminiRestClient(apiKey);
     for (let attempt = 0; ; attempt++) {
         const t = Date.now();
         try {
-            const { response } = await client.request(config.model, body, { timeout: 30_000 });
+            const { response } = await client.request(callConfig.model, body, { timeout: 30_000 });
             return { ok: true, path: req.path, ms: Date.now() - t, modelVersion: response.modelVersion ?? null, finishReason: response.candidates?.[0]?.finishReason ?? null };
         } catch (err) {
             if (isTransient(err) && attempt < BACKOFF_MS.length) {

@@ -10,6 +10,9 @@
 import fs from 'fs';
 import path from 'path';
 import {
+    ATLAS_CODE_HELP_MODEL,
+    ATLAS_SCOPE_RULE,
+    SOLON_SCOPE_RULE,
     buildAtlasRequest,
     buildAtlasSystemPrompt,
     buildAtlasTurnSystemPrompt,
@@ -88,6 +91,38 @@ describe('atlas_chat request snapshots (4 personas x text/voice)', () => {
             });
         }
     }
+});
+
+describe('code questions (off topic)', () => {
+    const uk = fixtures.personas.find((p) => p.id === 'uk_loan')!;
+    const code = 'can you debug my python discord bot? import discord from discord.ext import commands';
+
+    it('runs a code question on the lite model, text and voice', () => {
+        for (const channel of ['text', 'voice'] as const) {
+            const req = buildAtlasRequest(turnFor(uk, channel, { userMessage: code }), { model: 'gemini-3.8-flash' });
+            expect(req.model).toBe(ATLAS_CODE_HELP_MODEL);
+            expect(ATLAS_CODE_HELP_MODEL).toMatch(/lite/);
+            expect(req.path).toBe('json');
+            expect(req.generationConfig.responseMimeType).toBe('application/json');
+        }
+    });
+
+    it('drops a legacy thinkingBudget override, which the lite tier rejects', () => {
+        const req = buildAtlasRequest(turnFor(uk, 'text', { userMessage: code }), { model: 'gemini-2.5-flash', thinkingConfig: { thinkingBudget: 0 } });
+        expect(req.model).toBe(ATLAS_CODE_HELP_MODEL);
+        expect(req.generationConfig).not.toHaveProperty('thinkingConfig');
+    });
+
+    it('keeps every other turn on the requested model', () => {
+        for (const userMessage of ['how am I doing this month?', 'my promo code isnt working', 'tell me a fun fact']) {
+            expect(buildAtlasRequest(turnFor(uk, 'text', { userMessage }), { model: 'gemini-3.8-flash' }).model).toBe('gemini-3.8-flash');
+        }
+    });
+
+    it('tells Atlas and Solon to decline off-topic requests in one sentence', () => {
+        expect(buildAtlasSystemPrompt(turnFor(uk, 'text'))).toContain(ATLAS_SCOPE_RULE);
+        expect(buildSolonSystemPrompt(turnFor(uk, 'voice'))).toContain(SOLON_SCOPE_RULE);
+    });
 });
 
 describe('the GB tool path and JSON-mode rules', () => {

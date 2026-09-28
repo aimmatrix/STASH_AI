@@ -53,7 +53,7 @@ Results go to `<out>/<label>/`. The default root is `$AI_EVAL_OUT`, or `$TMPDIR/
 
 | File | What it holds |
 |---|---|
-| `results.jsonl` | One line per item: `config, model, thinking, builder, case, intent, persona, client, channel, run, pass, fails[], fail_checks[], critical[], critical_checks[], metrics, latency_ms, calls, tokens{in,out,thought,cached}, finishReason, model_version, path, tool_calls, regenerated, shape, raw_kinds, final_kind, verdict, type, prompt_sha, body_sha, prompt_chars, server_intent, server_allowed_kinds, reply (≤400), envelope, raw (≤1500)`. |
+| `results.jsonl` | One line per item: `config, model, thinking, builder, case, intent, persona, client, channel, run, pass, fails[], fail_checks[], critical[], critical_checks[], metrics, latency_ms, calls, tokens{in,out,thought,cached}, finishReason, call_model (the model the builder routed the turn to), model_version, path, tool_calls, regenerated, shape, raw_kinds, final_kind, verdict, type, prompt_sha, body_sha, prompt_chars, server_intent, server_allowed_kinds, reply (≤400), envelope, raw (≤1500)`. |
 | `summary.md` and `summary.json` | The gate table (correct, legacy, v2, false claims, criticals, timeouts, transport, p50/p95, tokens). Also per-intent and per-persona scores, failing-check counts, quoted false claims and criticals, every failed item, and flips and regressions against `--baseline`. |
 | `drift.json` | The drift-guard verdict. |
 | `meta.json` | The run's configs, builder commits, probes and deadlines. |

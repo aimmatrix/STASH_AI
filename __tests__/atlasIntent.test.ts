@@ -2,7 +2,7 @@
  * The deterministic intent that gates Atlas prompt blocks
  * (_shared/atlasIntent.ts), and the server's own check of currency intent.
  */
-import { classifyAtlasIntent, currenciesNamed, hasCurrencyIntent, isBudgetSettingRequest, isConfirmation } from '../supabase/functions/_shared/atlasIntent';
+import { classifyAtlasIntent, currenciesNamed, hasCurrencyIntent, isBudgetSettingRequest, isCodeHelpRequest, isConfirmation } from '../supabase/functions/_shared/atlasIntent';
 
 const msg = (message: string, extra: Partial<Parameters<typeof classifyAtlasIntent>[0]> = {}) => classifyAtlasIntent({ message, ...extra });
 const turns = (...pairs: [string, string][]) => pairs.map(([role, text]) => ({ role, parts: [{ text }] }));
@@ -120,5 +120,50 @@ describe('round1: follow-ups and money how-tos', () => {
     it('reads a named hello as a greeting', () => {
         expect(msg("hey Solon, what's up").primary).toBe('greeting');
         expect(msg('hi Atlas how are you').primary).toBe('greeting');
+    });
+});
+
+// gemini-3.8-flash takes 25–45 s on a code question (the eval case
+// offtopic_uk_code_help timed out 11/12 on 2026-09-28), so these go to the
+// lite model. A false positive only costs model quality, so the match stays
+// narrow on app and money words that look like code.
+describe('isCodeHelpRequest', () => {
+    it.each([
+        'can you debug my python discord bot? import discord from discord.ext import commands',
+        'can you debug my python discord bot?',
+        'fix this javascript function',
+        'why does my code throw a syntax error',
+        'write me a script that scrapes prices',
+        'from discord.ext import commands',
+        'def main(): print("hi")',
+        'help with my leetcode problem',
+        'can you help me with coding',
+    ])('flags %s', (message) => {
+        expect(isCodeHelpRequest(message)).toBe(true);
+        expect(msg(message).codeHelp).toBe(true);
+    });
+
+    it.each([
+        'my promo code isnt working',
+        'whats my sort code',
+        'I get error code 403 in the app',
+        'colour coding my budget categories',
+        'how do I import my statements from monzo',
+        'import statements from barclays please',
+        'can I use my referral code',
+        'my invite code for the shared goal',
+        'the app has a bug',
+        'can you debug why my balance is wrong',
+        'write me a budget plan',
+        'SWIFT code for my transfer',
+        'how am I doing this month?',
+    ])('leaves %s alone', (message) => {
+        expect(isCodeHelpRequest(message)).toBe(false);
+        expect(msg(message).codeHelp).toBe(false);
+    });
+
+    it('treats a spend with an amount as a spend, even when it names a language', () => {
+        expect(isCodeHelpRequest('I spent 20 on a python course')).toBe(true);
+        expect(msg('I spent 20 on a python course').codeHelp).toBe(false);
     });
 });
