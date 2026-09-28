@@ -2,7 +2,7 @@ import React from 'react';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { ScrollView } from 'react-native';
 import { BalanceHeader, pagerFootnote, type SafeToSpendPage } from '../components/BalanceHeader';
-import { accountPageHref, disambiguateAccountLabels, MAIN_ACCOUNT_PAGE_ID, totalPageNaming, withMainAccountPage } from '../lib/accountPagerPages';
+import { accountPageFigure, accountPageHref, accountPagerPages, accountPageStandsAlone, disambiguateAccountLabels, widgetAccountPages, MAIN_ACCOUNT_PAGE_ID, totalPageNaming, withMainAccountPage } from '../lib/accountPagerPages';
 
 jest.mock('../lib/widgetSnapshot', () => ({ refreshWidgetSnapshot: jest.fn() }));
 beforeEach(() => jest.useFakeTimers());
@@ -89,6 +89,60 @@ it('shows the main account as its own page beside one bank account', () => {
     // The Tide pager page plus its own row under the main account.
     expect(screen.getAllByText('Tide')).toHaveLength(2);
     expect(screen.UNSAFE_getByType(ScrollView).props.scrollEnabled).toBe(true);
+});
+
+// Safe-to-spend leaves savings out of spendable cash, so a savings page
+// saying "£X a day" contradicted the Total page (audit 2026-09-28).
+describe('accountPageFigure', () => {
+    it('spreads a current account over the days left', () => {
+        expect(accountPageFigure('TRANSACTION', 290, 29)).toEqual({ amount: 10, spreadDays: 29 });
+    });
+
+    it('shows savings and a card as they are, never per day', () => {
+        expect(accountPageFigure('SAVINGS', 1200, 29)).toEqual({ amount: 1200 });
+        expect(accountPageFigure('CREDIT_CARD', 1500, 29)).toEqual({ amount: 1500 });
+        expect(accountPageFigure('SAVINGS', -20, 29)).toEqual({ amount: 0 });
+    });
+});
+
+it('titles a savings page with its balance, not a daily allowance', () => {
+    const savings: SafeToSpendPage = {
+        id: 'isa', kind: 'account', label: 'ISA', amount: 1200,
+        currency: 'GBP', accountType: 'SAVINGS', balanceMajor: 1200,
+    };
+    const ui = render(<BalanceHeader {...props} safeToSpendPages={[savings]} />);
+    expect(ui.getByText('Balance')).toBeTruthy();
+    expect(ui.queryByText('Daily Safe to Spend')).toBeNull();
+    expect(ui.queryByText(/remaining/)).toBeNull();
+    expect(ui.getByLabelText(/ISA, savings balance £1,200\.00/)).toBeTruthy();
+});
+
+describe('a savings account on its own', () => {
+    const savings: SafeToSpendPage = {
+        id: 'isa', kind: 'account', label: 'ISA', amount: 1200,
+        currency: 'GBP', accountType: 'SAVINGS', balanceMajor: 1200,
+    };
+
+    it('keeps the combined page, so Home still has a daily figure', () => {
+        expect(accountPageStandsAlone(savings)).toBe(false);
+        expect(accountPageStandsAlone(account)).toBe(true);
+        expect(accountPagerPages([total, savings])).toEqual([total, savings]);
+        // A current account on its own still replaces the combined page.
+        expect(accountPagerPages([total, account])).toEqual([account]);
+    });
+
+    it('stays off the widget, whose gauge reads "Safe to spend"', () => {
+        expect(widgetAccountPages([total, account, savings])).toEqual([total, account]);
+    });
+
+    it('shows the balance from a page cached before savings stopped being per day', () => {
+        const cached = { ...savings, amount: 41.38, spreadDays: 29 };
+        const ui = render(<BalanceHeader {...props} safeToSpendPages={[total, cached]} />);
+        fireEvent.press(ui.getByLabelText('Show ISA'));
+        expect(ui.getAllByText('£1,200.00').length).toBeGreaterThan(0);
+        expect(ui.queryByText('£41.38')).toBeNull();
+        expect(pagerFootnote(cached, false)).toBeNull();
+    });
 });
 
 describe('accountPageHref', () => {

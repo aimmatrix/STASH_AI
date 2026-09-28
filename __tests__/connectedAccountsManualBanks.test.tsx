@@ -62,9 +62,10 @@ jest.mock('../lib/banking/plaid', () => ({}));
 let mockConnections: unknown[] = [];
 let mockAccounts: unknown[] = [];
 let mockAccountsFailed = false;
+let mockConnectionsError: string | null = null;
 const mockRefresh = jest.fn(async () => {});
 jest.mock('../hooks/useBankConnections', () => ({
-    useBankConnections: () => ({ connections: mockConnections, accounts: mockAccounts, accountsFailed: mockAccountsFailed, loading: false, refreshing: false, refresh: mockRefresh }),
+    useBankConnections: () => ({ connections: mockConnections, accounts: mockAccounts, accountsFailed: mockAccountsFailed, error: mockConnectionsError, loading: false, refreshing: false, refresh: mockRefresh }),
 }));
 jest.mock('../lib/currencyAggregation', () => ({
     bucketByCurrency: () => ({}),
@@ -104,6 +105,7 @@ beforeEach(() => {
     mockConnections = [];
     mockAccounts = [];
     mockAccountsFailed = false;
+    mockConnectionsError = null;
 });
 
 it('hides a manual bank with nothing left under it', () => {
@@ -127,6 +129,33 @@ it('keeps every manual bank on screen when the accounts failed to load', () => {
     mockAccountsFailed = true;
     const ui = render(<ConnectedAccountsScreen />);
     expect(ui.getByText('Revolut')).toBeTruthy();
+});
+
+// A failed load looked like "no accounts" and invited adding them all again.
+it('says when the accounts could not be loaded', () => {
+    mockConnections = [manualBank('c-revolut', 'Revolut')];
+    mockAccountsFailed = true;
+    expect(render(<ConnectedAccountsScreen />).getByText("Couldn't load your accounts. Pull to refresh.")).toBeTruthy();
+    mockAccountsFailed = false;
+    mockConnectionsError = 'network';
+    mockConnections = [];
+    expect(render(<ConnectedAccountsScreen />).getByText("Couldn't load your accounts. Pull to refresh.")).toBeTruthy();
+});
+
+it('shows no load error when everything loaded', () => {
+    mockConnections = [manualBank('c-chase', 'Chase')];
+    mockAccounts = [account('a1', 'c-chase', 'Chase · Current')];
+    expect(render(<ConnectedAccountsScreen />).queryByText("Couldn't load your accounts. Pull to refresh.")).toBeNull();
+});
+
+it('marks an account that is hidden from the totals', () => {
+    mockConnections = [manualBank('c-chase', 'Chase')];
+    mockAccounts = [
+        account('a1', 'c-chase', 'Chase · Current'),
+        { ...account('a2', 'c-chase', 'Chase · Business'), is_hidden: true },
+    ];
+    const ui = render(<ConnectedAccountsScreen />);
+    expect(ui.getAllByText('Hidden from totals')).toHaveLength(1);
 });
 
 it('offers "Remove manual cards" only where there are cards to remove', () => {

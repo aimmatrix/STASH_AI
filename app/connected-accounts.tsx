@@ -253,7 +253,7 @@ const COLORS = {
 
 export default function ConnectedAccountsScreen() {
     const router = useRouter();
-    const { connections, accounts, accountsFailed, loading, refreshing, refresh } = useBankConnections();
+    const { connections, accounts, accountsFailed, error: connectionsError, loading, refreshing, refresh } = useBankConnections();
     // A manual bank is only a container for the accounts typed in under it.
     // Clients can't delete it (bank_connections is read-only to them since
     // 20260827120000), so once its last account is removed it is hidden here
@@ -722,6 +722,7 @@ export default function ConnectedAccountsScreen() {
                                     {humanizeAccountType(a.account_type)}
                                     {a.account_number_last4 ? ` · ••${a.account_number_last4}` : ''}
                                 </Text>
+                                {a.is_hidden ? <Text style={styles.accountHidden}>Hidden from totals</Text> : null}
                             </Pressable>
                             <Text style={styles.accountBalance}>
                                 {formatBalance(a.balance_minor, a.currency)}
@@ -790,6 +791,13 @@ export default function ConnectedAccountsScreen() {
                     ListHeaderComponent={
                         <>
                         <MainAccountCard refreshing={refreshing} onRequestName={() => setNamingMain(true)} />
+                        {/* A failed load used to look like "no accounts", which
+                            invites adding them all again. */}
+                        {connectionsError || accountsFailed ? (
+                            <Text style={styles.loadError} accessibilityRole="alert">
+                                Couldn't load your accounts. Pull to refresh.
+                            </Text>
+                        ) : null}
                         <MainAccountDuplicateNotice accounts={accounts} connections={connections} />
                         {visibleConnections.length > 0 ? <Text style={styles.sectionHeading}>Other accounts</Text> : null}
                         {connections.some(c => c.provider === 'truelayer' && c.status === 'active') ? (
@@ -1011,6 +1019,7 @@ function CreditCardRow(props: { account: BankAccount; onPress: () => void }) {
                     <Text style={styles.cardLast4}>
                         {a.account_number_last4 ? `•••• ${a.account_number_last4}` : ''}
                     </Text>
+                    {a.is_hidden ? <Text style={styles.accountHidden}>Hidden from totals</Text> : null}
                 </View>
             </View>
 
@@ -1088,6 +1097,7 @@ function DebitCardRow(props: { account: BankAccount; onPress: () => void }) {
                     <Text style={styles.cardLast4}>
                         {a.account_number_last4 ? `•••• ${a.account_number_last4}` : 'DEBIT'}
                     </Text>
+                    {a.is_hidden ? <Text style={styles.accountHidden}>Hidden from totals</Text> : null}
                 </View>
             </View>
 
@@ -1153,6 +1163,8 @@ const styles = StyleSheet.create({
         borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: COLORS.border,
     },
     accountName: { color: COLORS.text, fontSize: 14 },
+    accountHidden: { color: COLORS.amber, fontSize: 12, marginTop: 2 },
+    loadError: { color: COLORS.rose, fontSize: 13, marginTop: 12, marginHorizontal: 4 },
     accountSub: { color: COLORS.textMuted, fontSize: 11, marginTop: 2 },
     accountBalance: { color: COLORS.text, fontSize: 14, fontWeight: '600' },
     disconnectBtn: {

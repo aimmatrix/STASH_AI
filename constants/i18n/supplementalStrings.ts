@@ -11,6 +11,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
   "ar": {
     // Manual account balance edit (app/bank-account/[id]) — 2026-09-28
     "A savings balance can't be below 0.": "لا يمكن أن يقل رصيد حساب التوفير عن 0.",
+    // Your accounts: load error + hidden account marker — 2026-09-28
+    "Couldn't load your accounts. Pull to refresh.": "تعذّر تحميل حساباتك. اسحب للتحديث.",
+    "Hidden from totals": "مخفي من الإجماليات",
     // Sign-up password rules (lib/authValidation), onboarding save step + signup — 2026-09-24
     "Add an uppercase letter": "أضف حرفًا كبيرًا",
     "Add a number": "أضف رقمًا",
@@ -3278,6 +3281,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
   "de": {
     // Manual account balance edit (app/bank-account/[id]) — 2026-09-28
     "A savings balance can't be below 0.": "Ein Sparguthaben kann nicht unter 0 liegen.",
+    // Your accounts: load error + hidden account marker — 2026-09-28
+    "Couldn't load your accounts. Pull to refresh.": "Deine Konten konnten nicht geladen werden. Zum Aktualisieren ziehen.",
+    "Hidden from totals": "Aus Summen ausgeblendet",
     // Sign-up password rules (lib/authValidation), onboarding save step + signup — 2026-09-24
     "Add an uppercase letter": "Füge einen Großbuchstaben hinzu",
     "Add a number": "Füge eine Zahl hinzu",
@@ -6550,6 +6556,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
   "fr": {
     // Manual account balance edit (app/bank-account/[id]) — 2026-09-28
     "A savings balance can't be below 0.": "Le solde d’un compte épargne ne peut pas être inférieur à 0.",
+    // Your accounts: load error + hidden account marker — 2026-09-28
+    "Couldn't load your accounts. Pull to refresh.": "Impossible de charger tes comptes. Tire pour actualiser.",
+    "Hidden from totals": "Masqué des totaux",
     // Sign-up password rules (lib/authValidation), onboarding save step + signup — 2026-09-24
     "Add an uppercase letter": "Ajoute une majuscule",
     "Add a number": "Ajoute un chiffre",
@@ -9823,6 +9832,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
   "es": {
     // Manual account balance edit (app/bank-account/[id]) — 2026-09-28
     "A savings balance can't be below 0.": "El saldo de una cuenta de ahorro no puede ser menor que 0.",
+    // Your accounts: load error + hidden account marker — 2026-09-28
+    "Couldn't load your accounts. Pull to refresh.": "No se pudieron cargar tus cuentas. Desliza para actualizar.",
+    "Hidden from totals": "Oculta de los totales",
     // Sign-up password rules (lib/authValidation), onboarding save step + signup — 2026-09-24
     "Add an uppercase letter": "Añade una letra mayúscula",
     "Add a number": "Añade un número",
@@ -13096,6 +13108,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
   "it": {
     // Manual account balance edit (app/bank-account/[id]) — 2026-09-28
     "A savings balance can't be below 0.": "Il saldo di un conto risparmio non può essere inferiore a 0.",
+    // Your accounts: load error + hidden account marker — 2026-09-28
+    "Couldn't load your accounts. Pull to refresh.": "Impossibile caricare i tuoi conti. Trascina per aggiornare.",
+    "Hidden from totals": "Nascosto dai totali",
     // Sign-up password rules (lib/authValidation), onboarding save step + signup — 2026-09-24
     "Add an uppercase letter": "Aggiungi una lettera maiuscola",
     "Add a number": "Aggiungi un numero",
@@ -16368,6 +16383,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
   "nl": {
     // Manual account balance edit (app/bank-account/[id]) — 2026-09-28
     "A savings balance can't be below 0.": "Een spaarsaldo kan niet onder 0 zijn.",
+    // Your accounts: load error + hidden account marker — 2026-09-28
+    "Couldn't load your accounts. Pull to refresh.": "Kon je rekeningen niet laden. Trek om te vernieuwen.",
+    "Hidden from totals": "Verborgen uit totalen",
     // Sign-up password rules (lib/authValidation), onboarding save step + signup — 2026-09-24
     "Add an uppercase letter": "Voeg een hoofdletter toe",
     "Add a number": "Voeg een cijfer toe",
@@ -19641,6 +19659,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
   "tr": {
     // Manual account balance edit (app/bank-account/[id]) — 2026-09-28
     "A savings balance can't be below 0.": "Birikim hesabı bakiyesi 0’ın altında olamaz.",
+    // Your accounts: load error + hidden account marker — 2026-09-28
+    "Couldn't load your accounts. Pull to refresh.": "Hesapların yüklenemedi. Yenilemek için çek.",
+    "Hidden from totals": "Toplamlardan gizlendi",
     // Sign-up password rules (lib/authValidation), onboarding save step + signup — 2026-09-24
     "Add an uppercase letter": "Bir büyük harf ekle",
     "Add a number": "Bir rakam ekle",

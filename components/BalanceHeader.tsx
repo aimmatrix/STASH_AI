@@ -254,7 +254,7 @@ export function pagerFootnote(page: SafeToSpendPage | null | undefined, hidden: 
     if (!page || hidden || page.isNegativeBalance || page.spreadDays == null) return null;
     const days = page.spreadDays;
     if (page.kind === 'account') {
-        if (page.accountType === 'CREDIT_CARD') return null;
+        if (page.accountType === 'CREDIT_CARD' || page.accountType === 'SAVINGS') return null;
         return days === 1
             ? translateUiString('Balance ÷ 1 day remaining')
             : translateUiString('Balance ÷ {days} days remaining').replace('{days}', String(days));
@@ -442,6 +442,9 @@ const BalanceHeaderImpl = ({
                     ? `${p.label}, over limit by ${amountSpoken}${position}`
                     : `${p.label}, available credit ${amountSpoken} — borrowing capacity, not money you can spend${position}`;
             }
+            if (p.accountType === 'SAVINGS' && !p.isNegativeBalance) {
+                return `${p.label}, savings balance ${formatMoneyAnyCurrency(p.balanceMajor ?? p.amount, p.currency)}${position}`;
+            }
             return p.isNegativeBalance
                 ? `${p.label}, overdrawn by ${amountSpoken}${position}`
                 : `${p.label}, ${amountSpoken} per day, balance spread over ${p.spreadDays ?? 1} remaining day${(p.spreadDays ?? 1) === 1 ? '' : 's'}${position}`;
@@ -550,7 +553,11 @@ const BalanceHeaderImpl = ({
                             (audit F2). The header follows the active page. */}
                         {current?.kind === 'account' && current.accountType === 'CREDIT_CARD'
                             ? 'Available Credit'
-                            : isStretchMode ? 'Stretch / day' : 'Daily Safe to Spend'}
+                            // Savings aren't spending money (safe-to-spend leaves
+                            // them out), so the page shows the balance itself.
+                            : current?.kind === 'account' && current.accountType === 'SAVINGS'
+                                ? 'Balance'
+                                : isStretchMode ? 'Stretch / day' : 'Daily Safe to Spend'}
                     </Text>
                     {loggingStreak != null && loggingStreak >= 2 ? (
                         <Text
@@ -613,7 +620,9 @@ const BalanceHeaderImpl = ({
                                 // Overdrawn accounts show their REAL signed balance,
                                 // not the clamped max(0,…) per-day figure.
                                 const overdrawn = !isTot && !!p.isNegativeBalance;
-                                const displayValue = overdrawn ? (p.balanceMajor ?? 0) : p.amount;
+                                // A savings page is its balance, whatever shape a
+                                // cached page from before 2026-09-28 still has.
+                                const displayValue = overdrawn || p.accountType === 'SAVINGS' ? (p.balanceMajor ?? 0) : p.amount;
                                 // NON-NEGOTIABLE: account pages format in their OWN
                                 // currency; only the Total uses the home currency.
                                 const formatted = isTot

@@ -265,7 +265,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
             setBankAccounts([]);
             return;
         }
-        setBankAccounts(await fetchBankAccountOptions(user.id));
+        setBankAccounts(await fetchBankAccountOptions(user.id, { manualOnly: true }));
     }, [user?.id]);
 
     useEffect(() => {

@@ -31,7 +31,7 @@ import { loadGoalReserveInputs } from '../lib/goalReserveLoader';
 import type { GoalReserveResult } from '../lib/goalReserve';
 import { summarizeOverdrafts, type OverdraftCostSummary } from '../lib/overdraftCost';
 import { manualWalletFromProfile } from '../lib/wallet';
-import { disambiguateAccountLabels, MAIN_ACCOUNT_PAGE_ID, totalPageNaming, withMainAccountPage } from '../lib/accountPagerPages';
+import { accountPageFigure, accountPageStandsAlone, disambiguateAccountLabels, MAIN_ACCOUNT_PAGE_ID, totalPageNaming, widgetAccountPages, withMainAccountPage } from '../lib/accountPagerPages';
 import { getWalletDisplayName, loadWalletName } from '../lib/walletName';
 import { useInstanceTopic } from '../lib/realtimeTopic';
 
@@ -933,17 +933,14 @@ export function useDashboardData() {
                     id: acc.id,
                     kind: 'account',
                     label: acc.account_name?.trim() || fallbackName,
-                    // Credit cards show their AVAILABLE CREDIT as-is (audit
-                    // F2): borrowing headroom is not a daily spending
-                    // allowance, so it is never divided into a per-day figure.
-                    // Cash accounts keep the balance ÷ days-remaining estimate
-                    // (spreadDays drives the footnote making that explicit).
-                    amount: isCard ? Math.max(0, balanceMajor) : Math.max(0, balanceMajor / daysDivSts),
+                    // Cards (available credit, audit F2) and savings show their
+                    // figure as-is; a current account's is spread over the
+                    // days left. See accountPageFigure.
+                    ...accountPageFigure(accType, balanceMajor, daysDivSts),
                     currency: accCur,
                     accountType: accType,
                     balanceMajor,
                     isNegativeBalance: balanceMajor < 0,
-                    spreadDays: isCard ? undefined : daysDivSts,
                     potsNote: (() => {
                         if (accType !== 'TRANSACTION' || !acc.connection_id) return undefined;
                         const bucket = foldedPots.get(acc.connection_id as string);
@@ -977,7 +974,7 @@ export function useDashboardData() {
                 spreadDays: daysDivSts,
             }));
             const safeToSpendPages: SafeToSpendPagerPage[] | undefined =
-                allAccountPages.length > 1
+                allAccountPages.length > 1 || (allAccountPages.length === 1 && !accountPageStandsAlone(allAccountPages[0]))
                     ? [{
                         id: 'total',
                         kind: 'total',
@@ -996,7 +993,7 @@ export function useDashboardData() {
                 currencyCode,
                 subscriptions: activeSubsRaw ?? [],
                 // Same ordinals BalanceHeader shows (it re-runs this after a live rename).
-                accounts: disambiguateAccountLabels(safeToSpendPages),
+                accounts: widgetAccountPages(disambiguateAccountLabels(safeToSpendPages)),
             });
 
             // Yesterday's Safe to Spend — used to show a trend arrow on the dashboard

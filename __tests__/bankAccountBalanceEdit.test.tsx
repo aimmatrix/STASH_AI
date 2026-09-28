@@ -38,6 +38,7 @@ jest.mock('../lib/offlineQueue', () => ({
 
 let mockRow: Record<string, unknown> = {};
 let mockUpdateResult: { data: unknown; error: unknown } = { data: [{ id: 'tide' }], error: null };
+let mockAwaitedUpdateError: { message: string } | null = null;
 const mockUpdates: { table: string; patch: Record<string, unknown>; filters: [string, unknown][] }[] = [];
 jest.mock('../lib/supabase', () => {
     const resolved = (value: unknown) => ({ then: (resolve: (r: unknown) => unknown) => Promise.resolve(value).then(resolve) });
@@ -60,6 +61,8 @@ jest.mock('../lib/supabase', () => {
                     const chain = {
                         eq: (column: string, value: unknown) => { entry.filters.push([column, value]); return chain; },
                         select: () => Promise.resolve(mockUpdateResult),
+                        // Awaited without .select() (the hide toggle).
+                        then: (resolve: (r: unknown) => unknown) => Promise.resolve({ error: mockAwaitedUpdateError }).then(resolve),
                     };
                     return chain;
                 },
@@ -70,7 +73,7 @@ jest.mock('../lib/supabase', () => {
 
 const tide = {
     id: 'tide', user_id: 'user-1', account_name: 'Tide · Business account', account_type: 'TRANSACTION',
-    currency: 'GBP', balance_minor: 79453, overdraft_minor: null, apr: null, card_color: null, is_manual: true,
+    currency: 'GBP', balance_minor: 79453, overdraft_minor: null, apr: null, card_color: null, is_manual: true, is_hidden: false,
     bank_connections: { institution_name: 'Tide' },
 };
 
@@ -79,6 +82,7 @@ beforeEach(() => {
     mockUpdateResult = { data: [{ id: 'tide' }], error: null };
     mockUpdates.length = 0;
     mockPending = 0;
+    mockAwaitedUpdateError = null;
     jest.mocked(emitDashboardInvalidate).mockClear();
 });
 
@@ -159,10 +163,35 @@ it('renames the account', async () => {
     expect(emitDashboardInvalidate).toHaveBeenCalledWith('bank-account-renamed');
 });
 
+// Hidden = left out of Home, the totals and the pickers (like a hidden card).
+it('hides the account from the totals and shows it again', async () => {
+    const ui = render(<BankAccountDetailScreen />);
+    await waitFor(() => expect(ui.getByText('Hide from totals')).toBeTruthy());
+    await act(async () => { fireEvent.press(ui.getByText('Hide from totals')); });
+    expect(mockUpdates[0]).toMatchObject({ table: 'bank_accounts', patch: { is_hidden: true }, filters: [['id', 'tide']] });
+    expect(emitDashboardInvalidate).toHaveBeenCalledWith('bank-account-hidden-toggled');
+    await act(async () => { fireEvent.press(ui.getByText('Show in totals')); });
+    expect(mockUpdates[1].patch).toEqual({ is_hidden: false });
+});
+
+it('puts the account back and says so when hiding fails', async () => {
+    mockAwaitedUpdateError = { message: 'network' };
+    const alert = jest.spyOn(require('react-native').Alert, 'alert').mockImplementation(() => {});
+    const ui = render(<BankAccountDetailScreen />);
+    await waitFor(() => expect(ui.getByText('Hide from totals')).toBeTruthy());
+    await act(async () => { fireEvent.press(ui.getByText('Hide from totals')); });
+    expect(ui.getByText('Hide from totals')).toBeTruthy();
+    expect(alert).toHaveBeenCalledWith('Update failed', 'network');
+    expect(emitDashboardInvalidate).not.toHaveBeenCalled();
+    alert.mockRestore();
+});
+
 it("leaves a linked account's balance to the bank sync", async () => {
     mockRow = { ...tide, is_manual: false };
     const ui = render(<BankAccountDetailScreen />);
     await waitFor(() => expect(ui.getByText('£794.53')).toBeTruthy());
     expect(ui.queryByRole('button', { name: /Update balance/ })).toBeNull();
     expect(ui.queryByText('Rename')).toBeNull();
+    // A linked account can still be left out of the totals.
+    expect(ui.getByText('Hide from totals')).toBeTruthy();
 });

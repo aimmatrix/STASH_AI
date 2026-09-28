@@ -49,13 +49,26 @@ export function unwrapEmbeddedAccount(raw: unknown): { account_name?: string | n
     return raw as { account_name?: string | null; card_name?: string | null };
 }
 
-/** Visible accounts for the picker, manual ones last, alphabetical within. */
-export async function fetchBankAccountOptions(userId: string): Promise<BankAccountOption[]> {
-    const { data, error } = await supabase
+/**
+ * Visible accounts for the picker, manual ones last, alphabetical within.
+ *
+ * `manualOnly` is for pickers that MOVE money (logging a spend or income, the
+ * scanner): they debit or credit the account's balance, and a linked
+ * account's balance and transactions come from the bank sync, so the same
+ * payment would be counted twice once the sync brings it in. A subscription's
+ * "paid from" is only a label and keeps every account.
+ */
+export async function fetchBankAccountOptions(
+    userId: string,
+    { manualOnly = false }: { manualOnly?: boolean } = {},
+): Promise<BankAccountOption[]> {
+    let query = supabase
         .from('bank_accounts')
         .select('id, account_name, account_type, card_name')
         .eq('user_id', userId)
-        .eq('is_hidden', false)
+        .eq('is_hidden', false);
+    if (manualOnly) query = query.eq('is_manual', true);
+    const { data, error } = await query
         .order('is_manual', { ascending: true })
         .order('account_name', { ascending: true });
     if (error) {

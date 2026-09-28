@@ -148,7 +148,7 @@ export default function ScanExpensesScreen() {
     useEffect(() => {
         if (!user?.id) return;
         let cancelled = false;
-        fetchBankAccountOptions(user.id).then((rows) => {
+        fetchBankAccountOptions(user.id, { manualOnly: true }).then((rows) => {
             if (!cancelled) setBankAccounts(rows);
         });
         return () => { cancelled = true; };

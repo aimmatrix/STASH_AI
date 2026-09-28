@@ -42,7 +42,11 @@ export function useBankConnections() {
             error: null,
         }));
 
-        const { data: { user } } = await supabase.auth.getUser();
+        // getSession, not getUser: getUser is a network call that answers "no
+        // user" on any fetch failure, which reset the screen to empty with no
+        // error while offline. The queries below fail properly instead.
+        const { data: { session } } = await supabase.auth.getSession();
+        const user = session?.user;
         if (!user) {
             setState({ connections: [], accounts: [], loading: false, refreshing: false, error: null, accountsFailed: false });
             return;

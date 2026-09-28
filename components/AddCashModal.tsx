@@ -107,7 +107,7 @@ export function AddCashModal({ visible, onClose, currencySymbol, onSuccess, wall
 
     const fetchDestinations = async () => {
         if (!user) return;
-        const accounts = await fetchBankAccountOptions(user.id);
+        const accounts = await fetchBankAccountOptions(user.id, { manualOnly: true });
         setBankAccounts(accounts.filter(a => (a.account_type ?? '').toUpperCase() !== 'CREDIT_CARD'));
     };
 

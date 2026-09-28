@@ -1,12 +1,30 @@
 import { MAIN_ACCOUNT_ID } from './statementAccountSelection';
 
+/**
+ * A lone account's page can stand in for the combined page only when it
+ * shows money to spend. A savings page shows a balance (safe-to-spend leaves
+ * savings out), so on its own it would leave Home with no daily figure.
+ */
+export function accountPageStandsAlone(page: { accountType?: string } | undefined): boolean {
+    return !!page && page.accountType !== 'SAVINGS';
+}
+
+/**
+ * The pages the home-screen widget offers. A savings page shows a balance,
+ * not money to spend, so it stays off a widget whose gauge reads "Safe to
+ * spend".
+ */
+export function widgetAccountPages<T extends { accountType?: string }>(pages: T[] | undefined): T[] | undefined {
+    return pages?.filter(page => page.accountType !== 'SAVINGS');
+}
+
 /** A combined view only makes sense when there is more than one account.
  * Also normalises cached dashboard data created before this rule existed.
  */
-export function accountPagerPages<T extends { kind?: string }>(pages?: T[]): T[] | undefined {
+export function accountPagerPages<T extends { kind?: string; accountType?: string }>(pages?: T[]): T[] | undefined {
     if (!pages?.length) return undefined;
     const accounts = pages.filter(page => page.kind === 'account');
-    return accounts.length === 1 ? accounts : pages;
+    return accounts.length === 1 && accountPageStandsAlone(accounts[0]) ? accounts : pages;
 }
 
 /** Pager id of the main account (the manual wallet). UI-only, never a UUID. */
@@ -38,6 +56,23 @@ export function withMainAccountPage<P>(
 ): P[] {
     if (!bankPages.length || walletBalance === 0) return bankPages;
     return [makeMainPage(), ...bankPages];
+}
+
+/**
+ * An account page's figure. A credit card's available credit and a savings
+ * balance are shown as they are: borrowing headroom and savings are not
+ * spending money (safe-to-spend leaves savings out of spendable cash), so
+ * dividing them into "£X a day" contradicted the Total page. A current
+ * account's balance is spread over the days left, and spreadDays drives the
+ * footnote that says so.
+ */
+export function accountPageFigure(
+    accountType: string | null | undefined,
+    figureMajor: number,
+    days: number,
+): { amount: number; spreadDays?: number } {
+    if (accountType === 'CREDIT_CARD' || accountType === 'SAVINGS') return { amount: Math.max(0, figureMajor) };
+    return { amount: Math.max(0, figureMajor / days), spreadDays: days };
 }
 
 type LabelledPage = { kind?: string; label: string; accountType?: string; currency?: string };

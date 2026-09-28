@@ -40,6 +40,7 @@ interface BankAccountRow {
     apr: number | null;
     card_color: string | null;
     is_manual: boolean | null;
+    is_hidden: boolean | null;
     bank_connections?: { institution_name: string | null } | null;
 }
 
@@ -81,7 +82,7 @@ export default function BankAccountDetailScreen() {
         const { data, error } = await supabase
             .from('bank_accounts')
             .select(
-                'id, user_id, account_name, account_type, currency, balance_minor, overdraft_minor, apr, card_color, is_manual, bank_connections ( institution_name )',
+                'id, user_id, account_name, account_type, currency, balance_minor, overdraft_minor, apr, card_color, is_manual, is_hidden, bank_connections ( institution_name )',
             )
             .eq('id', id)
             .maybeSingle();
@@ -236,6 +237,31 @@ export default function BankAccountDetailScreen() {
         }
     }, [account, closeEditor, editor, editorDraft, saving]);
 
+    // Hidden = left out of Home, the totals and the account pickers, like a
+    // hidden card. Its spends stay editable (the balance RPCs accept a hidden
+    // account since migration 20260928150000).
+    const toggleHidden = useCallback(async () => {
+        if (!account || saving) return;
+        const previous = account;
+        const next = !previous.is_hidden;
+        setSaving(true);
+        setAccount({ ...previous, is_hidden: next });
+        try {
+            const { error } = await supabase
+                .from('bank_accounts')
+                .update({ is_hidden: next })
+                .eq('id', previous.id);
+            if (error) {
+                setAccount(previous);
+                Alert.alert(translateUiString('Update failed'), error.message);
+                return;
+            }
+            emitDashboardInvalidate('bank-account-hidden-toggled');
+        } finally {
+            setSaving(false);
+        }
+    }, [account, saving]);
+
     // Writes overdraft_minor + apr on the manual row — same shape as the
     // card_color update above (optimistic set, revert on error).
     const writeOverdraft = useCallback(
@@ -343,8 +369,6 @@ export default function BankAccountDetailScreen() {
     const openHeaderMenu = useCallback(() => {
         if (!account || !account.is_manual) return;
         Alert.alert('Account', undefined, [
-            { text: 'Update balance', onPress: () => openEditor('balance') },
-            { text: 'Rename', onPress: () => openEditor('name') },
             {
                 text: 'Delete manual account',
                 style: 'destructive',
@@ -352,7 +376,7 @@ export default function BankAccountDetailScreen() {
             },
             { text: 'Cancel', style: 'cancel' },
         ]);
-    }, [account, deleteAccount, openEditor]);
+    }, [account, deleteAccount]);
 
     if (loading || !account) {
         return (
@@ -640,16 +664,26 @@ export default function BankAccountDetailScreen() {
                     )}
                 </View>
 
-                {account.is_manual ? (
-                    <View style={styles.actionsBlock}>
+                <View style={styles.actionsBlock}>
+                    {account.is_manual ? (
                         <Pressable style={[styles.actionRow, styles.actionRowDivider]} onPress={() => openEditor('name')} disabled={saving}>
                             <Text style={styles.actionText}>Rename</Text>
                         </Pressable>
+                    ) : null}
+                    <Pressable
+                        style={[styles.actionRow, account.is_manual ? styles.actionRowDivider : null]}
+                        onPress={() => void toggleHidden()}
+                        disabled={saving}
+                        accessibilityRole="button"
+                    >
+                        <Text style={styles.actionText}>{account.is_hidden ? 'Show in totals' : 'Hide from totals'}</Text>
+                    </Pressable>
+                    {account.is_manual ? (
                         <Pressable style={styles.actionRow} onPress={deleteAccount} disabled={saving}>
                             <Text style={[styles.actionText, { color: COLORS.rose }]}>Delete manual account</Text>
                         </Pressable>
-                    </View>
-                ) : null}
+                    ) : null}
+                </View>
             </ScrollView>
         </SafeAreaView>
     );
