@@ -157,7 +157,13 @@ Rules shared by both modes:
    free phase of **1 month** (Play shows it as P1M) followed by the recurring
    price. Note the product id (bare subscription id or `sub:base_plan`, both
    work), the subscription option id and the offer id; the app refuses any
-   option whose free phase is not exactly one month.
+   option whose free phase is not exactly one month. **Tag the offer
+   `rc-ignore-offer`.** RevenueCat's `purchasePackage` buys the product's
+   default option, which is the longest free trial among untagged offers. An
+   untagged one-month offer would then be what every paywall buyer gets, and
+   the paywall would advertise it. The creator flow buys the offer by id, so
+   the tag does not affect it. The Play student offer (`student-annual`) needs
+   the same tag, for the same reason.
 3. **Database** — apply `supabase/migrations/20260909190000_creator_promos.sql`
    (one file; it creates tables, RPCs, triggers and views, and adds the
    `profiles.creator_pro_until` marker). Rehearse first:
