@@ -14,10 +14,11 @@
  *               same Keep Pro (amber).
  *
  * When the promo-end offer is live (lib/promo.ts parsePromoOffer — switched on
- * from RevenueCat metadata), the expired phase carries it instead: "We don't
- * want to see you go", the first month at the offer price, and the one button
- * opens the App Store with the code filled in. It never shows during the
- * countdown (redeeming then would start the paid month on top of free days).
+ * from RevenueCat metadata), the expired phase becomes an offer card instead:
+ * the first-month price in a badge, "We don't want to see you go", the terms
+ * and a chevron; tapping it opens the offer screen (app/promo-offer.tsx). It
+ * never shows during the countdown (redeeming then would start the paid month
+ * on top of free days).
  * Without a live offer nothing changes.
  *
  * Hidden for real RevenueCat subscribers in every phase — they are not losing
@@ -31,12 +32,14 @@
  * Fabric workaround.
  */
 
-import { Crown, Sparkles, X } from 'lucide-react-native';
+import { router } from 'expo-router';
+import { ChevronRight, Crown, Sparkles, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Pressable } from '../components/Pressable';
 import { Text } from '../components/Text';
+import { moneyFont } from '../constants/designTokens';
 import { useProStatus } from '../context/ProStatusContext';
 import { track } from '../lib/analytics';
 import { getActiveTranslationLanguage, translateUiString } from '../lib/i18n/translationStore';
@@ -54,7 +57,7 @@ import {
     type PromoPhase,
 } from '../lib/promo';
 import { loadPromoExpiryData, type PromoExpiryData } from '../lib/promoExpiryData';
-import { loadPromoOffer, openPromoOffer } from '../lib/promoOffer';
+import { loadPromoOffer } from '../lib/promoOffer';
 
 const DISMISS_KEYS = {
     quiet: '@stashai:promo_aug2026_banner_dismissed',
@@ -200,13 +203,7 @@ export const PromoBanner = React.memo(function PromoBanner() {
                         : [translateUiString('Keep unlimited Atlas, screenshot scan, Solon calls and the cashflow forecast.')];
                 } else if (offerVars) {
                     title = translateUiString("We don't want to see you go");
-                    lines = [
-                        translateUiString('Your free Pro has ended, and everything you set up is still here.'),
-                        fillTemplate(
-                            'Keep Pro for {price} for your first month, then {renewal} a month. Offer ends {date}.',
-                            offerVars,
-                        ),
-                    ];
+                    lines = [fillTemplate('Then {renewal} a month. Offer ends {date}.', offerVars)];
                 } else {
                     title = translateUiString('Your free Pro has ended');
                     lines = [
@@ -261,9 +258,7 @@ export const PromoBanner = React.memo(function PromoBanner() {
             has_offer: !!shown.offer,
         });
         if (shown.offer) {
-            // The App Store page shows the offer's own terms before anything is
-            // charged. If it cannot open, the paywall is the next best thing.
-            openPromoOffer(shown.offer, 'banner', { phase: shown.phase }).catch(() => openPaywall('promo_expiry'));
+            router.push({ pathname: '/promo-offer', params: { source: 'banner' } });
             return;
         }
         openPaywall('promo_expiry');
@@ -271,12 +266,49 @@ export const PromoBanner = React.memo(function PromoBanner() {
 
     if (!shown) return null;
 
+    if (shown.offer) {
+        const detail = shown.lines[0] ?? '';
+        return (
+            <View style={styles.offerWrap} testID="promo-banner">
+                <Pressable
+                    onPress={handleKeepPro}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${shown.title}. ${detail}`}
+                    style={styles.offerCard}
+                    testID="promo-banner-keep-pro"
+                >
+                    <View style={styles.offerBadge}>
+                        <Text style={styles.offerBadgePrice} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.55}>
+                            {shown.offer.priceString}
+                        </Text>
+                        <Text style={styles.offerBadgeLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
+                            {translateUiString('First month')}
+                        </Text>
+                    </View>
+                    <View style={styles.offerText}>
+                        <Text style={styles.offerTitle}>{shown.title}</Text>
+                        <Text style={styles.offerDetail}>{detail}</Text>
+                    </View>
+                    <ChevronRight size={18} color={AMBER} />
+                </Pressable>
+                <Pressable
+                    onPress={handleDismiss}
+                    hitSlop={10}
+                    style={styles.offerDismiss}
+                    accessibilityRole="button"
+                    accessibilityLabel={translateUiString('Dismiss Pro reminder')}
+                    testID="promo-banner-dismiss"
+                >
+                    <X size={14} color="#66748c" />
+                </Pressable>
+            </View>
+        );
+    }
+
     const converting = shown.phase !== 'quiet';
     const accent = converting ? AMBER : GREEN;
     const tone = converting ? styles.amber : styles.green;
-    const ctaLabel = shown.offer
-        ? fillTemplate('Keep Pro for {price}', { '{price}': shown.offer.priceString })
-        : shown.introPriceString
+    const ctaLabel = shown.introPriceString
         ? fillTemplate('Keep Pro from {price}', { '{price}': shown.introPriceString })
         : translateUiString('Keep Pro');
 
@@ -310,7 +342,7 @@ export const PromoBanner = React.memo(function PromoBanner() {
                         >
                             <Text style={styles.ctaText}>{ctaLabel}</Text>
                         </Pressable>
-                        {shown.introPriceString && !shown.offer ? (
+                        {shown.introPriceString ? (
                             <Text style={[styles.offer, { color: accent }]}>
                                 {fillTemplate('Intro offer: {price} to start', { '{price}': shown.introPriceString })}
                             </Text>
@@ -403,6 +435,66 @@ const styles = StyleSheet.create({
         fontSize: 11,
         fontFamily: 'Inter_400Regular',
         opacity: 0.9,
+    },
+    offerWrap: {
+        marginBottom: 12,
+    },
+    offerCard: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 14,
+        borderWidth: 1,
+        borderColor: 'rgba(245, 158, 11, 0.35)',
+        backgroundColor: '#121b2c',
+        borderRadius: 16,
+        padding: 14,
+    },
+    offerBadge: {
+        width: 64,
+        height: 64,
+        paddingHorizontal: 5,
+        borderRadius: 14,
+        backgroundColor: 'rgba(245, 158, 11, 0.14)',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 2,
+    },
+    offerBadgePrice: {
+        fontSize: 17,
+        fontFamily: moneyFont,
+        color: AMBER,
+    },
+    offerBadgeLabel: {
+        fontSize: 10,
+        fontFamily: 'Inter_500Medium',
+        color: AMBER,
+        textAlign: 'center',
+    },
+    offerText: {
+        flex: 1,
+        gap: 4,
+        paddingRight: 10,
+    },
+    offerTitle: {
+        fontSize: 15,
+        lineHeight: 20,
+        fontFamily: 'Inter_700Bold',
+        color: '#f2f0ea',
+    },
+    offerDetail: {
+        fontSize: 12,
+        lineHeight: 16,
+        fontFamily: 'Inter_400Regular',
+        color: '#8493a8',
+    },
+    offerDismiss: {
+        position: 'absolute',
+        top: 6,
+        right: 6,
+        width: 28,
+        height: 28,
+        alignItems: 'center',
+        justifyContent: 'center',
     },
 });
 

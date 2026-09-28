@@ -1,6 +1,6 @@
 # Promo end (1 Oct 2026): re-gating check and the £3.99 first-month offer
 
-Built overnight 28 Sep 2026 while the owner slept. The code is inert until you complete steps 1 and 2 below. Each numbered step is yours, in this order.
+Built overnight 28 Sep 2026. Step 1 (the App Store Connect offer code) is done; the in-app offer stays inert until you do step 2 (RevenueCat metadata). The remaining numbered steps are yours, in this order.
 Design canvas: https://claude.ai/artifact/5LQpCXwDoVKk41kS93iF9C
 
 ## 0. What is already true (verified 28 Sep, read-only)
@@ -27,60 +27,69 @@ Design canvas: https://claude.ai/artifact/5LQpCXwDoVKk41kS93iF9C
   - JSMCC has 0 redemptions, so no creator month is banked.
 - **Live function sources match origin/main:** promo-end-reconcile, gemini-proxy, `_shared/auth.ts`, winback-monthly and creator-promo-redeem.
 
-## 1. App Store Connect: create the offer code (you, about 5 minutes)
+## 1. App Store Connect: offer code — DONE (28 Sep, via Chrome, owner-requested)
 
-The first-month price is the student monthly price: `stash_ai_pro_student_monthly` is **£3.99** and approved. I was not allowed to click Create in App Store Connect, so this step is yours.
+- **Offer:** "Stay with Stash - first month 3.99" on `stash_ai_pro_monthly` (6760988673).
+  - Pay as you go, first month, auto-renews at the normal price.
+  - For New and Expired subscribers, in 175 countries.
+  - Offer page: `.../subscriptions/6760988673/pricing/offer-codes/ac4a4fdf-c2ae-4a64-8b38-9c2148a5d9bd`.
+- **Custom code `STAYWITHSTASH`:** limit 1,000, expires 31 Oct 2026, created 28 Sep. The redemption link is:
+  `https://apps.apple.com/redeem?ctx=offercodes&id=6760971684&code=STAYWITHSTASH`
+- **Apple's automatic prices** (not hand-edited):
+  - GBP £3.99; USD $3.99 in the US and 85 other USD countries, but **$4.99 in 22**; EUR €4.99 (Montenegro €3.99); CAD $4.99; AUD $5.99.
+  - CHF 3.00; TRY ₺199.99; AED 14.99; SAR 17.99; INR ₹399; PKR Rs 1,100; NGN ₦6,900.
+- **ASC says "Introductory Offers: Yes, eligible customers can get both".** So someone who redeems the code may also get the 7-day free trial first. Test with a sandbox code before promising "trial then £3.99" to new users.
 
-1. Go to App Store Connect, then **Stash AI**, then **Subscriptions**, then **Stash AI Pro**, then **stash_ai_pro_monthly** (6760988673), then **Offer Codes**, then **Create Offer**.
-2. **Reference name:** `Stay with Stash - first month 3.99`.
-3. **Eligibility:** tick **New subscribers** and **Expired subscribers**. Leave **Existing** unticked, and leave **Don't auto-renew** unticked so it renews at £6.99.
-4. **Countries:** all 175.
-5. **Type:** **Pay as you go**, **1** period of 1 month, **£3.99** for the UK. Let it equalize the other countries.
-6. **Note the US and euro prices** it shows. You need them in step 2.
-7. **Create.** Then open the offer and choose **Add Custom Code**:
-   - Code `STAYWITHSTASH`.
-   - Redemption limit `1000`.
-   - Expiry **31 Oct 2026**.
-   - The app stops advertising the offer on 15 Oct; the extra fortnight keeps late email taps working.
-8. **Check** that `https://apps.apple.com/redeem?ctx=offercodes&id=6760971684&code=STAYWITHSTASH` opens the offer on your phone. **Don't redeem it** on your own account unless you want to subscribe.
+## 2. RevenueCat: switch the in-app offer on (you, 1 minute; my write was blocked by the permission check)
 
-If App Store Connect rejects the name, use any 4–64 capital letters or digits. Use the same text in steps 2 and 4.
-
-## 2. RevenueCat: switch the in-app offer on (you, 1 minute)
-
-The app only shows the offer when the code is in the metadata of the offering whose identifier is **`default`** (ofrng9e027ce4d5). This works whichever experiment arm is current. Merge this into its metadata and keep the existing keys:
+Go to RevenueCat, then Product catalog, then Offerings, then **default** (ofrng9e027ce4d5), then Edit, then the **Metadata** tab. It is `{}` today. Paste this and Save:
 
 ```json
 {
   "promo_offer": {
     "code": "STAYWITHSTASH",
     "ends_at": "2026-10-15T23:59:59+01:00",
-    "prices": { "GBP": "£3.99", "USD": "$3.99" }
+    "prices": {
+      "GBP": "£3.99", "EUR": "€4.99", "CAD": "$4.99", "AUD": "$5.99", "CHF": "CHF 3.00",
+      "TRY": "₺199.99", "AED": "AED 14.99", "SAR": "SAR 17.99", "INR": "₹399.00",
+      "PKR": "Rs 1,100.00", "NGN": "₦6,900.00"
+    }
   }
 }
 ```
 
-- **Prices:** add each currency App Store Connect showed you in step 1, keyed by ISO code, for example `"EUR": "€4.49"`. A storefront with no listed price sees no offer and keeps today's Keep Pro button, so a missing price never shows a wrong one.
-- **Turning it off:** delete the `promo_offer` key. The offer disappears from every build that has this code, without an update.
-- **With the Q4 test running:** the app always reads the offering whose identifier is `default`, even when the yearly-vs-`monthly_only` experiment in `docs/strategy/path-to-5k-mrr-2026-q4.md` serves arm B. Don't copy the key onto `monthly_only`.
+- **Why USD is left out:** 22 USD storefronts pay $4.99, not $3.99. A USD line would show some people a lower price than Apple charges. USD users keep today's paywall. EUR is listed at €4.99: Montenegro, the one euro exception, pays less than that, never more.
+- **Nothing shows before 1 Oct** whatever the metadata says. Deleting the `promo_offer` key switches the offer off in every build.
+- **With the Q4 test running:** the app always reads the offering whose identifier is `default`, even when the yearly vs `monthly_only` experiment in `docs/strategy/path-to-5k-mrr-2026-q4.md` serves arm B. Don't copy the key onto `monthly_only`.
 
 ## 3. The app update (you; your call when to publish)
 
-What it contains (branch `feat/promo-end-offer-2026-09-28`, landed on main):
+What it contains (landed on main):
 
-- **When it shows:** only from 1 Oct 00:00 UTC to the offer's `ends_at`. Redeeming during the countdown would start the paid month on top of free days, so the countdown banner stays as it is today.
-- **Dashboard banner, 1–15 Oct:**
-  - Text: "We don't want to see you go / Your free Pro has ended, and everything you set up is still here. / Keep Pro for £3.99 for your first month, then £6.99 a month. Offer ends 15 October."
-  - The one button, **Keep Pro for £3.99**, opens the App Store with the code filled in. If the App Store can't open, it falls back to the paywall.
-  - It has its own dismissal, so someone who closed the plain "Your free Pro has ended" banner before the offer went live still sees it.
-  - The expired phase now runs 15 days (to 16 Oct 00:00 UTC), so it stays up for all of 15 Oct.
-- **Paywall:** one quiet row above the plans, "Your offer: first month £3.99 / Then £6.99 a month. Offer ends 15 October." Tapping it opens the App Store and closes the paywall. The plans and the main button are unchanged.
-- **Who sees it:** iOS accounts created before 1 Oct with no real subscription, no open-ended comp and no other running grant (creator, referral, win-back). The offer is also hidden when:
-  - RevenueCat can't be read, so a payer is never offered it; or
-  - the `default` offering's monthly package isn't `stash_ai_pro_monthly`, so the "then £6.99" line is always the real renewal price.
-- **Returning from the App Store:** the app re-reads RevenueCat once and tells the app the subscription changed, so the banner hides itself.
-- **Events (`pro_paywall`):** `promo_offer_shown`, `promo_offer_redeem_tapped`, `promo_offer_returned {entitled}`, plus `has_offer` on the two existing banner events.
-- **Strings:** 7 new, translated into all 7 languages in `constants/i18n/supplementalStrings.ts`.
+- **When it shows:** only from 1 Oct 00:00 UTC to the offer's `ends_at`. The countdown banner before then is unchanged.
+- **Home offer card, 1–15 Oct:**
+  - An amber price badge ("£3.99 / First month"), "We don't want to see you go", and "Then £6.99 a month. Offer ends 15 October."
+  - A chevron, plus a small dismiss button that has its own "closed" memory.
+  - Tapping the card opens the offer screen.
+- **Offer screen** (`app/promo-offer.tsx`, a slide-up modal):
+  - "YOUR OFFER · ENDS 15 OCTOBER" and "We don't want to see you go".
+  - "Your free Pro has ended, and everything you set up is still here."
+  - A price card: **£3.99** first month with ~~£6.99~~ struck through, and "Then £6.99 a month. Cancel any time."
+  - Three things you keep, then one green button, **Keep Pro for £3.99**, which opens the App Store with the code filled in.
+  - Small print "Renews at £6.99 a month until you cancel", then "Not now".
+  - It re-checks the offer and the account itself:
+    - offer switched off → it closes and the normal paywall opens;
+    - a subscriber or comped account → it just closes.
+- **Paywall:** a quiet row above the plans, "Your offer: first month £3.99 / Then £6.99 a month. Offer ends 15 October." It goes straight to the App Store, because the paywall is already a buying moment.
+- **Who sees it:** iOS accounts created before 1 Oct with no real subscription, no open-ended comp and no other running grant. The offer is also hidden when RevenueCat can't be read, or when the monthly package isn't `stash_ai_pro_monthly`.
+- **Returning from the App Store:** the app re-reads RevenueCat once and tells the app the subscription changed, so the card hides itself.
+- **Events (`pro_paywall`):**
+  - `promo_offer_shown {surface: screen|paywall}`
+  - `promo_offer_redeem_tapped`
+  - `promo_offer_returned {entitled}`
+  - `promo_offer_dismissed`
+  - plus `has_offer` on the banner events.
+- **Strings:** all new strings are translated into all 7 languages.
 
 **Reach:** the update only reaches iOS 2.3.0. People still on 2.2.6 see the old banner, which opens the paywall at £6.99 with a 7-day trial. The email in step 4 reaches everyone, because redemption happens in the App Store, not the app.
 

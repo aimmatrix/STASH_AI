@@ -139,7 +139,7 @@ function armSyncOnReturn(): void {
 /** Opens the App Store with the code filled in. Throws when the page cannot open. */
 export async function openPromoOffer(
     offer: PromoOffer,
-    surface: 'banner' | 'paywall',
+    surface: 'banner' | 'paywall' | 'screen',
     props: Record<string, string | number | boolean | null> = {},
 ): Promise<void> {
     track('promo_offer_redeem_tapped', { surface, ...props });

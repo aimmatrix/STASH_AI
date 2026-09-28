@@ -241,6 +241,7 @@
     "promo_offer_shown": "pro_paywall",
     "promo_offer_redeem_tapped": "pro_paywall",
     "promo_offer_returned": "pro_paywall",
+    "promo_offer_dismissed": "pro_paywall",
     "get_money_opened": "get_money",
     "get_money_idea_tapped": "get_money",
     "affiliate_link_click": "get_money",
@@ -630,6 +631,10 @@
     [
       "/uk-tax",
       "tax"
+    ],
+    [
+      "/promo-offer",
+      "pro_paywall"
     ],
     [
       "/upgrade",

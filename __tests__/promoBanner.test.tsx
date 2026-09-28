@@ -14,7 +14,9 @@ const mockGetSubscriptionStatus = jest.fn();
 const mockLoadPromoExpiryData = jest.fn();
 const mockLoadPromoOffer = jest.fn();
 const mockOpenPromoOffer = jest.fn();
+const mockPush = jest.fn();
 
+jest.mock('expo-router', () => ({ router: { push: (...args: unknown[]) => mockPush(...args) } }));
 jest.mock('lucide-react-native', () => new Proxy({}, { get: () => () => null }));
 jest.mock('../components/Text', () => ({ Text: jest.requireActual('react-native').Text }));
 jest.mock('../components/Pressable', () => ({ Pressable: jest.requireActual('react-native').Pressable }));
@@ -170,17 +172,18 @@ it('countdown never carries the offer, even when it is live', async () => {
     mockLoadPromoOffer.mockResolvedValue(OFFER);
     const screen = await renderBanner();
     await waitFor(() => expect(screen.getByText('Your free Pro ends in 4 days')).toBeTruthy());
-    expect(screen.queryByText('Keep Pro for £3.99')).toBeNull();
+    expect(screen.queryByText("We don't want to see you go")).toBeNull();
     expect(mockLoadPromoOffer).not.toHaveBeenCalled();
 });
 
-it('expired with a live offer: the button opens the App Store, not the paywall', async () => {
+it('expired with a live offer: the card opens the offer screen, not the paywall', async () => {
     setNow(END + 2 * D);
     mockLoadPromoOffer.mockResolvedValue(OFFER);
     const screen = await renderBanner();
-    await waitFor(() => expect(screen.getByText('Keep Pro for £3.99')).toBeTruthy());
-    fireEvent.press(screen.getByText('Keep Pro for £3.99'));
-    expect(mockOpenPromoOffer).toHaveBeenCalledWith(OFFER, 'banner', { phase: 'expired' });
+    await waitFor(() => expect(screen.getByTestId('promo-banner-keep-pro')).toBeTruthy());
+    fireEvent.press(screen.getByTestId('promo-banner-keep-pro'));
+    expect(mockPush).toHaveBeenCalledWith({ pathname: '/promo-offer', params: { source: 'banner' } });
+    expect(mockOpenPromoOffer).not.toHaveBeenCalled();
     expect(mockOpenPaywall).not.toHaveBeenCalled();
     expect(mockTrack).toHaveBeenCalledWith('promo_expiry_banner_shown', expect.objectContaining({ has_offer: true }));
 });
@@ -205,27 +208,17 @@ it('stays up for the whole of the offer\'s last day (15 October, UK time)', asyn
     setNow(Date.parse('2026-10-15T20:00:00Z'));
     mockLoadPromoOffer.mockResolvedValue(OFFER);
     const screen = await renderBanner();
-    await waitFor(() => expect(screen.getByText('Keep Pro for £3.99')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("We don't want to see you go")).toBeTruthy());
 });
 
-it('expired with a live offer: leads with "We don\'t want to see you go" and names the end date', async () => {
+it('expired with a live offer: price badge, headline and the terms with the end date', async () => {
     setNow(END + 2 * D);
     mockLoadPromoOffer.mockResolvedValue(OFFER);
     const screen = await renderBanner();
     await waitFor(() => expect(screen.getByText("We don't want to see you go")).toBeTruthy());
-    expect(screen.getByText('Your free Pro has ended, and everything you set up is still here.')).toBeTruthy();
-    expect(screen.getByText('Keep Pro for £3.99 for your first month, then £6.99 a month. Offer ends 15 October.')).toBeTruthy();
-});
-
-it('falls back to the paywall when the App Store page cannot open', async () => {
-    setNow(END + 2 * D);
-    mockLoadPromoOffer.mockResolvedValue(OFFER);
-    mockOpenPromoOffer.mockRejectedValue(new Error('no handler'));
-    const screen = await renderBanner();
-    await waitFor(() => expect(screen.getByText('Keep Pro for £3.99')).toBeTruthy());
-    fireEvent.press(screen.getByText('Keep Pro for £3.99'));
-    await act(async () => { await Promise.resolve(); });
-    expect(mockOpenPaywall).toHaveBeenCalledWith('promo_expiry');
+    expect(screen.getByText('£3.99')).toBeTruthy();
+    expect(screen.getByText('First month')).toBeTruthy();
+    expect(screen.getByText('Then £6.99 a month. Offer ends 15 October.')).toBeTruthy();
 });
 
 it('a creator-gift holder sees neither the expiry banner nor the offer', async () => {
