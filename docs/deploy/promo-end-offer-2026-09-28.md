@@ -1,6 +1,6 @@
 # Promo end (1 Oct 2026): re-gating check and the £3.99 first-month offer
 
-Built overnight 28 Sep 2026. Step 1 (the App Store Connect offer code) is done; the in-app offer stays inert until you do step 2 (RevenueCat metadata). The remaining numbered steps are yours, in this order.
+Built 28 Sep 2026. Steps 1 (App Store Connect offer code) and 2 (RevenueCat metadata) are DONE, so the offer goes live on 1 Oct 00:00 UTC for every build that has the update. The remaining numbered steps are yours, in this order.
 Design canvas: https://claude.ai/artifact/5LQpCXwDoVKk41kS93iF9C
 
 ## 0. What is already true (verified 28 Sep, read-only)
@@ -40,9 +40,9 @@ Design canvas: https://claude.ai/artifact/5LQpCXwDoVKk41kS93iF9C
   - CHF 3.00; TRY ₺199.99; AED 14.99; SAR 17.99; INR ₹399; PKR Rs 1,100; NGN ₦6,900.
 - **ASC says "Introductory Offers: Yes, eligible customers can get both".** So someone who redeems the code may also get the 7-day free trial first. Test with a sandbox code before promising "trial then £3.99" to new users.
 
-## 2. RevenueCat: switch the in-app offer on (you, 1 minute; my write was blocked by the permission check)
+## 2. RevenueCat: offer switched on — DONE (28 Sep, owner via ChatGPT; verified by Claude)
 
-Go to RevenueCat, then Product catalog, then Offerings, then **default** (ofrng9e027ce4d5), then Edit, then the **Metadata** tab. It is `{}` today. Paste this and Save:
+The `default` offering (ofrng9e027ce4d5) Metadata was `{}` and now holds exactly this. I re-read it on 28 Sep and it parses, with 11 currencies and no USD:
 
 ```json
 {
@@ -188,8 +188,10 @@ select count(*) filter (where rc_active) kept, count(*) filter (where reverted_a
 
 ## OTA
 
-- **Candidate:** `ota-x9NyzZ`, prepared (NOT published) on 28 Sep ~01:48 BST from main **f87cdd82** with `npm run ota:prepare -- --platform ios`. `test:release` passed 20/20 and the source maps are on Sentry.
-- **What's in it:** everything in the previous candidates, which are the logging pass (10061eb9), the retention work and the Q4 monetisation (7cac0864), plus this offer. The offer shows nothing until step 2's metadata exists.
+- **Candidate:** `ota-nLyDgZ`, prepared (NOT published) on 28 Sep from main **ec661c9d** with `npm run ota:prepare -- --platform ios`. `test:release` passed 20/20 and the source maps are on Sentry.
+- **What's in it:** everything in the earlier candidates, which are the logging pass (10061eb9), the retention work and the Q4 monetisation (7cac0864), plus the promo-end offer card, offer screen and paywall row.
+- **Supersedes:** `ota-x9NyzZ` (f87cdd82, older offer banner, no screen), `ota-wY9ikJ`, `ota-yu2LuF` and `ota-ThSmzt`. Publish only this one.
+- **Not in it:** later commits on main, such as d6c53550 (friend requests from Home). To ship those in the same release, re-prepare from an up-to-date main checkout and publish that candidate instead.
 - **Runtime 2.3.0 only.** Nothing in `package.json`, `app.json`, `eas.json`, plugins or native code has changed since build 140 (097f23a2).
 - **Before publishing, check on a release build:**
   - cold launch;
@@ -200,7 +202,5 @@ select count(*) filter (where rc_active) kept, count(*) filter (where reverted_a
 
 ```bash
 cd /Users/ammad/Downloads/Projects/STASH_AI-promo-offer
-npm run ota:publish -- '/Users/ammad/Downloads/Projects/STASH_AI-promo-offer/dist/ota-x9NyzZ' '<release message>'
+npm run ota:publish -- '/Users/ammad/Downloads/Projects/STASH_AI-promo-offer/dist/ota-nLyDgZ' '<release message>'
 ```
-
-It supersedes `ota-wY9ikJ` (../STASH_AI-q4), `ota-yu2LuF` (../STASH_AI-logging) and `ota-ThSmzt` (../STASH_AI-retention). Publish only this one.

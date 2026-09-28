@@ -58,7 +58,7 @@ app.json change, so an OTA to runtime 2.3.0 is compatible. Nothing here has touc
 
 ## You fire, in this order
 
-1. **OTA — superseded:** publish `../STASH_AI-promo-offer/dist/ota-x9NyzZ` (main f87cdd82, a superset of this one) instead; see `docs/deploy/retention-plan-2026-09-28.md`. Original note: candidate `../STASH_AI-logging/dist/ota-yu2LuF`, prepared
+1. **OTA — superseded:** publish `../STASH_AI-promo-offer/dist/ota-nLyDgZ` (main ec661c9d, a superset of this one) instead; see `docs/deploy/retention-plan-2026-09-28.md`. Original note: candidate `../STASH_AI-logging/dist/ota-yu2LuF`, prepared
    on 28 Sep from main 10061eb9 with `npm run ota:prepare -- --platform ios` (runtime 2.3.0, EAS
    production variables, launch bundle checked, sealed; source maps already in Sentry).
    `npm run test:release` passed 20/20. It carries everything on main: the first-session change
