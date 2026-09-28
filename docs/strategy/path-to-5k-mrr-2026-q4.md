@@ -58,9 +58,9 @@ Per `docs/deploy/retention-plan-2026-09-28.md`: site, lifecycle 3.3, winback-mon
 ## 5. Decisions
 Made 2026-09-28: organic week 1, paid (Spark Ads + Apple Search Ads) from week 2; yearly-vs-monthly paywall test; lineup = monthly, yearly, student; family removed; referral = card-backed 7-day trial.
 
-Still open:
-1. **Creator code JSMCC.** It is a no-card gift month today (server grant, starts 1 Oct). The referral rule says referred people put a card in. (a) Keep JSMCC as a no-card month, since creators were promised "one month free". (b) Switch it to an App Store offer code with a one-month free trial, card up front. **Recommend (b) for new creators from week 2, (a) for anyone already told "one month free"**, so no creator's audience is surprised.
-2. **Student trials.** Student yearly and student monthly have no free trial, so a referred student who picks the student plan pays on day one. **Recommend adding the same 7-day free trial to both** in App Store Connect (Subscription → Introductory Offers), so every plan works the same way.
+Also decided 2026-09-28 (owner, the recommended options):
+1. **Creator code JSMCC: card-backed for new creators from week 2.** Creators already told "one month free" keep JSMCC as it is (no-card gift month, server grant from 1 Oct). New creators from 8 Oct get an App Store custom offer code (one month free on monthly, card up front) and share the store redeem link, the same shape as STAYWITHSTASH. No app change: the store handles redemption. See §8 step 8.
+2. **Student trials: yes.** Student yearly and student monthly get the same 7-day free trial as monthly and yearly, so a referred student who picks a student plan is not charged on day one. See §8 step 5.
 
 ## 6. Cadence
 - Monday: RevenueCat MRR, payers, trial starts, installs by source, the funnel line. One number per stage, in `/weekly`.
@@ -78,7 +78,8 @@ The automated safety check stopped me changing RevenueCat pricing configuration 
 2. **RevenueCat → Product catalog → Offerings → New offering.** Identifier `monthly_only`, display name "Monthly only (Q4 test arm B)". Package Monthly (`$rc_monthly`): App Store `stash_ai_pro_monthly`, Play `stash_ai_pro_monthly:monthly`, Test Store `monthly`. Package Custom `student_monthly`: App Store `stash_ai_pro_student_monthly`. Save.
 3. **RevenueCat → Experiments → New experiment.** Offering experiment, name "Yearly vs monthly-only (Q4)". Control = `default`, Treatment = `monthly_only`, 50/50, 100% of new customers, all platforms. Start.
 4. **RevenueCat → Integrations → Apple Search Ads** → switch on (needed for week 2).
-5. **App Store Connect → Student Annual and Student Monthly → Introductory Offers → Free, 1 week, all territories, no end date** (decision 2 above).
-6. **Prod database:** apply `supabase/migrations/20260928230000_referral_referee_card_trial.sql` (referral grants no free Pro) and run `select cron.unschedule('family-pro-reconcile');`. Then `supabase functions delete family-pro-reconcile`.
+5. **App Store Connect → Student Annual (6809007124) and Student Monthly (6811937990) → Introductory Offers → Free, 1 week, all territories, no end date** (decided yes, §5 item 2).
+6. ~~Prod database~~ **DONE 2026-09-28 ~11:08 UTC:** referral migration live as `20260928110754_referral_referee_card_trial` (`redeem_referral` now returns `linked`, grants no Pro); cron `family-pro-reconcile` unscheduled; edge function deleted (0 accounts ever had family Pro). Until the OTA below is out, a referred friend on the served build sees no modal (it only knows `granted`). That makes no difference before 1 Oct, when everyone is Pro.
 7. **OTA:** candidate `ota-x9NyzZ` is prepared (not published) from main f87cdd82. It holds the logging pass plus the referral invitation, the yearly trial button, Search Ads attribution and the promo-end £3.99 offer (inert until its RevenueCat switch). It supersedes `ota-wY9ikJ` (7cac0864); do not publish that one. Runtime 2.3.0 only. After the release-build device check (cold launch, sign-in, paywall shows monthly + yearly with "Start 7-Day Free Trial"), publish from `../STASH_AI-promo-offer`:
    `npm run ota:publish -- '/Users/ammad/Downloads/Projects/STASH_AI-promo-offer/dist/ota-x9NyzZ' '<release message>'`
+8. **By 8 Oct, App Store Connect → Stash AI Pro Monthly → Offer Codes → custom code for new creators:** free trial, 1 month, new subscribers, card up front. Give each new creator the redeem link `https://apps.apple.com/redeem?ctx=offercodes&id=6760971684&code=<CODE>` (decided card-backed, §5 item 1). Creators already told "one month free" keep JSMCC.

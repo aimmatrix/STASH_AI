@@ -1,3 +1,10 @@
+-- APPLIED to live 2026-09-28 ~11:08 UTC on the owner's go, as migration
+-- 20260928110754 referral_referee_card_trial (staged as 20260928230000).
+-- Verified afterwards: redeem_referral returns 'linked', writes no is_pro,
+-- EXECUTE still authenticated + service_role only. Rollback = the body in
+-- 20260917155206. Same session: cron family-pro-reconcile unscheduled and the
+-- edge function deleted (0 profiles ever had family_pro_until).
+--
 -- Referral: the referee no longer gets server-granted Pro (2026-09-28).
 --
 -- Decision (owner, 2026-09-28): a referred friend starts the normal 7-day
