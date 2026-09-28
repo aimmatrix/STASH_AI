@@ -62,6 +62,7 @@ The app only shows the offer when the code is in the metadata of the offering wh
 
 - **Prices:** add each currency App Store Connect showed you in step 1, keyed by ISO code, for example `"EUR": "€4.49"`. A storefront with no listed price sees no offer and keeps today's Keep Pro button, so a missing price never shows a wrong one.
 - **Turning it off:** delete the `promo_offer` key. The offer disappears from every build that has this code, without an update.
+- **With the Q4 test running:** the app always reads the offering whose identifier is `default`, even when the yearly-vs-`monthly_only` experiment in `docs/strategy/path-to-5k-mrr-2026-q4.md` serves arm B. Don't copy the key onto `monthly_only`.
 
 ## 3. The app update (you; your call when to publish)
 
