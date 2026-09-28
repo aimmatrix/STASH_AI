@@ -60,7 +60,7 @@ import {
 import { canonicalizeBudgetCategory } from '../../lib/budgetCategories';
 import { WEEKS_PER_MONTH } from '../../lib/budgetPeriod';
 import { AtlasCheckinCard } from '../../components/AtlasCheckinCard';
-import { FriendsHomeSection } from '../../components/dashboard/FriendsHomeSection';
+import { FriendsHomeCard, FriendsHomeSection } from '../../components/dashboard/FriendsHomeSection';
 import { SubscriptionCarousel } from '../../components/SubscriptionCarousel';
 import { UkTaxCard } from '../../components/UkTaxCard';
 import { RegionTaxCard } from '../../components/RegionTaxCard';
@@ -2702,8 +2702,8 @@ export default function DashboardScreen() {
 
             {AUTOMATIC_WIDGET_IDS.map(id => <View key={id}>{renderDashboardWidget(id)}</View>)}
 
-            {/* Friends row, always, plus the request card while one waits; on
-                trial, see the file. */}
+            {/* The friend-request card, only while one waits. The Friends tile
+                itself sits in the grid next to Split Bills; see the file. */}
             <FriendsHomeSection visible={isFocused && !checkBlockingDashboardModal(dashboardModalState)} />
 
             {/* One-time mode-aware layout offer. Only reachable by a non-salary
@@ -2958,6 +2958,9 @@ export default function DashboardScreen() {
                   splitBill is out of nav (lib/featureGates); existing bills
                   stay reachable at the route. */}
               <SplitBillCard userId={user?.id} currencyCode={currencyCode} />
+
+              {/* Friends beside Split Bills: they're who you split with. */}
+              <FriendsHomeCard />
 
               {/* Money Profile — compact entry to the full archetype / baselines
                   / drift screen (replaces the old full-width card). Hidden

@@ -57,7 +57,7 @@ jest.mock('../lib/userDisplay', () => ({ resolveDisplayName: (f: any) => f?.full
 jest.mock('../components/ProBadge', () => ({ ProBadge: () => null }));
 jest.mock('../components/VerifiedBadge', () => ({ VerifiedBadge: () => null }));
 
-import { FriendsHomeSection } from '../components/dashboard/FriendsHomeSection';
+import { FriendsHomeCard, FriendsHomeSection } from '../components/dashboard/FriendsHomeSection';
 import * as friendsHooks from '../hooks/useFriends';
 import { FRIENDS_OPEN_SOURCES, friendsRoute, friendsUseArea, parseFriendsOpenSource } from '../lib/friendsTracking';
 
@@ -70,7 +70,7 @@ beforeEach(() => {
 
 describe('Friends on Home', () => {
     it('is always there, and opens Friends saying it came from Home', () => {
-        const { getByTestId, getByText } = render(<FriendsHomeSection visible />);
+        const { getByTestId, getByText } = render(<FriendsHomeCard />);
         expect(getByText('Friends')).toBeTruthy();
         fireEvent.press(getByTestId('home-friends-row'));
         expect(mockPush).toHaveBeenCalledWith('/(tabs)/friends?from=home');
