@@ -28,56 +28,6 @@ const ENTITLEMENT_ID = 'stash_ai_pro';
 const LAST_KNOWN_PRO_KEY_PREFIX = '@stashai:last_known_pro';
 const LEGACY_LAST_KNOWN_PRO_KEY = '@stashai:last_known_pro';
 
-// ─── Family plan ─────────────────────────────────────────────────────────────
-//
-// The Family plan is a SEPARATE App Store product attached to the SAME
-// `stash_ai_pro` entitlement, so every existing Pro gate keeps working with no
-// changes — a Family subscriber simply *is* Pro. `familyPlan` is therefore a
-// purely additive, presentational signal ("which flavour of Pro is this?"), and
-// nothing may gate on it.
-//
-// Detection is substring-based on purpose: the exact product identifier is
-// owned by App Store Connect / RevenueCat and may not exist yet (the dashboard
-// may be unconfigured), so every helper here must degrade to `false` rather
-// than throw. RevenueCat may also expose a dedicated `family_pro` entitlement
-// later; we honour it when present without requiring it.
-
-/** Substring that marks a Family product/package id (e.g. `stash_ai_family_monthly`). */
-export const FAMILY_PRODUCT_MARKER = 'family';
-
-/** Optional dedicated entitlement, if the RC dashboard adds one alongside `stash_ai_pro`. */
-const FAMILY_ENTITLEMENT_ID = 'family_pro';
-
-function containsFamilyMarker(value: unknown): boolean {
-  return typeof value === 'string' && value.toLowerCase().includes(FAMILY_PRODUCT_MARKER);
-}
-
-/**
- * True when a RevenueCat package is the Family plan. Checks the store product
- * identifier first, then the RC package identifier (so it still works if the
- * dashboard names the package `family` but the product something else).
- */
-export function isFamilyPackage(pkg: PurchasesPackage): boolean {
-  if (!pkg) return false;
-  return containsFamilyMarker(pkg.product?.identifier) || containsFamilyMarker(pkg.identifier);
-}
-
-/**
- * True when the customer's ACTIVE entitlements indicate a Family subscription:
- * either any active entitlement was bought via a `*family*` product, or a
- * dedicated `family_pro` entitlement is active. Null-safe throughout — an
- * unconfigured dashboard or a partial CustomerInfo yields `false`.
- */
-export function hasFamilyPlan(customerInfo: CustomerInfo): boolean {
-  const active = customerInfo?.entitlements?.active;
-  if (!active) return false;
-  if (active[FAMILY_ENTITLEMENT_ID]) return true;
-  for (const entitlement of Object.values(active)) {
-    if (containsFamilyMarker((entitlement as any)?.productIdentifier)) return true;
-  }
-  return false;
-}
-
 type ProSyncState = {
   userId: string;
   isPro: boolean;
@@ -100,16 +50,8 @@ type SubscriptionStatus = {
   customerInfo: CustomerInfo | null;
   source: SubscriptionStatusSource;
   /**
-   * Presentational only: this Pro entitlement came from the Family plan.
-   * ADDITIVE — `isPro` keeps its exact previous meaning, and no gate reads
-   * this. Always `false` on the DB/cache fallback paths (RevenueCat is the only
-   * place the purchased product is visible) and whenever RC has no Family
-   * product configured.
-   */
-  familyPlan: boolean;
-  /**
    * Presentational only: the active Pro entitlement is the one-time Lifetime
-   * purchase (Apple non-consumable, no expiry). ADDITIVE like `familyPlan` —
+   * purchase (Apple non-consumable, no expiry). ADDITIVE —
    * no gate reads it; the profile/customer-center surfaces use it to drop the
    * "manage / cancel subscription" affordances that have nothing to manage.
    * Always `false` on the DB/cache fallback paths.
@@ -118,7 +60,7 @@ type SubscriptionStatus = {
 };
 
 // ─── Lifetime (one-time) plan ────────────────────────────────────────────────
-// Same substring philosophy as the Family helpers: the store product id is
+// Substring detection on purpose: the store product id is
 // owned by App Store Connect / RevenueCat (`stash_ai_pro_lifetime`), so detect
 // by marker and by RC package type, and degrade to `false` rather than throw.
 
@@ -213,6 +155,19 @@ export async function initRevenueCat(userId: string): Promise<void> {
     Purchases.addCustomerInfoUpdateListener(async (customerInfo) => {
       await syncToSupabase(customerInfo);
     });
+
+    // Apple Search Ads attribution (Q4 paid test, 2026-09-28): hand the
+    // AdServices token to RevenueCat so Search Ads installs, trials and revenue
+    // are credited to the campaign instead of reading as organic. iOS 14.3+,
+    // no tracking prompt. Fire-and-forget and last: attribution must never
+    // block or break Pro.
+    if (Platform.OS === 'ios' && typeof Purchases.enableAdServicesAttributionTokenCollection === 'function') {
+      try {
+        void Purchases.enableAdServicesAttributionTokenCollection().catch(() => {});
+      } catch {
+        // attribution is best-effort
+      }
+    }
   } catch (e) {
     if (__DEV__) console.warn('[RevenueCat] init failed:', (e as Error).message);
   }
@@ -377,7 +332,6 @@ async function readFallbackSubscriptionStatus(): Promise<SubscriptionStatus> {
           customerInfo: null,
           source: 'profile',
           // The DB knows nothing about which product was purchased.
-          familyPlan: false,
           lifetime: false,
         };
       }
@@ -389,14 +343,14 @@ async function readFallbackSubscriptionStatus(): Promise<SubscriptionStatus> {
       const cached = await AsyncStorage.getItem(getUserProCacheKey(userId));
       const cachedExpiry = cached && cached !== '1' ? new Date(JSON.parse(cached).expiresAt) : null;
       if (cached === '1' || (cachedExpiry && cachedExpiry.getTime() > Date.now())) {
-        return { isPro: true, expiresAt: cachedExpiry, customerInfo: null, source: 'cache', familyPlan: false, lifetime: false };
+        return { isPro: true, expiresAt: cachedExpiry, customerInfo: null, source: 'cache', lifetime: false };
       }
     } catch {
       // ignore cache failures
     }
   }
 
-  return { isPro: false, expiresAt: null, customerInfo: null, source: 'unavailable', familyPlan: false, lifetime: false };
+  return { isPro: false, expiresAt: null, customerInfo: null, source: 'unavailable', lifetime: false };
 }
 
 // Coalesce concurrent getSubscriptionStatus calls that share compatible options.
@@ -427,7 +381,7 @@ async function resolveSubscriptionStatus(options: SubscriptionStatusOptions = {}
   if (isExpoGo) {
     return allowFallback
       ? readFallbackSubscriptionStatus()
-      : { isPro: false, expiresAt: null, customerInfo: null, source: 'unavailable', familyPlan: false, lifetime: false };
+      : { isPro: false, expiresAt: null, customerInfo: null, source: 'unavailable', lifetime: false };
   }
 
   try {
@@ -489,7 +443,6 @@ async function resolveSubscriptionStatus(options: SubscriptionStatusOptions = {}
           expiresAt: grant.expiresAt,
           customerInfo,
           source: 'profile',
-          familyPlan: hasFamilyPlan(customerInfo),
           lifetime: false,
         };
       }
@@ -500,7 +453,6 @@ async function resolveSubscriptionStatus(options: SubscriptionStatusOptions = {}
       expiresAt,
       customerInfo,
       source: 'revenuecat',
-      familyPlan: hasFamilyPlan(customerInfo),
       lifetime: isLifetimeEntitlement(customerInfo),
     };
   } catch (e) {
@@ -509,7 +461,7 @@ async function resolveSubscriptionStatus(options: SubscriptionStatusOptions = {}
     if (__DEV__) console.warn('[RevenueCat] getSubscriptionStatus error (handled, using fallback):', e);
     return allowFallback
       ? readFallbackSubscriptionStatus()
-      : { isPro: false, expiresAt: null, customerInfo: null, source: 'unavailable', familyPlan: false, lifetime: false };
+      : { isPro: false, expiresAt: null, customerInfo: null, source: 'unavailable', lifetime: false };
   }
 }
 

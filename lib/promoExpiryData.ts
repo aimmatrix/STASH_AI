@@ -9,7 +9,7 @@
 
 import { PACKAGE_TYPE } from 'react-native-purchases';
 import { supabase } from './supabase';
-import { getCurrentOffering, isFamilyPackage } from './subscription';
+import { getCurrentOffering } from './subscription';
 import { readServerGrantedProWindow } from './serverGrant';
 import { promoIntroPriceString, type PromoLossSignals } from './promo';
 
@@ -66,12 +66,12 @@ export async function loadPromoExpiryData(): Promise<PromoExpiryData> {
     const importedTransactions =
         imports.status === 'fulfilled' ? Number((imports.value as { count?: number | null }).count ?? 0) : 0;
     // Only the packages the paywall opens on: individual monthly / annual.
-    // A Family or weekly intro price would advertise a product the Keep Pro
+    // A weekly or student intro price would advertise a product the Keep Pro
     // tap does not land on (components/ProPaywallModal.tsx defaults likewise).
     const eligiblePackages =
         offering.status === 'fulfilled'
             ? (offering.value?.availablePackages ?? []).filter(
-                p => !isFamilyPackage(p) && (p.packageType === PACKAGE_TYPE.MONTHLY || p.packageType === PACKAGE_TYPE.ANNUAL),
+                p => p.packageType === PACKAGE_TYPE.MONTHLY || p.packageType === PACKAGE_TYPE.ANNUAL,
             )
             : [];
     const introPriceString = promoIntroPriceString(eligiblePackages);

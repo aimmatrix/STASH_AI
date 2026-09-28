@@ -39,8 +39,6 @@ const mockGetCurrentOffering = jest.fn();
 jest.mock('../lib/subscription', () => ({
     getCurrentOffering: (...args: unknown[]) => mockGetCurrentOffering(...args),
     isExpoGo: false,
-    isFamilyPackage: (pkg: any) =>
-        String(pkg?.product?.identifier ?? '').toLowerCase().includes('family'),
     isLifetimePackage: (pkg: any) =>
         String(pkg?.product?.identifier ?? '').toLowerCase().includes('lifetime') ||
         String(pkg?.identifier ?? '').toLowerCase().includes('lifetime'),
@@ -320,5 +318,56 @@ describe('Restore Purchases analytics', () => {
             expect(Analytics.purchasesRestored).toHaveBeenCalledWith({ surface: 'paywall', result: expected });
         });
         expect(Analytics.purchasesRestored).toHaveBeenCalledTimes(1);
+    });
+});
+
+// ── Q4 lineup (2026-09-28): monthly + yearly (+ student). The yearly plan is
+// the default and its button must lead with the free trial, like monthly.
+const annual = {
+    identifier: '$rc_annual',
+    packageType: 'ANNUAL',
+    product: {
+        identifier: 'stash_ai_pro_yearly',
+        price: 49.99,
+        priceString: '£49.99',
+        currencyCode: 'GBP',
+        subscriptionPeriod: 'P1Y',
+        introPrice: { price: 0, periodNumberOfUnits: 7, periodUnit: 'DAY' },
+    },
+};
+
+describe('ProPaywallModal — monthly + yearly lineup', () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+        mockEligibilityStatus = 2;
+    });
+
+    it('preselects yearly and offers its free trial on the main button', async () => {
+        mockGetCurrentOffering.mockResolvedValue({ identifier: 'default', availablePackages: [monthly, annual], metadata: {} });
+        const view = renderPaywall();
+        await waitFor(() => expect(Analytics.paywallViewed).toHaveBeenCalledWith(
+            expect.objectContaining({ default_package: 'annual' }),
+        ));
+        await waitFor(() => expect(view.getByText('Start 7-Day Free Trial')).toBeTruthy());
+        expect(view.queryByText('Get Annual — Best Value')).toBeNull();
+    });
+
+    it('keeps the plain yearly button for someone who already used a trial', async () => {
+        mockEligibilityStatus = 1;
+        try {
+            mockGetCurrentOffering.mockResolvedValue({ identifier: 'default', availablePackages: [monthly, annual], metadata: {} });
+            const view = renderPaywall();
+            await waitFor(() => expect(view.getByText('Get Annual — Best Value')).toBeTruthy());
+            expect(view.queryAllByText(/Start \d+-Day Free Trial/)).toHaveLength(0);
+        } finally { mockEligibilityStatus = 2; }
+    });
+
+    it('the monthly-only test arm defaults to monthly', async () => {
+        mockGetCurrentOffering.mockResolvedValue({ identifier: 'monthly_only', availablePackages: [monthly], metadata: {} });
+        const view = renderPaywall();
+        await waitFor(() => expect(Analytics.paywallViewed).toHaveBeenCalledWith(
+            expect.objectContaining({ default_package: 'monthly' }),
+        ));
+        await waitFor(() => expect(view.getByText('Start 7-Day Free Trial')).toBeTruthy());
     });
 });

@@ -45,8 +45,6 @@ const mockGetCurrentOffering = jest.fn();
 jest.mock('../lib/subscription', () => ({
     getCurrentOffering: (...args: unknown[]) => mockGetCurrentOffering(...args),
     isExpoGo: false,
-    isFamilyPackage: (pkg: any) =>
-        String(pkg?.product?.identifier ?? '').toLowerCase().includes('family'),
     isLifetimePackage: (pkg: any) =>
         String(pkg?.product?.identifier ?? '').toLowerCase().includes('lifetime'),
     purchasePackage: jest.fn(),

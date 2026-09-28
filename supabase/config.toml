@@ -440,11 +440,6 @@ entrypoint = "./functions/notify-chore/index.ts"
 # Cron-called (Bearer LIFECYCLE_CRON_SECRET via assertCronAuth). MUST stay
 # declared here — an undeclared function deploys with verify_jwt = true and
 # the gateway then 401s every cron caller.
-[functions.family-pro-reconcile]
-enabled = true
-verify_jwt = false
-entrypoint = "./functions/family-pro-reconcile/index.ts"
-
 # Resend delivery-event webhook. Resend cannot present a Supabase JWT, so this
 # authenticates on RESEND_WEBHOOK_SECRET and MUST stay verify_jwt = false.
 # Declared here because an undeclared function deploys with verify_jwt = TRUE,

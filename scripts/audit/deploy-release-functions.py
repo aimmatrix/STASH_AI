@@ -17,7 +17,7 @@ FUNCTIONS = [
  'lifecycle-push', 'notify-card-payments', 'notify-merchant-nudge',
  'personality-engine', 'payday-autosave', 'truelayer-cron-sync',
  'notify-large-transaction', 'notify-card-alerts', 'summer-week-close',
- 'family-pro-reconcile', 'notify-runway-daily', 'challenge-daily-eval',
+ 'notify-runway-daily', 'challenge-daily-eval',
  'notify-family-limits', 'atlas-checkin', 'promo-expiry',
  'promo-announce', 'promo-announce-email',
 ]
