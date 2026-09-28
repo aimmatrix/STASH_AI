@@ -13,6 +13,12 @@
  *               "Your free Pro has ended", data-is-still-here reassurance,
  *               same Keep Pro (amber).
  *
+ * When the promo-end offer is live (lib/promo.ts parsePromoOffer — switched on
+ * from RevenueCat metadata), both conversion phases carry it instead: the
+ * first month at the offer price, and the one button opens the App Store with
+ * the code filled in. The expired phase then leads with "We don't want to see
+ * you go". Without a live offer nothing changes.
+ *
  * Hidden for real RevenueCat subscribers in every phase — they are not losing
  * anything. Each phase has its own one-time dismissal so someone who waved
  * away the announcement still sees the countdown, and someone who waved away
@@ -25,24 +31,29 @@
  */
 
 import { Crown, Sparkles, X } from 'lucide-react-native';
-import React, { useCallback, useEffect, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Platform, StyleSheet, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Pressable } from '../components/Pressable';
 import { Text } from '../components/Text';
 import { useProStatus } from '../context/ProStatusContext';
 import { track } from '../lib/analytics';
-import { translateUiString } from '../lib/i18n/translationStore';
+import { getActiveTranslationLanguage, translateUiString } from '../lib/i18n/translationStore';
 import { getSubscriptionStatus } from '../lib/subscription';
+import { subscribeToSubscriptionChanges } from '../lib/subscriptionEvents';
 import {
     promoCountdownTitle,
     promoDaysLeft,
     promoLossLines,
+    promoOfferEndLabel,
     promoPhase,
     shouldShowPromoExpiryBanner,
+    shouldShowPromoOffer,
+    type PromoOffer,
     type PromoPhase,
 } from '../lib/promo';
 import { loadPromoExpiryData, type PromoExpiryData } from '../lib/promoExpiryData';
+import { loadPromoOffer, openPromoOffer } from '../lib/promoOffer';
 
 const DISMISS_KEYS = {
     quiet: '@stashai:promo_aug2026_banner_dismissed',
@@ -78,11 +89,20 @@ interface Shown {
     title: string;
     lines: string[];
     introPriceString: string | null;
+    offer: PromoOffer | null;
 }
 
 export const PromoBanner = React.memo(function PromoBanner() {
     const { openPaywall } = useProStatus();
     const [shown, setShown] = useState<Shown | null>(null);
+    // Bumped when a purchase or restore lands (e.g. back from redeeming the
+    // offer in the App Store), so a new subscriber's banner goes away.
+    const [recheck, setRecheck] = useState(0);
+    // The same event also fires when someone edits a tracked bill, so the
+    // "shown" event is counted once per mount and phase, not per re-check.
+    const trackedShown = useRef<string | null>(null);
+
+    useEffect(() => subscribeToSubscriptionChanges(() => setRecheck(n => n + 1)), []);
 
     useEffect(() => {
         let cancelled = false;
@@ -103,8 +123,9 @@ export const PromoBanner = React.memo(function PromoBanner() {
                 // The quiet phase needs nothing personal; the conversion phases
                 // fetch the user's own numbers and the intro price in one go.
                 let data: PromoExpiryData | null = null;
+                let liveOffer: PromoOffer | null = null;
                 if (phase !== 'quiet') {
-                    data = await loadPromoExpiryData();
+                    [data, liveOffer] = await Promise.all([loadPromoExpiryData(), loadPromoOffer(now)]);
                     if (cancelled) return;
                 }
 
@@ -115,7 +136,29 @@ export const PromoBanner = React.memo(function PromoBanner() {
                     openEndedPro: data?.openEndedPro ?? false,
                     grantedProUntil: data?.grantedProUntil ?? null,
                 });
-                if (!visible) return;
+                if (!visible) {
+                    setShown(null);
+                    return;
+                }
+
+                const offer = shouldShowPromoOffer({
+                    now,
+                    offer: liveOffer,
+                    platformOS: Platform.OS,
+                    customerInfo: status.customerInfo,
+                    accountCreatedAt: data?.accountCreatedAt ?? null,
+                    openEndedPro: data?.openEndedPro ?? false,
+                    grantedProUntil: data?.grantedProUntil ?? null,
+                })
+                    ? liveOffer
+                    : null;
+                const offerVars = offer
+                    ? {
+                          '{price}': offer.priceString,
+                          '{renewal}': offer.renewalPriceString,
+                          '{date}': promoOfferEndLabel(offer.endsAt, getActiveTranslationLanguage()),
+                      }
+                    : null;
 
                 let title: string;
                 let lines: string[] = [];
@@ -126,6 +169,15 @@ export const PromoBanner = React.memo(function PromoBanner() {
                             'Everything is unlocked for everyone until 30 September — unlimited Atlas, Solon calls, cashflow and more.',
                         ),
                     ];
+                } else if (phase === 'countdown' && offerVars) {
+                    const t = promoCountdownTitle(now);
+                    title = fillTemplate(t.template, t.vars);
+                    lines = [
+                        fillTemplate(
+                            'Keep it for {price} for your first month, then {renewal} a month. Cancel any time.',
+                            offerVars,
+                        ),
+                    ];
                 } else if (phase === 'countdown') {
                     const t = promoCountdownTitle(now);
                     title = fillTemplate(t.template, t.vars);
@@ -133,6 +185,15 @@ export const PromoBanner = React.memo(function PromoBanner() {
                     lines = personal.length
                         ? personal.map(l => fillTemplate(l.template, l.vars))
                         : [translateUiString('Keep unlimited Atlas, screenshot scan, Solon calls and the cashflow forecast.')];
+                } else if (offerVars) {
+                    title = translateUiString("We don't want to see you go");
+                    lines = [
+                        translateUiString('Your free Pro has ended, and everything you set up is still here.'),
+                        fillTemplate(
+                            'Keep Pro for {price} for your first month, then {renewal} a month. Offer ends {date}.',
+                            offerVars,
+                        ),
+                    ];
                 } else {
                     title = translateUiString('Your free Pro has ended');
                     lines = [
@@ -149,9 +210,16 @@ export const PromoBanner = React.memo(function PromoBanner() {
                     title,
                     lines,
                     introPriceString: data?.introPriceString ?? null,
+                    offer,
                 });
-                if (phase !== 'quiet') {
-                    track('promo_expiry_banner_shown', { phase, has_intro_price: !!data?.introPriceString });
+                const shownKey = `${phase}:${offer ? 'offer' : 'plain'}`;
+                if (phase !== 'quiet' && trackedShown.current !== shownKey) {
+                    trackedShown.current = shownKey;
+                    track('promo_expiry_banner_shown', {
+                        phase,
+                        has_intro_price: !!data?.introPriceString,
+                        has_offer: !!offer,
+                    });
                 }
             } catch {
                 // Any failure (AsyncStorage, RevenueCat, Supabase) — stay hidden.
@@ -162,7 +230,7 @@ export const PromoBanner = React.memo(function PromoBanner() {
         return () => {
             cancelled = true;
         };
-    }, []);
+    }, [recheck]);
 
     const handleDismiss = useCallback(() => {
         if (!shown) return;
@@ -172,7 +240,17 @@ export const PromoBanner = React.memo(function PromoBanner() {
 
     const handleKeepPro = useCallback(() => {
         if (!shown) return;
-        track('promo_expiry_keep_pro_tapped', { phase: shown.phase, has_intro_price: !!shown.introPriceString });
+        track('promo_expiry_keep_pro_tapped', {
+            phase: shown.phase,
+            has_intro_price: !!shown.introPriceString,
+            has_offer: !!shown.offer,
+        });
+        if (shown.offer) {
+            // The App Store page shows the offer's own terms before anything is
+            // charged. If it cannot open, the paywall is the next best thing.
+            openPromoOffer(shown.offer, 'banner', { phase: shown.phase }).catch(() => openPaywall('promo_expiry'));
+            return;
+        }
         openPaywall('promo_expiry');
     }, [shown, openPaywall]);
 
@@ -181,7 +259,9 @@ export const PromoBanner = React.memo(function PromoBanner() {
     const converting = shown.phase !== 'quiet';
     const accent = converting ? AMBER : GREEN;
     const tone = converting ? styles.amber : styles.green;
-    const ctaLabel = shown.introPriceString
+    const ctaLabel = shown.offer
+        ? fillTemplate('Keep Pro for {price}', { '{price}': shown.offer.priceString })
+        : shown.introPriceString
         ? fillTemplate('Keep Pro from {price}', { '{price}': shown.introPriceString })
         : translateUiString('Keep Pro');
 
@@ -215,7 +295,7 @@ export const PromoBanner = React.memo(function PromoBanner() {
                         >
                             <Text style={styles.ctaText}>{ctaLabel}</Text>
                         </Pressable>
-                        {shown.introPriceString ? (
+                        {shown.introPriceString && !shown.offer ? (
                             <Text style={[styles.offer, { color: accent }]}>
                                 {fillTemplate('Intro offer: {price} to start', { '{price}': shown.introPriceString })}
                             </Text>

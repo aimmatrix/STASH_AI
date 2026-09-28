@@ -5,6 +5,7 @@ import { Check, X } from 'lucide-react-native';
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Animated, Linking, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
+import { PromoOfferRow } from './PromoOfferRow';
 import { Text } from './Text';
 import { PACKAGE_TYPE, PurchasesPackage } from 'react-native-purchases';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -533,6 +534,9 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                                 </View>
                             ))}
                         </View>
+
+                        {/* ── Promo-end offer (only for accounts that had free Pro) ── */}
+                        <PromoOfferRow trigger={trigger} onOpened={onClose} />
 
                         {/* ── Plan selector ──────────────────────────────── */}
                         {offeringsError ? (

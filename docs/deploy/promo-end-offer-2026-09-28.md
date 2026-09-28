@@ -1,0 +1,174 @@
+# Promo end (1 Oct 2026): re-gating check and the £3.99 first-month offer
+
+Built overnight 28 Sep 2026 while the owner slept. The code is inert until you complete steps 1 and 2 below. Each numbered step is yours, in this order.
+Design canvas: https://claude.ai/artifact/5LQpCXwDoVKk41kS93iF9C
+
+## 0. What is already true (verified 28 Sep, read-only)
+
+**Gating comes back on its own. Nothing needs to run for the promo to end.**
+
+| Layer | At 00:00 UTC 1 Oct | Risk |
+|---|---|---|
+| Client (`lib/serverGrant.ts`, `lib/subscription.ts`): 2.2.6 and 2.3.0 both honour the period end | Promo users read as not-Pro on the next foreground | none |
+| Edge Pro gates (gemini-proxy PRO_ACTIONS, scans, Solon, whisper-stt, tts-stream, analyze-bank-statement) | `profileEntitlementActive` needs `is_pro`, an OK status **and** a period end in the future. The RevenueCat fallback only grants on a real entitlement and fails closed | none |
+| Atlas 5/day (`consume_atlas_message`) and C8 caps (`consume_free_action`) | Skip the cap on `is_pro` alone, so they stay open until `promo-end-reconcile` flips the row: about 00:05–01:05 for 266 users | low |
+| Signup trigger `promo_grant_on_signup` | Guard is `now() < 2026-10-01 00:00+00`, so it does nothing from 00:00 | none |
+| Atlas prompt promo line | Gated on the server clock, so it disappears | none |
+
+- **Live cron (checked):**
+  - `promo-end-reconcile-aug2026` runs `5-55/10 0-3 1 10 *`: 24 batches of 40 on 1 Oct. It checks RevenueCat and restores each user's pre-promo snapshot.
+  - `promo-cleanup-aug2026` runs `0 4 2 10 *`.
+  - `reconcile-stale-pro` runs nightly at 03:00 as the fallback.
+- **Live Pro today:** 284 profiles, all with a snapshot.
+  - 266 go free.
+  - 12 are restored to a past period end, so client and edge already treat them as free.
+  - 1 annual payer keeps Pro.
+  - 1 referral holder keeps Pro to 15 Oct.
+  - JSMCC has 0 redemptions, so no creator month is banked.
+- **Live function sources match origin/main:** promo-end-reconcile, gemini-proxy, `_shared/auth.ts`, winback-monthly and creator-promo-redeem.
+
+## 1. App Store Connect: create the offer code (you, about 5 minutes)
+
+The first-month price is the student monthly price: `stash_ai_pro_student_monthly` is **£3.99** and approved. I was not allowed to click Create in App Store Connect, so this step is yours.
+
+1. Go to App Store Connect, then **Stash AI**, then **Subscriptions**, then **Stash AI Pro**, then **stash_ai_pro_monthly** (6760988673), then **Offer Codes**, then **Create Offer**.
+2. **Reference name:** `Stay with Stash - first month 3.99`.
+3. **Eligibility:** tick **New subscribers** and **Expired subscribers**. Leave **Existing** unticked, and leave **Don't auto-renew** unticked so it renews at £6.99.
+4. **Countries:** all 175.
+5. **Type:** **Pay as you go**, **1** period of 1 month, **£3.99** for the UK. Let it equalize the other countries.
+6. **Note the US and euro prices** it shows. You need them in step 2.
+7. **Create.** Then open the offer and choose **Add Custom Code**:
+   - Code `STAYWITHSTASH`.
+   - Redemption limit `1000`.
+   - Expiry **31 Oct 2026**.
+   - The app stops advertising the offer on 15 Oct; the extra fortnight keeps late email taps working.
+8. **Check** that `https://apps.apple.com/redeem?ctx=offercodes&id=6760971684&code=STAYWITHSTASH` opens the offer on your phone. **Don't redeem it** on your own account unless you want to subscribe.
+
+If App Store Connect rejects the name, use any 4–64 capital letters or digits. Use the same text in steps 2 and 4.
+
+## 2. RevenueCat: switch the in-app offer on (you, 1 minute)
+
+The app only shows the offer when the code is in the metadata of the offering whose identifier is **`default`** (ofrng9e027ce4d5). This works whichever experiment arm is current. Merge this into its metadata and keep the existing keys:
+
+```json
+{
+  "promo_offer": {
+    "code": "STAYWITHSTASH",
+    "ends_at": "2026-10-15T23:59:59+01:00",
+    "prices": { "GBP": "£3.99", "USD": "$3.99" }
+  }
+}
+```
+
+- **Prices:** add each currency App Store Connect showed you in step 1, keyed by ISO code, for example `"EUR": "€4.49"`. A storefront with no listed price sees no offer and keeps today's Keep Pro button, so a missing price never shows a wrong one.
+- **Turning it off:** delete the `promo_offer` key. The offer disappears from every build that has this code, without an update.
+
+## 3. The app update (you; your call when to publish)
+
+- **What it contains** (branch `feat/promo-end-offer-2026-09-28`, landed on main):
+  - **Dashboard banner,** countdown and the 14 days after the end. When the offer is live:
+    - Countdown: "Your free Pro ends in N days / Keep it for £3.99 for your first month, then £6.99 a month. Cancel any time."
+    - After the end: "We don't want to see you go / Your free Pro has ended, and everything you set up is still here. / Keep Pro for £3.99 for your first month, then £6.99 a month. Offer ends 15 October."
+    - The one button, **Keep Pro for £3.99**, opens the App Store with the code filled in. If the App Store can't open, it falls back to the paywall.
+  - **Paywall:** one quiet row above the plans, "Your offer: first month £3.99 / Then £6.99 a month. Ends 15 October." Tapping it opens the App Store and closes the paywall. The plans and the main button are unchanged.
+  - **Who sees it:** iOS accounts created before 1 Oct with no real subscription, no open-ended comp and no other running grant (creator, referral, win-back). New users never see it.
+  - **Coming back from the App Store:** the app syncs purchases once and tells the app the subscription changed, so the banner hides itself.
+  - **Events** (`pro_paywall`): `promo_offer_shown`, `promo_offer_redeem_tapped`, `promo_offer_returned {entitled}`, plus `has_offer` on the two existing banner events.
+  - **Strings:** 8 new, translated into all 7 languages in `constants/i18n/supplementalStrings.ts`.
+- **Reach:** the update only reaches iOS 2.3.0. Users still on 2.2.6 see the old banner, which opens the paywall at £6.99 with a 7-day trial. The email in step 4 reaches everyone, because redemption happens in the App Store, not the app.
+- **Publishing:** see the OTA section at the bottom. It covers which candidate to publish, since the logging pass has one too.
+
+## 4. The offer email (you: deploy, dry run, decide on the cap, send on or after 4 Oct)
+
+New `adhoc-email` campaign `pro_offer`. Onboarded accounts created before 1 Oct that are not Pro now; payers, comped accounts and running grants are excluded. The campaign refuses to run until the code secret is set.
+
+```bash
+supabase secrets set PROMO_OFFER_CODE=STAYWITHSTASH
+```
+
+```bash
+supabase functions deploy adhoc-email --use-api
+```
+
+Dry run, then a preview to your own inbox:
+```sql
+select net.http_post(
+  url := 'https://inilmwnucqhxdnznlidt.supabase.co/functions/v1/adhoc-email',
+  headers := jsonb_build_object('Content-Type','application/json','Authorization', public.cron_bearer('adhoc-email')),
+  body := '{"campaign":"pro_offer","dry_run":true}'::jsonb,
+  timeout_milliseconds := 60000);
+-- then: select status_code, content from net._http_response order by id desc limit 1;
+-- preview: body '{"campaign":"pro_offer","only_user_id":"73d332d3-fa1c-4d4a-a58a-245857dde35a"}'
+```
+
+**Decision needed: the 30-day campaign cap.** The retention plan's D1 rule (27 Sep) blocks any second campaign within 30 days, and `pro_ending` went out on 27 Sep, so the dry run will report almost everyone as capped.
+
+- **A (recommended):** make this one campaign exempt from the 30-day rule while keeping the 7-day rule, and send on 4 Oct. It is the only email this year with a concrete reason to act.
+  - How: in `supabase/functions/_shared/emailPolicy.ts`, have `isCampaignTouch` return false for `adhoc:pro_offer:2026-10`, then redeploy.
+- **B:** don't send. Rely on the banner, the paywall row and the 30 Sep push.
+
+Then send with `{"campaign":"pro_offer","limit":80}` and re-fire until nothing is left. Already-sent recipients are skipped.
+
+## 5. Before 1 Oct: dry-run the promo-end reconcile (you, 2 minutes)
+
+```sql
+select net.http_post(
+  url := 'https://inilmwnucqhxdnznlidt.supabase.co/functions/v1/promo-end-reconcile',
+  headers := jsonb_build_object('Content-Type','application/json','Authorization', public.cron_bearer('promo-end-reconcile')),
+  body := '{"dry_run": true, "limit": 100}'::jsonb,
+  timeout_milliseconds := 120000) as request_id;
+-- ~60 s later: select status_code, content from net._http_response where id = <request_id>;
+```
+
+- **What to expect:** `rc_unknown_retry` is 0, and `kept_rc_active` roughly matches the RevenueCat payer count (5 active subscriptions).
+- **Scope:** it checks the first 100 of the 280 candidates and marks nothing.
+
+## 6. Decisions only you can make
+
+1. **New users (design canvas, board "New users"):** Apple allows one introductory offer per plan, so "7 days free, then £3.99, then £6.99" cannot be one purchase.
+   - **A, recommended:** keep the live 7-day free trial.
+   - **B:** replace it with a £3.99 first month and no trial.
+   - A chained version (trial, then a promotional offer applied to the next renewal) is possible only with a sandbox test first. I did not build it.
+2. **3-day vs 7-day trial A/B test: recommend not now.**
+   - The 7-day trial has been live on monthly and yearly since 5 Sep.
+   - RevenueCat's paywall experiment (prexp01673ed922) has enrolled 100% of new customers for 114 days and still can't call a winner (2.86% vs 1.87%).
+   - At about 1 sign-up a week, a second split would take many months to read.
+   - A trial-length test also needs a duplicate product (a new ASC product and review), because the trial is part of the product.
+   - Revisit when installs are over about 100 a week.
+3. **4aae4873 (dormant, not internal)** is Pro forever from an old open-ended comp: `is_pro=true`, `inactive`, no period end. The edge treats them as free, but client and SQL gates say Pro. To end it:
+   `update profiles set is_pro=false where id::text like '4aae4873%' and subscription_current_period_end is null and subscription_status='inactive';`
+   647b28e0 and 6d0600bd (internal) are the same shape. Confirm they are intended.
+4. **Demo account 73d332d3 (Alex, marketing screenshots):**
+   - Unless RevenueCat shows it active, the reconcile restores it to `is_pro=true` with a period end of 2026-08-07.
+   - `reconcile-stale-pro` skips owner emails, so it stays half-Pro: no edge Pro features, but unlimited Atlas.
+   - To keep it fully Pro for marketing, comp it on purpose after 1 Oct 04:00 (open-ended: `subscription_current_period_end = null`, `is_pro = true`).
+5. **App Store Server Notifications are not configured.** ASC has no production or sandbox URL, and RevenueCat reports "No notifications received". Renewals and cancellations then reach RevenueCat late.
+   - Fix: paste RevenueCat's Apple notification URL (RevenueCat, then the iOS app, then App Store Server Notifications) into App Store Connect, then App Information, then App Store Server Notifications, for both Production and Sandbox.
+   - RevenueCat also flags its App Store Connect API key as "Credentials need attention", and the vendor number is empty.
+6. **Optional hardening:** make `consume_atlas_message` and `consume_free_action` also require a future period end, which closes the roughly one-hour window: `COALESCE(is_pro,false) AND (subscription_current_period_end IS NULL OR subscription_current_period_end > v_now)`. Not needed for the promo end; pull the live definitions first.
+7. **Not verified tonight:** the current RevenueCat offering `default` contains `student_monthly` (£3.99) and `student_annual` (£19.99), both approved and purchasable. Check on a non-Pro device that the paywall filters them out while `student_pricing_settings.enabled = false`. If it doesn't, anyone can buy £3.99 a month forever.
+
+## 7. After 1 Oct
+
+```sql
+select count(*) from profiles where referral_pro_until = '2026-10-01 00:00+00' and is_pro;  -- about 0 after ~01:30 UTC
+select count(*) filter (where rc_active) kept, count(*) filter (where reverted_at is not null) reverted from promo_aug2026_snapshot;
+```
+
+- **Conversion read:**
+  - PostHog: `promo_offer_redeem_tapped`, then `promo_offer_returned {entitled:true}`.
+  - RevenueCat: new subscriptions carrying the offer code, 28 Sep to 31 Oct.
+- **Rollback:** delete the RevenueCat metadata key (instant), and deactivate the offer code in ASC if needed.
+
+## 8. Store facts found on 28 Sep (they correct older notes)
+
+- **Monthly:** £6.99 / $6.99.
+- **Yearly:** **£44.99** in the UK, $49.99 in the US.
+- **Student monthly:** £3.99. **Student annual:** **£19.99**. Both approved.
+- **Lifetime `stash_ai_pro_lifetime`:** Missing Metadata, not purchasable.
+- **Only existing offer code:** `JSMCC14TRIAL` (14-day free trial) with **0** codes generated.
+- **RevenueCat:** current offering is `default`. Overview: 5 active subscriptions, £32 MRR, 0 trials.
+
+## OTA
+
+See the release note at the end of this file once the candidate is prepared.

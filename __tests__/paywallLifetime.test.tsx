@@ -64,6 +64,8 @@ jest.mock('../lib/notificationService', () => ({
 }));
 
 jest.mock('../lib/proWelcome', () => ({ emitProWelcome: jest.fn() }));
+// The promo-end offer row has its own suite (promoOfferRow.test.tsx).
+jest.mock('../components/PromoOfferRow', () => ({ PromoOfferRow: () => null }));
 
 import { ProPaywallModal, routePatternFrom } from '../components/ProPaywallModal';
 import { Analytics } from '../lib/analytics';

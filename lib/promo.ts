@@ -174,3 +174,109 @@ export function shouldShowPromoExpiryBanner(args: {
   }
   return true;
 }
+
+// ─── Promo-end offer (2026-09-28) ─────────────────────────────────────────────
+//
+// One App Store offer code on the monthly plan: the first month at the student
+// price, then the normal monthly price. The code is created in App Store
+// Connect; the app only advertises it once the code is written into the
+// RevenueCat `default` offering's metadata under PROMO_OFFER_METADATA_KEY, so
+// no surface can point at a code that does not exist yet, and deleting the key
+// switches every surface off without a build:
+//
+//   { "promo_offer": { "code": "STAYWITHSTASH",
+//                      "ends_at": "2026-10-15T23:59:59+01:00",
+//                      "prices": { "GBP": "£3.99", "USD": "$3.99" } } }
+//
+// StoreKit does not expose an offer code's price before redemption, so the
+// first-month price comes from `prices`, keyed by the storefront currency of
+// the monthly plan. A storefront with no listed price gets no offer at all
+// (the banner and paywall behave exactly as before) rather than a vague line.
+
+export const PROMO_OFFER_METADATA_KEY = 'promo_offer';
+
+const APP_STORE_ID = '6760971684';
+
+export interface PromoOffer {
+    code: string;
+    endsAt: Date;
+    /** First-month price in the user's storefront currency, e.g. "£3.99". */
+    priceString: string;
+    /** The monthly plan's normal price the offer renews into, e.g. "£6.99". */
+    renewalPriceString: string;
+}
+
+export function parsePromoOffer(args: {
+    metadata: unknown;
+    currencyCode: string | null | undefined;
+    renewalPriceString: string | null | undefined;
+    now?: Date;
+}): PromoOffer | null {
+    const meta = args.metadata && typeof args.metadata === 'object' ? (args.metadata as Record<string, unknown>) : null;
+    const raw = meta?.[PROMO_OFFER_METADATA_KEY];
+    if (!raw || typeof raw !== 'object') return null;
+    const { code, ends_at, prices } = raw as { code?: unknown; ends_at?: unknown; prices?: unknown };
+
+    if (typeof code !== 'string' || !/^[A-Z0-9]{4,64}$/.test(code)) return null;
+    if (typeof ends_at !== 'string') return null;
+    const endsAt = new Date(ends_at);
+    const now = args.now ?? new Date();
+    if (!Number.isFinite(endsAt.getTime()) || endsAt.getTime() <= now.getTime()) return null;
+
+    const currency = (args.currencyCode ?? '').trim().toUpperCase();
+    if (!currency || !prices || typeof prices !== 'object') return null;
+    const price = (prices as Record<string, unknown>)[currency];
+    if (typeof price !== 'string' || !price.trim() || price.trim().length > 16) return null;
+
+    const renewal = (args.renewalPriceString ?? '').trim();
+    if (!renewal) return null;
+
+    return { code, endsAt, priceString: price.trim(), renewalPriceString: renewal };
+}
+
+/** The App Store redemption page with the code filled in. */
+export function promoOfferUrl(code: string): string {
+    return `https://apps.apple.com/redeem?ctx=offercodes&id=${APP_STORE_ID}&code=${encodeURIComponent(code)}`;
+}
+
+/**
+ * Who sees the offer: accounts that had the free-Pro promo (created before it
+ * ended), on iOS, with no real subscription, no open-ended comp and no other
+ * server grant still running (a creator gift, a referral month, a win-back
+ * month) — the expiry banner's cohort. From the countdown until the offer's
+ * own end date.
+ */
+export function shouldShowPromoOffer(args: {
+    now?: Date;
+    offer: PromoOffer | null;
+    platformOS: string;
+    customerInfo: { entitlements?: { active?: Record<string, unknown> } } | null;
+    accountCreatedAt: Date | null;
+    openEndedPro?: boolean;
+    grantedProUntil?: Date | null;
+}): boolean {
+    const now = (args.now ?? new Date()).getTime();
+    if (!args.offer || args.platformOS !== 'ios') return false;
+    if (now >= args.offer.endsAt.getTime()) return false;
+    if (args.customerInfo?.entitlements?.active?.['stash_ai_pro']) return false;
+    if (args.openEndedPro) return false;
+    // During the promo every promo grant ends exactly at PROMO_ALL_PRO_END;
+    // afterwards any grant still running means they are not losing Pro yet.
+    const grantFloor = Math.max(now, PROMO_ALL_PRO_END.getTime());
+    if (args.grantedProUntil && args.grantedProUntil.getTime() > grantFloor) return false;
+    return !!args.accountCreatedAt && args.accountCreatedAt.getTime() < PROMO_ALL_PRO_END.getTime();
+}
+
+/** "15 October" in the app language, read on the UK calendar the offer runs on. */
+export function promoOfferEndLabel(endsAt: Date, language: string): string {
+    const locale = language === 'en' ? 'en-GB' : language;
+    try {
+        return new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'long', timeZone: 'Europe/London' }).format(endsAt);
+    } catch {
+        try {
+            return new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'long' }).format(endsAt);
+        } catch {
+            return endsAt.toISOString().slice(0, 10);
+        }
+    }
+}

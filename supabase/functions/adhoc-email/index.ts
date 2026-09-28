@@ -12,7 +12,7 @@
 //   Authorization: <public.cron_bearer('adhoc-email')>
 //
 // Body:
-//   { "campaign": "crash_apology" | "update_ios" | "no_expense_backlog" | "pro_ending" | "finish_setup_pro",
+//   { "campaign": "crash_apology" | "update_ios" | "no_expense_backlog" | "pro_ending" | "finish_setup_pro" | "pro_offer",
 //     "user_ids": ["<uuid>", ...],      // required except for fixed-list / live-cohort campaigns
 //     "dry_run": true,                  // resolve + report, send nothing
 //     "only_user_id": "<uuid>",         // preview to ONE inbox (repeatable; bypasses the cohort list)
@@ -80,6 +80,8 @@ interface Campaign {
     fixedUserIds?: string[];
     /** When set, the body's user_ids are ignored and the cohort is read live. */
     resolveCohort?: (supabase: ServiceClient) => Promise<string[]>;
+    /** A reason the campaign cannot run yet (e.g. missing config), or null. Checked before previews too. */
+    preflight?: () => string | null;
     build: (r: Recipient) => Copy;
 }
 
@@ -104,6 +106,45 @@ async function onboardingCohort(supabase: ServiceClient, completed: boolean): Pr
     if (error) throw new Error(`cohort lookup failed: ${error.message}`);
     const excluded = await nonPayerIds(supabase);
     return (data ?? []).map((p) => p.id as string).filter((id) => !excluded.has(id));
+}
+
+// ── Promo-end offer (first month at the student price) ──────────────────
+// The App Store offer code is created by hand in App Store Connect and its
+// text set as the PROMO_OFFER_CODE secret; until then the campaign refuses to
+// run, so no email can link to a code that does not exist.
+const PROMO_END_ISO = '2026-10-01T00:00:00Z';
+
+function promoOfferCode(): string | null {
+    const code = (Deno.env.get('PROMO_OFFER_CODE') ?? '').trim();
+    return /^[A-Z0-9]{4,64}$/.test(code) ? code : null;
+}
+
+function promoOfferUrl(): string {
+    const code = promoOfferCode();
+    if (!code) throw new Error('PROMO_OFFER_CODE not set');
+    return `https://apps.apple.com/redeem?ctx=offercodes&id=6760971684&code=${encodeURIComponent(code)}`;
+}
+
+// Onboarded accounts that had the free-Pro promo and are not Pro now. Anyone
+// still holding Pro (a payer, a comped account, a referral or creator month
+// that is still running) is left out, as are accounts made after the promo.
+async function promoOfferCohort(supabase: ServiceClient): Promise<string[]> {
+    const { data, error } = await supabase
+        .from('profiles')
+        .select('id, is_pro, subscription_current_period_end, created_at')
+        .eq('has_completed_onboarding', true)
+        .lt('created_at', PROMO_END_ISO);
+    if (error) throw new Error(`cohort lookup failed: ${error.message}`);
+    const excluded = await nonPayerIds(supabase);
+    const now = Date.now();
+    return (data ?? [])
+        .filter((p) => {
+            const end = p.subscription_current_period_end ? Date.parse(p.subscription_current_period_end as string) : null;
+            const proNow = p.is_pro === true && (end === null || end > now);
+            return !proNow;
+        })
+        .map((p) => p.id as string)
+        .filter((id) => !excluded.has(id));
 }
 
 function greeting(r: Recipient): string {
@@ -236,6 +277,29 @@ const CAMPAIGNS: Record<string, Campaign> = {
             ctaUrl: APP_URL,
         }),
     },
+
+    // Free Pro ended on 30 Sept. One offer to the people who used it: the
+    // first month at the student price through an App Store offer code. Send
+    // on or after 4 Oct (7 days after pro_ending); the 30-day campaign cap in
+    // _shared/emailPolicy.ts blocks it unless the owner exempts this key.
+    pro_offer: {
+        touchKey: 'adhoc:pro_offer:2026-10',
+        emailClass: 'marketing',
+        resolveCohort: promoOfferCohort,
+        preflight: () => (promoOfferCode() ? null : 'promo_offer_code_not_set'),
+        build: (r) => ({
+            subject: "We don't want to see you go",
+            heading: 'Keep Pro for £3.99',
+            paragraphs: [
+                `${greeting(r)} your free Pro ended on 30 September. Everything you set up is still in Stash, and logging your spending, budgets and 5 Atlas chats a day stay free.`,
+                'If Pro was useful, we would like you to keep it: your first month is £3.99, the price we charge students. After that it is £6.99 a month, and you can cancel any time in your App Store settings.',
+                'The button opens the App Store with your offer filled in. It runs until 15 October. Prices are for the UK; other countries see their local price.',
+                SIGNATURE,
+            ],
+            cta: 'Keep Pro for £3.99',
+            ctaUrl: promoOfferUrl(),
+        }),
+    },
 };
 
 type Body = {
@@ -272,6 +336,8 @@ Deno.serve(async (req: Request) => {
     if (!campaign) {
         return json({ error: 'unknown_campaign', campaigns: Object.keys(CAMPAIGNS) }, 400);
     }
+    const notReady = campaign.preflight?.() ?? null;
+    if (notReady) return json({ error: notReady }, 400);
 
     // ── Resolve the id list ───────────────────────────────────────────────
     let ids: string[];
