@@ -541,15 +541,68 @@ export function auditSpending(
 }
 
 /**
+ * Every note "Build from spending" can show in the budget editor. Fixed English
+ * sources: the editor translates each one, then fills its {tokens} (a filled-in
+ * string never matches a translation key). constants/i18n/budgetNotesStrings.ts
+ * translates them all.
+ */
+export const BUILD_FROM_SPENDING_NOTES = {
+  noHistory: 'No spending history yet. Log or import some transactions, then try again.',
+  needMoreHistoryOne: 'I need a little more history before replacing your budget safely. You have 1 tracked purchase; keep logging and try again after a few weeks.',
+  needMoreHistory: 'I need a little more history before replacing your budget safely. You have {count} tracked purchases; keep logging and try again after a few weeks.',
+  failed: 'Could not analyse your spending right now. Please try again.',
+  builtFromOneMonth: 'Built from 1 month and {count} purchases ({confidence}).',
+  builtFromMonths: 'Built from {months} months and {count} purchases ({confidence}).',
+  overIncome: "Your essentials and the bills you've signed up for come to about {amount} more than comes in, so this needs a manual review before saving.",
+  noIncome: 'Add a rough monthly figure for what comes in to get a safe savings target; for now this keeps the spending pattern only.',
+  essentialsAndCommittedStay: "Essentials and the {amount} you've signed up for each month stay as they are.",
+  essentialsStay: 'Essentials stay as they are.',
+  committedStays: "The {amount} you've signed up for each month stays as it is.",
+  trimToSave: 'To save {amount} a month ({pct}%), this plans about {trimmed} less spending; the biggest change is {category} {from} → {to}.',
+  trimOverspend: "Spending is more than what's left after essentials, so this plans about {trimmed} less; the biggest change is {category} {from} → {to}.",
+  firstStep: 'That is a first step toward saving {amount} a month.',
+  fits: 'Your spending already fits with {amount} saved ({pct}%).',
+  spare: 'That leaves {amount} a month spare: keep it as a buffer or move it to a goal.',
+} as const;
+
+/** The audit's confidence, as the first note sentence names it. */
+export const BUILD_CONFIDENCE_LABELS: Record<SpendingConfidence, string> = {
+  high: 'high confidence',
+  medium: 'growing confidence',
+  low: 'early estimate',
+};
+
+/** One sentence of a "Build from spending" note. */
+export interface BuildNotePart {
+  text: (typeof BUILD_FROM_SPENDING_NOTES)[keyof typeof BUILD_FROM_SPENDING_NOTES];
+  /** Filled as given: amounts, counts. */
+  tokens?: Record<string, string>;
+  /** Values that are English sources themselves (a category, a confidence
+   *  label): translated before they are filled. */
+  sourceTokens?: Record<string, string>;
+}
+
+/** The note as one string. `translate` defaults to English; the editor passes
+ *  translateUiString. */
+export function fillBuildNote(parts: BuildNotePart[], translate: (source: string) => string = (s) => s): string {
+  return parts.map((part) => {
+    const values: Record<string, string> = { ...part.tokens };
+    for (const [token, source] of Object.entries(part.sourceTokens ?? {})) values[token] = translate(source);
+    return Object.entries(values).reduce((text, [token, value]) => text.split(token).join(value), translate(part.text));
+  }).join(' ');
+}
+
+/**
  * Build a budget GROUNDED in the audit: keep essentials at roughly what they
  * actually cost, trim excess discretionary toward a savings floor, and only
  * scale everything down if the person is already spending beyond their income.
- * Returns the same StashBudgetResponse shape the rest of the app persists.
+ * Returns the same StashBudgetResponse shape the rest of the app persists, plus
+ * the advice as translatable sentences (`advice` is the English fill).
  */
 export function buildBudgetFromAudit(
   audit: SpendingAudit,
   opts: BudgetBuildOptions = {},
-): StashBudgetResponse {
+): StashBudgetResponse & { adviceParts: BuildNotePart[] } {
   const sym = opts.currencySymbol ?? '';
   const ccy = opts.currencyCode ?? 'GBP';
   const minorFactor = currencyMinorUnitFactor(ccy);
@@ -758,43 +811,46 @@ export function buildBudgetFromAudit(
   const pct = (n: number) => Math.round((n / denom) * 100);
 
   const fmt = (n: number) => `${sym}${money(n).toLocaleString()}`;
-  const confidenceLabel = audit.confidence === 'high'
-    ? 'high confidence'
-    : audit.confidence === 'medium'
-      ? 'growing confidence'
-      : 'early estimate';
-  let advice = `Built from ${audit.monthsCovered} month${audit.monthsCovered === 1 ? '' : 's'} and ${audit.transactionCount} purchases (${confidenceLabel}). `;
+  const N = BUILD_FROM_SPENDING_NOTES;
+  const parts: BuildNotePart[] = [{
+    text: audit.monthsCovered === 1 ? N.builtFromOneMonth : N.builtFromMonths,
+    tokens: { '{months}': String(audit.monthsCovered), '{count}': String(audit.transactionCount) },
+    sourceTokens: { '{confidence}': BUILD_CONFIDENCE_LABELS[audit.confidence] },
+  }];
   const committedTotal = Object.values(committed).reduce((sum, n) => sum + n, 0);
   const leftOver = income > 0 ? money(income - needsTotal - wantsTotal - savingsTotal) : 0;
   if (income > 0 && needsTotal + wantsTotal > income + 0.01) {
-    advice += `Your essentials and the bills you've signed up for come to about ${fmt(needsTotal + wantsTotal - income)} more than comes in, so this needs a manual review before saving.`;
+    parts.push({ text: N.overIncome, tokens: { '{amount}': fmt(needsTotal + wantsTotal - income) } });
   } else if (income <= 0) {
-    advice += 'Add a rough monthly figure for what comes in to get a safe savings target; for now this keeps the spending pattern only.';
+    parts.push({ text: N.noIncome });
   } else {
     // Needs give way too now (a limit above what was logged), so only say they
     // stay when none moved.
     const needsMoved = needsCats.some((c) => proposedBefore(c.category) - c.monthlyAvg > 0.5);
     if (!needsMoved) {
-      advice += committedTotal > 0
-        ? `Essentials and the ${fmt(committedTotal)} you've signed up for each month stay as they are. `
-        : 'Essentials stay as they are. ';
+      parts.push(committedTotal > 0
+        ? { text: N.essentialsAndCommittedStay, tokens: { '{amount}': fmt(committedTotal) } }
+        : { text: N.essentialsStay });
     } else if (committedTotal > 0) {
-      advice += `The ${fmt(committedTotal)} you've signed up for each month stays as it is. `;
+      parts.push({ text: N.committedStays, tokens: { '{amount}': fmt(committedTotal) } });
     }
     if (trimmed > 0.5) {
       const biggest = [...needsCats, ...wantsCats]
         .map((c) => ({ c, cut: proposedBefore(c.category) - c.monthlyAvg }))
         .sort((a, b) => b.cut - a.cut)[0];
-      const change = `${biggest.c.category} ${fmt(proposedBefore(biggest.c.category))} → ${fmt(biggest.c.monthlyAvg)}`;
-      advice += savingsTotal > 0.5
-        ? `To save ${fmt(savingsTotal)} a month (${pct(savingsTotal)}%), this plans about ${fmt(trimmed)} less spending; the biggest change is ${change}.`
-        : `Spending is more than what's left after essentials, so this plans about ${fmt(trimmed)} less; the biggest change is ${change}.`;
+      const change = {
+        tokens: { '{trimmed}': fmt(trimmed), '{from}': fmt(proposedBefore(biggest.c.category)), '{to}': fmt(biggest.c.monthlyAvg) },
+        sourceTokens: { '{category}': biggest.c.category },
+      };
+      parts.push(savingsTotal > 0.5
+        ? { text: N.trimToSave, ...change, tokens: { ...change.tokens, '{amount}': fmt(savingsTotal), '{pct}': String(pct(savingsTotal)) } }
+        : { text: N.trimOverspend, ...change });
       if (savingsTotal + 0.5 < savingsTarget) {
-        advice += ` That is a first step toward saving ${fmt(savingsTarget)} a month.`;
+        parts.push({ text: N.firstStep, tokens: { '{amount}': fmt(savingsTarget) } });
       }
     } else {
-      advice += `Your spending already fits with ${fmt(savingsTotal)} saved (${pct(savingsTotal)}%).`;
-      if (leftOver >= 1) advice += ` That leaves ${fmt(leftOver)} a month spare: keep it as a buffer or move it to a goal.`;
+      parts.push({ text: N.fits, tokens: { '{amount}': fmt(savingsTotal), '{pct}': String(pct(savingsTotal)) } });
+      if (leftOver >= 1) parts.push({ text: N.spare, tokens: { '{amount}': fmt(leftOver) } });
     }
   }
 
@@ -802,7 +858,8 @@ export function buildBudgetFromAudit(
     needs: { amount: needsTotal, percentage: pct(needsTotal), breakdown: needsBreakdown },
     wants: { amount: wantsTotal, percentage: pct(wantsTotal), breakdown: wantsBreakdown },
     savings: { amount: savingsTotal, percentage: pct(savingsTotal), breakdown: savingsBreakdown },
-    advice,
+    advice: fillBuildNote(parts),
+    adviceParts: parts,
   };
 }
 

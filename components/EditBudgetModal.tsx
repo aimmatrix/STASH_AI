@@ -9,7 +9,7 @@ import { formatMoney, roundMoney, type CurrencyCode } from '../constants/Currenc
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
 import { loadCommittedMonthly } from '../lib/budgetCommitments';
-import { auditSpending, bucketForCategory, buildBudgetFromAudit, budgetToCategoryLimits, type AuditTransaction, type Bucket } from '../lib/spendingAudit';
+import { auditSpending, bucketForCategory, buildBudgetFromAudit, budgetToCategoryLimits, BUILD_FROM_SPENDING_NOTES, fillBuildNote, type AuditTransaction, type Bucket, type BuildNotePart } from '../lib/spendingAudit';
 import { canonicalizeBudgetCategory, canonicalizeTransactionCategory, isCanonicalBudgetCategory, splitBudgetBySpendable } from '../lib/budgetCategories';
 import { weeklyFromMonthly } from '../lib/budgetPeriod';
 import { computeMonthlyGoalContribution, type GoalLite } from '../lib/budgetRestructure';
@@ -79,7 +79,9 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
     const [saving, setSaving] = useState(false);
     const [building, setBuilding] = useState(false);
     const [monthlyIncome, setMonthlyIncome] = useState(0);
-    const [auditNote, setAuditNote] = useState<string | null>(null);
+    // Build from spending's note as translatable sentences, or a rebalance
+    // rationale the card already translated.
+    const [auditNote, setAuditNote] = useState<BuildNotePart[] | string | null>(null);
     // True once "Build from spending" has actually rewritten the form. Drives the
     // CTA's applied state (and moves the advice text inside the card).
     const [builtFromSpending, setBuiltFromSpending] = useState(false);
@@ -328,13 +330,15 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
             });
 
             if (!audit.hasData) {
-                setAuditNote('No spending history yet. Log or import some transactions, then try again.');
+                setAuditNote([{ text: BUILD_FROM_SPENDING_NOTES.noHistory }]);
                 return;
             }
 
             const hasExistingPlan = Object.values(categoryLimits).some((amount) => Number(amount) > 0);
             if (!audit.hasSufficientData && !hasExistingPlan) {
-                setAuditNote(`I need a little more history before replacing your budget safely. You have ${audit.transactionCount} tracked purchase${audit.transactionCount === 1 ? '' : 's'}; keep logging and try again after a few weeks.`);
+                setAuditNote([audit.transactionCount === 1
+                    ? { text: BUILD_FROM_SPENDING_NOTES.needMoreHistoryOne }
+                    : { text: BUILD_FROM_SPENDING_NOTES.needMoreHistory, tokens: { '{count}': String(audit.transactionCount) } }]);
                 return;
             }
 
@@ -365,7 +369,7 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
             // cost less than they do. Keep the existing form and explain the gap.
             // Signed-up bills are never cut, so they can push a plan past income too.
             if (audit.income > 0 && budget.needs.amount + budget.wants.amount > audit.income + 0.01) {
-                setAuditNote(budget.advice);
+                setAuditNote(budget.adviceParts);
                 return;
             }
 
@@ -374,11 +378,11 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
             const next: Record<string, number> = {};
             CATEGORIES.forEach(c => { next[c.name] = roundMoney(limits[c.name] ?? 0, currencyCode); });
             setCategoryLimits(next);
-            setAuditNote(budget.advice);
+            setAuditNote(budget.adviceParts);
             setBuiltFromSpending(true);
         } catch (e) {
             console.error('[EditBudget] build from spending failed', e);
-            setAuditNote('Could not analyse your spending right now. Please try again.');
+            setAuditNote([{ text: BUILD_FROM_SPENDING_NOTES.failed }]);
         } finally {
             setBuilding(false);
         }
@@ -541,6 +545,10 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
         );
     };
 
+    // Filled after translation: a note with amounts in it never matches a key.
+    const auditNoteText = auditNote === null ? null
+        : typeof auditNote === 'string' ? auditNote : fillBuildNote(auditNote, translateUiString);
+
     return (
         <Modal
             visible={visible}
@@ -671,8 +679,8 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
                                     onPress={handleBuildFromSpending}
                                     disabled={building}
                                     accessibilityRole="button"
-                                    accessibilityLabel="Build budget from my recent spending"
-                                    accessibilityHint="Audits up to 12 months of transactions and fills in realistic category limits with a savings target"
+                                    accessibilityLabel={translateUiString('Build budget from my recent spending')}
+                                    accessibilityHint={translateUiString('Audits up to 12 months of transactions and fills in realistic category limits with a savings target')}
                                 >
                                     <View style={styles.buildIconTile}>
                                         <Sparkles size={17} color={C.emeraldLight} />
@@ -682,8 +690,8 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
                                             {builtFromSpending ? 'Budget built from your spending' : 'Build from spending'}
                                         </Text>
                                         <Text style={styles.buildBody}>
-                                            {builtFromSpending && auditNote
-                                                ? auditNote
+                                            {builtFromSpending && auditNoteText
+                                                ? auditNoteText
                                                 : 'Stash sets each category from how you actually spend — takes a second.'}
                                         </Text>
                                     </View>
@@ -702,9 +710,9 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
                                     enough history", a restructure rationale) keeps
                                     its own card — the CTA above must not claim the
                                     form changed when it didn't. */}
-                                {auditNote && !builtFromSpending ? (
-                                    <View style={styles.noteCard} accessible accessibilityLabel={auditNote}>
-                                        <Text style={styles.noteText}>{auditNote}</Text>
+                                {auditNoteText && !builtFromSpending ? (
+                                    <View style={styles.noteCard} accessible accessibilityLabel={auditNoteText}>
+                                        <Text style={styles.noteText}>{auditNoteText}</Text>
                                     </View>
                                 ) : null}
 

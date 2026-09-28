@@ -145,7 +145,12 @@ export function forecastMonthlySpending(observations: MonthlySpendingObservation
     const dispersion = median(points.slice(-6).map(p => Math.abs(p.y - level(points))));
     // A practical uncertainty band, not a calibrated statistical guarantee.
     const width = Math.max(expected * (points.length < 6 ? 0.25 : 0.1), (error ?? dispersion) * 2, 0.001);
-    const confidence: SpendingForecast['confidence'] = !fresh || contiguous.length < 3 ? 'low'
+    // A level or trend model that misses by more than it predicts has not
+    // learned the category (a falling trend clamped to £0 with a £68 average
+    // miss read as "medium"). Seasonal models are exempt, as in the client's
+    // expectedAmount: outside the peak their average miss includes the spikes.
+    const missesMoreThanItSays = method !== 'seasonal' && error !== null && error > expected;
+    const confidence: SpendingForecast['confidence'] = !fresh || contiguous.length < 3 || missesMoreThanItSays ? 'low'
         : errors.length >= 6 && (error ?? Infinity) <= Math.max(expected * 0.15, 0.001) ? 'high' : 'medium';
     if (!Number.isFinite(expected) || !Number.isFinite(width)) return null;
     const [expectedAmount, lowerAmount, upperAmount] = [expected, expected - width, expected + width].map(money);
