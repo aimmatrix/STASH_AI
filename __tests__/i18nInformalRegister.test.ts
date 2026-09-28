@@ -21,7 +21,6 @@ import { FORMAL, turkishSizCommands, type Lang } from './helpers/informalRegiste
 /** English source (or `t:<key>`) → why the formal-looking word is right there. */
 const FR_ALLOWED: Record<string, string> = {
     "They had already requested you — now you're friends.": 'plural: the two of you',
-    'Save money together on Stash AI — invite a friend to a shared goal and you both get 14 days of Pro, free. 🤝': 'plural: the user and the friend each get Pro',
     'You and a friend each get 14 days of Pro free when they join.': 'plural verb: "toi et un ami" is the subject',
     "Invite applied — you'll both get 14 days of Pro 🎉": 'plural: the user and the friend each get Pro',
     "Join Stash AI and you'll both get 14 days of Pro, free.": 'plural: the user and the friend each get Pro',
@@ -31,7 +30,6 @@ const FR_ALLOWED: Record<string, string> = {
     "Invite a friend to save towards a goal together — you'll both get 14 days of Pro, free.": 'plural: the user and the friend each get Pro',
     'Invite a friend, both get Pro': 'plural: "pour vous deux"',
     'Student? Invite friends and you each get STASH Pro free — built for getting money-smart early.': 'plural: the user and the friend each get Pro',
-    'You + 2 family members get Pro': 'plural verb: "toi + 2 membres" is the subject',
     'You are already friends.': 'plural: the two of you',
     'Weekly squad special — all of you in one photo, 120 pts. Find it in Today.': 'plural: "vous tous", the whole squad',
     'You are already family.': 'plural: the two of you',
@@ -76,7 +74,6 @@ const NL_ALLOWED: Record<string, string> = {};
 const TR_ALLOWED: Record<string, string> = {
     "They had already requested you — now you're friends.": 'plural: the two of you',
     "You'll no longer share goals or split bills together. This can't be undone.": 'plural: the two of you stop sharing',
-    'Save money together on Stash AI — invite a friend to a shared goal and you both get 14 days of Pro, free. 🤝': 'plural: the user and the friend each get Pro',
     'You and a friend each get 14 days of Pro free when they join.': 'plural verb: "sen ve arkadaşın" is the subject',
     "Invite applied — you'll both get 14 days of Pro 🎉": 'plural: the user and the friend each get Pro',
     "Join Stash AI and you'll both get 14 days of Pro, free.": 'plural: the user and the friend each get Pro',

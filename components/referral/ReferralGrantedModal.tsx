@@ -10,6 +10,8 @@ interface Props {
     visible: boolean;
     payload: ReferralGrantedPayload | null;
     onDismiss: () => void;
+    /** Trial invitation only: open the paywall on the store free trial. */
+    onStartTrial?: () => void;
 }
 
 function formatProUntil(iso: string): string {
@@ -24,13 +26,23 @@ function formatProUntil(iso: string): string {
     }
 }
 
-export function ReferralGrantedModal({ visible, payload, onDismiss }: Props) {
+export function ReferralGrantedModal({ visible, payload, onDismiss, onStartTrial }: Props) {
     if (!payload) return null;
 
-    const dateLabel = formatProUntil(payload.proUntil);
-    const title = translateUiString("You've unlocked {days} days of Pro 🎉 — until {date}")
-        .replace('{days}', String(payload.rewardDays))
-        .replace('{date}', dateLabel);
+    // Since 2026-09-28 the referee's reward is the store free trial (card up
+    // front, nothing charged until it ends), not server-granted Pro.
+    const isTrial = payload.kind === 'trial';
+    const title = payload.kind === 'trial'
+        ? translateUiString('Your friend sent you a free week of Pro 🎁')
+        : translateUiString("You've unlocked {days} days of Pro 🎉 — until {date}")
+            .replace('{days}', String(payload.rewardDays))
+            .replace('{date}', formatProUntil(payload.proUntil));
+    const body = payload.kind === 'trial'
+        ? translateUiString("Start your {days}-day free trial. You won't be charged until it ends, and you can cancel any time before then.")
+            .replace('{days}', String(payload.trialDays))
+        : translateUiString('Your friend gets their Pro days once you log your first expense.');
+    const primaryLabel = isTrial ? translateUiString('Start my free week') : translateUiString('Awesome');
+    const onPrimary = isTrial && onStartTrial ? onStartTrial : onDismiss;
 
     return (
         <ScreenOverlay visible={visible} animationType="fade" onRequestClose={onDismiss}>
@@ -51,17 +63,15 @@ export function ReferralGrantedModal({ visible, payload, onDismiss }: Props) {
                     </View>
 
                     <Text style={styles.title}>{title}</Text>
-                    <Text style={styles.body}>
-                        {translateUiString('Your friend gets their Pro days once you log your first expense.')}
-                    </Text>
+                    <Text style={styles.body}>{body}</Text>
 
                     <Pressable
                         style={styles.primaryBtn}
-                        onPress={onDismiss}
+                        onPress={onPrimary}
                         accessibilityRole="button"
-                        accessibilityLabel={translateUiString('Awesome')}
+                        accessibilityLabel={primaryLabel}
                     >
-                        <Text style={styles.primaryBtnText}>{translateUiString('Awesome')}</Text>
+                        <Text style={styles.primaryBtnText}>{primaryLabel}</Text>
                     </Pressable>
                 </View>
             </View>

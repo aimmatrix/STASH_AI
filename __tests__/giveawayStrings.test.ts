@@ -77,7 +77,7 @@ const ENGLISH_KEYS = [
     "shared device",
     "via",
     "{k} friends credited",
-    "I'm in the Stash AI back-to-school giveaway — a MacBook Neo, and every day you log a spend is a ticket. Join with my link and we both get 14 days of Pro, free. 🎒",
+    "I'm in the Stash AI back-to-school giveaway — a MacBook Neo, and every day you log a spend is a ticket. Join with my link and get a free week of Pro. 🎒",
     "Join the Stash AI MacBook Neo giveaway",
     "The giveaway is open to ages {n}+.",
     "Entries have closed.",

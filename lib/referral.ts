@@ -2,9 +2,14 @@
 //
 // Referral loop (growth plan #6). A user shares an invite link carrying their
 // referral_code (?ref=CODE on the add-friend deep link), or the friend types
-// the code on the sign-up screen. Option A (2026-09-17):
-//   · redeem_referral() grants the REFEREE 14 days of Pro at SIGN-UP (flushed
-//     at app root on sign-in and again at onboarding completion);
+// the code on the sign-up screen.
+//   · redeem_referral() LINKS the REFEREE to the referrer at sign-up (flushed
+//     at app root on sign-in and again at onboarding completion). Since
+//     2026-09-28 it grants no Pro: the referee is invited to the normal 7-day
+//     store free trial, which takes a card / Apple Pay / Google Pay up front
+//     and charges nothing until the trial ends (status 'linked'). A server
+//     still on the 2026-09-17 function answers 'granted' with 14 days of Pro;
+//     that path is kept so client and migration can ship in either order.
 //   · claim_referrer_reward() grants the REFERRER their tiered days (14/7/7,
 //     cap 3) on the referee's first ACTIVATION value-moment (first logged
 //     expense / Atlas / Solon / goal) — the only reward worth gating.
@@ -41,7 +46,18 @@ const UNSEEN_REFERRAL_FAILED_PREFIX = 'unseen:referral_failed:';
 export type ReferralContext = 'profile' | 'share_card' | 'friends' | 'goal_completed' | 'summer_today' | 'giveaway';
 export type ReferralCaptureSource = 'deeplink' | 'typed';
 
-export type ReferralGrantedPayload = { proUntil: string; rewardDays: number };
+/**
+ * What the referee's redemption earned. 'trial' = the free-week invitation
+ * (no Pro granted; the paywall's store trial is the reward). 'pro' = the
+ * legacy server grant. Payloads persisted by older builds have no `kind` and
+ * read as 'pro'.
+ */
+export type ReferralGrantedPayload =
+  | { kind: 'trial'; trialDays: number }
+  | { kind: 'pro'; proUntil: string; rewardDays: number };
+
+/** Length of the store free trial the referee is invited to (ASC + Play). */
+export const REFERRAL_TRIAL_DAYS = 7;
 export type ReferralFailureReason = 'not_eligible' | 'invalid';
 export type ReferralFailedPayload = { reason: ReferralFailureReason };
 
@@ -117,8 +133,13 @@ export async function consumeUnseenReferralGrant(): Promise<ReferralGrantedPaylo
     const raw = await AsyncStorage.getItem(UNSEEN_REFERRAL_GRANTED_KEY);
     if (!raw) return null;
     await AsyncStorage.removeItem(UNSEEN_REFERRAL_GRANTED_KEY);
-    const parsed = JSON.parse(raw) as ReferralGrantedPayload;
-    if (parsed?.proUntil && typeof parsed.rewardDays === 'number') return parsed;
+    const parsed = JSON.parse(raw) as Record<string, unknown> | null;
+    if (parsed?.kind === 'trial' && typeof parsed.trialDays === 'number') {
+      return { kind: 'trial', trialDays: parsed.trialDays };
+    }
+    if (typeof parsed?.proUntil === 'string' && typeof parsed.rewardDays === 'number') {
+      return { kind: 'pro', proUntil: parsed.proUntil, rewardDays: parsed.rewardDays };
+    }
   } catch {
     // ignore corrupt payload
   }
@@ -242,8 +263,9 @@ const REFERRER_CLAIMED_PREFIX = 'referral:referrer_claimed:';
 /**
  * Redeem a pending referral for the signed-in user. Runs at sign-in (app-root
  * flush) and at onboarding completion; safe to call repeatedly (cheap no-op
- * when there's no pending code). The referee's 14 days land immediately; the
- * referrer's reward waits for the referee's first activation
+ * when there's no pending code). The referee is invited to the store free
+ * trial ('linked'), or on a not-yet-migrated server gets the legacy 14 days
+ * ('granted'); the referrer's reward waits for the referee's first activation
  * (claimReferrerRewardOnce). A transient failure keeps the code for a retry.
  */
 export async function redeemPendingReferral(): Promise<void> {
@@ -302,6 +324,14 @@ export async function redeemPendingReferral(): Promise<void> {
       return;
     }
 
+    if (status === 'linked') {
+      const trialDays = Number(row?.trial_days ?? REFERRAL_TRIAL_DAYS) || REFERRAL_TRIAL_DAYS;
+      Analytics.referralRedeemed({ reward_days: 0, referrer_rewarded: false, source });
+      setPersonProps({}, { acquisition_source: 'referral' });
+      await emitReferralGranted({ kind: 'trial', trialDays });
+      return;
+    }
+
     if (status === 'granted') {
       const proUntil = typeof row?.pro_until === 'string'
         ? row.pro_until
@@ -314,7 +344,7 @@ export async function redeemPendingReferral(): Promise<void> {
       // sets 'creator' outright) wins, as in scripts/metrics/uk_activation_week1.sql.
       // No acquisition_source at all reads as organic.
       setPersonProps({}, { acquisition_source: 'referral' });
-      await emitReferralGranted({ proUntil, rewardDays });
+      await emitReferralGranted({ kind: 'pro', proUntil, rewardDays });
     }
   } finally {
     _redeemInFlight = false;
@@ -417,7 +447,7 @@ async function usernameForShare(username: string | null | undefined): Promise<st
 
 /**
  * Share a referral invite. Leads with the "invite a friend to a shared goal"
- * value prop + the mutual 14-day Pro reward, and embeds the link in the message
+ * value prop + the friend's free week of Pro, and embeds the link in the message
  * body (iOS Share.share can drop the `url` field). Used by the profile invite
  * row, the share-card sheet's link action, the friends invite button, and the
  * goal-completion celebration.
@@ -438,7 +468,7 @@ export async function shareInvite(
   const { webLink } = buildAddFriendLinks(shareUsername, code);
 
   const lead = translateUiString(
-    'Save money together on Stash AI — invite a friend to a shared goal and you both get 14 days of Pro, free. \u{1F91D}',
+    'Save money together on Stash AI — invite a friend to a shared goal and they get a free week of Pro. \u{1F91D}',
   );
   const title = translateUiString('Invite a friend to Stash AI');
   const codeLine = code
@@ -487,7 +517,7 @@ export async function shareSummerInvite(): Promise<void> {
 
   const { webLink } = buildAddFriendLinks(username, code);
   const lead = translateUiString(
-    "I'm doing the Stash AI Summer Challenge — daily challenges on a budget, real prizes. Join me and we both get 14 days of Pro, free. ☀️",
+    "I'm doing the Stash AI Summer Challenge — daily challenges on a budget, real prizes. Join me and get a free week of Pro. ☀️",
   );
   const title = translateUiString('Join the Stash AI Summer Challenge');
   const codeLine = code
@@ -532,7 +562,7 @@ export async function shareGiveawayInvite(): Promise<void> {
 
   const { webLink } = buildAddFriendLinks(username, code);
   const lead = translateUiString(
-    "I'm in the Stash AI back-to-school giveaway — a MacBook Neo, and every day you log a spend is a ticket. Join with my link and we both get 14 days of Pro, free. 🎒",
+    "I'm in the Stash AI back-to-school giveaway — a MacBook Neo, and every day you log a spend is a ticket. Join with my link and get a free week of Pro. 🎒",
   );
   const title = translateUiString('Join the Stash AI MacBook Neo giveaway');
   const codeLine = code

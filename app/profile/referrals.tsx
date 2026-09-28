@@ -87,7 +87,7 @@ export default function ReferralsScreen() {
             </View>
 
             <View style={styles.content}>
-                <Text style={styles.note}>Your friend gets 14 days of Pro when they join. You get yours once they log their first expense.</Text>
+                <Text style={styles.note}>Your friend gets a free week of Pro to try when they join. You get your Pro days once they log their first expense.</Text>
 
                 <View style={styles.card}>
                     <View style={[styles.row, styles.rowDivider]}>

@@ -11,6 +11,7 @@ import {
 } from '../../lib/referral';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { ReferralGrantedModal } from './ReferralGrantedModal';
+import { useProStatus } from '../../context/ProStatusContext';
 
 function failureMessage(reason: ReferralFailureReason): string {
     switch (reason) {
@@ -41,6 +42,12 @@ export function ReferralGrantedHost() {
         setGrantVisible(false);
         setGrantPayload(null);
     }, []);
+
+    const { openPaywall } = useProStatus();
+    const startTrial = useCallback(() => {
+        dismissGrant();
+        openPaywall('referral');
+    }, [dismissGrant, openPaywall]);
 
     useEffect(() => {
         let alive = true;
@@ -82,6 +89,7 @@ export function ReferralGrantedHost() {
                 visible={grantVisible}
                 payload={grantPayload}
                 onDismiss={dismissGrant}
+                onStartTrial={startTrial}
             />
             {failureBanner ? (
                 <View style={styles.failureBanner} pointerEvents="none">

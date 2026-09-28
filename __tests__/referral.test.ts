@@ -148,7 +148,7 @@ describe('redeemPendingReferral', () => {
     supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'u1' } } });
     supabase.rpc.mockResolvedValue({ data: granted, error: null });
 
-    const grants: Array<{ proUntil: string; rewardDays: number }> = [];
+    const grants: unknown[] = [];
     const unsub = onReferralGranted((p) => grants.push(p));
 
     await redeemPendingReferral();
@@ -161,8 +161,49 @@ describe('redeemPendingReferral', () => {
     expect((require('../lib/analytics') as { setPersonProps: jest.Mock }).setPersonProps)
       .toHaveBeenCalledWith({}, { acquisition_source: 'referral' });
     // The modal shows the expiry the SERVER wrote, not one the client invented.
-    expect(grants).toEqual([{ proUntil: '2026-07-16T12:00:00.000Z', rewardDays: 14 }]);
+    expect(grants).toEqual([{ kind: 'pro', proUntil: '2026-07-16T12:00:00.000Z', rewardDays: 14 }]);
     expect(await AsyncStorage.getItem(PENDING_KEY)).toBeNull();
+  });
+
+  it("a 'linked' redemption (2026-09-28 server) invites the referee to the store trial and grants nothing", async () => {
+    await AsyncStorage.setItem(PENDING_KEY, 'ABCD2345');
+    await AsyncStorage.setItem('pending:referral_source', 'deeplink');
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'u1' } } });
+    supabase.rpc.mockResolvedValue({
+      data: { ok: true, status: 'linked', reward_days: 0, trial_days: 7, referrer_rewarded: false, referrer_pending: true },
+      error: null,
+    });
+
+    const grants: unknown[] = [];
+    const unsub = onReferralGranted((p) => grants.push(p));
+    await redeemPendingReferral();
+    unsub();
+
+    expect(grants).toEqual([{ kind: 'trial', trialDays: 7 }]);
+    // No Pro landed, so there is no server grant to re-read.
+    expect(invalidateServerGrantCache).not.toHaveBeenCalled();
+    expect(Analytics.referralRedeemed).toHaveBeenCalledWith({ reward_days: 0, referrer_rewarded: false, source: 'deeplink' });
+    expect((require('../lib/analytics') as { setPersonProps: jest.Mock }).setPersonProps)
+      .toHaveBeenCalledWith({}, { acquisition_source: 'referral' });
+    expect(await AsyncStorage.getItem(PENDING_KEY)).toBeNull();
+  });
+
+  it('persists the trial invitation for the next host mount when nothing is listening', async () => {
+    await AsyncStorage.setItem(PENDING_KEY, 'ABCD2345');
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'u1' } } });
+    supabase.rpc.mockResolvedValue({ data: { ok: true, status: 'linked', trial_days: 7 }, error: null });
+
+    await redeemPendingReferral();
+
+    const { consumeUnseenReferralGrant } = require('../lib/referral');
+    await expect(consumeUnseenReferralGrant()).resolves.toEqual({ kind: 'trial', trialDays: 7 });
+    await expect(consumeUnseenReferralGrant()).resolves.toBeNull();
+  });
+
+  it('replays a legacy persisted grant (no kind) as a Pro grant', async () => {
+    await AsyncStorage.setItem('unseen:referral_granted', JSON.stringify({ proUntil: '2026-10-01T00:00:00.000Z', rewardDays: 14 }));
+    const { consumeUnseenReferralGrant } = require('../lib/referral');
+    await expect(consumeUnseenReferralGrant()).resolves.toEqual({ kind: 'pro', proUntil: '2026-10-01T00:00:00.000Z', rewardDays: 14 });
   });
 
   it('clears the pending code on a terminal "already_redeemed" result', async () => {
