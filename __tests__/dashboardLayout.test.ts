@@ -94,17 +94,15 @@ describe('resolveOrder', () => {
     expect(result).toEqual(DEFAULT_WIDGET_ORDER);
   });
 
-  // Canonical head of the default order after the 2026-09-05 spine pass:
-  // aiWhisper → solonCall. Runway used to sit between them; it is now the
-  // FIXED hero card rendered directly under the balance header for every
-  // income mode (fixedHero in lib/dashboardWidgets), so it is not orderable
-  // and must never appear in a resolved order.
-  it('leads with aiWhisper → solonCall for an empty saved order, with no runway', () => {
+  // Runway is the FIXED hero card rendered directly under the balance header
+  // for every income mode (fixedHero in lib/dashboardWidgets), so it is not
+  // orderable and must never appear in a resolved order. solonCall was retired
+  // from the dashboard on 2026-09-28.
+  it('leads with aiWhisper for an empty saved order, with no runway or solonCall', () => {
     const result = resolveOrder([]);
-    const aiIdx = result.indexOf('aiWhisper');
-    expect(aiIdx).toBeGreaterThanOrEqual(0);
-    expect(result.indexOf('solonCall')).toBe(aiIdx + 1);
+    expect(result[0]).toBe('aiWhisper');
     expect(result).not.toContain('runway');
+    expect(result).not.toContain('solonCall');
   });
 
   // The whole point of the spine pass: an ALREADY-CUSTOMISED user gets the
@@ -119,19 +117,16 @@ describe('resolveOrder', () => {
     expect(result).toEqual(DEFAULT_WIDGET_ORDER);
   });
 
-  it('inserts solonCall into its canonical slot for a legacy saved order missing it', () => {
-    // Simulate a saved order from before solonCall existed: every canonical id
-    // EXCEPT solonCall, in canonical order.
-    const legacy = DEFAULT_WIDGET_ORDER.filter(
-      (id) => id !== 'solonCall',
-    ) as DashboardWidgetId[];
-    expect(legacy).not.toContain('solonCall');
+  it('inserts a newer widget into its canonical slot for a legacy saved order missing it', () => {
+    // Simulate a saved order from before the second canonical widget existed:
+    // every canonical id EXCEPT that one, in canonical order.
+    const added = DEFAULT_WIDGET_ORDER[1];
+    const legacy = DEFAULT_WIDGET_ORDER.filter((id) => id !== added) as DashboardWidgetId[];
+    expect(legacy).not.toContain(added);
 
     const result = resolveOrder(legacy);
-    const aiIdx = result.indexOf('aiWhisper');
-    const solonIdx = result.indexOf('solonCall');
-    // Reappears in its canonical slot directly after aiWhisper, not appended.
-    expect(solonIdx).toBe(aiIdx + 1);
+    // Reappears in its canonical slot, not appended.
+    expect(result.indexOf(added)).toBe(1);
     expect(result.length).toBe(DEFAULT_WIDGET_ORDER.length);
   });
 });
@@ -140,7 +135,7 @@ describe('resolveOrder', () => {
 
 describe('sanitizeHidden', () => {
   it('passes through valid hidden ids unchanged', () => {
-    const input: DashboardWidgetId[] = ['categoryBudgets', 'topGoal', 'solonCall'];
+    const input: DashboardWidgetId[] = ['categoryBudgets', 'topGoal', 'aiWhisper'];
     const result = sanitizeHidden(input);
     expect(result).toEqual(input);
   });

@@ -16,9 +16,8 @@
 //
 // Visibility is owned by the dashboard layout (widget id 'family', pinned — see
 // lib/dashboardWidgets.ts), NOT by a private AsyncStorage key: family is
-// optional, so it hides and comes back from the Customize dashboard screen like
-// every other widget. The X here is a shortcut to that same switch, handed in
-// as `onHide` — this component never persists anything itself.
+// optional, so its X hides it through the layout's hidden set, handed in as
+// `onHide` — this component never persists anything itself.
 //
 // Self-gating, inherited verbatim from the two cards it replaces:
 //   - Any query error at all → render NOTHING. A dead-end teaser shown to every
@@ -152,8 +151,7 @@ function categoryLabel(categories: Record<string, number> | undefined): string |
 export interface FamilyHubCardProps {
     /**
      * Hide the card for good — wired to the dashboard layout's setHidden for the
-     * pinned 'family' widget. Omit it and the X isn't rendered at all (the
-     * Customize dashboard screen is then the only way to hide the card).
+     * pinned 'family' widget. Omit it and the X isn't rendered at all.
      */
     onHide?: () => void;
 }
@@ -371,7 +369,7 @@ export const FamilyHubCard = React.memo(function FamilyHubCard({ onHide }: Famil
     const handleDismissPress = () => {
         Alert.alert(
             translateUiString('Hide Family?'),
-            translateUiString('You can bring it back anytime from Customize dashboard.'),
+            undefined,
             [
                 { text: translateUiString('Cancel'), style: 'cancel' },
                 {

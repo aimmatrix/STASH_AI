@@ -214,7 +214,6 @@ describe('dashboard stack alignment', () => {
     const OWN_CARD_STYLES = [
         'components/dashboard/QuietCard.tsx',
         'components/CategoryBudgetProgress.tsx',
-        'components/SolonCallCard.tsx',
         'components/FirstWinsCard.tsx',
         'components/IncomeModeCatchUpCard.tsx',
         'components/GetMoneyCard.tsx',
@@ -251,9 +250,6 @@ describe('quiet card strings', () => {
         'Your budget is ready',
         '1 change',
         '{count} changes',
-        'Arrange your dashboard',
-        'Hide or reorder your cards.',
-        'Edit dashboard',
     ];
     const LANGS = ['ar', 'de', 'fr', 'es', 'it', 'nl', 'tr'] as const;
 

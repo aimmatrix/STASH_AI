@@ -104,11 +104,6 @@ describe('Home quiet first days (D5): each guard sits before its stamp', () => {
         expect(giveaway.body).toContain('setGiveawayCardVisible(true)');
         expect(giveaway.deps).toContain('inQuietDays');
     });
-
-    it('dashboard hints wait (enabled:false is never marked seen)', () => {
-        expect(HOME).toMatch(/useFeatureNudge\(NUDGE_KEYS\.dashboardEditHint, \{[^}]*enabled: !inQuietDays,/);
-        expect(HOME).toMatch(/useFeatureNudge\(NUDGE_KEYS\.heroColourHintV1, \{[^}]*enabled: [^,}]*&& !inQuietDays,/);
-    });
 });
 
 describe('first visit: no welcome hero, no walkthrough', () => {
@@ -168,7 +163,7 @@ describe('notification pre-prompt eligibility', () => {
 describe('one primary action until the check-in (plan S4)', () => {
     it('hides the Add expense button while a plan student\'s check-in is due', () => {
         expect(HOME).toContain('onCheckInDueChange={setPlanCheckInDue}');
-        expect(HOME).toContain('{!editMode && !planCheckInDue && (');
+        expect(HOME).toContain('{!planCheckInDue && (');
     });
 
     it('the balance row on the hero opens the daily check-in, not a second balance sheet', () => {

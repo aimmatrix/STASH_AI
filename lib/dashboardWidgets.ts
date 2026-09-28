@@ -143,6 +143,9 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
   },
   {
     id: 'solonCall',
+    // Removed from the dashboard 28 Sep 2026 (owner call). The call itself
+    // still opens from Solon flags, Siri and the app-security method setting.
+    retired: true,
     title: 'Call Solon',
     description: 'A one-tap voice call with Solon to talk through a purchase before you buy.',
     icon: Phone,

@@ -114,8 +114,7 @@ describe('dashboard auto-presented prompts never use a transparent native Modal'
         // ProPaywallModal is the one that will NEVER be here, and the reason is
         // not its mounts: an in-tree overlay cannot rise above a native modal or
         // a `presentation: 'modal'` route, and the paywall is raised from inside
-        // both (components/DashboardCustomizeModal.tsx:258 is a pageSheet;
-        // app/solon-call.tsx is itself a modal route). It also outranks the
+        // one (app/solon-call.tsx is itself a modal route). It also outranks the
         // splash (zIndex 999) and the Face ID lock, so it would paint over them.
         // It stays a native Modal deliberately — see
         // claude/paywall-root-mount-blocked for the refactor that proved it.

@@ -48,14 +48,6 @@ export const NUDGE_KEYS = {
     // Stash?"). Shown ONCE to the activated cohort (activated ≥3 days ago).
     // DB-backed so the one-shot guarantee survives reinstalls / second devices.
     pmfSurveyV1: 'pmfSurveyV1',
-    // "Did you know you can edit your dashboard?" hint on the homepage. CTA
-    // enters the live in-place widget edit mode (remove badges + Done pill);
-    // dismiss retires it for good. One-shot like the others above.
-    dashboardEditHint: 'dashboardEditHint',
-    // "Make it yours" — points at the sliders button on the hero, where the
-    // safe-to-spend colour swatches and widget editing live. Shown once, and
-    // only while the user hasn't picked a colour yet.
-    heroColourHintV1: 'heroColourHintV1',
     // Full-screen Pro welcome celebration. Fires once when a user subscribes,
     // and is back-filled once for users who were already Pro before it shipped.
     // Unlike the tips above this is also mirrored to a device-local flag — see

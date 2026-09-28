@@ -910,8 +910,7 @@ const styles = StyleSheet.create({
         gap: 8,
         marginTop: 14,
         minHeight: 44,
-        // Matches SolonCallCard's primary button exactly so the two AI surfaces
-        // never look like different design systems.
+        // The dashboard's green primary button.
         backgroundColor: '#10B981',
         borderRadius: 12,
         paddingVertical: 13,
