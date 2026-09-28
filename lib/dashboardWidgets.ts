@@ -150,7 +150,7 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
     description: 'A one-tap voice call with Solon to talk through a purchase before you buy.',
     icon: Phone,
     // No proFeature: gating is runtime via canUseSolonCall (free users get one
-    // call in their 7-day window), NOT a static Pro lock that would hide it
+    // call, ever), NOT a static Pro lock that would hide it
     // from exactly the activation cohort we want to reach.
     defaultHidden: false,
   },

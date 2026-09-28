@@ -117,7 +117,7 @@ export default function SolonCall() {
     const insets = useSafeAreaInsets();
     const navigation = useNavigation();
     // The chat screen passes ?freeCall=1 when this is the user's one free Solon
-    // call (free user, first 7 days). The free call is a peak value moment, so
+    // call (free user, once ever). The free call is a peak value moment, so
     // on hang-up we warmly ask "Want this every day?" once (growth plan #8).
     const params = useLocalSearchParams<{ freeCall?: string }>();
     const isFreeCall = params.freeCall === '1';

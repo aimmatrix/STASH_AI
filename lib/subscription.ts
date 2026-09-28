@@ -769,17 +769,12 @@ export async function incrementAtlasCount(): Promise<void> {
 
 // ─── Solon voice call gating ─────────────────────────────────────────────────
 
-export { SOLON_FREE_WINDOW_DAYS } from './solonFreeCall';
-
 // READ-SIDE check (does NOT consume — that happens server-side in gemini-proxy
 // via consume_solon_call). Mirrors canUseAtlas(): drives the Phone button + the
 // celebratory "free call" banner. `isFreeCall` is true only for the one-time
-// free allowance (never for Pro). `resetAt` is the end of the 7-day signup
-// window while a free call is still available (so the UI can hint a deadline).
-//
-// created_at on the profile is only an OPTIMISTIC display signal here; the
-// server re-checks created_at authoritatively before allowing the brain call,
-// so a tampered client clock can't unlock anything.
+// free allowance (never for Pro). The free call is lifetime-once for an account
+// of any age (the 7-day signup window was dropped 2026-09-28), so there is no
+// deadline to hint: `resetAt` is always null, kept so call sites stay valid.
 export async function canUseSolonCall(): Promise<{
   allowed: boolean;
   isFreeCall: boolean;
@@ -793,23 +788,18 @@ export async function canUseSolonCall(): Promise<{
 
   const { data: profile } = await supabase
     .from('profiles')
-    .select('created_at, solon_free_call_used')
+    .select('solon_free_call_used')
     .eq('id', userId)
     .single();
 
   const eligibility = evaluateSolonFreeCallEligibility({
     isPro: false,
-    createdAt: profile?.created_at,
+    accountExists: !!profile,
     solonFreeCallUsed: profile?.solon_free_call_used,
   });
 
-  if (eligibility.eligible) {
-    return { allowed: true, isFreeCall: true, resetAt: eligibility.windowEnd };
-  }
-
-  // Spent, or window elapsed → only Pro unlocks Solon. resetAt stays the window
-  // end while still inside it (used up), else null.
-  return { allowed: false, isFreeCall: false, resetAt: eligibility.windowEnd };
+  // Spent → only Pro unlocks Solon.
+  return { allowed: eligibility.eligible, isFreeCall: eligibility.eligible, resetAt: null };
 }
 
 // ─── New conversation gating ─────────────────────────────────────────────────

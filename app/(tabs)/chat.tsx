@@ -359,7 +359,7 @@ export default function ChatList() {
     }, [markOpenedLocal]);
 
     // Mirror the assistant screen's gate exactly: Pro is unlimited; a free user
-    // gets ONE call in their first 7 days, else the paywall. The authoritative
+    // gets ONE call, ever, else the paywall. The authoritative
     // consume still happens server-side per voice turn.
     const startCall = useCallback(async () => {
         Haptics.selectionAsync();

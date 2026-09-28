@@ -1677,7 +1677,7 @@ export default function Chat() {
     }, [user?.id]);
 
     // Growth plan #7 — start a Solon voice call. Pro is unlimited; a free user
-    // gets ONE call in their first 7 days. canUseSolonCall() is the read-side
+    // gets ONE call, ever. canUseSolonCall() is the read-side
     // gate; the authoritative consume happens server-side (consume_solon_call in
     // gemini-proxy) per voice turn. Shared by the Phone button + the free-call
     // banner so both behave identically.

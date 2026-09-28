@@ -3,52 +3,38 @@
 // READ-SIDE eligibility for the one free Solon voice call (growth plan #7).
 // Does NOT consume — gemini-proxy calls consume_solon_call() authoritatively
 // against profiles.solon_free_call_used. Keep in lockstep with that RPC.
+//
+// Since 2026-09-28 the free call is lifetime-once for an account of any age:
+// the old 7-day signup window is gone on the server, so it is gone here too.
 
 import { supabase } from './supabase';
 
-/** Mirrors the server window in consume_solon_call / canUseSolonCall. */
-export const SOLON_FREE_WINDOW_DAYS = 7;
-export const SOLON_FREE_WINDOW_MS = SOLON_FREE_WINDOW_DAYS * 24 * 60 * 60 * 1000;
-
 export type SolonFreeCallEligibilityInput = {
   isPro: boolean;
-  createdAt: string | Date | null | undefined;
+  /** The user's profile row was read (the account exists). */
+  accountExists: boolean;
   solonFreeCallUsed: boolean | null | undefined;
-  now?: Date;
 };
 
 export type SolonFreeCallEligibility = {
   eligible: boolean;
-  windowEnd: Date | null;
 };
 
 /**
- * Pure eligibility check — free (not Pro), account younger than 7 days, call
- * not yet consumed on the server (profiles.solon_free_call_used).
+ * Pure eligibility check — free (not Pro), account exists, call not yet
+ * consumed on the server (profiles.solon_free_call_used).
  */
 export function evaluateSolonFreeCallEligibility(
   input: SolonFreeCallEligibilityInput,
 ): SolonFreeCallEligibility {
-  const { isPro, createdAt, solonFreeCallUsed, now = new Date() } = input;
-
-  if (isPro || !createdAt) {
-    return { eligible: false, windowEnd: null };
-  }
-
-  const windowEnd = new Date(new Date(createdAt).getTime() + SOLON_FREE_WINDOW_MS);
-  const withinWindow = windowEnd.getTime() > now.getTime();
-  const used = !!solonFreeCallUsed;
-
-  if (withinWindow && !used) {
-    return { eligible: true, windowEnd };
-  }
-
-  return { eligible: false, windowEnd: withinWindow ? windowEnd : null };
+  const { isPro, accountExists, solonFreeCallUsed } = input;
+  return { eligible: !isPro && accountExists && !solonFreeCallUsed };
 }
 
+/** Local session read — getUser() is a network call that returns null on any fetch failure. */
 async function getCurrentUserId(): Promise<string | null> {
-  const { data: { user } } = await supabase.auth.getUser();
-  return user?.id ?? null;
+  const { data: { session } } = await supabase.auth.getSession();
+  return session?.user?.id ?? null;
 }
 
 /**
@@ -65,13 +51,13 @@ export async function isSolonFreeCallEligible(): Promise<boolean> {
 
   const { data: profile } = await supabase
     .from('profiles')
-    .select('created_at, solon_free_call_used')
+    .select('solon_free_call_used')
     .eq('id', userId)
     .single();
 
   return evaluateSolonFreeCallEligibility({
     isPro: false,
-    createdAt: profile?.created_at,
+    accountExists: !!profile,
     solonFreeCallUsed: profile?.solon_free_call_used,
   }).eligible;
 }
