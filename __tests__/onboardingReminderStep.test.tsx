@@ -79,6 +79,7 @@ jest.mock('../lib/notificationPrePromptState', () => ({ recordPrepromptShown: je
 jest.mock('../lib/notificationService', () => ({
     registerPushToken: jest.fn(async () => true),
     cancelDailyCheckInReminder: jest.fn(async () => undefined),
+    scheduleTrialEndingReminder: jest.fn(async () => undefined),
 }));
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -93,7 +94,7 @@ import {
     syncNotificationStateToProfile,
 } from '../lib/notificationPermission';
 import { recordPrepromptShown } from '../lib/notificationPrePromptState';
-import { cancelDailyCheckInReminder, registerPushToken } from '../lib/notificationService';
+import { cancelDailyCheckInReminder, registerPushToken, scheduleTrialEndingReminder } from '../lib/notificationService';
 
 const ensureDefault = ensureDefaultLoggingReminder as jest.Mock;
 const load = loadLoggingReminder as jest.Mock;
@@ -399,5 +400,43 @@ describe('logging reminder settings screen', () => {
         expect(button.props.accessibilityState).toEqual({ disabled: true });
         await act(async () => { fireEvent.press(button); });
         expect(schedule).not.toHaveBeenCalled();
+    });
+});
+
+describe('ReminderStep after the onboarding offer started a trial', () => {
+    const trial = { days: 7, endsAt: new Date(2026, 9, 5, 12).toISOString() };
+
+    it('says Pro is on and until when, and that we will warn before the trial ends', async () => {
+        getState.mockResolvedValue('none');
+        ensureDefault.mockResolvedValue('none');
+        const { findByText, getByText } = render(<ReminderStep planSaved trial={trial} onFinish={jest.fn()} />);
+        await findByText('Pro is on');
+        getByText('Free until 5 October');
+        getByText('Allow notifications and we’ll also tell you 2 days before your free trial ends.');
+        expect(scheduleTrialEndingReminder).not.toHaveBeenCalled();
+    });
+
+    it('schedules the trial-ending push once the viewer allows notifications', async () => {
+        getState.mockResolvedValue('none');
+        ensureDefault.mockResolvedValue('none');
+        const onFinish = jest.fn();
+        const { findByText } = render(<ReminderStep planSaved trial={trial} onFinish={onFinish} />);
+        const allow = await findByText('Allow notifications');
+        await act(async () => { fireEvent.press(allow); });
+        await waitFor(() => expect(onFinish).toHaveBeenCalled());
+        expect(scheduleTrialEndingReminder).toHaveBeenCalledWith({ trialDays: 7 });
+    });
+
+    it('schedules it straight away when quiet permission can already deliver', async () => {
+        const { findByText } = render(<ReminderStep planSaved trial={trial} onFinish={jest.fn()} />);
+        await findByText('We’ll also tell you 2 days before your free trial ends.');
+        expect(scheduleTrialEndingReminder).toHaveBeenCalledWith({ trialDays: 7 });
+    });
+
+    it('shows no Pro card and schedules nothing without a trial', async () => {
+        const { findByText, queryByText } = render(<ReminderStep planSaved onFinish={jest.fn()} />);
+        await findByText('Allow notifications');
+        expect(queryByText('Pro is on')).toBeNull();
+        expect(scheduleTrialEndingReminder).not.toHaveBeenCalled();
     });
 });

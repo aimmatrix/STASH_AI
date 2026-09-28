@@ -264,6 +264,15 @@ export const Analytics = {
   onboardingReminderStep: (props: { action: 'allow' | 'not_now' | 'skipped'; state: NotificationPermissionState }) =>
     track('onboarding_reminder_step', { ...props, flow_version: ONBOARDING_FLOW_VERSION }),
 
+  // The one-plan Pro offer between saving the plan and the reminder step.
+  // `kind` = student (£3.99) or regular monthly; `skipped` carries `reason`.
+  onboardingOffer: (props: {
+    action: 'viewed' | 'start_tapped' | 'not_now' | 'skipped' | 'code_sent' | 'verified' | 'switched_to_regular' | 'purchased' | 'cancelled' | 'failed';
+    kind?: 'student' | 'regular';
+    trial_days?: number | null;
+    reason?: string;
+  }) => track('onboarding_offer', { ...props, flow_version: ONBOARDING_FLOW_VERSION }),
+
   // Income mode — `surface` is where the change was made ('onboarding' | 'profile' | 'catch_up_card').
   incomeModeChanged: (props: { from: string; to: string; surface: string }) =>
     track('income_mode_changed', props),

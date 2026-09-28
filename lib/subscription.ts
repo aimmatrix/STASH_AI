@@ -505,6 +505,20 @@ export async function readLastKnownPro(userId: string): Promise<boolean> {
 // ─── Offerings ───────────────────────────────────────────────────────────────
 
 export async function getCurrentOffering(): Promise<PurchasesOffering | null> {
+  return loadOffering({ keepStudentPackages: false });
+}
+
+/**
+ * The same offering with its student packages left in, whatever the viewer's
+ * student status. For the onboarding offer, which shows the student price
+ * BEFORE the student verifies. purchasePackage still refuses a student buy
+ * until the server says the viewer is eligible, so this cannot sell one early.
+ */
+export async function getOfferingWithStudentPackages(): Promise<PurchasesOffering | null> {
+  return loadOffering({ keepStudentPackages: true });
+}
+
+async function loadOffering({ keepStudentPackages }: { keepStudentPackages: boolean }): Promise<PurchasesOffering | null> {
   if (isExpoGo) return null;
   try {
     const offerings = await withTimeout(Purchases.getOfferings(), SYNC_NETWORK_TIMEOUT_MS, 'RC offerings');
@@ -524,7 +538,7 @@ export async function getCurrentOffering(): Promise<PurchasesOffering | null> {
         current: offerings.current,
       }));
     }
-    if (offering?.availablePackages.some(isStudentPackage)) {
+    if (!keepStudentPackages && offering?.availablePackages.some(isStudentPackage)) {
       const student = await getStudentStatus().catch(() => null);
       if (!student?.eligible || !student.pricingEnabled) {
         return { ...offering,

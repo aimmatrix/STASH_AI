@@ -98,7 +98,7 @@ export function WelcomeScreen({
                 <Rise>
                     <View style={p.stack10}>
                         <Text style={p.h1Large}>What would you like help with?</Text>
-                        <Text style={p.body16}>Pick one. We&apos;ll build your plan around it.</Text>
+                        <Text style={p.body16}>Pick one. In a minute you&apos;ll know what you can spend each day.</Text>
                     </View>
                 </Rise>
                 <View style={p.stack10}>

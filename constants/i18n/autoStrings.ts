@@ -56,6 +56,7 @@ import { REFERRAL_TRANSLATIONS } from './referralStrings';
 import { ONBOARDING_SPEND_TRANSLATIONS } from './onboardingSpendStrings';
 import { SCAN_ACCESS_TRANSLATIONS } from './scanAccessStrings';
 import { REMINDER_TRANSLATIONS } from './reminderStrings';
+import { ONBOARDING_OFFER_TRANSLATIONS } from './onboardingOfferStrings';
 import { BALANCE_CHECKIN_TRANSLATIONS } from './balanceCheckInStrings';
 import { LOGGING_PASS_TRANSLATIONS } from './loggingPassStrings';
 import { PAYWALL_SIMPLE_TRANSLATIONS } from './paywallSimpleStrings';
@@ -235,6 +236,9 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     Object.assign(table, SCAN_ACCESS_TRANSLATIONS[code]);
     // Sign-up reminder step, reminder notification and settings screen (W4).
     Object.assign(table, REMINDER_TRANSLATIONS[code]);
+    // Onboarding Pro offer, its student check and the reminder step's
+    // "Pro is on" card (2026-09-28).
+    Object.assign(table, ONBOARDING_OFFER_TRANSLATIONS[code]);
     // Balance check-in modal, the plan card's "Update balance" action and
     // checked-in row, and the reminder notification's new balance wording
     // (2026-09-27).

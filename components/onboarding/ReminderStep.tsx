@@ -41,7 +41,9 @@
 //     SafeAreaView: PlanFooter already pads the bottom inset.
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Check } from 'lucide-react-native';
 import { ScrollView, StyleSheet, View } from 'react-native';
+import { accent } from '../../constants/designTokens';
 import { useAuth } from '../../context/AuthContext';
 import { Analytics } from '../../lib/analytics';
 import { DEFAULT_REMINDER, ensureDefaultLoggingReminder, loadLoggingReminder } from '../../lib/loggingReminder';
@@ -53,7 +55,8 @@ import {
     type NotificationPermissionState,
 } from '../../lib/notificationPermission';
 import { recordPrepromptShown } from '../../lib/notificationPrePromptState';
-import { registerPushToken } from '../../lib/notificationService';
+import { registerPushToken, scheduleTrialEndingReminder } from '../../lib/notificationService';
+import { dayMonthLabel } from '../../lib/trialDates';
 import { Text } from '../Text';
 import { PlanButton, PlanFooter } from './plan/ui/PlanFooter';
 import { tf } from './plan/ui/format';
@@ -62,6 +65,13 @@ import { planStyles as p } from './plan/ui/planStyles';
 export interface ReminderStepProps {
     /** savePlan's answer: false = the account was already onboarded, nothing to set up. */
     planSaved: boolean;
+    /**
+     * A free trial the offer step just started. The screen says Pro is on and
+     * until when, and the "2 days left" push is scheduled as soon as the
+     * device can deliver it (the offer step's own attempt is a no-op without
+     * permission, which this step is the first to ask for).
+     */
+    trial?: { days: number | null; endsAt: string | null } | null;
     onFinish(): void;
 }
 
@@ -75,12 +85,22 @@ function trackStep(action: Action, state: NotificationPermissionState) {
     }
 }
 
-export function ReminderStep({ planSaved, onFinish }: ReminderStepProps) {
+export function ReminderStep({ planSaved, trial = null, onFinish }: ReminderStepProps) {
     const { user } = useAuth();
     // An anonymous session never owns a reminder or a push token.
     const userId = user && user.is_anonymous !== true ? user.id : undefined;
     const [state, setState] = useState<NotificationPermissionState | null>(null);
     const [busy, setBusy] = useState(false);
+
+    // Idempotent (one notification id) and a no-op without permission, so it
+    // is safe to call at every point the device may have become able to
+    // deliver. Read through a ref so the mount effect never re-runs for it.
+    const trialRef = useRef(trial);
+    trialRef.current = trial;
+    const scheduleTrial = useCallback(() => {
+        const t = trialRef.current;
+        if (t) void scheduleTrialEndingReminder({ trialDays: t.days }).catch(() => {});
+    }, []);
 
     // The parent re-creates onFinish on every render; the step must still
     // finish exactly once.
@@ -103,6 +123,7 @@ export function ReminderStep({ planSaved, onFinish }: ReminderStepProps) {
                 || (await loadLoggingReminder(userId).catch(() => null)) !== null;
             if (alreadySet) {
                 const current = await getNotificationPermissionState();
+                if (canDeliver(current)) scheduleTrial();
                 if (!alive) return;
                 trackStep('skipped', current);
                 finish();
@@ -111,7 +132,10 @@ export function ReminderStep({ planSaved, onFinish }: ReminderStepProps) {
             const s = await ensureDefaultLoggingReminder(userId, { askQuiet: true });
             // Quiet permission arrived after AuthContext's sign-in attempt, so
             // register now; lifecycle pushes read push_tokens.
-            if (canDeliver(s)) void registerPushToken(userId).catch(() => {});
+            if (canDeliver(s)) {
+                void registerPushToken(userId).catch(() => {});
+                scheduleTrial();
+            }
             if (!alive) return;
             if (s === 'full' || s === 'denied') {
                 trackStep('skipped', s);
@@ -125,7 +149,7 @@ export function ReminderStep({ planSaved, onFinish }: ReminderStepProps) {
             if (alive) finish();
         });
         return () => { alive = false; };
-    }, [userId, planSaved, finish]);
+    }, [userId, planSaved, finish, scheduleTrial]);
 
     const allow = useCallback(async () => {
         if (!userId || busy) return;
@@ -141,6 +165,7 @@ export function ReminderStep({ planSaved, onFinish }: ReminderStepProps) {
                 // schedules 20:30 for an Android user who just allowed.
                 await ensureDefaultLoggingReminder(userId, { askQuiet: false });
                 void registerPushToken(userId).catch(() => {});
+                scheduleTrial();
             }
             void syncNotificationStateToProfile(userId);
         } catch {
@@ -148,7 +173,7 @@ export function ReminderStep({ planSaved, onFinish }: ReminderStepProps) {
         }
         trackStep('allow', s);
         finish();
-    }, [userId, busy, state, finish]);
+    }, [userId, busy, state, finish, scheduleTrial]);
 
     const notNow = useCallback(() => {
         if (busy) return;
@@ -165,6 +190,21 @@ export function ReminderStep({ planSaved, onFinish }: ReminderStepProps) {
     return (
         <View style={p.screen}>
             <ScrollView style={p.scroll} contentContainerStyle={p.scrollContent} showsVerticalScrollIndicator={false}>
+                {trial ? (
+                    <View style={[p.panel, styles.proOn]}>
+                        <View style={styles.proOnIcon}>
+                            <Check size={16} color={accent.light} strokeWidth={3} />
+                        </View>
+                        <View style={p.rowFill}>
+                            <Text style={p.bodyStrong}>Pro is on</Text>
+                            {trial.endsAt && Number.isFinite(Date.parse(trial.endsAt)) ? (
+                                <Text style={p.label} translate={false}>
+                                    {tf('Free until {date}', { '{date}': dayMonthLabel(new Date(trial.endsAt)) })}
+                                </Text>
+                            ) : null}
+                        </View>
+                    </View>
+                ) : null}
                 <View style={p.stack10}>
                     <Text style={p.h1} translate={false}>
                         {state === 'quiet'
@@ -178,6 +218,14 @@ export function ReminderStep({ planSaved, onFinish }: ReminderStepProps) {
                             ? 'Allow notifications so the reminder shows on your lock screen. You can change the time in Profile.'
                             : 'Allow notifications so we can remind you.'}
                     </Text>
+                    {trial ? (
+                        <Text style={p.body16}>
+                            {state === 'quiet'
+                                // Quiet permission delivers: the push is already scheduled.
+                                ? 'We’ll also tell you 2 days before your free trial ends.'
+                                : 'Allow notifications and we’ll also tell you 2 days before your free trial ends.'}
+                        </Text>
+                    ) : null}
                 </View>
             </ScrollView>
             <PlanFooter>
@@ -190,6 +238,12 @@ export function ReminderStep({ planSaved, onFinish }: ReminderStepProps) {
 
 const styles = StyleSheet.create({
     blank: { flex: 1, backgroundColor: '#0b1220' },
+    proOn: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14, paddingHorizontal: 16 },
+    proOnIcon: {
+        width: 32, height: 32, borderRadius: 16,
+        backgroundColor: accent.washStrong,
+        alignItems: 'center', justifyContent: 'center',
+    },
 });
 
 export default ReminderStep;

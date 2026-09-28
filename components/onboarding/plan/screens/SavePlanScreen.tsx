@@ -406,7 +406,7 @@ export function SavePlanScreen({
                                 )}
                             </Text>
                         ) : (
-                            <Text style={p.body16}>Create an account to keep it.</Text>
+                            <Text style={p.body16}>Create an account to keep it. Then try Pro free for 7 days.</Text>
                         )}
                     </View>
 
