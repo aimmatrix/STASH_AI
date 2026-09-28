@@ -17,6 +17,7 @@ import {
     EMAIL_TEMPLATES, renderTemplate,
     type EmailClass, type EmailTemplateKey, type TemplateVars,
 } from './emailTemplates.ts';
+import { renderEmailHtml } from './emailLayout.ts';
 import { isSendableAddress } from './emailValidation.ts';
 import {
     SEND_LOG_ON_CONFLICT, capBlocksSend, capIgnoredTouchKeys, capLookbackStartIso, isMissingColumnError, postgrestInList,
@@ -42,44 +43,6 @@ function requireEnv(name: string): string {
     const value = Deno.env.get(name);
     if (!value) throw new Error(`${name} env var not set`);
     return value;
-}
-
-function escapeHtml(s: string): string {
-    return s
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;');
-}
-
-function renderEmailHtml(args: {
-    heading: string;
-    paragraphs: string[];
-    cta: string;
-    ctaUrl: string;
-    unsubscribeUrl: string | null;
-}): string {
-    const paras = args.paragraphs
-        .map((p) => `<p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:#374151">${escapeHtml(p)}</p>`)
-        .join('');
-    // href values are escaped too: the unsubscribe URL carries `?u=…&sig=…`,
-    // and a bare `&` in an attribute is an invalid character reference that
-    // some mail clients mangle. `&amp;` is the correct encoding and every
-    // parser decodes it back to `&` before the request is made. The plain-text
-    // part and the List-Unsubscribe header keep the raw URL — neither is HTML.
-    const footer = args.unsubscribeUrl
-        ? `<p style="margin:28px 0 0;font-size:12px;line-height:1.5;color:#9ca3af">You're getting this because you signed up for Stash AI. <a href="${escapeHtml(args.unsubscribeUrl)}" style="color:#9ca3af">Unsubscribe from these emails</a>.</p>`
-        : `<p style="margin:28px 0 0;font-size:12px;line-height:1.5;color:#9ca3af">This is an account notification about your Stash AI account.</p>`;
-    return `<!doctype html><html><body style="margin:0;background:#f3f4f6;padding:24px;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center">
-<table role="presentation" width="100%" style="max-width:480px;background:#ffffff;border-radius:16px;padding:32px">
-<tr><td>
-<div style="font-size:20px;font-weight:700;color:#10B981;margin-bottom:20px">Stash AI</div>
-<h1 style="margin:0 0 16px;font-size:22px;color:#111827">${escapeHtml(args.heading)}</h1>
-${paras}
-<a href="${escapeHtml(args.ctaUrl)}" style="display:inline-block;background:#10B981;color:#ffffff;text-decoration:none;font-weight:700;font-size:15px;padding:14px 24px;border-radius:12px;margin-top:8px">${escapeHtml(args.cta)}</a>
-${footer}
-</td></tr></table></td></tr></table></body></html>`;
 }
 
 /** HMAC-signed unsubscribe URL. Identical scheme to lifecycle-unsubscribe's verifier. */

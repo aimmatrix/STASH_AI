@@ -26,6 +26,7 @@
 
 import { assertCronAuth } from '../_shared/cronAuth.ts';
 import { createServiceClient, sendRawProductEmail, type SendResult } from '../_shared/email.ts';
+import { FOUNDER_SIGNATURE } from '../_shared/emailLayout.ts';
 import type { EmailClass } from '../_shared/emailTemplates.ts';
 import {
     capBlocksSend, capIgnoredTouchKeys, capLookbackStartIso, isCapExempt, isMissingColumnError, postgrestInList,
@@ -37,7 +38,8 @@ const APP_STORE_URL = 'https://apps.apple.com/app/id6760971684';
 const BATCH_SIZE = 2;
 const BATCH_PAUSE_MS = 1100;
 const MAX_RECIPIENTS = 500;
-const SIGNATURE = 'Muhammad Usman, Founder, Stash AI';
+// Drawn as the sign-off under the button by _shared/emailLayout.ts.
+const SIGNATURE = FOUNDER_SIGNATURE;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
