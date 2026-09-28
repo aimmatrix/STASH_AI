@@ -673,13 +673,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{days} days left": "تبقّى {days} يومًا",
     "Dismiss promo banner": "إغلاق شريط العرض الترويجي",
     // Promo-end offer (2026-09-28)
-    "Keep it for {price} for your first month, then {renewal} a month. Cancel any time.": "احتفظ به مقابل {price} للشهر الأول، ثم {renewal} شهريًا. يمكنك الإلغاء في أي وقت.",
     "We don't want to see you go": "لا نريد أن نراك تغادر",
     "Your free Pro has ended, and everything you set up is still here.": "انتهى Pro المجاني الخاص بك، وكل ما أعددته لا يزال هنا.",
     "Keep Pro for {price} for your first month, then {renewal} a month. Offer ends {date}.": "احتفظ بـ Pro مقابل {price} للشهر الأول، ثم {renewal} شهريًا. ينتهي العرض في {date}.",
     "Keep Pro for {price}": "احتفظ بـ Pro مقابل {price}",
     "Your offer: first month {price}": "عرضك: الشهر الأول مقابل {price}",
-    "Then {renewal} a month. Ends {date}.": "ثم {renewal} شهريًا. ينتهي في {date}.",
+    "Then {renewal} a month. Offer ends {date}.": "ثم {renewal} شهريًا. ينتهي العرض في {date}.",
     "Couldn't open the App Store. Please try again.": "تعذّر فتح App Store. يُرجى المحاولة مرة أخرى.",
     // Promo expiry sequence (2026-09-05)
     "Your free Pro ends in {days} days": "ينتهي Pro المجاني خلال {days} يومًا",
@@ -3928,13 +3927,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{days} days left": "Noch {days} Tage",
     "Dismiss promo banner": "Promo-Banner schließen",
     // Promo-end offer (2026-09-28)
-    "Keep it for {price} for your first month, then {renewal} a month. Cancel any time.": "Behalte es für {price} im ersten Monat, danach {renewal} pro Monat. Jederzeit kündbar.",
     "We don't want to see you go": "Wir wollen dich nicht verlieren",
     "Your free Pro has ended, and everything you set up is still here.": "Dein kostenloses Pro ist abgelaufen, und alles, was du eingerichtet hast, ist noch da.",
     "Keep Pro for {price} for your first month, then {renewal} a month. Offer ends {date}.": "Behalte Pro für {price} im ersten Monat, danach {renewal} pro Monat. Angebot endet am {date}.",
     "Keep Pro for {price}": "Pro für {price} behalten",
     "Your offer: first month {price}": "Dein Angebot: erster Monat {price}",
-    "Then {renewal} a month. Ends {date}.": "Danach {renewal} pro Monat. Endet am {date}.",
+    "Then {renewal} a month. Offer ends {date}.": "Danach {renewal} pro Monat. Angebot endet am {date}.",
     "Couldn't open the App Store. Please try again.": "Der App Store konnte nicht geöffnet werden. Bitte versuche es erneut.",
     // Promo expiry sequence (2026-09-05)
     "Your free Pro ends in {days} days": "Dein kostenloses Pro endet in {days} Tagen",
@@ -7188,13 +7186,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{days} days left": "Encore {days} jours",
     "Dismiss promo banner": "Fermer la bannière promo",
     // Promo-end offer (2026-09-28)
-    "Keep it for {price} for your first month, then {renewal} a month. Cancel any time.": "Garde-le pour {price} le premier mois, puis {renewal} par mois. Résiliable à tout moment.",
     "We don't want to see you go": "On ne veut pas te voir partir",
     "Your free Pro has ended, and everything you set up is still here.": "Ton Pro gratuit a pris fin, et tout ce que tu as configuré est toujours là.",
     "Keep Pro for {price} for your first month, then {renewal} a month. Offer ends {date}.": "Garde Pro pour {price} le premier mois, puis {renewal} par mois. Offre valable jusqu'au {date}.",
     "Keep Pro for {price}": "Garder Pro pour {price}",
     "Your offer: first month {price}": "Ton offre : premier mois à {price}",
-    "Then {renewal} a month. Ends {date}.": "Puis {renewal} par mois. Jusqu'au {date}.",
+    "Then {renewal} a month. Offer ends {date}.": "Puis {renewal} par mois. Offre valable jusqu'au {date}.",
     "Couldn't open the App Store. Please try again.": "Impossible d'ouvrir l'App Store. Réessaie.",
     // Promo expiry sequence (2026-09-05)
     "Your free Pro ends in {days} days": "Ton Pro gratuit se termine dans {days} jours",
@@ -10449,13 +10446,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{days} days left": "Quedan {days} días",
     "Dismiss promo banner": "Cerrar banner promocional",
     // Promo-end offer (2026-09-28)
-    "Keep it for {price} for your first month, then {renewal} a month. Cancel any time.": "Consérvalo por {price} el primer mes y luego {renewal} al mes. Cancela cuando quieras.",
     "We don't want to see you go": "No queremos que te vayas",
     "Your free Pro has ended, and everything you set up is still here.": "Tu Pro gratis ha terminado y todo lo que configuraste sigue aquí.",
     "Keep Pro for {price} for your first month, then {renewal} a month. Offer ends {date}.": "Conserva Pro por {price} el primer mes y luego {renewal} al mes. La oferta termina el {date}.",
     "Keep Pro for {price}": "Conservar Pro por {price}",
     "Your offer: first month {price}": "Tu oferta: primer mes por {price}",
-    "Then {renewal} a month. Ends {date}.": "Luego {renewal} al mes. Termina el {date}.",
+    "Then {renewal} a month. Offer ends {date}.": "Luego {renewal} al mes. La oferta termina el {date}.",
     "Couldn't open the App Store. Please try again.": "No se pudo abrir la App Store. Inténtalo de nuevo.",
     // Promo expiry sequence (2026-09-05)
     "Your free Pro ends in {days} days": "Tu Pro gratis termina en {days} días",
@@ -13710,13 +13706,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{days} days left": "Mancano {days} giorni",
     "Dismiss promo banner": "Chiudi il banner promozionale",
     // Promo-end offer (2026-09-28)
-    "Keep it for {price} for your first month, then {renewal} a month. Cancel any time.": "Tienilo a {price} per il primo mese, poi {renewal} al mese. Disdici quando vuoi.",
     "We don't want to see you go": "Non vogliamo vederti andare via",
     "Your free Pro has ended, and everything you set up is still here.": "Il tuo Pro gratis è finito, e tutto ciò che hai configurato è ancora qui.",
     "Keep Pro for {price} for your first month, then {renewal} a month. Offer ends {date}.": "Mantieni Pro a {price} per il primo mese, poi {renewal} al mese. L'offerta scade il {date}.",
     "Keep Pro for {price}": "Mantieni Pro a {price}",
     "Your offer: first month {price}": "La tua offerta: primo mese a {price}",
-    "Then {renewal} a month. Ends {date}.": "Poi {renewal} al mese. Scade il {date}.",
+    "Then {renewal} a month. Offer ends {date}.": "Poi {renewal} al mese. L'offerta scade il {date}.",
     "Couldn't open the App Store. Please try again.": "Impossibile aprire l'App Store. Riprova.",
     // Promo expiry sequence (2026-09-05)
     "Your free Pro ends in {days} days": "Il tuo Pro gratuito finisce tra {days} giorni",
@@ -16970,13 +16965,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{days} days left": "Nog {days} dagen",
     "Dismiss promo banner": "Promobanner sluiten",
     // Promo-end offer (2026-09-28)
-    "Keep it for {price} for your first month, then {renewal} a month. Cancel any time.": "Houd het voor {price} de eerste maand, daarna {renewal} per maand. Altijd opzegbaar.",
     "We don't want to see you go": "We willen je niet zien gaan",
     "Your free Pro has ended, and everything you set up is still here.": "Je gratis Pro is afgelopen, en alles wat je hebt ingesteld staat er nog.",
     "Keep Pro for {price} for your first month, then {renewal} a month. Offer ends {date}.": "Houd Pro voor {price} de eerste maand, daarna {renewal} per maand. Aanbod loopt tot {date}.",
     "Keep Pro for {price}": "Houd Pro voor {price}",
     "Your offer: first month {price}": "Jouw aanbod: eerste maand {price}",
-    "Then {renewal} a month. Ends {date}.": "Daarna {renewal} per maand. Loopt tot {date}.",
+    "Then {renewal} a month. Offer ends {date}.": "Daarna {renewal} per maand. Aanbod loopt tot {date}.",
     "Couldn't open the App Store. Please try again.": "Kan de App Store niet openen. Probeer het opnieuw.",
     // Promo expiry sequence (2026-09-05)
     "Your free Pro ends in {days} days": "Je gratis Pro eindigt over {days} dagen",
@@ -20231,13 +20225,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{days} days left": "{days} gün kaldı",
     "Dismiss promo banner": "Promosyon bannerini kapat",
     // Promo-end offer (2026-09-28)
-    "Keep it for {price} for your first month, then {renewal} a month. Cancel any time.": "İlk ay {price} karşılığında kullanmaya devam et, sonra ayda {renewal}. İstediğin zaman iptal et.",
     "We don't want to see you go": "Gitmeni istemiyoruz",
     "Your free Pro has ended, and everything you set up is still here.": "Ücretsiz Pro'n sona erdi; ayarladığın her şey hâlâ burada.",
     "Keep Pro for {price} for your first month, then {renewal} a month. Offer ends {date}.": "Pro'yu ilk ay {price} karşılığında koru, sonra ayda {renewal}. Teklif {date} tarihinde bitiyor.",
     "Keep Pro for {price}": "Pro'yu {price} karşılığında koru",
     "Your offer: first month {price}": "Teklifin: ilk ay {price}",
-    "Then {renewal} a month. Ends {date}.": "Sonra ayda {renewal}. {date} tarihinde bitiyor.",
+    "Then {renewal} a month. Offer ends {date}.": "Sonra ayda {renewal}. Teklif {date} tarihinde bitiyor.",
     "Couldn't open the App Store. Please try again.": "App Store açılamadı. Lütfen tekrar dene.",
     // Promo expiry sequence (2026-09-05)
     "Your free Pro ends in {days} days": "Ücretsiz Pro'n {days} gün içinde sona eriyor",

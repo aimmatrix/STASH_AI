@@ -1,8 +1,8 @@
 /**
  * PromoOfferRow — the promo-end offer on the paywall, for the people who had
  * free Pro (lib/promo.ts shouldShowPromoOffer). One quiet, tappable row above
- * the plans: "Your offer: first month £3.99 / Then £6.99 a month. Ends 15
- * October." Tapping opens the App Store with the code filled in, where Apple
+ * the plans: "Your offer: first month £3.99 / Then £6.99 a month. Offer
+ * ends 15 October." Tapping opens the App Store with the code filled in, where Apple
  * shows the offer's terms before anything is charged. The plans and the main
  * button below stay exactly as they are, so the paywall keeps one primary
  * action. Renders nothing unless the offer is live and this account qualifies.
@@ -61,7 +61,7 @@ export function PromoOfferRow({ trigger, onOpened }: PromoOfferRowProps) {
     if (!offer) return null;
 
     const title = fillTokens(translateUiString('Your offer: first month {price}'), { '{price}': offer.priceString });
-    const detail = fillTokens(translateUiString('Then {renewal} a month. Ends {date}.'), {
+    const detail = fillTokens(translateUiString('Then {renewal} a month. Offer ends {date}.'), {
         '{renewal}': offer.renewalPriceString,
         '{date}': promoOfferEndLabel(offer.endsAt, getActiveTranslationLanguage()),
     });

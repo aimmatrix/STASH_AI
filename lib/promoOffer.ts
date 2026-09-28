@@ -3,10 +3,11 @@
 // when the user comes back. The rules are pure and live in lib/promo.ts.
 //
 // Redemption happens in the App Store app, outside ours, so there is no
-// purchase callback. On the first return to the foreground after opening the
-// page we sync purchases (the same step lib/creatorPromo.ts uses after its own
-// offer-code link) and tell the rest of the app the subscription may have
-// changed.
+// purchase callback. RevenueCat's transaction listener picks the redemption up
+// by itself; on the first return to the foreground we drop the cached
+// customer info, read it again and tell the rest of the app the subscription
+// may have changed. (Not syncPurchases: it can move another account's
+// purchase onto this one when nothing was redeemed.)
 
 import { AppState, Linking, Platform } from 'react-native';
 import Purchases from 'react-native-purchases';
@@ -18,6 +19,8 @@ import { notifySubscriptionsChanged } from './subscriptionEvents';
 import { supabase } from './supabase';
 
 const LOOKUP_TIMEOUT_MS = 8000;
+/** The product the App Store offer code is attached to; its price is the renewal price. */
+export const PROMO_OFFER_PRODUCT_ID = 'stash_ai_pro_monthly';
 const SYNC_TIMEOUT_MS = 15000;
 
 async function bounded<T>(task: PromiseLike<T>, timeoutMs = LOOKUP_TIMEOUT_MS): Promise<T> {
@@ -46,8 +49,10 @@ export async function loadPromoOffer(now: Date = new Date()): Promise<PromoOffer
         if (!(await bounded(Purchases.isConfigured()))) return null;
         const offerings = await bounded(Purchases.getOfferings());
         const source = offerings.all?.default ?? offerings.current ?? null;
+        // The renewal disclosure must be the price of the product the code is
+        // on, never whatever package fills the monthly slot (a student plan).
         const monthly = source?.monthly ?? null;
-        if (!source || !monthly) return null;
+        if (!source || !monthly || monthly.product.identifier !== PROMO_OFFER_PRODUCT_ID) return null;
         return parsePromoOffer({
             metadata: source.metadata,
             currencyCode: monthly.product.currencyCode,
@@ -104,8 +109,8 @@ let armedReturn: { remove: () => void } | null = null;
 async function syncAfterRedeem(): Promise<void> {
     let entitled = false;
     try {
-        await bounded(Purchases.syncPurchases(), SYNC_TIMEOUT_MS);
-        const info = await bounded(Purchases.getCustomerInfo());
+        await bounded(Purchases.invalidateCustomerInfoCache());
+        const info = await bounded(Purchases.getCustomerInfo(), SYNC_TIMEOUT_MS);
         entitled = !!info.entitlements.active['stash_ai_pro'];
     } catch {
         // The next status read picks the purchase up anyway.

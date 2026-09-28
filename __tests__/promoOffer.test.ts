@@ -105,10 +105,19 @@ describe('shouldShowPromoOffer', () => {
         grantedProUntil: PROMO_ALL_PRO_END,
     };
 
-    it('shows to a promo user during the countdown and after the end', () => {
-        expect(shouldShowPromoOffer({ ...promoUser, now: BEFORE_END })).toBe(true);
+    it('shows to a promo user once free Pro has ended', () => {
         expect(shouldShowPromoOffer({ ...promoUser, now: AFTER_END, grantedProUntil: null })).toBe(true);
         expect(shouldShowPromoOffer({ ...promoUser, now: AFTER_END })).toBe(true);
+        expect(shouldShowPromoOffer({ ...promoUser, now: PROMO_ALL_PRO_END })).toBe(true);
+    });
+
+    it('never shows during the countdown: redeeming then would start the paid month on top of free days', () => {
+        expect(shouldShowPromoOffer({ ...promoUser, now: BEFORE_END })).toBe(false);
+        expect(shouldShowPromoOffer({ ...promoUser, now: new Date(END - 1) })).toBe(false);
+    });
+
+    it('hides when the subscription state is unknown, so a payer is never offered it', () => {
+        expect(shouldShowPromoOffer({ ...promoUser, now: AFTER_END, customerInfo: null })).toBe(false);
     });
 
     it('never shows without a live offer, off iOS, or after the offer ends', () => {
@@ -127,7 +136,7 @@ describe('shouldShowPromoOffer', () => {
     });
 
     it('waits while another grant is still running (creator gift, referral, win-back month)', () => {
-        expect(shouldShowPromoOffer({ ...promoUser, now: BEFORE_END, grantedProUntil: new Date(END + 31 * D) })).toBe(false);
+        expect(shouldShowPromoOffer({ ...promoUser, now: AFTER_END, grantedProUntil: new Date(END + 31 * D) })).toBe(false);
         expect(shouldShowPromoOffer({ ...promoUser, now: AFTER_END, grantedProUntil: new Date(AFTER_END.getTime() + D) })).toBe(false);
     });
 

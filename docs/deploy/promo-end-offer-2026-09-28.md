@@ -65,22 +65,29 @@ The app only shows the offer when the code is in the metadata of the offering wh
 
 ## 3. The app update (you; your call when to publish)
 
-- **What it contains** (branch `feat/promo-end-offer-2026-09-28`, landed on main):
-  - **Dashboard banner,** countdown and the 14 days after the end. When the offer is live:
-    - Countdown: "Your free Pro ends in N days / Keep it for £3.99 for your first month, then £6.99 a month. Cancel any time."
-    - After the end: "We don't want to see you go / Your free Pro has ended, and everything you set up is still here. / Keep Pro for £3.99 for your first month, then £6.99 a month. Offer ends 15 October."
-    - The one button, **Keep Pro for £3.99**, opens the App Store with the code filled in. If the App Store can't open, it falls back to the paywall.
-  - **Paywall:** one quiet row above the plans, "Your offer: first month £3.99 / Then £6.99 a month. Ends 15 October." Tapping it opens the App Store and closes the paywall. The plans and the main button are unchanged.
-  - **Who sees it:** iOS accounts created before 1 Oct with no real subscription, no open-ended comp and no other running grant (creator, referral, win-back). New users never see it.
-  - **Coming back from the App Store:** the app syncs purchases once and tells the app the subscription changed, so the banner hides itself.
-  - **Events** (`pro_paywall`): `promo_offer_shown`, `promo_offer_redeem_tapped`, `promo_offer_returned {entitled}`, plus `has_offer` on the two existing banner events.
-  - **Strings:** 8 new, translated into all 7 languages in `constants/i18n/supplementalStrings.ts`.
-- **Reach:** the update only reaches iOS 2.3.0. Users still on 2.2.6 see the old banner, which opens the paywall at £6.99 with a 7-day trial. The email in step 4 reaches everyone, because redemption happens in the App Store, not the app.
-- **Publishing:** see the OTA section at the bottom. It covers which candidate to publish, since the logging pass has one too.
+What it contains (branch `feat/promo-end-offer-2026-09-28`, landed on main):
+
+- **When it shows:** only from 1 Oct 00:00 UTC to the offer's `ends_at`. Redeeming during the countdown would start the paid month on top of free days, so the countdown banner stays as it is today.
+- **Dashboard banner, 1–15 Oct:**
+  - Text: "We don't want to see you go / Your free Pro has ended, and everything you set up is still here. / Keep Pro for £3.99 for your first month, then £6.99 a month. Offer ends 15 October."
+  - The one button, **Keep Pro for £3.99**, opens the App Store with the code filled in. If the App Store can't open, it falls back to the paywall.
+  - It has its own dismissal, so someone who closed the plain "Your free Pro has ended" banner before the offer went live still sees it.
+  - The expired phase now runs 15 days (to 16 Oct 00:00 UTC), so it stays up for all of 15 Oct.
+- **Paywall:** one quiet row above the plans, "Your offer: first month £3.99 / Then £6.99 a month. Offer ends 15 October." Tapping it opens the App Store and closes the paywall. The plans and the main button are unchanged.
+- **Who sees it:** iOS accounts created before 1 Oct with no real subscription, no open-ended comp and no other running grant (creator, referral, win-back). The offer is also hidden when:
+  - RevenueCat can't be read, so a payer is never offered it; or
+  - the `default` offering's monthly package isn't `stash_ai_pro_monthly`, so the "then £6.99" line is always the real renewal price.
+- **Returning from the App Store:** the app re-reads RevenueCat once and tells the app the subscription changed, so the banner hides itself.
+- **Events (`pro_paywall`):** `promo_offer_shown`, `promo_offer_redeem_tapped`, `promo_offer_returned {entitled}`, plus `has_offer` on the two existing banner events.
+- **Strings:** 7 new, translated into all 7 languages in `constants/i18n/supplementalStrings.ts`.
+
+**Reach:** the update only reaches iOS 2.3.0. People still on 2.2.6 see the old banner, which opens the paywall at £6.99 with a 7-day trial. The email in step 4 reaches everyone, because redemption happens in the App Store, not the app.
+
+**Publishing:** see the OTA section at the bottom, which covers which candidate to publish (the logging pass has one too). The RevenueCat metadata from step 2 can go live any time before 1 Oct: nothing shows until then.
 
 ## 4. The offer email (you: deploy, dry run, decide on the cap, send on or after 4 Oct)
 
-New `adhoc-email` campaign `pro_offer`. Onboarded accounts created before 1 Oct that are not Pro now; payers, comped accounts and running grants are excluded. The campaign refuses to run until the code secret is set.
+New `adhoc-email` campaign `pro_offer`. Onboarded accounts created before 1 Oct that are not Pro now; payers, comped accounts and running grants are excluded. It is not filtered by platform: Stash is not on Play, so this should be iOS-only in practice. The campaign refuses to run until the code secret is set.
 
 ```bash
 supabase secrets set PROMO_OFFER_CODE=STAYWITHSTASH

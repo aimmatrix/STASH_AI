@@ -47,8 +47,12 @@ export function shouldShowPromoBanner(args: {
 
 /** Days before the end at which the banner switches to the countdown. */
 export const PROMO_COUNTDOWN_DAYS = 7;
-/** Days after the end during which the soft-landing banner is shown. */
-export const PROMO_EXPIRED_GRACE_DAYS = 14;
+/**
+ * Days after the end during which the soft-landing banner is shown. 15, not
+ * 14, so the banner is still up for the whole of 15 October, the last day of
+ * the promo-end offer (it ends 23:59 UK time).
+ */
+export const PROMO_EXPIRED_GRACE_DAYS = 15;
 
 export type PromoPhase = 'quiet' | 'countdown' | 'expired' | 'over';
 
@@ -243,8 +247,10 @@ export function promoOfferUrl(code: string): string {
  * Who sees the offer: accounts that had the free-Pro promo (created before it
  * ended), on iOS, with no real subscription, no open-ended comp and no other
  * server grant still running (a creator gift, a referral month, a win-back
- * month) — the expiry banner's cohort. From the countdown until the offer's
- * own end date.
+ * month) — the expiry banner's cohort. Only after the promo has ended:
+ * redeeming earlier would start the paid month on top of free days. An
+ * unknown subscription state (RevenueCat unreachable) hides it, so a payer
+ * whose status could not be read is never offered a discount they cannot use.
  */
 export function shouldShowPromoOffer(args: {
     now?: Date;
@@ -257,13 +263,10 @@ export function shouldShowPromoOffer(args: {
 }): boolean {
     const now = (args.now ?? new Date()).getTime();
     if (!args.offer || args.platformOS !== 'ios') return false;
-    if (now >= args.offer.endsAt.getTime()) return false;
-    if (args.customerInfo?.entitlements?.active?.['stash_ai_pro']) return false;
+    if (now < PROMO_ALL_PRO_END.getTime() || now >= args.offer.endsAt.getTime()) return false;
+    if (!args.customerInfo || args.customerInfo.entitlements?.active?.['stash_ai_pro']) return false;
     if (args.openEndedPro) return false;
-    // During the promo every promo grant ends exactly at PROMO_ALL_PRO_END;
-    // afterwards any grant still running means they are not losing Pro yet.
-    const grantFloor = Math.max(now, PROMO_ALL_PRO_END.getTime());
-    if (args.grantedProUntil && args.grantedProUntil.getTime() > grantFloor) return false;
+    if (args.grantedProUntil && args.grantedProUntil.getTime() > now) return false;
     return !!args.accountCreatedAt && args.accountCreatedAt.getTime() < PROMO_ALL_PRO_END.getTime();
 }
 

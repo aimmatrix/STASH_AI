@@ -147,6 +147,14 @@ async function promoOfferCohort(supabase: ServiceClient): Promise<string[]> {
         .filter((id) => !excluded.has(id));
 }
 
+function safeBuild(campaign: Campaign, r: Recipient): Copy | { error: string } {
+    try {
+        return campaign.build(r);
+    } catch (err) {
+        return { error: err instanceof Error ? err.message : String(err) };
+    }
+}
+
 function greeting(r: Recipient): string {
     const nick = (r.nickname ?? '').trim();
     if (nick.length > 0) return `Hi ${nick},`;
@@ -291,7 +299,7 @@ const CAMPAIGNS: Record<string, Campaign> = {
             subject: "We don't want to see you go",
             heading: 'Keep Pro for £3.99',
             paragraphs: [
-                `${greeting(r)} your free Pro ended on 30 September. Everything you set up is still in Stash, and logging your spending, budgets and 5 Atlas chats a day stay free.`,
+                `${greeting(r)} your free Pro ended on 30 September. Everything you set up is still in Stash, and logging your spending, budgets and 5 Atlas messages a day stay free.`,
                 'If Pro was useful, we would like you to keep it: your first month is £3.99, the price we charge students. After that it is £6.99 a month, and you can cancel any time in your App Store settings.',
                 'The button opens the App Store with your offer filled in. It runs until 15 October. Prices are for the UK; other countries see their local price.',
                 SIGNATURE,
@@ -490,7 +498,7 @@ Deno.serve(async (req: Request) => {
             // send answers 'capped' for these until it lifts.
             would_be_capped: sendable.filter((r) => capped.has(r.id)).map((r) => r.id),
             cap_checked: checkCap && !capRes.error,
-            sample_copy: sendable[0] ? campaign.build(sendable[0]) : null,
+            sample_copy: sendable[0] ? safeBuild(campaign, sendable[0]) : null,
         });
     }
 
@@ -526,8 +534,8 @@ Deno.serve(async (req: Request) => {
     for (let i = 0; i < toSend.length; i += BATCH_SIZE) {
         const batch = toSend.slice(i, i + BATCH_SIZE);
         const outcomes = await Promise.all(batch.map(async (r): Promise<SendResult> => {
-            const copy = campaign.build(r);
             try {
+                const copy = campaign.build(r);
                 return await sendRawProductEmail({
                     supabase,
                     userId: r.id,

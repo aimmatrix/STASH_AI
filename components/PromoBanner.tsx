@@ -14,10 +14,11 @@
  *               same Keep Pro (amber).
  *
  * When the promo-end offer is live (lib/promo.ts parsePromoOffer — switched on
- * from RevenueCat metadata), both conversion phases carry it instead: the
- * first month at the offer price, and the one button opens the App Store with
- * the code filled in. The expired phase then leads with "We don't want to see
- * you go". Without a live offer nothing changes.
+ * from RevenueCat metadata), the expired phase carries it instead: "We don't
+ * want to see you go", the first month at the offer price, and the one button
+ * opens the App Store with the code filled in. It never shows during the
+ * countdown (redeeming then would start the paid month on top of free days).
+ * Without a live offer nothing changes.
  *
  * Hidden for real RevenueCat subscribers in every phase — they are not losing
  * anything. Each phase has its own one-time dismissal so someone who waved
@@ -60,6 +61,9 @@ const DISMISS_KEYS = {
     countdown: '@stashai:promo_expiry_countdown_dismissed',
     final: '@stashai:promo_expiry_final_dismissed',
     expired: '@stashai:promo_expiry_expired_dismissed',
+    // The promo-end offer has its own: closing "Your free Pro has ended"
+    // before the offer went live must not hide the offer.
+    expiredOffer: '@stashai:promo_offer_expired_dismissed',
 } as const;
 
 type DismissKey = keyof typeof DISMISS_KEYS;
@@ -101,6 +105,8 @@ export const PromoBanner = React.memo(function PromoBanner() {
     // The same event also fires when someone edits a tracked bill, so the
     // "shown" event is counted once per mount and phase, not per re-check.
     const trackedShown = useRef<string | null>(null);
+    // Closed while a re-check was already in flight: that run must not bring it back.
+    const dismissedThisMount = useRef(new Set<DismissKey>());
 
     useEffect(() => subscribeToSubscriptionChanges(() => setRecheck(n => n + 1)), []);
 
@@ -111,21 +117,28 @@ export const PromoBanner = React.memo(function PromoBanner() {
             try {
                 const now = new Date();
                 const phase = promoPhase(now);
-                const dismissKey = dismissKeyFor(phase, now);
-                if (phase === 'over' || !dismissKey) return;
+                const baseKey = dismissKeyFor(phase, now);
+                if (phase === 'over' || !baseKey) return;
 
-                const dismissed = await AsyncStorage.getItem(DISMISS_KEYS[dismissKey]);
-                if (cancelled || dismissed === '1') return;
+                const baseDismissed = (await AsyncStorage.getItem(DISMISS_KEYS[baseKey])) === '1';
+                if (cancelled) return;
+                // The offer only runs after the end (lib/promo.ts). Read it before
+                // honouring a dismissal, which belongs to the plain banner.
+                const liveOffer = phase === 'expired' ? await loadPromoOffer(now) : null;
+                if (cancelled) return;
+                if (baseDismissed && !liveOffer) {
+                    setShown(null);
+                    return;
+                }
 
                 const status = await getSubscriptionStatus();
                 if (cancelled) return;
 
                 // The quiet phase needs nothing personal; the conversion phases
-                // fetch the user's own numbers and the intro price in one go.
+                // fetch the user's own numbers and the intro price.
                 let data: PromoExpiryData | null = null;
-                let liveOffer: PromoOffer | null = null;
                 if (phase !== 'quiet') {
-                    [data, liveOffer] = await Promise.all([loadPromoExpiryData(), loadPromoOffer(now)]);
+                    data = await loadPromoExpiryData();
                     if (cancelled) return;
                 }
 
@@ -141,7 +154,7 @@ export const PromoBanner = React.memo(function PromoBanner() {
                     return;
                 }
 
-                const offer = shouldShowPromoOffer({
+                const offer = liveOffer && shouldShowPromoOffer({
                     now,
                     offer: liveOffer,
                     platformOS: Platform.OS,
@@ -152,6 +165,15 @@ export const PromoBanner = React.memo(function PromoBanner() {
                 })
                     ? liveOffer
                     : null;
+                const dismissKey: DismissKey = offer ? 'expiredOffer' : baseKey;
+                const dismissed = offer
+                    ? (await AsyncStorage.getItem(DISMISS_KEYS.expiredOffer)) === '1'
+                    : baseDismissed;
+                if (cancelled) return;
+                if (dismissed) {
+                    setShown(null);
+                    return;
+                }
                 const offerVars = offer
                     ? {
                           '{price}': offer.priceString,
@@ -167,15 +189,6 @@ export const PromoBanner = React.memo(function PromoBanner() {
                     lines = [
                         translateUiString(
                             'Everything is unlocked for everyone until 30 September — unlimited Atlas, Solon calls, cashflow and more.',
-                        ),
-                    ];
-                } else if (phase === 'countdown' && offerVars) {
-                    const t = promoCountdownTitle(now);
-                    title = fillTemplate(t.template, t.vars);
-                    lines = [
-                        fillTemplate(
-                            'Keep it for {price} for your first month, then {renewal} a month. Cancel any time.',
-                            offerVars,
                         ),
                     ];
                 } else if (phase === 'countdown') {
@@ -203,6 +216,7 @@ export const PromoBanner = React.memo(function PromoBanner() {
                     ];
                 }
 
+                if (dismissedThisMount.current.has(dismissKey)) return;
                 setShown({
                     phase,
                     dismissKey,
@@ -234,6 +248,7 @@ export const PromoBanner = React.memo(function PromoBanner() {
 
     const handleDismiss = useCallback(() => {
         if (!shown) return;
+        dismissedThisMount.current.add(shown.dismissKey);
         AsyncStorage.setItem(DISMISS_KEYS[shown.dismissKey], '1').catch(() => {});
         setShown(null);
     }, [shown]);

@@ -62,7 +62,7 @@ async function renderRow(onOpened = jest.fn()) {
 it('shows the first-month price, the renewal price and the end date to a promo user', async () => {
     const screen = await renderRow();
     expect(screen.getByText('Your offer: first month £3.99')).toBeTruthy();
-    expect(screen.getByText('Then £6.99 a month. Ends 15 October.')).toBeTruthy();
+    expect(screen.getByText('Then £6.99 a month. Offer ends 15 October.')).toBeTruthy();
     expect(mockTrack).toHaveBeenCalledWith('promo_offer_shown', { surface: 'paywall', trigger: 'atlas_limit' });
 });
 
