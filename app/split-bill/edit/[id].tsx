@@ -517,7 +517,7 @@ export default function EditSplitBillScreen() {
                         disabledUserIds={participants.filter((p) => p.id && p.friendUserId).map((p) => p.friendUserId as string)}
                         disabledTag="Already added"
                         onToggle={toggleFriend}
-                        emptyHint="No friends yet — type names below, or add friends from the Friends tab so they can join with one tap."
+                        emptyHint="No friends yet — type names below, or tap Friends on your Dashboard to add friends so they can join with one tap."
                     />
                     {computed.map((p) => {
                         const nameLocked = p.status === 'paid' || p.isSelf === true;

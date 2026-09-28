@@ -81,7 +81,7 @@ export const FAQ_SECTIONS: FaqSection[] = [
         entries: [
             {
                 q: 'Can I use Stash with friends or housemates?',
-                a: 'Yes. Add friends from the Friends tab, then split a bill with them. Splitting is free. Saving towards a shared goal together needs Pro. Only what you choose to share is visible to them.',
+                a: 'Yes. Tap Friends on your Dashboard to add friends, then split a bill with them. Splitting is free. Saving towards a shared goal together needs Pro. Only what you choose to share is visible to them.',
             },
             {
                 q: 'How does splitting a bill work?',

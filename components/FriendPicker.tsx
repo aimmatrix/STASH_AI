@@ -177,7 +177,7 @@ export function FriendPicker({
                 <View style={styles.empty}>
                     <Users size={20} color={TEXT_MUTED} />
                     <Text style={styles.emptyText}>
-                        {emptyHint ?? "You don't have any friends yet. Add some from the Friends tab."}
+                        {emptyHint ?? "You don't have any friends yet. Tap Friends on your Dashboard to add some."}
                     </Text>
                 </View>
             ) : visibleFriends.length === 0 ? (

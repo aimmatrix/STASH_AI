@@ -531,7 +531,7 @@ export default function CreateSplitBillScreen() {
                                 }];
                             });
                         }}
-                        emptyHint="No friends yet — type names manually below or add friends from the Friends tab first."
+                        emptyHint="No friends yet — type names manually below, or tap Friends on your Dashboard to add some first."
                     />
                     {computedParticipants.map((p, i) => (
                         <View key={i} style={styles.participantRow}>

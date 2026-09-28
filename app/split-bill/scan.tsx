@@ -1017,7 +1017,7 @@ export default function ScanReceiptScreen() {
                             .filter((id): id is string => !!id)}
                         onToggle={handleFriendToggle}
                         emptyHint={translateUiString(
-                            'No friends yet — add friends from the Friends tab first, or continue without.',
+                            'No friends yet — tap Friends on your Dashboard to add some first, or continue without.',
                         )}
                     />
 

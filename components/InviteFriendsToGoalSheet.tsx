@@ -192,7 +192,7 @@ export const InviteFriendsToGoalSheet = forwardRef<InviteFriendsToGoalSheetRef, 
                             disabledUserIds={existingMemberIds}
                             disabledTag="In goal"
                             searchQuery={searchQuery}
-                            emptyHint="Add friends from the Friends tab first, then come back to invite them."
+                            emptyHint="Tap Friends on your Dashboard to add friends first, then come back to invite them."
                         />
                     </BottomSheetScrollView>
 

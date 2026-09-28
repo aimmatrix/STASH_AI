@@ -440,7 +440,7 @@ export const GoalBottomSheet = forwardRef<BottomSheet, GoalBottomSheetProps>(
                             onToggle={(uid) => setInvitedFriendIds((curr) =>
                                 curr.includes(uid) ? curr.filter((x) => x !== uid) : [...curr, uid],
                             )}
-                            emptyHint={translateUiString('No friends yet. You can still create the goal and share the invite code, or add friends from the Friends tab first.')}
+                            emptyHint={translateUiString('No friends yet. You can still create the goal and share the invite code, or tap Friends on your Dashboard to add some first.')}
                         />
                     </View>
                 ) : null}
