@@ -8,12 +8,14 @@ import {
     assessGoalPace,
     coerceGoalPriority,
     compareGoalsByPriority,
+    compareGoalsForDisplay,
     goalNudgeIntervalDays,
     pickSpareMoneyGoal,
     priorityStorageFor,
     resolveGoalPriority,
     shouldNudgeGoal,
     sortGoalsByPriority,
+    sortGoalsForDisplay,
     type GoalPriority,
 } from '../lib/goalPriority';
 
@@ -87,6 +89,78 @@ describe('ordering', () => {
             goal({ id: 'm3', priority: 'medium' }),
         ]);
         expect(sorted.map((g) => g.id)).toEqual(['h1', 'm1', 'm2', 'm3', 'l1']);
+    });
+});
+
+describe('compareGoalsForDisplay — the one display order', () => {
+    const ids = (list: (ReturnType<typeof goal> & { is_top_goal?: boolean })[]) => sortGoalsForDisplay(list).map((g) => g.id);
+
+    it('orders by band first, then nearest date, dated before undated', () => {
+        expect(ids([
+            goal({ id: 'low-soon', priority: 'low', target_date: '2026-10-01' }),
+            goal({ id: 'med-later', priority: 'medium', target_date: '2027-03-01' }),
+            goal({ id: 'med-undated', priority: 'medium' }),
+            goal({ id: 'med-soon', priority: 'medium', target_date: '2026-10-05' }),
+            goal({ id: 'high-undated', priority: 'high' }),
+            goal({ id: 'high-dated', priority: 'high', target_date: '2026-12-01' }),
+        ])).toEqual(['high-dated', 'high-undated', 'med-soon', 'med-later', 'med-undated', 'low-soon']);
+    });
+
+    it('regression: an undated HIGH goal beats a MEDIUM goal due next week', () => {
+        const mediumNextWeek = goal({ id: 'medium-next-week', priority: 'medium', target_date: '2026-10-06' });
+        const highUndated = goal({ id: 'high-undated', priority: 'high' });
+        expect(ids([mediumNextWeek, highUndated])).toEqual(['high-undated', 'medium-next-week']);
+        expect(ids([highUndated, mediumNextWeek])).toEqual(['high-undated', 'medium-next-week']);
+    });
+
+    it('the list and the dashboard pick agree (both take the head of the same order)', () => {
+        const goals = [
+            goal({ id: 'medium-next-week', priority: 'medium', target_date: '2026-10-06' }),
+            goal({ id: 'high-undated', priority: 'high' }),
+            goal({ id: 'low', priority: 'low', target_date: '2026-10-01' }),
+        ];
+        const listHead = [...goals].sort((a, b) => compareGoalsForDisplay(a, b))[0];
+        const dashboardHead = goals.filter((g) => g.id !== 'low').sort((a, b) => compareGoalsForDisplay(a, b))[0];
+        expect(dashboardHead.id).toBe(listHead.id);
+        expect(listHead.id).toBe('high-undated');
+    });
+
+    it('uses the star only after band and date, and never lets it jump a band', () => {
+        expect(ids([
+            goal({ id: 'plain', priority: 'medium' }),
+            { ...goal({ id: 'starred', priority: 'medium' }), is_top_goal: true },
+        ])).toEqual(['starred', 'plain']);
+        expect(ids([
+            { ...goal({ id: 'starred-medium', priority: 'medium' }), is_top_goal: true },
+            goal({ id: 'high', priority: 'high' }),
+        ])).toEqual(['high', 'starred-medium']);
+        // Same band, different dates: the date wins over the star.
+        expect(ids([
+            { ...goal({ id: 'starred-later', priority: 'medium', target_date: '2027-01-01' }), is_top_goal: true },
+            goal({ id: 'sooner', priority: 'medium', target_date: '2026-10-01' }),
+        ])).toEqual(['sooner', 'starred-later']);
+    });
+
+    it('is stable: full ties keep the incoming order', () => {
+        expect(ids([
+            goal({ id: 'a' }), goal({ id: 'b' }), goal({ id: 'c' }),
+        ])).toEqual(['a', 'b', 'c']);
+    });
+
+    it('reads a shared goal from the viewer prefs', () => {
+        const prefs = new Map<string, GoalPriority>([['s', 'high']]);
+        const shared = goal({ id: 's', is_shared: true, priority: 'low' });
+        const own = goal({ id: 'o', priority: 'medium' });
+        expect(sortGoalsForDisplay([own, shared], prefs).map((g) => g.id)).toEqual(['s', 'o']);
+    });
+
+    it('orders a context payload that carries no ids (already-resolved priority)', () => {
+        const rows = [
+            { name: 'later', priority: 'medium', target_date: '2027-01-01' },
+            { name: 'sooner', priority: 'medium', target_date: '2026-10-01' },
+            { name: 'high', priority: 'high' },
+        ];
+        expect(sortGoalsForDisplay(rows).map((r) => r.name)).toEqual(['high', 'sooner', 'later']);
     });
 });
 

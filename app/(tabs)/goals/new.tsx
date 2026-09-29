@@ -6,7 +6,9 @@
  * which left users deciding between "a goal" and "an event" before they had
  * typed anything — a choice the product never actually needed them to make.
  *
- * So: one form. Name, amount, priority, and a single "this has a date" toggle.
+ * So: one form. Name, amount, and a single "this has a date" toggle. Priority is
+ * not asked for here: it is set quietly from the date (defaultGoalPriority) and
+ * can be changed on the goal itself.
  * Toggle on and the row becomes what an event was (kind='event', target_date
  * set, countdown, per-week gap, recap card once the day passes) plus the
  * optional quick-pick templates; toggle off and it is a plain open-ended goal.
@@ -31,13 +33,11 @@ import { supabase } from '../../../lib/supabase';
 import { Analytics, markActivatedOnce } from '../../../lib/analytics';
 import { claimReferrerRewardOnce } from '../../../lib/referral';
 import { emitGoalsChanged, generateInviteCodeFallback, isMissingPriorityColumn, setGoalPriority } from '../../../lib/goals';
-import { DEFAULT_GOAL_PRIORITY, type GoalPriority } from '../../../lib/goalPriority';
-import { GoalPrioritySelector } from '../../../components/GoalPrioritySelector';
 import { buildInviteUrl } from '../../../lib/inviteLinks';
 import { parseMoneyInput } from '../../../lib/parseMoneyInput';
 import { computeEventPace } from '../../../lib/goalDeadlines';
 import {
-    defaultPriorityForEvent,
+    defaultGoalPriority,
     eventCountdownParts,
     EVENT_TEMPLATES,
     getEventTemplate,
@@ -105,9 +105,6 @@ export default function NewGoalScreen() {
     /** Quick-pick applied, if any. Drives the emoji, the name and the cost hint. */
     const [templateId, setTemplateId] = useState<EventTemplateId | null>(null);
     const [isShared, setIsShared] = useState(false);
-    const [priority, setPriority] = useState<GoalPriority>(DEFAULT_GOAL_PRIORITY);
-    /** True once the user picks a priority by hand — stops the date overriding them. */
-    const [priorityTouched, setPriorityTouched] = useState(false);
     const [createdInviteCode, setCreatedInviteCode] = useState<string | null>(null);
     const [createdGoalId, setCreatedGoalId] = useState<string | null>(null);
 
@@ -153,17 +150,11 @@ export default function NewGoalScreen() {
     const pendingAfterNotice = useRef<(() => void) | null>(null);
     const scrollViewRef = useRef<ScrollView>(null);
 
-    // Priority follows the date until the user says otherwise: HIGH inside eight
-    // weeks, MEDIUM beyond (defaultPriorityForEvent). Re-derived whenever the
-    // date changes so moving it from December to next week actually changes what
-    // it means. Undated goals keep the plain default — with nothing to count
-    // down to there is no proximity to judge.
-    useEffect(() => {
-        if (priorityTouched) return;
-        setPriority(hasDate && targetDate
-            ? defaultPriorityForEvent(targetDate)
-            : DEFAULT_GOAL_PRIORITY);
-    }, [hasDate, targetDate, priorityTouched]);
+    // Priority is never asked for on this form. It follows the date: HIGH inside
+    // eight weeks, MEDIUM beyond, MEDIUM for an undated goal
+    // (defaultGoalPriority — the same rule the quick-add sheet and Atlas use).
+    // The user can change it on the goal's own screen.
+    const priority = defaultGoalPriority(hasDate ? targetDate : null);
 
     const handlePickTemplate = (id: EventTemplateId) => {
         const picked = getEventTemplate(id);
@@ -402,7 +393,6 @@ export default function NewGoalScreen() {
                     priority,
                 });
             }
-            Analytics.goalPrioritySet({ priority, surface: 'create', at_creation: true });
             // Creating a goal is a core activation action — mark it so goal-only
             // users count as activated (the PMF activation definition). No-ops if
             // already activated.
@@ -440,6 +430,8 @@ export default function NewGoalScreen() {
                         ? pulse.dailyAllowance + pulse.goalReservePerDay
                         : null,
                     existingReservePerDay: pulse?.goalReservePerDay ?? 0,
+                    // Opted out of reserving: nothing is held back, so no notice.
+                    reserveForTargets: pulse?.reserveForTargets,
                     homeCurrency: currencyCode,
                     formatMoney: (v) => formatMoney(v, currencyCode as CurrencyCode),
                     formatDate: (iso) => {
@@ -861,18 +853,6 @@ export default function NewGoalScreen() {
                                 )}
                             </>
                         )}
-                    </View>
-
-                    {/* Priority — decides where spare money goes first, so it
-                        sits right after the amount/deadline it competes on. */}
-                    <View style={styles.section}>
-                        <GoalPrioritySelector
-                            value={priority}
-                            onChange={(next) => {
-                                setPriorityTouched(true);
-                                setPriority(next);
-                            }}
-                        />
                     </View>
 
                     {/* Shared Goal Toggle */}

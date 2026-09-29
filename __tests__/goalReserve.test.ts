@@ -35,6 +35,7 @@ import {
     assessGoalReachability,
     daysUntilTarget,
     deriveGoalReserve,
+    isForeignGoalCurrency,
     remainingForGoal,
     reserveLineForGoal,
     type ReservableGoal,
@@ -110,6 +111,18 @@ describe('daysUntilTarget', () => {
         expect(r.lines).toHaveLength(1);
         expect(r.requestedPerDay).toBeCloseTo(1500, 8);
         expect(r.capped).toBe(true);
+    });
+});
+
+describe('isForeignGoalCurrency', () => {
+    it('is foreign only when both currencies are known and differ (case-insensitive)', () => {
+        expect(isForeignGoalCurrency('EUR', 'GBP')).toBe(true);
+        expect(isForeignGoalCurrency('gbp', 'GBP')).toBe(false);
+    });
+    it('treats a null goal currency, or an unknown home currency, as home', () => {
+        expect(isForeignGoalCurrency(null, 'GBP')).toBe(false);
+        expect(isForeignGoalCurrency(undefined, 'GBP')).toBe(false);
+        expect(isForeignGoalCurrency('EUR', null)).toBe(false);
     });
 });
 
@@ -344,6 +357,55 @@ describe('no double-counting of money already inside a goal', () => {
         const empty = deriveSafeToSpend({ ...base, goals: [] });
         expect(empty.safeToSpend).toBe(legacy.safeToSpend);
         expect(legacy.goalReservePerDay).toBe(0);
+    });
+});
+
+describe('deriveSafeToSpend — reserveForTargets (profiles.sts_reserve_basis)', () => {
+    const profile: SafeToSpendProfile = {
+        monthly_budget: 3000,
+        monthly_income: 4000,
+        pay_frequency: 'monthly',
+        pay_day: 28,
+        next_payday: '2026-08-28',
+        working_days_only: false,
+    };
+    const base = {
+        profile,
+        transactions: [],
+        totalLocked: 0,
+        walletBalance: 3000,
+        liquidCash: 3000,
+        now: NOW,
+        homeCurrency: 'GBP' as const,
+        goals: [goal({ id: 'a', priority: 'high', target_amount: 900, target_date: '2026-08-28' })],
+    };
+    const noGoals = deriveSafeToSpend({ ...base, goals: [] });
+
+    it('true or omitted reserves exactly as before', () => {
+        const omitted = deriveSafeToSpend(base);
+        const explicit = deriveSafeToSpend({ ...base, reserveForTargets: true });
+        expect(omitted.goalReservePerDay).toBeGreaterThan(0);
+        expect(omitted.dailyAllowance).toBeLessThan(noGoals.dailyAllowance);
+        expect(explicit.dailyAllowance).toBe(omitted.dailyAllowance);
+        expect(explicit.safeToSpend).toBe(omitted.safeToSpend);
+        expect(explicit.projectedTomorrowAllowance).toBe(omitted.projectedTomorrowAllowance);
+    });
+
+    it('false computes and returns the reserve but does not subtract it', () => {
+        const off = deriveSafeToSpend({ ...base, reserveForTargets: false });
+        expect(off.goalReserve.appliedPerDay).toBeGreaterThan(0);   // still populated
+        expect(off.goalReserve.lines).toHaveLength(1);
+        expect(off.goalReservePerDay).toBe(0);                      // nothing held back
+        expect(off.dailyAllowance).toBe(noGoals.dailyAllowance);
+        expect(off.safeToSpend).toBe(noGoals.safeToSpend);
+        expect(off.projectedTomorrowAllowance).toBe(noGoals.projectedTomorrowAllowance);
+    });
+
+    it('anything but an explicit false reserves (null, undefined)', () => {
+        const on = deriveSafeToSpend(base);
+        for (const v of [undefined, null as unknown as boolean]) {
+            expect(deriveSafeToSpend({ ...base, reserveForTargets: v }).dailyAllowance).toBe(on.dailyAllowance);
+        }
     });
 });
 

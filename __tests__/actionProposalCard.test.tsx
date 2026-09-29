@@ -462,6 +462,15 @@ describe('Atlas plan actions', () => {
         await waitFor(() => expect(ui.getByText('Goal created.')).toBeTruthy());
         expect(mockPlanAction).toHaveBeenCalledWith('atlas_apply_plan_action', { p_reference: 'msg-1', p_action: proposal, p_currency: 'GBP' });
     });
+    it('creates a goal without any client-side write: priority is set inside the RPC', async () => {
+        mockPlanAction.mockResolvedValue({ data: { id: 'goal-9' }, error: null });
+        const ui = setup({ kind: 'create_goal', name: 'Gig', target_amount: 60, target_date: '2026-10-05' });
+        fireEvent.press(ui.getByLabelText('Confirm'));
+        await waitFor(() => expect(ui.getByText('Goal created.')).toBeTruthy());
+        // The supabase mock throws on any table but the ones the card is allowed
+        // to use, so a client write to `goals` would have failed this card.
+        expect(mockDashboardInvalidate).toHaveBeenCalledWith('atlas-plan-action');
+    });
     it('keeps the same receipt reference on a retry after a lost response', async () => {
         mockPlanAction.mockResolvedValueOnce({ error: { message: 'Network error' } });
         const ui = setup({ kind: 'update_budget', monthly_budget: 200 });

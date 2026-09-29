@@ -132,7 +132,7 @@ import { useActivityFeed } from '../../hooks/useActivityFeed';
 import { useDashboardData, DASHBOARD_FRESHNESS_MS } from '../../hooks/useDashboardData';
 import { useGoals } from '../../hooks/useGoals';
 import { AddSavingsBottomSheet, AddSavingsBottomSheetRef } from '../../components/AddSavingsBottomSheet';
-import { compareGoalsByPriority, pickSpareMoneyGoal, type GoalPriority } from '../../lib/goalPriority';
+import { compareGoalsForDisplay } from '../../lib/goalPriority';
 import { useUserRegion } from '../../hooks/useUserRegion';
 import { BillingResult, processSubscriptionBilling } from '../../lib/subscriptionBilling';
 import { DetectedSubscription, detectRecurringPayments } from '../../lib/subscriptionDetector';
@@ -1791,28 +1791,14 @@ export default function DashboardScreen() {
     });
   }, [subscribeTransactionChanges]);
 
-  // The goal this dashboard surfaces.
-  //
-  // Priority decides the BAND first: a HIGH goal outranks a medium/low one even
-  // when the latter is starred, because priority is the user's statement about
-  // what matters and the star predates it. Inside the winning band the explicit
-  // "Top goal" star still wins, then the nearest deadline (pickSpareMoneyGoal),
-  // then highest progress as the final tiebreak.
+  // The goal this dashboard surfaces: the first incomplete, not-yet-past goal in
+  // the app's one display order (compareGoalsForDisplay — priority band, nearest
+  // date, then the "Top goal" star), so it is always the goal at the top of the
+  // Goals list.
   const topGoal = useMemo(() => {
     const incompleteGoals = goals.filter(g => g.percentage < 100 && !isGoalPastDue(g));
     if (incompleteGoals.length === 0) return null;
-
-    const bestBand = incompleteGoals.reduce<GoalPriority>(
-      (best, g) => (compareGoalsByPriority(g.priority, best) < 0 ? g.priority : best),
-      'low',
-    );
-    const band = incompleteGoals.filter(g => g.priority === bestBand);
-
-    const markedTopGoal = band.find(g => g.is_top_goal);
-    if (markedTopGoal) return markedTopGoal;
-
-    return pickSpareMoneyGoal(band)
-      ?? [...band].sort((a, b) => b.percentage - a.percentage)[0];
+    return [...incompleteGoals].sort((a, b) => compareGoalsForDisplay(a, b))[0];
   }, [goals]);
 
   // Refresh data when screen comes into focus (skip when dashboard data is fresh)

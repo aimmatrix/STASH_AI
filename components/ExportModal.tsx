@@ -203,6 +203,7 @@ export function ExportModal({ visible, onClose, currencySymbol }: ExportModalPro
                 // so this surface can never quote a different daily figure.
                 goals: goalReserveInputs.goals,
                 goalPriorityPrefs: goalReserveInputs.prefs,
+                reserveForTargets: goalReserveInputs.reserveForTargets,
             }).safeToSpend;
 
             // ── Accounts ledger (credit cards first, like the dashboard pager) ──

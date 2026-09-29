@@ -14,7 +14,7 @@
 import { useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { PartyPopper } from 'lucide-react-native';
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, StyleSheet, View } from 'react-native';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import { useTranslation } from '../context/LanguageContext';
@@ -41,6 +41,14 @@ export function EventRecapCard({ goals, currencyCode, viewerUserId, onArchived }
     const { t } = useTranslation();
     const [archiving, setArchiving] = useState(false);
 
+    // A goal whose day has gone — the same test that makes an event recap-able.
+    const hasDatePassed = useCallback((g: Goal) => !!g.target_date && computeEventPace({
+        target_amount: g.target_amount,
+        current_amount: g.current_amount,
+        target_date: g.target_date,
+        currency_code: g.currency_code ?? currencyCode,
+    }).passed, [currencyCode]);
+
     // The oldest passed event first — if two are waiting, the one that finished
     // longest ago is the one cluttering the list.
     // DELIBERATELY still keyed on `kind`, not on the date.
@@ -56,22 +64,19 @@ export function EventRecapCard({ goals, currencyCode, viewerUserId, onArchived }
     const event = useMemo(() => {
         const passed = goals
             .filter((g) => isEventGoal(g) && !g.archived_at && !!g.target_date)
-            .filter((g) => computeEventPace({
-                target_amount: g.target_amount,
-                current_amount: g.current_amount,
-                target_date: g.target_date,
-                currency_code: g.currency_code ?? currencyCode,
-            }).passed);
+            .filter((g) => hasDatePassed(g));
         return passed.sort((a, b) => String(a.target_date).localeCompare(String(b.target_date)))[0] ?? null;
-    }, [goals, currencyCode]);
+    }, [goals, hasDatePassed]);
 
     // Where the leftover should go: the highest-priority underfunded goal that
-    // isn't this event, and isn't another finished event.
+    // isn't this event, and isn't another finished (past-dated) goal. Upcoming
+    // dated goals ARE valid destinations: every dated goal carries kind='event',
+    // so filtering on kind would rule out exactly the goals with a date to aim at.
     const destination = useMemo(() => {
         if (!event) return null;
-        const candidates = goals.filter((g) => g.id !== event.id && !isEventGoal(g));
+        const candidates = goals.filter((g) => g.id !== event.id && !hasDatePassed(g));
         return pickSpareMoneyGoal(candidates);
-    }, [goals, event]);
+    }, [goals, event, hasDatePassed]);
 
     if (!event) return null;
 

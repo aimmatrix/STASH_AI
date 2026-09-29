@@ -22,6 +22,12 @@ export interface DayPulseInputsResult {
      *  create-target flow must judge a brand-new target against
      *  (lib/targetReserveNotice.ts). */
     goalReservePerDay: number;
+    /**
+     * False when the user opted out of reserving for targets (sts_reserve_basis).
+     * Nothing is held back then (goalReservePerDay is 0), so no surface may claim
+     * a reservation.
+     */
+    reserveForTargets: boolean;
     /** profile.currency_code — the home currency used to score/label goals. */
     currencyCode: string | null;
 }
@@ -106,6 +112,7 @@ export async function loadDayPulseInputs(userId: string): Promise<DayPulseInputs
         // so this surface can never quote a different daily figure.
         goals: goalReserveInputs.goals,
         goalPriorityPrefs: goalReserveInputs.prefs,
+        reserveForTargets: goalReserveInputs.reserveForTargets,
         subscriptions: activeSubsRows ?? [],
     });
 
@@ -113,6 +120,7 @@ export async function loadDayPulseInputs(userId: string): Promise<DayPulseInputs
         todaySpending: result.todaySpending,
         dailyAllowance: result.dailyAllowance,
         goalReservePerDay: result.goalReservePerDay,
+        reserveForTargets: goalReserveInputs.reserveForTargets !== false,
         currencyCode: p.currency_code ?? null,
     };
 }

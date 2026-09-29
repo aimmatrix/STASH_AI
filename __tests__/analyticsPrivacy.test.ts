@@ -125,6 +125,7 @@ describe('Analytics event builders never leak amount/merchant/price/email', () =
         expect(props).toEqual({
             template: 'festival',
             weeks_out: '3-8',
+            band_v: 2,
             amount_band: '100-500',
             priority: 'high',
         });

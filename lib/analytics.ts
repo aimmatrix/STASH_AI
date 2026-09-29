@@ -377,6 +377,12 @@ export const Analytics = {
   // plan near or far?", and an exact weeks-out plus a template name is a
   // fingerprint of the user's calendar. Same reasoning as amountBand().
   //
+  // `band_v: 2` versions the weeks_out band. Before it, weeksOutBand parsed the
+  // date picker's full ISO value as an Invalid Date, so every picker-created
+  // event reported 'none' (and defaulted to medium priority). Only rows with
+  // band_v = 2 have trustworthy weeks_out bands and a date-derived priority;
+  // filter on it (or on its absence for the old, unreliable rows).
+  //
   // Deliberately NOT tracked: `event_pace_recomputed`. The weekly figure is
   // recomputed on every render of every event card, so an event would emit it
   // dozens of times a session — pure noise that tells us nothing a
@@ -385,6 +391,7 @@ export const Analytics = {
     track('event_created', {
       template: props.template,
       weeks_out: props.weeks_out,
+      band_v: 2,
       amount_band: amountBand(props.amount),
       priority: props.priority,
     }),

@@ -11,7 +11,8 @@ import { C, RADIUS } from './chat/chatTokens';
 import { Text } from './Text';
 import { useAuth } from '../context/AuthContext';
 import { useCurrency } from '../context/CurrencyContext';
-import { emitGoalsChanged, generateInviteCodeFallback } from '../lib/goals';
+import { emitGoalsChanged, generateInviteCodeFallback, isMissingPriorityColumn } from '../lib/goals';
+import { defaultGoalPriority, goalDayForSave, isMissingEventColumn } from '../lib/goalEvents';
 import { buildInviteUrl } from '../lib/inviteLinks';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
@@ -141,7 +142,14 @@ export const GoalBottomSheet = forwardRef<BottomSheet, GoalBottomSheetProps>(
                     is_shared: isShared,
                     // Stamp the creator's currency so non-GBP goals are not mislabeled by the DB default.
                     currency_code: currencyCode,
-                    target_date: targetDate ? targetDate.toISOString().split('T')[0] : null,
+                    // The LOCAL calendar day the user picked, not the UTC day.
+                    target_date: goalDayForSave(targetDate),
+                    // Same starting priority as the full new-goal form and Atlas:
+                    // HIGH when the date is within 8 weeks, MEDIUM otherwise.
+                    priority: defaultGoalPriority(goalDayForSave(targetDate)),
+                    // A dated goal is an "event" (recap once the day passes), exactly
+                    // as on the full new-goal form.
+                    kind: targetDate ? 'event' : 'goal',
                     created_at: new Date().toISOString(),
                 };
 
@@ -150,14 +158,27 @@ export const GoalBottomSheet = forwardRef<BottomSheet, GoalBottomSheetProps>(
                     insertPayload.share_history_start_at = new Date().toISOString();
                 }
 
-                const { data: insertedGoal, error } = await supabase
+                const insertGoal = () => supabase
                     .from('goals')
                     .insert(insertPayload)
                     .select('id, invite_code')
                     .single();
 
-                if (error) {
-                    Alert.alert('Error', error.message || 'Failed to create goal.');
+                let { data: insertedGoal, error } = await insertGoal();
+
+                // Pre-migration DBs may lack `kind` and/or `priority`: drop whichever
+                // is missing and create the goal anyway rather than refusing to.
+                if (isMissingEventColumn(error)) {
+                    delete insertPayload.kind;
+                    ({ data: insertedGoal, error } = await insertGoal());
+                }
+                if (isMissingPriorityColumn(error)) {
+                    delete insertPayload.priority;
+                    ({ data: insertedGoal, error } = await insertGoal());
+                }
+
+                if (error || !insertedGoal) {
+                    Alert.alert('Error', error?.message || 'Failed to create goal.');
                     return;
                 }
 

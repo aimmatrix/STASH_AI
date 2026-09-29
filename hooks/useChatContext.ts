@@ -443,6 +443,7 @@ export function useChatContext(): ChatContext {
                     // so this surface can never quote a different daily figure.
                     goals: goalReserveInputs.goals,
                     goalPriorityPrefs: goalReserveInputs.prefs,
+                    reserveForTargets: goalReserveInputs.reserveForTargets,
                 }).safeToSpend;
                 setSafeToSpend(safe);
 

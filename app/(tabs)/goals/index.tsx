@@ -20,7 +20,7 @@ import GoalsListSkeleton from '../../../components/skeletons/GoalsListSkeleton';
 import { Goal, useGoals } from '../../../hooks/useGoals';
 import { GoalPaceRiskCard } from '../../../components/GoalPaceRiskCard';
 import { EventRecapCard } from '../../../components/EventRecapCard';
-import { compareGoalsByPriority } from '../../../lib/goalPriority';
+import { compareGoalsForDisplay } from '../../../lib/goalPriority';
 import { promptConvertToShared } from '../../../lib/goalSharing';
 import { getManualWalletBalance } from '../../../lib/wallet';
 import { canCreateGoal, FREE_LIMITS } from '../../../lib/subscription';
@@ -226,15 +226,15 @@ export default function GoalsScreen() {
     const soloGoals = goals.filter((g) => !g.is_shared);
     const sharedGoals = goals.filter((g) => g.is_shared);
 
-    // ONE list, both kinds — dated goals and open-ended ones interleave by the
-    // only thing that can order them against each other.
+    // ONE list, both kinds — dated goals and open-ended ones share one order,
+    // compareGoalsForDisplay: priority band (High → Medium → Low), then the
+    // nearest date, then the star. Band first is the only rule under which
+    // "High" is visible on a list of dated goals; goals dated within 8 weeks
+    // default to High, so near-dated goals still land on top. The dashboard's
+    // top-goal tile and Atlas use the same comparator, so they always agree.
     //
-    // A date is a harder constraint than a priority: a festival on the 8th does
-    // not move, whereas a HIGH-priority open-ended goal is a preference the user
-    // can act on any week. So dated goals sort FIRST, soonest day leading —
-    // that is what "urgent" means once a deadline exists — and everything
-    // undated follows on priority (High → Medium → Low), which is the only
-    // signal those rows carry.
+    // Goals whose day has passed (only present when "past goals" is toggled on)
+    // sit below everything current.
     //
     // Deliberately NOT a segmented control: splitting the list back into
     // "goals" and "events" would restore exactly the two-things-to-choose-between
@@ -242,24 +242,7 @@ export default function GoalsScreen() {
     const orderedGoals = useMemo(
         () => goals.filter(g => showPastGoals || !isGoalPastDue(g)).sort((a, b) => {
             const pastOrder = Number(isGoalPastDue(a)) - Number(isGoalPastDue(b));
-            if (pastOrder) return pastOrder;
-            const aDate = a.target_date ? new Date(a.target_date).getTime() : null;
-            const bDate = b.target_date ? new Date(b.target_date).getTime() : null;
-            const aDated = aDate !== null && Number.isFinite(aDate);
-            const bDated = bDate !== null && Number.isFinite(bDate);
-
-            if (aDated !== bDated) return aDated ? -1 : 1;
-            // Both dated: soonest first. A day already passed sorts to the very
-            // top — it is waiting on the recap card, so it is the most overdue
-            // thing on the screen, not the least.
-            if (aDated && bDated && aDate !== bDate) return aDate! - bDate!;
-
-            // Same day, or both undated: fall back to priority, then the star.
-            // The star deliberately does NOT jump priority bands — priority is
-            // the stronger, more recent statement about what matters, and the
-            // dashboard's top-goal tile resolves it the same way.
-            return compareGoalsByPriority(a.priority, b.priority)
-                || Number(!!b.is_top_goal) - Number(!!a.is_top_goal);
+            return pastOrder || compareGoalsForDisplay(a, b);
         }),
         [goals, showPastGoals]
     );

@@ -329,6 +329,10 @@ function MoneyActionProposalCard({
         });
         if (error) return failed();
         emitDashboardInvalidate('atlas-plan-action');
+        // Priority and kind are set inside atlas_apply_plan_action itself (migration
+        // 20260929123403_atlas_create_goal_priority.sql): HIGH for a goal dated
+        // within 8 weeks, and kind 'event' for any dated goal. Until that migration
+        // is applied, Atlas goals start medium, which is safe.
         if (proposal.kind === 'create_goal') emitGoalsChanged({ reason: 'created', goalId: data?.id });
         return { state: 'done' };
     }, [proposal, proposalRef, userId, currencyCode]);
