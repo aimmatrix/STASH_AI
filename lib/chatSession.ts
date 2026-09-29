@@ -32,3 +32,51 @@ export function shouldResumeConversation(
     if (!Number.isFinite(lastActiveMs)) return true; // unknown → safe default: resume
     return nowMs - lastActiveMs <= thresholdMs;
 }
+
+/**
+ * Should the chat screen wipe its on-screen thread when the visible
+ * conversation id changes?
+ *
+ * Yes for every real switch (drawer pick, new chat, auto-resume, persona swap).
+ * No when nothing changed, and no when `nextId` is the conversation executeSend
+ * just created for the user's first message (`adoptedId`): its bubbles are
+ * already the thread on screen, so wiping would flash the empty intro state
+ * until the reload lands.
+ */
+export function shouldWipeOnConversationChange(
+    prevId: string | null,
+    nextId: string | null,
+    adoptedId: string | null,
+): boolean {
+    if (prevId === nextId) return false;
+    if (nextId !== null && nextId === adoptedId) return false;
+    return true;
+}
+
+/**
+ * Should loadMessages skip its history fetch for the current conversation id?
+ * Only for the one reload triggered by adopting the conversation executeSend
+ * just created (`skipId`): the on-screen thread is already its authoritative
+ * content, and a fetch racing a retry could resurrect a removed question.
+ */
+export function shouldSkipAdoptionReload(currentId: string | null, skipId: string | null): boolean {
+    return currentId !== null && currentId === skipId;
+}
+
+/**
+ * Prepend the optimistic bubble for a send, dropping any `sendFailed` user
+ * bubble with the same text. The failed send restores its text to the composer,
+ * so pressing Send again is a resend: the new bubble must replace the failed
+ * copy rather than sit beside it. Other failed bubbles (different text) stay
+ * so their "Tap to retry" still works. `messages` is newest-first.
+ */
+export function withOptimisticSend<T extends { role: string; content: string; sendFailed?: boolean }>(
+    messages: T[],
+    optimistic: T,
+): T[] {
+    const text = optimistic.content.trim();
+    const rest = messages.filter(
+        m => !(m.sendFailed && m.role === 'user' && m.content.trim() === text),
+    );
+    return [optimistic, ...rest];
+}

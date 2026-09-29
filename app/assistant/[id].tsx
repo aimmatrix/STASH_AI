@@ -45,7 +45,7 @@ import { parseAffordabilityResult } from '../../lib/affordabilityResult';
 import { ReplyFeedback } from '../../components/chat/ReplyFeedback';
 import { QueuedAskFooter } from '../../components/chat/QueuedAskFooter';
 import { SolonVerdictBadge } from '../../components/chat/SolonVerdictBadge';
-import { NEW_CONVERSATION_INACTIVITY_MS, shouldResumeConversation } from '../../lib/chatSession';
+import { NEW_CONVERSATION_INACTIVITY_MS, shouldResumeConversation, shouldSkipAdoptionReload, shouldWipeOnConversationChange, withOptimisticSend } from '../../lib/chatSession';
 import { AtlasResponse, getAtlasResponse, isAtlasErrorReply } from '../../lib/gemini_v2';
 import { canUseAtlas, canUseSolonCall, getSubscriptionStatus, ensureStashProSync, canCreateNewConversation, formatTimeUntilReset } from '../../lib/subscription';
 import { Analytics, markActivatedOnce, track } from '../../lib/analytics';
@@ -844,6 +844,16 @@ export default function Chat() {
     // currentConversationId change). Also used by A3/executeSend as a cheap
     // "has the visible thread changed since I started" generation check.
     const loadGenRef = useRef(0);
+    // Set by executeSend the moment it adopts the conversation it just created
+    // for the user's first message. That thread's bubbles are already on screen,
+    // so the A2 "wipe on conversation change" must not run for it.
+    const adoptedConversationIdRef = useRef<string | null>(null);
+    // Same id, consumed by loadMessages instead of the A2 effect (which clears
+    // the adopted ref first): the history fetch for that one adoption is skipped,
+    // because the on-screen thread is already the conversation's full content.
+    // A late fetch could otherwise merge a question the user has since retried
+    // back in beside its replacement.
+    const skipReloadConversationIdRef = useRef<string | null>(null);
     // CLIENT-ONLY message fields (roast CTA flag, action proposal, this
     // session's structured reply) keyed by message id. These never persist to
     // chat_history, so any DB reload — including the one triggered when
@@ -1752,6 +1762,20 @@ export default function Chat() {
     const loadMessages = useCallback(async () => {
         if (!user) return;
 
+        // Adoption of a conversation this very send just created: nothing to
+        // fetch, the thread on screen is authoritative. One-shot, so any later
+        // reload of the same conversation (applyClientMeta identity change)
+        // fetches normally. Deliberately does NOT bump loadGenRef: the thread
+        // continues unchanged, so an in-flight send's stillCurrent() and a
+        // loadOlderMessages fetch must stay valid (a bump would drop their
+        // writes). Any earlier load was already invalidated by the null-id
+        // load that preceded the first send, so nothing stale can land.
+        if (shouldSkipAdoptionReload(currentConversationId, skipReloadConversationIdRef.current)) {
+            skipReloadConversationIdRef.current = null;
+            setLoading(false);
+            return;
+        }
+
         // A2 — generation guard. If another loadMessages call starts (a fast
         // conversation switch) before this one's fetch resolves, `gen` goes
         // stale and this call must bail without touching state — otherwise a
@@ -1838,7 +1862,11 @@ export default function Chat() {
                 }
             }
         } finally {
-            if (gen === loadGenRef.current) setLoadingOlder(false);
+            // Unconditional: loadingOlderRef allows one older fetch at a time, so
+            // there is no newer fetch to clobber. A gen bump mid-flight (adopting a
+            // just-created conversation reloads it) used to skip this and leave the
+            // footer spinner stuck. The gen guard above still protects the merge.
+            setLoadingOlder(false);
             loadingOlderRef.current = false;
         }
     }, [user, currentConversationId, messages, hasMoreOlder]);
@@ -1852,6 +1880,8 @@ export default function Chat() {
         setOpenerResolved(false);
         // New persona → re-evaluate staleness fresh for that persona's chat.
         explicitConversationRef.current = false;
+        adoptedConversationIdRef.current = null;
+        skipReloadConversationIdRef.current = null;
         // Check-ins are an Atlas thing; switching coach abandons the interview
         // outright (Solon must never inherit an armed composer).
         endCheckinInterview();
@@ -1864,27 +1894,44 @@ export default function Chat() {
     // dedup above, so the old bubbles quietly "bleed" into the new thread.
     const prevConversationIdRef = useRef<string | null>(null);
     useEffect(() => {
-        if (prevConversationIdRef.current !== currentConversationId) {
-            setMessages([]);
-            setOpenerResolved(false);
-            // Atlas check-in: the seeded opener has just been wiped along with
-            // everything else, so the interview must NOT stay armed — the first
-            // message the user types in the new thread would be swallowed as
-            // the answer to a question they can no longer see.
-            //
-            // Whether the check-in survives depends on WHY the thread changed.
-            // An EXPLICIT switch (drawer pick, new chat, persona swap) means
-            // the user walked away from it: drop it. The silent auto-resume
-            // that lands just after mount is not a decision at all, so the row
-            // stays pending and the seeding effect re-opens it in the resumed
-            // thread — which is the only reason the two refs are distinct.
-            if (activeCheckinRef.current) {
-                activeCheckinRef.current = null;
-                setActiveCheckin(null);
-            }
-            if (explicitConversationRef.current) pendingCheckinIdRef.current = null;
+        if (prevConversationIdRef.current === currentConversationId) return;
+        // First send in a fresh chat: executeSend created this conversation
+        // itself and the thread on screen (your message + the reply) is
+        // already its content. Wiping it would flash the intro/home state
+        // until the reload lands, so just record the id and keep the bubbles.
+        // (Check-in state needs no touching: an armed interview answers
+        // locally and never reaches executeSend, and a still-pending one
+        // re-seeds off currentConversationId as usual.)
+        const adoptedId = adoptedConversationIdRef.current;
+        const wipe = shouldWipeOnConversationChange(prevConversationIdRef.current, currentConversationId, adoptedId);
+        // Consumed either way: a stale adopted id must never suppress the wipe
+        // for a later, unrelated switch (a drawer pick landing in the same frame).
+        adoptedConversationIdRef.current = null;
+        if (!wipe) {
             prevConversationIdRef.current = currentConversationId;
+            return;
         }
+        // A real switch: its load must fetch, so drop any unconsumed skip.
+        skipReloadConversationIdRef.current = null;
+        setMessages([]);
+        setOpenerResolved(false);
+        // Atlas check-in: the seeded opener has just been wiped along with
+        // everything else, so the interview must NOT stay armed — the first
+        // message the user types in the new thread would be swallowed as
+        // the answer to a question they can no longer see.
+        //
+        // Whether the check-in survives depends on WHY the thread changed.
+        // An EXPLICIT switch (drawer pick, new chat, persona swap) means
+        // the user walked away from it: drop it. The silent auto-resume
+        // that lands just after mount is not a decision at all, so the row
+        // stays pending and the seeding effect re-opens it in the resumed
+        // thread — which is the only reason the two refs are distinct.
+        if (activeCheckinRef.current) {
+            activeCheckinRef.current = null;
+            setActiveCheckin(null);
+        }
+        if (explicitConversationRef.current) pendingCheckinIdRef.current = null;
+        prevConversationIdRef.current = currentConversationId;
     }, [currentConversationId]);
 
     // A4 — flips true once we know whether the empty state can safely render:
@@ -2152,7 +2199,9 @@ export default function Chat() {
             created_at: new Date().toISOString(),
             conversation_id: currentConversationId ?? undefined,
         };
-        if (stillCurrent()) setMessages(prev => [optimisticMsg, ...prev]);
+        // A resend of a restored failed draft replaces its failed bubble
+        // instead of stacking a duplicate next to it.
+        if (stillCurrent()) setMessages(prev => withOptimisticSend(prev, optimisticMsg));
 
         setQueuedAsk(null);
 
@@ -2185,7 +2234,7 @@ export default function Chat() {
             }
             setSending(false);
             isSendingRef.current = false;
-            if (newlyCreatedConvId && stillCurrent()) setCurrentConversationId(newlyCreatedConvId);
+            if (newlyCreatedConvId && stillCurrent()) { adoptedConversationIdRef.current = newlyCreatedConvId; skipReloadConversationIdRef.current = newlyCreatedConvId; setCurrentConversationId(newlyCreatedConvId); setHasMoreOlder(false); }
             return;
         }
         if (stillCurrent()) setMessages(prev => prev.map(m => (m.id === optimisticId ? savedUserMsg : m)));
@@ -2204,12 +2253,13 @@ export default function Chat() {
         try {
             // Exclude local-only opener messages (id starts with "opener-") — they are
             // never persisted to DB and Gemini requires history to start with a user turn.
+            // Also skip sendFailed bubbles: they never saved, so the model must not see them.
             // Cap the turns sent to the model (full scrollback stays in UI): 12 for
             // Atlas, whose prompt is already ~55k chars; 24 for Solon, matching the
             // voice call's MAX_HISTORY_TURNS, so a dislike or a price stated ten
             // turns ago is still in the model's memory (CONVERSATION MEMORY rules).
             let history = [...messages].reverse()
-                .filter(m => !m.id.startsWith('opener-'))
+                .filter(m => !m.id.startsWith('opener-') && !m.sendFailed)
                 .map(msg => {
                     let text = msg.content;
                     if (msg.role === 'assistant') {
@@ -2360,7 +2410,7 @@ export default function Chat() {
                 if (stillCurrent()) setMessages(prev => [localErrMsg, ...prev]);
                 await reconcileAtlasCounter();
                 setSending(false);
-                if (newlyCreatedConvId && stillCurrent()) setCurrentConversationId(newlyCreatedConvId);
+                if (newlyCreatedConvId && stillCurrent()) { adoptedConversationIdRef.current = newlyCreatedConvId; skipReloadConversationIdRef.current = newlyCreatedConvId; setCurrentConversationId(newlyCreatedConvId); setHasMoreOlder(false); }
                 return;
             }
 
@@ -2718,7 +2768,7 @@ export default function Chat() {
         } finally {
             setSending(false);
             isSendingRef.current = false;
-            if (newlyCreatedConvId && stillCurrent()) setCurrentConversationId(newlyCreatedConvId);
+            if (newlyCreatedConvId && stillCurrent()) { adoptedConversationIdRef.current = newlyCreatedConvId; skipReloadConversationIdRef.current = newlyCreatedConvId; setCurrentConversationId(newlyCreatedConvId); setHasMoreOlder(false); }
         }
     };
 
