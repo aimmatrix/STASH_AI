@@ -20,9 +20,17 @@ import type { ReservableGoal } from './goalReserve';
 export interface GoalReserveInputsBundle {
     goals: ReservableGoal[];
     prefs: Map<string, GoalPriority>;
+    /**
+     * profiles.sts_reserve_basis: false = the user opted out of reserving for
+     * targets, so deriveSafeToSpend must not SUBTRACT the reserve. Anything other
+     * than an explicit false (missing column, null, fetch failure) means reserve,
+     * the same rule supabase/functions/cashflow-summary applies. Pass it straight
+     * through as `reserveForTargets`.
+     */
+    reserveForTargets: boolean;
 }
 
-const EMPTY: GoalReserveInputsBundle = { goals: [], prefs: new Map() };
+const EMPTY: GoalReserveInputsBundle = { goals: [], prefs: new Map(), reserveForTargets: true };
 
 // Columns that a client build shipping ahead of its migration may not have yet.
 // Requested first, dropped on 42703/PGRST204 — losing the priority column beats
@@ -45,6 +53,12 @@ export async function loadGoalReserveInputs(
 ): Promise<GoalReserveInputsBundle> {
     if (!viewerUserId) return EMPTY;
 
+    // The opt-out is read independently of the goals query and carried into EVERY
+    // return path below: a goals error or timeout must not turn an opted-out user
+    // back into one who "reserves" (their surfaces would claim money is held
+    // back). loadReserveBasis never rejects.
+    const basisPromise = loadReserveBasis(viewerUserId);
+
     try {
         const select = (cols: string) => supabase
             .from('goals')
@@ -55,11 +69,34 @@ export async function loadGoalReserveInputs(
         if (MISSING_COLUMN_CODES.has(res.error?.code ?? '')) {
             res = await select(BASE_COLUMNS);
         }
-        if (res.error || !res.data) return EMPTY;
+        if (res.error || !res.data) {
+            return { ...EMPTY, reserveForTargets: await basisPromise };
+        }
 
-        const prefs = await fetchGoalPriorityPrefs(viewerUserId);
-        return { goals: res.data as unknown as ReservableGoal[], prefs };
+        const [prefs, reserveForTargets] = await Promise.all([
+            fetchGoalPriorityPrefs(viewerUserId),
+            basisPromise,
+        ]);
+        return { goals: res.data as unknown as ReservableGoal[], prefs, reserveForTargets };
     } catch {
-        return EMPTY;
+        return { ...EMPTY, reserveForTargets: await basisPromise };
+    }
+}
+
+/**
+ * The viewer's `sts_reserve_basis` opt-out. Tolerates a database (or a row) that
+ * doesn't have the column: any error or non-false value reads as "reserve".
+ */
+async function loadReserveBasis(viewerUserId: string): Promise<boolean> {
+    try {
+        const { data, error } = await supabase
+            .from('profiles')
+            .select('sts_reserve_basis')
+            .eq('id', viewerUserId)
+            .maybeSingle();
+        if (error) return true;
+        return (data as { sts_reserve_basis?: boolean | null } | null)?.sts_reserve_basis !== false;
+    } catch {
+        return true;
     }
 }

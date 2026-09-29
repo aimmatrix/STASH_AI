@@ -174,6 +174,16 @@ export interface SafeToSpendInputs {
      *  Shared-goal priority is per-viewer and is NOT on the goal row — always
      *  pass this alongside `goals` (see lib/goalPriority.resolveGoalPriority). */
     goalPriorityPrefs?: Map<string, GoalPriority> | Record<string, GoalPriority>;
+    /**
+     * profiles.sts_reserve_basis. Gates the SUBTRACTION only: the goal reserve is
+     * still computed and returned in `goalReserve`, it is just not taken off the
+     * allowance (or the projected-tomorrow figure), and `goalReservePerDay` reads
+     * 0 because nothing was held back. Anything other than an explicit `false`
+     * reserves, so a missing column or an older row never quietly inflates the
+     * number. Mirrors supabase/functions/cashflow-summary (`reserveForTargets`);
+     * a future toggle must change both. Load it with loadGoalReserveInputs.
+     */
+    reserveForTargets?: boolean;
 }
 
 export interface SafeToSpendResult {
@@ -668,8 +678,10 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
         homeCurrency: inputs.homeCurrency,
         allowancePerDay: dailyAllowance,
     });
-    if (goalReserve.appliedPerDay > 0) {
-        dailyAllowance = Math.max(0, dailyAllowance - goalReserve.appliedPerDay);
+    const reserveApplies = inputs.reserveForTargets !== false;
+    const goalReserveHeldBackPerDay = reserveApplies ? goalReserve.appliedPerDay : 0;
+    if (goalReserveHeldBackPerDay > 0) {
+        dailyAllowance = Math.max(0, dailyAllowance - goalReserveHeldBackPerDay);
         safeToSpend = dailyAllowance <= 0 ? 0 : Math.max(0, dailyAllowance - todaySpending);
     }
 
@@ -677,7 +689,7 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
     // base — the reserve is a capped fraction of the allowance, so reusing
     // today's absolute figure would over- or under-reserve tomorrow.
     let projectedTomorrowAllowance = projectedBase;
-    if (projectedBase != null && projectedBase > 0 && goalReserve.appliedPerDay > 0) {
+    if (projectedBase != null && projectedBase > 0 && goalReserveHeldBackPerDay > 0) {
         // Derived from TOMORROW's vantage, not today's — a goal's per-day ask
         // is remaining/daysUntilTarget, so passing today's `now` would leave
         // one day too many and under-reserve (overstating the note's figure).
@@ -708,7 +720,7 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
         cycleBudget,
         payCycle,
         upcomingBillsReserve,
-        goalReservePerDay: goalReserve.appliedPerDay,
+        goalReservePerDay: goalReserveHeldBackPerDay,
         goalReserve,
         limitingConstraint,
         projectedTomorrowAllowance,

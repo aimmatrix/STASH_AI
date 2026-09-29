@@ -492,6 +492,7 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
             // so this surface can never quote a different daily figure.
             goals: goalReserveInputs.goals,
             goalPriorityPrefs: goalReserveInputs.prefs,
+            reserveForTargets: goalReserveInputs.reserveForTargets,
         });
         const safeToSpend = runwayUnavailable ? 0 : (activeRunway?.todaySafeToSpend ?? derivedSafe?.safeToSpend ?? 0);
         // The day's whole allowance before today's spending (safeToSpend is
@@ -770,6 +771,7 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
             upcoming_obligations_total: upcomingObsTotal,
             pots: pots ?? [],
             goals: goals ?? [],
+            reserve_for_targets: goalReserveInputs.reserveForTargets,
             upcoming_obligations: upcomingObs,
             all_obligations: obligationsList,
             subscriptions: subscriptions.map(s => ({

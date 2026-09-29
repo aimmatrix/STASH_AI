@@ -202,6 +202,20 @@ export function remainingForGoal(goal: ReservableGoal): number {
 }
 
 /**
+ * Is this goal in a different currency from the viewer's home currency?
+ * A goal with no currency_code counts as home, and so does an unknown home
+ * currency — the same rule the reserve has always used. A €500 target is not
+ * £500 of budget, so callers drop foreign goals rather than convert them.
+ */
+export function isForeignGoalCurrency(
+    goalCurrency: string | null | undefined,
+    homeCurrency: string | null | undefined,
+): boolean {
+    return !!homeCurrency && !!goalCurrency
+        && goalCurrency.toUpperCase() !== homeCurrency.toUpperCase();
+}
+
+/**
  * The one line of math the whole feature rests on: what a single target asks
  * the day to hold back. Returns null when the target doesn't qualify (undated,
  * overdue, completed, fully funded, foreign currency).
@@ -222,8 +236,7 @@ export function reserveLineForGoal(
     if (goal.completed_at || goal.archived_at) return null;
 
     const { homeCurrency } = opts;
-    if (homeCurrency && goal.currency_code
-        && goal.currency_code.toUpperCase() !== homeCurrency.toUpperCase()) return null;
+    if (isForeignGoalCurrency(goal.currency_code, homeCurrency)) return null;
 
     const remaining = remainingForGoal(goal);
     if (remaining <= 0) return null;

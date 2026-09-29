@@ -4,7 +4,7 @@
 //
 // Priority is deliberately NOT a cosmetic label. It decides:
 //   1. which goal spare money is offered to first  (pickSpareMoneyGoal)
-//   2. what order the goals list renders in         (sortGoalsByPriority)
+//   2. what order goals render in                   (compareGoalsForDisplay)
 //   3. how often a goal may nudge the user          (goalNudgeIntervalDays)
 //   4. whether a slipping deadline is worth a card  (assessGoalPace)
 //
@@ -53,6 +53,13 @@ export interface PriorityGoalInput {
 }
 
 /**
+ * What a READ of priority needs. `id` is only used to look up a shared goal's
+ * viewer pref, so context payloads that have already resolved the priority (and
+ * dropped the id) can still be ordered.
+ */
+export type PriorityReadInput = Omit<PriorityGoalInput, 'id'> & { id?: string };
+
+/**
  * The one true read of a goal's priority for the current viewer.
  *
  * Shared goals answer from the viewer's `goal_member_prefs` row — importance is
@@ -63,13 +70,15 @@ export interface PriorityGoalInput {
  * been loaded (the goal simply reads as medium rather than throwing).
  */
 export function resolveGoalPriority(
-    goal: PriorityGoalInput,
+    goal: PriorityReadInput,
     viewerPrefs?: Map<string, GoalPriority> | Record<string, GoalPriority>,
 ): GoalPriority {
     if (goal.is_shared) {
-        const pref = viewerPrefs instanceof Map
-            ? viewerPrefs.get(goal.id)
-            : viewerPrefs?.[goal.id];
+        const pref = goal.id === undefined
+            ? undefined
+            : viewerPrefs instanceof Map
+                ? viewerPrefs.get(goal.id)
+                : viewerPrefs?.[goal.id];
         if (isGoalPriority(pref)) return pref;
         // A shared goal with no pref row falls back to the row's own value so a
         // goal the viewer created (then shared) keeps the priority they picked.
@@ -102,6 +111,57 @@ export function sortGoalsByPriority<T extends PriorityGoalInput>(
         resolveGoalPriority(a, viewerPrefs),
         resolveGoalPriority(b, viewerPrefs),
     ));
+}
+
+/** Sort key for a goal's date: undated / unparseable goals answer NaN. */
+function dueTimeOf(goal: PriorityReadInput): number {
+    if (!goal.target_date) return NaN;
+    return new Date(goal.target_date).getTime();
+}
+
+/**
+ * THE display order for goals, on every surface that ranks them (goals list,
+ * dashboard top goal, Atlas / whisper context):
+ *
+ *   priority band (High → Medium → Low)
+ *   → nearest target date first (dated before undated)
+ *   → the "Top goal" star
+ *   → otherwise 0, so a stable sort keeps the caller's incoming order.
+ *
+ * Why band first: it is the only rule under which "High" is actually visible on
+ * a list of dated goals. Date-first would order every dated goal by day and make
+ * the High/Medium/Low choice invisible. Nothing is lost for urgent things,
+ * because a new goal dated within 8 weeks defaults to High
+ * (defaultGoalPriority), so near-dated goals still land on top.
+ *
+ * The star never jumps a band: priority is the stronger, more recent statement.
+ */
+export function compareGoalsForDisplay(
+    a: PriorityReadInput & { is_top_goal?: boolean | null },
+    b: PriorityReadInput & { is_top_goal?: boolean | null },
+    viewerPrefs?: Map<string, GoalPriority>,
+): number {
+    const byBand = compareGoalsByPriority(
+        resolveGoalPriority(a, viewerPrefs),
+        resolveGoalPriority(b, viewerPrefs),
+    );
+    if (byBand !== 0) return byBand;
+
+    const aDue = dueTimeOf(a);
+    const bDue = dueTimeOf(b);
+    const aDated = Number.isFinite(aDue);
+    const bDated = Number.isFinite(bDue);
+    if (aDated !== bDated) return aDated ? -1 : 1;
+    if (aDated && bDated && aDue !== bDue) return aDue - bDue;
+
+    return Number(!!b.is_top_goal) - Number(!!a.is_top_goal);
+}
+
+export function sortGoalsForDisplay<T extends PriorityReadInput & { is_top_goal?: boolean | null }>(
+    goals: T[],
+    viewerPrefs?: Map<string, GoalPriority>,
+): T[] {
+    return [...goals].sort((a, b) => compareGoalsForDisplay(a, b, viewerPrefs));
 }
 
 // ── Spare-money routing ──────────────────────────────────────────────────────
@@ -192,7 +252,11 @@ export function shouldNudgeGoal({ priority, lastNudgedAt, now = new Date() }: Nu
 // ── Deadline risk (HIGH goals only) ──────────────────────────────────────────
 
 export interface GoalPaceInput extends PriorityGoalInput {
-    /** What the user is actually putting in per week, in the goal's currency. */
+    /**
+     * Weekly saving rate to project from, in the goal's currency. Callers
+     * supply it; GoalPaceRiskCard passes the goal's lifetime average (saved so
+     * far ÷ weeks since creation), not a recent window.
+     */
     recentWeeklyRate: number;
 }
 

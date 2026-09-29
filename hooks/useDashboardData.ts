@@ -773,6 +773,7 @@ export function useDashboardData() {
                 // wallet above is never charged a second time.
                 goals: goalReserveInputs.goals,
                 goalPriorityPrefs: goalReserveInputs.prefs,
+                reserveForTargets: goalReserveInputs.reserveForTargets,
             });
 
             // Calculate Total Spent This Month (sum of real outflows).
@@ -1266,7 +1267,9 @@ export function useDashboardData() {
                 safeToSpendPages,
                 safeToSpendDisplayTotal,
                 upcomingBillsReserve: sts.upcomingBillsReserve,
-                goalReserve: sts.goalReserve,
+                // Opted out of reserving (sts_reserve_basis = false): nothing was
+                // held back, so the "held back per day" pill must not show.
+                goalReserve: goalReserveInputs.reserveForTargets === false ? undefined : sts.goalReserve,
             };
 
             // Cache the server snapshot WITHOUT offline overlay so a later

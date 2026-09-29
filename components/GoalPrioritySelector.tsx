@@ -1,7 +1,7 @@
 // components/GoalPrioritySelector.tsx
 //
-// The 🔥 High · ⚖️ Medium · 🌱 Low segmented control. Used on the new-goal form
-// and on both goal-detail variants, so the control (and its one-line
+// The 🔥 High · ⚖️ Medium · 🌱 Low segmented control. Used on both goal-detail
+// variants (the new-goal form sets priority quietly from the date), so the control (and its one-line
 // explanation of what priority actually DOES) reads identically everywhere.
 
 import React from 'react';
@@ -17,6 +17,8 @@ interface Props {
     /** Set false on the detail screen, where a section header already labels it. */
     showLabel?: boolean;
     showHint?: boolean;
+    /** One extra quiet line under the hint (e.g. "Only you see this" on shared goals). */
+    note?: string;
     disabled?: boolean;
 }
 
@@ -31,6 +33,7 @@ export function GoalPrioritySelector({
     onChange,
     showLabel = true,
     showHint = true,
+    note,
     disabled = false,
 }: Props) {
     const { t } = useTranslation();
@@ -70,6 +73,7 @@ export function GoalPrioritySelector({
             </View>
 
             {showHint && <Text style={styles.hint}>{t('goal_priority_hint')}</Text>}
+            {note ? <Text style={styles.hint}>{note}</Text> : null}
         </View>
     );
 }

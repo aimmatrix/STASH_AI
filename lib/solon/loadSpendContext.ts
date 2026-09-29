@@ -6,6 +6,7 @@ import { loadGoalReserveInputs } from '../goalReserveLoader';
 import { getPayCycle, type PaydayProfile } from '../../utils/payCycle';
 import type { NearbyEvent, OutflowTxnLike } from './impulseRules';
 import { computeEventPace } from '../goalDeadlines';
+import { isForeignGoalCurrency } from '../goalReserve';
 import { isMissingEventColumn } from '../goalEvents';
 import { fetchGoalPriorityPrefs } from '../goals';
 import { resolveGoalPriority } from '../goalPriority';
@@ -116,6 +117,7 @@ export async function loadSolonSpendContext(userId: string): Promise<SolonSpendC
         // so this surface can never quote a different daily figure.
         goals: goalReserveInputs.goals,
         goalPriorityPrefs: goalReserveInputs.prefs,
+        reserveForTargets: goalReserveInputs.reserveForTargets,
     }).safeToSpend;
 
     const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
@@ -139,7 +141,7 @@ export async function loadSolonSpendContext(userId: string): Promise<SolonSpendC
     // Do not quote an unreserved fallback when the active plan cannot be read.
     let runway;
     try { runway = await loadActiveRunwayState(userId, true); } catch { return null; }
-    const nearestHighEvent = await loadNearestHighEvent(userId, now);
+    const nearestHighEvent = await loadNearestHighEvent(userId, now, p.currency_code);
 
     return {
         safeToSpendToday: runway?.todaySafeToSpend ?? safeToSpendToday,
@@ -164,7 +166,11 @@ export async function loadSolonSpendContext(userId: string): Promise<SolonSpendC
  * events migration) returns null, which simply switches the rule off rather
  * than blocking the pre-check the user is waiting on.
  */
-async function loadNearestHighEvent(userId: string, now: Date): Promise<NearbyEvent | null> {
+export async function loadNearestHighEvent(
+    userId: string,
+    now: Date,
+    homeCurrency: string | null | undefined,
+): Promise<NearbyEvent | null> {
     try {
         const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
         const pad = (n: number) => String(n).padStart(2, '0');
@@ -173,7 +179,11 @@ async function loadNearestHighEvent(userId: string, now: Date): Promise<NearbyEv
         const { data, error } = await supabase
             .from('goals')
             .select('id, name, target_amount, current_amount, target_date, currency_code, is_shared, priority, kind, archived_at')
-            .eq('user_id', userId)
+            // NO `.eq('user_id', ...)`: the goals SELECT RLS policy returns owned
+            // AND joined-shared rows, and an owner filter hides a shared HIGH
+            // event the user is funding from the impulse check (same rule as
+            // lib/goalReserveLoader.ts). Sub-goals never count on their own.
+            .is('parent_goal_id', null)
             .is('archived_at', null)
             .gte('target_date', todayStr)
             .order('target_date', { ascending: true })
@@ -195,6 +205,10 @@ async function loadNearestHighEvent(userId: string, now: Date): Promise<NearbyEv
 
         for (const row of data as any[]) {
             if (resolveGoalPriority(row, prefs) !== 'high') continue;
+            // Joined-shared goals can be in another currency; the impulse check
+            // compares against a home-currency figure, so skip them (a goal with
+            // no currency_code counts as home — same rule as the reserve).
+            if (isForeignGoalCurrency(row.currency_code, homeCurrency)) continue;
             const pace = computeEventPace({
                 target_amount: Number(row.target_amount) || 0,
                 current_amount: Number(row.current_amount) || 0,

@@ -13,7 +13,7 @@ import { invokeAuthedFunction } from './functionAuth';
 import { monthlyAmountOf } from './subscriptionMath';
 import { sanitizeNextStep, sanitizeSubscriptionAlternatives, type SubscriptionAlternative } from './subscriptionAuditParse';
 import { overdraftMonthlyCostMinor } from './overdraftCost';
-import { coerceGoalPriority, compareGoalsByPriority } from './goalPriority';
+import { coerceGoalPriority, compareGoalsForDisplay } from './goalPriority';
 import { computeEventPace } from './goalDeadlines';
 import { isDatedGoal } from './goalEvents';
 import { reserveLineForGoal } from './goalReserve';
@@ -967,6 +967,12 @@ export interface AtlasFinancialContext {
     total_locked_in_pots: number;
     upcoming_obligations_total: number;
     pots: { name: string; amount_locked: number }[];
+    /**
+     * false = the user opted out of reserving for targets (sts_reserve_basis), so
+     * nothing is held back for any goal and no reservation pace may be quoted.
+     * Omitted / true = reserve (the default).
+     */
+    reserve_for_targets?: boolean;
     // `priority` is the user's own high/medium/low ranking, already resolved for
     // this viewer (shared goals read their goal_member_prefs row). Atlas leads
     // with HIGH goals and must not nag about LOW ones.
@@ -1313,14 +1319,12 @@ export const getAtlasResponse = async (
             name: p.name,
             saved: `${cs}${p.amount_locked.toFixed(moneyDp)}`,
         })),
-        // Sorted HIGH → MEDIUM → LOW so the model reads the goals that matter
-        // first; `priority` is stated explicitly so it can say "your HIGH-priority
-        // concert fund" and leave LOW goals alone.
+        // Sorted in the app's one display order (priority band, then nearest
+        // date) so the model reads the goals that matter first; `priority` is
+        // stated explicitly so it can say "your HIGH-priority concert fund" and
+        // leave LOW goals alone. Priority is already resolved for this viewer.
         goals: [...context.goals]
-            .sort((a, b) => compareGoalsByPriority(
-                coerceGoalPriority(a.priority),
-                coerceGoalPriority(b.priority),
-            ))
+            .sort((a, b) => compareGoalsForDisplay(a, b))
             .map(g => ({
                 name: g.name,
                 priority: coerceGoalPriority(g.priority),
@@ -1357,6 +1361,8 @@ export const getAtlasResponse = async (
                     // Uses reserveLineForGoal (same math the dashboard applies) so
                     // the number Atlas quotes matches what safe-to-spend actually holds.
                     const reservedPerDay = (() => {
+                        // Opted out of reserving: no pace is held back for any goal.
+                        if (context.reserve_for_targets === false) return 0;
                         const line = reserveLineForGoal(g as Parameters<typeof reserveLineForGoal>[0], {
                             priority: coerceGoalPriority(g.priority),
                             homeCurrency: context.currency_code,

@@ -10,7 +10,7 @@ import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import { CategoryBudgetStatus } from '../hooks/useDashboardData';
 import { useInFirstDays } from '../hooks/useInFirstDays';
 import { Goal } from '../hooks/useGoals';
-import { sortGoalsByPriority } from '../lib/goalPriority';
+import { sortGoalsForDisplay } from '../lib/goalPriority';
 import { Analytics } from '../lib/analytics';
 import { DEMO_AI_INSIGHT, USE_DEMO_DATA } from '../lib/demoData';
 import { hasSeenNudge, markNudgeSeen, NUDGE_KEYS } from '../lib/featureNudges';
@@ -489,9 +489,10 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
             // Build goals context for AI
             let goalsContext = '';
             if (goals.length > 0) {
-                // Priority order, so the three goals the model actually sees are
-                // the three that matter most — not just the three most recent.
-                const goalLines = sortGoalsByPriority(goals).slice(0, 3).map(g => {
+                // The app's display order (priority band, then nearest date), so
+                // the three goals the model actually sees are the three the user
+                // sees first — not just the three most recent.
+                const goalLines = sortGoalsForDisplay(goals).slice(0, 3).map(g => {
                     const remaining = g.target_amount - g.current_amount;
                     let line = `- ${g.emoji} ${g.name} [${(g.priority ?? 'medium').toUpperCase()} priority]: ${g.percentage.toFixed(0)}% done, ${formatMoney(remaining, currencyCode as CurrencyCode)} remaining`;
                     if (g.target_date) {

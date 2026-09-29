@@ -59,6 +59,7 @@ import { isCountableSpend, isForeignLinkedTxn } from '../../lib/transactionFilte
 import { fetchGoalsForAiContext } from '../../lib/aiGoalsFetch';
 import { deriveLiquidCash, deriveSafeToSpend } from '../../lib/safeToSpend';
 import { loadGoalReserveInputs } from '../../lib/goalReserveLoader';
+import { resolveGoalPriority } from '../../lib/goalPriority';
 import { effectiveIncomeMode, incomeModeAiContextLine, type IncomeMode } from '../../lib/incomeMode';
 import { buildCategorySpendingHistory, type CategorySpendingHistory } from '../../lib/categorySpendingHistory';
 import { computeMerchantAverages, type MerchantAverage } from '../../lib/merchantAverages';
@@ -331,7 +332,9 @@ interface FinancialContext {
     totalGoalContributions: number;
     upcomingObligationsTotal: number;
     pots: { name: string; amount_locked: number }[];
-    goals: { name: string; target_amount: number; current_amount: number; target_date?: string | null }[];
+    goals: { name: string; target_amount: number; current_amount: number; target_date?: string | null; is_shared?: boolean | null; priority?: string | null }[];
+    /** false = opted out of reserving for targets (profiles.sts_reserve_basis). */
+    reserveForTargets: boolean;
     obligations: { name: string; total_amount: number; next_due_date: string; frequency: string }[];
     upcomingObligations: { name: string; total_amount: number; next_due_date: string }[];
     subscriptions: { merchant: string; amount: number; cycle: string }[];
@@ -1036,9 +1039,13 @@ export default function Chat() {
                         // `id` is fetched for the LOCAL goal index only (action
                         // proposals resolve a goal name to a row); it is stripped
                         // before the goals reach the AI context below.
-                        fetchGoalsForAiContext<{ id: string; user_id: string; name: string; target_amount: number; current_amount: number; target_date: string | null }>(
+                        // `priority` is optional (a client can reach a DB that
+                        // predates the column) and `is_shared` decides whether
+                        // it is read from the goal row or the viewer's prefs.
+                        fetchGoalsForAiContext<{ id: string; user_id: string; name: string; target_amount: number; current_amount: number; target_date: string | null; is_shared?: boolean | null; priority?: string | null }>(
                             user.id,
-                            'id, user_id, name, target_amount, current_amount, target_date',
+                            'id, user_id, name, target_amount, current_amount, target_date, is_shared',
+                            ['priority'],
                         ),
                         supabase
                             .from('obligations')
@@ -1288,6 +1295,7 @@ export default function Chat() {
                         // so this surface can never quote a different daily figure.
                         goals: goalReserveInputs.goals,
                         goalPriorityPrefs: goalReserveInputs.prefs,
+                        reserveForTargets: goalReserveInputs.reserveForTargets,
                     });
                     const safeToSpend = activeRunway?.todaySafeToSpend ?? derivedSafe?.safeToSpend ?? 0;
                     // What is left today is not a per-day rate: send the whole
@@ -1559,9 +1567,19 @@ export default function Chat() {
                         // Strip user_id — it exists only to split owned vs shared
                         // above; no reason to leak row UUID-keyed fields into the
                         // AI prompt payload.
-                        goals: (goals ?? []).map(({ name, target_amount, current_amount, target_date }) => ({
-                            name, target_amount, current_amount, target_date,
+                        // The RESOLVED priority per goal (viewer's own prefs for
+                        // shared goals, the row otherwise) — the same read the
+                        // list and the reserve use. Without it every goal reached
+                        // the model as "medium".
+                        goals: (goals ?? []).map((g) => ({
+                            name: g.name,
+                            target_amount: g.target_amount,
+                            current_amount: g.current_amount,
+                            target_date: g.target_date,
+                            is_shared: !!g.is_shared,
+                            priority: resolveGoalPriority(g, goalReserveInputs.prefs),
                         })),
+                        reserveForTargets: goalReserveInputs.reserveForTargets !== false,
                         obligations: obligationsList,
                         upcomingObligations: upcomingObs,
                         subscriptions: subscriptions.map(s => ({
@@ -2341,6 +2359,7 @@ export default function Chat() {
                         upcoming_obligations_total: context!.upcomingObligationsTotal,
                         pots: context!.pots,
                         goals: context!.goals,
+                        reserve_for_targets: context!.reserveForTargets,
                         upcoming_obligations: context!.upcomingObligations,
                         all_obligations: context!.obligations,
                         subscriptions: context!.subscriptions,

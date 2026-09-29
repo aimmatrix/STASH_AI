@@ -8,7 +8,6 @@ import {
     GOALS_CHANGED_EVENT,
     emitGoalsChanged,
     fetchGoalPriorityPrefs,
-    setGoalPriority,
     type RetentionDays,
 } from '../lib/goals';
 import {
@@ -570,37 +569,6 @@ function useGoalsStore(enabled: boolean) {
         }
     }, [fetchGoals]);
 
-    /**
-     * Change a goal's priority for the current viewer. Optimistic: the list
-     * re-sorts immediately, then a refetch reconciles (and reverts on failure).
-     * Analytics is fired by the CALLER, which knows the surface it came from.
-     */
-    const updateGoalPriority = useCallback(async (
-        goalId: string,
-        priority: GoalPriority,
-    ): Promise<boolean> => {
-        const { data: { session } } = await supabase.auth.getSession();
-        const userId = session?.user?.id;
-        const target = goals.find((g) => g.id === goalId);
-        if (!userId || !target) return false;
-        if (target.priority === priority) return true;
-
-        setGoals((prev) => sortGoalsByPriority(
-            prev.map((g) => (g.id === goalId ? { ...g, priority } : g)),
-        ));
-
-        const ok = await setGoalPriority(
-            { id: target.id, is_shared: target.is_shared, priority: target.priority },
-            priority,
-            userId,
-        );
-
-        // Reconcile either way: on success to pick up any server-side change,
-        // on failure to undo the optimistic re-sort.
-        await fetchGoals('background');
-        return ok;
-    }, [goals, fetchGoals]);
-
     const setTopGoal = useCallback(async (goalId: string): Promise<boolean> => {
         try {
             const { data: { user } } = await supabase.auth.getUser();
@@ -778,8 +746,8 @@ function useGoalsStore(enabled: boolean) {
     const refetch = useCallback(() => fetchGoals('refresh'), [fetchGoals]);
 
     return useMemo(
-        () => ({ goals, loading, refreshing, currencySymbol, currencyCode, refetch, addSavings, deleteGoal, setTopGoal, updateGoalPriority, subGoalCounts }),
-        [goals, loading, refreshing, currencySymbol, currencyCode, refetch, addSavings, deleteGoal, setTopGoal, updateGoalPriority, subGoalCounts],
+        () => ({ goals, loading, refreshing, currencySymbol, currencyCode, refetch, addSavings, deleteGoal, setTopGoal, subGoalCounts }),
+        [goals, loading, refreshing, currencySymbol, currencyCode, refetch, addSavings, deleteGoal, setTopGoal, subGoalCounts],
     );
 }
 

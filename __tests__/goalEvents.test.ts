@@ -19,11 +19,14 @@ import {
     coerceGoalKind,
     eventCountdownParts,
     EVENT_HIGH_PRIORITY_WEEKS,
+    defaultGoalPriority,
     defaultPriorityForEvent,
     EVENT_TEMPLATES,
     getEventTemplate,
+    goalDayForSave,
     isEventGoal,
     isMissingEventColumn,
+    parseGoalDay,
     nextChristmas,
     resetEventColumnAvailability,
     weeksOutBand,
@@ -199,6 +202,104 @@ describe('defaultPriorityForEvent', () => {
     it('is MEDIUM with no date, and HIGH for a date already past', () => {
         expect(defaultPriorityForEvent(null, NOW)).toBe('medium');
         expect(defaultPriorityForEvent(dateStr(-3), NOW)).toBe('high');
+    });
+});
+
+describe('defaultGoalPriority — the one rule every create path shares', () => {
+    it('follows the date for dated goals', () => {
+        expect(defaultGoalPriority(dateStr(10), NOW)).toBe('high');
+        expect(defaultGoalPriority(dateStr(200), NOW)).toBe('medium');
+    });
+
+    it('is the plain default (medium) for undated goals', () => {
+        expect(defaultGoalPriority(null, NOW)).toBe('medium');
+        expect(defaultGoalPriority(undefined, NOW)).toBe('medium');
+        expect(defaultGoalPriority('', NOW)).toBe('medium');
+    });
+
+    it('agrees with defaultPriorityForEvent whenever there is a date', () => {
+        for (const d of [-3, 0, 20, 56, 57, 400]) {
+            expect(defaultGoalPriority(dateStr(d), NOW)).toBe(defaultPriorityForEvent(dateStr(d), NOW));
+        }
+    });
+});
+
+describe('goal dates from the date picker (full ISO instant, not date-only)', () => {
+    // The new-goal screen stores `date.toISOString()` — a UTC instant that is
+    // local midnight of the picked day. Appending 'T00:00:00' to that used to
+    // produce an Invalid Date, so every picker-created goal defaulted to medium.
+    const pickerValue = (daysOut: number) => {
+        const d = new Date(NOW.getFullYear(), NOW.getMonth(), NOW.getDate() + daysOut);
+        return d.toISOString();
+    };
+
+    it('shape check: the picker value ends in Z', () => {
+        expect(pickerValue(7)).toMatch(/T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    });
+
+    it('is HIGH 7 days out and MEDIUM 90 days out', () => {
+        expect(defaultPriorityForEvent(pickerValue(7), NOW)).toBe('high');
+        expect(defaultGoalPriority(pickerValue(7), NOW)).toBe('high');
+        expect(defaultPriorityForEvent(pickerValue(90), NOW)).toBe('medium');
+        expect(defaultGoalPriority(pickerValue(90), NOW)).toBe('medium');
+    });
+
+    it('still handles a date-only string', () => {
+        expect(defaultGoalPriority(dateStr(7), NOW)).toBe('high');
+        expect(defaultGoalPriority(dateStr(90), NOW)).toBe('medium');
+    });
+
+    it('weeksOutBand reads the picker value too', () => {
+        expect(weeksOutBand(pickerValue(7), NOW)).toBe('0-2');
+        expect(weeksOutBand(pickerValue(90), NOW)).toBe('9-26');
+    });
+
+    it('falls back gracefully on garbage, never throwing', () => {
+        expect(defaultGoalPriority('not a date', NOW)).toBe('medium');
+        expect(defaultPriorityForEvent('2026-13-45T99', NOW)).toBe('medium');
+        expect(weeksOutBand('garbage', NOW)).toBe('none');
+        expect(parseGoalDay('garbage')).toBeNull();
+        expect(parseGoalDay(new Date(NaN))).toBeNull();
+    });
+
+    it('normalises to local midnight of the calendar day', () => {
+        const day = parseGoalDay(pickerValue(3))!;
+        expect([day.getHours(), day.getMinutes(), day.getSeconds()]).toEqual([0, 0, 0]);
+        expect(parseGoalDay('2026-09-30')!.getDate()).toBe(30);
+    });
+});
+
+describe('goalDayForSave — the saved day is the LOCAL day', () => {
+    // Deterministic in any machine timezone: an instant that is 00:30 on the 15th
+    // in a UTC+1 zone (BST) is still the 14th in UTC. Local getters are pinned on
+    // the Date itself, so this fails for any implementation that reads the UTC day.
+    it('saves the local day when the UTC day is the day before (UTC+1, 00:30)', () => {
+        const picked = new Date(Date.UTC(2026, 6, 14, 23, 30)); // 15 Jul 00:30 BST
+        jest.spyOn(picked, 'getFullYear').mockReturnValue(2026);
+        jest.spyOn(picked, 'getMonth').mockReturnValue(6);
+        jest.spyOn(picked, 'getDate').mockReturnValue(15);
+        expect(picked.toISOString().split('T')[0]).toBe('2026-07-14'); // the old, wrong answer
+        expect(goalDayForSave(picked)).toBe('2026-07-15');
+    });
+
+    it('saves the local day when the UTC day is the day after (UTC-7, 23:30)', () => {
+        const picked = new Date(Date.UTC(2026, 6, 16, 6, 30)); // 15 Jul 23:30 PDT
+        jest.spyOn(picked, 'getFullYear').mockReturnValue(2026);
+        jest.spyOn(picked, 'getMonth').mockReturnValue(6);
+        jest.spyOn(picked, 'getDate').mockReturnValue(15);
+        expect(picked.toISOString().split('T')[0]).toBe('2026-07-16');
+        expect(goalDayForSave(picked)).toBe('2026-07-15');
+    });
+
+    it('matches the local calendar day for a plainly-built local date', () => {
+        const picked = new Date(2026, 6, 15, 0, 30); // local 00:30, whatever the machine zone
+        expect(goalDayForSave(picked)).toBe('2026-07-15');
+    });
+
+    it('pads month and day, and handles null / invalid', () => {
+        expect(goalDayForSave(new Date(2026, 0, 5, 12))).toBe('2026-01-05');
+        expect(goalDayForSave(null)).toBeNull();
+        expect(goalDayForSave(new Date(NaN))).toBeNull();
     });
 });
 

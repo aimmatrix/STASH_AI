@@ -82,6 +82,13 @@ export interface TargetReserveNoticeInputs {
     existingReservePerDay?: number;
     now?: Date;
     homeCurrency?: string | null;
+    /**
+     * profiles.sts_reserve_basis. Only an explicit `false` counts as opted out.
+     * An opted-out user has nothing held back, so the honest notice is no notice:
+     * any "£X/day held back, £Y/day left" line, or an Atlas seed that claims a
+     * reservation, would be false.
+     */
+    reserveForTargets?: boolean;
     /** Formats a number as money in the user's currency (e.g. "£12.34"). */
     formatMoney: (amount: number) => string;
     /** Formats the target date for display (e.g. "28 Aug"). */
@@ -96,6 +103,7 @@ export interface TargetReserveNoticeInputs {
 export function buildTargetReserveNotice(
     inputs: TargetReserveNoticeInputs,
 ): TargetReserveNotice | null {
+    if (inputs.reserveForTargets === false) return null;
     const line = reserveLineForGoal(inputs.goal, {
         priority: inputs.priority,
         now: inputs.now,

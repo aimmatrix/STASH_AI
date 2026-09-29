@@ -14,13 +14,14 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { CalendarClock, X } from 'lucide-react-native';
+import { CalendarClock, ChevronLeft, ChevronRight, X } from 'lucide-react-native';
 import { useRouter } from 'expo-router';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { useAuth } from '../context/AuthContext';
+import { useTranslation } from '../context/LanguageContext';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
-import { translateUiString } from '../lib/i18n/translationStore';
+import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 import type { Goal } from '../hooks/useGoals';
 import { assessGoalPace, shouldNudgeGoal, type GoalPaceRisk } from '../lib/goalPriority';
 import { goalPlanRoute } from '../lib/goalPlanRoute';
@@ -53,8 +54,15 @@ function observedWeeklyRate(goal: Goal, now: Date): number {
 export function GoalPaceRiskCard({ goals, currencyCode }: Props) {
     const { user } = useAuth();
     const router = useRouter();
+    const { t, isRtl } = useTranslation();
     const [atRisk, setAtRisk] = useState<{ goal: Goal; risk: GoalPaceRisk } | null>(null);
     const [dismissed, setDismissed] = useState(false);
+
+    // A dismissal belongs to ONE goal. If a different goal becomes the at-risk
+    // one (the first was funded, re-dated, or re-prioritised), start clean so
+    // the new goal's card is not swallowed by the old goal's "Not now".
+    const atRiskGoalId = atRisk?.goal.id ?? null;
+    useEffect(() => { setDismissed(false); }, [atRiskGoalId]);
 
     // Stable signal: re-evaluate when the set of goals or their saved totals
     // move, not on every parent render.
@@ -106,7 +114,12 @@ export function GoalPaceRiskCard({ goals, currencyCode }: Props) {
 
     const { goal, risk } = atRisk;
     const currency = (goal.currency_code ?? currencyCode) as CurrencyCode;
-    const weeksLateLabel = `${risk.weeksLate} ${translateUiString(risk.weeksLate === 1 ? 'week' : 'weeks')}`;
+    const titleText = risk.weeksLate === 1
+        ? fillTokens(t('goal_pace_title_one'), { '{goal}': goal.name })
+        : fillTokens(t('goal_pace_title_other'), { '{goal}': goal.name, '{count}': String(risk.weeksLate) });
+    const bodyText = fillTokens(t('goal_pace_body'), { '{amount}': formatMoney(risk.shortfallPerWeek, currency) });
+    const planLabel = t('goal_pace_plan_cta');
+    const PlanChevron = isRtl ? ChevronLeft : ChevronRight;
 
     return (
         <View style={styles.card} accessibilityRole="summary">
@@ -115,7 +128,7 @@ export function GoalPaceRiskCard({ goals, currencyCode }: Props) {
                     <CalendarClock color="#FB923C" size={16} />
                 </View>
                 <Text style={styles.title} numberOfLines={2}>
-                    {translateUiString('At this pace,')} {goal.name} {translateUiString('lands')} {weeksLateLabel} {translateUiString('late.')}
+                    {titleText}
                 </Text>
                 <Pressable
                     onPress={() => { setDismissed(true); void stampNudge(); }}
@@ -127,22 +140,33 @@ export function GoalPaceRiskCard({ goals, currencyCode }: Props) {
                 </Pressable>
             </View>
 
-            <Text style={styles.body}>
-                {translateUiString('Add')} {formatMoney(risk.shortfallPerWeek, currency)}
-                {translateUiString('/week to land on time — or push the date.')}
-            </Text>
+            <Text style={styles.body}>{bodyText}</Text>
 
-            <Pressable accessibilityRole="button" onPress={() => router.navigate(goalPlanRoute({
-                // Shared goal → its group chat, so the plan is for everyone;
-                // personal goal → the 1:1 Atlas chat. See lib/goalPlanRoute.ts.
-                // navigate dedupes a double tap onto one screen (push would
-                // post the shared ask twice).
-                goal,
-                currency,
-                perWeek: risk.requiredPerWeek,
-                shortfallPerWeek: risk.shortfallPerWeek,
-            }) as never)}>
-                <Text style={styles.body}>Work out a plan with Atlas →</Text>
+            <Pressable
+                style={styles.planLink}
+                accessibilityRole="button"
+                accessibilityLabel={planLabel}
+                hitSlop={8}
+                onPress={() => {
+                    // Same nudge clock as "Not now" / "Top it up": opening the
+                    // plan is an answer to the card, so it must not return on
+                    // every visit.
+                    void stampNudge();
+                    setDismissed(true);
+                    router.navigate(goalPlanRoute({
+                        // Shared goal → its group chat, so the plan is for
+                        // everyone; personal goal → the 1:1 Atlas chat. See
+                        // lib/goalPlanRoute.ts. navigate dedupes a double tap
+                        // onto one screen (push would post the shared ask twice).
+                        goal,
+                        currency,
+                        perWeek: risk.requiredPerWeek,
+                        shortfallPerWeek: risk.shortfallPerWeek,
+                    }) as never);
+                }}
+            >
+                <Text style={styles.planLinkText}>{planLabel}</Text>
+                <PlanChevron color="#10B981" size={16} />
             </Pressable>
             <View style={styles.actions}>
                 <Pressable
@@ -202,6 +226,21 @@ const styles = StyleSheet.create({
         color: '#9CA3AF',
         fontSize: 13,
         fontFamily: 'Inter_400Regular',
+        lineHeight: 18,
+    },
+    // Quiet text link, not a second filled button: "Top it up" stays the one
+    // primary action on the card.
+    planLink: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        alignSelf: 'flex-start',
+        gap: 2,
+    },
+    planLinkText: {
+        color: '#10B981',
+        fontSize: 13,
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
         lineHeight: 18,
     },
     actions: {

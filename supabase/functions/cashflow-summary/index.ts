@@ -1197,10 +1197,12 @@ Deno.serve(async (req: Request) => {
                 (profile as ProfileRow).timezone ?? null,
             );
 
-        // Gates only the SUBTRACTION, never the computation — the mirror of
-        // `reserveForTargets` in lib/safeToSpend.ts. Anything other than an
-        // explicit false reserves, so a missing column or an older row can
-        // never quietly inflate the number this endpoint reports.
+        // Gates only the SUBTRACTION, never the computation. The client mirror is
+        // `reserveForTargets` on deriveSafeToSpend (lib/safeToSpend.ts), fed by
+        // loadGoalReserveInputs (lib/goalReserveLoader.ts) from the same
+        // profiles.sts_reserve_basis column. Keep the two in step. Anything other
+        // than an explicit false reserves, so a missing column or an older row
+        // can never quietly inflate the number this endpoint reports.
         const reserveForTargets = (profile as ProfileRow).sts_reserve_basis !== false;
         const goalReserveAppliedMinor = reserveForTargets ? goalReserve.appliedMinor : 0;
 
