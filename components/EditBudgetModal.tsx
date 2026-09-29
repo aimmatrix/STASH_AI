@@ -245,9 +245,14 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
     };
 
     // ── Build a budget from the user's REAL spending ──────────────────────────
-    // Uses up to twelve complete calendar months plus the current partial month,
-    // then pre-fills a confidence-aware plan. Fixed existing costs, obligations
-    // and deadline goals are protected; the user still approves every change.
+    // Uses up to twelve calendar months of spending from when they started
+    // logging, plus the current partial month, then pre-fills a plan. With a
+    // saved plan it STARTS from what they set (keepSavedLimits): each line is
+    // the larger of their limit and what they spend, raised to signed-up
+    // subscriptions, and lowered only when income can't cover it. Logging less
+    // is not evidence of spending less (most spending is logged by hand). Fixed
+    // existing costs, obligations and deadline goals are protected; the user
+    // still approves every change.
     const handleBuildFromSpending = async () => {
         if (!user || building) return;
         Keyboard.dismiss();
@@ -363,6 +368,8 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
                 // member's promised share, so only personal requirements can be
                 // protected without inventing an allocation.
                 monthlyGoalsNeed: convertedGoalNeeds.reduce((sum, amount) => sum + amount, 0),
+                // Build starts from the limits they set, as Rebalance does.
+                keepSavedLimits: hasExistingPlan,
             });
 
             // Never pre-fill an impossible plan by pretending fixed essentials

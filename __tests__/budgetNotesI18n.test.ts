@@ -40,6 +40,19 @@ const BUILDS = {
     fits: buildBudgetFromAudit(auditFromCategoryAverages([
         { category: 'Food', monthly_average: 200 },
     ], { income: 2000, monthsCovered: 2 }), { currencySymbol: '£' }),
+    // Against a saved plan (keepSavedLimits): what changed, or that it was kept.
+    raisedBySubscriptions: buildBudgetFromAudit(auditFromCategoryAverages([
+        { category: 'Food', monthly_average: 200 },
+        { category: 'Subscriptions', monthly_average: 100 },
+    ], { income: 2000, monthsCovered: 3 }), {
+        currencySymbol: '£', currentBudgets: { Food: 300, Subscriptions: 100 }, committedMonthly: { Subscriptions: 130 }, keepSavedLimits: true,
+    }),
+    raisedToMatchSpend: buildBudgetFromAudit(auditFromCategoryAverages([
+        { category: 'Food', monthly_average: 400 },
+    ], { income: 2000, monthsCovered: 3 }), { currencySymbol: '£', currentBudgets: { Food: 300 }, keepSavedLimits: true }),
+    keptLimits: buildBudgetFromAudit(auditFromCategoryAverages([
+        { category: 'Food', monthly_average: 200 },
+    ], { income: 2000, monthsCovered: 3 }), { currencySymbol: '£', currentBudgets: { Food: 300 }, keepSavedLimits: true }),
 };
 
 describe('build from spending notes: sources', () => {
@@ -66,6 +79,9 @@ describe('build from spending notes: sources', () => {
         expect(used('overIncome')).toEqual([N.builtFromOneMonth, N.overIncome]);
         expect(used('noIncome')).toContain(N.noIncome);
         expect(used('fits')).toContain(N.fits);
+        expect(used('raisedBySubscriptions')).toContain(N.raisedBySubscriptions);
+        expect(used('raisedToMatchSpend')).toContain(N.raisedToMatchSpend);
+        expect(used('keptLimits')).toContain(N.keptLimits);
     });
 });
 
