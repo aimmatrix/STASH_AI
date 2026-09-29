@@ -23,7 +23,7 @@
 import { router } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { useFocusEffect } from '@react-navigation/native';
-import { Check, ChevronDown, ChevronRight, ChevronUp, MessageCircle, Phone, Plus, Target, Timer } from 'lucide-react-native';
+import { Check, ChevronDown, ChevronRight, ChevronUp, MessageCircle, Plus, Target, Timer } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Animated, Easing, StyleSheet, View } from 'react-native';
 import { Text } from './Text';
@@ -35,7 +35,6 @@ import {
     hasRetiredFirstWins,
     markFirstWinsRetired,
 } from '../lib/firstWins';
-import { canUseSolonCall } from '../lib/subscription';
 import { hasEverCreatedRunway } from '../lib/runwayStore';
 import { useIncomeMode } from '../hooks/useIncomeMode';
 import { useTranslation } from '../context/LanguageContext';
@@ -82,13 +81,6 @@ interface Props {
     /** Opens the same add-transaction sheet as the dashboard + button. */
     onLogExpense: () => void;
     /**
-     * Optional: start a Solon voice call. When provided, an EXTRA "Talk to Solon"
-     * nudge row renders below the three wins. It is intentionally NON-COUNTING —
-     * it never affects the 3-win progress or retirement math — it just surfaces
-     * the differentiator (Solon voice, ~1% discovery) to the activation cohort.
-     */
-    onCallSolon?: () => void;
-    /**
      * Does the user have at least one goal? Only read in the non-salary
      * checklist, where "set a goal and pick its priority" is a counting win.
      * The dashboard already holds the goals list, so it is passed in rather
@@ -97,7 +89,7 @@ interface Props {
     hasGoal?: boolean;
 }
 
-export const FirstWinsCard = React.memo(function FirstWinsCard({ userId, hasLoggedExpense, onLogExpense, onCallSolon, hasGoal = false }: Props) {
+export const FirstWinsCard = React.memo(function FirstWinsCard({ userId, hasLoggedExpense, onLogExpense, hasGoal = false }: Props) {
     const { t } = useTranslation();
     const { isNonSalary, loading: incomeModeLoading } = useIncomeMode();
     const [ready, setReady] = useState(false);
@@ -108,7 +100,6 @@ export const FirstWinsCard = React.memo(function FirstWinsCard({ userId, hasLogg
     const [goalDone, setGoalDone] = useState(hasGoal);
     const [collapsed, setCollapsed] = useState(false);
     const [completing, setCompleting] = useState(false);
-    const [solonAllowed, setSolonAllowed] = useState(false);
     const [reduceMotion, setReduceMotion] = useState(false);
 
     const shownFiredRef = useRef(false);
@@ -208,22 +199,6 @@ export const FirstWinsCard = React.memo(function FirstWinsCard({ userId, hasLogg
     useEffect(() => {
         if (hasGoal) setGoalDone(true);
     }, [hasGoal]);
-
-    useEffect(() => {
-        if (!onCallSolon) {
-            setSolonAllowed(false);
-            return;
-        }
-        let cancelled = false;
-        canUseSolonCall()
-            .then((access) => {
-                if (!cancelled) setSolonAllowed(access.allowed);
-            })
-            .catch(() => {
-                if (!cancelled) setSolonAllowed(false);
-            });
-        return () => { cancelled = true; };
-    }, [onCallSolon]);
 
     // Fire card_shown once, plus the pre-done account row.
     useEffect(() => {
@@ -374,17 +349,6 @@ export const FirstWinsCard = React.memo(function FirstWinsCard({ userId, hasLogg
                                 : <Target size={14} color={COLORS.textMuted} strokeWidth={2.5} />}
                             label={t('first_wins_goal_priority')}
                             onPress={onGoalPress}
-                        />
-                    ) : null}
-                    {/* NON-COUNTING extra nudge — surfaces the Solon voice call to
-                        the activation cohort without touching the 3-win math. */}
-                    {onCallSolon && solonAllowed ? (
-                        <WinRow
-                            reduceMotion={reduceMotion}
-                            done={false}
-                            icon={<Phone size={14} color={COLORS.emerald} strokeWidth={2.5} />}
-                            label={translateUiString('Talk to Solon before a big buy')}
-                            onPress={onCallSolon}
                         />
                     ) : null}
                 </View>

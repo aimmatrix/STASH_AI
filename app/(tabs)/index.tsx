@@ -10,13 +10,18 @@ import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
 import { useRouter, type Href } from 'expo-router';
 import { pushSolonCall } from '@/lib/solonCallRoute';
-import { AlertCircle, AlertTriangle, ChevronRight, Coins, CreditCard, FileText, Info, Lock, Pencil, Plus, ScanLine, Star, Target, Timer, TrendingUp, Upload, Wallet, WifiOff, X } from 'lucide-react-native';
+import { AlertCircle, AlertTriangle, ChevronRight, Coins, CreditCard, FileText, Info, Lock, Pencil, Plus, ScanLine, SlidersHorizontal, Star, Target, Timer, TrendingUp, Upload, Wallet, WifiOff, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, AppState, DeviceEventEmitter, InteractionManager, Modal, RefreshControl, ScrollView, StyleSheet, type GestureResponderEvent, View } from 'react-native';
+import { AccessibilityInfo, Alert, AppState, DeviceEventEmitter, InteractionManager, Modal, RefreshControl, ScrollView, StyleSheet, type GestureResponderEvent, View } from 'react-native';
+// Reanimated drives the edit-mode widget layout/exit transitions per the idiom
+// already used in app/solon-call.tsx.
+import { useSharedValue } from 'react-native-reanimated';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Text } from '../../components/Text';
-import { Pressable } from '../../components/Pressable';
+import { Pressable, Pressable as StashPressable } from '../../components/Pressable';
 import { ScreenOverlay } from '../../components/ScreenOverlay';
+import { DashboardCustomizeModal } from '../../components/DashboardCustomizeModal';
+import { HeroColorRow } from '../../components/HeroColorRow';
 import { NudgeBanner } from '../../components/NudgeBanner';
 import { StudentDiscountBanner } from '../../components/StudentDiscountBanner';
 import { PromoBanner } from '../../components/PromoBanner';
@@ -28,8 +33,9 @@ import { AddCashModal } from '../../components/AddCashModal';
 import { useDashboardLayout } from '../../hooks/useDashboardLayout';
 import { useFeatureNudge } from '../../hooks/useFeatureNudge';
 import { NUDGE_KEYS } from '../../lib/featureNudges';
-import { AUTOMATIC_WIDGET_IDS } from '../../lib/dashboardWidgets';
+import { AUTOMATIC_WIDGET_IDS, getWidgetMeta } from '../../lib/dashboardWidgets';
 import type { DashboardWidgetId } from '../../lib/dashboardWidgets';
+import { DashboardEditRow } from '../../components/DashboardEditRow';
 // NOTE (bug-244): a single GestureHandlerRootView already wraps the whole app
 // in app/_layout.tsx. Nesting another one inside a tab screen on RN new arch
 // (0.81 + gesture-handler 2.28 + reanimated 4) silently swallows ScrollView
@@ -145,6 +151,7 @@ import { getSubscriptionStatus, ensureStashProSync, canUseSolonCall } from '../.
 import { shouldShowPmfSurvey, recordPmfResponse, dismissPmfSurvey } from '../../lib/pmfSurvey';
 import { clearSampleSubscriptionsIfReal } from '../../lib/onboardingSeed';
 import { useNetwork } from '../../context/NetworkContext';
+import { useProStatus } from '../../context/ProStatusContext';
 import { supabase } from '../../lib/supabase';
 import { fetchReviewQueueCount } from '../../lib/reviewQueue';
 import { getFunctionsErrorInfo } from '../../lib/functionsErrorInfo';
@@ -449,8 +456,12 @@ export default function DashboardScreen() {
   // A customised layout is untouched; it gets the one-time offer below instead.
   const dashboardLayout = useDashboardLayout(user?.id ?? null, incomeMode);
 
-  // Automatic prompts have their own contextual slot outside the ordered stack.
+  // Automatic prompts have their own contextual slot; Edit only orders widgets.
   const displayOrder = dashboardLayout.visibleOrder;
+  // Pro state for edit-mode ghost widgets: a hidden Pro-gated widget shows a
+  // lock badge (→ paywall) instead of a "+" add badge for free users, mirroring
+  // DashboardCustomizeModal's gating.
+  const { viewerIsPro, proStatusLoading, openPaywall } = useProStatus();
   const firstRunHeroBlocking = !user?.id || firstRunReadyUserId !== user.id;
 
   /** The top-goal card's `+` — same sheet the goals list opens. */
@@ -498,10 +509,137 @@ export default function DashboardScreen() {
   const [cashflowFetchFailed, setCashflowFetchFailed] = useState(false);
   const [netWorthFetchFailed, setNetWorthFetchFailed] = useState(false);
   const [cardAlertsFetchFailed, setCardAlertsFetchFailed] = useState(false);
+  // Dashboard customisation modal.
+  const [customizeVisible, setCustomizeVisible] = useState(false);
+  // Live in-place dashboard edit mode — Customize button (or the "did you
+  // know" hint CTA) enters it; per-widget remove badges + a floating Done
+  // pill are the exit. DashboardCustomizeModal stays the add-back/reorder
+  // surface, opened from the "Add widgets" pill while editing.
+  const [editMode, setEditMode] = useState(false);
+  // ── Live drag-to-reorder (edit mode) ──
+  // While a drag is in flight the list renders from `dragOrder` (a local
+  // permutation) so we can reorder on every finger crossing without a network
+  // write per swap — the final order is committed once on drop via setOrderList.
+  // `draggingIdJS` mirrors the `draggingId` shared value onto the JS thread so
+  // the ScrollView can suspend scrolling and the active row can turn its
+  // LinearTransition off (transform + layout animation must not both run on it).
+  const [dragOrder, setDragOrder] = useState<DashboardWidgetId[] | null>(null);
+  const [draggingIdJS, setDraggingIdJS] = useState<string | null>(null);
+  const dragOrderRef = useRef<DashboardWidgetId[] | null>(null);
+  const rowLayoutsRef = useRef<Map<string, { y: number; height: number }>>(new Map());
+  const draggingId = useSharedValue<string | null>(null);
+  const dragY = useSharedValue(0);
+  // Mirrors the reduceMotion idiom in app/solon-call.tsx — reanimated's
+  // layout/exiting transitions are skipped for users with the OS setting on.
+  const [reduceMotion, setReduceMotion] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((v) => { if (!cancelled) setReduceMotion(v); })
+      .catch(() => {});
+    const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', (v: boolean) => setReduceMotion(v));
+    return () => { cancelled = true; sub.remove(); };
+  }, []);
+  // Latest full widget order for the drag callbacks (avoids stale closures
+  // without re-creating the callbacks — which would re-create each row's
+  // memoized gesture mid-drag).
+  const orderRef = useRef<DashboardWidgetId[]>(dashboardLayout.order);
+  orderRef.current = dashboardLayout.order;
+  // Ref to the layout hook so the drag callbacks can stay dep-free (the hook
+  // returns a fresh object each render; depending on it would rebuild each
+  // row's memoized gesture every frame of a drag).
+  const dashboardLayoutRef = useRef(dashboardLayout);
+  dashboardLayoutRef.current = dashboardLayout;
+
+  const handleRowMeasure = useCallback((id: string, y: number, height: number) => {
+    rowLayoutsRef.current.set(id, { y, height });
+  }, []);
+
+  const handleDragBegin = useCallback((id: string) => {
+    const snapshot = [...orderRef.current];
+    dragOrderRef.current = snapshot;
+    setDragOrder(snapshot);
+    setDraggingIdJS(id);
+    try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {}); } catch {}
+  }, []);
+
+  // Finger moved: recompute where the dragged row belongs among the currently
+  // RENDERED rows (variable heights → compare its centre against each measured
+  // midpoint), then weave that permutation back into the full order so any
+  // widgets that render null (not measured) keep their absolute slots.
+  const handleDragMove = useCallback((id: string, centerY: number) => {
+    const cur = dragOrderRef.current;
+    if (!cur) return;
+    const activeId = id as DashboardWidgetId;
+    const layouts = rowLayoutsRef.current;
+    const rendered = cur.filter((wid) => layouts.has(wid));
+    const curIdx = rendered.indexOf(activeId);
+    if (curIdx === -1) return;
+    let target = 0;
+    for (const rid of rendered) {
+      if (rid === activeId) continue;
+      const l = layouts.get(rid)!;
+      if (centerY > l.y + l.height / 2) target += 1;
+    }
+    if (target === curIdx) return;
+    const withoutActive = rendered.filter((wid) => wid !== activeId);
+    withoutActive.splice(target, 0, activeId);
+    // Refill the rendered SLOTS (fixed positions) with the new rendered order,
+    // leaving unrendered ids exactly where they were.
+    const queue = [...withoutActive];
+    const next = cur.map((wid) => (layouts.has(wid) ? queue.shift()! : wid));
+    dragOrderRef.current = next;
+    setDragOrder(next);
+    try { Haptics.selectionAsync().catch(() => {}); } catch {}
+  }, []);
+
+  const handleDragEnd = useCallback(() => {
+    const final = dragOrderRef.current;
+    if (final) dashboardLayoutRef.current.setOrderList(final);
+    dragOrderRef.current = null;
+    setDragOrder(null);
+    try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); } catch {}
+    // draggingIdJS stays set through the drop-settle animation; cleared in
+    // handleSettleDone so the row's LinearTransition doesn't re-enable mid-settle.
+  }, []);
+
+  const handleSettleDone = useCallback(() => {
+    setDraggingIdJS(null);
+    // NB: do NOT clear rowLayoutsRef here — nothing re-fires onLayout on a
+    // settled/stable list, so wiping it would leave the NEXT drag with an empty
+    // map and no reorder. Stale entries are harmless (handleDragMove filters by
+    // the current order); the map self-updates as rows move during a drag.
+  }, []);
+
+  // A tab blur or OS interruption can end a gesture without delivering its
+  // settle callback. Always release the scroll lock at those boundaries.
+  const resetDashboardDrag = useCallback(() => {
+    draggingId.value = null;
+    dragY.value = 0;
+    dragOrderRef.current = null;
+    setDraggingIdJS(null);
+    setDragOrder(null);
+  }, [draggingId, dragY]);
+
+  useEffect(() => {
+    if (!editMode) resetDashboardDrag();
+  }, [editMode, resetDashboardDrag]);
+
   // The pushed /debts screen writes debt pots through its own hook and cache.
   // Without this the dashboard's debt tile keeps the pre-write figure until the
   // 90s freshness window lapses, so a debt the user just paid still shows.
   useEffect(() => subscribeToDebtChanges(() => { refetch(); }), [refetch]);
+
+  useFocusEffect(useCallback(() => {
+    return resetDashboardDrag;
+  }, [resetDashboardDrag]));
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', state => {
+      if (state !== 'active') resetDashboardDrag();
+    });
+    return () => subscription.remove();
+  }, [resetDashboardDrag]);
 
   // "New layout tuned for you — try it?" — the ONLY way a non-salary user with a
   // saved layout ever gets the mode-aware order. Enabled only when the hook says
@@ -2297,7 +2435,6 @@ export default function DashboardScreen() {
             // its priority" is one of the wins.
             hasGoal={goals.length > 0}
             onLogExpense={() => openLogSheet('first_wins')}
-            onCallSolon={startSolonCall}
           />
         ) : null;
 
@@ -2546,6 +2683,9 @@ export default function DashboardScreen() {
         <ScrollView
           style={styles.scrollView}
           contentContainerStyle={styles.content}
+            // Suspend scrolling while a widget is being dragged so the pan owns
+            // the vertical axis (belt to activateAfterLongPress's suspenders).
+            scrollEnabled={draggingIdJS === null}
             refreshControl={
               <RefreshControl
                 refreshing={refreshing}
@@ -2578,6 +2718,25 @@ export default function DashboardScreen() {
             <UpdateAvailableBanner />
             <PromoBanner />
             {user ? <RemindersOffBanner userId={user.id} hidden={notifPromptVisible || inFirstDays} /> : null}
+            {/* A plan student's week card replaces the hero, and the sliders button
+                lives on the hero, so give it a small row of its own above the card. */}
+            {planHomeReady && !editMode ? (
+              <View style={styles.planCustomizeRow}>
+                <StashPressable
+                  style={styles.heroSideButton}
+                  onPress={() => {
+                    try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); } catch {}
+                    setEditMode(true);
+                  }}
+                  accessible
+                  accessibilityRole="button"
+                  accessibilityLabel={translateUiString('Customize dashboard')}
+                  testID="dashboard-customize-plan"
+                >
+                  <SlidersHorizontal size={18} color="#9CA3AF" strokeWidth={2} />
+                </StashPressable>
+              </View>
+            ) : null}
             {user ? <PlanHomeSection userId={user.id} onAddSpend={handlePlanAddSpend} refreshToken={data} onReadyChange={setPlanHomeReady} onCheckInDueChange={setPlanCheckInDue} /> : null}
             {cardAlertsFetchFailed && cardAlerts.length === 0 ? (
               <CardAlertsErrorBanner onRetry={retryCardAlerts} />
@@ -2600,6 +2759,8 @@ export default function DashboardScreen() {
               {/* New Balance Header implementation */}
               <BalanceHeader
                 allowanceUnavailable={runwayUnavailable}
+                /* Edit mode: colour swatches right under the ring they recolour. */
+                belowRing={editMode ? <HeroColorRow /> : null}
                 safeToSpend={heroSafeToSpend}
                 walletBalance={data.walletBalance}
                 walletName={walletDisplayName}
@@ -2618,6 +2779,23 @@ export default function DashboardScreen() {
                 payCycleDaysRemaining={data.payCycleDaysRemaining}
                 goalReserveLines={data.goalReserve?.lines}
                 goalReservePerDay={data.goalReserve?.appliedPerDay}
+                leftAction={
+                  !editMode ? (
+                    <StashPressable
+                      style={styles.heroSideButton}
+                      onPress={() => {
+                        try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); } catch {}
+                        setEditMode(true);
+                      }}
+                      accessible
+                      accessibilityRole="button"
+                      accessibilityLabel={translateUiString('Customize dashboard')}
+                      testID="dashboard-customize"
+                    >
+                      <SlidersHorizontal size={18} color="#9CA3AF" strokeWidth={2} />
+                    </StashPressable>
+                  ) : undefined
+                }
                 rightAction={
                   <Pressable
                     style={styles.heroSideButton}
@@ -2700,16 +2878,19 @@ export default function DashboardScreen() {
               ))}
             </ScrollView>
 
-            {AUTOMATIC_WIDGET_IDS.map(id => <View key={id}>{renderDashboardWidget(id)}</View>)}
+            {!editMode && AUTOMATIC_WIDGET_IDS.map(id => <View key={id}>{renderDashboardWidget(id)}</View>)}
 
             {/* The friend-request card, only while one waits. The Friends tile
                 itself sits in the grid next to Split Bills; see the file. */}
-            <FriendsHomeSection visible={isFocused && !checkBlockingDashboardModal(dashboardModalState)} />
+            {!editMode && (
+              <FriendsHomeSection visible={isFocused && !checkBlockingDashboardModal(dashboardModalState)} />
+            )}
 
             {/* One-time mode-aware layout offer. Only reachable by a non-salary
                 user who already has a SAVED layout — we never reorder it for
-                them, we ask. */}
-            {modeLayoutNudge.shouldShow && (
+                them, we ask. Hidden in edit mode so it can't overlap the
+                edit chrome. */}
+            {modeLayoutNudge.shouldShow && !editMode && (
               <View style={styles.dashboardEditHintWrap}>
                 <NudgeBanner
                   title={t('dashboard_mode_layout_title')}
@@ -2726,14 +2907,89 @@ export default function DashboardScreen() {
               </View>
             )}
 
-            {/* Registry-driven middle stack, in the income mode's default order
-                (or a layout saved before editing was removed). categoryBudgets,
-                monthlyReview, cashflow and netWorth are defaultHidden=true. */}
-            {displayOrder.map((id) => {
-              const widgetEl = renderDashboardWidget(id);
-              if (!widgetEl) return null;
-              return <View key={id}>{widgetEl}</View>;
-            })}
+            {/* Registry-driven middle stack — widgets are shown/hidden/reordered
+                by the user via DashboardCustomizeModal, or live in editMode (U2)
+                via the per-widget remove badge below. The old "Show more/less"
+                toggle is replaced by per-widget visibility (categoryBudgets,
+                monthlyReview, cashflow, netWorth are defaultHidden=true). */}
+            {/* NON-EDIT: plain stack, byte-identical to before — no wrapper
+                chrome, no layout animation on data churn. */}
+            {!editMode &&
+              displayOrder.map((id) => {
+                const widgetEl = renderDashboardWidget(id);
+                if (!widgetEl) return null;
+                return (
+                  <View key={id}>{widgetEl}</View>
+                );
+              })}
+
+            {/* EDIT MODE: the map covers the FULL order — hidden widgets render
+                in place as low-opacity "ghosts" with a "+" add badge, visible
+                ones full-opacity with a "−". EVERY row renders the registry
+                placeholder card (icon + title + description), never the live
+                widget body:
+                  - most widget bodies self-gate to null (Pro locks, zero-count
+                    empty states), and `renderDashboardWidget` returns a mounted
+                    ELEMENT — truthy even when the component renders null — so
+                    "live body with placeholder fallback" produced empty dashed
+                    boxes for every self-hiding VISIBLE widget (the dead-space
+                    bug, 2026-08-17; ghosts hit the same trap earlier);
+                  - a second mount of a live body can run side effects
+                    (monthlyReview fires a calendar prompt + a Gemini audit);
+                  - uniform compact rows keep drag targets close together.
+                Each row has a grip handle (long-press to drag-reorder) and its
+                badge lives in a flex header — no absolute corner badge that
+                could overlap a neighbour. Rendering from `dragOrder` while a
+                drag is active lets siblings slide via LinearTransition. */}
+            {editMode && (
+              <View style={styles.editStack}>
+                {(dragOrder ?? dashboardLayout.order).map((id) => {
+                  const isGhost = dashboardLayout.isHidden(id);
+                  const meta = getWidgetMeta(id);
+                  // A retired widget (solonCall, family, ...) can never be listed or added.
+                  if (!meta || meta.retired) return null;
+                  // Only a RESOLVED non-Pro gets the lock — viewerIsPro reads
+                  // `false` while entitlement is still loading, and the lock
+                  // routes taps to the paywall.
+                  const ghostLocked = isGhost && Boolean(meta.proFeature) && !viewerIsPro && !proStatusLoading;
+                  const GhostIcon = meta.icon;
+                  const content = (
+                      <View style={styles.ghostPlaceholderCard}>
+                        <View style={styles.ghostPlaceholderIconWrap}>
+                          <GhostIcon size={20} color="#9CA3AF" strokeWidth={1.8} />
+                        </View>
+                        <View style={styles.ghostPlaceholderText}>
+                          <Text style={styles.ghostPlaceholderTitle}>{translateUiString(meta.title)}</Text>
+                          <Text style={styles.ghostPlaceholderDesc} numberOfLines={2}>
+                            {translateUiString(meta.description)}
+                          </Text>
+                        </View>
+                      </View>
+                    );
+                  return (
+                    <DashboardEditRow
+                      key={id}
+                      id={id}
+                      content={content}
+                      isGhost={isGhost}
+                      ghostLocked={ghostLocked}
+                      widgetName={translateUiString(meta.title)}
+                      animate={!reduceMotion}
+                      isActive={draggingIdJS === id}
+                      draggingId={draggingId}
+                      dragY={dragY}
+                      onMeasure={handleRowMeasure}
+                      onDragBegin={handleDragBegin}
+                      onDragMove={handleDragMove}
+                      onDragEnd={handleDragEnd}
+                      onSettleDone={handleSettleDone}
+                      onToggleHidden={(wid, hidden) => dashboardLayout.setHidden(wid as DashboardWidgetId, hidden)}
+                      onLockedPress={() => openPaywall(meta.proFeature)}
+                    />
+                  );
+                })}
+              </View>
+            )}
 
             {/* Section header — cashflow/debt/bills/grid follow, so the label
                 is "Your money", not "Recent Activity" (transactions live in
@@ -2782,7 +3038,7 @@ export default function DashboardScreen() {
                 widget registry, so the card doesn't render while the flag is
                 off. Nothing is deleted: flip areOffThesisFeaturesEnabled() and
                 it comes back. */}
-            {isFeatureInNav('family') && !dashboardLayout.isHidden('family') && (
+            {!editMode && isFeatureInNav('family') && !dashboardLayout.isHidden('family') && (
               <FamilyHubCard onHide={() => dashboardLayout.setHidden('family', true)} />
             )}
 
@@ -2990,7 +3246,7 @@ export default function DashboardScreen() {
           {/* One persistent, labelled action for daily logging. Hidden while a
               plan student's check-in is due: the week card's "Update balance"
               is then the one primary action, with "Add a spend" right under it. */}
-          {!planCheckInDue && (
+          {!editMode && !planCheckInDue && (
             <Pressable
               style={styles.fab}
               onPress={() => {
@@ -3012,6 +3268,35 @@ export default function DashboardScreen() {
             </Pressable>
           )}
 
+          {/* Edit-mode floating chrome — replaces the FABs above while editing.
+              "Add widgets" reopens the existing DashboardCustomizeModal (the
+              add-back/reorder surface); "Done" exits edit mode. */}
+          {editMode && (
+            <View style={styles.editModeChrome} pointerEvents="box-none">
+              <StashPressable
+                style={styles.editModeAddWidgetsBtn}
+                onPress={() => {
+                  try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); } catch {}
+                  setCustomizeVisible(true);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={translateUiString('Add widgets')}
+              >
+                <Text style={styles.editModeAddWidgetsText}>{translateUiString('Add widgets')}</Text>
+              </StashPressable>
+              <StashPressable
+                style={styles.editModeDoneBtn}
+                onPress={() => {
+                  try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); } catch {}
+                  setEditMode(false);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={translateUiString('Done')}
+              >
+                <Text style={styles.editModeDoneText}>{translateUiString('Done')}</Text>
+              </StashPressable>
+            </View>
+          )}
           {/* Debt Bottom Sheet — parallel to Add Transaction. */}
           <DebtBottomSheet ref={debtSheetRef} onDebtAdded={handleDebtAdded} currencySymbol={currencySymbol} />
           <SolonImpulseModal
@@ -3074,6 +3359,13 @@ export default function DashboardScreen() {
             walletBalance={data.walletBalance ?? null}
           />
 
+          {/* Dashboard Customise Modal — shares the screen's single layout instance
+              so reorder/hide/pin edits reflect on the dashboard immediately. */}
+          <DashboardCustomizeModal
+            visible={customizeVisible}
+            onClose={() => setCustomizeVisible(false)}
+            layout={dashboardLayout}
+          />
           {/* Budget Edit Modal */}
           <EditBudgetModal
             visible={budgetModalVisible}
@@ -3718,6 +4010,51 @@ const styles = StyleSheet.create({
   dashboardEditHintWrap: {
     marginBottom: 16,
   },
+  // Sliders button row above a plan student's week card (no hero to hold it).
+  planCustomizeRow: {
+    alignItems: 'flex-start',
+    marginBottom: 12,
+  },
+  // Relative container for the edit-mode draggable widget stack — anchors the
+  // onLayout coordinate space the drag hit-testing measures against.
+  editStack: {
+    position: 'relative',
+  },
+  // Fallback ghost card for hidden widgets whose real body renders null
+  // (no data yet, or a Pro tile a free user can't fetch).
+  ghostPlaceholderCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#1F2937',
+    borderRadius: 16,
+    padding: 16,
+    gap: 12,
+  },
+  ghostPlaceholderIconWrap: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: '#111827',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  ghostPlaceholderText: {
+    flex: 1,
+  },
+  ghostPlaceholderTitle: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#FFFFFF',
+    fontFamily: 'Inter_600SemiBold',
+    marginBottom: 2,
+  },
+  ghostPlaceholderDesc: {
+    fontSize: 12,
+    color: '#9CA3AF',
+    fontFamily: 'Inter_400Regular',
+    lineHeight: 16,
+  },
   heroSubtext: {
     fontSize: 14,
     color: '#9CA3AF',
@@ -3866,6 +4203,57 @@ const styles = StyleSheet.create({
     shadowRadius: 8,
   },
   fabLabel: { color: '#04140E', fontSize: 16, fontWeight: '700', flexShrink: 1 },
+  // Edit-mode floating chrome — replaces the FAB tray while editing (U2).
+  editModeChrome: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 30,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 12,
+  },
+  editModeAddWidgetsBtn: {
+    backgroundColor: '#1F2937',
+    borderWidth: 1,
+    borderColor: '#374151',
+    paddingHorizontal: 20,
+    paddingVertical: 14,
+    borderRadius: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+    elevation: 6,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.3,
+    shadowRadius: 6,
+  },
+  editModeAddWidgetsText: {
+    color: '#10B981',
+    fontSize: 14,
+    fontWeight: '600',
+    fontFamily: 'Inter_600SemiBold',
+  },
+  editModeDoneBtn: {
+    backgroundColor: '#10B981',
+    paddingHorizontal: 28,
+    paddingVertical: 14,
+    borderRadius: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+    elevation: 8,
+    shadowColor: '#10B981',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+  },
+  editModeDoneText: {
+    color: '#000000',
+    fontSize: 15,
+    fontWeight: '600',
+    fontFamily: 'Inter_600SemiBold',
+  },
   updatingContainer: {
     flexDirection: 'row',
     alignItems: 'center',

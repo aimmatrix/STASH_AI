@@ -31,7 +31,7 @@ describe('Home opens Quick Expense for every "log a spend"', () => {
     });
 
     it('keeps the retention S4 wiring: the FAB waits while a plan check-in is due', () => {
-        expect(HOME).toMatch(/\{!planCheckInDue && \(/);
+        expect(HOME).toMatch(/\{!editMode && !planCheckInDue && \(/);
         expect(HOME).toMatch(/onAddSpend=\{handlePlanAddSpend\}/);
     });
 
