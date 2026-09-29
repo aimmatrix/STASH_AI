@@ -3,12 +3,47 @@ import path from 'path';
 
 import {
     AI_WHISPER_RESPONSE_STYLE,
+    ATLAS_BREVITY_TAIL,
     ATLAS_RESPONSE_STYLE,
     CONVERSATION_MEMORY,
     GROUP_CHAT_RESPONSE_STYLE,
     SOLON_RESPONSE_STYLE,
     TAX_RESPONSE_STYLE,
+    normalizeCoachIntensity,
 } from '../supabase/functions/_shared/conversationStyle';
+import {
+    buildAtlasSystemPrompt,
+    buildSolonSystemPrompt,
+    type AtlasTurnInput,
+} from '../supabase/functions/_shared/atlasPrompt';
+
+/** A minimal text turn: enough for the pure prompt builders to run. */
+function atlasTurn(overrides: Partial<AtlasTurnInput> = {}): AtlasTurnInput {
+    return {
+        persona: 'atlas',
+        voiceCall: false,
+        userMessage: 'Can I afford a new phone case this week?',
+        history: [],
+        contextJSON: JSON.stringify({ wallet_balance: 420, safe_to_spend_today: 18, monthly_income: 900 }),
+        exchangeRateNote: null,
+        regionCode: 'GB',
+        currencySymbol: '£',
+        currencyCode: 'GBP',
+        affordabilityEnabled: true,
+        nearbyMode: 'no_location',
+        hasLocation: false,
+        halalOnly: false,
+        roastMode: false,
+        roastLevel: undefined,
+        shoppingListAttached: false,
+        shoppingContext: null,
+        coachIntensity: 'balanced',
+        solonCharacter: 'solon',
+        languageDirective: '',
+        now: Date.parse('2026-09-15T12:00:00Z'),
+        ...overrides,
+    };
+}
 
 const proxySource = fs.readFileSync(
     path.join(process.cwd(), 'supabase/functions/gemini-proxy/index.ts'),
@@ -46,14 +81,48 @@ const regionTaxChatSource = fs.readFileSync(
 describe('conversational AI response style', () => {
     it('gives normal Atlas chat an answer-first, adaptive brevity contract', () => {
         expect(ATLAS_RESPONSE_STYLE).toContain('Answer first');
-        expect(ATLAS_RESPONSE_STYLE).toContain('exactly one natural sentence');
-        expect(ATLAS_RESPONSE_STYLE).toContain('1-3 short sentences');
-        expect(ATLAS_RESPONSE_STYLE).toContain('70 words or fewer');
-        expect(ATLAS_RESPONSE_STYLE).toContain('Explicit request for a deep analysis');
-        expect(ATLAS_RESPONSE_STYLE).toContain('130 words or fewer');
+        expect(ATLAS_RESPONSE_STYLE).toContain('exactly one natural sentence, under 20 words');
+        expect(ATLAS_RESPONSE_STYLE).toContain('1-2 short sentences, 40 words or fewer');
+        expect(ATLAS_RESPONSE_STYLE).toContain('give only that one number');
+        expect(ATLAS_RESPONSE_STYLE).toContain('Explicit request for a breakdown, plan, comparison, or deep analysis');
+        expect(ATLAS_RESPONSE_STYLE).toContain('at most 4 short sentences');
+        expect(ATLAS_RESPONSE_STYLE).toContain('80 words or fewer');
+        expect(ATLAS_RESPONSE_STYLE).toContain('at most 4 short numbered lines');
+        expect(ATLAS_RESPONSE_STYLE).toContain('Say the most useful thing and stop');
+        expect(ATLAS_RESPONSE_STYLE).toContain('Do not pre-empt follow-up questions or cover every angle');
+        expect(ATLAS_RESPONSE_STYLE).toContain('Never tell them they can ask for more');
+        // The old loose limits and the "go longer" escape hatch are gone.
+        for (const stale of ['1-3 short sentences', '70 words', '130 words', 'up to 5 short sentences', 'Go longer only when', 'under 25 words']) {
+            expect(ATLAS_RESPONSE_STYLE).not.toContain(stale);
+        }
         expect(ATLAS_RESPONSE_STYLE).toContain('Ask at most one short question');
         expect(ATLAS_RESPONSE_STYLE).toContain('Never add a follow-up question merely to keep the conversation alive');
         expect(ATLAS_RESPONSE_STYLE).toContain("Match the current message's energy and brevity");
+    });
+
+    it('ends the Atlas text prompt with a one-line length reminder, never on roast or Solon', () => {
+        expect(ATLAS_BREVITY_TAIL).toContain('LAST RULE — LENGTH');
+        expect(ATLAS_BREVITY_TAIL).toContain('1-2 short sentences');
+        expect(ATLAS_BREVITY_TAIL).toContain('4 short sentences at most');
+        expect(ATLAS_BREVITY_TAIL).toContain('Safety and output-schema rules still win');
+        expect(ATLAS_BREVITY_TAIL.trim().split(/\s+/).length).toBeLessThanOrEqual(50);
+        // Wired into the source, roast-gated.
+        expect(atlasPromptSource).toContain('${roastMode ? \'\' : coachIntensityTail(coachIntensity) + ATLAS_BREVITY_TAIL}`;');
+        // Behaviour: last thing in the prompt for balanced and non-balanced users.
+        for (const coach of [null, 'balanced', 'gentle', 'direct']) {
+            const atlas = buildAtlasSystemPrompt(atlasTurn({ coachIntensity: normalizeCoachIntensity(coach) }));
+            expect(atlas.endsWith(ATLAS_BREVITY_TAIL)).toBe(true);
+            expect(atlas.split(ATLAS_BREVITY_TAIL)).toHaveLength(2);
+            const solon = buildSolonSystemPrompt(atlasTurn({ coachIntensity: normalizeCoachIntensity(coach) }));
+            expect(solon).not.toContain('LAST RULE — LENGTH');
+        }
+        const roast = buildAtlasSystemPrompt(atlasTurn({ roastMode: true }));
+        expect(roast).not.toContain('LAST RULE — LENGTH');
+        expect(roast).not.toContain('CONVERSATION STYLE FOR NORMAL CHAT');
+        // The other surfaces never get it.
+        for (const style of [SOLON_RESPONSE_STYLE, GROUP_CHAT_RESPONSE_STYLE, TAX_RESPONSE_STYLE, AI_WHISPER_RESPONSE_STYLE]) {
+            expect(style).not.toContain('LAST RULE — LENGTH');
+        }
     });
 
     it('keeps the friend tone concrete instead of performative', () => {

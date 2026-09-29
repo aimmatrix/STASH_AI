@@ -15,6 +15,7 @@
 
 import { NEARBY_LOCATION_RULES, isNearbyFoodRequest } from './nearbyIntent.ts';
 import {
+    ATLAS_BREVITY_TAIL,
     ATLAS_RESPONSE_STYLE,
     type CoachIntensity,
     coachIntensityBlock,
@@ -739,7 +740,7 @@ ${perUser}${memoryRule(input)}
 LIVE FINANCIAL CONTEXT:
 ${enrichedContextJSON}${computedBlocks(input, d)}${greetingRule(d)}
 
-Reply with ONLY the JSON object described in OUTPUT.${roastMode ? '' : coachIntensityTail(coachIntensity)}`;
+Reply with ONLY the JSON object described in OUTPUT.${roastMode ? '' : coachIntensityTail(coachIntensity) + ATLAS_BREVITY_TAIL}`;
 
     return atlasSystemPrompt + input.languageDirective;
 }
