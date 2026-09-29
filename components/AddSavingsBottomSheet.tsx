@@ -196,6 +196,7 @@ export const AddSavingsBottomSheet = forwardRef<AddSavingsBottomSheetRef, AddSav
 
                                 {/* Submit Button */}
                                 <Pressable
+                                    ph-label="goal.savings-sheet-confirm"
                                     style={[styles.button, loading && styles.buttonDisabled]}
                                     onPress={handleSubmit}
                                     disabled={loading}

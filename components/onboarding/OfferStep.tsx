@@ -290,18 +290,18 @@ export function OfferStep({ planSaved, onFinish }: OfferStepProps) {
                 ) : null}
             </ScrollView>
             <PlanFooter>
-                <PlanButton title={startLabel} rawTitle onPress={start} disabled={busy} />
+                <PlanButton ph-label="onboarding.offer-start" title={startLabel} rawTitle onPress={start} disabled={busy} />
                 <Text style={[p.meta, p.center]}>{cancelLine}</Text>
                 <View style={styles.legal}>
-                    <Pressable onPress={() => void Linking.openURL(LEGAL_URLS.terms)} hitSlop={8} accessibilityRole="link">
+                    <Pressable ph-label="onboarding.offer-terms" onPress={() => void Linking.openURL(LEGAL_URLS.terms)} hitSlop={8} accessibilityRole="link">
                         <Text style={p.meta}>Terms</Text>
                     </Pressable>
                     <Text style={p.meta} translate={false}>·</Text>
-                    <Pressable onPress={() => void Linking.openURL(LEGAL_URLS.privacy)} hitSlop={8} accessibilityRole="link">
+                    <Pressable ph-label="onboarding.offer-privacy" onPress={() => void Linking.openURL(LEGAL_URLS.privacy)} hitSlop={8} accessibilityRole="link">
                         <Text style={p.meta}>Privacy</Text>
                     </Pressable>
                 </View>
-                {busy ? null : <PlanButton title="Not now" variant="quiet" onPress={notNow} />}
+                {busy ? null : <PlanButton ph-label="onboarding.offer-skip" title="Not now" variant="quiet" onPress={notNow} />}
             </PlanFooter>
 
             {loaded?.student ? (

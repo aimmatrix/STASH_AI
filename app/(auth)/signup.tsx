@@ -193,6 +193,7 @@ export default function SignupScreen() {
             ) : null}
 
             <AuthButton
+                ph-label="auth.signup-submit"
                 title="Create account"
                 onPress={handleSignup}
                 loading={loading}
@@ -203,6 +204,7 @@ export default function SignupScreen() {
             <AuthDivider />
 
             <AuthSocialButtons
+                ph-label="auth.signup-social"
                 onApple={() => handleSocial('apple')}
                 onGoogle={() => handleSocial('google')}
             />

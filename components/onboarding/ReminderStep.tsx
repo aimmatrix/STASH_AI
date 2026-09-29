@@ -229,8 +229,8 @@ export function ReminderStep({ planSaved, trial = null, onFinish }: ReminderStep
                 </View>
             </ScrollView>
             <PlanFooter>
-                <PlanButton title="Allow notifications" onPress={() => void allow()} disabled={busy} />
-                {busy ? null : <PlanButton title="Not now" onPress={notNow} variant="quiet" />}
+                <PlanButton ph-label="onboarding.notif-allow" title="Allow notifications" onPress={() => void allow()} disabled={busy} />
+                {busy ? null : <PlanButton ph-label="onboarding.notif-skip" title="Not now" onPress={notNow} variant="quiet" />}
             </PlanFooter>
         </View>
     );

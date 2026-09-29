@@ -80,6 +80,7 @@ export function PlanWeekCard({ plan, onAddSpend }: PlanWeekCardProps) {
                         {tf('Your plan ran to {date}.', { '{date}': endShort })}
                     </Text>
                     <Pressable
+                        ph-label="plan.set-date"
                         style={styles.secondary}
                         onPress={() => setDateOpen(true)}
                         accessibilityRole="button"
@@ -173,6 +174,7 @@ export function PlanWeekCard({ plan, onAddSpend }: PlanWeekCardProps) {
                 the balance the bank app shows, and the number above is right
                 again. Itemising one spend stays one quiet tap away. */}
             <Pressable
+                ph-label="plan.update-balance"
                 style={styles.primary}
                 onPress={() => requestBalanceCheckInOpen('plan_card')}
                 accessibilityRole="button"
@@ -185,6 +187,7 @@ export function PlanWeekCard({ plan, onAddSpend }: PlanWeekCardProps) {
 
             {onAddSpend ? (
                 <Pressable
+                    ph-label="plan.add-spend"
                     style={styles.quietLink}
                     onPress={onAddSpend}
                     accessibilityRole="button"
@@ -196,6 +199,7 @@ export function PlanWeekCard({ plan, onAddSpend }: PlanWeekCardProps) {
             ) : null}
 
             <Pressable
+                ph-label="plan.improve"
                 style={[p.card, styles.improveRow]}
                 onPress={() => { router.push(IMPROVE_ROUTE); }}
                 accessibilityRole="button"

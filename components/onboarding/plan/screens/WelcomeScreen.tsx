@@ -79,6 +79,7 @@ export function WelcomeScreen({
             <View style={{ height: Math.max(insets.top, 20) }} />
             <View style={styles.header}>
                 <Pressable
+                    ph-label="onboarding.welcome-locale"
                     style={styles.localeChip}
                     onPress={onOpenLocale}
                     hitSlop={8}
@@ -105,6 +106,7 @@ export function WelcomeScreen({
                     {GOALS.map(({ goal, title }, index) => (
                         <Rise key={goal} delay={riseDelay(index + 1)}>
                             <PlanButton
+                                ph-label="onboarding.welcome-goal"
                                 title={title}
                                 onPress={() => choose(goal)}
                                 variant={chosen === goal ? 'secondary' : 'grey'}
@@ -120,6 +122,7 @@ export function WelcomeScreen({
 
             <PlanFooter>
                 <Pressable
+                    ph-label="onboarding.welcome-login"
                     style={styles.loginRow}
                     onPress={onLogIn}
                     hitSlop={8}

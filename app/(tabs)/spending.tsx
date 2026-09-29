@@ -201,6 +201,7 @@ const PotCard = memo(function PotCard({
 
                 <View style={styles.potActions}>
                     <Pressable
+                        ph-label="pots.deposit"
                         style={styles.addButton}
                         onPress={() => onDeposit(pot.id)}
                         accessible={true}
@@ -211,6 +212,7 @@ const PotCard = memo(function PotCard({
                         <Text style={styles.addButtonText}>Add</Text>
                     </Pressable>
                     <Pressable
+                        ph-label="pots.withdraw"
                         style={styles.withdrawButton}
                         onPress={() => onWithdraw(pot.id)}
                         accessible={true}
@@ -793,6 +795,7 @@ export default function SpendingScreen() {
                                             : <Eye color="#9CA3AF" size={16} strokeWidth={2} />}
                                     </Pressable>
                                     <Pressable
+                                        ph-label="pots.create"
                                         style={[styles.headerIconButton, styles.headerIconButtonAccent]}
                                         onPress={handleOpenBottomSheet}
                                         hitSlop={8}
@@ -899,6 +902,7 @@ export default function SpendingScreen() {
                                 </Text>
                             </View>
                             <Pressable
+                                ph-label="pots.create-first"
                                 style={styles.emptyCta}
                                 onPress={handleOpenBottomSheet}
                                 accessible={true}
@@ -982,6 +986,7 @@ export default function SpendingScreen() {
                         </View>
 
                         <Pressable
+                            ph-label="pots.amount-confirm"
                             style={[
                                 isAddMode ? styles.sheetConfirmAdd : styles.sheetConfirmWithdraw,
                                 (!entryValid || amountLoading) && styles.buttonDisabled,

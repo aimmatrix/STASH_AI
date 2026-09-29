@@ -165,13 +165,13 @@ export function ExpenseEntry({
             {receiptStatus !== 'reading' && (!scanLocked || canSpeak) && <View>
                 <View style={styles.scanRow}>
                     {!scanLocked && <>
-                        <ScanCard icon={<Smartphone size={18} color={accent.light} />} label="Scan bank app" onPress={onScanBankApp} disabled={!isOnline || scanPending} />
+                        <ScanCard ph-label="expense.scan-bank-app" icon={<Smartphone size={18} color={accent.light} />} label="Scan bank app" onPress={onScanBankApp} disabled={!isOnline || scanPending} />
                         {onScanReceipt ? (
-                            <ScanCard icon={<Receipt size={18} color={accent.light} />} label="Scan receipt" onPress={onScanReceipt} disabled={!isOnline || scanPending} />
+                            <ScanCard ph-label="expense.scan-receipt" icon={<Receipt size={18} color={accent.light} />} label="Scan receipt" onPress={onScanReceipt} disabled={!isOnline || scanPending} />
                         ) : null}
                     </>}
                     {canSpeak ? (
-                        <ScanCard icon={<Mic size={18} color={accent.light} />} label="Speak it" onPress={onSpeakExpense!} disabled={loading} />
+                        <ScanCard ph-label="expense.speak" icon={<Mic size={18} color={accent.light} />} label="Speak it" onPress={onSpeakExpense!} disabled={loading} />
                     ) : null}
                 </View>
                 {!scanLocked && !isOnline && <Text style={styles.scanHint}>Scanning needs internet.</Text>}
@@ -232,6 +232,7 @@ export function ExpenseEntry({
             {receiptStatus !== 'reading' && (<>
             <Animated.View key={`${runKey}-rows`} entering={land(240)} style={styles.rows}>
                 <ChoiceRow
+                    ph-label="expense.category-row"
                     icon={<Text style={styles.emoji} translate={false}>{selectedCategory.emoji}</Text>}
                     tint={selectedCategory.color}
                     label="Category"
@@ -247,6 +248,7 @@ export function ExpenseEntry({
                             const selected = cat.name === selectedCategory.name;
                             return (
                                 <Pressable
+                                    ph-label="expense.category-option"
                                     key={cat.name}
                                     onPress={() => { onCategoryChange(cat.name); setOpen(null); }}
                                     style={[styles.tile, selected && styles.tileSelected]}
@@ -265,6 +267,7 @@ export function ExpenseEntry({
                 )}
                 {showDay && (
                     <ChoiceRow
+                        ph-label="expense.day-row"
                         icon={<CalendarDays size={18} color={DAY_TINT} />}
                         tint={DAY_TINT}
                         label="When"
@@ -281,6 +284,7 @@ export function ExpenseEntry({
                             const selected = option.id === day;
                             return (
                                 <Pressable
+                                    ph-label="expense.day-option"
                                     key={option.id}
                                     onPress={() => { onDayChange?.(option.id); setOpen(null); }}
                                     style={styles.listRow}
@@ -297,6 +301,7 @@ export function ExpenseEntry({
                 )}
                 {hasAccounts && (
                     <ChoiceRow
+                        ph-label="expense.account-row"
                         icon={<Wallet size={18} color={accent.light} />}
                         tint={accent.base}
                         label="Pay from"
@@ -313,6 +318,7 @@ export function ExpenseEntry({
                             const selected = option.id === selectedAccountId;
                             return (
                                 <Pressable
+                                    ph-label="expense.account-option"
                                     key={option.id ?? 'wallet'}
                                     onPress={() => { onAccountChange(option.id); setOpen(null); }}
                                     style={styles.listRow}
@@ -328,6 +334,7 @@ export function ExpenseEntry({
                 )}
                 {showSplit && (
                     <Pressable
+                        ph-label="expense.split-toggle"
                         onPress={() => onSplitWithOthersChange?.(!splitWithOthers)}
                         style={styles.row}
                         accessibilityRole="switch"
@@ -357,6 +364,7 @@ export function ExpenseEntry({
             {children}
 
             <SaveButton
+                ph-label="expense.save"
                 saved={saved}
                 loading={loading}
                 disabled={saveDisabled}
@@ -367,6 +375,7 @@ export function ExpenseEntry({
             {/* The one secondary action, quiet, and gone while Save is busy. */}
             {scanLocked && !loading && !saved && (
                 <Pressable
+                    ph-label="expense.scan-pro-link"
                     onPress={onScanBankApp}
                     style={styles.proLink}
                     accessibilityRole="button"

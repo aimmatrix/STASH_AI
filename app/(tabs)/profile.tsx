@@ -619,6 +619,7 @@ export default function Profile() {
 
                 {/* Identity — tap anywhere to edit name / username / email / password */}
                 <Pressable
+                    ph-label="profile.personal-details"
                     style={({ pressed }) => [styles.identity, pressed && { opacity: 0.8 }]}
                     onPress={() => router.push('/personal-details' as any)}
                     accessible={true}
@@ -667,7 +668,7 @@ export default function Profile() {
                         onPress={() => router.push('/profile/income' as any)}
                         testID="profile-row-income"
                     />
-                    <Row label="Pay day" value={payDayValue} onPress={() => router.push('/profile/income' as any)} />
+                    <Row ph-label="profile.pay-day" label="Pay day" value={payDayValue} onPress={() => router.push('/profile/income' as any)} />
                     {nextPaydayLabel ? <Row label="Next payday" value={nextPaydayLabel} /> : null}
                     {/* Friends sit with money on purpose: shared goals and split
                         bills are the reason to add one, and the tab is easy to miss. */}
@@ -701,6 +702,7 @@ export default function Profile() {
                         <>
                             <Row label="Plan" value={translateUiString('Stash Pro')} />
                             <Row
+                                ph-label="profile.manage-subscription"
                                 label="Manage subscription"
                                 onPress={() => router.push('/customer-center')}
                                 accessibilityLabel="Manage your Stash Pro subscription"
@@ -709,6 +711,7 @@ export default function Profile() {
                         </>
                     ) : (
                         <Row
+                            ph-label="profile.plan-upgrade"
                             label="Plan"
                             value={translateUiString('Free')}
                             onPress={() => setProPaywallVisible(true)}
@@ -722,48 +725,53 @@ export default function Profile() {
                 <Section title="Preferences" />
                 <Card>
                     <Row
+                        ph-label="profile.region"
                         label="Region"
                         value={countryLabel ?? translateUiString('Not set')}
                         onPress={() => setRegionModalVisible(true)}
                         disabled={savingRegional}
                     />
                     <Row
+                        ph-label="profile.currency"
                         label="Currency"
                         value={currencyCode ? `${currencyCode} ${currencySymbol}` : translateUiString('Not set')}
                         onPress={() => setCurrencyModalVisible(true)}
                         disabled={savingRegional}
                     />
-                    <Row label="Language" value={languageLabel} onPress={() => setLanguageModalVisible(true)} />
+                    <Row ph-label="profile.language" label="Language" value={languageLabel} onPress={() => setLanguageModalVisible(true)} />
                     <Row
+                        ph-label="profile.coaching-style"
                         label="Coaching style"
                         value={translateUiString(COACH_INTENSITY_LABEL[coachIntensity])}
                         onPress={handleCycleCoachIntensity}
                         accessibilityHint="Tap to change how direct Atlas and Solon are"
                     />
                     <Row
+                        ph-label="profile.solon-character"
                         label={SOLON_CHARACTER_ROW_TITLE}
                         value={translateUiString(SOLON_CHARACTER_META[solonCharacter].name)}
                         onPress={() => setCharacterPickerVisible(true)}
                         accessibilityHint={SOLON_CHARACTER_ROW_A11Y_HINT}
                     />
                     <Row
+                        ph-label="profile.notifications"
                         label="Notifications"
                         value={notificationsValue}
                         onPress={() => router.push('/profile/notifications' as any)}
                     />
-                    <Row label="App & security" onPress={() => router.push('/profile/app-security' as any)} last />
+                    <Row ph-label="profile.app-security" label="App & security" onPress={() => router.push('/profile/app-security' as any)} last />
                 </Card>
 
                 {/* Money tools — plain rows; feature gates unchanged */}
                 <Section title="Money tools" />
                 <Card>
-                    <Row label="Connected accounts" onPress={() => router.push('/connected-accounts')} />
-                    {isFeatureInNav('splitBill') ? <Row label="Split bills" onPress={() => router.push('/split-bill')} /> : null}
-                    <Row label="How people pay you" onPress={() => router.push('/payment-methods' as any)} />
-                    <Row label="Bills & obligations" onPress={() => router.push('/obligations')} />
+                    <Row ph-label="profile.connected-accounts" label="Connected accounts" onPress={() => router.push('/connected-accounts')} />
+                    {isFeatureInNav('splitBill') ? <Row ph-label="profile.split-bills" label="Split bills" onPress={() => router.push('/split-bill')} /> : null}
+                    <Row ph-label="profile.payment-methods" label="How people pay you" onPress={() => router.push('/payment-methods' as any)} />
+                    <Row ph-label="profile.obligations" label="Bills & obligations" onPress={() => router.push('/obligations')} />
                     <Row label="Debts & overdraft" onPress={() => router.push('/debts' as any)} testID="profile-row-debts" />
-                    <Row label="Categorisation rules" onPress={() => router.push('/transaction-rules')} />
-                    {isFeatureInNav('autoSave') ? <Row label="Auto-save & round-ups" onPress={() => router.push('/auto-save' as any)} /> : null}
+                    <Row ph-label="profile.rules" label="Categorisation rules" onPress={() => router.push('/transaction-rules')} />
+                    {isFeatureInNav('autoSave') ? <Row ph-label="profile.auto-save" label="Auto-save & round-ups" onPress={() => router.push('/auto-save' as any)} /> : null}
                     {isFeatureAvailable('complaints') ? <Row label="Complaint assistant" onPress={() => router.push('/complaints' as any)} /> : null}
                     {isFeatureAvailable('creditHealth') ? <Row label="Credit health" onPress={() => router.push('/credit-health' as any)} /> : null}
                     {isFeatureAvailable('debtHelp') ? <Row label="Free money support" onPress={() => { Analytics.debtAdviceOpened(); router.push('/debt-help' as any); }} /> : null}
@@ -774,13 +782,14 @@ export default function Profile() {
                             onPress={() => router.push('/region-tax')}
                         />
                     ) : null}
-                    <Row label="Export transactions" onPress={handleExport} accessibilityLabel="Export transactions as PDF" last />
+                    <Row ph-label="profile.export" label="Export transactions" onPress={handleExport} accessibilityLabel="Export transactions as PDF" last />
                 </Card>
 
                 {/* Friends */}
                 <Section title="Friends" />
                 <Card>
                     <Row
+                        ph-label="profile.invite-friends"
                         label="Invite friends"
                         value={referralCount != null
                             ? (referralCount === 1
@@ -790,10 +799,12 @@ export default function Profile() {
                         onPress={() => router.push('/profile/referrals' as any)}
                     />
                     <Row
+                        ph-label="profile.creator-offer"
                         label="Creator offer"
                         onPress={() => router.push('/profile/creator-offer' as any)}
                     />
                     <Row
+                        ph-label="profile.achievements"
                         label="Achievements"
                         value={translateUiString('{n} of {total}')
                             .replace('{n}', String(unlockedCount))
@@ -805,11 +816,11 @@ export default function Profile() {
 
                 {/* Footer — no card */}
                 <View style={styles.footer}>
-                    <Pressable style={[styles.footerRow, styles.footerDivider]} onPress={() => router.push('/profile/faq' as any)} accessibilityRole="button" accessibilityLabel="Frequently asked questions" testID="profile-row-faq">
+                    <Pressable ph-label="profile.faq" style={[styles.footerRow, styles.footerDivider]} onPress={() => router.push('/profile/faq' as any)} accessibilityRole="button" accessibilityLabel="Frequently asked questions" testID="profile-row-faq">
                         <Text style={styles.rowLabel}>Frequently asked questions</Text>
                         <ChevronRight size={18} color={C.fainter} strokeWidth={2.5} />
                     </Pressable>
-                    <Pressable style={[styles.footerRow, styles.footerDivider]} onPress={() => Linking.openURL(LEGAL_URLS.support)} accessibilityRole="link" accessibilityLabel="Help and feedback">
+                    <Pressable ph-label="profile.help" style={[styles.footerRow, styles.footerDivider]} onPress={() => Linking.openURL(LEGAL_URLS.support)} accessibilityRole="link" accessibilityLabel="Help and feedback">
                         <Text style={styles.rowLabel}>Help & feedback</Text>
                         <ChevronRight size={18} color={C.fainter} strokeWidth={2.5} />
                     </Pressable>
@@ -825,6 +836,7 @@ export default function Profile() {
 
                 <View style={styles.accountActions}>
                     <Pressable
+                        ph-label="profile.sign-out"
                         style={({ pressed }) => [styles.signOut, (pressed || loggingOut) && { opacity: 0.7 }]}
                         onPress={handleSignOut}
                         disabled={loggingOut}
@@ -835,6 +847,7 @@ export default function Profile() {
                         {loggingOut ? <ActivityIndicator color={C.signOut} /> : <Text style={styles.signOutText}>Sign out</Text>}
                     </Pressable>
                     <Pressable
+                        ph-label="profile.delete-account"
                         style={({ pressed }) => [styles.deleteAccount, (pressed || deletingAccount) && { opacity: 0.6 }]}
                         onPress={handleDeleteAccount}
                         disabled={deletingAccount}

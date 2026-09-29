@@ -371,7 +371,7 @@ export function SavePlanScreen({
     return (
         <View style={p.screen}>
             <View style={{ height: Math.max(insets.top, 20) }} />
-            <StepHeader onBack={() => { if (!busyOrSaving) onBack(); }} />
+            <StepHeader ph-label="onboarding.save-back" onBack={() => { if (!busyOrSaving) onBack(); }} />
 
             <KeyboardAvoidingView
                 style={p.body}
@@ -541,12 +541,14 @@ export function SavePlanScreen({
                     {choosing && !emailForm ? (
                         <View style={p.stack12}>
                             <AuthSocialButtons
+                                ph-label="onboarding.save-social-auth"
                                 tall
                                 onApple={() => void handleSocial('apple')}
                                 onGoogle={() => void handleSocial('google')}
                                 disabled={busyOrSaving}
                             />
                             <PlanButton
+                                ph-label="onboarding.save-email"
                                 title="Continue with email"
                                 icon={<Mail size={18} color={textToken.primary} />}
                                 onPress={() => { setShowEmailForm(true); setAuthFailed(false); setError(null); }}
@@ -561,6 +563,7 @@ export function SavePlanScreen({
                     {emailForm ? (
                         <View style={[p.stack8, styles.pushDown]}>
                             <PlanButton
+                                ph-label="onboarding.save-social"
                                 title="Use Apple or Google instead"
                                 onPress={() => { setShowEmailForm(false); setError(null); }}
                                 variant="quiet"
@@ -576,6 +579,7 @@ export function SavePlanScreen({
                 <PlanFooter>
                     {signedIn ? (
                         <PlanButton
+                            ph-label="onboarding.save-plan"
                             title={saving ? 'Saving your plan…' : creatorOfferNeedsAction ? 'Redeem or skip your creator offer' : 'Save my plan'}
                             onPress={onSaveDirect}
                             disabled={saving || creatorOfferNeedsAction}
@@ -604,6 +608,7 @@ export function SavePlanScreen({
                     ) : null}
                     {emailForm && !saveFailed && !authFailed ? (
                         <PlanButton
+                            ph-label="onboarding.save-create"
                             title="Create account"
                             onPress={() => void handleEmail()}
                             disabled={!canSubmitEmail || busyOrSaving}

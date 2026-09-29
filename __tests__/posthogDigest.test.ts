@@ -1,0 +1,257 @@
+/**
+ * Guards the pure rules + formatting behind scripts/posthog/digest.mjs: the
+ * thresholds (remove / fix / improve / double down), the small-sample flag,
+ * and that a digest never prints ids or emails.
+ */
+
+/* eslint-disable @typescript-eslint/no-var-requires */
+type Finding = { verdict: string; n: number; text: string };
+const d = require('../scripts/posthog/digestRules.cjs') as {
+  RULES: Record<string, number>;
+  people: (n: number) => string;
+  smallSample: (n: number) => boolean;
+  sampleTag: (n: number) => string;
+  fmt: (x: number, digits?: number) => string;
+  weekOverWeek: (cur: number, prev: number, unit?: string) => string;
+  toObjects: (columns: string[], results: unknown[][]) => Record<string, unknown>[];
+  classifyUnused: (a: { reachPct: number; daysSinceFirstSeen: number | null }) => string | null;
+  classifyRage: (a: { people: number }) => string | null;
+  classifyExit: (a: { exitRatio: number; sessionsEnded: number }) => string | null;
+  classifyOneAndDone: (a: { feature: string; reachPct: number; pctOneAndDone: number }) => string | null;
+  classifyLift: (a: { feature: string; vsBaseline: number }) => string | null;
+  biggestOnboardingDrop: (rows: Array<{ step: string; users: number }>) => {
+    from: string;
+    to: string;
+    lost: number;
+  } | null;
+  unusedFinding: (row: Record<string, unknown>, days: number | null, active: number) => Finding | null;
+  rageFinding: (row: Record<string, unknown>) => Finding | null;
+  exitFinding: (row: Record<string, unknown>) => Finding | null;
+  oneAndDoneFinding: (row: Record<string, unknown>) => Finding | null;
+  liftFinding: (row: Record<string, unknown>) => Finding | null;
+  findingLines: (findings: Finding[], limit?: number) => string[];
+  buildDigest: (data: Record<string, unknown>, opts: { date: string; failures?: string[] }) => string;
+};
+
+describe('small sample', () => {
+  it('flags fewer than 10 people', () => {
+    expect(d.smallSample(9)).toBe(true);
+    expect(d.smallSample(10)).toBe(false);
+    expect(d.smallSample(0)).toBe(true);
+    expect(d.sampleTag(3)).toBe(' (small sample)');
+    expect(d.sampleTag(40)).toBe('');
+  });
+
+  it('treats junk as zero', () => {
+    expect(d.smallSample(Number.NaN)).toBe(true);
+    expect(d.people(1)).toBe('1 person');
+    expect(d.people(2)).toBe('2 people');
+  });
+});
+
+describe('weekOverWeek', () => {
+  it('says up, down, flat, and handles no earlier data', () => {
+    expect(d.weekOverWeek(30, 75)).toBe('down 60% (30 vs 75)');
+    expect(d.weekOverWeek(33, 30)).toBe('up 10% (33 vs 30)');
+    expect(d.weekOverWeek(30, 30)).toBe('flat (30 vs 30)');
+    expect(d.weekOverWeek(5, 0)).toBe('new this week (5 vs 0)');
+    expect(d.weekOverWeek(0, 0)).toBe('no activity in either week');
+    expect(d.weekOverWeek(0.95, 0.84, ' min')).toContain('min');
+  });
+});
+
+describe('classifyUnused (remove candidate = under 5% reach and not new)', () => {
+  it('removes an old feature under 5%', () => {
+    expect(d.classifyUnused({ reachPct: 1.3, daysSinceFirstSeen: 140 })).toBe('remove');
+    expect(d.classifyUnused({ reachPct: 0, daysSinceFirstSeen: 30 })).toBe('remove');
+  });
+
+  it('does not remove at or above 5%', () => {
+    expect(d.classifyUnused({ reachPct: 5, daysSinceFirstSeen: 200 })).toBeNull();
+    expect(d.classifyUnused({ reachPct: 40, daysSinceFirstSeen: 200 })).toBeNull();
+  });
+
+  it('gives a new feature time, and asks about one nobody has ever used', () => {
+    expect(d.classifyUnused({ reachPct: 1, daysSinceFirstSeen: 12 })).toBe('too_new');
+    expect(d.classifyUnused({ reachPct: 0, daysSinceFirstSeen: null })).toBe('never_seen');
+  });
+});
+
+describe('classifyRage / classifyExit', () => {
+  it('needs 3 different people for a rage-tap fix', () => {
+    expect(d.classifyRage({ people: 3 })).toBe('fix');
+    expect(d.classifyRage({ people: 2 })).toBeNull();
+  });
+
+  it('needs 2x for an exit fix', () => {
+    expect(d.classifyExit({ exitRatio: 2, sessionsEnded: 5 })).toBe('fix');
+    expect(d.classifyExit({ exitRatio: 1.99, sessionsEnded: 5 })).toBeNull();
+    expect(d.classifyExit({ exitRatio: 3, sessionsEnded: 0 })).toBeNull();
+  });
+});
+
+describe('classifyOneAndDone / classifyLift', () => {
+  it('improves a high-reach feature people do not return to', () => {
+    expect(d.classifyOneAndDone({ feature: 'roast', reachPct: 27, pctOneAndDone: 91 })).toBe('improve');
+    expect(d.classifyOneAndDone({ feature: 'roast', reachPct: 19, pctOneAndDone: 91 })).toBeNull();
+    expect(d.classifyOneAndDone({ feature: 'roast', reachPct: 27, pctOneAndDone: 69 })).toBeNull();
+  });
+
+  it('ignores features that are one-and-done by design', () => {
+    expect(d.classifyOneAndDone({ feature: 'onboarding', reachPct: 72, pctOneAndDone: 87 })).toBeNull();
+    expect(d.classifyOneAndDone({ feature: 'auth', reachPct: 49, pctOneAndDone: 91 })).toBeNull();
+    expect(d.classifyOneAndDone({ feature: 'pro_paywall', reachPct: 37, pctOneAndDone: 91 })).toBeNull();
+  });
+
+  it('doubles down at 2x baseline, notes 1.5x, ignores the baseline row itself', () => {
+    expect(d.classifyLift({ feature: 'coach', vsBaseline: 3.9 })).toBe('double_down');
+    expect(d.classifyLift({ feature: 'coach', vsBaseline: 2 })).toBe('double_down');
+    expect(d.classifyLift({ feature: 'budgets', vsBaseline: 1.68 })).toBe('notable');
+    expect(d.classifyLift({ feature: 'auth', vsBaseline: 1.1 })).toBeNull();
+    expect(d.classifyLift({ feature: 'ALL', vsBaseline: 1 })).toBeNull();
+    expect(d.classifyLift({ feature: 'platform', vsBaseline: 5 })).toBeNull();
+  });
+});
+
+describe('biggestOnboardingDrop', () => {
+  it('finds the largest step-to-step loss', () => {
+    const drop = d.biggestOnboardingDrop([
+      { step: 'welcome', users: 20 },
+      { step: 'date', users: 18 },
+      { step: 'score_intro', users: 6 },
+      { step: 'reveal', users: 5 },
+    ]);
+    expect(drop).toMatchObject({ from: 'date', to: 'score_intro', lost: 12 });
+  });
+
+  it('is null when nobody drops', () => {
+    expect(d.biggestOnboardingDrop([{ step: 'a', users: 3 }, { step: 'b', users: 3 }])).toBeNull();
+    expect(d.biggestOnboardingDrop([])).toBeNull();
+  });
+});
+
+describe('findings', () => {
+  it('build one plain-English line with the number and a suggestion', () => {
+    const f = d.unusedFinding(
+      { feature: 'tax', unique_users: 2, pct_of_active_users: 1.3 },
+      140,
+      158,
+    ) as Finding;
+    expect(f.verdict).toBe('remove');
+    expect(f.text).toContain('2 people');
+    expect(f.text).toContain('Suggestion: remove it');
+    expect(f.text).not.toContain('\n');
+  });
+
+  it('explains an unlabelled tap instead of printing a placeholder', () => {
+    const f = d.rageFinding({ element: '(unlabelled)', screen: '/', people: 15, bursts: 74 }) as Finding;
+    expect(f.text).toContain('an unlabelled control on Home (/)');
+    expect(f.text).toContain('tap labels');
+    expect(d.rageFinding({ element: 'Chip', screen: '/x', people: 2, bursts: 4 })).toBeNull();
+  });
+
+  it('exit and one-and-done and lift findings carry their own counts', () => {
+    const exit = d.exitFinding({ screen: '/onboarding', sessions_ended_here: 54, exit_ratio: 3.1, users: 55 }) as Finding;
+    expect(exit.text).toContain('54 sessions');
+    expect(exit.text).toContain('3.1x');
+    const oad = d.oneAndDoneFinding({
+      feature: 'roast', users: 43, pct_of_active_users: 27, pct_one_and_done: 91,
+    }) as Finding;
+    expect(oad.verdict).toBe('improve');
+    const lift = d.liftFinding({ feature: 'coach', users: 10, vs_baseline: 3.9, returned_pct: 40 }) as Finding;
+    expect(lift.verdict).toBe('double_down');
+    expect(lift.text).toContain('not proof');
+  });
+
+  it('marks small-n findings and orders each group by sample size', () => {
+    const lines = d.findingLines([
+      { verdict: 'double_down', n: 4, text: 'small one.' },
+      { verdict: 'double_down', n: 60, text: 'big one.' },
+      { verdict: 'fix', n: 12, text: 'fix one.' },
+    ]);
+    expect(lines[0]).toBe('- **Fix:** fix one.');
+    expect(lines[1]).toBe('- **Double down:** big one.');
+    expect(lines[2]).toBe('- **Double down:** small one. (small sample)');
+  });
+
+  it('caps each group', () => {
+    const many = Array.from({ length: 9 }, (_, i) => ({ verdict: 'remove', n: 100, text: `f${i}.` }));
+    expect(d.findingLines(many, 4)).toHaveLength(4);
+  });
+});
+
+describe('toObjects + buildDigest', () => {
+  it('turns rows into objects', () => {
+    expect(d.toObjects(['a', 'b'], [[1, 'x'], [2, 'y']])).toEqual([{ a: 1, b: 'x' }, { a: 2, b: 'y' }]);
+  });
+
+  const data = {
+    headline: { active_users_7d: 30, active_users_prev_7d: 75, active_users_30d: 158 },
+    sessions: [
+      { weeks_ago: 0, sessions: 55, sessions_per_user: 1.83, median_session_minutes: 0.95 },
+      { weeks_ago: 1, sessions: 134, sessions_per_user: 1.81, median_session_minutes: 0.84 },
+    ],
+    topScreens: [{ screen: '/', users: 76, delta: -3 }],
+    unusedFeatures: [{ feature: 'tax', unique_users: 2, pct_of_active_users: 1.3 }],
+    firstSeenDays: { tax: 140 },
+    rage: [{ element: 'Chip', screen: '/onboarding', people: 4, bursts: 5 }],
+    lift: [{ feature: 'ALL', users: 77, returned_pct: 10.4, vs_baseline: 1 }],
+    touchpoints: [],
+  };
+
+  it('writes the headline and the five sections, in order', () => {
+    const md = d.buildDigest(data, { date: '2026-09-29' });
+    const order = ['## Headlines', '## Doing', '## Not doing', '## Clicking / rage taps', '## Helping', '## Fix / Remove / Improve'];
+    let at = -1;
+    for (const h of order) {
+      const i = md.indexOf(h);
+      expect(i).toBeGreaterThan(at);
+      at = i;
+    }
+    expect(md).toContain('Active people, last 7 days: **30**');
+    expect(md).toContain('down 60%');
+    expect(md).toContain('Home (/)');
+  });
+
+  it('says attribution is empty until the release when there are no touchpoints', () => {
+    expect(d.buildDigest(data, { date: '2026-09-29' })).toContain('arrives with the next release');
+  });
+
+  it('survives a missing query and lists what could not load', () => {
+    const md = d.buildDigest({}, { date: '2026-09-29', failures: ['exits: timeout'] });
+    expect(md).toContain('## Could not load');
+    expect(md).toContain('exits: timeout');
+    expect(md).toContain('## Fix / Remove / Improve');
+  });
+
+  it('never prints a handle or invite code, even from raw historical screen rows', () => {
+    const launch = require('../scripts/posthog/launchQueries.cjs') as { normalizeScreen: (raw: string) => string };
+    const raw = ['/add-friend/alice.smith', '/join/AB12CD', '/join-goal/zz9', '/profile/bob@x.com'];
+    // Rows as the SQL returns them (normalised through the JS mirror), plus the same
+    // rows un-normalised to prove the Markdown layer normalises on its own.
+    for (const rows of [raw.map((s) => launch.normalizeScreen(s)), raw]) {
+      const screens = rows.map((screen, i) => ({ screen, users: 9 - i, delta: 1 }));
+      const md = d.buildDigest(
+        {
+          ...data,
+          topScreens: screens,
+          timeOnScreen: screens.map((r) => ({ screen: r.screen, pct_of_total_time: 5, total_minutes: 12 })),
+          rage: screens.map((r) => ({ element: 'Chip', screen: r.screen, people: 4, bursts: 5 })),
+          exits: screens.map((r) => ({ screen: r.screen, sessions_ended_here: 54, exit_ratio: 3.1, users: 55 })),
+          hotspots: screens.map((r) => ({ screen: r.screen, element: 'x', taps: 9, users: 4 })),
+          tapsPerView: screens.map((r) => ({ screen: r.screen, taps_per_view: 2, users: 4, views: 9 })),
+        },
+        { date: '2026-09-29' },
+      );
+      expect(md).not.toMatch(/alice|smith|AB12CD|zz9|bob@x/i);
+      expect(md).toContain('/add-friend/:code');
+      expect(md).toContain('/join/:code');
+    }
+  });
+
+  it('never prints an email or a uuid', () => {
+    const md = d.buildDigest(data, { date: '2026-09-29' });
+    expect(md).not.toMatch(/[\w.+-]+@[\w-]+\.[\w.]+/);
+    expect(md).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+  });
+});

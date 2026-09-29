@@ -335,6 +335,7 @@ export default function GoalsScreen() {
                                                 day is now the date toggle inside
                                                 the one new-goal form. */}
                                             <Pressable
+                                                ph-label="goals.join"
                                                 onPress={() => joinGoalSheetRef.current?.open()}
                                                 style={({ pressed }) => [styles.joinLink, pressed && styles.joinLinkPressed]}
                                                 accessible={true}
@@ -409,6 +410,7 @@ export default function GoalsScreen() {
                                     Set your first savings goal and watch every top-up move the needle.
                                 </Text>
                                 <Pressable
+                                    ph-label="goals.create"
                                     style={({ pressed }) => [styles.createButton, pressed && styles.createButtonPressed]}
                                     onPress={handleCreateGoal}
                                     accessible={true}
@@ -419,6 +421,7 @@ export default function GoalsScreen() {
                                     <Text style={styles.createButtonText}>Create a goal</Text>
                                 </Pressable>
                                 <Pressable
+                                    ph-label="goals.join"
                                     style={({ pressed }) => [styles.emptyJoinButton, pressed && styles.emptyJoinButtonPressed]}
                                     onPress={() => joinGoalSheetRef.current?.open()}
                                     accessible={true}
@@ -433,6 +436,7 @@ export default function GoalsScreen() {
 
                     {/* FAB to add/join goal */}
                     <Pressable
+                        ph-label="goals.create"
                         style={({ pressed }) => [styles.fab, pressed && styles.fabPressed]}
                         onPress={handleCreateGoal}
                         accessible={true}

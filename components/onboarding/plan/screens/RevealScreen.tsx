@@ -84,7 +84,7 @@ export function RevealScreen({
     return (
         <View style={p.screen}>
             <View style={{ height: Math.max(insets.top, 20) }} />
-            <StepHeader onBack={onBack} />
+            <StepHeader ph-label="onboarding.reveal-back" onBack={onBack} />
 
             <ScrollView
                 style={p.scroll}
@@ -106,6 +106,7 @@ export function RevealScreen({
                                     )}
                                 </Text>
                                 <PlanButton
+                                    ph-label="onboarding.reveal-add-balance"
                                     title="Add today's balance"
                                     onPress={onGoMoney}
                                     style={styles.heroAction}
@@ -209,6 +210,7 @@ export function RevealScreen({
                         </Rise>
 
                         <Pressable
+                            ph-label="onboarding.reveal-how"
                             onPress={onOpenHow}
                             hitSlop={10}
                             style={styles.quietLink}
@@ -224,9 +226,10 @@ export function RevealScreen({
             <PlanFooter>
                 {result.kind === 'shortfall' ? (
                     <>
-                        <PlanButton title="Save my plan" onPress={onSave} />
-                        <PlanButton title="Review payments" onPress={onGoPayments} variant="quiet" />
+                        <PlanButton ph-label="onboarding.reveal-save" title="Save my plan" onPress={onSave} />
+                        <PlanButton ph-label="onboarding.reveal-payments" title="Review payments" onPress={onGoPayments} variant="quiet" />
                         <PlanButton
+                            ph-label="onboarding.reveal-student-support"
                             title="Student money support"
                             onPress={onMoneySupport}
                             variant="quiet"
@@ -235,12 +238,12 @@ export function RevealScreen({
                 ) : null}
                 {result.kind === 'estimate' ? (
                     <>
-                        <PlanButton title="Save my plan" onPress={onSave} />
-                        <PlanButton title="Edit my answers" onPress={onEditAnswers} variant="quiet" />
+                        <PlanButton ph-label="onboarding.reveal-save" title="Save my plan" onPress={onSave} />
+                        <PlanButton ph-label="onboarding.reveal-edit" title="Edit my answers" onPress={onEditAnswers} variant="quiet" />
                     </>
                 ) : null}
                 {result.kind === 'missing' ? (
-                    <PlanButton title="Edit my answers" onPress={onEditAnswers} variant="quiet" />
+                    <PlanButton ph-label="onboarding.reveal-edit" title="Edit my answers" onPress={onEditAnswers} variant="quiet" />
                 ) : null}
             </PlanFooter>
         </View>

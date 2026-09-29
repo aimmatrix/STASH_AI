@@ -77,6 +77,8 @@ import { syncProfileTimezone } from '../lib/timezoneSync';
 import { supabase } from '../lib/supabase';
 import { canUseSolonCall } from '../lib/subscription';
 import { Analytics, screen as trackScreen } from '../lib/analytics';
+import { createScreenTimer } from '../lib/screenTimer';
+import { createDeepLinkDeduper, parseDeepLinkAttribution } from '../lib/deepLinkAttribution';
 import { emitHourlyHoursPrompt } from '../lib/hourlyPayPromptEvents';
 import {
   clearBalanceCheckInOpenRequest,
@@ -94,6 +96,7 @@ import { shouldShowUsernameGate } from '../lib/usernameGate';
 import { refreshScanAllowance } from '../lib/scanAllowance';
 import { registerDeviceMarket, syncAnalyticsTraits } from '../lib/analyticsTraits';
 import { friendsRoute } from '../lib/friendsTracking';
+import { POSTHOG_AUTOCAPTURE_OPTIONS } from '../lib/posthogAutocapture';
 import "../global.css";
 // Storage key for a pending split-bill invite. Read by app/join-split/[code]
 // or the split-bill list screen after auth completes.
@@ -1193,6 +1196,10 @@ export default function RootLayout() {
   const pathname = usePathname();
   const params = useGlobalSearchParams();
   const previousPathname = useRef<string | undefined>(undefined);
+  // Time on each screen, sent as `screen_time` when the screen is left.
+  const screenTimer = useRef(
+    createScreenTimer({ now: Date.now, emit: (e) => Analytics.screenTime(e) }),
+  ).current;
 
   // Manual screen tracking for Expo Router
   // @see https://posthog.com/docs/libraries/react-native#screen-tracking
@@ -1207,8 +1214,9 @@ export default function RootLayout() {
         // Analytics must never crash the app.
       }
       previousPathname.current = pathname;
+      screenTimer.enter(pathname);
     }
-  }, [pathname, params]);
+  }, [pathname, params, screenTimer]);
 
   // A daily open is usually a return from the background to the screen that
   // was already showing: no route change, so the effect above sends nothing
@@ -1222,6 +1230,8 @@ export default function RootLayout() {
     const sub = AppState.addEventListener('change', (next) => {
       const cameBack = lastAppState.current === 'background' && next === 'active';
       lastAppState.current = next;
+      if (next === 'background') screenTimer.background();
+      if (cameBack) screenTimer.foreground();
       if (!cameBack || !previousPathname.current) return;
       try {
         trackScreen(previousPathname.current, { previous_screen: null, resumed: true });
@@ -1230,12 +1240,26 @@ export default function RootLayout() {
       }
     });
     return () => sub.remove();
-  }, []);
+  }, [screenTimer]);
 
   // ── Deep link handler ─────────────────────────────────────────────────
   useEffect(() => {
+    // Cold start hands the same URL to getInitialURL and the listener within
+    // moments of each other: count it once. The same link later still counts.
+    const shouldAttribute = createDeepLinkDeduper(() => Date.now());
     const handleDeepLink = (event: { url: string }) => {
       const { url } = event;
+
+      // Email / ad / share attribution: only utm_source, utm_campaign and
+      // touch_key leave the device (see lib/deepLinkAttribution.ts).
+      if (shouldAttribute(url)) {
+        try {
+          const attribution = parseDeepLinkAttribution(url);
+          if (attribution) Analytics.deepLinkOpened(attribution);
+        } catch {
+          // Analytics must never crash the app.
+        }
+      }
 
       // Password recovery: stash the full URL (carries the recovery token in its
       // hash/query) so (auth)/reset-password can establish the session. Expo
@@ -1371,11 +1395,7 @@ export default function RootLayout() {
           <ThemeProvider value={DarkTheme}>
             <PostHogProvider
               client={posthog}
-              autocapture={{
-                captureScreens: false,
-                captureTouches: true,
-                propsToCapture: ['testID'],
-              }}
+              autocapture={POSTHOG_AUTOCAPTURE_OPTIONS}
             >
               <NetworkProvider>
                 <AuthProvider>

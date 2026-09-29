@@ -28,6 +28,7 @@ export default function Header() {
         >
             {/* Tapping the app name navigates to dashboard */}
             <Pressable
+                ph-label="header.logo"
                 onPress={() => router.push('/')}
                 hitSlop={8}
             >
@@ -46,6 +47,7 @@ export default function Header() {
 
             {/* Calendar button toggles — tap again to go back */}
             <Pressable
+                ph-label="header.calendar"
                 onPress={() => {
                     if (isOnCalendar) {
                         router.back();

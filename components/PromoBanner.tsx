@@ -271,6 +271,7 @@ export const PromoBanner = React.memo(function PromoBanner() {
         return (
             <View style={styles.offerWrap} testID="promo-banner">
                 <Pressable
+                    ph-label="promo-banner.keep"
                     onPress={handleKeepPro}
                     accessibilityRole="button"
                     accessibilityLabel={`${shown.title}. ${detail}`}
@@ -292,6 +293,7 @@ export const PromoBanner = React.memo(function PromoBanner() {
                     <ChevronRight size={18} color={AMBER} />
                 </Pressable>
                 <Pressable
+                    ph-label="promo-banner.dismiss"
                     onPress={handleDismiss}
                     hitSlop={10}
                     style={styles.offerDismiss}
@@ -334,6 +336,7 @@ export const PromoBanner = React.memo(function PromoBanner() {
                 {converting ? (
                     <View style={styles.ctaRow}>
                         <Pressable
+                            ph-label="promo-banner.keep"
                             onPress={handleKeepPro}
                             accessibilityRole="button"
                             accessibilityLabel={ctaLabel}
@@ -351,6 +354,7 @@ export const PromoBanner = React.memo(function PromoBanner() {
                 ) : null}
             </View>
             <Pressable
+                ph-label="promo-banner.dismiss"
                 onPress={handleDismiss}
                 hitSlop={10}
                 accessibilityRole="button"

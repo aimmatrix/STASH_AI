@@ -304,6 +304,130 @@ GROUP BY f.feature
 ORDER BY gate_users DESC`.trim();
 }
 
+/**
+ * Feature-reach body: one row per registry feature (even at zero users),
+ * current vs previous `days` days. Shared by setup.mjs (the reach dashboard)
+ * and the launch dashboard / digest, so "reach" means one thing everywhere.
+ * No ORDER BY: callers wrap or order it.
+ */
+function featureReachSql(registry, notInternal = notInternalSql(), days = 30) {
+  const feature = featureExpr(registry);
+  const area = areaExpr(registry, 'f.feature');
+  const base = baseEventFilterSql();
+  return `
+WITH
+feature_list AS (
+  SELECT arrayJoin(${featureListArray(registry)}) AS feature
+),
+ev AS (
+  SELECT
+    person_id AS pid,
+    timestamp AS ts,
+    ${feature} AS feature
+  FROM events
+  WHERE timestamp >= now() - INTERVAL ${days * 2} DAY
+    AND ${base}
+    AND ${notInternal}
+),
+cur AS (
+  SELECT feature, uniq(pid) AS unique_users, count() AS events
+  FROM ev
+  WHERE ts >= now() - INTERVAL ${days} DAY
+  GROUP BY feature
+),
+prev AS (
+  SELECT feature, uniq(pid) AS unique_users
+  FROM ev
+  WHERE ts >= now() - INTERVAL ${days * 2} DAY AND ts < now() - INTERVAL ${days} DAY
+  GROUP BY feature
+),
+active AS (
+  SELECT uniq(pid) AS active_users
+  FROM ev
+  WHERE ts >= now() - INTERVAL ${days} DAY
+)
+SELECT
+  f.feature AS feature,
+  ${area} AS area,
+  coalesce(c.unique_users, 0) AS unique_users,
+  round(100.0 * coalesce(c.unique_users, 0) / nullif(a.active_users, 0), 1) AS pct_of_active_users,
+  round(coalesce(c.events, 0) / nullif(coalesce(c.unique_users, 0), 0), 1) AS events_per_user,
+  coalesce(p.unique_users, 0) AS unique_users_prev_${days}d,
+  coalesce(c.unique_users, 0) - coalesce(p.unique_users, 0) AS delta
+FROM feature_list AS f
+LEFT JOIN cur AS c ON c.feature = f.feature
+LEFT JOIN prev AS p ON p.feature = f.feature
+CROSS JOIN active AS a`.trim();
+}
+
+/**
+ * Retention by first-week feature: for people first seen 14-60 days ago, per
+ * feature they used in their first 7 days, how many came back in days 8-30,
+ * plus an `ALL` baseline row. Shared by setup.mjs and the launch digest.
+ */
+function retentionByFirstFeatureSql(registry, notInternal = notInternalSql()) {
+  const feature = featureExpr(registry);
+  const base = baseEventFilterSql();
+  // Two scans, deliberately: a cheap per-person first-seen over the last year
+  // (no feature mapping), then the expensive feature mapping ONLY over the
+  // 14-60 day cohort. Mapping every event first is what pushed the original
+  // version past PostHog's query time limit.
+  return `
+WITH
+firsts AS (
+  SELECT person_id AS pid, min(timestamp) AS first_ts
+  FROM events
+  WHERE timestamp >= now() - INTERVAL 365 DAY
+    AND ${base}
+    AND ${notInternal}
+  GROUP BY person_id
+  HAVING first_ts >= now() - INTERVAL 60 DAY
+     AND first_ts <= now() - INTERVAL 14 DAY
+),
+ev AS (
+  SELECT
+    person_id AS pid,
+    timestamp AS ts,
+    ${feature} AS feature
+  FROM events
+  WHERE timestamp >= now() - INTERVAL 60 DAY
+    AND ${base}
+    AND person_id IN (SELECT pid FROM firsts)
+),
+week1 AS (
+  SELECT f.pid AS pid, e.feature AS feature
+  FROM firsts AS f
+  INNER JOIN ev AS e ON e.pid = f.pid
+  WHERE e.ts < f.first_ts + INTERVAL 7 DAY
+  GROUP BY f.pid, e.feature
+),
+ret AS (
+  SELECT
+    f.pid AS pid,
+    max(if(e.ts >= f.first_ts + INTERVAL 7 DAY AND e.ts < f.first_ts + INTERVAL 30 DAY, 1, 0)) AS returned
+  FROM firsts AS f
+  INNER JOIN ev AS e ON e.pid = f.pid
+  GROUP BY f.pid
+)
+SELECT *
+FROM (
+  SELECT
+    w.feature AS feature,
+    count() AS users,
+    round(100.0 * sum(r.returned) / nullif(count(), 0), 1) AS returned_pct
+  FROM week1 AS w
+  INNER JOIN ret AS r ON r.pid = w.pid
+  GROUP BY w.feature
+  UNION ALL
+  SELECT
+    'ALL' AS feature,
+    count() AS users,
+    round(100.0 * sum(returned) / nullif(count(), 0), 1) AS returned_pct
+  FROM ret
+)
+ORDER BY users DESC`.trim();
+}
+
 // ─── .env parsing ────────────────────────────────────────────────────────────
 
 /**
@@ -391,6 +515,8 @@ module.exports = {
   matchesBaseEventFilter,
   notInternalSql,
   sellFunnelSql,
+  featureReachSql,
+  retentionByFirstFeatureSql,
   parseEnvFile,
   readEnvValue,
   loadRegistry,

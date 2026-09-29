@@ -327,6 +327,8 @@
     "Application Opened": "platform",
     "Application Installed": "platform",
     "Application Updated": "platform",
+    "screen_time": "platform",
+    "deep_link_opened": "platform",
     "atlas_persona_coachmark_shown": "atlas_chat",
     "atlas_persona_coachmark_completed": "atlas_chat",
     "atlas_persona_coachmark_skipped": "atlas_chat",

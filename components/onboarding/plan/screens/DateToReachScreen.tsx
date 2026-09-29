@@ -53,7 +53,7 @@ export function DateToReachScreen({
     return (
         <View style={p.screen}>
             <View style={{ height: Math.max(insets.top, 20) }} />
-            <StepHeader onBack={onBack} step={2} />
+            <StepHeader ph-label="onboarding.date-back" onBack={onBack} step={2} />
 
             <ScrollView
                 style={p.scroll}
@@ -70,6 +70,7 @@ export function DateToReachScreen({
                 <Rise delay={riseDelay(1)}>
                     <View style={p.stack14}>
                         <Pressable
+                            ph-label="onboarding.date-pick"
                             style={[p.field, p.fieldTall]}
                             onPress={onPickDate}
                             accessibilityRole="button"
@@ -83,6 +84,7 @@ export function DateToReachScreen({
                             <ChevronRight size={FIELD_ICON} color={textToken.secondary} />
                         </Pressable>
                         <Pressable
+                            ph-label="onboarding.date-not-sure"
                             onPress={onNotSure}
                             hitSlop={10}
                             style={styles.link}
@@ -96,7 +98,7 @@ export function DateToReachScreen({
             </ScrollView>
 
             <PlanFooter>
-                <PlanButton title={picked ? 'Continue' : 'Pick the date'} onPress={picked ? onContinue : onPickDate} />
+                <PlanButton ph-label="onboarding.date-continue" title={picked ? 'Continue' : 'Pick the date'} onPress={picked ? onContinue : onPickDate} />
             </PlanFooter>
         </View>
     );

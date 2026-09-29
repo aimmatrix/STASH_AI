@@ -22,9 +22,11 @@
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createClient } from './client.mjs';
 
 const require = createRequire(import.meta.url);
 const H = require('./lib.cjs');
+const L = require('./launchQueries.cjs');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
@@ -47,111 +49,19 @@ const registry = H.loadRegistry(REPO_ROOT);
 const SOLON_CHARACTERS = H.loadSolonCharacters(REPO_ROOT);
 const FEATURE = H.featureExpr(registry);
 const AREA_OF_FEATURE = (expr) => H.areaExpr(registry, expr);
-const FEATURE_LIST = H.featureListArray(registry);
 const NOT_INTERNAL = H.notInternalSql();
 const BASE_EVENTS = H.baseEventFilterSql();
 
 // ─── HTTP ────────────────────────────────────────────────────────────────────
 
-const api = (suffix) => `${HOST}/api/projects/${PROJECT_ID}${suffix}`;
-
-async function request(method, url, body) {
-  const res = await fetch(url, {
-    method,
-    headers: {
-      Authorization: `Bearer ${API_KEY}`,
-      'Content-Type': 'application/json',
-    },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const text = await res.text();
-  let json = null;
-  try {
-    json = text ? JSON.parse(text) : null;
-  } catch {
-    /* non-JSON body — surfaced verbatim below */
-  }
-  if (!res.ok) {
-    throw new Error(
-      `${method} ${url.replace(HOST, '')} → ${res.status} ${res.statusText}\n${text.slice(0, 2000)}`,
-    );
-  }
-  return json;
-}
-
-/** Follow `next` links until exhausted. */
-async function getAll(url) {
-  const results = [];
-  let next = url;
-  while (next) {
-    const page = await request('GET', next);
-    if (Array.isArray(page?.results)) results.push(...page.results);
-    next = page?.next || null;
-  }
-  return results;
-}
-
-async function runHogQL(query) {
-  const out = await request('POST', api('/query/'), {
-    query: { kind: 'HogQLQuery', query },
-  });
-  return {
-    columns: out?.columns || [],
-    results: out?.results || [],
-  };
-}
+const client = createClient({ host: HOST, projectId: PROJECT_ID, apiKey: API_KEY });
+const { api, request, getAll, runHogQL } = client;
 
 // ─── HogQL builders ──────────────────────────────────────────────────────────
 
-/**
- * Shared body for the feature-reach table: one row per registry feature (even
- * at zero users), current vs previous 30 days.
- */
+/** Shared body for the feature-reach table (lives in lib.cjs, also used by the launch dashboard + digest). */
 function featureReachBody() {
-  return `
-WITH
-feature_list AS (
-  SELECT arrayJoin(${FEATURE_LIST}) AS feature
-),
-ev AS (
-  SELECT
-    person_id AS pid,
-    timestamp AS ts,
-    ${FEATURE} AS feature
-  FROM events
-  WHERE timestamp >= now() - INTERVAL 60 DAY
-    AND ${BASE_EVENTS}
-    AND ${NOT_INTERNAL}
-),
-cur AS (
-  SELECT feature, uniq(pid) AS unique_users, count() AS events
-  FROM ev
-  WHERE ts >= now() - INTERVAL 30 DAY
-  GROUP BY feature
-),
-prev AS (
-  SELECT feature, uniq(pid) AS unique_users
-  FROM ev
-  WHERE ts >= now() - INTERVAL 60 DAY AND ts < now() - INTERVAL 30 DAY
-  GROUP BY feature
-),
-active AS (
-  SELECT uniq(pid) AS active_users
-  FROM ev
-  WHERE ts >= now() - INTERVAL 30 DAY
-)
-SELECT
-  f.feature AS feature,
-  ${AREA_OF_FEATURE('f.feature')} AS area,
-  coalesce(c.unique_users, 0) AS unique_users,
-  round(100.0 * coalesce(c.unique_users, 0) / nullif(a.active_users, 0), 1) AS pct_of_active_users,
-  round(coalesce(c.events, 0) / nullif(coalesce(c.unique_users, 0), 0), 1) AS events_per_user,
-  coalesce(p.unique_users, 0) AS unique_users_prev_30d,
-  coalesce(c.unique_users, 0) - coalesce(p.unique_users, 0) AS delta
-FROM feature_list AS f
-LEFT JOIN cur AS c ON c.feature = f.feature
-LEFT JOIN prev AS p ON p.feature = f.feature
-CROSS JOIN active AS a`.trim();
+  return H.featureReachSql(registry, NOT_INTERNAL, 30);
 }
 
 const Q = {
@@ -163,7 +73,7 @@ const Q = {
   screenReach: () =>
     `
 SELECT
-  coalesce(toString(properties.$screen_name), '(none)') AS screen,
+  ${L.normalizeScreenSql('properties.$screen_name')} AS screen,
   uniq(person_id) AS unique_users,
   count() AS views,
   round(count() / nullif(uniq(person_id), 0), 1) AS views_per_user
@@ -280,57 +190,7 @@ FROM per
 GROUP BY source
 ORDER BY opened_by_users DESC, source ASC`.trim(),
 
-  retentionByFirstFeature: () =>
-    `
-WITH
-ev AS (
-  SELECT
-    person_id AS pid,
-    timestamp AS ts,
-    ${FEATURE} AS feature
-  FROM events
-  WHERE ${BASE_EVENTS}
-    AND ${NOT_INTERNAL}
-),
-firsts AS (
-  SELECT pid, min(ts) AS first_ts
-  FROM ev
-  GROUP BY pid
-  HAVING first_ts >= now() - INTERVAL 60 DAY
-     AND first_ts <= now() - INTERVAL 14 DAY
-),
-week1 AS (
-  SELECT f.pid AS pid, e.feature AS feature
-  FROM firsts AS f
-  INNER JOIN ev AS e ON e.pid = f.pid
-  WHERE e.ts < f.first_ts + INTERVAL 7 DAY
-  GROUP BY f.pid, e.feature
-),
-ret AS (
-  SELECT
-    f.pid AS pid,
-    max(if(e.ts >= f.first_ts + INTERVAL 7 DAY AND e.ts < f.first_ts + INTERVAL 30 DAY, 1, 0)) AS returned
-  FROM firsts AS f
-  INNER JOIN ev AS e ON e.pid = f.pid
-  GROUP BY f.pid
-)
-SELECT *
-FROM (
-  SELECT
-    w.feature AS feature,
-    count() AS users,
-    round(100.0 * sum(r.returned) / nullif(count(), 0), 1) AS returned_pct
-  FROM week1 AS w
-  INNER JOIN ret AS r ON r.pid = w.pid
-  GROUP BY w.feature
-  UNION ALL
-  SELECT
-    'ALL' AS feature,
-    count() AS users,
-    round(100.0 * sum(returned) / nullif(count(), 0), 1) AS returned_pct
-  FROM ret
-)
-ORDER BY users DESC`.trim(),
+  retentionByFirstFeature: () => H.retentionByFirstFeatureSql(registry, NOT_INTERNAL),
 
   stickiness: () =>
     `
@@ -506,7 +366,7 @@ const DASHBOARDS = [
       },
       {
         name: 'Screen reach (30d)',
-        description: 'Raw $screen_name reach — the route-level view behind the feature roll-up.',
+        description: '$screen_name reach — the route-level view behind the feature roll-up. Ids, handles and invite codes in paths show as :id / :code.',
         hogql: Q.screenReach(),
         query: table(Q.screenReach()),
       },
@@ -731,6 +591,41 @@ const DASHBOARDS = [
   },
 ];
 
+/**
+ * The launch dashboard is built from launchQueries.cjs so digest.mjs runs the
+ * same SQL. `tiles` is the ordered mix of markdown headings and insights (the
+ * dashboard's reading order); `insights` is the insight subset the generic
+ * create/verify paths already understand.
+ */
+function launchDashboard() {
+  const plan = L.launchDashboardPlan({ registry, notInternal: NOT_INTERNAL });
+  const tiles = plan.items.map((item) =>
+    item.text ? { text: item.text } : { ...item, query: table(item.hogql) },
+  );
+  return {
+    key: plan.key,
+    name: plan.name,
+    description: plan.description,
+    pinned: plan.pinned,
+    tiles,
+    insights: tiles.filter((t) => !t.text),
+  };
+}
+DASHBOARDS.push(launchDashboard());
+
+/** PostHog 400s on insight descriptions over 400 chars; fail before any write. */
+function assertDescriptionLengths() {
+  for (const d of DASHBOARDS) {
+    for (const i of d.insights) {
+      if ((i.description || '').length > L.MAX_DESCRIPTION) {
+        throw new Error(
+          `insight "${i.name}" description is ${i.description.length} chars (max ${L.MAX_DESCRIPTION})`,
+        );
+      }
+    }
+  }
+}
+
 // The project-level internal-account filter (`is_internal` person property) and
 // its non-destructive merge live in lib.cjs (INTERNAL_PERSON_FILTER,
 // mergeTestAccountFilters) so they are unit tested.
@@ -751,9 +646,69 @@ function printTable(columns, rows, limit = 200) {
 const allHogqlInsights = () =>
   DASHBOARDS.flatMap((d) => d.insights.filter((i) => i.hogql).map((i) => ({ dashboard: d.name, ...i })));
 
+
+// ─── Text tiles + layout ─────────────────────────────────────────────────────
+
+/** Reading order is layout order: one full-width tile per row, top to bottom. */
+const TEXT_TILE_HEIGHT = 2;
+const INSIGHT_TILE_HEIGHT = 8;
+
+function tileLayouts(y, h) {
+  return {
+    sm: { x: 0, y, w: 12, h, minW: 1, minH: 1 },
+    xs: { x: 0, y, w: 1, h, minW: 1, minH: 1 },
+  };
+}
+
+/** Text tiles are identified by their first line (the section heading). */
+const textKey = (body) => String(body || '').split('\n')[0].trim();
+
+/**
+ * Make the dashboard's tiles match d.tiles: create missing text tiles, refresh
+ * the body of existing ones, then lay every tile out in plan order. Never
+ * deletes a tile, so anything a person added by hand stays (it sinks below
+ * the planned tiles rather than vanishing).
+ */
+async function syncTiles(dashboardId, d) {
+  const url = api(`/dashboards/${dashboardId}/`);
+  let dash = await request('GET', url);
+  const existingText = new Map(
+    (dash.tiles || []).filter((t) => t.text).map((t) => [textKey(t.text.body), t]),
+  );
+  const writes = [];
+  for (const tile of d.tiles.filter((t) => t.text)) {
+    const found = existingText.get(textKey(tile.text));
+    if (!found) writes.push({ text: { body: tile.text } });
+    else if (found.text.body !== tile.text) writes.push({ id: found.id, text: { body: tile.text } });
+  }
+  if (writes.length) dash = await request('PATCH', url, { tiles: writes });
+  dash = await request('GET', url);
+
+  const insightTiles = new Map(
+    (dash.tiles || []).filter((t) => t.insight).map((t) => [t.insight.name, t]),
+  );
+  const textTiles = new Map(
+    (dash.tiles || []).filter((t) => t.text).map((t) => [textKey(t.text.body), t]),
+  );
+  let y = 0;
+  const layout = [];
+  for (const tile of d.tiles) {
+    const found = tile.text ? textTiles.get(textKey(tile.text)) : insightTiles.get(tile.name);
+    if (!found) throw new Error(`tile not found on dashboard after sync: ${tile.text ? textKey(tile.text) : tile.name}`);
+    const h = tile.text ? TEXT_TILE_HEIGHT : INSIGHT_TILE_HEIGHT;
+    layout.push({ id: found.id, layouts: tileLayouts(y, h) });
+    y += h;
+  }
+  await request('PATCH', url, { tiles: layout });
+  // Pin: only ever turns pinning ON for a dashboard this plan says is pinned.
+  if (d.pinned && !dash.pinned) await request('PATCH', url, { pinned: true });
+  return layout.length;
+}
+
 // ─── Modes ───────────────────────────────────────────────────────────────────
 
 async function dryRun() {
+  assertDescriptionLengths();
   console.log(`PostHog setup plan — ${HOST}/project/${PROJECT_ID}`);
   console.log(`API key: ${API_KEY ? 'present' : 'MISSING (set POSTHOG_PERSONAL_API_KEY)'}`);
   console.log('\nProject settings → merge test_account_filters (exclude persons flagged is_internal), default checked: true');
@@ -761,10 +716,23 @@ async function dryRun() {
   console.log(`  every HogQL query also filters inline: ${NOT_INTERNAL}`);
   for (const d of DASHBOARDS) {
     console.log(`\nDashboard: ${d.name}${d.pinned ? '  [pinned]' : ''}`);
-    d.insights.forEach((i, n) => console.log(`  ${n + 1}. ${i.name}`));
+    if (d.tiles) {
+      let n = 0;
+      for (const t of d.tiles) {
+        if (t.text) console.log(`  --- ${t.text.split('\n')[0].replace(/^#+\s*/, '')}`);
+        else console.log(`  ${(n += 1)}. ${t.name}`);
+      }
+    } else {
+      d.insights.forEach((i, n) => console.log(`  ${n + 1}. ${i.name}`));
+    }
   }
   console.log('\n--- HogQL for "Unique users by feature (30d)" ---\n');
   console.log(Q.featureReach());
+  const firstLaunch = DASHBOARDS.find((d) => d.key === 'launch')?.insights[0];
+  if (firstLaunch) {
+    console.log(`\n--- HogQL for "${firstLaunch.name}" ---\n`);
+    console.log(firstLaunch.hogql);
+  }
   console.log('\n(no writes performed)');
 }
 
@@ -789,6 +757,7 @@ async function report() {
 
 async function apply() {
   requireKey();
+  assertDescriptionLengths();
   const summary = [];
 
   // 1. Project-level internal-account filter, merged onto what's already there.
@@ -849,8 +818,13 @@ async function apply() {
           dashboards: [dashboardId],
           saved: true,
         });
+        existingInsights.push(created);
         summary.push(['insight', insight.name, 'created', `${HOST}/project/${PROJECT_ID}/insights/${created.short_id || created.id}`]);
       }
+    }
+    if (d.tiles) {
+      const laid = await syncTiles(dashboardId, d);
+      summary.push(['tiles', d.name, 'laid out', `${laid} tiles`]);
     }
   }
 

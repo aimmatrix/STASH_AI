@@ -218,6 +218,7 @@ export const PotBottomSheet = forwardRef<BottomSheet, PotBottomSheetProps>(
                     {/* Submit Button */}
                     <Animated.View key={`cta-${openCount}`} entering={FadeInDown.delay(136).duration(240)}>
                     <Pressable
+                        ph-label="pots.sheet-create"
                         style={[styles.button, loading && styles.buttonDisabled]}
                         onPress={handleSubmit}
                         disabled={loading}

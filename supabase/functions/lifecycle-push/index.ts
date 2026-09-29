@@ -40,7 +40,7 @@ import {
     sweepPushReceipts,
 } from '../_shared/expoPush.ts';
 import { sendRawProductEmail, type SendResult } from '../_shared/email.ts';
-import { lifecycleEmailClaimAction } from '../_shared/emailPolicy.ts';
+import { canonicalAttributionCampaign, lifecycleEmailClaimAction } from '../_shared/emailPolicy.ts';
 
 const ALLOWED_ORIGINS = [
     'https://stashai.co.uk',
@@ -57,8 +57,9 @@ function buildEmailCtaUrl(touchKey: string, accountAgeHours: number, now: Date):
     const params = new URLSearchParams({
         utm_source: 'lifecycle',
         utm_medium: 'email',
-        utm_campaign: touchKey,
     });
+    const campaign = canonicalAttributionCampaign(touchKey);
+    if (campaign) params.set('utm_campaign', campaign);
     return `${APP_OPEN_URL}${emailCtaPath(touchKey, accountAgeHours, now)}?${params.toString()}`;
 }
 
@@ -350,7 +351,9 @@ async function trySendPush(
         sound: 'default',
         title: copy.title,
         body: copy.body,
-        data: { type: 'lifecycle', touch: touch.key, target: touch.target ?? 'dashboard' },
+        // touch_key is the lifecycle_messages key of this send, so a tap can be
+        // tied to its row. `touch` stays: builds already in the field read it.
+        data: { type: 'lifecycle', touch: touch.key, touch_key: touch.key, target: touch.target ?? 'dashboard' },
     }));
     try {
         const result = await sendPushAndReconcile(serviceClient, messages, 'lifecycle-push');

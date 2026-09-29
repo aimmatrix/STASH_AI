@@ -38,6 +38,8 @@ export default function TabLayout() {
       <Tabs.Screen
         name="index"
         options={{
+          // Captured as attr__testID on the tab tap (PostHog autocapture).
+          tabBarButtonTestID: 'tab.home',
           title: t('tab_dashboard'),
           tabBarIcon: ({ color }) => <LayoutDashboard size={24} color={color} />,
         }}
@@ -45,6 +47,8 @@ export default function TabLayout() {
       <Tabs.Screen
         name="goals"
         options={{
+          // Captured as attr__testID on the tab tap (PostHog autocapture).
+          tabBarButtonTestID: 'tab.goals',
           title: t('tab_goals'),
           tabBarIcon: ({ color }) => <Target size={24} color={color} />,
         }}
@@ -58,6 +62,8 @@ export default function TabLayout() {
       <Tabs.Screen
         name="chat"
         options={{
+          // Captured as attr__testID on the tab tap (PostHog autocapture).
+          tabBarButtonTestID: 'tab.chat',
           title: t('tab_chat'),
           tabBarIcon: ({ color }) => <MessageSquare size={24} color={color} />,
           tabBarBadge: unreadChatGroups > 0 ? unreadChatGroups : undefined,
@@ -91,6 +97,8 @@ export default function TabLayout() {
       <Tabs.Screen
         name="profile"
         options={{
+          // Captured as attr__testID on the tab tap (PostHog autocapture).
+          tabBarButtonTestID: 'tab.profile',
           title: t('tab_profile'),
           tabBarIcon: ({ color }) => <User size={24} color={color} />,
           tabBarBadge: pendingFriendRequests > 0 ? pendingFriendRequests : undefined,

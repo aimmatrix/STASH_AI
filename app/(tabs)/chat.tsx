@@ -116,6 +116,7 @@ const CoachCard = memo(function CoachCard({
             </View>
             <View style={styles.coachActions}>
                 <Pressable
+                    ph-label="chats.message-coach"
                     onPress={onMessage}
                     accessibilityRole="button"
                     accessibilityLabel={translateUiString('Message your coach')}
@@ -125,6 +126,7 @@ const CoachCard = memo(function CoachCard({
                     <Text style={styles.coachBtnPrimaryText}>{translateUiString('Message')}</Text>
                 </Pressable>
                 <Pressable
+                    ph-label="chats.call-coach"
                     onPress={onCall}
                     accessibilityRole="button"
                     accessibilityLabel={
@@ -156,6 +158,7 @@ const ToolsSection = memo(function ToolsSection({ onSimulator }: { onSimulator: 
         <>
             <Text style={styles.sectionLabel}>{translateUiString('TOOLS')}</Text>
             <Pressable
+                ph-label="chats.simulator"
                 onPress={onSimulator}
                 accessibilityRole="button"
                 accessibilityLabel={translateUiString('Open Time Travel Simulator')}
@@ -215,6 +218,7 @@ const ChatRow = memo(function ChatRow({
                 </Text>
             )}
             <Pressable
+                ph-label="chats.open"
                 onPress={() => onPress(item)}
                 accessibilityRole="button"
                 accessibilityLabel={`${translateUiString('Open')} ${item.goal.name ?? translateUiString('group goal')} ${translateUiString('chat —')} ${translateUiString(STATUS_LABELS[status])}${

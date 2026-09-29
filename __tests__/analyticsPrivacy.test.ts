@@ -16,14 +16,16 @@
 // first runs. Create the mock INSIDE the factory instead, and pull a
 // reference back out via require() after the mock registry is set up.
 jest.mock('../lib/posthog', () => ({
-    posthog: { capture: jest.fn(), identify: jest.fn(), reset: jest.fn() },
+    posthog: { capture: jest.fn(), identify: jest.fn(), reset: jest.fn(), screen: jest.fn() },
 }));
 
-import { Analytics, amountBand } from '../lib/analytics';
+import { Analytics, amountBand, screen as trackScreen } from '../lib/analytics';
+import { featureForScreen } from '../lib/analyticsFeatures';
 const { posthog: mockPosthog } = require('../lib/posthog') as {
-    posthog: { capture: jest.Mock };
+    posthog: { capture: jest.Mock; screen: jest.Mock };
 };
 const mockCapture = mockPosthog.capture;
+const mockScreen = mockPosthog.screen;
 
 // track() stamps `feature` / `feature_area` from lib/analyticsFeatures.json on
 // every event (covered by analyticsFeatures.test.ts). Strip them here so the
@@ -35,6 +37,35 @@ function stripFeatureStamp(props: Record<string, unknown>): Record<string, unkno
 
 beforeEach(() => {
     mockCapture.mockClear();
+    mockScreen.mockClear();
+});
+
+describe('screen() never sends a handle, invite code or id in the screen name', () => {
+    test('add-friend handle becomes :code and still maps to its feature', () => {
+        trackScreen('/add-friend/alice.smith', { previous_screen: '/join/AB12CD' });
+        expect(mockScreen).toHaveBeenCalledTimes(1);
+        const [name, props] = mockScreen.mock.calls[0] as [string, Record<string, unknown>];
+        expect(name).toBe('/add-friend/:code');
+        expect(props.previous_screen).toBe('/join/:code');
+        expect(props.feature).not.toBe('other');
+        expect(JSON.stringify(mockScreen.mock.calls)).not.toMatch(/alice|AB12CD/);
+    });
+
+    test('uuids, numeric ids, query strings and a null previous screen', () => {
+        trackScreen('/goals/3f2b8c1e-9d4a-4b7e-8a1c-0123456789ab?ref=x', { previous_screen: null });
+        const [name, props] = mockScreen.mock.calls[0] as [string, Record<string, unknown>];
+        expect(name).toBe('/goals/:id');
+        expect(props.previous_screen).toBeNull();
+        expect(props.feature).toBe(featureForScreen('/goals/:id'));
+    });
+
+    test('a plain route and route param values are unchanged / never sent', () => {
+        trackScreen('/assistant/atlas', { params: { email: 'me@x.com' } });
+        const [name, props] = mockScreen.mock.calls[0] as [string, Record<string, unknown>];
+        expect(name).toBe('/assistant/atlas');
+        expect(props.param_keys).toEqual(['email']);
+        expect(JSON.stringify(mockScreen.mock.calls)).not.toContain('me@x.com');
+    });
 });
 
 describe('amountBand', () => {

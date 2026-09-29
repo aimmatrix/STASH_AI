@@ -238,6 +238,66 @@ export async function runPreSendChecks(
     return null;
 }
 
+/** Hosts whose links open the app; only these get campaign attribution. */
+const EMAIL_ATTRIBUTION_HOSTS: readonly string[] = ['stashai.co.uk', 'www.stashai.co.uk'];
+
+const UUID_SEGMENT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const HEX_SEGMENT = /^[0-9a-f]{8,}$/;
+const DIGIT_RUN = /\d{4,}/;
+// A dated campaign slug ('sep2026_three_things') is the one shape allowed to
+// carry a 4-digit run; every other segment with one ('2026-09', '12345') is dropped.
+const DATED_SLUG = /^[a-z]+\d{4}(_[a-z]+)+$/;
+
+/**
+ * A touch key reduced to what is safe to put in a URL that analytics records
+ * verbatim. Touch keys can carry recipient-specific ids
+ * (`friend_request:<uuid>:reminder`, `split_bill_invite:<uuid>:<uuid>`), so
+ * split on ':' and drop every segment that is a uuid, hex of 8+ chars, holds a
+ * 4+ digit run (months, numeric ids), or holds '.', '@' or '+' (emails,
+ * domains). Lowercased, rejoined with ':'. Returns '' when nothing is left.
+ */
+export function canonicalAttributionCampaign(touchKey: string): string {
+    return touchKey
+        .trim()
+        .toLowerCase()
+        .split(':')
+        .filter((segment) => {
+            if (!segment) return false;
+            if (UUID_SEGMENT.test(segment) || HEX_SEGMENT.test(segment)) return false;
+            if (/[.@+]/.test(segment)) return false;
+            if (DIGIT_RUN.test(segment) && !DATED_SLUG.test(segment)) return false;
+            return true;
+        })
+        .join(':');
+}
+
+/**
+ * Tags an email's own-domain link with where it came from, so an app open can
+ * be tied back to the campaign: utm_source=email, utm_medium=email,
+ * utm_campaign=<canonical touch key: ids and dates dropped, see
+ * canonicalAttributionCampaign>. Every param already on the link is kept as is, and
+ * a link that already names a campaign (lifecycle-push builds its own) is left
+ * alone. Links to other hosts (App Store, Instagram, the signed win-back
+ * redirect on the functions host) and anything that is not an https URL come
+ * back unchanged, so this never breaks a link it does not own.
+ */
+export function withEmailAttribution(url: string, touchKey: string): string {
+    if (!touchKey) return url;
+    const campaign = canonicalAttributionCampaign(touchKey);
+    let parsed: URL;
+    try {
+        parsed = new URL(url);
+    } catch {
+        return url;
+    }
+    if (parsed.protocol !== 'https:' || !EMAIL_ATTRIBUTION_HOSTS.includes(parsed.hostname.toLowerCase())) return url;
+    if (parsed.searchParams.has('utm_campaign')) return url;
+    if (!parsed.searchParams.has('utm_source')) parsed.searchParams.set('utm_source', 'email');
+    if (!parsed.searchParams.has('utm_medium')) parsed.searchParams.set('utm_medium', 'email');
+    if (campaign) parsed.searchParams.set('utm_campaign', campaign);
+    return parsed.toString();
+}
+
 /** Resend tag values allow only ASCII letters, digits, '_' and '-', up to 256 chars. */
 export function resendTagValue(touchKey: string): string {
     return touchKey.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 256);

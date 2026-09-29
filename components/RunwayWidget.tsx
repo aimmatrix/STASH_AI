@@ -240,6 +240,7 @@ export default function RunwayWidget({ userId, onStateChange, compact = false, r
     return (
         <>
             <Pressable
+                ph-label="runway.open"
                 style={styles.card}
                 onPress={openDetail}
                 accessibilityRole="button"
@@ -287,6 +288,7 @@ export default function RunwayWidget({ userId, onStateChange, compact = false, r
                         </Text>
                         <View style={styles.topupActions}>
                             <Pressable
+                                ph-label="runway.topup-accept"
                                 onPress={() => { void runway.acceptTopup(pendingTopup); }}
                                 hitSlop={10}
                                 accessibilityRole="button"
@@ -295,6 +297,7 @@ export default function RunwayWidget({ userId, onStateChange, compact = false, r
                                 <Text style={styles.topupAcceptText}>{t('runway_topup_accept')}</Text>
                             </Pressable>
                             <Pressable
+                                ph-label="runway.topup-decline"
                                 onPress={() => { void runway.declineTopup(pendingTopup); }}
                                 hitSlop={10}
                                 accessibilityRole="button"

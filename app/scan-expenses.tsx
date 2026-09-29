@@ -418,6 +418,7 @@ export default function ScanExpensesScreen() {
             {/* Header */}
             <View style={styles.header}>
                 <Pressable
+                    ph-label="scan.back"
                     onPress={() => router.back()}
                     style={styles.headerBtn}
                     hitSlop={10}
@@ -469,11 +470,11 @@ export default function ScanExpensesScreen() {
                         {freeLeftLabel && (
                             <Text style={styles.freeLeft} translate={false}>{freeLeftLabel}</Text>
                         )}
-                        <Pressable style={styles.primaryBtn} onPress={() => handlePickAndScan('library')} accessibilityRole="button" accessibilityLabel="Choose screenshots to scan">
+                        <Pressable ph-label="scan.choose" style={styles.primaryBtn} onPress={() => handlePickAndScan('library')} accessibilityRole="button" accessibilityLabel="Choose screenshots to scan">
                             <Images size={18} color="#000000" />
                             <Text style={styles.primaryBtnText}>Choose Screenshots</Text>
                         </Pressable>
-                        <Pressable style={styles.secondaryBtn} onPress={() => handlePickAndScan('camera')} accessibilityRole="button" accessibilityLabel="Photograph a statement with the camera">
+                        <Pressable ph-label="scan.camera" style={styles.secondaryBtn} onPress={() => handlePickAndScan('camera')} accessibilityRole="button" accessibilityLabel="Photograph a statement with the camera">
                             <Text style={styles.secondaryBtnText}>Or photograph a paper statement</Text>
                         </Pressable>
                         {!isOnline && (
@@ -484,6 +485,7 @@ export default function ScanExpensesScreen() {
                             detecting subscriptions is the statement flow's job —
                             cross-link so nobody scans here expecting that. */}
                         <Pressable
+                            ph-label="scan.statement-instead"
                             style={styles.statementLink}
                             onPress={() => router.push('/import' as never)}
                             accessibilityRole="button"
@@ -675,6 +677,7 @@ export default function ScanExpensesScreen() {
                             </View>
                             <Animated.View entering={reduceMotion ? undefined : FadeInUp.duration(300).delay(lastRowDelay + 200)}>
                                 <Pressable
+                                    ph-label="scan.save"
                                     style={[styles.primaryBtn, (includedRows.length === 0 || (step === 'saving' && reconcileItems.length === 0)) && styles.primaryBtnDisabled]}
                                     onPress={handleSave}
                                     disabled={includedRows.length === 0 || (step === 'saving' && reconcileItems.length === 0)}
@@ -744,7 +747,7 @@ export default function ScanExpensesScreen() {
                         {/* Only while another scan is possible: a spent free scan
                             would turn this into a lock card. */}
                         {canScan && (
-                            <Pressable style={styles.secondaryBtn} onPress={resetForAnotherScan} accessibilityRole="button">
+                            <Pressable ph-label="scan.again" style={styles.secondaryBtn} onPress={resetForAnotherScan} accessibilityRole="button">
                                 <Text style={styles.secondaryBtnText}>Scan more screenshots</Text>
                             </Pressable>
                         )}

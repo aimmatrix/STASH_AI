@@ -130,7 +130,7 @@ async function sendReminderPush(
         sound: 'default',
         title: copy.title,
         body: copy.body,
-        data: { type: 'friend_request', request_id: request.id, reminder: true },
+        data: { type: 'friend_request', request_id: request.id, reminder: true, touch_key: touchKey },
     }));
     try {
         const result = await sendPushAndReconcile(service, messages, FN);

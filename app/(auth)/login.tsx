@@ -116,6 +116,7 @@ export default function LoginScreen() {
                         onSubmitEditing={handleLogin}
                     />
                     <Pressable
+                        ph-label="auth.forgot-password"
                         style={styles.forgotRow}
                         hitSlop={8}
                         onPress={() => router.push('/(auth)/forgot-password')}
@@ -134,6 +135,7 @@ export default function LoginScreen() {
             ) : null}
 
             <AuthButton
+                ph-label="auth.login-submit"
                 title="Log in"
                 onPress={handleLogin}
                 loading={loading}
@@ -144,6 +146,7 @@ export default function LoginScreen() {
             <AuthDivider />
 
             <AuthSocialButtons
+                ph-label="auth.login-social"
                 onApple={() => handleSocial('apple')}
                 onGoogle={() => handleSocial('google')}
             />

@@ -10,7 +10,7 @@ PostHog project: `156279` on `https://eu.posthog.com` (org Astra AI).
 2. Both stamp two properties from the registry in `lib/analyticsFeatures.json`:
    - `feature` — one of ~33 feature ids (`pots`, `atlas_chat`, `split_bill`, ...)
    - `feature_area` — the group it belongs to (`core`, `save`, `ai`, `social`, ...)
-3. `scripts/posthog/setup.mjs` builds three dashboards in PostHog from that same registry. For events captured before this shipped, the HogQL derives the feature from the event name / screen path, so history is covered too.
+3. `scripts/posthog/setup.mjs` builds the dashboards in PostHog from that same registry. For events captured before this shipped, the HogQL derives the feature from the event name / screen path, so history is covered too.
 4. `__tests__/analyticsFeatures.test.ts` fails the build when a new event or screen is not in the registry, so the dashboards cannot silently go stale.
 
 ## Dashboards
@@ -19,9 +19,18 @@ PostHog project: `156279` on `https://eu.posthog.com` (org Astra AI).
 |---|---|
 | Feature usage — reach | Which features do active users touch in 30 days, and which are under 5% (cut candidates). Screen reach. Reach by area. |
 | Feature usage — depth & retention | Do users who touch feature X in week 1 come back more than baseline. Activation, monetisation, Atlas and Solon funnels. Stickiness (DAU/MAU) per feature. |
+| Launch — what students do (start here) | The six launch questions on one page: where time goes, what people do, what they tap (incl. rage taps), what they skip (unused features, onboarding drop-off), what brings them back, and where sessions end. Pinned. |
 | Product health | DAU/WAU/MAU, events per active user, and an "unmapped events" table that should stay empty. |
 
 Internal accounts (dev/test emails) are excluded via the project-level test-account filter the script sets, and again inside every HogQL query.
+
+## Weekly digest
+
+```bash
+node scripts/posthog/digest.mjs --out digest.md   # read-only; plain-English markdown
+```
+
+Headline numbers (active people, sessions per person, median session, week over week), then Doing / Not doing / Clicking and rage taps / Helping / Fix-Remove-Improve, each finding one line with its number and a suggestion. Numbers backed by fewer than 10 people say "small sample". Rules and thresholds live in `scripts/posthog/digestRules.cjs`.
 
 ## Reading it: the cut/keep loop
 
@@ -50,6 +59,7 @@ node scripts/posthog/setup.mjs --dry-run   # plan only
 node scripts/posthog/setup.mjs             # create/update dashboards + test-account filter
 node scripts/posthog/setup.mjs --verify    # apply, then run every query and print row counts
 node scripts/posthog/setup.mjs --report    # no writes: print reach, low-reach and unmapped tables
+node scripts/posthog/setup.mjs --verify --only=Launch   # check just the launch dashboard's queries
 ```
 
 The key needs scopes `insight:write`, `dashboard:write`, `project:write`, `query:read`. It is read from `POSTHOG_PERSONAL_API_KEY` in the environment or `.env`. Never commit it.

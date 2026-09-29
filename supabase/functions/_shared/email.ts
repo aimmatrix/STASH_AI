@@ -21,7 +21,7 @@ import { renderEmailHtml } from './emailLayout.ts';
 import { isSendableAddress } from './emailValidation.ts';
 import {
     SEND_LOG_ON_CONFLICT, capBlocksSend, capIgnoredTouchKeys, capLookbackStartIso, isMissingColumnError, postgrestInList,
-    resendTagValue, runPreSendChecks, sendLogRow,
+    resendTagValue, runPreSendChecks, sendLogRow, withEmailAttribution,
     type CheckAnswer, type SendResult,
 } from './emailPolicy.ts';
 
@@ -284,14 +284,17 @@ export async function sendRawProductEmail(args: {
         return 'no_unsubscribe';
     }
 
+    // Own-domain links carry utm_source/medium/campaign=<touch key>, so an app
+    // open can be tied back to this campaign (see withEmailAttribution).
+    const ctaUrl = withEmailAttribution(args.ctaUrl, args.touchKey);
     const html = renderEmailHtml({
         heading: args.heading,
         paragraphs: args.paragraphs,
         cta: args.cta,
-        ctaUrl: args.ctaUrl,
+        ctaUrl,
         unsubscribeUrl,
     });
-    const text = [args.heading, '', ...args.paragraphs, '', `${args.cta}: ${args.ctaUrl}`]
+    const text = [args.heading, '', ...args.paragraphs, '', `${args.cta}: ${ctaUrl}`]
         .concat(unsubscribeUrl ? ['', `Unsubscribe: ${unsubscribeUrl}`] : [])
         .join('\n');
 

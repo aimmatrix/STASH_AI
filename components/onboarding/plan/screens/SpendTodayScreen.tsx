@@ -92,7 +92,7 @@ export function SpendTodayScreen({
     return (
         <View style={p.screen}>
             <View style={{ height: Math.max(insets.top, 20) }} />
-            <StepHeader onBack={onBack} step={3} />
+            <StepHeader ph-label="onboarding.spend-back" onBack={onBack} step={3} />
 
             <ScrollView
                 style={p.scroll}
@@ -168,23 +168,23 @@ export function SpendTodayScreen({
             <PlanFooter>
                 {hasSpends ? (
                     <>
-                        <PlanButton title="See my daily number" onPress={onContinue} />
-                        <PlanButton title="Add one by hand" onPress={onTypeInstead} variant="quiet" />
+                        <PlanButton ph-label="onboarding.spend-continue" title="See my daily number" onPress={onContinue} />
+                        <PlanButton ph-label="onboarding.spend-type" title="Add one by hand" onPress={onTypeInstead} variant="quiet" />
                     </>
                 ) : offerScan ? (
                     <>
-                        <PlanButton title="Choose screenshots" onPress={onScan} disabled={busy} />
+                        <PlanButton ph-label="onboarding.spend-scan" title="Choose screenshots" onPress={onScan} disabled={busy} />
                         {/* The ways out stay while a scan is starting: a stalled
                             connection must never leave only a dimmed button. */}
                         <View style={styles.quietRow}>
-                            <PlanButton title="Type it instead" onPress={onTypeInstead} variant="quiet" style={styles.quietButton} />
-                            <PlanButton title="Nothing yet" onPress={onNothingYet} variant="quiet" style={styles.quietButton} />
+                            <PlanButton ph-label="onboarding.spend-type" title="Type it instead" onPress={onTypeInstead} variant="quiet" style={styles.quietButton} />
+                            <PlanButton ph-label="onboarding.spend-nothing" title="Nothing yet" onPress={onNothingYet} variant="quiet" style={styles.quietButton} />
                         </View>
                     </>
                 ) : (
                     <>
-                        <PlanButton title="Type it instead" onPress={onTypeInstead} />
-                        <PlanButton title="Nothing yet" onPress={onNothingYet} variant="quiet" />
+                        <PlanButton ph-label="onboarding.spend-type" title="Type it instead" onPress={onTypeInstead} />
+                        <PlanButton ph-label="onboarding.spend-nothing" title="Nothing yet" onPress={onNothingYet} variant="quiet" />
                     </>
                 )}
             </PlanFooter>

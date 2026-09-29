@@ -5,10 +5,11 @@ import {
     forwardTapDeps,
     notificationKind,
     notificationResponseKey,
+    notificationTouchKey,
     type TapDeps,
 } from '../lib/notificationTap';
 
-type TrackCall = { action: string; kind: string; cold_start: boolean; destination: string };
+type TrackCall = { action: string; kind: string; cold_start: boolean; destination: string; touch_key: string };
 
 function response(identifier: string, date: number, data: unknown) {
     return { notification: { date, request: { identifier, content: { data } } } };
@@ -89,6 +90,42 @@ it('notificationResponseKey is identifier:date', () => {
         .toBe('daily-log:u:1700000000');
 });
 
+describe('notificationTouchKey', () => {
+    it('prefers data.touch_key, then touch, then type, then kind, else unknown', () => {
+        expect(notificationTouchKey({ touch_key: 'email_d3_trial', type: 'x', kind: 'y' })).toBe('email_d3_trial');
+        expect(notificationTouchKey({ touch_key: 'd1_log', touch: 'inactive_2d' })).toBe('d1_log');
+        expect(notificationTouchKey({ type: 'card_due', kind: 'y' })).toBe('card_due');
+        expect(notificationTouchKey({ kind: 'trial_end_3d' })).toBe('trial_end_3d');
+        expect(notificationTouchKey({})).toBe('unknown');
+        expect(notificationTouchKey(null)).toBe('unknown');
+        expect(notificationTouchKey({ touch_key: 42 })).toBe('unknown');
+    });
+
+    it('reads the live lifecycle shape from data.touch, not the type', () => {
+        expect(notificationTouchKey({ type: 'lifecycle', touch: 'inactive_2d', target: 'log' })).toBe('inactive_2d');
+        expect(notificationTouchKey({ type: 'lifecycle' })).toBe('lifecycle');
+    });
+
+    it('maps onto the known touch families and never forwards a handle or id', () => {
+        expect(notificationTouchKey({ touch_key: 'renewal_3f2a9c1e-1111-2222-3333-444455556666' })).toBe('other');
+        expect(notificationTouchKey({ touch_key: 'nudge_1234567' })).toBe('other');
+        expect(notificationTouchKey({ touch_key: 'friend_request:alice.smith' })).toBe('friend_request');
+        expect(notificationTouchKey({ touch_key: 'friend_request:alice_smith' })).toBe('friend_request');
+        expect(
+            notificationTouchKey({ touch_key: 'friend_request:3f2a9c1e-1111-2222-3333-444455556666:reminder' }),
+        ).toBe('friend_request:reminder');
+        expect(notificationTouchKey({ touch_key: 'adhoc:pro_ending:2026-09' })).toBe('adhoc:pro_ending');
+        expect(notificationTouchKey({ touch_key: 'tips:sep2026_three_things' })).toBe('tips:sep2026_three_things');
+        expect(notificationTouchKey({ touch_key: 'alice.smith' })).toBe('other');
+        expect(notificationTouchKey({ touch_key: 'alice_smith' })).toBe('other');
+        expect(notificationTouchKey({ touch_key: 'Email_D3_Trial' })).toBe('email_d3_trial');
+        expect(notificationTouchKey({ touch_key: 'ammad@example.com' })).toBe('other');
+        expect(notificationTouchKey({ touch_key: 'has space/and?query' })).toBe('other');
+        expect(notificationTouchKey({ touch_key: 'k'.repeat(200) })).toBe('other');
+        expect(notificationTouchKey({ type: 'lifecycle', touch: 'inactive_2d' })).toBe('inactive_2d');
+    });
+});
+
 describe('createResponseHandler', () => {
     it('routes a reminder tap to the log target and tracks the destination after it resolves', async () => {
         let resolveLog!: (t: 'scanner' | 'quick_add') => void;
@@ -105,7 +142,7 @@ describe('createResponseHandler', () => {
         resolveLog('quick_add');
         await flushPromises();
         expect(tracked).toEqual([
-            { action: 'scan_expenses', kind: 'logging_reminder', cold_start: true, destination: 'quick_add' },
+            { action: 'scan_expenses', kind: 'logging_reminder', cold_start: true, destination: 'quick_add', touch_key: 'unknown' },
         ]);
         expect(deps.openQuickAdd).not.toHaveBeenCalled();
     });
@@ -115,7 +152,7 @@ describe('createResponseHandler', () => {
         createResponseHandler(deps).handle(response('streak_reminder', 7, { action: 'streak_reminder' }), false);
         await flushPromises();
         expect(deps.openLog).toHaveBeenCalledTimes(1);
-        expect(tracked).toEqual([{ action: 'streak_reminder', kind: 'streak_reminder', cold_start: false, destination: 'scanner' }]);
+        expect(tracked).toEqual([{ action: 'streak_reminder', kind: 'streak_reminder', cold_start: false, destination: 'scanner', touch_key: 'unknown' }]);
     });
 
     it('falls back to quick add when opening the log target fails', async () => {
@@ -123,7 +160,7 @@ describe('createResponseHandler', () => {
         createResponseHandler(deps).handle(response('daily_checkin', 5, { action: 'scan_expenses' }), false);
         await flushPromises();
         expect(deps.openQuickAdd).toHaveBeenCalledTimes(1);
-        expect(tracked).toEqual([{ action: 'scan_expenses', kind: 'checkin', cold_start: false, destination: 'quick_add' }]);
+        expect(tracked).toEqual([{ action: 'scan_expenses', kind: 'checkin', cold_start: false, destination: 'quick_add', touch_key: 'unknown' }]);
     });
 
     it('tracks every branch with its destination', async () => {
@@ -164,7 +201,7 @@ describe('createResponseHandler', () => {
             true,
         );
         await flushPromises();
-        expect(tracked).toEqual([{ action: 'none', kind: 'lifecycle:d1_log', cold_start: true, destination: 'quick_add' }]);
+        expect(tracked).toEqual([{ action: 'none', kind: 'lifecycle:d1_log', cold_start: true, destination: 'quick_add', touch_key: 'd1_log' }]);
     });
 
     it('still tracks when a side effect throws', () => {
@@ -231,7 +268,7 @@ describe('createResponseHandler', () => {
         expect(deps.openLog).toHaveBeenCalledTimes(1);
         expect(deps.clearLast).toHaveBeenCalledTimes(1);
         expect(tracked).toEqual([
-            { action: 'scan_expenses', kind: 'logging_reminder', cold_start: true, destination: 'scanner' },
+            { action: 'scan_expenses', kind: 'logging_reminder', cold_start: true, destination: 'scanner', touch_key: 'unknown' },
         ]);
 
         handler.flush();
@@ -312,7 +349,7 @@ describe('createResponseHandler', () => {
         await flushPromises();
         expect(deps.openLog).toHaveBeenCalledTimes(1);
         expect(tracked).toEqual([
-            { action: 'scan_expenses', kind: 'logging_reminder', cold_start: true, destination: 'scanner' },
+            { action: 'scan_expenses', kind: 'logging_reminder', cold_start: true, destination: 'scanner', touch_key: 'unknown' },
         ]);
     });
 
@@ -365,7 +402,7 @@ describe('createResponseHandler', () => {
         handler.flush();
         await flushPromises();
         expect(deps.typed).toHaveBeenCalledWith({ type: 'card_due', accountId: 'acc' });
-        expect(tracked).toEqual([{ action: 'none', kind: 'card_due', cold_start: true, destination: 'typed' }]);
+        expect(tracked).toEqual([{ action: 'none', kind: 'card_due', cold_start: true, destination: 'typed', touch_key: 'card_due' }]);
     });
 
     it(`drops a held tap older than ${HELD_TAP_TTL_MS / 60000} minutes instead of opening it out of the blue`, async () => {
@@ -412,7 +449,7 @@ describe('createResponseHandler', () => {
         await flushPromises();
         expect(deps.openLog).toHaveBeenCalledTimes(1);
         expect(tracked).toEqual([
-            { action: 'scan_expenses', kind: 'logging_reminder', cold_start: true, destination: 'scanner' },
+            { action: 'scan_expenses', kind: 'logging_reminder', cold_start: true, destination: 'scanner', touch_key: 'unknown' },
         ]);
     });
 
@@ -426,7 +463,7 @@ describe('createResponseHandler', () => {
         await flushPromises();
         expect(deps.openLog).toHaveBeenCalledTimes(1);
         expect(tracked).toEqual([
-            { action: 'scan_expenses', kind: 'logging_reminder', cold_start: false, destination: 'scanner' },
+            { action: 'scan_expenses', kind: 'logging_reminder', cold_start: false, destination: 'scanner', touch_key: 'unknown' },
         ]);
 
         setUser('user-2');

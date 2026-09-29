@@ -991,6 +991,7 @@ function SharedGoalDetailScreen() {
                     </View>
                     <View style={styles.headerRightRow}>
                         <Pressable
+                            ph-label="goal.chat"
                             accessibilityRole="button"
                             accessibilityLabel="Open goal chat"
                             style={styles.chatBtn}
@@ -2026,6 +2027,7 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                     {/* Add Savings + Withdraw button row (spec 2.3) */}
                     <View style={personalStyles.actionRow}>
                         <Pressable
+                            ph-label="goal.add-savings"
                             style={[personalStyles.primaryActionBtn, personalStyles.addBtn]}
                             onPress={() => {
                                 setSaveAmount('');
@@ -2038,6 +2040,7 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                             <Text style={personalStyles.primaryActionBtnText}>Add Savings</Text>
                         </Pressable>
                         <Pressable
+                            ph-label="goal.withdraw"
                             style={[
                                 personalStyles.primaryActionBtn,
                                 personalStyles.withdrawBtn,
@@ -2252,6 +2255,7 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                         />
 
                         <Pressable
+                            ph-label="goal.add-savings-confirm"
                             style={[styles.submitBtn, submitting && styles.submitBtnDisabled]}
                             onPress={handleAddSavings}
                             disabled={submitting}

@@ -1,5 +1,6 @@
 import PostHog from 'posthog-react-native';
 import Constants from 'expo-constants';
+import { scrubLifecycleUrls } from './posthogAutocapture';
 
 const apiKey = Constants.expoConfig?.extra?.posthogProjectToken as string | undefined;
 const host = Constants.expoConfig?.extra?.posthogHost as string | undefined;
@@ -27,6 +28,8 @@ function createClient(): PostHog {
     requestTimeout: 10000,
     fetchRetryCount: 3,
     fetchRetryDelay: 3000,
+    // Application Opened ships the launch deep link as `url`; strip it.
+    before_send: (event) => scrubLifecycleUrls(event),
   });
 }
 

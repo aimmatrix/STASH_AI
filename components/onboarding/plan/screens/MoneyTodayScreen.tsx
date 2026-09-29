@@ -77,7 +77,7 @@ export function MoneyTodayScreen({
     return (
         <View style={p.screen}>
             <View style={{ height: Math.max(insets.top, 20) }} />
-            <StepHeader onBack={onBack} step={1} />
+            <StepHeader ph-label="onboarding.money-back" onBack={onBack} step={1} />
 
             <KeyboardAvoidingView
                 style={p.body}
@@ -120,6 +120,7 @@ export function MoneyTodayScreen({
                                 doneAccessory={false}
                             />
                             <Pressable
+                                ph-label="onboarding.money-locale"
                                 onPress={onOpenLocale}
                                 hitSlop={10}
                                 style={styles.currencyChip}
@@ -136,6 +137,7 @@ export function MoneyTodayScreen({
                             </Text>
                         ) : null}
                         <Pressable
+                            ph-label="onboarding.money-add-up"
                             onPress={onOpenAddUp}
                             hitSlop={10}
                             style={styles.addUpLink}
@@ -149,7 +151,7 @@ export function MoneyTodayScreen({
                 </ScrollView>
 
                 <PlanFooter>
-                    <PlanButton title="Continue" onPress={onContinue} off={balance === null} />
+                    <PlanButton ph-label="onboarding.money-continue" title="Continue" onPress={onContinue} off={balance === null} />
                 </PlanFooter>
             </KeyboardAvoidingView>
         </View>

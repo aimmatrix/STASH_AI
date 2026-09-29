@@ -89,7 +89,7 @@ export function PaymentsScreen({
     return (
         <View style={p.screen}>
             <View style={{ height: Math.max(insets.top, 20) }} />
-            <StepHeader onBack={onBack} />
+            <StepHeader ph-label="onboarding.payments-back" onBack={onBack} />
 
             <ScrollView
                 style={p.scroll}
@@ -164,6 +164,7 @@ export function PaymentsScreen({
                     ) : null}
 
                     <Pressable
+                        ph-label="onboarding.payments-add"
                         style={p.row}
                         onPress={onAddPayment}
                         accessibilityRole="button"
@@ -189,6 +190,7 @@ export function PaymentsScreen({
                 {showOffer ? (
                     <>
                         <Pressable
+                            ph-label="onboarding.payments-upload"
                             style={[p.card, styles.offerRow]}
                             onPress={onUploadStatement}
                             accessibilityRole="button"
@@ -215,6 +217,7 @@ export function PaymentsScreen({
                                     PDFs, use an unlocked statement with selectable text.
                                 </Text>
                                 <Text
+                                    ph-label="onboarding.payments-upload"
                                     style={alertTextStyles.redAction}
                                     onPress={onUploadStatement}
                                     accessibilityRole="button"
@@ -237,6 +240,7 @@ export function PaymentsScreen({
                             <Text style={p.meta} translate={false}>{statementDoneLine}</Text>
                         </View>
                         <Text
+                            ph-label="onboarding.payments-upload"
                             style={p.labelAccent}
                             onPress={onUploadStatement}
                             accessibilityRole="button"
@@ -269,6 +273,7 @@ export function PaymentsScreen({
 
             <PlanFooter>
                 <PlanButton
+                    ph-label="onboarding.payments-continue"
                     title={buildBudget ? "Build my budget" : "Show my daily number"}
                     onPress={onShowEstimate}
                     disabled={payments.length === 0}
@@ -278,6 +283,7 @@ export function PaymentsScreen({
                         filled in — the primary button covers that case. */}
                     {payments.length === 0 ? (
                         <PlanButton
+                            ph-label="onboarding.payments-nothing-due"
                             title="Nothing due"
                             onPress={onNothingDue}
                             variant="quiet"
@@ -285,6 +291,7 @@ export function PaymentsScreen({
                         />
                     ) : null}
                     {payments.length === 0 ? <PlanButton
+                        ph-label="onboarding.payments-later"
                         title="I'll add these later"
                         onPress={onAddLater}
                         variant="quiet"

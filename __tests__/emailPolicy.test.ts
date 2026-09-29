@@ -30,6 +30,8 @@ import {
     resendTagValue,
     runPreSendChecks,
     sendLogRow,
+    canonicalAttributionCampaign,
+    withEmailAttribution,
     type CheckAnswer,
     type PreSendChecks,
     type SendResult,
@@ -485,5 +487,95 @@ describe('adhoc-email dry run reports what the real send would do', () => {
     it('fails the dry run on a lookup error instead of overstating would_send', () => {
         expect(dry).toContain("return json({ error: 'dry_run_consent_lookup_failed'");
         expect(dry).toContain("if (capRes.error && !isMissingColumnError(capRes.error)) {");
+    });
+});
+
+const UUID_A = '3f2b8c1e-9a4d-4e7b-8c21-5d6e7f8a9b0c';
+const UUID_B = 'a1b2c3d4-e5f6-4789-abcd-ef0123456789';
+
+describe('canonicalAttributionCampaign drops recipient ids and dates', () => {
+    it.each([
+        [`friend_request:${UUID_A}:reminder`, 'friend_request:reminder'],
+        [`split_bill_invite:${UUID_A}:${UUID_B}`, 'split_bill_invite'],
+        ['adhoc:pro_ending:2026-09', 'adhoc:pro_ending'],
+        ['tips:sep2026_three_things', 'tips:sep2026_three_things'],
+    ])('%s -> %s', (raw, expected) => {
+        expect(canonicalAttributionCampaign(raw)).toBe(expected);
+    });
+
+    it('drops hex ids, numeric ids, emails and domains, lowercases, and can come out empty', () => {
+        expect(canonicalAttributionCampaign('Friend_Request:deadbeef01:Reminder')).toBe('friend_request:reminder');
+        expect(canonicalAttributionCampaign('goal_invite:123456')).toBe('goal_invite');
+        expect(canonicalAttributionCampaign('x:a@b.co:c+d')).toBe('x');
+        expect(canonicalAttributionCampaign(`${UUID_A}`)).toBe('');
+    });
+
+    it('withEmailAttribution writes only the canonical value, and omits utm_campaign when nothing is left', () => {
+        const url = new URL(withEmailAttribution('https://stashai.co.uk/x', `split_bill_invite:${UUID_A}:${UUID_B}`));
+        expect(url.searchParams.get('utm_campaign')).toBe('split_bill_invite');
+        expect(url.toString()).not.toContain(UUID_A);
+        const bare = new URL(withEmailAttribution('https://stashai.co.uk/x', UUID_A));
+        expect(bare.searchParams.has('utm_campaign')).toBe(false);
+        expect(bare.searchParams.get('utm_source')).toBe('email');
+    });
+});
+
+describe('email links carry the campaign, push data carries the touch key', () => {
+    it('tags an own-domain link with utm_source, utm_medium and utm_campaign=<touch key>', () => {
+        const url = new URL(withEmailAttribution('https://stashai.co.uk', 'tips:sep2026_three_things'));
+        expect(url.origin + url.pathname).toBe('https://stashai.co.uk/');
+        expect(url.searchParams.get('utm_source')).toBe('email');
+        expect(url.searchParams.get('utm_medium')).toBe('email');
+        expect(url.searchParams.get('utm_campaign')).toBe('tips:sep2026_three_things');
+    });
+
+    it('keeps the path and every param already on the link', () => {
+        const url = new URL(withEmailAttribution('https://stashai.co.uk/add-friend?from=email', `friend_request:${UUID_A}:reminder`));
+        expect(url.pathname).toBe('/add-friend');
+        expect(url.searchParams.get('from')).toBe('email');
+        expect(url.searchParams.get('utm_campaign')).toBe('friend_request:reminder');
+        const join = new URL(withEmailAttribution('https://www.stashai.co.uk/join/CODE?k=split', `split_bill_invite:${UUID_A}:${UUID_B}`));
+        expect(join.pathname).toBe('/join/CODE');
+        expect(join.searchParams.get('k')).toBe('split');
+    });
+
+    it('leaves a link that already names a campaign exactly as it is (lifecycle-push builds its own)', () => {
+        const own = 'https://stashai.co.uk/log-today?utm_source=lifecycle&utm_medium=email&utm_campaign=email_d1_setup';
+        expect(withEmailAttribution(own, 'email_d1_setup')).toBe(own);
+    });
+
+    it('never touches a link it does not own', () => {
+        for (const url of [
+            'https://apps.apple.com/app/id6760971684?action=write-review',
+            'https://www.instagram.com/stashai.app/',
+            'https://inilmwnucqhxdnznlidt.supabase.co/functions/v1/winback-link?u=1&sig=2',
+            'http://stashai.co.uk/x',
+            'https://stashai.co.uk.evil.example/x',
+            'not a url',
+        ]) {
+            expect(withEmailAttribution(url, 'tips:x')).toBe(url);
+        }
+        expect(withEmailAttribution('https://stashai.co.uk', '')).toBe('https://stashai.co.uk');
+    });
+
+    it('email.ts applies it to the button and the plain-text link, before either is rendered', () => {
+        const at = EMAIL_TS.indexOf('const ctaUrl = withEmailAttribution(args.ctaUrl, args.touchKey);');
+        expect(at).toBeGreaterThan(EMAIL_TS.indexOf('export async function sendRawProductEmail('));
+        expect(at).toBeLessThan(EMAIL_TS.indexOf('const html = renderEmailHtml({'));
+        expect(EMAIL_TS).toMatch(/renderEmailHtml\(\{[^}]*ctaUrl,\s*unsubscribeUrl,/);
+        expect(EMAIL_TS).toContain('`${args.cta}: ${ctaUrl}`');
+        expect(EMAIL_TS).not.toContain('ctaUrl: args.ctaUrl,\n        unsubscribeUrl');
+    });
+
+    it('email.ts stores the Resend id it gets back and tags the send with its touch key', () => {
+        expect(EMAIL_TS).toContain('await logSend(args.supabase, args.userId, args.touchKey, providerMessageId);');
+        expect(EMAIL_TS).toContain("tags: [{ name: 'touch', value: resendTagValue(args.touchKey) }]");
+    });
+
+    it('every lifecycle push carries data.touch_key (the lifecycle_messages key), keeping data.touch for old builds', () => {
+        const push = readFileSync(join(__dirname, '../supabase/functions/lifecycle-push/index.ts'), 'utf8');
+        expect(push).toContain("data: { type: 'lifecycle', touch: touch.key, touch_key: touch.key, target: touch.target ?? 'dashboard' },");
+        const reminder = readFileSync(join(__dirname, '../supabase/functions/notify-friend-request-reminder/index.ts'), 'utf8');
+        expect(reminder).toContain("data: { type: 'friend_request', request_id: request.id, reminder: true, touch_key: touchKey },");
     });
 });

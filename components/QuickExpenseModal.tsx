@@ -797,6 +797,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                             >
                                 {visibleRecents.map((recent) => (
                                     <Pressable
+                                        ph-label="quick-expense.recent"
                                         key={recent.merchant.toLowerCase()}
                                         onPress={() => pickRecentMerchant(recent)}
                                         style={styles.recentChip}

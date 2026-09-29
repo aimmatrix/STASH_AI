@@ -31,6 +31,8 @@
  *   a paywall.
  */
 
+import { cleanAttributionKey } from './deepLinkAttribution';
+
 export type NotificationRoute =
     | { kind: 'log' }
     | { kind: 'quick_add' }
@@ -62,7 +64,7 @@ export interface TapDeps {
      */
     typed(data: Record<string, unknown>): void | string | Promise<string | void>;
     clearLast(): void;
-    track(p: { action: string; kind: string; cold_start: boolean; destination: string }): void;
+    track(p: { action: string; kind: string; cold_start: boolean; destination: string; touch_key: string }): void;
 }
 
 export interface ResponseHandler {
@@ -118,6 +120,21 @@ export function decideNotificationRoute(data: unknown): NotificationRoute {
         default:
             return { kind: 'none' };
     }
+}
+
+/**
+ * Which server touch a push was, for analytics: `data.touch_key`, else
+ * `data.touch` (what live lifecycle pushes send), else `data.type`, else
+ * `data.kind`, else 'unknown'. The value is mapped onto the static touch
+ * families in lib/attributionKeys.ts (`friend_request:<uuid>:reminder` ->
+ * `friend_request:reminder`); a value that is not a known touch is 'other', so
+ * a key can never carry a person or a record.
+ */
+export function notificationTouchKey(data: unknown): string {
+    const d = asRecord(data);
+    const raw = nonEmptyString(d?.touch_key) ?? nonEmptyString(d?.touch) ?? nonEmptyString(d?.type) ?? nonEmptyString(d?.kind);
+    if (raw === null) return 'unknown';
+    return cleanAttributionKey(raw) ?? 'unknown';
 }
 
 /** `${identifier}:${date}`. A daily reminder reuses its identifier, so the delivery date tells the days apart. */
@@ -256,6 +273,7 @@ export function createResponseHandler(deps: TapDeps): ResponseHandler {
             action: clip(nonEmptyString(asRecord(data)?.action) ?? 'none'),
             kind: notificationKind(parsed.identifier, data),
             cold_start: coldStart,
+            touch_key: notificationTouchKey(data),
         };
         // Not named `track`: __tests__/analyticsFeatures.test.ts reads any
         // track('<literal>') call as an event name; these are destinations.

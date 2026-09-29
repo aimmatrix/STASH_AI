@@ -82,6 +82,7 @@ export default function UpgradeScreen() {
       <Text style={styles.text}>Loading upgrade options…</Text>
 
       <Pressable
+        ph-label="upgrade.restore"
         onPress={handleRestore}
         disabled={restoring}
         style={styles.restore}
@@ -95,6 +96,7 @@ export default function UpgradeScreen() {
       </Pressable>
 
       <Pressable
+        ph-label="upgrade.close"
         onPress={leave}
         style={styles.close}
         accessibilityRole="button"

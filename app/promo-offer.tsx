@@ -110,6 +110,7 @@ export default function PromoOfferScreen() {
             >
                 <View style={styles.topRow}>
                     <Pressable
+                        ph-label="promo-offer.close"
                         onPress={handleNotNow}
                         hitSlop={12}
                         accessibilityRole="button"
@@ -163,6 +164,7 @@ export default function PromoOfferScreen() {
                 <View style={styles.spacer} />
 
                 <Pressable
+                    ph-label="promo-offer.keep"
                     onPress={handleKeepPro}
                     disabled={opening}
                     accessibilityRole="button"
@@ -180,6 +182,7 @@ export default function PromoOfferScreen() {
                 </Text>
                 {!opening ? (
                     <Pressable
+                        ph-label="promo-offer.not-now"
                         onPress={handleNotNow}
                         accessibilityRole="button"
                         accessibilityLabel={translateUiString('Not now')}

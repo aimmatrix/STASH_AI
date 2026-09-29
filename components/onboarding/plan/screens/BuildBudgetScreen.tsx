@@ -52,7 +52,7 @@ export function BuildBudgetScreen({ currencySymbol, balance, budget, bills, befo
     return (
         <View style={p.screen}>
             <View style={{ height: Math.max(insets.top, 20) }} />
-            <StepHeader onBack={onBack} />
+            <StepHeader ph-label="onboarding.budget-back" onBack={onBack} />
             <KeyboardAvoidingView style={p.body} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
                 <ScrollView style={p.scroll} contentContainerStyle={p.scrollContent} keyboardShouldPersistTaps="handled">
                     <Rise>
@@ -65,7 +65,7 @@ export function BuildBudgetScreen({ currencySymbol, balance, budget, bills, befo
                     <View style={[p.panel, styles.panel]}>
                         <Text style={p.bodyStrong} translate={false}>{beforeBills ? 'Bills still to add' : tf('{amount} for bills', { '{amount}': formatMoney(bills, currencySymbol) })}</Text>
                         <Text style={p.label}>{beforeBills ? 'Bills are not included yet. This split will need updating when you add them.' : 'The payments you added are already set aside. These spending amounts come after them.'}</Text>
-                        <PlanButton title="Review bills" onPress={onEditBills} variant="quiet" />
+                        <PlanButton ph-label="onboarding.budget-bills" title="Review bills" onPress={onEditBills} variant="quiet" />
                     </View>
                     </Rise>
                     <Rise delay={riseDelay(2)}>
@@ -113,7 +113,7 @@ export function BuildBudgetScreen({ currencySymbol, balance, budget, bills, befo
                         {canAccept ? <Text style={p.labelAccent} translate={false}>{tf('{amount} stays outside your plan.', { '{amount}': formatMoney(spareMinor / 100, currencySymbol) })}</Text> : null}
                     </View> : null}
                 </ScrollView>
-                <PlanFooter><PlanButton title="Use this budget" disabled={!canAccept} onPress={() => { if (canAccept) onAccept(amounts); }} /></PlanFooter>
+                <PlanFooter><PlanButton ph-label="onboarding.budget-accept" title="Use this budget" disabled={!canAccept} onPress={() => { if (canAccept) onAccept(amounts); }} /></PlanFooter>
             </KeyboardAvoidingView>
         </View>
     );

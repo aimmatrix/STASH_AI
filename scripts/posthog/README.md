@@ -110,6 +110,56 @@ on 1 Oct 2026.
 20. Feature → gate → paywall → paid table (30d) — HogQL table, one row per `gated_feature` seen in `pro_gate_viewed`: gate_users, paywall_users, trial_users, paid_users (the latter three matched back by the paywall's `trigger` property, not by person), and paid_rate = paid_users / gate_users.
 21. Promo-expiry banner → Keep Pro → paid (30d) — funnel `promo_expiry_banner_shown → promo_expiry_keep_pro_tapped → paywall_viewed → subscription_started`.
 
+**Dashboard: Launch — what students do (start here)** (pinned, id 982022) — six questions, each headed by a
+markdown text tile; read top to bottom. Built from `launchQueries.cjs`, so `digest.mjs` runs the same SQL.
+Tap-based tiles use `$autocapture`; the tap "element" is the app's `ph-label` (`tab.home`, `paywall.purchase`)
+when the chain has one (lowercase, dotted), else the first meaningful component name, else `(unlabelled)`.
+Screen paths are normalised (`/goals/<uuid>` -> `/goals/:id`).
+
+- **A. Where they spend time** — 22. Time on screen (14d; from the gap to the next `$screen` /
+  `Application Backgrounded` in the same session, capped at 10 min, last row dropped; sessions that carry the
+  app's `screen_time` event use that instead). 23. Sessions per week (four rolling 7-day windows).
+- **B. What they do** — 24. Top screens by people, 14d vs prior 14d. 25. Top custom events by people, with feature and area.
+- **C. What they tap** — 26. Tap hotspots. 27. Rage taps (3+ taps, same person + screen + element, within 2s;
+  a run counts once). 28. Taps per screen view.
+- **D. What they don't do** — 29. Features under 5% of active people (the reach SQL, filtered). 30. Onboarding step
+  drop-off per `flow_version` (steps branch, so read it as reach, not a strict funnel). 31. Registered routes
+  with zero views in 30d.
+- **E. What helps** — 32. Week-1 feature use vs coming back, with `vs_baseline`. 33. Push / email / link -> app from
+  `notification_opened` / `deep_link_opened` (nearly empty until the release that adds attribution ships to phones).
+- **F. What's not helping** — 34. Exit screens (share of sessions ending on X vs X's share of views).
+  35. One-and-done features (one active day vs two or more, 30d).
+
+Text tiles are matched on re-run by their first line, layouts are rewritten every run (one full-width tile per
+row, in plan order), and nothing is ever deleted or unpinned.
+
+**"Retention by first-week feature" SQL** now maps features only over the 14-60 day cohort (the old version mapped
+every event first and overran PostHog's ~10s query limit). Same output columns.
+
+## The weekly digest
+
+```bash
+node scripts/posthog/digest.mjs                        # markdown to stdout
+node scripts/posthog/digest.mjs --out digest.md        # markdown to a file
+```
+
+Read-only (only POSTs HogQL). Needs `POSTHOG_PERSONAL_API_KEY`. Runs the dashboard's queries and writes headline
+numbers (active people, sessions per person, median session, week over week) plus five short sections: Doing, Not
+doing, Clicking / rage taps, Helping, Fix / Remove / Improve. Counts only, never ids or emails; any number backed by
+fewer than 10 people is tagged "small sample". Exit code 2 = some queries failed (listed in the file).
+
+Rules (all in `digestRules.cjs` `RULES`, unit tested in `__tests__/posthogDigest.test.ts`):
+- **Remove**: under 5% of active people and first seen 30+ days ago (younger = "too new", never used = "check it is live").
+- **Fix**: rapid taps from 3+ people on one element, or a screen where sessions end at 2x or more of its view share.
+- **Improve**: 20%+ reach but 70%+ of users used it on one day only (onboarding, sign-in, paywall excluded by design).
+- **Double down**: week-1 users came back at 2x or more the baseline rate.
+
+## Files
+
+`setup.mjs` (dashboards), `digest.mjs` (weekly markdown), `client.mjs` (shared HTTP), `lib.cjs` (registry -> SQL,
+internal filter, shared reach + retention SQL), `launchQueries.cjs` (launch dashboard SQL + plan),
+`digestRules.cjs` (digest rules + formatting), `mark-internal.mjs`.
+
 ## How the feature mapping works
 
 `lib/analyticsFeatures.json` is the single source of truth. The client stamps `feature` and

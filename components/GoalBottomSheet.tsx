@@ -447,6 +447,7 @@ export const GoalBottomSheet = forwardRef<BottomSheet, GoalBottomSheetProps>(
 
                 {/* Create Button */}
                 <Pressable
+                    ph-label="goals.sheet-create"
                     style={[styles.button, loading && styles.buttonDisabled]}
                     onPress={handleSubmit}
                     disabled={loading}

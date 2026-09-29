@@ -25,6 +25,7 @@ export function NotificationPrePrompt({ visible, onEnable, onDismiss }: Props) {
             <View style={styles.backdrop}>
                 <View style={styles.card}>
                     <Pressable
+                        ph-label="notif-prompt.dismiss"
                         style={styles.close}
                         onPress={onDismiss}
                         accessibilityRole="button"
@@ -55,6 +56,7 @@ export function NotificationPrePrompt({ visible, onEnable, onDismiss }: Props) {
                     </Text>
 
                     <Pressable
+                        ph-label="notif-prompt.enable"
                         style={styles.primaryBtn}
                         onPress={onEnable}
                         accessibilityRole="button"
@@ -64,6 +66,7 @@ export function NotificationPrePrompt({ visible, onEnable, onDismiss }: Props) {
                     </Pressable>
 
                     <Pressable
+                        ph-label="notif-prompt.skip"
                         style={styles.secondaryBtn}
                         onPress={onDismiss}
                         accessibilityRole="button"

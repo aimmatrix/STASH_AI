@@ -617,6 +617,7 @@ export default function NewGoalScreen() {
                     <View style={styles.templatePickerGrid}>
                         {visibleTemplates.map((tpl) => (
                             <Pressable
+                                ph-label="goals.template"
                                 key={tpl.id}
                                 style={styles.templatePickerChip}
                                 onPress={() => handlePickGoalTemplate(tpl)}
@@ -633,6 +634,7 @@ export default function NewGoalScreen() {
 
                     {/* Escape hatch */}
                     <Pressable
+                        ph-label="goals.scratch"
                         style={styles.scratchLink}
                         onPress={handleStartFromScratch}
                         accessibilityRole="button"
@@ -930,6 +932,7 @@ export default function NewGoalScreen() {
                 {/* Create Button */}
                 <View style={styles.footer}>
                     <Pressable
+                        ph-label="goals.create-confirm"
                         style={[styles.createButton, loading && styles.buttonDisabled]}
                         onPress={handleCreate}
                         disabled={loading}

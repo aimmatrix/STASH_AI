@@ -546,6 +546,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                             <Text style={styles.pillText}>{translateUiString('STASH PRO')}</Text>
                         </View>
                         <Pressable
+                            ph-label="paywall.close"
                             style={styles.closeBtn}
                             onPress={onClose}
                             hitSlop={12}
@@ -647,6 +648,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                                             : null;
                                     return (
                                         <Pressable
+                                            ph-label="paywall.plan-option"
                                             key={p.product.identifier}
                                             style={[styles.planRow, isSelected && styles.planRowSelected]}
                                             onPress={() => setSelectedPkg(p)}
@@ -698,6 +700,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                         {/* A verified student is never sent to verify again. */}
                         {!offeringsError && !studentEligible && (
                             <Pressable
+                                ph-label="paywall.student"
                                 style={styles.studentLink}
                                 onPress={openStudentVerification}
                                 accessibilityRole="button"
@@ -761,6 +764,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                         onLayout={(e) => setBottomBarHeight(e.nativeEvent.layout.height)}
                     >
                         <Pressable
+                            ph-label="paywall.purchase"
                             onPress={offeringsError ? fetchOfferings : handleSubscribe}
                             disabled={isPurchasing || ctaWaiting}
                             style={({ pressed }) => [
@@ -785,15 +789,15 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                         )}
 
                         <View style={styles.legalRow}>
-                            <Pressable onPress={handleManageSubscription} disabled={isPurchasing} hitSlop={8} accessibilityRole="button">
+                            <Pressable ph-label="paywall.restore" onPress={handleManageSubscription} disabled={isPurchasing} hitSlop={8} accessibilityRole="button">
                                 <Text style={styles.legalLink}>{translateUiString('Restore purchase')}</Text>
                             </Pressable>
                             <Text style={styles.legalDot}>·</Text>
-                            <Pressable onPress={() => Linking.openURL(LEGAL_URLS.terms)} hitSlop={8} accessibilityRole="link">
+                            <Pressable ph-label="paywall.terms" onPress={() => Linking.openURL(LEGAL_URLS.terms)} hitSlop={8} accessibilityRole="link">
                                 <Text style={styles.legalLink}>{translateUiString('Terms')}</Text>
                             </Pressable>
                             <Text style={styles.legalDot}>·</Text>
-                            <Pressable onPress={() => Linking.openURL(LEGAL_URLS.privacy)} hitSlop={8} accessibilityRole="link">
+                            <Pressable ph-label="paywall.privacy" onPress={() => Linking.openURL(LEGAL_URLS.privacy)} hitSlop={8} accessibilityRole="link">
                                 <Text style={styles.legalLink}>{translateUiString('Privacy')}</Text>
                             </Pressable>
                         </View>

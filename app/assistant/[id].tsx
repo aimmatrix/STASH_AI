@@ -4329,6 +4329,7 @@ export default function Chat() {
             <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
                 <View style={styles.headerSide}>
                     <Pressable
+                        ph-label="atlas.back"
                         onPress={() => safeGoBack('/(tabs)/chat')}
                         hitSlop={8}
                         style={styles.headerButton}
@@ -4339,6 +4340,7 @@ export default function Chat() {
                         <ChevronLeft size={22} color={textTok.primary} />
                     </Pressable>
                     <Pressable
+                        ph-label="atlas.conversations"
                         ref={menuButtonRef}
                         onPress={() => setDrawerVisible(true)}
                         hitSlop={8}
@@ -4352,6 +4354,7 @@ export default function Chat() {
                 </View>
                 <View style={styles.headerCenter} pointerEvents="box-none">
                     <Pressable
+                        ph-label="atlas.persona"
                         ref={personaPillRef}
                         style={styles.headerTitlePill}
                         onPress={() => setPersonaMenuVisible((v) => !v)}
@@ -4393,10 +4396,11 @@ export default function Chat() {
                     ) : null}
                 </View>
                 <View style={[styles.headerSide, styles.headerSideRight]}>
-                    {persona === 'atlas' && <Pressable onPress={() => router.push('/shopping-lists' as never)} style={styles.headerButton}
+                    {persona === 'atlas' && <Pressable ph-label="atlas.shopping-lists" onPress={() => router.push('/shopping-lists' as never)} style={styles.headerButton}
                         accessibilityRole="button" accessibilityLabel="Open shopping lists"><ShoppingBasket size={20} color={textTok.primary} /></Pressable>}
                     {persona === 'solon' && (
                         <Pressable
+                            ph-label="atlas.solon-call"
                             onPress={startSolonCall}
                             hitSlop={8}
                             style={styles.headerButton}
@@ -4408,6 +4412,7 @@ export default function Chat() {
                         </Pressable>
                     )}
                     <Pressable
+                        ph-label="atlas.new-chat"
                         onPress={startNewChat}
                         hitSlop={8}
                         style={styles.headerButton}
@@ -4467,7 +4472,7 @@ export default function Chat() {
             {/* Growth plan #7 — celebratory banner: a free user's one Solon call.
                 Tapping it starts the call (same gate as the Phone button). */}
             {persona === 'solon' && solonFreeCallAvailable && (
-                <Pressable style={styles.solonFreeCallBanner} onPress={startSolonCall}>
+                <Pressable ph-label="atlas.solon-call-empty" style={styles.solonFreeCallBanner} onPress={startSolonCall}>
                     <Phone size={15} color="#10B981" strokeWidth={2.5} />
                     <Text style={styles.solonFreeCallText}>{translateUiString('1 free Solon call — try it')}</Text>
                 </Pressable>
@@ -4537,6 +4542,7 @@ export default function Chat() {
                                         it needs the item and the price a chip can't
                                         know. Same mechanism as Solon's "Should I buy…". */}
                                     <Pressable
+                                        ph-label="atlas.chip-afford"
                                         style={styles.starterRow}
                                         onPress={handleAffordStarter}
                                         accessibilityRole="button"
@@ -4550,6 +4556,7 @@ export default function Chat() {
                                         that matters, and it runs a dedicated action
                                         rather than arming the composer. */}
                                     <Pressable
+                                        ph-label="atlas.chip-find-money"
                                         style={styles.starterRow}
                                         onPress={handleFindMoney}
                                         accessibilityRole="button"
@@ -4563,6 +4570,7 @@ export default function Chat() {
                                         the dashboard popup (thin-data check, fresh thread,
                                         gated auto-send). */}
                                     <Pressable
+                                        ph-label="atlas.chip-roast"
                                         style={styles.starterRow}
                                         onPress={() => void handleRoast('chat_chip')}
                                         disabled={roastPreparing}
@@ -4575,6 +4583,7 @@ export default function Chat() {
                                     </Pressable>
                                     {coachPromptChips.map((chip, i) => (
                                         <Pressable
+                                            ph-label="atlas.chip-prompt"
                                             key={i}
                                             style={styles.starterRow}
                                             onPress={() => handlePromptChip(chip, i + 3)}
@@ -4591,6 +4600,7 @@ export default function Chat() {
                                    keyboard mid-sentence; the complete questions auto-send. */
                                 solonPromptChips.map((chip, i) => (
                                     <Pressable
+                                        ph-label="atlas.chip-solon"
                                         key={chip.label}
                                         style={styles.starterRow}
                                         onPress={() => handleSolonChip(chip, i)}
@@ -4627,6 +4637,7 @@ export default function Chat() {
                 <View style={styles.promptStrip} testID="atlas-checkin-strip">
                     <View style={styles.checkinChipRow}>
                         <Pressable
+                            ph-label="atlas.checkin-scan"
                             style={[styles.promptChip, styles.checkinChip]}
                             onPress={handleCheckinScan}
                             disabled={sending}
@@ -4644,6 +4655,7 @@ export default function Chat() {
                             until they engage. Writes the terminal 'dismissed'
                             status, so this check-in stops coming back. */}
                         <Pressable
+                            ph-label="atlas.checkin-dismiss"
                             style={[styles.promptChip, styles.checkinDismissChip]}
                             onPress={handleCheckinDismiss}
                             disabled={sending}
@@ -4801,12 +4813,14 @@ export default function Chat() {
                 <View style={styles.composerAction}>
                     {!inputText.trim() && !sending ? (
                         <VoiceInputButton
+                            ph-label="atlas.voice-input"
                             onTranscriptReady={(text) => setInputText((prev) => prev ? `${prev} ${text}` : text)}
                             onProRequired={() => proSheet.open('voice', { onFallback: () => composerRef.current?.focus() })}
                             onError={(msg) => Alert.alert('Voice Input Failed', msg)}
                         />
                     ) : (
                         <Pressable
+                            ph-label="atlas.send"
                             style={[styles.sendButton, (!inputText.trim() || sending || nearbyRequesting || !context) && styles.sendButtonDisabled]}
                             onPress={sendMessage}
                             disabled={!inputText.trim() || sending || nearbyRequesting || !context}

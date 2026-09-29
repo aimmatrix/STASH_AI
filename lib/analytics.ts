@@ -8,10 +8,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ACTIVATED_FLAG_KEY } from './activationFlag';
 import type { NotificationPermissionState } from './notificationPermission';
-import { featureProps, screenFeatureProps } from './analyticsFeatures';
+import { featureForScreen, featureProps, screenFeatureProps } from './analyticsFeatures';
 import { logAppsFlyerEvent, setAppsFlyerCustomerUserId } from './appsflyer';
 import { appsFlyerEventFor } from './appsflyerEvents';
 import { posthog } from './posthog';
+import { normalizeScreenPath } from './screenTimer';
 import type { FriendRequestSendSource, FriendsOpenSource, FriendsUseArea, FriendsUseScreen } from './friendsTracking';
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
@@ -145,6 +146,10 @@ export function mirrorToAppsFlyer(event: string, properties?: JsonProps): void {
  * Route params are NEVER forwarded as values: they carry ids, emails
  * (`/verify-email?email=`), merchant names and invite codes. Only the sorted
  * list of param KEYS ships, which is enough to see which entry points are used.
+ *
+ * The pathname itself can carry a handle or invite code too
+ * (`/add-friend/alice.smith`, `/join/AB12CD`), so both the screen name and
+ * `previous_screen` go through normalizeScreenPath (`/add-friend/:code`).
  */
 export function screen(
   pathname: string,
@@ -152,12 +157,13 @@ export function screen(
 ): void {
   try {
     const keys = options?.params ? Object.keys(options.params).sort() : [];
-    posthog.screen(pathname, {
-      previous_screen: options?.previous_screen ?? null,
+    const name = normalizeScreenPath(pathname);
+    posthog.screen(name, {
+      previous_screen: options?.previous_screen ? normalizeScreenPath(options.previous_screen) : null,
       param_keys: keys,
       // true when the app came back from the background to this screen
       ...(options?.resumed ? { resumed: true } : {}),
-      ...screenFeatureProps(pathname),
+      ...screenFeatureProps(name),
     });
   } catch {
     // Analytics must never crash the app
@@ -897,8 +903,17 @@ export const Analytics = {
   friendsUsed: (props: { area: FriendsUseArea; screen: FriendsUseScreen; friends: number }) =>
     track('friends_used', props),
   // Any notification tap: `kind` = what sent it, `destination` = where it routed.
-  notificationOpened: (props: { action: string; kind: string; cold_start: boolean; destination: string }) =>
+  // `touch_key` = which server touch it was (data.touch_key, else type/kind), sanitised.
+  notificationOpened: (props: { action: string; kind: string; cold_start: boolean; destination: string; touch_key: string }) =>
     track('notification_opened', props),
+  // Time on one screen, sent when it is left. `screen` is a normalised pathname
+  // (ids -> ':id'); `screen_feature` is the registry feature that screen maps to.
+  screenTime: (props: { screen: string; duration_ms: number; ended_by: 'navigate' | 'background' }) =>
+    track('screen_time', { ...props, screen_feature: featureForScreen(props.screen) }),
+  // The app was opened from a link carrying utm_* / touch_key (email, ad, share).
+  // Only those three params ship, never the raw URL or any other query param.
+  deepLinkOpened: (props: { path: string; utm_source: string | null; utm_campaign: string | null; touch_key: string | null }) =>
+    track('deep_link_opened', props),
   remindersOffBannerShown: () => track('reminders_off_banner_shown'),
   remindersOffBannerTapped: (props: { action: 'settings' | 'hide' }) =>
     track('reminders_off_banner_tapped', props),

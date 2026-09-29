@@ -659,6 +659,7 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
                                 keyboardShouldPersistTaps="handled"
                             >
                                 <Pressable
+                                    ph-label="budget.build-from-spending"
                                     style={[
                                         styles.buildCard,
                                         {
@@ -751,6 +752,7 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
                                         </Text>
                                     </View>
                                     <Pressable
+                                        ph-label="budget.save"
                                         style={({ pressed }) => [
                                             styles.saveBtn,
                                             { backgroundColor: accent },

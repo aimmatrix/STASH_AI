@@ -2183,6 +2183,7 @@ export default function DashboardScreen() {
                 Tap Add expense to log a purchase. It will sync when you reconnect.
               </Text>
               <Pressable
+                ph-label="home.retry"
                 style={{ paddingVertical: 12, paddingHorizontal: 28, marginTop: 12 }}
                 onPress={() => refetch()}
                 accessible
@@ -2194,6 +2195,7 @@ export default function DashboardScreen() {
             </View>
           </ScrollView>
           <Pressable
+            ph-label="home.add-expense-offline"
             style={styles.fab}
             onPress={() => {
               Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
@@ -2233,6 +2235,7 @@ export default function DashboardScreen() {
           Unable to load your dashboard. Pull down to refresh.
         </Text>
         <Pressable
+          ph-label="home.retry"
           style={{ backgroundColor: '#10B981', paddingVertical: 14, paddingHorizontal: 32, borderRadius: 12 }}
           onPress={() => refetch()}
           accessible={true}
@@ -2255,6 +2258,7 @@ export default function DashboardScreen() {
           {dashboardError}
         </Text>
         <Pressable
+          ph-label="home.retry"
           style={{ backgroundColor: '#10B981', paddingVertical: 14, paddingHorizontal: 32, borderRadius: 12 }}
           onPress={() => refetch()}
           accessible={true}
@@ -2307,6 +2311,7 @@ export default function DashboardScreen() {
 
     creditTileEl = (
       <Pressable
+        ph-label="home.credit-cards"
         style={styles.creditTile}
         onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/connected-accounts'); }}
         accessible
@@ -2382,6 +2387,7 @@ export default function DashboardScreen() {
   const cashflowTileEl = cashflowSummary &&
     (cashflowSummary.income.actualMinor !== 0 || cashflowSummary.expenses.totalMinor !== 0) ? (
       <CashflowTile
+        ph-label="home.cashflow"
         summary={cashflowSummary}
         currency={payCurrency}
         onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/cashflow' as Href); }}
@@ -2391,6 +2397,7 @@ export default function DashboardScreen() {
   const netWorthTileEl = netWorth &&
     (netWorth.netWorthMinor !== 0 || netWorth.breakdown.liquid.length > 0 || netWorth.breakdown.debt.length > 0) ? (
       <NetWorthTile
+        ph-label="home.net-worth"
         response={netWorth}
         onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/net-worth' as Href); }}
       />
@@ -2407,6 +2414,7 @@ export default function DashboardScreen() {
         return (
           <View>
             <AIWhisper
+              ph-label="home.whisper"
               ref={aiWhisperRef}
               safeToSpend={heroSafeToSpend}
               totalLocked={d.totalLocked}
@@ -2460,6 +2468,7 @@ export default function DashboardScreen() {
       case 'reviewTransactions':
         return (
           <ReviewTransactionsBtn
+            ph-label="home.review-transactions"
             count={pendingReviewCount}
             onPress={handleReviewTransactionsPress}
           />
@@ -2470,7 +2479,7 @@ export default function DashboardScreen() {
 
       case 'topGoal':
         return topGoal && topGoal.percentage < 100 ? (
-          <Pressable style={styles.topGoalCard} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/goals'); }} accessible={true} accessibilityRole="button" accessibilityLabel={`${translateUiString('Top goal:')} ${topGoal.name}, ${topGoal.percentage.toFixed(0)}${translateUiString('% complete. Tap to view goals')}`}>
+          <Pressable ph-label="home.top-goal" style={styles.topGoalCard} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/goals'); }} accessible={true} accessibilityRole="button" accessibilityLabel={`${translateUiString('Top goal:')} ${topGoal.name}, ${topGoal.percentage.toFixed(0)}${translateUiString('% complete. Tap to view goals')}`}>
             {/* Identity: emoji · name · 🔥 · star · % — the goals-tab card's
                 anatomy, on the dashboard's own surface. */}
             <View style={styles.topGoalHeader}>
@@ -2514,6 +2523,7 @@ export default function DashboardScreen() {
                 </Text>
               </Text>
               <Pressable
+                ph-label="home.top-goal-add"
                 style={styles.topGoalAddBtn}
                 onPress={(e) => { e.stopPropagation(); addSavingsRef.current?.open(topGoal); }}
                 accessible={true}
@@ -2798,6 +2808,7 @@ export default function DashboardScreen() {
                 }
                 rightAction={
                   <Pressable
+                    ph-label="home.reports"
                     style={styles.heroSideButton}
                     onPress={() => {
                       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
@@ -3004,23 +3015,23 @@ export default function DashboardScreen() {
                 style={styles.sectionHeaderActionsScroll}
                 contentContainerStyle={styles.sectionHeaderActions}
               >
-                <Pressable style={styles.importPillBtn} onPress={() => setAddCashVisible(true)} accessibilityRole="button" accessibilityLabel="Add money to your account">
+                <Pressable ph-label="home.add-money" style={styles.importPillBtn} onPress={() => setAddCashVisible(true)} accessibilityRole="button" accessibilityLabel="Add money to your account">
                   <Wallet size={13} color="#10B981" />
                   <Text style={[styles.importBtnText, { color: '#10B981' }]}>Add money</Text>
                 </Pressable>
-                <Pressable style={styles.importPillBtn} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/runway' as Href); }} accessibilityRole="button" accessibilityLabel={t('runway_spending_row_title')} testID="dashboard-runway-pill">
+                <Pressable ph-label="home.runway" style={styles.importPillBtn} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/runway' as Href); }} accessibilityRole="button" accessibilityLabel={t('runway_spending_row_title')} testID="dashboard-runway-pill">
                   <Timer size={13} color="#10B981" />
                   <Text style={[styles.importBtnText, { color: '#10B981' }]}>{t('runway_widget_title')}</Text>
                 </Pressable>
-                <Pressable style={styles.importPillBtn} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/scan-expenses' as Href); }} accessibilityRole="button" accessibilityLabel="Scan today's transaction screenshots">
+                <Pressable ph-label="home.scan-today" style={styles.importPillBtn} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/scan-expenses' as Href); }} accessibilityRole="button" accessibilityLabel="Scan today's transaction screenshots">
                   <ScanLine size={13} color="#10B981" />
                   <Text style={[styles.importBtnText, { color: '#10B981' }]}>Daily Scan</Text>
                 </Pressable>
-                <Pressable style={styles.importPillBtn} onPress={handleOpenImportSheet} accessibilityRole="button" accessibilityLabel="Scan bank statement screenshots for a budget and subscriptions">
+                <Pressable ph-label="home.scan-statement" style={styles.importPillBtn} onPress={handleOpenImportSheet} accessibilityRole="button" accessibilityLabel="Scan bank statement screenshots for a budget and subscriptions">
                   <Upload size={13} color="#9CA3AF" />
                   <Text style={styles.importBtnText}>Scan Statement</Text>
                 </Pressable>
-                <Pressable style={styles.importPillBtn} onPress={handleOpenDebtSheet} accessibilityRole="button" accessibilityLabel="Add a debt to track">
+                <Pressable ph-label="home.add-debt" style={styles.importPillBtn} onPress={handleOpenDebtSheet} accessibilityRole="button" accessibilityLabel="Add a debt to track">
                   <Plus size={13} color="#9CA3AF" />
                   <Text style={styles.importBtnText}>Debt</Text>
                 </Pressable>
@@ -3064,7 +3075,7 @@ export default function DashboardScreen() {
             {/* Bottom Grid (Budget, Wallet, Locked, Goals, Activity) */}
             <View style={styles.grid}>
               {/* Monthly Budget Card — tappable to edit */}
-              <Pressable style={[styles.card, styles.cardHalf]} onPress={() => setBudgetModalVisible(true)} accessible={true} accessibilityRole="button" accessibilityLabel={`${translateUiString('Monthly budget to spend:')} ${formatMoney(data.monthlyBudget, currencyCode)}${data.savingsMonthlyBudget > 0 ? `${translateUiString(', plus ')}${formatMoney(data.savingsMonthlyBudget, currencyCode)}${translateUiString(' set aside to savings')}` : ''}${translateUiString('. Tap to edit')}`}>
+              <Pressable ph-label="home.budget-card" style={[styles.card, styles.cardHalf]} onPress={() => setBudgetModalVisible(true)} accessible={true} accessibilityRole="button" accessibilityLabel={`${translateUiString('Monthly budget to spend:')} ${formatMoney(data.monthlyBudget, currencyCode)}${data.savingsMonthlyBudget > 0 ? `${translateUiString(', plus ')}${formatMoney(data.savingsMonthlyBudget, currencyCode)}${translateUiString(' set aside to savings')}` : ''}${translateUiString('. Tap to edit')}`}>
                 <View style={styles.cardHeader}>
                   <Coins color="#10B981" size={24} strokeWidth={1.5} />
                   <Text style={styles.cardTitle}>Budget</Text>
@@ -3082,7 +3093,7 @@ export default function DashboardScreen() {
               </Pressable>
 
               {/* The total opens all accounts; each balance is edited separately. */}
-              <Pressable style={[styles.card, styles.cardHalf]} onPress={() => router.push('/connected-accounts')} accessible={true} accessibilityRole="button" accessibilityLabel={`${translateUiString('Total balance:')} ${formatMoney(data.totalBalance, currencyCode)}${translateUiString('. View accounts')}`}>
+              <Pressable ph-label="home.balance-card" style={[styles.card, styles.cardHalf]} onPress={() => router.push('/connected-accounts')} accessible={true} accessibilityRole="button" accessibilityLabel={`${translateUiString('Total balance:')} ${formatMoney(data.totalBalance, currencyCode)}${translateUiString('. View accounts')}`}>
                 <View style={styles.cardHeader}>
                   <Wallet color="#10B981" size={24} strokeWidth={1.5} />
                   <Text style={styles.cardTitle}>Total Balance</Text>
@@ -3102,7 +3113,7 @@ export default function DashboardScreen() {
                   pots are back in nav OR the user already has money locked in
                   one — never hide money a user can see nowhere else. */}
               {(isFeatureInNav('pots') || data.totalLocked > 0) ? (
-                <Pressable style={[styles.card, styles.cardHalf]} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/spending'); }} accessible={true} accessibilityRole="button" accessibilityLabel={`${translateUiString('Locked in pots:')} ${formatMoney(data.totalLocked, currencyCode)}${translateUiString('. Tap to view pots')}`}>
+                <Pressable ph-label="home.pots-card" style={[styles.card, styles.cardHalf]} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/spending'); }} accessible={true} accessibilityRole="button" accessibilityLabel={`${translateUiString('Locked in pots:')} ${formatMoney(data.totalLocked, currencyCode)}${translateUiString('. Tap to view pots')}`}>
                   <View style={styles.cardHeader}>
                     <Lock color="#10B981" size={24} strokeWidth={1.5} />
                     <Text style={styles.cardTitle}>In Pots</Text>
@@ -3115,7 +3126,7 @@ export default function DashboardScreen() {
               ) : null}
 
               {/* Goals Card — tappable to navigate to Goals */}
-              <Pressable style={[styles.card, styles.cardHalf]} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/goals'); }} accessible={true} accessibilityRole="button" accessibilityLabel={goals.length > 0 ? `Goals: ${goals[0].name} at ${goals[0].percentage.toFixed(0)}%` : 'Goals: No goals yet. Tap to create one'}>
+              <Pressable ph-label="home.goals-card" style={[styles.card, styles.cardHalf]} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/goals'); }} accessible={true} accessibilityRole="button" accessibilityLabel={goals.length > 0 ? `Goals: ${goals[0].name} at ${goals[0].percentage.toFixed(0)}%` : 'Goals: No goals yet. Tap to create one'}>
                 <View style={styles.cardHeader}>
                   <Target color="#10B981" size={24} strokeWidth={1.5} />
                   <Text style={styles.cardTitle}>Goals</Text>
@@ -3140,6 +3151,7 @@ export default function DashboardScreen() {
 
               {/* Activity Card — tappable to view activity */}
               <Pressable
+                ph-label="home.activity-card"
                 style={[styles.card, styles.cardHalf]}
                 onPress={() => setActivityModalVisible(true)}
                 accessible={true}
@@ -3199,6 +3211,7 @@ export default function DashboardScreen() {
                   compact={true}
                 />
                 <Pressable
+                  ph-label="home.bills"
                   onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/obligations' as Href); }}
                   style={styles.seeAllBillsLink}
                   accessibilityRole="button"
@@ -3223,12 +3236,13 @@ export default function DashboardScreen() {
                   while moneyPersonality is out of nav (lib/featureGates); the
                   screen itself still works for anyone who reaches it. */}
               {isFeatureInNav('moneyPersonality') ? (
-                <MoneyProfileTile onPress={handleOpenMoneyProfile} />
+                <MoneyProfileTile ph-label="home.money-profile" onPress={handleOpenMoneyProfile} />
               ) : null}
             </View>
 
             {isGiveawayEnabled() && giveawayStatus?.active ? (
               <GiveawayHomeCard
+                ph-label="home.giveaway"
                 status={giveawayStatus}
                 onPress={handleGiveawayOpenHub}
                 onPickColour={() => {
@@ -3248,6 +3262,7 @@ export default function DashboardScreen() {
               is then the one primary action, with "Add a spend" right under it. */}
           {!editMode && !planCheckInDue && (
             <Pressable
+              ph-label="home.add-expense"
               style={styles.fab}
               onPress={() => {
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
@@ -3791,6 +3806,7 @@ function CardAlertBanner(props: {
 
   return (
     <Pressable
+      ph-label="home.card-alert"
       onPress={() => onViewCard(alert.bank_account_id)}
       style={[
         styles.alertCard,
@@ -3809,6 +3825,7 @@ function CardAlertBanner(props: {
           </Text>
         </View>
         <Pressable
+          ph-label="home.card-alert-dismiss"
           onPress={handleDismiss}
           hitSlop={10}
           style={styles.alertDismissBtn}
