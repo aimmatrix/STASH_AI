@@ -34,6 +34,9 @@ effects race; Money Scan can be pushed over the join-split screen after the
 split code was already erased, so closing the app from Money Scan loses the
 invite. Fix: serialise dashboard handoff destinations and keep each invite code
 until its join screen has handled it. Ship it (OTA) before the site step.
+(1 Oct: the site goes live first with codes switched off, because the
+`web_audits` migration is held. This fix therefore gates the migration, not the site;
+see the go-live plan in `docs/deploy/web-audit-2026-09-30.md`.)
 Also open: `lib/webAudit` `consumeInFlight` stays latched for the session
 during a truly stalled claim (next cold start recovers).
 
