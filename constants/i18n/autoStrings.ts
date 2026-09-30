@@ -69,6 +69,7 @@ import { WHISPER_TRANSLATIONS } from './whisperStrings';
 import { ATLAS_ACTION_TRANSLATIONS } from './atlasActionStrings';
 import { PRO_UPSELL_TRANSLATIONS } from './proUpsellStrings';
 import { AUDIT_TRANSLATIONS } from './auditStrings';
+import { ATLAS_WAIT_TRANSLATIONS } from './atlasWaitStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -280,6 +281,10 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // upgrade card, score parts and their notes, grade/severity words, payday
     // banner amount templates, error-card messages.
     Object.assign(table, AUDIT_TRANSLATIONS[code]);
+    // Atlas / Solon chat "Stop waiting" button, hint and stopped notice
+    // (2026-09-30). Deliberately not the generic "Cancel request", which means
+    // withdrawing a friend request.
+    Object.assign(table, ATLAS_WAIT_TRANSLATIONS[code]);
     return table;
 }
 

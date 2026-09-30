@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { throwIfRequestCancelled } from './requestCancellation';
 
 type InvokeOptions = Parameters<typeof supabase.functions.invoke>[1];
 
@@ -70,7 +71,9 @@ export async function invokeAuthedFunction<T = any>(
     name: string,
     options: InvokeOptions = {},
 ) {
+    throwIfRequestCancelled(options.signal);
     const authHeaders = await getFunctionAuthHeaders();
+    throwIfRequestCancelled(options.signal);
 
     return supabase.functions.invoke<T>(name, {
         ...options,

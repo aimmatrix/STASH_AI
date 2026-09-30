@@ -10,6 +10,7 @@ import type { CurrencyCode } from '../constants/Currencies';
 import { SUPPORTED_CURRENCIES, currencyFractionDigits, currencyMinorUnitFactor } from '../constants/Currencies';
 import { formatBalance } from './banking/trueLayer';
 import { invokeAuthedFunction } from './functionAuth';
+import { throwIfRequestCancelled } from './requestCancellation';
 import { monthlyAmountOf } from './subscriptionMath';
 import { sanitizeNextStep, sanitizeSubscriptionAlternatives, type SubscriptionAlternative } from './subscriptionAuditParse';
 import { overdraftMonthlyCostMinor } from './overdraftCost';
@@ -113,10 +114,13 @@ function mapProxyHttpError(
  * single source of truth so the two never drift. invokeGeminiProxy below is
  * a thin wrapper over this that stays byte-identical to its old behavior.
  */
-export async function invokeGeminiProxyRaw(action: string, payload: object): Promise<{ result: string; data: any }> {
+export async function invokeGeminiProxyRaw(action: string, payload: object, signal?: AbortSignal): Promise<{ result: string; data: any }> {
+    throwIfRequestCancelled(signal);
     const { data, error } = await invokeAuthedFunction('gemini-proxy', {
         body: { action, payload },
+        ...(signal ? { signal } : {}),
     });
+    throwIfRequestCancelled(signal);
     if (error) {
         if (error instanceof FunctionsHttpError) {
             const res = error.context as Response;
@@ -897,16 +901,21 @@ export function detectCurrencyQuery(msg: string): { from: string; to: string; am
  * Returns a formatted string to inject into Atlas context, or null on failure.
  */
 async function fetchLiveExchangeRate(
-    from: string, to: string, amount: number,
+    from: string, to: string, amount: number, signal?: AbortSignal,
 ): Promise<string | null> {
     try {
         const { data, error } = await invokeAuthedFunction('gemini-proxy', {
             body: { action: 'fetch_exchange_rate', payload: { from, to, amount } },
+            ...(signal ? { signal } : {}),
         });
+        // A stopped wait is not a failed lookup: surface it instead of
+        // reporting the rate as missing.
+        throwIfRequestCancelled(signal);
         if (error || data?.error) return null;
         const r = JSON.parse(data.result as string);
         return `LIVE_EXCHANGE_RATE: ${r.amount} ${r.from} = ${r.converted} ${r.to} (rate: 1 ${r.from} = ${r.rate} ${r.to}, as of ${r.date})`;
-    } catch {
+    } catch (error) {
+        if ((error as { name?: string } | null)?.name === 'AbortError') throw error;
         return null;
     }
 }
@@ -1353,6 +1362,10 @@ export const getAtlasResponse = async (
     // Solon voice turn through the free-call gate (consume_solon_call) instead of
     // the Atlas daily cap, so a multi-turn call doesn't burn the 5/day quota.
     opts?: {
+        // Lets the caller stop waiting. Checked before every network hop; a
+        // stopped request throws AbortError, is never reported as a failure,
+        // and a reply that lands after the abort is discarded.
+        signal?: AbortSignal;
         voiceCall?: boolean;
         shoppingListId?: string;
         shoppingListSnapshot?: ShoppingListSnapshot;
@@ -1387,6 +1400,7 @@ export const getAtlasResponse = async (
         roastLevel?: RoastLevel;
     },
 ): Promise<AtlasReply> => {
+    throwIfRequestCancelled(opts?.signal);
     const cs = context.currency_symbol;
     // Money in contextJSON keeps the currency's own decimals (OMR has 3), so
     // the server never quotes a rounded baisa figure back (review MM-10).
@@ -1430,9 +1444,11 @@ export const getAtlasResponse = async (
     // data_incomplete_fields rather than silently answered around.
     const exchangeQuery = detectCurrencyQuery(userMessage);
     let exchangeRateNote: string | null = null;
+    throwIfRequestCancelled(opts?.signal);
     if (exchangeQuery) {
         exchangeRateNote = await fetchLiveExchangeRate(
             exchangeQuery.from, exchangeQuery.to, exchangeQuery.amount,
+            opts?.signal,
         );
         if (!exchangeRateNote) noteMissing('exchange_rate');
     }
@@ -1960,7 +1976,7 @@ export const getAtlasResponse = async (
             ...(opts?.voiceCall !== true ? { client_caps: [...ATLAS_CLIENT_CAPS] } : {}),
             // Telemetry only; the server never gates on it.
             client_build: currentClientBuild(),
-        });
+        }, opts?.signal);
 
         // Robustly extract JSON — handles code fences, leading/trailing text, and nested braces
         let jsonStr = raw.replace(/```json?\s*/g, '').replace(/```/g, '').trim();
@@ -2089,6 +2105,9 @@ export const getAtlasResponse = async (
             affordability_result: parsed.affordability_result ?? null,
         };
     } catch (error: any) {
+        // A stopped wait is the caller's decision, not a failure: no friendly
+        // error reply, no Sentry report.
+        throwIfRequestCancelled(opts?.signal);
         if (__DEV__) console.warn(`[${persona === 'solon' ? 'Solon' : 'Atlas'}] Error: ${error.message}`);
         const msg = error.message ?? '';
         // Quota is a control-flow signal the caller unwinds on, not a failure.

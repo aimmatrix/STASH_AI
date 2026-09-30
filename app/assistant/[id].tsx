@@ -47,6 +47,7 @@ import { QueuedAskFooter } from '../../components/chat/QueuedAskFooter';
 import { SolonVerdictBadge } from '../../components/chat/SolonVerdictBadge';
 import { NEW_CONVERSATION_INACTIVITY_MS, shouldResumeConversation, shouldSkipAdoptionReload, shouldWipeOnConversationChange, withOptimisticSend } from '../../lib/chatSession';
 import { AtlasResponse, getAtlasResponse, isAtlasErrorReply } from '../../lib/gemini_v2';
+import { runCancellableRequest, throwIfRequestCancelled } from '../../lib/requestCancellation';
 import { canUseAtlas, canUseSolonCall, getSubscriptionStatus, ensureStashProSync, canCreateNewConversation, formatTimeUntilReset } from '../../lib/subscription';
 import { Analytics, markActivatedOnce, track } from '../../lib/analytics';
 import { markFirstReadDone } from '../../lib/firstWins';
@@ -577,6 +578,16 @@ export default function Chat() {
     const composerRef = useRef<TextInput | null>(null);
     const [loading, setLoading] = useState(true);
     const [sending, setSending] = useState(false);
+    // "Stop waiting": the controller of the one Atlas/Solon reply in flight.
+    // Set only while the app is waiting on the reply, cleared the moment it
+    // arrives, so the button can never appear halfway through saving one.
+    const [cancellableRequest, setCancellableRequest] = useState<AbortController | null>(null);
+    const [cancelledRequestConversationId, setCancelledRequestConversationId] = useState<string | null>(null);
+    const activeRequestRef = useRef<AbortController | null>(null);
+    // Bumped on every send, so a quota re-read from an older send that lands
+    // late cannot overwrite the counter a newer send already set.
+    const requestVersionRef = useRef(0);
+    useEffect(() => () => { activeRequestRef.current?.abort(); }, []);
     const [context, setContext] = useState<FinancialContext | null>(null);
     // A4 — state (not just a ref) so the empty-state ListEmptyComponent
     // re-renders once the synthesized opener message has landed, instead of
@@ -2201,6 +2212,7 @@ export default function Chat() {
     // Core send logic — called both by sendMessage and the last-message confirm modal
     const executeSend = async (userMessage: string) => {
         if (!context) { isSendingRef.current = false; return; } // Guard against null context
+        const requestVersion = ++requestVersionRef.current;
         // Consume the roast flag SYNCHRONOUSLY on entry: this turn is (or isn't)
         // a roast, and the next one must not inherit it — even if this send
         // fails, times out, or the user navigates away mid-flight.
@@ -2210,6 +2222,7 @@ export default function Chat() {
         // request body omits roast_level entirely (server default = 3).
         const roastLevelForTurn: RoastLevel | undefined = roastTurn ? roastLevelRef.current : undefined;
         setSending(true);
+        setCancelledRequestConversationId(null);
         setInputText('');
 
         // A3 — snapshot the "generation" at send time. loadGenRef bumps on
@@ -2271,10 +2284,15 @@ export default function Chat() {
         }
         if (stillCurrent()) setMessages(prev => prev.map(m => (m.id === optimisticId ? savedUserMsg : m)));
 
+        const requestController = new AbortController();
+        activeRequestRef.current = requestController;
+        setCancellableRequest(requestController);
+
         const reconcileAtlasCounter = async () => {
             if (isPro === true) return;
             try {
                 const check = await canUseAtlas();
+                if (requestVersionRef.current !== requestVersion) return;
                 setAtlasResetAt(check.resetAt);
                 if (check.limit !== Infinity) {
                     setAtlasRemaining(Math.max(0, check.limit - check.used));
@@ -2317,40 +2335,40 @@ export default function Chat() {
                 history = history.slice(1);
             }
 
-            // The location service shares pending fixes and falls back only to
-            // a recent OS fix after checking permission on every send.
-            let nearbyForSend: NearbyCoords | null = null;
-            let nearbyOnForSend = false;
-            // nearbyEnabledRef (not state): this closure is captured by the
-            // sendMessage useCallback, so the state here can be a render stale.
-            if (nearbyEnabledRef.current && persona === 'atlas') {
-                // Pro guard: a device-persisted toggle can survive a Pro→free
-                // transition (or another account on the same device) — a free
-                // user's coords never leave the device unless the server says
-                // they have a free Nearby try left (nearbyFreeTryRef), which
-                // the server spends and re-checks itself.
-                // The captured isPro is trusted only when it's already true;
-                // null (entitlement still resolving — the fast-typer race) or a
-                // stale false get one cheap cached re-check, the same fix
-                // goal-chat's proForNearby got. sendMessage force-synced
-                // RevenueCat moments ago, so this hits the warm cache.
-                const proForNearby = isPro === true
-                    ? true
-                    : (await getSubscriptionStatus().catch(() => ({ isPro: false }))).isPro;
-                if (proForNearby === true || nearbyFreeTryRef.current) {
-                    nearbyOnForSend = true;
-                    nearbyForSend = await getNearbyCoords();
+            const atlasResponse = await runCancellableRequest(async (signal) => {
+                // The location service shares pending fixes and falls back only to
+                // a recent OS fix after checking permission on every send.
+                let nearbyForSend: NearbyCoords | null = null;
+                let nearbyOnForSend = false;
+                // nearbyEnabledRef (not state): this closure is captured by the
+                // sendMessage useCallback, so the state here can be a render stale.
+                if (nearbyEnabledRef.current && persona === 'atlas') {
+                    // Pro guard: a device-persisted toggle can survive a Pro→free
+                    // transition (or another account on the same device) — a free
+                    // user's coords never leave the device unless the server says
+                    // they have a free Nearby try left (nearbyFreeTryRef), which
+                    // the server spends and re-checks itself.
+                    // The captured isPro is trusted only when it's already true;
+                    // null (entitlement still resolving — the fast-typer race) or a
+                    // stale false get one cheap cached re-check, the same fix
+                    // goal-chat's proForNearby got. sendMessage force-synced
+                    // RevenueCat moments ago, so this hits the warm cache.
+                    const proForNearby = isPro === true
+                        ? true
+                        : (await getSubscriptionStatus().catch(() => ({ isPro: false }))).isPro;
+                    throwIfRequestCancelled(signal);
+                    if (proForNearby === true || nearbyFreeTryRef.current) {
+                        nearbyOnForSend = true;
+                        nearbyForSend = await getNearbyCoords();
+                    }
                 }
-            }
 
-            const shoppingListSnapshot = persona === 'atlas' && user?.id
-                ? await localShoppingAtlasSnapshot(user.id, shoppingListRef.current)
-                : undefined;
-            const atlasTimeoutPromise = new Promise<never>((_, reject) =>
-                setTimeout(() => reject(new Error('ATLAS_TIMEOUT')), 30000)
-            );
-            const atlasResponse = await Promise.race([
-                getAtlasResponse(
+                throwIfRequestCancelled(signal);
+                const shoppingListSnapshot = persona === 'atlas' && user?.id
+                    ? await localShoppingAtlasSnapshot(user.id, shoppingListRef.current)
+                    : undefined;
+                throwIfRequestCancelled(signal);
+                return getAtlasResponse(
                     history,
                     {
                         wallet_balance: context!.walletBalance,
@@ -2412,6 +2430,7 @@ export default function Chat() {
                     userMessage,
                     persona,
                     {
+                        signal,
                         shoppingListId: persona === 'atlas' ? shoppingListRef.current : undefined,
                         shoppingListSnapshot,
                         nearby: nearbyForSend,
@@ -2420,9 +2439,13 @@ export default function Chat() {
                         roastMode: roastTurn,
                         roastLevel: roastLevelForTurn,
                     },
-                ),
-                atlasTimeoutPromise,
-            ]);
+                );
+            }, requestController);
+            // Once the reply has arrived, commit it normally. Stopping the wait
+            // is offered only while waiting, never halfway through saving a reply.
+            throwIfRequestCancelled(requestController.signal);
+            setCancellableRequest(null);
+            activeRequestRef.current = null;
 
             // Don't persist transient error fallbacks — they clutter conversation history
             // and appear as stale messages on next reload.
@@ -2784,6 +2807,17 @@ export default function Chat() {
             await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
         } catch (error: any) {
+            if (error?.name === 'AbortError' && requestController.signal.aborted) {
+                // The user chose to stop waiting (or left the screen). Not a
+                // failure: no error bubble, nothing reported.
+                if (stillCurrent()) setCancelledRequestConversationId(convId);
+                // A request the server already accepted may still have used a
+                // chat or the free Nearby try. Read the real numbers rather
+                // than promising a refunded turn.
+                void reconcileAtlasCounter();
+                void refreshFreeTries();
+                return;
+            }
             if (__DEV__) console.error('Atlas send error:', error);
             if (error?.message === 'ATLAS_QUOTA') {
                 await reconcileAtlasCounter();
@@ -2819,6 +2853,8 @@ export default function Chat() {
             if (stillCurrent()) setMessages(prev => [localErrMsg, ...prev]);
             await reconcileAtlasCounter();
         } finally {
+            if (activeRequestRef.current === requestController) activeRequestRef.current = null;
+            setCancellableRequest(current => (current === requestController ? null : current));
             setSending(false);
             isSendingRef.current = false;
             if (newlyCreatedConvId && stillCurrent()) { adoptedConversationIdRef.current = newlyCreatedConvId; skipReloadConversationIdRef.current = newlyCreatedConvId; setCurrentConversationId(newlyCreatedConvId); setHasMoreOlder(false); }
@@ -4847,6 +4883,23 @@ export default function Chat() {
                 </Text>
             )}
             <View style={[styles.inputContainer, { paddingBottom: Math.max(insets.bottom, 10) + 8 }]}>
+            {!sending && cancelledRequestConversationId !== null && cancelledRequestConversationId === currentConversationId && (
+                <Text style={styles.stopWaitingNotice} accessibilityLiveRegion="polite" testID="atlas-stop-waiting-notice">
+                    {translateUiString('Stopped. You can ask again.')}
+                </Text>
+            )}
+            {sending && cancellableRequest && (
+                <Pressable
+                    style={styles.stopWaitingButton}
+                    onPress={() => cancellableRequest.abort()}
+                    accessibilityRole="button"
+                    accessibilityLabel={translateUiString('Stop waiting')}
+                    accessibilityHint={translateUiString('Stop waiting for this reply')}
+                    testID="atlas-stop-waiting"
+                >
+                    <Text style={styles.stopWaitingText}>{translateUiString('Stop waiting')}</Text>
+                </Pressable>
+            )}
             <View style={[styles.composerField, persona !== 'atlas' && styles.composerFieldNoPin]}>
                 {/* Atlas Nearby toggle — atlas persona only. Pro users toggle
                     live-location on/off; free users see a locked pin that opens
@@ -5632,6 +5685,21 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_400Regular',
         flexShrink: 1,
     },
+    // "Stop waiting": an outlined secondary action, at least 44pt tall, shown
+    // only while a reply is pending. The composer stays the primary surface.
+    stopWaitingButton: {
+        alignSelf: 'flex-start',
+        minHeight: 44,
+        justifyContent: 'center',
+        paddingHorizontal: 14,
+        paddingVertical: 10,
+        marginBottom: 8,
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: textTok.muted,
+    },
+    stopWaitingText: { color: textTok.primary, fontSize: 14, fontWeight: '600' },
+    stopWaitingNotice: { color: textTok.secondary, fontSize: 14, paddingVertical: 8 },
     // One field. No strip behind it: the composer is part of the surface.
     inputContainer: {
         paddingHorizontal: 16,
