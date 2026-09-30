@@ -122,12 +122,9 @@ export default function WebAuditScreen() {
         setProblem(null);
         let settleTimer: ReturnType<typeof setTimeout> | null = null;
         // Bounds the whole claim and handoff once the account is ready. When it
-        // fires the screen shows the retry dead end (never over a problem that
-        // is already showing) and this run is marked as timed out, which only
-        // changes what a late answer may do: see `open` below.
-        let timedOut = false;
+        // fires the screen shows the retry dead end, never over a problem that
+        // is already showing.
         const claimTimer = setTimeout(() => {
-            timedOut = true;
             if (mounted.current) setProblem((current) => current ?? 'retry');
         }, CLAIM_TIMEOUT_MS);
         void (async () => {
@@ -139,16 +136,16 @@ export default function WebAuditScreen() {
             const outcome = await consumePendingWebAudit({
                 // replace: Back from Money Scan must not land on this spinner.
                 open: (audit) => {
-                    // The answer came after this screen gave up. Open Money Scan
-                    // only if the person is still here waiting for it; if they
-                    // have left (unmounted, or another screen has focus) it would
-                    // replace whatever they are now looking at. Throwing, not
-                    // returning: consumePendingWebAudit counts a returned `open`
-                    // as handed over for the rest of the session (and would then
-                    // answer already_opened to every retry), while a throw keeps
-                    // the pending code and leaves it free to open again from the
-                    // dashboard or the next launch.
-                    if (timedOut && !(mounted.current && navigationRef.current.isFocused())) {
+                    // Whenever the answer lands (before the deadline or after it,
+                    // past the dead end), open Money Scan only if the person is
+                    // still here: mounted, and this screen has focus. If they
+                    // have left it would replace whatever they are now looking
+                    // at. Throwing, not returning: consumePendingWebAudit counts
+                    // a returned `open` as handed over for the rest of the
+                    // session (and would then answer already_opened to every
+                    // retry), while a throw keeps the pending code and leaves it
+                    // free to open again from the dashboard or the next launch.
+                    if (!(mounted.current && navigationRef.current.isFocused())) {
                         throw new Error('web audit screen is no longer waiting');
                     }
                     return openWebAuditInMoneyScan(audit, 'replace');

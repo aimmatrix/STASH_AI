@@ -365,6 +365,38 @@ describe('a claim that stalls after the account is ready', () => {
         expect(errorSpy).not.toHaveBeenCalled();
     });
 
+    it('does not navigate if the person leaves before the deadline and the claim lands afterwards', async () => {
+        const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+        const claim = stalledClaim();
+        const ui = render(<WebAuditScreen />);
+        await flush();
+        await act(async () => { jest.advanceTimersByTime(5_000); });
+        ui.unmount();
+
+        // Whenever it lands (before or past the 15 s mark) they are not here.
+        await act(async () => { jest.advanceTimersByTime(CLAIM_TIMEOUT); });
+        await act(async () => { await claim.settle(); });
+        await act(async () => { jest.advanceTimersByTime(5_000); });
+        expect(mockOpen).not.toHaveBeenCalled();
+        expect(mockReplace).not.toHaveBeenCalled();
+        // The throw reads as a failed handoff: the code is kept for a retry.
+        expect(mockClearPending).not.toHaveBeenCalled();
+        expect(errorSpy).not.toHaveBeenCalled();
+    });
+
+    it('does not navigate if another screen has focus when a claim lands before the deadline', async () => {
+        const claim = stalledClaim();
+        const ui = render(<WebAuditScreen />);
+        await flush();
+        await act(async () => { jest.advanceTimersByTime(5_000); });
+        expect(ui.getByText('Opening your money check…')).toBeTruthy();
+        mockFocused = false;
+
+        await act(async () => { await claim.settle(); });
+        expect(mockOpen).not.toHaveBeenCalled();
+        expect(mockClearPending).not.toHaveBeenCalled();
+    });
+
     it('a late not-found answer after the screen is gone does not throw or warn', async () => {
         const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
         const claim = stalledClaim();
