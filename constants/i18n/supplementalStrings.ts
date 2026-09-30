@@ -9,6 +9,11 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    // Home Friends tile: friend count + waiting requests (components/friends/friendsCopy.ts) — 2026-09-30
+    "{n} friends": "{n} من الأصدقاء",
+    "1 friend": "صديق واحد",
+    "{n} friend requests": "{n} من طلبات الصداقة",
+    "1 friend request": "طلب صداقة واحد",
     // Free tries: Atlas Nearby pin + map-mode pill (app/assistant/[id]) — 2026-09-28
     "1 free try": "تجربة مجانية واحدة",
     "Nearby recommendations, 1 free try": "توصيات قريبة، تجربة مجانية واحدة",
@@ -3301,6 +3306,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "أنت مدين بمبلغ {amount}",
   },
   "de": {
+    // Home Friends tile: friend count + waiting requests (components/friends/friendsCopy.ts) — 2026-09-30
+    "{n} friends": "{n} Freunde",
+    "1 friend": "1 Freund",
+    "{n} friend requests": "{n} Freundschaftsanfragen",
+    "1 friend request": "1 Freundschaftsanfrage",
     // Free tries: Atlas Nearby pin + map-mode pill (app/assistant/[id]) — 2026-09-28
     "1 free try": "1 Gratis-Versuch",
     "Nearby recommendations, 1 free try": "Empfehlungen in der Nähe, 1 Gratis-Versuch",
@@ -6598,6 +6608,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Du schuldest {amount}",
   },
   "fr": {
+    // Home Friends tile: friend count + waiting requests (components/friends/friendsCopy.ts) — 2026-09-30
+    "{n} friends": "{n} amis",
+    "1 friend": "1 ami",
+    "{n} friend requests": "{n} demandes d'ami",
+    "1 friend request": "1 demande d'ami",
     // Free tries: Atlas Nearby pin + map-mode pill (app/assistant/[id]) — 2026-09-28
     "1 free try": "1 essai gratuit",
     "Nearby recommendations, 1 free try": "Recommandations à proximité, 1 essai gratuit",
@@ -9896,6 +9911,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Tu dois {amount}",
   },
   "es": {
+    // Home Friends tile: friend count + waiting requests (components/friends/friendsCopy.ts) — 2026-09-30
+    "{n} friends": "{n} amigos",
+    "1 friend": "1 amigo",
+    "{n} friend requests": "{n} solicitudes de amistad",
+    "1 friend request": "1 solicitud de amistad",
     // Free tries: Atlas Nearby pin + map-mode pill (app/assistant/[id]) — 2026-09-28
     "1 free try": "1 prueba gratis",
     "Nearby recommendations, 1 free try": "Recomendaciones cercanas, 1 prueba gratis",
@@ -13194,6 +13214,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Debes {amount}",
   },
   "it": {
+    // Home Friends tile: friend count + waiting requests (components/friends/friendsCopy.ts) — 2026-09-30
+    "{n} friends": "{n} amici",
+    "1 friend": "1 amico",
+    "{n} friend requests": "{n} richieste di amicizia",
+    "1 friend request": "1 richiesta di amicizia",
     // Free tries: Atlas Nearby pin + map-mode pill (app/assistant/[id]) — 2026-09-28
     "1 free try": "1 prova gratuita",
     "Nearby recommendations, 1 free try": "Consigli nelle vicinanze, 1 prova gratuita",
@@ -16491,6 +16516,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Devi {amount}",
   },
   "nl": {
+    // Home Friends tile: friend count + waiting requests (components/friends/friendsCopy.ts) — 2026-09-30
+    "{n} friends": "{n} vrienden",
+    "1 friend": "1 vriend",
+    "{n} friend requests": "{n} vriendschapsverzoeken",
+    "1 friend request": "1 vriendschapsverzoek",
     // Free tries: Atlas Nearby pin + map-mode pill (app/assistant/[id]) — 2026-09-28
     "1 free try": "1 keer gratis",
     "Nearby recommendations, 1 free try": "Aanbevelingen in de buurt, 1 keer gratis",
@@ -19789,6 +19819,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Je moet {amount} betalen",
   },
   "tr": {
+    // Home Friends tile: friend count + waiting requests (components/friends/friendsCopy.ts) — 2026-09-30
+    "{n} friends": "{n} arkadaş",
+    "1 friend": "1 arkadaş",
+    "{n} friend requests": "{n} arkadaşlık isteği",
+    "1 friend request": "1 arkadaşlık isteği",
     // Free tries: Atlas Nearby pin + map-mode pill (app/assistant/[id]) — 2026-09-28
     "1 free try": "1 ücretsiz deneme",
     "Nearby recommendations, 1 free try": "Yakındaki öneriler, 1 ücretsiz deneme",

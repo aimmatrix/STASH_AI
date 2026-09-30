@@ -18,20 +18,41 @@
  */
 
 import * as Haptics from 'expo-haptics';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { ChevronRight, Users } from 'lucide-react-native';
 import React, { useCallback } from 'react';
 import { StyleSheet, View } from 'react-native';
+import { useFriends } from '../../hooks/useFriends';
 import { usePendingFriendRequestCount } from '../../hooks/usePendingFriendRequestCount';
 import { friendsRoute } from '../../lib/friendsTracking';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { Pressable } from '../Pressable';
 import { Text } from '../Text';
+import { friendsHomeCardCopy } from '../friends/friendsCopy';
 import { FriendRequestHomeCard } from './FriendRequestHomeCard';
 
-/** Grid tile. No count here: the request card already says someone is
- *  waiting, and "Friends 2" would read as "you have 2 friends". */
+// Same red as the Profile tab's request badge (app/(tabs)/_layout.tsx).
+const BADGE_RED = '#EF4444';
+
+/** Grid tile. Says how many friends you have ("3 friends", never a bare
+ *  number) and, when someone is waiting on you, a red dot on the icon plus a
+ *  green "1 friend request" line. Nothing is shown for a count that has not
+ *  loaded or is zero: the old line stays, so "0 friends" never flashes. */
 export function FriendsHomeCard() {
+    const { data, error, refresh } = useFriends();
+    const { count: pending, refresh: refreshPending } = usePendingFriendRequestCount();
+    // Removing a friend or withdrawing a request is a DELETE, which the
+    // filtered realtime feeds do not deliver, so both are re-read on every
+    // focus (Home can mount unfocused under a pushed Friends route).
+    useFocusEffect(useCallback(() => {
+        void refresh();
+        void refreshPending();
+    }, [refresh, refreshPending]));
+    const copy = friendsHomeCardCopy();
+    const friendCount = error ? 0 : data.friends.length;
+    const body = friendCount > 0 ? copy.friendCount(friendCount) : copy.emptyBody;
+    const requests = pending > 0 ? copy.requestCount(pending) : null;
+
     const openFriends = useCallback(() => {
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => { });
         router.push(friendsRoute('home') as never);
@@ -42,15 +63,23 @@ export function FriendsHomeCard() {
             style={styles.card}
             onPress={openFriends}
             accessibilityRole="button"
-            accessibilityLabel={`${translateUiString('Friends')}, ${translateUiString('Split bills & share goals')}`}
+            accessibilityLabel={[translateUiString('Friends'), body, requests].filter(Boolean).join(', ')}
             testID="home-friends-row"
         >
             <View style={styles.header}>
-                <Users color="#10B981" size={24} strokeWidth={1.5} />
+                <View>
+                    <Users color="#10B981" size={24} strokeWidth={1.5} />
+                    {requests ? (
+                        <View style={styles.badge} testID="home-friends-badge">
+                            <Text style={styles.badgeText}>{pending > 9 ? '9+' : String(pending)}</Text>
+                        </View>
+                    ) : null}
+                </View>
                 <Text style={styles.title}>Friends</Text>
                 <ChevronRight size={12} color="#4B5563" style={{ marginLeft: 'auto' }} />
             </View>
-            <Text style={styles.body} numberOfLines={2}>Split bills & share goals</Text>
+            <Text style={styles.body} numberOfLines={2}>{body}</Text>
+            {requests ? <Text style={styles.requests} numberOfLines={1}>{requests}</Text> : null}
         </Pressable>
     );
 }
@@ -83,6 +112,32 @@ const styles = StyleSheet.create({
         color: '#FFFFFF',
         fontWeight: '600',
         fontFamily: 'Inter_600SemiBold',
+    },
+    badge: {
+        position: 'absolute',
+        top: -6,
+        right: -8,
+        minWidth: 16,
+        height: 16,
+        borderRadius: 8,
+        paddingHorizontal: 4,
+        backgroundColor: BADGE_RED,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    badgeText: {
+        fontSize: 10,
+        lineHeight: 12,
+        color: '#FFFFFF',
+        fontWeight: '700',
+        fontFamily: 'Inter_700Bold',
+    },
+    requests: {
+        marginTop: 6,
+        fontSize: 12,
+        color: '#10B981',
+        fontFamily: 'Inter_600SemiBold',
+        lineHeight: 17,
     },
     body: {
         fontSize: 12,
