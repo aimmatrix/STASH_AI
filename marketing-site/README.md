@@ -129,3 +129,16 @@ routing is managed separately from the Stash AI website domain.
 
 The marketing pages use the production Apple app ID `6760971684`. The Google
 Play URL uses `com.ammadd04.stashai` and will work when that listing is public.
+
+**Branch `site/google-play-live-v2`** (= `site/web-audit-live` plus the Play
+change) live-links the Play Store badges/CTAs across every page (index, join,
+invite-friend, invite-goal, reset-password, audit) in place of the previous
+"coming soon" placeholders. On the invite pages and the money check, an
+Android visitor who doesn't have the app is sent to the Play listing (as iOS is
+sent to the App Store); desktop visitors are never bounced. It supersedes
+`site/google-play-live`, which was cut from an older base and would wipe the
+money-check page and the invite-page fixes if it were ever deployed. The Play
+listing is not public yet, so its store page 404s until Google approves it, and
+this branch must NOT be deployed until
+`https://play.google.com/store/apps/details?id=com.ammadd04.stashai` returns
+200. Verify that before merging/deploying.
