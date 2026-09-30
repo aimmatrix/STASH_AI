@@ -51,6 +51,7 @@ import {
     REMINDER_TOP_UP_BELOW,
     REMINDER_WINDOW_DAYS,
     cancelTodaysLoggingReminder,
+    enableReminderFromPrompt,
     ensureDefaultLoggingReminder,
     loadLoggingReminder,
     reminderSlots,
@@ -274,6 +275,24 @@ describe('cancelTodaysLoggingReminder', () => {
     it('cancels only today’s slot for this user', async () => {
         await cancelTodaysLoggingReminder('a');
         expect(cancel.mock.calls).toEqual([[`daily-log:a:${TODAY}`]]);
+    });
+
+    it('uses the time the sheet showed over the stored one', async () => {
+        storage['logging-reminder:v1:a'] = JSON.stringify({ enabled: false, hour: 7, minute: 15 });
+        await expect(enableReminderFromPrompt('a', { hour: 21, minute: 0 })).resolves.toBe(true);
+        expect(await loadLoggingReminder('a')).toEqual({ enabled: true, hour: 21, minute: 0, source: 'settings' });
+        expect(requests()[0].trigger).toEqual({ type: 'date', date: new Date(2026, 8, 28, 21, 0) });
+    });
+
+    it('when scheduling fails, still stores the preference so the next Home focus schedules it', async () => {
+        schedule.mockRejectedValueOnce(new Error('OS refused'));
+        await expect(enableReminderFromPrompt('a', { hour: 19, minute: 45 })).resolves.toBe(false);
+        expect(await loadLoggingReminder('a')).toEqual({ enabled: true, hour: 19, minute: 45, source: 'settings' });
+        expect(requestPerms).not.toHaveBeenCalled();
+        schedule.mockClear();
+        await restoreLoggingReminder('a');
+        expect(requests()).toHaveLength(REMINDER_WINDOW_DAYS);
+        expect(requests()[0].trigger).toEqual({ type: 'date', date: new Date(2026, 8, 28, 19, 45) });
     });
 
     it('never throws', async () => {
@@ -644,5 +663,74 @@ describe('the reminder promises only what every tap delivers', () => {
             const src = require('fs').readFileSync(require('path').join(__dirname, '../lib/loggingReminder.ts'), 'utf8') as string;
             expect(src).not.toMatch(/isProUser|\.\/subscription/);
         });
+    });
+});
+
+// The pre-prompt's button says "Remind me at 8:30pm": once the device can
+// deliver, that must be true for an account past its first days too.
+describe('enableReminderFromPrompt', () => {
+    it('with nothing stored and permission granted, turns the reminder on at 20:30', async () => {
+        await expect(enableReminderFromPrompt('a')).resolves.toBe(true);
+        expect(await loadLoggingReminder('a')).toEqual({ enabled: true, hour: 20, minute: 30, source: 'settings' });
+        expect(requests()).toHaveLength(REMINDER_WINDOW_DAYS);
+        expect(requests()[0].trigger).toEqual({ type: 'date', date: new Date(2026, 8, 28, 20, 30) });
+        // The OS prompt was just answered: this never asks again.
+        expect(requestPerms).not.toHaveBeenCalled();
+    });
+
+    it('keeps the stored time and switches a reminder that was stored off back on', async () => {
+        storage['logging-reminder:v1:a'] = JSON.stringify({ enabled: false, hour: 7, minute: 15 });
+        await expect(enableReminderFromPrompt('a')).resolves.toBe(true);
+        expect(await loadLoggingReminder('a')).toEqual({ enabled: true, hour: 7, minute: 15, source: 'settings' });
+        expect(requests()[0].trigger).toEqual({ type: 'date', date: new Date(2026, 8, 29, 7, 15) });
+    });
+
+    it('saves nothing when the device cannot deliver', async () => {
+        for (const state of [DENIED, NONE]) {
+            getPerms.mockResolvedValue(state);
+            await expect(enableReminderFromPrompt('a')).resolves.toBe(false);
+        }
+        expect(await loadLoggingReminder('a')).toBeNull();
+        expect(schedule).not.toHaveBeenCalled();
+        expect(requestPerms).not.toHaveBeenCalled();
+    });
+
+    it('stores the preference before scheduling, so an app killed mid-schedule loses nothing', async () => {
+        // Each "process" gets its own module instances (the hung schedule's
+        // queue is module state); both share the mocked AsyncStorage.
+        const boot = () => {
+            let mod!: typeof import('../lib/loggingReminder');
+            let notifications!: typeof Notifications;
+            let checkIns!: { fetchLastCheckInAt: jest.Mock };
+            jest.isolateModules(() => {
+                mod = require('../lib/loggingReminder');
+                notifications = require('expo-notifications');
+                checkIns = require('../lib/balanceCheckIn');
+            });
+            (notifications.getPermissionsAsync as jest.Mock).mockResolvedValue(FULL);
+            return { mod, notifications, checkIns };
+        };
+
+        // Scheduling waits on a server read that never answers (the app is killed).
+        const killed = boot();
+        killed.checkIns.fetchLastCheckInAt.mockReturnValueOnce(new Promise(() => {}));
+        void killed.mod.enableReminderFromPrompt('a', { hour: 18, minute: 5 });
+        await new Promise(resolve => setImmediate(resolve));
+        expect(killed.notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
+        expect(await loadLoggingReminder('a')).toEqual({ enabled: true, hour: 18, minute: 5, source: 'settings' });
+
+        // The next launch restores from what was stored.
+        const relaunched = boot();
+        await relaunched.mod.restoreLoggingReminder('a');
+        const made = (relaunched.notifications.scheduleNotificationAsync as jest.Mock).mock.calls.map(call => call[0] as ScheduleRequest);
+        expect(made).toHaveLength(REMINDER_WINDOW_DAYS);
+        expect(made[0].trigger).toEqual({ type: 'date', date: new Date(2026, 8, 28, 18, 5) });
+    });
+
+    it('never throws', async () => {
+        schedule.mockRejectedValueOnce(new Error('OS refused'));
+        await expect(enableReminderFromPrompt('a')).resolves.toBe(false);
+        getPerms.mockRejectedValueOnce(new Error('no permissions module'));
+        await expect(enableReminderFromPrompt('a')).resolves.toBe(false);
     });
 });

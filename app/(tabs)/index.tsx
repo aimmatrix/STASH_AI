@@ -1,6 +1,6 @@
 import { ShoppingListsCard } from '../../components/ShoppingListsCard';
 import { requestBalanceCheckInOpen } from '../../lib/balanceCheckInEvents';
-import { syncLoggingReminderOnHome } from '../../lib/loggingReminder';
+import { enableReminderFromPrompt, syncLoggingReminderOnHome } from '../../lib/loggingReminder';
 import { isGoalPastDue } from '../../lib/goalDeadlines';
 import type { RunwayState } from '../../lib/runway';
 import { withDeadline } from '../../lib/withDeadline';
@@ -1267,7 +1267,7 @@ export default function DashboardScreen() {
     if (user?.id) void clearSampleSubscriptionsIfReal(user.id);
   }, [user]);
 
-  const handleNotifEnable = useCallback(async () => {
+  const handleNotifEnable = useCallback(async (time?: { hour: number; minute: number }) => {
     setNotifPromptVisible(false);
     try { track('notif_preprompt_action', { action: 'enable' }); } catch { /* best-effort */ }
     await recordPrepromptShown();
@@ -1282,6 +1282,11 @@ export default function DashboardScreen() {
     if (canDeliver(state)) {
       registerPushToken(user.id).catch(() => {});
       rescheduleSavedIncomeNotification(user.id).catch(() => {});
+      // The prompt's button said "Remind me at …": make that true, even for an
+      // account past its first days (the daily reminder is otherwise never created there).
+      // Not awaited: the helper stores the preference first and never throws, and
+      // its scheduling must not delay the profile sync below.
+      void enableReminderFromPrompt(user.id, time);
     }
     void syncNotificationStateToProfile(user.id);
   }, [user?.id]);
