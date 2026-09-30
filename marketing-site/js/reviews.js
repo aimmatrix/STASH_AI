@@ -10,10 +10,10 @@
  *   cards use [data-f="stars|title|text|author|date|link"]
  *
  * Reviews are shown as published, including their real star rating (we never
- * filter by stars). The owner's own review is left out: presenting it as a
- * customer review would be a fake review. For the same reason no aggregate
- * rating or rating count is shown anywhere: Apple's figures include the owner's
- * own rating. Everything from Apple goes in via textContent, never innerHTML.
+ * filter by stars). Reviews by our own team (EXCLUDED_AUTHORS) are left out,
+ * because they aren't customer reviews. No aggregate rating or rating count is
+ * shown anywhere: Apple's totals can't be filtered the way the cards are.
+ * Everything from Apple goes in via textContent, never innerHTML.
  */
 (function () {
   'use strict';
