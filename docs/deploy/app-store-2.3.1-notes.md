@@ -6,7 +6,18 @@ Paste into App Store Connect, on the version page for 2.3.1
 Build 141 was submitted on 30 Sep and removed from review the same day, so that
 2.3.1 could carry the safe-to-spend/Strategic Audit overhaul, the goal-priority
 fix, the two budget fixes and the Atlas "Stop waiting" control. Build 142 comes
-from branch `release/2.3.1-b142`.
+from branch `release/2.3.1-all`: `release/2.3.1-b142` (54ff34ff) plus the five
+pieces that were finished but unshipped on 30 Sep (web money-check app handoff,
+Activity row edit with the review queue removed, overdraft tile tap, username
+gate in-tree, invite link fixes) and the two Codex pass-1 fixes (a914b380).
+
+Server state when it was submitted (1 Oct, ~00:30 BST): gemini-proxy v172
+deployed from the b142 tree by the owner (booted clean, anon probe = own 401).
+cashflow-summary is still v50, held until the owner presses Release, because
+its pay-cycle rules change 2.3.0 users' server tile the moment it deploys.
+Migration `20260930150000_web_audits` and the `analyze-bank-statement` change
+are NOT applied/deployed; the app's "Have a code?" handoff stays dormant until
+the web-audit runbook (`docs/deploy/web-audit-2026-09-30.md`) is run.
 
 ## What's New in This Version
 
@@ -22,6 +33,8 @@ Try the Strategic Audit free once, plus a free try of Nearby, Money Scan and a S
 New daily balance check-in: tell Stash what's in your account and your safe-to-spend stays honest.
 
 Goal priority now means the same thing everywhere, new goals are quicker to set up, and Build from spending keeps the budget you already set.
+
+Tap any transaction in Activity to edit it, and the overdraft tile now opens the account it belongs to. Invite links work even if you open them signed out.
 
 Friends now live on Home, Atlas gives shorter answer-first replies, you can stop waiting on a slow reply, and lots of fixes.
 ```
