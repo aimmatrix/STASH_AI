@@ -1,13 +1,18 @@
 import * as Haptics from 'expo-haptics';
-import { Bell, X } from 'lucide-react-native';
-import React, { useEffect, useRef } from 'react';
-import { Animated, StyleSheet, View } from 'react-native';
+import React, { useEffect, useMemo, useRef } from 'react';
+import { Animated, PanResponder, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
+import { formatMoney, type CurrencyCode } from '../constants/Currencies';
+import { tf, TOAST_TITLE_BY_CYCLE } from '../lib/subscriptionPopup';
+import type { DetectedSubscription } from '../lib/subscriptionDetector';
 
 interface SubscriptionToastProps {
     visible: boolean;
     merchantName: string;
+    amount: number;
+    cycle: DetectedSubscription['suggestedCycle'];
+    currencyCode: string;
     onTap: () => void;
     onDismiss: () => void;
 }
@@ -15,6 +20,9 @@ interface SubscriptionToastProps {
 export function SubscriptionToast({
     visible,
     merchantName,
+    amount,
+    cycle,
+    currencyCode,
     onTap,
     onDismiss,
 }: SubscriptionToastProps) {
@@ -66,7 +74,28 @@ export function SubscriptionToast({
         });
     };
 
+    // Swipe up to dismiss. Only claims the gesture once the finger has clearly
+    // moved up, so a plain tap still reaches the card's Pressable.
+    const dismissRef = useRef(handleDismiss);
+    dismissRef.current = handleDismiss;
+    const panResponder = useMemo(
+        () =>
+            PanResponder.create({
+                onMoveShouldSetPanResponder: (_e, g) => g.dy < -8 && Math.abs(g.dy) > Math.abs(g.dx),
+                onPanResponderRelease: (_e, g) => {
+                    if (g.dy < -20 || g.vy < -0.5) dismissRef.current();
+                },
+            }),
+        [],
+    );
+
     if (!visible) return null;
+
+    const title = tf(TOAST_TITLE_BY_CYCLE[cycle] ?? TOAST_TITLE_BY_CYCLE.monthly, {
+        '{merchant}': merchantName,
+        '{amount}': formatMoney(amount, currencyCode as CurrencyCode),
+    });
+    const initial = merchantName.trim().charAt(0).toUpperCase() || '?';
 
     return (
         <Animated.View
@@ -77,22 +106,24 @@ export function SubscriptionToast({
                     opacity: opacityAnim,
                 },
             ]}
+            {...panResponder.panHandlers}
         >
-            <Pressable style={styles.content} onPress={onTap}>
-                <View style={styles.iconContainer}>
-                    <Bell size={18} color="#10B981" />
+            <Pressable
+                style={styles.card}
+                onPress={onTap}
+                accessibilityRole="button"
+                accessibilityLabel={tf('Review {merchant} subscription', { '{merchant}': merchantName })}
+            >
+                <View style={styles.tile}>
+                    <Text style={styles.tileLetter} translate={false}>{initial}</Text>
                 </View>
                 <View style={styles.textContainer}>
-                    <Text style={styles.title}>New Subscription Detected?</Text>
-                    <Text style={styles.message} numberOfLines={2}>
-                        We noticed a recurring payment for{' '}
-                        <Text style={styles.merchant}>{merchantName}</Text>.
-                        {'\n'}Add to your Subscriptions tab?
-                    </Text>
+                    <Text style={styles.title} numberOfLines={1} translate={false}>{title}</Text>
+                    <Text style={styles.subtitle}>Looks like a subscription</Text>
                 </View>
-                <Pressable style={styles.closeButton} onPress={handleDismiss} hitSlop={12}>
-                    <X size={16} color="#666666" />
-                </Pressable>
+                <View style={styles.pill}>
+                    <Text style={styles.pillText}>Review</Text>
+                </View>
             </Pressable>
         </Animated.View>
     );
@@ -101,56 +132,66 @@ export function SubscriptionToast({
 const styles = StyleSheet.create({
     container: {
         position: 'absolute',
-        top: 60,
-        left: 16,
-        right: 16,
+        top: 56,
+        left: 12,
+        right: 12,
         zIndex: 9999,
     },
-    content: {
+    card: {
         flexDirection: 'row',
         alignItems: 'center',
-        backgroundColor: '#0A0A0A',
-        borderRadius: 16,
-        padding: 14,
-        gap: 12,
+        backgroundColor: '#1C1D21',
         borderWidth: 1,
-        borderColor: '#10B98130',
+        borderColor: '#2A2C31',
+        borderRadius: 18,
+        padding: 12,
+        paddingRight: 14,
+        gap: 12,
         shadowColor: '#000',
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.3,
-        shadowRadius: 12,
+        shadowOffset: { width: 0, height: 8 },
+        shadowOpacity: 0.35,
+        shadowRadius: 16,
         elevation: 8,
     },
-    iconContainer: {
-        width: 36,
-        height: 36,
-        borderRadius: 18,
-        backgroundColor: '#10B98115',
+    tile: {
+        width: 40,
+        height: 40,
+        borderRadius: 12,
+        backgroundColor: '#26282D',
         alignItems: 'center',
         justifyContent: 'center',
     },
-    textContainer: {
-        flex: 1,
-    },
-    title: {
-        fontSize: 13,
+    tileLetter: {
+        fontSize: 18,
         color: '#FFFFFF',
         fontWeight: '700',
         fontFamily: 'Inter_700Bold',
-        marginBottom: 2,
     },
-    message: {
-        fontSize: 12,
-        color: '#888888',
-        fontFamily: 'Inter_400Regular',
-        lineHeight: 16,
+    textContainer: {
+        flex: 1,
+        gap: 2,
     },
-    merchant: {
-        color: '#10B981',
+    title: {
+        fontSize: 15,
+        color: '#F5F5F4',
         fontWeight: '600',
         fontFamily: 'Inter_600SemiBold',
     },
-    closeButton: {
-        padding: 4,
+    subtitle: {
+        fontSize: 13,
+        color: '#A1A1AA',
+        fontFamily: 'Inter_400Regular',
+    },
+    pill: {
+        backgroundColor: '#10B981',
+        paddingVertical: 8,
+        paddingHorizontal: 14,
+        borderRadius: 999,
+    },
+    pillText: {
+        fontSize: 14,
+        color: '#0A0A0A',
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
     },
 });

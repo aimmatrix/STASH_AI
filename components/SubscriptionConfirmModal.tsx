@@ -12,11 +12,13 @@
 // tap, so the dashboard underneath looks normal and is dead. In-tree there is
 // no native window to orphan, and the overlay unmounts with the screen.
 //
-// Two surfaces convert, not one: the confirm card and the billing-day picker
-// that used to be a second transparent presenter nested inside the first.
-// They are now sibling overlays, the picker rendered last so it paints over
-// the card (ScreenOverlay gives both the same zIndex, so source order is what
-// stacks them).
+// Three surfaces convert, not one: the confirm sheet, the billing-day picker
+// and the "Repeats" (cycle) picker. The pickers used to be a second
+// transparent presenter nested inside the first. They are now sibling
+// overlays, rendered after the sheet so they paint over it (ScreenOverlay
+// gives all of them the same zIndex, so source order is what stacks them).
+// The sheet itself is anchored to the bottom of the overlay; the scrim above
+// it still dismisses.
 //
 // Deltas from the native modals they replaced:
 //
@@ -44,26 +46,36 @@
 //    is the more recent one and runs first, so Back closes the picker and
 //    leaves the card — the same one-layer-at-a-time unwind the nesting gave.
 //
-// The picker's `visible` is now ANDed with the card's: nesting used to
+// Each picker's `visible` is now ANDed with the card's: nesting used to
 // guarantee it could not outlive the card, and as a sibling it no longer
 // would if the card were hidden with the picker still open.
 //
-// No TextInput here (the only editable fields are a switch, chips and two
+// No TextInput here (the only editable fields are a switch and two
 // pickers), so nothing needs OverlayKeyboardAvoidingView, and the host wraps
 // this in no KeyboardAvoidingView of its own.
 import DateTimePicker from '@react-native-community/datetimepicker';
 import * as Haptics from 'expo-haptics';
-import { Calendar, Check, ChevronDown, CreditCard, Gift } from 'lucide-react-native';
+import { Check, ChevronRight } from 'lucide-react-native';
 import React, { useState } from 'react';
 import { ActivityIndicator, Alert, FlatList, Platform, StyleSheet, Switch, View } from 'react-native';
 import { Pressable } from './Pressable';
-import { ScreenOverlay } from './ScreenOverlay';
+import { ScreenOverlay, useScreenOverlaySafeInsets } from './ScreenOverlay';
 import { Text } from './Text';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import {
     confirmSubscription,
     DetectedSubscription,
 } from '../lib/subscriptionDetector';
+import { getNextBillingDate } from '../lib/nextBillingDate';
+import {
+    CYCLE_LABEL_BY_CYCLE,
+    CYCLE_PHRASE_BY_CYCLE,
+    formatDayMonth,
+    SUBSCRIPTION_CYCLES,
+    tf,
+    TRIAL_PHRASE_BY_CYCLE,
+    type SubscriptionCycle,
+} from '../lib/subscriptionPopup';
 
 interface SubscriptionConfirmModalProps {
     visible: boolean;
@@ -74,27 +86,63 @@ interface SubscriptionConfirmModalProps {
     onDismiss: () => void;
 }
 
-const CYCLE_OPTIONS: { label: string; value: 'weekly' | 'biweekly' | 'monthly' | 'yearly' }[] = [
-    { label: 'Weekly', value: 'weekly' },
-    { label: 'Bi-weekly', value: 'biweekly' },
-    { label: 'Monthly', value: 'monthly' },
-    { label: 'Yearly', value: 'yearly' },
-];
+const CHEVRON = '#6B6B73';
+
+/** Keeps the sheet's last button clear of the home indicator (overlay-space inset). */
+function SheetBottomSpacer() {
+    const insets = useScreenOverlaySafeInsets();
+    return <View style={{ height: Math.max(insets.bottom, 14) }} />;
+}
+
+interface RowProps {
+    label: string;
+    value?: string;
+    onPress?: () => void;
+    testID?: string;
+    first?: boolean;
+    right?: React.ReactNode;
+}
+
+/** One line of the grouped list. Tappable rows end in a chevron. */
+function Row({ label, value, onPress, testID, first, right }: RowProps) {
+    const content = (
+        <>
+            <Text style={styles.rowLabel}>{label}</Text>
+            <View style={styles.rowRight}>
+                {value !== undefined && <Text style={styles.rowValue} translate={false}>{value}</Text>}
+                {right}
+                {onPress && <ChevronRight size={16} color={CHEVRON} />}
+            </View>
+        </>
+    );
+    const rowStyle = [styles.row, !first && styles.rowSeparator];
+    if (!onPress) return <View style={rowStyle}>{content}</View>;
+    return (
+        <Pressable
+            style={({ pressed }) => [rowStyle, pressed && { opacity: 0.7 }]}
+            onPress={onPress}
+            testID={testID}
+            accessibilityRole="button"
+        >
+            {content}
+        </Pressable>
+    );
+}
 
 export function SubscriptionConfirmModal({
     visible,
     subscription,
-    currencySymbol,
     currencyCode,
     onConfirm,
     onDismiss,
 }: SubscriptionConfirmModalProps) {
     const [billingDay, setBillingDay] = useState(subscription?.estimatedBillingDay || 1);
-    const [cycle, setCycle] = useState<'weekly' | 'biweekly' | 'monthly' | 'yearly'>(
+    const [cycle, setCycle] = useState<SubscriptionCycle>(
         subscription?.suggestedCycle || 'monthly'
     );
     const [saving, setSaving] = useState(false);
     const [showDayPicker, setShowDayPicker] = useState(false);
+    const [showCyclePicker, setShowCyclePicker] = useState(false);
     const [isFreeTrial, setIsFreeTrial] = useState(false);
     const [trialEndDate, setTrialEndDate] = useState<Date>(() => {
         const d = new Date();
@@ -112,6 +160,8 @@ export function SubscriptionConfirmModal({
             fresh.setDate(fresh.getDate() + 7);
             setTrialEndDate(fresh);
             setShowTrialDatePicker(false);
+            setShowDayPicker(false);
+            setShowCyclePicker(false);
         }
     }, [subscription]);
 
@@ -129,12 +179,16 @@ export function SubscriptionConfirmModal({
             return;
         }
 
+        // The payment-day row is hidden during a trial: the first paid charge is
+        // the trial end, so later payments follow ITS day, not the detected one.
+        const effectiveBillingDay = isFreeTrial ? trialEndDate.getDate() : billingDay;
+
         setSaving(true);
         const success = await confirmSubscription(
             subscription.merchant,
             subscription.amount,
             subscription.category,
-            billingDay,
+            effectiveBillingDay,
             cycle,
             isFreeTrial ? trialEndDate : undefined,
             isFreeTrial
@@ -153,6 +207,15 @@ export function SubscriptionConfirmModal({
 
     if (!subscription) return null;
 
+    const amountText = formatMoney(subscription.amount, currencyCode as CurrencyCode);
+    const initial = subscription.merchant.trim().charAt(0).toUpperCase() || '?';
+    const cycleText = tf(CYCLE_PHRASE_BY_CYCLE[cycle]);
+    const trialEndText = formatDayMonth(trialEndDate);
+    const subline = isFreeTrial
+        ? tf(TRIAL_PHRASE_BY_CYCLE[cycle], { '{date}': trialEndText, '{amount}': amountText })
+        : cycleText;
+    const isMonthly = cycle === 'monthly';
+
     return (
         <>
         <ScreenOverlay
@@ -167,154 +230,92 @@ export function SubscriptionConfirmModal({
                 onPress={onDismiss}
                 testID="subscription-confirm-backdrop"
             >
-                <View style={styles.card} onStartShouldSetResponder={() => true}>
+                <View style={styles.sheet} onStartShouldSetResponder={() => true}>
+                    <View style={styles.grabber} />
 
                     {/* ── Header ── */}
                     <View style={styles.header}>
-                        <View style={styles.headerIconWrap}>
-                            <CreditCard size={16} color="#10B981" strokeWidth={2} />
+                        <View style={styles.bigTile}>
+                            <Text style={styles.bigTileLetter} translate={false}>{initial}</Text>
                         </View>
-                        <View style={styles.headerText}>
-                            <Text style={styles.headerEyebrow}>Recurring charge detected</Text>
-                            <Text style={styles.headerTitle}>Confirm Subscription</Text>
-                        </View>
-                    </View>
-
-                    {/* ── Merchant Hero Block ── */}
-                    <View style={styles.merchantBlock}>
-                        <View style={styles.merchantLeft}>
-                            <Text style={styles.merchantName}>{subscription.merchant}</Text>
-                            <View style={styles.categoryPill}>
-                                <Text style={styles.categoryPillText}>{subscription.category}</Text>
-                            </View>
-                        </View>
-                        <View style={styles.amountBlock}>
-                            <Text style={styles.amountText}>
-                                {formatMoney(subscription.amount, currencyCode as CurrencyCode)}
-                            </Text>
-                            <Text style={styles.amountSub}>per cycle</Text>
-                        </View>
-                    </View>
-
-                    {/* Occurrences note */}
-                    <View style={styles.occurrenceRow}>
-                        <View style={styles.occurrenceDot} />
-                        <Text style={styles.occurrenceText}>
-                            Seen {subscription.occurrences}× in the last 60 days
+                        <Text style={styles.merchantName} numberOfLines={1} translate={false}>
+                            {subscription.merchant}
+                        </Text>
+                        <Text style={styles.price} translate={isFreeTrial}>
+                            {isFreeTrial ? 'Free' : amountText}
+                        </Text>
+                        <Text style={styles.cycleText} translate={false}>{subline}</Text>
+                        <Text style={styles.paidLine} translate={false}>
+                            {tf('Paid {n} times in the last 2 months', { '{n}': String(subscription.occurrences) })}
                         </Text>
                     </View>
 
-                    <View style={styles.divider} />
-
-                    {/* ── Billing Day ── */}
-                    <View style={styles.field}>
-                        <Text style={styles.fieldLabel}>Billing Day</Text>
-                        <Pressable
-                            style={({ pressed }) => [styles.picker, pressed && { opacity: 0.8 }]}
-                            onPress={() => setShowDayPicker(true)}
-                            testID="subscription-confirm-day-trigger"
-                        >
-                            <View style={styles.pickerContent}>
-                                <Calendar size={15} color="#10B981" />
-                                <Text style={styles.pickerText}>
-                                    {getOrdinal(billingDay)} of each {cycle === 'monthly' ? 'month' : cycle === 'yearly' ? 'year' : 'period'}
-                                </Text>
-                            </View>
-                            <ChevronDown size={16} color="#6B7280" />
-                        </Pressable>
-                    </View>
-
-                    {/* ── Billing Cycle ── */}
-                    <View style={styles.field}>
-                        <Text style={styles.fieldLabel}>Billing Cycle</Text>
-                        <View style={styles.cycleRow}>
-                            {CYCLE_OPTIONS.map(opt => (
-                                <Pressable
-                                    key={opt.value}
-                                    style={[
-                                        styles.cycleChip,
-                                        cycle === opt.value && styles.cycleChipActive,
-                                    ]}
-                                    onPress={() => setCycle(opt.value)}
-                                    testID={`subscription-confirm-cycle-${opt.value}`}
-                                >
-                                    <Text
-                                        style={[
-                                            styles.cycleChipText,
-                                            cycle === opt.value && styles.cycleChipTextActive,
-                                        ]}
-                                    >
-                                        {opt.label}
-                                    </Text>
-                                </Pressable>
-                            ))}
-                        </View>
-                    </View>
-
-                    {/* ── Free Trial ── */}
-                    <View style={styles.trialCard}>
-                        <View style={styles.trialHeaderRow}>
-                            <View style={styles.trialHeaderLeft}>
-                                <Gift size={15} color="#10B981" />
-                                <View style={{ flex: 1 }}>
-                                    <Text style={styles.trialTitle}>Currently a free trial</Text>
-                                    <Text style={styles.trialHint}>
-                                        We'll remind you 3 days and 1 day before it ends.
-                                    </Text>
-                                </View>
-                            </View>
-                            <Switch
-                                testID="subscription-confirm-trial-switch"
-                                value={isFreeTrial}
-                                onValueChange={setIsFreeTrial}
-                                trackColor={{ false: '#1E2D42', true: '#10B981' }}
-                                thumbColor={Platform.OS === 'android' ? (isFreeTrial ? '#FFFFFF' : '#9CA3AF') : undefined}
+                    {/* ── Settings ── */}
+                    <View>
+                        <View style={styles.listCard}>
+                            <Row
+                                first
+                                label="Repeats"
+                                value={tf(CYCLE_LABEL_BY_CYCLE[cycle])}
+                                onPress={() => setShowCyclePicker(true)}
+                                testID="subscription-confirm-cycle-trigger"
                             />
-                        </View>
-
-                        {isFreeTrial && (
-                            <>
-                                <Pressable
-                                    style={styles.trialDateBtn}
+                            {/* Hidden while a trial is on: the save anchors on the trial end. */}
+                            {!isFreeTrial && (
+                                <Row
+                                    label={isMonthly ? 'Next payment' : 'Payment day'}
+                                    value={
+                                        isMonthly
+                                            ? formatDayMonth(getNextBillingDate(billingDay, 'monthly'))
+                                            : getOrdinal(billingDay)
+                                    }
+                                    onPress={() => setShowDayPicker(true)}
+                                    testID="subscription-confirm-day-trigger"
+                                />
+                            )}
+                            <Row
+                                label="It's a free trial"
+                                right={
+                                    <Switch
+                                        testID="subscription-confirm-trial-switch"
+                                        value={isFreeTrial}
+                                        onValueChange={(on) => {
+                                            setIsFreeTrial(on);
+                                            if (!on) setShowTrialDatePicker(false);
+                                        }}
+                                        trackColor={{ false: '#3A3C42', true: '#10B981' }}
+                                        thumbColor={Platform.OS === 'android' ? '#FFFFFF' : undefined}
+                                    />
+                                }
+                            />
+                            {isFreeTrial && (
+                                <Row
+                                    label="Trial ends"
+                                    value={trialEndText}
                                     onPress={() => setShowTrialDatePicker(v => !v)}
-                                >
-                                    <Calendar size={14} color="#10B981" />
-                                    <Text style={styles.trialDateText}>
-                                        Ends {trialEndDate.toLocaleDateString('en-GB', {
-                                            day: 'numeric',
-                                            month: 'short',
-                                            year: 'numeric',
-                                        })}
-                                    </Text>
-                                </Pressable>
-                                {showTrialDatePicker && (
-                                    <View style={styles.trialDatePickerContainer}>
-                                        <DateTimePicker
-                                            value={trialEndDate}
-                                            mode="date"
-                                            display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-                                            onChange={(_event, date) => {
-                                                if (Platform.OS === 'android') setShowTrialDatePicker(false);
-                                                if (date) setTrialEndDate(date);
-                                            }}
-                                            minimumDate={new Date()}
-                                            themeVariant="dark"
-                                        />
-                                    </View>
-                                )}
-                            </>
+                                    testID="subscription-confirm-trial-end-trigger"
+                                />
+                            )}
+                        </View>
+                        {isFreeTrial && showTrialDatePicker && (
+                            <View style={styles.trialDatePickerContainer}>
+                                <DateTimePicker
+                                    value={trialEndDate}
+                                    mode="date"
+                                    display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                                    onChange={(_event, date) => {
+                                        if (Platform.OS === 'android') setShowTrialDatePicker(false);
+                                        if (date) setTrialEndDate(date);
+                                    }}
+                                    minimumDate={new Date()}
+                                    themeVariant="dark"
+                                />
+                            </View>
                         )}
                     </View>
 
                     {/* ── Actions ── */}
                     <View style={styles.actions}>
-                        <Pressable
-                            style={({ pressed }) => [styles.cancelButton, pressed && { opacity: 0.75 }]}
-                            onPress={onDismiss}
-                            testID="subscription-confirm-dismiss"
-                        >
-                            <Text style={styles.cancelText}>Not Now</Text>
-                        </Pressable>
                         <Pressable
                             style={[styles.confirmButton, saving && styles.buttonDisabled]}
                             onPress={handleConfirm}
@@ -322,17 +323,68 @@ export function SubscriptionConfirmModal({
                             testID="subscription-confirm-submit"
                         >
                             {saving ? (
-                                <ActivityIndicator color="#000000" size="small" />
+                                <ActivityIndicator color="#0A0A0A" size="small" />
                             ) : (
-                                <Text style={styles.confirmText}>Add Subscription</Text>
+                                <Text style={styles.confirmText}>Add to subscriptions</Text>
                             )}
                         </Pressable>
+                        <Pressable
+                            style={({ pressed }) => [styles.cancelButton, pressed && { opacity: 0.6 }]}
+                            onPress={onDismiss}
+                            testID="subscription-confirm-dismiss"
+                        >
+                            <Text style={styles.cancelText}>Not now</Text>
+                        </Pressable>
                     </View>
+                    <SheetBottomSpacer />
                 </View>
             </Pressable>
         </ScreenOverlay>
 
-        {/* ── Billing-day picker ── rendered after the card so it paints over it. */}
+        {/* ── Repeats (cycle) picker ── rendered after the sheet so it paints over it. */}
+        <ScreenOverlay
+            visible={visible && showCyclePicker}
+            animationType="fade"
+            onRequestClose={() => setShowCyclePicker(false)}
+            testID="subscription-cycle-picker-overlay"
+        >
+                <Pressable
+                    style={styles.pickerOverlay}
+                    onPress={() => setShowCyclePicker(false)}
+                    testID="subscription-cycle-picker-backdrop"
+                >
+                    <View style={styles.dayPickerCard}>
+                        <Text style={styles.dayPickerTitle}>Repeats</Text>
+                        {SUBSCRIPTION_CYCLES.map((value) => (
+                            <Pressable
+                                key={value}
+                                style={({ pressed }) => [
+                                    styles.dayOption,
+                                    cycle === value && styles.dayOptionActive,
+                                    pressed && { opacity: 0.7 },
+                                ]}
+                                onPress={() => {
+                                    setCycle(value);
+                                    setShowCyclePicker(false);
+                                }}
+                                testID={`subscription-cycle-option-${value}`}
+                            >
+                                <Text style={[
+                                    styles.dayOptionText,
+                                    cycle === value && styles.dayOptionTextActive,
+                                ]}>
+                                    {CYCLE_LABEL_BY_CYCLE[value]}
+                                </Text>
+                                {cycle === value && (
+                                    <Check size={16} color="#10B981" />
+                                )}
+                            </Pressable>
+                        ))}
+                    </View>
+                </Pressable>
+        </ScreenOverlay>
+
+        {/* ── Billing-day picker ── rendered after the sheet so it paints over it. */}
         <ScreenOverlay
             visible={visible && showDayPicker}
             animationType="fade"
@@ -340,7 +392,7 @@ export function SubscriptionConfirmModal({
             testID="subscription-day-picker-overlay"
         >
                 <Pressable
-                    style={styles.overlay}
+                    style={styles.pickerOverlay}
                     onPress={() => setShowDayPicker(false)}
                     testID="subscription-day-picker-backdrop"
                 >
@@ -382,291 +434,158 @@ export function SubscriptionConfirmModal({
 }
 
 const styles = StyleSheet.create({
+    // Scrim for the sheet: the sheet hugs the bottom.
     overlay: {
+        flex: 1,
+        justifyContent: 'flex-end',
+        backgroundColor: 'rgba(0, 0, 0, 0.75)',
+    },
+    // Scrim for the small centred pickers.
+    pickerOverlay: {
         flex: 1,
         justifyContent: 'center',
         alignItems: 'center',
         backgroundColor: 'rgba(0, 0, 0, 0.75)',
     },
 
-    // ── Main Card ──
-    card: {
-        width: '88%',
-        backgroundColor: '#0E1520',
-        borderRadius: 22,
-        padding: 22,
-        borderWidth: 1,
-        borderColor: '#1E2D42',
+    // ── Sheet ──
+    sheet: {
+        backgroundColor: '#141518',
+        borderTopLeftRadius: 28,
+        borderTopRightRadius: 28,
+        borderTopWidth: 1,
+        borderTopColor: '#24262B',
+        paddingTop: 10,
+        paddingHorizontal: 20,
+        paddingBottom: 20,
+        gap: 24,
+    },
+    grabber: {
+        alignSelf: 'center',
+        width: 36,
+        height: 5,
+        borderRadius: 3,
+        backgroundColor: '#3A3C42',
     },
 
     // ── Header ──
     header: {
-        flexDirection: 'row',
         alignItems: 'center',
-        gap: 12,
-        marginBottom: 20,
     },
-    headerIconWrap: {
-        width: 38,
-        height: 38,
-        borderRadius: 11,
-        backgroundColor: 'rgba(16, 185, 129, 0.1)',
-        borderWidth: 1,
-        borderColor: 'rgba(16, 185, 129, 0.2)',
+    bigTile: {
+        width: 56,
+        height: 56,
+        borderRadius: 16,
+        backgroundColor: '#26282D',
         alignItems: 'center',
         justifyContent: 'center',
+        marginBottom: 12,
     },
-    headerText: {
-        gap: 2,
-    },
-    headerEyebrow: {
-        fontSize: 11,
-        color: '#6B7280',
-        fontFamily: 'Inter_500Medium',
-        textTransform: 'uppercase',
-        letterSpacing: 0.5,
-    },
-    headerTitle: {
-        fontSize: 16,
-        color: '#F9FAFB',
+    bigTileLetter: {
+        fontSize: 24,
+        color: '#FFFFFF',
         fontWeight: '700',
         fontFamily: 'Inter_700Bold',
-    },
-
-    // ── Merchant Block ──
-    merchantBlock: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'flex-start',
-        backgroundColor: '#131E2E',
-        borderRadius: 14,
-        padding: 16,
-        marginBottom: 12,
-        borderWidth: 1,
-        borderColor: '#1E2D42',
-    },
-    merchantLeft: {
-        flex: 1,
-        gap: 8,
     },
     merchantName: {
-        fontSize: 18,
-        color: '#F9FAFB',
-        fontWeight: '700',
-        fontFamily: 'Inter_700Bold',
-    },
-    categoryPill: {
-        alignSelf: 'flex-start',
-        backgroundColor: 'rgba(16, 185, 129, 0.1)',
-        borderRadius: 6,
-        paddingHorizontal: 8,
-        paddingVertical: 3,
-        borderWidth: 1,
-        borderColor: 'rgba(16, 185, 129, 0.18)',
-    },
-    categoryPillText: {
-        fontSize: 11,
-        color: '#10B981',
+        fontSize: 17,
+        color: '#F5F5F4',
+        fontWeight: '600',
         fontFamily: 'Inter_600SemiBold',
     },
-    amountBlock: {
-        alignItems: 'flex-end',
-    },
-    amountText: {
-        fontSize: 22,
-        color: '#10B981',
+    price: {
+        fontSize: 40,
+        color: '#F5F5F4',
         fontWeight: '700',
         fontFamily: 'Inter_700Bold',
-        letterSpacing: -0.5,
+        letterSpacing: -1,
+        marginTop: 4,
     },
-    amountSub: {
-        fontSize: 11,
-        color: '#6B7280',
+    cycleText: {
+        fontSize: 15,
+        color: '#A1A1AA',
         fontFamily: 'Inter_400Regular',
-        marginTop: 2,
+        textAlign: 'center',
     },
-
-    // ── Occurrences ──
-    occurrenceRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 7,
-        marginBottom: 18,
-        paddingHorizontal: 2,
-    },
-    occurrenceDot: {
-        width: 5,
-        height: 5,
-        borderRadius: 2.5,
-        backgroundColor: '#374151',
-    },
-    occurrenceText: {
-        fontSize: 12,
-        color: '#6B7280',
+    paidLine: {
+        fontSize: 13,
+        color: '#8B8B93',
         fontFamily: 'Inter_400Regular',
+        marginTop: 10,
     },
 
-    divider: {
-        height: 1,
-        backgroundColor: '#1E2D42',
-        marginBottom: 18,
+    // ── Grouped list ──
+    listCard: {
+        backgroundColor: '#1C1D21',
+        borderRadius: 16,
+        overflow: 'hidden',
     },
-
-    // ── Fields ──
-    field: {
-        marginBottom: 16,
-    },
-    fieldLabel: {
-        fontSize: 11,
-        color: '#6B7280',
-        fontFamily: 'Inter_600SemiBold',
-        marginBottom: 8,
-        textTransform: 'uppercase',
-        letterSpacing: 0.6,
-    },
-    picker: {
+    row: {
+        minHeight: 52,
+        paddingHorizontal: 16,
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
-        backgroundColor: '#131E2E',
-        borderRadius: 12,
-        padding: 13,
-        borderWidth: 1,
-        borderColor: '#1E2D42',
     },
-    pickerContent: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 8,
+    rowSeparator: {
+        borderTopWidth: StyleSheet.hairlineWidth,
+        borderTopColor: '#26282D',
     },
-    pickerText: {
-        fontSize: 14,
-        color: '#E5E7EB',
+    rowLabel: {
+        fontSize: 15,
+        color: '#F5F5F4',
         fontFamily: 'Inter_400Regular',
     },
-
-    // ── Cycle Chips ──
-    cycleRow: {
-        flexDirection: 'row',
-        gap: 8,
-    },
-    cycleChip: {
-        flex: 1,
-        paddingVertical: 11,
-        borderRadius: 10,
-        alignItems: 'center',
-        backgroundColor: '#131E2E',
-        borderWidth: 1,
-        borderColor: '#1E2D42',
-    },
-    cycleChipActive: {
-        backgroundColor: '#10B981',
-        borderColor: '#10B981',
-    },
-    cycleChipText: {
-        fontSize: 13,
-        color: '#6B7280',
-        fontFamily: 'Inter_600SemiBold',
-    },
-    cycleChipTextActive: {
-        color: '#000000',
-        fontWeight: '700',
-        fontFamily: 'Inter_700Bold',
-    },
-
-    // ── Free Trial ──
-    trialCard: {
-        backgroundColor: '#131E2E',
-        borderRadius: 12,
-        borderWidth: 1,
-        borderColor: '#1E2D42',
-        padding: 12,
-        gap: 10,
-        marginBottom: 14,
-    },
-    trialHeaderRow: {
+    rowRight: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 12,
+        gap: 6,
     },
-    trialHeaderLeft: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 10,
-        flex: 1,
-    },
-    trialTitle: {
-        fontSize: 13,
-        color: '#F3F4F6',
-        fontFamily: 'Inter_600SemiBold',
-        fontWeight: '600',
-    },
-    trialHint: {
-        fontSize: 11,
-        color: '#6B7280',
-        fontFamily: 'Inter_400Regular',
-        marginTop: 2,
-    },
-    trialDateBtn: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 8,
-        backgroundColor: '#0E1520',
-        borderRadius: 10,
-        borderWidth: 1,
-        borderColor: '#1E2D42',
-        paddingVertical: 10,
-        paddingHorizontal: 12,
-    },
-    trialDateText: {
-        fontSize: 13,
-        color: '#E5E7EB',
+    rowValue: {
+        fontSize: 15,
+        color: '#A1A1AA',
         fontFamily: 'Inter_400Regular',
     },
     trialDatePickerContainer: {
-        backgroundColor: '#0E1520',
-        borderRadius: 10,
+        marginTop: 8,
+        backgroundColor: '#1C1D21',
+        borderRadius: 16,
         overflow: 'hidden',
     },
 
     // ── Actions ──
     actions: {
-        flexDirection: 'row',
-        gap: 10,
-        marginTop: 6,
-    },
-    cancelButton: {
-        flex: 1,
-        paddingVertical: 14,
-        borderRadius: 12,
-        alignItems: 'center',
-        backgroundColor: '#131E2E',
-        borderWidth: 1,
-        borderColor: '#1E2D42',
-    },
-    cancelText: {
-        fontSize: 14,
-        color: '#9CA3AF',
-        fontFamily: 'Inter_600SemiBold',
+        gap: 4,
     },
     confirmButton: {
-        flex: 1.6,
-        paddingVertical: 14,
-        borderRadius: 12,
+        height: 54,
+        borderRadius: 16,
         alignItems: 'center',
+        justifyContent: 'center',
         backgroundColor: '#10B981',
     },
     buttonDisabled: {
         opacity: 0.6,
     },
     confirmText: {
-        fontSize: 14,
-        color: '#000000',
-        fontWeight: '700',
-        fontFamily: 'Inter_700Bold',
+        fontSize: 17,
+        color: '#0A0A0A',
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    cancelButton: {
+        height: 44,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    cancelText: {
+        fontSize: 15,
+        color: '#A1A1AA',
+        fontWeight: '500',
+        fontFamily: 'Inter_500Medium',
     },
 
-    // ── Day Picker ──
+    // ── Pickers ──
     dayPickerCard: {
         width: '75%',
         maxHeight: '60%',

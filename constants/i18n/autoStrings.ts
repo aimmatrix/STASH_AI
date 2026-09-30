@@ -59,6 +59,7 @@ import { REMINDER_TRANSLATIONS } from './reminderStrings';
 import { ONBOARDING_OFFER_TRANSLATIONS } from './onboardingOfferStrings';
 import { BALANCE_CHECKIN_TRANSLATIONS } from './balanceCheckInStrings';
 import { LOGGING_PASS_TRANSLATIONS } from './loggingPassStrings';
+import { SUBSCRIPTION_POPUP_TRANSLATIONS } from './subscriptionPopupStrings';
 import { PAYWALL_SIMPLE_TRANSLATIONS } from './paywallSimpleStrings';
 import { HOME_ACTIVATION_TRANSLATIONS } from './homeActivationStrings';
 import { OPEN_BANKING_HIDE_TRANSLATIONS } from './openBankingHideStrings';
@@ -247,6 +248,8 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // Launch logging pass (2026-09-28): optional name + "When" row, the logged
     // toast, Atlas's "Can I afford…" starter, the plan card's week count.
     Object.assign(table, LOGGING_PASS_TRANSLATIONS[code]);
+    // Subscription-detected banner and confirm sheet (2026-09-30).
+    Object.assign(table, SUBSCRIPTION_POPUP_TRANSLATIONS[code]);
     // Simple Stash Pro paywall (2026-09-28): benefit lines, plan rows, the
     // button and the one-line deal under it, the prices-didn't-load state.
     Object.assign(table, PAYWALL_SIMPLE_TRANSLATIONS[code]);
