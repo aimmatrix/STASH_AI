@@ -6,15 +6,14 @@
  * only ever REFRESHES that content, and any failure leaves the baked copy alone.
  *
  * Containers opt in with [data-reviews] (+ data-max="N" for how many cards):
- *   [data-rv="avg"]   average rating text, e.g. "5.0"
- *   [data-rv="count"] "7 ratings"
  *   [data-rv="list"]  the <ul>; its FIRST child is the card template
  *   cards use [data-f="stars|title|text|author|date|link"]
  *
  * Reviews are shown as published, including their real star rating (we never
  * filter by stars). The owner's own review is left out: presenting it as a
- * customer review would be a fake review. Everything from Apple goes in via
- * textContent, never innerHTML.
+ * customer review would be a fake review. For the same reason no aggregate
+ * rating or rating count is shown anywhere: Apple's figures include the owner's
+ * own rating. Everything from Apple goes in via textContent, never innerHTML.
  */
 (function () {
   'use strict';
@@ -22,7 +21,6 @@
   var APP_ID = '6760971684';
   var EXCLUDED_AUTHORS = ['Ammad04'];
   var FEED_URL = 'https://itunes.apple.com/gb/rss/customerreviews/id=' + APP_ID + '/sortBy=mostRecent/json';
-  var LOOKUP_URL = 'https://itunes.apple.com/lookup?id=' + APP_ID + '&country=gb';
   var REVIEWS_URL = 'https://apps.apple.com/gb/app/id' + APP_ID + '?see-all=reviews';
   var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -97,19 +95,6 @@
     list.textContent = '';
     list.appendChild(frag);
   }
-
-  function renderLine(root, info) {
-    var avg = Number(info.averageUserRating), count = Number(info.userRatingCount);
-    if (!(avg > 0) || !(count > 0)) return;
-    var a = root.querySelector('[data-rv="avg"]'), c = root.querySelector('[data-rv="count"]');
-    if (a) a.textContent = avg.toFixed(1);
-    if (c) c.textContent = count + (count === 1 ? ' rating' : ' ratings');
-  }
-
-  getJson(LOOKUP_URL).then(function (data) {
-    var info = data && data.results && data.results[0];
-    if (info) Array.prototype.forEach.call(roots, function (root) { renderLine(root, info); });
-  }).catch(function () { /* keep the baked line */ });
 
   getJson(FEED_URL).then(function (feed) {
     var reviews = parseReviews(feed);

@@ -770,10 +770,6 @@ html.js img.is-loaded { opacity: 1; }
 }
 
 /* ============ App Store reviews (real, from Apple; see js/reviews.js) ============ */
-.rv-line { color: var(--ink-2); font-size: 1.05rem; }
-.rv-line b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
-.rv-line .rv-star { color: var(--em-bright); margin: 0 6px 0 3px; }
-.rv-line .rv-sep { margin: 0 8px; color: var(--ink-3); }
 .vh { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; padding: 0; margin: -1px; }
 .rv-grid { list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
 .rv-card { display: flex; }
@@ -1148,7 +1144,6 @@ html.js img.is-loaded { opacity: 1; }
       <div class="sec-head">
         <span class="eyebrow" data-reveal>App Store reviews</span>
         <h2 class="h-section" id="reviews-heading" data-reveal style="--d:80ms">What people say <span class="serif-accent">on the App Store.</span></h2>
-        <p class="rv-line" data-reveal style="--d:160ms"><b data-rv="avg">5.0</b><span class="vh"> out of 5 stars,</span><span class="rv-star" aria-hidden="true">★</span><span class="rv-sep" aria-hidden="true">·</span><span data-rv="count">6 ratings</span> on the App Store (UK)</p>
       </div>
       <ul class="rv-grid" data-rv="list" data-reveal style="--d:200ms">
         <li class="shell rv-card">

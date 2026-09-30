@@ -217,12 +217,8 @@ main { flex: 1; display: flex; justify-content: center; padding: clamp(20px, 5vw
 
 /* ============ Reviews (compact) ============ */
 .rv { text-align: center; }
-.rv-line { color: var(--ink-2); font-size: 0.92rem; }
-.rv-line b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
-.rv-star, .rv-stars .on { color: var(--em-bright); }
-.rv-line .rv-star { margin: 0 6px 0 3px; }
-.rv-sep { margin: 0 6px; color: var(--ink-3); }
-.rv-list { list-style: none; display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
+.rv-stars .on { color: var(--em-bright); }
+.rv-list { list-style: none; display: flex; flex-direction: column; gap: 10px; }
 .rv-card { display: flex; }
 .rv-core { width: 100%; padding: 16px 18px; text-align: left; display: flex; flex-direction: column; gap: 6px; }
 .rv-stars { font-size: 0.95rem; letter-spacing: 0.12em; line-height: 1; }
@@ -388,7 +384,6 @@ main { flex: 1; display: flex; justify-content: center; padding: clamp(20px, 5vw
       <!-- App Store reviews, compact. Baked fallback = real UK App Store reviews
            (the owner's own excluded); /js/reviews.js refreshes them live. -->
       <div class="rv" id="reviews-compact" data-reviews data-max="2">
-        <p class="rv-line"><b data-rv="avg">5.0</b><span class="vh"> out of 5 stars,</span><span class="rv-star" aria-hidden="true">★</span><span class="rv-sep" aria-hidden="true">·</span><span data-rv="count">6 ratings</span> on the App Store (UK)</p>
         <ul class="rv-list" data-rv="list">
           <li class="shell rv-card">
             <article class="core rv-core">
