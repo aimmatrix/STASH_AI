@@ -3411,6 +3411,9 @@ export default function DashboardScreen() {
           <SubscriptionToast
             visible={subToastVisible}
             merchantName={detectedSub?.merchant || ''}
+            amount={detectedSub?.amount ?? 0}
+            cycle={detectedSub?.suggestedCycle ?? 'monthly'}
+            currencyCode={currencyCode}
             onTap={() => {
               setSubToastVisible(false);
               setSubModalVisible(true);
