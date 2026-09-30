@@ -25,6 +25,7 @@ import { supabase } from './supabase';
 import { fetchGoalsForAiContext } from './aiGoalsFetch';
 import { fetchGoalPriorityPrefs } from './goals';
 import { resolveGoalPriority } from './goalPriority';
+import { goalHoldPerDayForAtlas } from './goalReserve';
 import { coerceGoalKind } from './goalEvents';
 import { isCountableSpend, isForeignLinkedTxn } from './transactionFilters';
 import { buildCategorySpendingHistory } from './categorySpendingHistory';
@@ -482,22 +483,14 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
             ? null
             : computeSafeToSpend(stsInputs, now);
         // Per-goal pace the ENGINE holds (budget mode: the per-cycle hold spread
-        // over the cycle; stretch mode: the legacy per-day line), so Atlas's
-        // days-to-goal matches the dashboard. Omitted when there is no engine result.
-        // Opted out of reserving (sts_reserve_basis = false): the engine reports
-        // the targets' ask but holds none of it, so there is no held pace to quote.
+        // over the cycle; stretch mode: the legacy per-day line), scaled by the cap
+        // so it is what is actually taken off, not what the goal asked for. Atlas's
+        // days-to-goal then matches the dashboard. Omitted when there is no engine
+        // result, and when the user opted out of reserving (sts_reserve_basis =
+        // false): the engine reports the targets' ask but holds none of it, so
+        // there is no held pace to quote. See goalHoldPerDayForAtlas.
         const reserveForTargets = stsInputs?.reserveForTargets !== false;
-        let goalHoldPerDay: Record<string, number> | undefined;
-        if (derivedSafe?.goalReserve && reserveForTargets) {
-            const reserve = derivedSafe.goalReserve;
-            const cycleDays = reserve.basis === 'cycle' ? Math.max(1, reserve.cycleDays ?? 1) : 0;
-            goalHoldPerDay = {};
-            for (const line of reserve.lines) {
-                goalHoldPerDay[line.goalId] = cycleDays > 0 && line.holdTotal != null
-                    ? line.holdTotal / cycleDays
-                    : line.reservedPerDay;
-            }
-        }
+        const goalHoldPerDay = goalHoldPerDayForAtlas(derivedSafe?.goalReserve, reserveForTargets);
         // null = UNKNOWN (runway read failed, or the spend inputs never loaded so
         // no figure could be derived). Never a 0 placeholder: the model would
         // quote "£0 left today" as fact. The payload builder omits the key and

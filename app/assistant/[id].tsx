@@ -61,6 +61,7 @@ import { isCountableSpend, isForeignLinkedTxn } from '../../lib/transactionFilte
 import { fetchGoalsForAiContext } from '../../lib/aiGoalsFetch';
 import { computeSafeToSpend, loadSafeToSpendInputs, type LoadedSafeToSpendInputs } from '../../lib/safeToSpendInputs';
 import { resolveGoalPriority } from '../../lib/goalPriority';
+import { goalHoldPerDayForAtlas } from '../../lib/goalReserve';
 import { effectiveIncomeMode, incomeModeAiContextLine, type IncomeMode } from '../../lib/incomeMode';
 import { buildCategorySpendingHistory, type CategorySpendingHistory } from '../../lib/categorySpendingHistory';
 import { computeMerchantAverages, type MerchantAverage } from '../../lib/merchantAverages';
@@ -357,9 +358,15 @@ interface FinancialContext {
     totalGoalContributions: number;
     upcomingObligationsTotal: number;
     pots: { name: string; amount_locked: number }[];
-    goals: { name: string; target_amount: number; current_amount: number; target_date?: string | null; is_shared?: boolean | null; priority?: string | null }[];
+    /** `id` lets the model context match a goal to the engine's hold for it
+     *  (goalHoldPerDay below); gemini_v2 never sends it to the model. */
+    goals: { id?: string; name: string; target_amount: number; current_amount: number; target_date?: string | null; is_shared?: boolean | null; priority?: string | null }[];
     /** false = opted out of reserving for targets (profiles.sts_reserve_basis). */
     reserveForTargets: boolean;
+    /** goal id -> the per-day pace the safe-to-spend ENGINE actually holds for
+     *  it, AFTER the cap (lib/goalReserve.ts heldPerDayByGoal). Undefined when
+     *  there is no engine result (runway / inputs failed) or the user opted out. */
+    goalHoldPerDay?: Record<string, number>;
     obligations: { name: string; total_amount: number; next_due_date: string; frequency: string }[];
     upcomingObligations: { name: string; total_amount: number; next_due_date: string }[];
     subscriptions: { merchant: string; amount: number; cycle: string }[];
@@ -1310,6 +1317,14 @@ export default function Chat() {
                     // What is left today is not a per-day rate: send the whole
                     // day's allowance too, so "before payday" counts full days.
                     const dailyAllowance = activeRunway?.dailyAllowance ?? derivedSafe?.dailyAllowance ?? null;
+                    // Same opt-out the engine just honoured (it arrives through the
+                    // shared loader); unknown (loader failed) reads as "reserve".
+                    const reserveForTargets = stsInputs?.reserveForTargets !== false;
+                    // The per-goal pace the ENGINE holds (after the cap), so Atlas's
+                    // days-to-goal matches the dashboard exactly like voice Solon's
+                    // (lib/atlasContext.ts). Without it gemini_v2 falls back to each
+                    // goal's uncapped legacy line.
+                    const goalHoldPerDay = goalHoldPerDayForAtlas(derivedSafe?.goalReserve, reserveForTargets);
 
                     // Upcoming obligations (due within 30 days)
                     const todayMidnight = new Date(); todayMidnight.setHours(0, 0, 0, 0);
@@ -1588,6 +1603,8 @@ export default function Chat() {
                         // list and the reserve use. Without it every goal reached
                         // the model as "medium".
                         goals: (goals ?? []).map((g) => ({
+                            // The id only pairs the goal with goalHoldPerDay below.
+                            id: g.id,
                             name: g.name,
                             target_amount: g.target_amount,
                             current_amount: g.current_amount,
@@ -1595,9 +1612,8 @@ export default function Chat() {
                             is_shared: !!g.is_shared,
                             priority: resolveGoalPriority(g, stsInputs?.goalPriorityPrefs),
                         })),
-                        // Same opt-out the engine just honoured (it arrives through the
-                        // shared loader); unknown (loader failed) reads as "reserve".
-                        reserveForTargets: stsInputs?.reserveForTargets !== false,
+                        reserveForTargets,
+                        goalHoldPerDay,
                         obligations: obligationsList,
                         upcomingObligations: upcomingObs,
                         subscriptions: subscriptions.map(s => ({
@@ -2388,6 +2404,7 @@ export default function Chat() {
                         pots: context!.pots,
                         goals: context!.goals,
                         reserve_for_targets: context!.reserveForTargets,
+                        ...(context!.goalHoldPerDay ? { goal_hold_per_day: context!.goalHoldPerDay } : {}),
                         upcoming_obligations: context!.upcomingObligations,
                         all_obligations: context!.obligations,
                         subscriptions: context!.subscriptions,

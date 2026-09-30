@@ -633,6 +633,58 @@ export function deriveGoalReserve(inputs: GoalReserveInputs): GoalReserveResult 
     };
 }
 
+// ── Per-goal HELD pace (what the engine actually holds, after the cap) ────────
+
+/**
+ * Each goal's per-day hold AFTER the cap, keyed by goal id, for anything that
+ * QUOTES a goal's pace to the user or the model (Atlas / Solon "days to goal").
+ *
+ * `lines[i].reservedPerDay` (and, in cycle mode, `holdTotal`) is what the goal
+ * ASKS for, BEFORE the cap. The engine takes off only `appliedTotal` /
+ * `appliedPerDay`, so quoting the raw line overstates the hold whenever the cap
+ * binds (a £3,000 target against a small cap basis reads as £100/day held while
+ * the headline loses £10/day). This applies the engine's own scale:
+ *
+ *   cycle:  holdTotal × holdScale ÷ max(1, cycleDays)   (holdScale = applied ÷ requested)
+ *   daily:  reservedPerDay × (appliedPerDay ÷ requestedPerDay)   (1 when nothing requested)
+ *
+ * The values therefore sum to the engine's applied per-day hold (up to float
+ * rounding). It ignores the opt-out (profiles.sts_reserve_basis = false): the
+ * engine still reports the targets' ask then, but holds none of it; callers gate
+ * on that through goalHoldPerDayForAtlas.
+ */
+export function heldPerDayByGoal(reserve: GoalReserveResult): Record<string, number> {
+    const held: Record<string, number> = {};
+    if (reserve.basis === 'cycle') {
+        const cycleDays = Math.max(1, reserve.cycleDays ?? 1);
+        const scale = reserve.holdScale ?? 1;
+        for (const line of reserve.lines) {
+            const total = line.holdTotal ?? line.reservedPerDay * cycleDays;
+            held[line.goalId] = (total * scale) / cycleDays;
+        }
+        return held;
+    }
+    const scale = reserve.requestedPerDay > 0 ? reserve.appliedPerDay / reserve.requestedPerDay : 1;
+    for (const line of reserve.lines) held[line.goalId] = line.reservedPerDay * scale;
+    return held;
+}
+
+/**
+ * The `goal_hold_per_day` map for an Atlas / Solon model context, or undefined
+ * when there is no held pace to quote: no engine result (runway user, or the
+ * safe-to-spend inputs never loaded), or the user opted out of reserving
+ * (`reserveForTargets === false`: the engine reports the ask but holds none of
+ * it). Both context builders (lib/atlasContext.ts for voice, the text chat in
+ * app/assistant/[id].tsx) call this so they can never gate it differently.
+ */
+export function goalHoldPerDayForAtlas(
+    reserve: GoalReserveResult | null | undefined,
+    reserveForTargets: boolean,
+): Record<string, number> | undefined {
+    if (!reserve || !reserveForTargets) return undefined;
+    return heldPerDayByGoal(reserve);
+}
+
 // ── Reachability (the flag path) ─────────────────────────────────────────────
 
 export interface GoalReachability {
