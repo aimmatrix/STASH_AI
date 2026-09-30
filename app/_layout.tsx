@@ -19,6 +19,7 @@ import { GoalInviteCard } from '../components/GoalInviteCard';
 import { presentGoalInviteCard } from '../lib/goalInviteStore';
 import { PENDING_INVITE_KEY } from './join-goal/[code]';
 import { PENDING_CHALLENGE_INVITE_KEY } from './join-challenge/[code]';
+import { PENDING_SPLIT_INVITE_KEY } from './join-split/[code]';
 import { parseInviteUrl } from '../lib/inviteLinks';
 import { getPendingWebAuditCode, parseWebAuditUrl, setPendingWebAuditCode } from '../lib/webAudit';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -97,9 +98,6 @@ import { registerDeviceMarket, syncAnalyticsTraits } from '../lib/analyticsTrait
 import { friendsRoute } from '../lib/friendsTracking';
 import { POSTHOG_AUTOCAPTURE_OPTIONS } from '../lib/posthogAutocapture';
 import "../global.css";
-// Storage key for a pending split-bill invite. Read by app/join-split/[code]
-// or the split-bill list screen after auth completes.
-export const PENDING_SPLIT_INVITE_KEY = 'pending_split_invite_code';
 // Full deep-link URL (incl. the recovery token fragment) for the password-reset
 // flow. Stashed here because the `url` event can fire before the reset-password
 // screen mounts; the screen reads + clears this key. See (auth)/reset-password.
@@ -975,12 +973,13 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
     }
   }, [openQuickExpense, openQuickSubscription]);
 
-  // Redeem a pending referral as soon as the user is signed in — the referee's
-  // 14 days land at sign-up (option A, 2026-09-17); the referrer's reward is
+  // Redeem a pending referral as soon as the user is signed in — the referee is
+  // linked to the referrer at sign-up and invited to the 7-day store free trial
+  // (since 2026-09-28; no Pro is granted here); the referrer's reward is
   // claimed separately on the referee's first activation. Cheap no-op without
   // a pending code; also retries a redemption that failed offline.
-  // Never on the anonymous onboarding-scan session: it would grant the days to
-  // that throwaway id and clear the code before the real account exists.
+  // Never on the anonymous onboarding-scan session: it would link the referral
+  // to that throwaway id and clear the code before the real account exists.
   const referralUserId = user && user.is_anonymous !== true ? user.id : null;
   useEffect(() => {
     if (referralUserId) void redeemPendingReferral();

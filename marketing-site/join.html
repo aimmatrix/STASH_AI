@@ -283,7 +283,8 @@ footer nav a:hover { color: var(--em-bright); }
     // and let the page render as a split-bill landing rather than half-swap the
     // headline + keep split-specific icon/trust copy (which would be worse than failing loud).
     var qs = new URLSearchParams(window.location.search);
-    var kind = qs.get('k') || 'split';
+    var kind = (qs.get('k') || 'split').toLowerCase();
+    if (kind !== 'split' && kind !== 'goal' && kind !== 'challenge') kind = 'split';
     if (kind === 'goal') {
       console.warn('[join.html] received ?k=goal — expected invite-goal.html. Check vercel.json / _redirects routing.');
     }
@@ -308,17 +309,38 @@ footer nav a:hover { color: var(--em-bright); }
 
     // Deep-link CTA
     var openBtn = document.getElementById('open-app-btn');
+    // iOS only: the store link is the App Store and there's no Google Play
+    // listing yet, so Android visitors stay on this page. iPadOS reports a Mac UA.
+    var ua = navigator.userAgent || '';
+    var isIOS = /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1);
+    var storeTimer = null;
+    function cancelStoreBounce() {
+      if (storeTimer) { clearTimeout(storeTimer); storeTimer = null; }
+    }
+    // If the app is installed the page backgrounds within ~1s; never bounce to
+    // the store after that.
+    window.addEventListener('pagehide', cancelStoreBounce);
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) cancelStoreBounce();
+    });
+
+    // One scheme path per invite kind: the app routes each to its own screen.
+    var SCHEME_PATH = { split: 'join-split', goal: 'join-goal', challenge: 'join-challenge' };
+
     if (openBtn) {
       openBtn.addEventListener('click', function () {
         if (!code) return;
-        var deepLink = 'stashai://join/' + code;
+        var deepLink = 'stashai://' + SCHEME_PATH[kind] + '/' + code;
         var storeUrl = 'https://apps.apple.com/app/id6760971684';
         var clickedAt = Date.now();
-        // If the app is installed, the page goes to background within ~1s.
-        // We can't reliably detect that; the heuristic is "if we're still here after 1500ms, go to the store."
-        setTimeout(function () {
-          if (Date.now() - clickedAt < 2000) window.location.href = storeUrl;
-        }, 1500);
+        if (isIOS) {
+          cancelStoreBounce();
+          // Still here (visible) after 1.5s means the app isn't installed.
+          storeTimer = setTimeout(function () {
+            if (document.hidden === true) return;
+            if (Date.now() - clickedAt < 2000) window.location.href = storeUrl;
+          }, 1500);
+        }
         window.location.href = deepLink;
       });
     }
@@ -336,8 +358,9 @@ footer nav a:hover { color: var(--em-bright); }
 
     // Fetch the public preview so the page reads "Sarah invited you to split
     // Dinner" with the real total. Best-effort: any failure leaves the generic
-    // copy + the download funnel intact (never a dead-end).
-    if (code) {
+    // copy + the download funnel intact (never a dead-end). Split only: the
+    // function has no challenge kind, so a challenge code must not show a bill.
+    if (code && kind === 'split') {
       var SUPA_FN = 'https://inilmwnucqhxdnznlidt.supabase.co/functions/v1/invite-preview';
       var SUPA_ANON = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImluaWxtd251Y3FoeGRuem5saWR0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Njk2MTYzODgsImV4cCI6MjA4NTE5MjM4OH0.s3uGeLd3joUukjTrRi0acWVgPLrs1Vxdr1t6Cd_KieM';
       fetch(SUPA_FN + '?kind=split&code=' + encodeURIComponent(code), {

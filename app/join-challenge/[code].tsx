@@ -14,6 +14,7 @@
 // fast, keep it honest about what joining exposes (✅/❌, never amounts), and do
 // not put anything in the way of "I'm in".
 
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { ArrowLeft } from 'lucide-react-native';
 import React, { useCallback, useEffect, useState } from 'react';
@@ -44,6 +45,24 @@ import { fillTemplate } from '../../lib/runway';
  * redirect that sits in the middle of it.
  */
 export const PENDING_CHALLENGE_INVITE_KEY = 'pending_challenge_invite_code';
+
+/**
+ * Drop the stashed code once the user has dealt with THIS invite, so the
+ * dashboard does not reopen a challenge they already joined, or said "Not now"
+ * to, on the next cold start. Compare-then-remove: a different invite stashed
+ * since must survive. Not on mount: a signed-in user who has not finished
+ * onboarding can mount this screen briefly before the auth guard moves them on,
+ * keeping the invite. Call it only once the invite is actually handled
+ * (accepted, declined, or already in), never merely because the screen appeared.
+ */
+function clearPendingChallengeInvite(code: string): void {
+    const upper = code.toUpperCase();
+    AsyncStorage.getItem(PENDING_CHALLENGE_INVITE_KEY)
+        .then((pending) => (
+            pending === upper ? AsyncStorage.removeItem(PENDING_CHALLENGE_INVITE_KEY) : undefined
+        ))
+        .catch(() => {});
+}
 
 const COLORS = {
     bg: '#0B1120',
@@ -100,6 +119,7 @@ export default function JoinChallengeScreen() {
             setError(t(errorKeyFor(result.code)));
             return;
         }
+        clearPendingChallengeInvite(String(code));
         Analytics.challengeJoined({ via: 'link', template: preview.template });
         router.replace(`/challenges/${result.data}`);
     }, [preview, joining, code, user?.id, router, t]);
@@ -174,7 +194,10 @@ export default function JoinChallengeScreen() {
                     <>
                         <Text style={styles.already}>{t('challenge_join_already')}</Text>
                         <Pressable
-                            onPress={() => router.replace(`/challenges/${preview.id}`)}
+                            onPress={() => {
+                                clearPendingChallengeInvite(String(code));
+                                router.replace(`/challenges/${preview.id}`);
+                            }}
                             style={({ pressed }) => [styles.ctaWrap, pressed && styles.ctaPressed]}
                             accessibilityRole="button"
                             accessibilityLabel={t('challenge_join_open')}
@@ -205,7 +228,10 @@ export default function JoinChallengeScreen() {
                             </View>
                         </Pressable>
                         <Pressable
-                            onPress={() => router.back()}
+                            onPress={() => {
+                                clearPendingChallengeInvite(String(code));
+                                router.back();
+                            }}
                             style={styles.declineBtn}
                             accessibilityRole="button"
                             accessibilityLabel={t('challenge_join_decline')}

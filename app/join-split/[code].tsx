@@ -21,6 +21,7 @@
 // `user_id = auth.uid()`) and branch on it; the open-slot picker is only the
 // fallback for a viewer with no row of their own.
 
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { ArrowLeft, CheckCircle2, Minus, Plus, UserPlus, XCircle } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -48,6 +49,36 @@ import { convertMajorDebt } from '../../lib/splitBillConversion';
 import { fillTokens, translateUiString } from '../../lib/i18n/translationStore';
 import { track } from '../../lib/analytics';
 import { supabase } from '../../lib/supabase';
+
+/**
+ * Where app/_layout.tsx stashes a split invite code that arrived by deep link
+ * before the user was authenticated. The dashboard redeems it after sign-in
+ * (same contract as PENDING_CHALLENGE_INVITE_KEY in join-challenge/[code].tsx).
+ * Lives here, not in _layout, so screens can import it without a cycle.
+ * The `_v2` name is deliberate: builds before this change wrote
+ * 'pending_split_invite_code' on every split link and nothing ever read or
+ * cleared it, so that key holds stale codes. A new name means only invites
+ * stashed by this build are redeemed; the old key is left inert.
+ */
+export const PENDING_SPLIT_INVITE_KEY = 'pending_split_invite_code_v2';
+
+/**
+ * Drop the stashed code once the user has dealt with THIS invite, so the
+ * dashboard does not reopen a bill they already accepted on the next cold
+ * start. Compare-then-remove: a different invite stashed since must survive.
+ * Not on mount: a signed-in user who has not finished onboarding can mount
+ * this screen briefly before the auth guard moves them on, keeping the invite.
+ * Call it only once the invite is actually handled (accepted, declined, or
+ * already in), never merely because the screen appeared.
+ */
+function clearPendingSplitInvite(code: string): void {
+    const upper = code.toUpperCase();
+    AsyncStorage.getItem(PENDING_SPLIT_INVITE_KEY)
+        .then((pending) => (
+            pending === upper ? AsyncStorage.removeItem(PENDING_SPLIT_INVITE_KEY) : undefined
+        ))
+        .catch(() => {});
+}
 
 const C = {
     bg: '#111827', surface: '#1F2937', border: '#374151',
@@ -280,6 +311,7 @@ export default function JoinSplitScreen() {
             // so this screen would dead-end. Send them to the bill.
             const creatorWithoutRow = !own && !!uid && billRow.creator_id === uid;
             if ((alreadyIn && !selfMode) || creatorWithoutRow) {
+                clearPendingSplitInvite(upper);
                 setRedirecting(true);
                 setLoading(false);
                 router.replace(`/split-bill/${billRow.id}`);
@@ -356,6 +388,7 @@ export default function JoinSplitScreen() {
                 response,
                 participantId: target,
             });
+            clearPendingSplitInvite(String(code));
             if (r.status === 'accepted') {
                 router.replace(`/split-bill/${r.billId}`);
             } else {
@@ -383,6 +416,7 @@ export default function JoinSplitScreen() {
                 response: 'accept',
                 participantId: target,
             });
+            clearPendingSplitInvite(String(code));
             if (r.status !== 'accepted') {
                 Alert.alert(translateUiString('Declined'), translateUiString('You\'re marked as declined on this bill.'));
                 router.back();
@@ -580,6 +614,7 @@ export default function JoinSplitScreen() {
                     : { addMeAsNew: { contactName: selfName.trim() } }),
                 claims,
             });
+            clearPendingSplitInvite(String(code));
             track('selfclaim_item_claimed', { count: claims.length });
             setClaimParticipantId(r.participantId);
             // What we just sent is now what's saved — keeps the "{n} left"

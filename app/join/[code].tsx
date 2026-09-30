@@ -17,7 +17,7 @@ import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { Pressable } from '../../components/Pressable';
 import { Text } from '../../components/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { routeForInvite } from '../../lib/inviteLinks';
+import { inviteKindFromParam, routeForInvite } from '../../lib/inviteLinks';
 import { safeGoBack } from '../../lib/navigation';
 import { translateUiString } from '../../lib/i18n/translationStore';
 
@@ -31,8 +31,7 @@ export default function UniversalJoinScreen() {
 
     useEffect(() => {
         if (!code) return;
-        const kk = String(k ?? '').toLowerCase();
-        const kind = kk === 'goal' ? 'goal' : kk === 'challenge' ? 'challenge' : 'split';
+        const kind = inviteKindFromParam(k);
         const target = routeForInvite({ kind, code: String(code).toUpperCase() });
         // replace (not push) so the back button skips this loading screen.
         router.replace(target as any);

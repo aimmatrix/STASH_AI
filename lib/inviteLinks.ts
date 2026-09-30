@@ -10,12 +10,30 @@
 //   - https://stash.astraai.co.uk/join/<code>   (legacy host — still parsed, see
 //                                                KNOWN_WEB_HOSTS below)
 //   - stashai://join-split/<code>              (legacy custom scheme — kept so
-//                                                older clients still work)
+//                                                older clients still work; same
+//                                                for join-goal / join-challenge)
+//   - stashai://join/<code>[?k=goal|challenge] (scheme form the older landing
+//                                                pages emitted; kind from ?k=,
+//                                                default split)
+//
+// Every scheme form also parses with a third slash (stashai:///join-split/…),
+// which app/_layout.tsx builds for its own push-tap fallback URL.
 //
 // Producers (the share sheet) should prefer the HTTPS form; consumers (the
-// deep-link handler) accept both.
+// deep-link handler) accept all of them.
 
 export type InviteKind = 'split' | 'goal' | 'challenge';
+
+/**
+ * Map a `?k=` value to an invite kind. Anything unknown is 'split' — the route
+ * file resolves whether the code is real. Shared by the URL parser and
+ * app/join/[code].tsx so the two can never route the same link differently.
+ */
+export function inviteKindFromParam(k: string | null | undefined): InviteKind {
+    // String() because expo-router hands a repeated ?k= over as an array.
+    const v = String(k ?? '').toLowerCase();
+    return v === 'goal' ? 'goal' : v === 'challenge' ? 'challenge' : 'split';
+}
 
 const WEB_HOST = 'https://stashai.co.uk';
 
@@ -86,36 +104,47 @@ interface ParsedInvite {
 
 /**
  * Extract the invite kind + code from any URL we recognise. Returns null if
- * the URL is not an invite link. Accepts both scheme forms.
+ * the URL is not an invite link. Accepts the https and every stashai:// form.
  */
 export function parseInviteUrl(rawUrl: string): ParsedInvite | null {
     if (!rawUrl) return null;
     const url = rawUrl.trim();
 
+    // ?k= from anywhere in the query (utm params may come first).
+    const kindParam = url.match(/[?&]k=([a-z]+)/i)?.[1];
+
     // https://stashai.co.uk/join/<CODE>?k=split|goal  (universal link).
     // Also matches the legacy stash.astraai.co.uk host — see KNOWN_WEB_HOSTS.
     const httpsMatch = url.match(INVITE_URL_RE);
     if (httpsMatch) {
-        const code = httpsMatch[1].toUpperCase();
-        const k = url.match(/[?&]k=([a-z]+)/i)?.[1]?.toLowerCase();
-        // Default to 'split' — we'll route split codes to the split route
-        // and the route file itself resolves whether the code is valid.
-        const kind: InviteKind =
-            k === 'goal' ? 'goal' : k === 'challenge' ? 'challenge' : 'split';
-        return { kind, code };
+        // Unknown kinds default to 'split' — we'll route split codes to the
+        // split route and the route file itself resolves whether the code is valid.
+        return { kind: inviteKindFromParam(kindParam), code: httpsMatch[1].toUpperCase() };
     }
 
+    // stashai://join/<CODE>[?k=goal|challenge]  (scheme form the older landing
+    // pages emitted). The code must end at / ? # or the end of the string, so
+    // trailing junk (`AB12CD!!`) is rejected rather than half-read. The `join/`
+    // slash also keeps join-split/… and joinx/… out of this branch.
+    const joinMatch = url.match(/^stashai:\/\/\/?join\/([A-Z0-9]{1,10})(?:[/?#]|$)/i);
+    if (joinMatch) {
+        return { kind: inviteKindFromParam(kindParam), code: joinMatch[1].toUpperCase() };
+    }
+
+    // Legacy per-kind schemes. Like the branch above, they take an optional
+    // third slash (stashai:///…) and, unchanged from before, no end anchor.
+
     // stashai://join-split/<CODE>  (legacy split scheme)
-    const splitMatch = url.match(/^stashai:\/\/join-split\/([A-Z0-9]{1,10})/i);
+    const splitMatch = url.match(/^stashai:\/\/\/?join-split\/([A-Z0-9]{1,10})/i);
     if (splitMatch) return { kind: 'split', code: splitMatch[1].toUpperCase() };
 
     // stashai://join-goal/<CODE>   (legacy goal scheme — handled elsewhere
     //                                but parsed here for completeness)
-    const goalMatch = url.match(/^stashai:\/\/join-goal\/([A-Z0-9]{1,10})/i);
+    const goalMatch = url.match(/^stashai:\/\/\/?join-goal\/([A-Z0-9]{1,10})/i);
     if (goalMatch) return { kind: 'goal', code: goalMatch[1].toUpperCase() };
 
     // stashai://join-challenge/<CODE>
-    const challengeMatch = url.match(/^stashai:\/\/join-challenge\/([A-Z0-9]{1,10})/i);
+    const challengeMatch = url.match(/^stashai:\/\/\/?join-challenge\/([A-Z0-9]{1,10})/i);
     if (challengeMatch) return { kind: 'challenge', code: challengeMatch[1].toUpperCase() };
 
     return null;

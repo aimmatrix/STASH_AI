@@ -76,6 +76,7 @@ import { dashboardTutorialSeenKey } from '../../lib/dashboardFirstVisit';
 import { PENDING_CHALLENGE_INVITE_KEY } from '../join-challenge/[code]';
 import { consumePendingWebAudit } from '../../lib/webAudit';
 import { openWebAuditInMoneyScan } from '../../lib/webAuditNavigation';
+import { PENDING_SPLIT_INVITE_KEY } from '../join-split/[code]';
 import GetMoneyCard from '../../components/GetMoneyCard';
 import IncomeModeCatchUpCard from '../../components/IncomeModeCatchUpCard';
 import RunwayWidget from '../../components/RunwayWidget';
@@ -696,16 +697,16 @@ export default function DashboardScreen() {
   // the challenge is the invited-friend growth path, and the auth redirect in
   // the middle of it is what loses the code without this. Fire-and-forget: the
   // key is cleared before navigating, so a failed route never traps the user in
-  // a redirect loop on every dashboard mount.
+  // a redirect loop on every dashboard mount. Once the code is taken it is
+  // always pushed (router is global): cancelling after the clear would lose it.
   useEffect(() => {
     if (!user?.id) return;
     let cancelled = false;
     (async () => {
       try {
         const code = await AsyncStorage.getItem(PENDING_CHALLENGE_INVITE_KEY);
-        if (!code) return;
+        if (!code || cancelled) return;
         await AsyncStorage.removeItem(PENDING_CHALLENGE_INVITE_KEY);
-        if (cancelled) return;
         router.push(`/join-challenge/${code}` as Href);
       } catch {
         /* a lost invite code is a missed join, not a crash */
@@ -741,6 +742,25 @@ export default function DashboardScreen() {
       })
       .catch(() => { /* a missed handoff is retried on the next launch */ });
   }, [realUserId, hasCompletedOnboarding]);
+
+  // Same redemption for a split invite opened while signed out: nothing read
+  // this key before, so the bill was lost after sign-in. Cleared before
+  // navigating, as with the challenge effect above.
+  useEffect(() => {
+    if (!user?.id) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const code = await AsyncStorage.getItem(PENDING_SPLIT_INVITE_KEY);
+        if (!code || cancelled) return;
+        await AsyncStorage.removeItem(PENDING_SPLIT_INVITE_KEY);
+        router.push(`/join-split/${code}` as Href);
+      } catch {
+        /* a lost invite code is a missed join, not a crash */
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [user?.id, router]);
 
   // Cold-start hydration — render last-known cashflow/net-worth from
   // AsyncStorage immediately (if within 24h) so a fresh app launch doesn't
