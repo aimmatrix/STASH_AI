@@ -394,6 +394,17 @@ async function pressRemindMe(screen: ReturnType<typeof render>) {
 }
 
 describe('hub — notification pre-prompt', () => {
+    // statusFixture's window is 4 Sep to 30 Sep 2026 (starts_at / ends_at); the
+    // hub reads the real clock against it (giveawayScheduleState), and once the
+    // window has closed it stops rendering the setup quests these tests press.
+    // Pin the clock inside the window, as the quests and streak blocks do.
+    beforeEach(() => {
+        jest.useFakeTimers().setSystemTime(new Date('2026-09-20T12:00:00Z'));
+    });
+    afterEach(() => {
+        jest.useRealTimers();
+    });
+
     function questsFixture() {
         return [
             { code: 'connect' as const, points: 5, done: false, ready: false },
