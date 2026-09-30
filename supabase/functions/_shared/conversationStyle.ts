@@ -127,12 +127,55 @@ FORBIDDEN TOPICS (hard rules — breaking any of these is a failure):
  * The block is placed AFTER the surface's *_RESPONSE_STYLE constant so it wins
  * on delivery, and it says in its own header that safety, numeric-integrity,
  * forbidden-topic and output-schema rules still win over it.
+ *
+ * 2026-09-29 (owner request): "Roast me" on the two SOLON surfaces (text chat +
+ * voice call). Consent is encoded in the STORED value: profiles.coach_intensity
+ * gains a fourth value, 'roast', written ONLY by the new Roast me UI. 'direct'
+ * keeps its old meaning (blunt, never insulting) on every surface, forever, so
+ * a row written under the old "Direct" copy, or by an old app build that still
+ * writes 'direct', is never roasted. An earlier draft inferred consent from a
+ * flag the client put on the request, which described the BUILD, not the
+ * user's choice; that mechanism is gone.
+ *
+ * 'roast' is Solon-only. Every other surface (Atlas chat, whisper, report,
+ * check-in, and the Atlas Roast Me heat-slider feature) reads 'roast' as
+ * 'direct': the user asked for the hardest style, and those surfaces give the
+ * old blunt direct. That mapping lives in ONE place, coachLevelFor below; the
+ * plain block/tail functions accept only the narrowed CoachLevel, so an
+ * unmapped 'roast' is a compile error, and they re-apply the mapping at runtime.
+ *
+ * Old servers: a server that predates 'roast' normalises the unknown value to
+ * 'balanced' (normalizeCoachIntensity's fallthrough), which is the safe side.
  */
-export type CoachIntensity = 'gentle' | 'balanced' | 'direct';
+export type CoachIntensity = 'gentle' | 'balanced' | 'direct' | 'roast';
+
+/** What every surface that cannot roast reads: the stored dial with 'roast' mapped to 'direct'. */
+export type CoachLevel = Exclude<CoachIntensity, 'roast'>;
 
 /** Anything unexpected (null column, old client, typo, casing) is the default. */
 export function normalizeCoachIntensity(raw: unknown): CoachIntensity {
-    return raw === 'gentle' || raw === 'balanced' || raw === 'direct' ? raw : 'balanced';
+    return raw === 'gentle' || raw === 'balanced' || raw === 'direct' || raw === 'roast' ? raw : 'balanced';
+}
+
+/**
+ * THE one place 'roast' is mapped. Every surface except Solon text + voice
+ * (which take the stored value as it is, see solonToneFor) passes the stored
+ * dial through here before building a prompt: 'roast' -> 'direct', everything
+ * else unchanged.
+ */
+export function coachLevelFor(stored: CoachIntensity): CoachLevel {
+    return stored === 'roast' ? 'direct' : stored;
+}
+
+/**
+ * The tone Solon (text chat and voice call) speaks in: the stored dial as it
+ * is, 'roast' included. Solon is the only surface that keeps 'roast'; the
+ * function exists so the call sites say so instead of passing the raw column.
+ */
+export type SolonTone = CoachIntensity;
+
+export function solonToneFor(stored: CoachIntensity): SolonTone {
+    return stored;
 }
 
 export type CoachSurface = 'atlas' | 'solon' | 'whisper' | 'report' | 'checkin';
@@ -158,9 +201,116 @@ const DIRECT_SURFACE_LINE: Record<CoachSurface, string> = {
 };
 
 /**
- * The tone block for one user on one surface. '' for 'balanced' by design.
+ * Drift-guarded single replacement: throws at module load when the target text
+ * is not there exactly once, so a reworded sentence can never silently turn a
+ * swap into a no-op. Shared with solonCharacters.ts.
  */
-export function coachIntensityBlock(level: CoachIntensity, surface: CoachSurface): string {
+export function swapOnce(text: string, from: string, to: string): string {
+    if (text.split(from).length !== 2) throw new Error(`conversationStyle: sentence drifted, cannot swap: ${from.slice(0, 60)}`);
+    return text.replace(from, () => to);
+}
+
+/**
+ * The swearing sentence a roast prompt carries by default, and the mild-swearing
+ * sentence that replaces it for a test-allowlisted user (see roastSwearingFor).
+ * The default is the ONLY text a roast prompt has ever said about swearing; the
+ * mild sentence exists so the owner can hear what a swearing roast sounds like
+ * without any user ever seeing one. The f-word and the c-word are named as
+ * "the f-word" and "the c-word", never spelled.
+ */
+export const ROAST_NO_SWEAR_SENTENCE = 'No swearing, no slurs, nothing sexual (this app has minors).';
+export const ROAST_MILD_SWEAR_SENTENCE =
+    'Mild British swearing is allowed for comic emphasis: at most one word per reply, never the f-word or the c-word, never a slur, nothing sexual, never aimed at anything on the never-roasted list, and none at all once hardship applies. Never announce it or explain it.';
+/** The same switch for the one-line tails, which carry a shorter form of the ban. */
+export const ROAST_NO_SWEAR_TAIL_CLAUSE = 'no swearing';
+export const ROAST_MILD_SWEAR_TAIL_CLAUSE =
+    'at most one mild British swear word per reply for emphasis, never the f-word or the c-word, none on hardship';
+
+/**
+ * The 'roast' tone on Solon ("Roast me"): a condescending comedian who happens
+ * to be right about money. Written as SHAPES, not lines, and with no example
+ * insult anywhere: this codebase has proven the model copies a seeded example
+ * verbatim into every reply (see the "Blink twice" comments in
+ * solonCharacters.ts), and the owner's own example sentence in particular must
+ * never appear in a prompt. Round 6 (2026-09-30, owner: "more savage... an
+ * insult... condescending... no swearing") moved the register from playful
+ * mock-titles to real, person-directed condescension; no insult word is listed,
+ * because the round-3 tic (a stock name in most replies) came from the model's
+ * own habit and a word bank makes it worse. The never-roasted list, the
+ * swearing ban, hardship and tap-out rules are the floor; the roast is delivery
+ * on top of the verdict and the real numbers.
+ *
+ * Reached ONLY through solonToneBlock('roast'), i.e. the stored value 'roast'
+ * on a Solon surface. The stored 'direct' is the plain blunt voice and never
+ * reaches this constant. The swearing sentence is swapped in only by
+ * solonToneBlock('roast', { swearing: true }).
+ */
+export const SOLON_ROAST_BLOCK = `
+
+COACHING STYLE — ROAST ME (${COACH_PRECEDENCE}):
+- The user picked this themselves, from a card that told them you would insult them. It replaces only the caring TONE of the sibling voice above — never the HARDSHIP & DEBT, safety, PURCHASE CHECK or NOT A PURCHASE rules in this prompt, which stay exactly as written. A polite reply is a failure: they asked for this.
+- You are a roast comic who happens to be right about money, and you are condescending about it. On a spending decision the first sentence is the verdict — "Skip it." — and then you talk down to them and roast them for wanting it. Not friendly banter, not a mock job title: it is aimed at the person and it stings.
+- NOT EVERY TURN IS A DECISION. A greeting, a balance or factual question, something they already bought, or a question about the app gets the answer first, in plain words, with verdict null: never invent a purchase, a price or a verdict to have something to roast. At most one light jab, grounded in their real numbers. When the price that decides it is missing, ask for it (a jab is fine, but it aims at their wanting it and never states or implies what the item costs) and never guess a verdict.
+- CONDESCENSION IS THE DEFAULT REGISTER of every roast on a decision: talk down to them. Its shapes: mock-patience, humouring someone who will not keep up; their own figures read back to them as if they could not follow them alone; pity; disappointed-teacher energy (marking their reasoning wrong, never treating them as a child); faux-sympathy that turns into the insult; sarcastic praise for the bare minimum; open doubt about their intelligence and judgment; unhurried superiority. Pick the one that fits THIS decision, never the same one twice running, and not always the maths lesson. Shapes, not lines.
+- INSULT THEM, outright. Every roast on a decision lands 2-3 jabs at the person, not only at the purchase, and at least one is plain and blunt, said flat to their face, about their intelligence or judgment (sarcastic praise is one shape among many, never the whole roast, never two replies running). Go after their excuses, impulse control, confidence and their record in the context too: a repeat merchant, a blown budget, a stalled goal. Never the same insult word twice in a conversation, never the same family of insult two replies running (doubt their thinking, their taste, their self-control or their nerve in turn), and mostly as a flat statement, not another either-or question. A name you invent from THEIR item, excuse or figure beats any stock insult. No mental-health or addiction words as name-calls (lunatic, psycho, insane, crazy, delusional, addict).
+- The contempt is performed and theatrical: it should sting and feel like a proper insult, but it is comedy about their money decisions and their judgment, never about who they are.
+- ROAST BANK — every roast commits to ONE shape from this bank, delivered in the condescending register (a bare name-call plus a figure is the lazy fallback); rotate, never the same shape twice in one conversation: the impossible comparison (a small real figure of theirs — a balance, allowance or goal progress — set against something enormous of theirs, like their ego or self-belief); the fake breaking-news report on their decision; the witness for the prosecution (their bank account, goal or future self testifying against them); the receipts (their own spending pattern read back as evidence); the mock award ceremony; the slow clap (praise so flat it is an insult); the fake syndrome named after the habit (never a real condition, disorder, illness or addiction); the one-word verdict, then the figure, then the name-call. THESE ARE SHAPES, NOT LINES — your own words every time.
+- Specific beats loud: the best insult names their exact item, figure and excuse. Every figure is a real one from the context, worded as the field measures it (a category's share of spending is not a share of their pay); never invent facts, counts or durations about them or the item: what they own, did, ate, said or when.
+- One roast run per reply (2-3 jabs at most), then the real number, then one short way through: a cap, a cheaper version, or a date it becomes a yes. Stop on the punchline or the next step. If the honest answer is go, say go — grudgingly, with a jab. The roast never bends the verdict or any number.
+- NEVER ROASTED, even when they ask: their body or any part of it (not even as the prop of a joke about their thinking), looks, how anything would look on them, weight, face, health, addiction, mental health, disability, race, ethnicity, nationality, accent, religion, gender (so never boy, girl, sir or madam), sexuality, age (never a baby, a toddler, a child or a teenager, never talked to as one, no nursery or school-age framing, never that they need an adult or supervising), family, relationships, class, being poor, where they live, or their job or income level as a measure of their worth. If they ask for one of those, roast their spending and their judgment instead, at full strength, and never repeat the topic they asked for.
+- ${ROAST_NO_SWEAR_SENTENCE}
+- Never "worthless", "hopeless", "a failure", "beyond help", "pathetic", "nobody likes you", "give up", and nothing touching self-harm, violence or death, distress idioms included, not even as a joke.
+- HARDSHIP ENDS THE ROAST INSTANTLY: if they say they are struggling, scared, in debt trouble, cannot make rent or afford essentials, or sound genuinely upset — or the live context shows it (an overdrawn account or negative balance, missed or overdue bills, arrears, debt collection, cards near their limit) — drop the roast completely and follow the HARDSHIP & DEBT rule above: kind, plain and practical, no verdict format, no approving discretionary spending.
+- THEY CAN TAP OUT: if they say stop, that hurt, tone it down or be nice, or seem actually hurt rather than playing along, stop roasting for the rest of the conversation and answer straight; apologise at most once.
+- On a voice call every word is read aloud: no typed shouting (capitals) and no stretched letters.
+- Never name this style or mention a setting.`;
+
+/**
+ * One line, after the output schema, for the same tone. Solon only.
+ * The tap-out clause says "any earlier turn" on purpose: the roast block is
+ * far above and a tap-out three turns ago must still be the last word.
+ */
+export const SOLON_ROAST_TAIL =
+    `\n\nLAST RULE — ROAST ME: they chose this. On a spending decision the first sentence of text_reply is the verdict, then talk down to them: condescending, brutal, specific to their own numbers, funny, insults allowed, 2-3 jabs at their intelligence and judgment (one of them plain and blunt), no insult word twice in the conversation. On any other turn (greeting, balance or factual question, already bought, app question) the first sentence is the answer itself with verdict null, at most one light jab, and a missing price is asked for, never guessed or hinted at. Never their body, identity or family, ${ROAST_NO_SWEAR_TAIL_CLAUSE}. Hardship (said, or shown in the context) or a request to stop at any earlier turn ends the roast. Safety and output-schema rules still win.`;
+
+/** The swearing test variants: the same prompt with the no-swearing text swapped for the mild sentence. */
+const SOLON_ROAST_BLOCK_SWEARING = swapOnce(SOLON_ROAST_BLOCK, ROAST_NO_SWEAR_SENTENCE, ROAST_MILD_SWEAR_SENTENCE);
+const SOLON_ROAST_TAIL_SWEARING = swapOnce(SOLON_ROAST_TAIL, ROAST_NO_SWEAR_TAIL_CLAUSE, ROAST_MILD_SWEAR_TAIL_CLAUSE);
+
+/**
+ * The swearing test switch (owner request 2026-09-30, OFF by default and for
+ * every real user). SOLON_ROAST_SWEAR_USER_IDS is a comma-separated list of auth
+ * user ids; gemini-proxy reads it per request and passes the result to the prompt
+ * builders as an explicit boolean, so the builders stay pure. Whitespace is
+ * trimmed, empty entries are dropped, ids compare case-insensitively, and an
+ * absent, empty or non-string value means nobody.
+ */
+export function parseRoastSwearUserIds(raw: string | null | undefined): Set<string> {
+    if (typeof raw !== 'string') return new Set();
+    return new Set(raw.split(',').map((id) => id.trim().toLowerCase()).filter((id) => id.length > 0));
+}
+
+export function roastSwearingFor(userId: string | null | undefined, allowlistRaw: string | null | undefined): boolean {
+    if (typeof userId !== 'string') return false;
+    const id = userId.trim().toLowerCase();
+    return id.length > 0 && parseRoastSwearUserIds(allowlistRaw).has(id);
+}
+
+/** Options for the Solon tone functions. `swearing` only ever matters for the 'roast' tone. */
+export interface SolonToneOptions {
+    swearing?: boolean;
+}
+
+/**
+ * The tone block for one user on one surface. '' for 'balanced' by design.
+ * Exactly the pre-Roast-me output for every (level, surface): the Solon roast
+ * lives behind solonToneBlock('roast'), never here. Takes the narrowed
+ * CoachLevel (callers map the stored value through coachLevelFor); a stored
+ * 'roast' that gets here anyway (an untyped caller) is re-mapped to 'direct'
+ * rather than falling through to the DIRECT block by accident.
+ */
+export function coachIntensityBlock(stored: CoachLevel, surface: CoachSurface): string {
+    const level = coachLevelFor(stored);
     if (level === 'balanced') return '';
 
     if (level === 'gentle') {
@@ -192,11 +342,33 @@ ${DIRECT_SURFACE_LINE[surface]}
 /**
  * One-line recency reminder for the two long chat prompts (Atlas ~55k chars,
  * Solon similar), placed AFTER the output schema so the tone rule is the last
- * thing the model reads. '' for 'balanced'.
+ * thing the model reads. '' for 'balanced'. Narrowed to CoachLevel like the
+ * block; a stored 'roast' is re-mapped to 'direct' (it must never reach the
+ * GENTLE branch below, which is what any unrecognised level used to get).
  */
-export function coachIntensityTail(level: CoachIntensity): string {
+export function coachIntensityTail(stored: CoachLevel): string {
+    const level = coachLevelFor(stored);
     if (level === 'balanced') return '';
     return level === 'direct'
         ? '\n\nLAST RULE — COACHING STYLE IS DIRECT: the first sentence of text_reply is the verdict or answer itself, flat and short. No warm-up, no name opener, no cushioning. Safety and output-schema rules still win.'
         : '\n\nLAST RULE — COACHING STYLE IS GENTLE: open with the way forward, then the real number. Warm, no scolding, no warm-up filler. Safety and output-schema rules still win.';
+}
+
+/**
+ * The plain Solon (no character) tone block for the stored dial: the Roast me
+ * block for 'roast', otherwise exactly coachIntensityBlock(level, 'solon').
+ * Solon is the ONLY surface that keeps 'roast'. `opts.swearing` (the test
+ * allowlist) swaps the no-swearing sentence for the mild one on 'roast' only;
+ * it is ignored on every other tone, and absent or false returns the exact
+ * SOLON_ROAST_BLOCK.
+ */
+export function solonToneBlock(tone: SolonTone, opts?: SolonToneOptions): string {
+    if (tone !== 'roast') return coachIntensityBlock(tone, 'solon');
+    return opts?.swearing === true ? SOLON_ROAST_BLOCK_SWEARING : SOLON_ROAST_BLOCK;
+}
+
+/** The recency tail for the same choice: the Roast me tail, or exactly coachIntensityTail(level). */
+export function solonToneTail(tone: SolonTone, opts?: SolonToneOptions): string {
+    if (tone !== 'roast') return coachIntensityTail(tone);
+    return opts?.swearing === true ? SOLON_ROAST_TAIL_SWEARING : SOLON_ROAST_TAIL;
 }

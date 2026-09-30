@@ -20,8 +20,12 @@ import {
     type CoachIntensity,
     coachIntensityBlock,
     coachIntensityTail,
+    coachLevelFor,
     SOLON_RESPONSE_STYLE,
     CONVERSATION_FRESHNESS,
+    solonToneBlock,
+    solonToneFor,
+    solonToneTail,
 } from './conversationStyle.ts';
 import { DEFAULT_GEMINI_MODEL, GEMINI_SAFETY_SETTINGS, generationConfigFor, modelGeneration, type ThinkingLevel } from './geminiModel.ts';
 import { actionProposalRule, personaCore, personaIdentity } from './personaCore.ts';
@@ -86,10 +90,24 @@ export interface AtlasTurnInput {
     shoppingListAttached: boolean;
     /** The owner-scoped shopping list this chat was opened from, if any. */
     shoppingContext?: ShoppingContextResolution | null;
-    /** profiles.coach_intensity, normalised. */
+    /**
+     * profiles.coach_intensity, normalised: the STORED dial, 'roast' included.
+     * 'roast' (written only by the Roast me UI) makes buildSolonSystemPrompt
+     * speak the roast tone; buildAtlasSystemPrompt reads it as 'direct' via
+     * coachLevelFor. A stored 'direct' is the plain blunt voice on both.
+     */
     coachIntensity: CoachIntensity;
     /** profiles.solon_character; 'solon' when the turn never asked. */
     solonCharacter: SolonCharacter;
+    /**
+     * The swearing TEST switch (owner request 2026-09-30): gemini-proxy sets it
+     * true only for an auth user id on the SOLON_ROAST_SWEAR_USER_IDS allowlist.
+     * The Solon builder ANDs it with the roast tone, so it is ignored on every
+     * other tone, and absent / false (the default, for every real user) yields the
+     * exact roast prompt that has always been built. Pure data: the builders
+     * never read the environment.
+     */
+    roastSwearing?: boolean;
     /** languageDirective(profile language, region tax terms); '' for English. */
     languageDirective: string;
     /** Epoch ms. Dates the promo line and the purchase check. */
@@ -443,7 +461,10 @@ export function buildAtlasSystemPrompt(turn: AtlasTurnInput): string {
     const exchangeRateNote = d.exchangeRateNote;
     const rawRoastLevel = input.roastLevel;
     const solonCharacter = input.solonCharacter;
-    const coachIntensity = input.coachIntensity;
+    // Atlas never roasts: a stored 'roast' (Roast me is a Solon style) reads as
+    // 'direct' here, for the chat tone and for the Atlas Roast Me heat-slider
+    // feature alike. coachLevelFor is the one place that mapping lives.
+    const coachIntensity = coachLevelFor(input.coachIntensity);
     const characterOpts = { noTermsOfAddress: addressBanned };
     const appHelp = intent.appHelp && !roastMode;
     const complaint = intent.complaint && !roastMode;
@@ -625,7 +646,7 @@ TROUBLESHOOTING (use this when the user reports a problem):
     const goalFlowBlock = allowedKinds.length === 0 ? '' : `GOAL/POT CREATION FLOW: When a user wants a goal or pot, do NOT ask a string of follow-up questions (target amount, timeline, etc). Give your advice with a suggested amount and timeline in ONE message. If that kind is in your ACTIONS list, fill action_proposal so the card is pre-filled and they can adjust it; otherwise tell them where to create it themselves. When they named an amount or a date, the card uses exactly theirs: if it looks unrealistic, say so and suggest a longer timeline in words, but never change their numbers on the card. If they confirm with "yes", "sure", "do it", propose it now rather than asking again.`;
 
     const roastCharacterBlock = roastMode
-        ? solonCharacterBlock(solonCharacter, 'roast', characterOpts) + characterIntensityBlock(coachIntensity)
+        ? solonCharacterBlock(solonCharacter, 'roast', characterOpts) + characterIntensityBlock(coachIntensity, 'roast')
             + (solonCharacter === 'recap' ? RECAP_REPETITION_RULE : '')
         : '';
 
@@ -745,8 +766,15 @@ export function buildSolonSystemPrompt(turn: AtlasTurnInput): string {
     const cs = input.currencySymbol;
     const exchangeRateNote = d.exchangeRateNote;
     const solonCharacter = input.solonCharacter;
-    const coachIntensity = input.coachIntensity;
-    const characterOpts = { noTermsOfAddress: addressBanned };
+    // The tone Solon speaks in: the stored dial as it is. 'roast' (written only
+    // by the Roast me UI, 2026-09-29) is the roast tone; 'direct' is the plain
+    // blunt voice, byte-identical to before Roast me existed. Computed once;
+    // every piece below reads this.
+    const tone = solonToneFor(input.coachIntensity);
+    const roastMe = tone === 'roast';
+    // The swearing test switch only ever applies to the roast tone.
+    const roastSwearing = roastMe && input.roastSwearing === true;
+    const characterOpts = { noTermsOfAddress: addressBanned, roastMe };
 
     const sharedPersonaCore = personaCore({
         persona,
@@ -758,13 +786,13 @@ export function buildSolonSystemPrompt(turn: AtlasTurnInput): string {
     });
     // A character replaces the plain coach-intensity WORDING, but the user's
     // dial still decides how hard it goes.
-    const solonToneBlock = solonCharacter === 'solon'
-        ? coachIntensityBlock(coachIntensity, 'solon')
+    const solonToneBlockText = solonCharacter === 'solon'
+        ? solonToneBlock(tone, { swearing: roastSwearing })
         : solonCharacterBlock(solonCharacter, isSolonVoiceCall ? 'solon_call' : 'solon', characterOpts)
-            + characterIntensityBlock(coachIntensity);
-    const solonToneTail = solonCharacter === 'solon'
-        ? coachIntensityTail(coachIntensity)
-        : solonCharacterTail(solonCharacter, coachIntensity);
+            + characterIntensityBlock(tone, isSolonVoiceCall ? 'solon_call' : 'solon', { swearing: roastSwearing });
+    const solonToneTailText = solonCharacter === 'solon'
+        ? solonToneTail(tone, { swearing: roastSwearing })
+        : solonCharacterTail(solonCharacter, tone, { swearing: roastSwearing });
 
     const staticCore = `${personaIdentity('solon')}
 
@@ -852,16 +880,16 @@ OUTPUT (always this exact shape):
 
 CURRENCY EXCHANGE: ${exchangeRateNote
     ? `A live exchange rate is available as LIVE_EXCHANGE_RATE in context. Use only that rate if conversion comes up.`
-    : `If asked about exchange rates, say you don't have live rate data and to ask Atlas or check XE.com.`}${solonToneBlock}`;
+    : `If asked about exchange rates, say you don't have live rate data and to ask Atlas or check XE.com.`}${solonToneBlockText}`;
 
     const solonSystemPrompt = `${staticCore}${modeLine}
 
 ${perUser}${memoryRule(input)}
 
 LIVE FINANCIAL CONTEXT:
-${enrichedContextJSON}${computedBlocks(input, d)}${greetingRule(d)}${solonToneTail}`;
+${enrichedContextJSON}${computedBlocks(input, d)}${greetingRule(d)}${solonToneTailText}`;
 
-    return solonSystemPrompt + standingRequestsBlock(historyWithCurrent) + input.languageDirective;
+    return solonSystemPrompt + standingRequestsBlock(historyWithCurrent, { roastMe }) + input.languageDirective;
 }
 
 // ── The response schema (Gemini 3.x JSON mode) ───────────────────────────────

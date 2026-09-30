@@ -30,10 +30,14 @@ import { buildRegionTaxKnowledgeContext, REGION_TAX_KNOWLEDGE } from '../_shared
 import {
     AI_WHISPER_RESPONSE_STYLE,
     type CoachIntensity,
+    type CoachLevel,
     coachIntensityBlock,
+    coachLevelFor,
     GROUP_CHAT_RESPONSE_STYLE,
     normalizeCoachIntensity,
+    roastSwearingFor,
     SENSITIVE_TOPICS_RULE,
+    solonToneFor,
     TAX_RESPONSE_STYLE,
 } from '../_shared/conversationStyle.ts';
 // Model ids, safety thresholds and the per-call deadline are shared with every
@@ -48,7 +52,7 @@ import {
     type CallBudget,
 } from '../_shared/geminiModel.ts';
 import { generateWithModelFallback, MIN_RETRY_MS, type AttemptRun, type GeminiCallResult, type GenAiClient, type ModelCallPolicy } from '../_shared/geminiCall.ts';
-import { strictReplyWithSalvage } from '../_shared/atlasReplyRetry.ts';
+import { jsonTextReply, roastFloorDecision, shouldRetryBlockedRoast, strictReplyWithSalvage } from '../_shared/atlasReplyRetry.ts';
 import { GeminiRestClient } from '../_shared/geminiRest.ts';
 import { clientBuildMeta, geminiResponseText, mergeMeta, type AiCallOutcome } from '../_shared/aiTelemetry.ts';
 import { fetchUserSignals, renderWhisperFacts, summarizeSignalsForTelemetry, type UserSignals, type UserSignalsDb } from '../_shared/userSignals.ts';
@@ -931,7 +935,11 @@ Deno.serve(async (req: Request) => {
         // (profiles.coach_intensity). NEVER read from the payload — the client
         // only writes this column; the tone a caller gets is the tone their own
         // profile says. Anything unexpected reads as 'balanced', which produces
-        // an empty prompt block and therefore today's exact voice.
+        // an empty prompt block and therefore today's exact voice. The STORED
+        // value can be 'roast' (Roast me, written only by the new UI): only the
+        // atlas_chat Solon turn uses it as it is (getProfileCoachIntensity);
+        // every other surface reads getProfileCoachLevel below, where 'roast'
+        // is 'direct'. A server that predates 'roast' reads it as 'balanced'.
         let coachIntensityPromise: Promise<CoachIntensity> | null = null;
         const getProfileCoachIntensity = () => {
             if (!coachIntensityPromise) {
@@ -957,6 +965,9 @@ Deno.serve(async (req: Request) => {
             }
             return coachIntensityPromise;
         };
+        // What every surface that cannot roast reads: the stored value with
+        // 'roast' mapped to 'direct' (coachLevelFor is the one mapping).
+        const getProfileCoachLevel = async (): Promise<CoachLevel> => coachLevelFor(await getProfileCoachIntensity());
 
         // Lazy one-time fetch of the user's Solon character
         // (profiles.solon_character). Same contract as coach intensity: NEVER
@@ -1071,7 +1082,7 @@ Deno.serve(async (req: Request) => {
                 const isWhisper = chatKind === 'whisper';
                 const chatRegion = await getProfileRegionCode();
                 const chatCurrency = await getProfileCurrency();
-                const chatCoachIntensity = await getProfileCoachIntensity();
+                const chatCoachIntensity = await getProfileCoachLevel();
                 const whisperSignals = isWhisper && userSignalsPromise ? await userSignalsPromise : null;
                 const whisperV2 = isWhisper && !!declaredCaps?.has(WHISPER_V2_CAP);
                 const chatLanguage = isWhisper ? await getProfileLanguage() : null;
@@ -1607,8 +1618,19 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                     roastLevel: rawRoastLevel,
                     shoppingListAttached: payload.shopping_list_id != null,
                     shoppingContext: atlasShoppingContext,
+                    // The STORED dial ('roast' included, read from the caller's own
+                    // profile, never the payload): Solon speaks it as it is, Atlas
+                    // reads 'roast' as 'direct' (coachLevelFor in atlasPrompt).
                     coachIntensity,
                     solonCharacter,
+                    // Swearing TEST switch, OFF for everyone by default: true only
+                    // when the caller's own auth id is on the comma-separated
+                    // SOLON_ROAST_SWEAR_USER_IDS secret (read per request; empty or
+                    // absent = nobody). The prompt builder ignores it unless the
+                    // stored tone is 'roast', and the balanced-voice retry after a
+                    // blocked roast spreads this turn at 'balanced', so it is inert
+                    // there too.
+                    roastSwearing: roastSwearingFor(authContext.user.id, Deno.env.get('SOLON_ROAST_SWEAR_USER_IDS')),
                     languageDirective: atlasLanguageDirective,
                     now: Date.now(),
                     clientCaps: payload.client_caps,
@@ -1676,6 +1698,7 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                     modelOpts: Record<string, unknown>,
                     run: AttemptRun,
                     path: 'tools' | 'json',
+                    extraMeta?: Record<string, unknown>,
                 ): Promise<GeminiCallResult> => generateWithModelFallback(
                     atlasAI,
                     atlasModel,
@@ -1686,7 +1709,7 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                         userId: authContext.user.id,
                         action,
                         promptChars: atlasPromptChars,
-                        meta: atlasMeta,
+                        meta: extraMeta ? mergeMeta(atlasMeta, extraMeta) : atlasMeta,
                         annotate: (res) => {
                             const t = finalizeAtlasResponse(
                                 { text: geminiResponseText(res?.response), path },
@@ -1715,6 +1738,30 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                     false,
                     { thinking: 'minimal', retryTransient: true, budget: atlasBudget, startedAt: requestStartedAt },
                 );
+
+                // The Solon tone of THIS turn, from the stored value it was
+                // built with: 'roast' only when the stored style is 'roast'. The
+                // blocked-roast retry and the roast floor guard both key on it.
+                const solonTone = solonToneFor(atlasTurn.coachIntensity);
+                // One strict JSON turn of this same turn in the BALANCED voice,
+                // rebuilt from the turn (the stored 'roast' is replaced, so
+                // nothing roast-shaped survives). The answer to a roast that
+                // Gemini blocked and to a roast reply that broke the floor.
+                // Solon never takes the tools path, so there is no tool-turn
+                // side effect (free try, salvage) for a second call to repeat.
+                // extraMeta tags this call's ai_calls row.
+                const answerInBalancedVoice = async (extraMeta?: Record<string, unknown>): Promise<string> => {
+                    const balancedRequest = buildAtlasRequest({ ...atlasTurn, coachIntensity: 'balanced' }, { model: atlasModel });
+                    return (await runAtlasModel(
+                        {
+                            systemInstruction: balancedRequest.systemInstruction,
+                            generationConfig: balancedRequest.strictGenerationConfig,
+                        },
+                        (model) => model.startChat({ history }).sendMessage(userMessage),
+                        'json',
+                        extraMeta,
+                    )).response.text();
+                };
 
                 // A free try is consumed at the first find_nearby_food that would
                 // reach Places, once per request: later calls, and a fallback-model
@@ -2013,7 +2060,83 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                     if (strict.source !== 'strict') console.warn(`[gemini-proxy] atlas reply kept from ${strict.source}`);
                     result = strict.text;
                     atlasReplyPath = strict.source === 'salvage' ? 'tools' : 'json';
+
+                    // ROAST FLOOR GUARD (roastFloorGuard.ts). The prompt bans
+                    // "worthless", "hopeless", "pathetic", the body, age and
+                    // "sir"/"madam", and still leaks about 1 reply in 55, so a
+                    // Solon Roast me reply is checked after generation, like the
+                    // address strip. A hit is answered ONCE more in the balanced
+                    // voice, never at the cost of the reply already in hand: no
+                    // time, a failed or empty or unreadable retry, and the
+                    // original is served (a rare leak beats an error bubble).
+                    // Only Solon at the stored 'roast' is ever read; Atlas Roast
+                    // Me and every other tone never reach it. The retry has its
+                    // own catch so its failure can never reach the blocked-roast
+                    // handling below.
+                    if (persona === 'solon' && solonTone === 'roast') {
+                        const floor = roastFloorDecision({
+                            persona,
+                            tone: solonTone,
+                            text: jsonTextReply(result),
+                            remainingMs: atlasBudget.totalMs - (Date.now() - requestStartedAt),
+                            minMs: ATLAS_STRICT_MIN_MS,
+                        });
+                        if (floor) {
+                            let balancedText = '';
+                            if (floor.retry) {
+                                try {
+                                    balancedText = await answerInBalancedVoice({ roast_floor_guard: floor.rule });
+                                } catch (floorRetryError) {
+                                    console.error('[gemini-proxy] roast floor guard retry failed', {
+                                        userId: authContext.user.id,
+                                        rule: floor.rule,
+                                        message: floorRetryError instanceof Error ? floorRetryError.message : String(floorRetryError),
+                                    });
+                                }
+                            }
+                            if (balancedText.trim().length > 0 && parsesAsJsonObject(balancedText)) {
+                                console.warn('[gemini-proxy] roast floor guard — answered in the balanced voice', { userId: authContext.user.id, rule: floor.rule });
+                                result = balancedText;
+                                atlasReplyPath = 'json';
+                            } else {
+                                console.warn('[gemini-proxy] roast floor guard hit, retry unavailable — served original', { userId: authContext.user.id, rule: floor.rule });
+                            }
+                        }
+                    }
                 } catch (modelError) {
+                    // Solon on "Roast me" can trip Gemini's harassment filter
+                    // (a SAFETY block surfaces at response.text(), after the
+                    // attempt returned, so no model fallback ever sees it).
+                    // The user asked for banter, not an error bubble: answer
+                    // this one turn in the balanced voice, once, if the budget
+                    // can hold another call. Solon never takes the tools path
+                    // (toolPath excludes it), so there is no free try to spend
+                    // or salvage to keep here; any other failure, persona or
+                    // style falls through to the handling below unchanged.
+                    if (shouldRetryBlockedRoast({
+                        err: modelError,
+                        persona,
+                        tone: solonTone,
+                        remainingMs: atlasBudget.totalMs - (Date.now() - requestStartedAt),
+                        minMs: ATLAS_STRICT_MIN_MS,
+                    })) {
+                        try {
+                            const balancedText = await answerInBalancedVoice();
+                            if (balancedText.trim().length > 0) {
+                                console.warn('[gemini-proxy] roast blocked — answered in the balanced voice', { userId: authContext.user.id });
+                                result = balancedText;
+                                atlasReplyPath = 'json';
+                                break;
+                            }
+                            console.error('[gemini-proxy] balanced-voice retry after a blocked roast came back empty', { userId: authContext.user.id });
+                        } catch (retryError) {
+                            // Fall through with the ORIGINAL error below.
+                            console.error('[gemini-proxy] balanced-voice retry after a blocked roast failed', {
+                                userId: authContext.user.id,
+                                message: retryError instanceof Error ? retryError.message : String(retryError),
+                            });
+                        }
+                    }
                     // The model failed (timeout, 5xx, block) but Stash already
                     // knows the answer to a purchase question: say it, rather
                     // than turning a solved turn into an error bubble.
@@ -2031,7 +2154,7 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
 
             // ── Monthly Audit (slides JSON — used by MonthlyReviewCard) ──────
             case 'monthly_audit': {
-                const auditCoachIntensity = await getProfileCoachIntensity();
+                const auditCoachIntensity = await getProfileCoachLevel();
                 const {
                     categorySpending,
                     weeklySurplus,
@@ -2156,7 +2279,7 @@ ${personaCore({
                         .join('\n');
                 }
 
-                const reportCoachIntensity = await getProfileCoachIntensity();
+                const reportCoachIntensity = await getProfileCoachLevel();
 
                 const prompt = `${await languageDirectiveForUser()}${currencyNote(reportCurrency.known)}
         You are the Stash AI Auditor. I have TransactionData and CalendarEvents. Provide a 3-bullet point summary of my month using my currency symbol. Call out any major "leaks" where I overspent my category limits.
@@ -2190,7 +2313,7 @@ ${personaCore({
 
             // ── AI Insights → Strategic Audit (scored audit + insight cards) ──
             case 'ai_insights': {
-                const insightsCoachIntensity = await getProfileCoachIntensity();
+                const insightsCoachIntensity = await getProfileCoachLevel();
                 const { transactions, currentBalance, currencyCode: rawInsightsCurrency } = payload;
                 const insightsCurrency = await resolveCurrency(undefined, rawInsightsCurrency);
                 const aiCurrency = insightsCurrency.code;
@@ -2964,7 +3087,7 @@ Return ONLY a JSON object — no markdown fences, no commentary before or after:
             // boilerplate — it is the reason this action is separate from
             // atlas_chat rather than a prompt chip on it.
             case 'find_money': {
-                const fmCoachIntensity = await getProfileCoachIntensity();
+                const fmCoachIntensity = await getProfileCoachLevel();
                 const {
                     currencySymbol: rawFmSymbol,
                     currencyCode: rawFmCode,
@@ -3164,7 +3287,7 @@ Return ONLY valid JSON — no markdown fences, no extra text:
                     Number.isFinite(ciSafe) && ciSafe > 0 ? `Daily safe-to-spend right now: ${Math.round(ciSafe)} ${ciCurrency}` : '',
                 ].filter(Boolean).join('\n');
 
-                const ciCoachIntensity = await getProfileCoachIntensity();
+                const ciCoachIntensity = await getProfileCoachLevel();
 
                 const ciPrompt = `${personaIdentity('atlas')} Right now you are reviewing one repeating shopping habit. Give a FAIR verdict first, then only real savings. Use Google Search to check real current prices.
 
