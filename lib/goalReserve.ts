@@ -650,8 +650,9 @@ export function deriveGoalReserve(inputs: GoalReserveInputs): GoalReserveResult 
  *
  * The values therefore sum to the engine's applied per-day hold (up to float
  * rounding). It ignores the opt-out (profiles.sts_reserve_basis = false): the
- * engine still reports the targets' ask then, but holds none of it; callers gate
- * on that through goalHoldPerDayForAtlas.
+ * engine still reports the targets' ask then, but holds none of it, and the
+ * cash-side limit budget mode adds on top of the cap; callers go through
+ * goalHoldPerDayForAtlas, which applies both.
  */
 export function heldPerDayByGoal(reserve: GoalReserveResult): Record<string, number> {
     const held: Record<string, number> = {};
@@ -670,19 +671,59 @@ export function heldPerDayByGoal(reserve: GoalReserveResult): Record<string, num
 }
 
 /**
+ * The slice of a safe-to-spend result the Atlas helper reads: the goal reserve
+ * (for the per-goal split) and `goalHoldToday` (what the allowance REALLY loses).
+ * Structural, so lib/goalReserve.ts does not import the engine that imports it.
+ */
+export interface AtlasGoalHoldSource {
+    goalReserve: GoalReserveResult;
+    /** The engine's `goalHoldToday`: allowanceBeforeGoalHold - dailyAllowance,
+     *  floored at 0 (budget AND stretch mode; see lib/safeToSpend.ts). */
+    goalHoldToday?: number | null;
+}
+
+/** Below this a difference is float noise, not a real hold (pounds per day). */
+const HELD_PER_DAY_EPSILON = 1e-9;
+
+/**
  * The `goal_hold_per_day` map for an Atlas / Solon model context, or undefined
  * when there is no held pace to quote: no engine result (runway user, or the
  * safe-to-spend inputs never loaded), or the user opted out of reserving
  * (`reserveForTargets === false`: the engine reports the ask but holds none of
  * it). Both context builders (lib/atlasContext.ts for voice, the text chat in
  * app/assistant/[id].tsx) call this so they can never gate it differently.
+ *
+ * The per-goal split is `heldPerDayByGoal` (the cap-scaled hold), then limited to
+ * what the engine really takes off the headline. Budget mode also limits the
+ * hold on the CASH side (only the unfunded part, never more than half the stable
+ * cash basis) and floors the allowance at 0, so the reduction the user sees
+ * (`goalHoldToday`) can be smaller than the cap-scaled hold: £60 of cash and a
+ * £600 cycle hold take £1/day off, not £20. When the map sums to more than
+ * `goalHoldToday` every goal is scaled down together so it sums to exactly that;
+ * it is never scaled UP (mid-cycle `goalHoldToday` is ordinarily larger than the
+ * stable pace, and the pace is what a goal is funded at). A `goalHoldToday` of 0
+ * with goals gives 0 for each, which gemini_v2 reads as "no pace" (null days).
+ * Stretch mode's `goalHoldToday` is the applied per-day haircut itself, so the
+ * map passes through unchanged there. A result with no usable `goalHoldToday`
+ * keeps the cap-scaled map.
  */
 export function goalHoldPerDayForAtlas(
-    reserve: GoalReserveResult | null | undefined,
+    result: AtlasGoalHoldSource | null | undefined,
     reserveForTargets: boolean,
 ): Record<string, number> | undefined {
-    if (!reserve || !reserveForTargets) return undefined;
-    return heldPerDayByGoal(reserve);
+    if (!result || !result.goalReserve || !reserveForTargets) return undefined;
+    const held = heldPerDayByGoal(result.goalReserve);
+
+    const today = result.goalHoldToday;
+    if (typeof today !== 'number' || !Number.isFinite(today)) return held;
+    const actual = today < HELD_PER_DAY_EPSILON ? 0 : today;
+
+    const total = Object.values(held).reduce((sum, v) => sum + v, 0);
+    if (!(total > actual + HELD_PER_DAY_EPSILON)) return held;
+
+    const scale = actual / total;
+    for (const id of Object.keys(held)) held[id] = held[id] * scale;
+    return held;
 }
 
 // ── Reachability (the flag path) ─────────────────────────────────────────────

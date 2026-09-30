@@ -484,13 +484,15 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
             : computeSafeToSpend(stsInputs, now);
         // Per-goal pace the ENGINE holds (budget mode: the per-cycle hold spread
         // over the cycle; stretch mode: the legacy per-day line), scaled by the cap
-        // so it is what is actually taken off, not what the goal asked for. Atlas's
-        // days-to-goal then matches the dashboard. Omitted when there is no engine
+        // and limited to what the headline actually loses (goalHoldToday: the cash
+        // side holds less than the cap when cash is short), so it is what is
+        // really taken off, not what the goal asked for. Atlas's days-to-goal
+        // then matches the dashboard. Omitted when there is no engine
         // result, and when the user opted out of reserving (sts_reserve_basis =
         // false): the engine reports the targets' ask but holds none of it, so
         // there is no held pace to quote. See goalHoldPerDayForAtlas.
         const reserveForTargets = stsInputs?.reserveForTargets !== false;
-        const goalHoldPerDay = goalHoldPerDayForAtlas(derivedSafe?.goalReserve, reserveForTargets);
+        const goalHoldPerDay = goalHoldPerDayForAtlas(derivedSafe, reserveForTargets);
         // null = UNKNOWN (runway read failed, or the spend inputs never loaded so
         // no figure could be derived). Never a 0 placeholder: the model would
         // quote "£0 left today" as fact. The payload builder omits the key and

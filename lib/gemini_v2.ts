@@ -1161,9 +1161,10 @@ export interface AtlasFinancialContext {
     goals: { id?: string; name: string; target_amount: number; current_amount: number; target_date?: string | null; is_shared?: boolean | null; priority?: string | null; kind?: string | null }[];
     /**
      * goal id -> the per-day pace the safe-to-spend ENGINE actually holds for
-     * that goal (lib/atlasContext.ts, from the engine result's goalReserve
-     * lines: holdTotal / cycleDays in budget mode, the legacy per-day line in
-     * stretch mode). Atlas quotes days_to_goal_at_current_pace from THIS so it
+     * that goal (lib/goalReserve.ts goalHoldPerDayForAtlas: holdTotal / cycleDays
+     * in budget mode, the legacy per-day line in stretch mode, scaled by the cap
+     * and limited to what the headline really loses). 0 = nothing is held.
+     * Atlas quotes days_to_goal_at_current_pace from THIS so it
      * matches the dashboard. Absent (a builder without the engine result) falls
      * back to the legacy per-day line.
      */

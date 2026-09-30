@@ -366,7 +366,8 @@ interface FinancialContext {
     /** false = opted out of reserving for targets (profiles.sts_reserve_basis). */
     reserveForTargets: boolean;
     /** goal id -> the per-day pace the safe-to-spend ENGINE actually holds for
-     *  it, AFTER the cap (lib/goalReserve.ts heldPerDayByGoal). Undefined when
+     *  it, AFTER the cap and the cash-side limit (lib/goalReserve.ts
+     *  goalHoldPerDayForAtlas). Undefined when
      *  there is no engine result (runway / inputs failed) or the user opted out. */
     goalHoldPerDay?: Record<string, number>;
     obligations: { name: string; total_amount: number; next_due_date: string; frequency: string }[];
@@ -1332,11 +1333,12 @@ export default function Chat() {
                     // Same opt-out the engine just honoured (it arrives through the
                     // shared loader); unknown (loader failed) reads as "reserve".
                     const reserveForTargets = stsInputs?.reserveForTargets !== false;
-                    // The per-goal pace the ENGINE holds (after the cap), so Atlas's
+                    // The per-goal pace the ENGINE holds (after the cap, and limited to
+                    // what the headline really loses when cash is short), so Atlas's
                     // days-to-goal matches the dashboard exactly like voice Solon's
                     // (lib/atlasContext.ts). Without it gemini_v2 falls back to each
                     // goal's uncapped legacy line.
-                    const goalHoldPerDay = goalHoldPerDayForAtlas(derivedSafe?.goalReserve, reserveForTargets);
+                    const goalHoldPerDay = goalHoldPerDayForAtlas(derivedSafe, reserveForTargets);
 
                     // Upcoming obligations (due within 30 days)
                     const todayMidnight = new Date(); todayMidnight.setHours(0, 0, 0, 0);
