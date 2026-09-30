@@ -129,6 +129,8 @@ describe('buildAtlasContext — names what it could not read', () => {
         expect(ctx.wallet_balance).toBe(0);
         expect(ctx.data_incomplete).toBe(true);
         expect(ctx.data_incomplete_fields).toContain('all');
+        // Unknown safe-to-spend is null (omitted from the payload), never a fake £0.
+        expect(ctx.safe_to_spend_today).toBeNull();
     });
 
     it('flags a missing user id too — there is nothing real behind those zeros', async () => {
@@ -169,6 +171,28 @@ describe('getAtlasResponse — allowance, irregular pay and runway fields', () =
         const parsed = await capturedContext(baseContext({ safe_to_spend_today: 0, daily_allowance: 20 }));
         expect(parsed.safe_to_spend_today).toBe('£0.00');
         expect(parsed.daily_allowance).toBe('£20.00');
+    });
+
+    it('sends today\'s discretionary spend beside the allowance, and omits it when unknown', async () => {
+        const parsed = await capturedContext(baseContext({ safe_to_spend_today: 0, daily_allowance: 100, spent_today_discretionary: 100 }));
+        expect(parsed.spent_today_discretionary).toBe('£100.00');
+        const unknown = await capturedContext(baseContext({ daily_allowance: 100, spent_today_discretionary: null }));
+        expect(unknown).not.toHaveProperty('spent_today_discretionary');
+    });
+
+    it('OMITS safe_to_spend_today when it is unknown (null) — never sends a fake £0 left', async () => {
+        const parsed = await capturedContext(baseContext({
+            safe_to_spend_today: null,
+            daily_allowance: null,
+            data_incomplete: true,
+            data_incomplete_fields: ['safe_to_spend_today'],
+        }));
+        expect(parsed).not.toHaveProperty('safe_to_spend_today');
+        expect(parsed).not.toHaveProperty('daily_allowance');
+        expect(parsed.data_incomplete_fields).toEqual(['safe_to_spend_today']);
+        // A REAL £0 left is still sent as £0.00.
+        const real = await capturedContext(baseContext({ safe_to_spend_today: 0 }));
+        expect(real.safe_to_spend_today).toBe('£0.00');
     });
 
     it('leaves salaried users\' context without the new keys', async () => {

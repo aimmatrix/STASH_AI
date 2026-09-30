@@ -276,7 +276,11 @@ export default function RunwayWidget({ userId, onStateChange, compact = false, r
 
                 <View style={[styles.row, pendingTopup ? styles.rowDivider : null]}>
                     <Text style={styles.rowLabel}>Left to spend</Text>
-                    <Text style={styles.rowFigure} translate={false}>{money(state.remaining)}</Text>
+                    {/* The everyday money AFTER bills are set aside — the same pool
+                        the headline is spread from (spendableRemaining ÷ days), so
+                        the row and the hero add up. state.remaining is the gross
+                        figure before the bill reserve (audit B9). */}
+                    <Text style={styles.rowFigure} translate={false}>{money(state.spendableRemaining)}</Text>
                 </View>
 
                 {pendingTopup ? (

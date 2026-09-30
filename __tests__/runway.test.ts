@@ -212,11 +212,18 @@ describe('top-ups', () => {
         const runway = makeRunway({
             topups: [{ amount: 40, date: '2026-07-08', transaction_id: 'in-1' }],
         });
-        // Day 4 (8 Jul), nothing spent: £160 over 8 remaining days.
+        // Day 4 (8 Jul), nothing logged: the flat steady pace, now £160 ÷ 11 days
+        // (it was £120 ÷ 11 = £10.91 before the top-up landed).
         const state = computeRunwayState({ runway, transactions: [], now: at(2026, 7, 8) });
         expect(state.available).toBe(160);
         expect(state.daysLeft).toBe(8);
-        expect(state.dailyAllowance).toBe(20);
+        expect(state.dailyAllowance).toBe(14.55);
+        const without = computeRunwayState({ runway: makeRunway(), transactions: [], now: at(2026, 7, 8) });
+        expect(without.dailyAllowance).toBe(10.91);
+        // Logged every day (£5 × 3), the money left is spread over the days left
+        // instead: (£160 − £15) ÷ 8.
+        const logged = computeRunwayState({ runway, transactions: dailySpend(5, 7, 5), now: at(2026, 7, 8) });
+        expect(logged.dailyAllowance).toBe(18.13);
     });
 
     it('drops malformed rows from the jsonb column instead of producing NaN', () => {
@@ -286,12 +293,80 @@ describe('sumRunwaySpend', () => {
 
 // ─── Composed state ──────────────────────────────────────────────────────────
 
+/** One spend of `amount` on each local day from `from` to `to` inclusive (a user
+ *  who logs every day, so no day is assumed — plain remaining ÷ days-left maths). */
+function dailySpend(from: number, to: number, amount: number, month = 7): RunwayTxn[] {
+    const out: RunwayTxn[] = [];
+    for (let d = from; d <= to; d++) out.push(spend(at(2026, month, d, 9), amount));
+    return out;
+}
+
+describe('computeRunwayState — days the user did not log (2026-09-29)', () => {
+    const runway = makeRunway();      // 5 Jul → 15 Jul = 11 days, £120
+
+    it('nothing logged: the flat steady pace £120 ÷ 11 = £10.91 every day, incl. the last (was the whole £120 on day 11)', () => {
+        for (let d = 5; d <= 15; d++) {
+            const state = computeRunwayState({ runway, transactions: [], now: at(2026, 7, d) });
+            expect(state.dailyAllowance).toBe(10.91);
+            expect(state.todaySafeToSpend).toBe(10.91);
+            expect(state.remaining).toBe(120);                  // remaining stays the honest figure
+            if (d < 15) expect(state.tomorrowAllowance).toBe(10.91);
+            else expect(state.tomorrowAllowance).toBe(0);
+        }
+        // The old figure on the last day, for the record: remaining ÷ days left.
+        expect(dailySafeToSpend(120, 1, 'GBP')).toBe(120);
+        // Today's spend still drains the flat figure.
+        const spent = computeRunwayState({ runway, transactions: [spend(at(2026, 7, 15, 9), 4)], now: at(2026, 7, 15, 12) });
+        expect(spent.assumedUnloggedSpend).toBeCloseTo((120 / 11) * 10, 6);
+        expect(spent.dailyAllowance).toBe(10.91);
+        expect(spent.todaySafeToSpend).toBe(6.91);
+    });
+
+    it('first entry keeps continuity: the days before it are assumed at the steady pace', () => {
+        const idle = computeRunwayState({ runway, transactions: [], now: at(2026, 7, 10, 12) });
+        const logged = computeRunwayState({ runway, transactions: [spend(at(2026, 7, 10, 9), 3)], now: at(2026, 7, 10, 12) });
+        expect(logged.dailyAllowance).toBe(idle.dailyAllowance);
+        expect(logged.todaySafeToSpend).toBe(7.91);
+    });
+
+    it('logged once, then quiet for 3+ days: back to the steady pace (no balloon)', () => {
+        // £5 on day 1 (5 Jul), nothing since. On 8 Jul the quiet days 6 and 7 Jul are
+        // a run of two — not assumed yet…
+        const txns = [spend(at(2026, 7, 5, 9), 5)];
+        const d8 = computeRunwayState({ runway, transactions: txns, now: at(2026, 7, 8) });
+        expect(d8.assumedUnloggedSpend).toBe(0);
+        // …on 9 Jul the run reaches three and all three tip into the assumption.
+        const d9 = computeRunwayState({ runway, transactions: txns, now: at(2026, 7, 9) });
+        expect(d9.assumedUnloggedSpend).toBeCloseTo((120 / 11) * 3, 6);
+        // Day 15 (last): the steady £10.91 plus only the £5.91 unspent on the one
+        // logged day — £16.82, not the whole £115 left (the old figure).
+        const last = computeRunwayState({ runway, transactions: txns, now: at(2026, 7, 15) });
+        expect(last.dailyAllowance).toBe(16.82);
+        expect(last.remaining).toBe(115);
+    });
+
+    it('a single zero-spend day between logged days is NOT assumed (genuine frugal days keep rollover)', () => {
+        const txns = [...dailySpend(5, 6, 10), ...dailySpend(8, 9, 10)];   // 7 Jul is quiet
+        const state = computeRunwayState({ runway, transactions: txns, now: at(2026, 7, 10) });
+        expect(state.assumedUnloggedSpend).toBe(0);
+        expect(state.dailyAllowance).toBe(dailySafeToSpend(120 - 40, 6, 'GBP'));
+    });
+
+    it('auto-billed rows are not logging', () => {
+        const bill = spend(at(2026, 7, 6, 8), 20, 'Bills', { description: 'Netflix – auto-billed subscription' });
+        const state = computeRunwayState({ runway, transactions: [bill], now: at(2026, 7, 12) });
+        // £100 of runway after the bill, £100 ÷ 11 per day, six days gone.
+        expect(state.dailyAllowance).toBe(9.09);
+        expect(state.assumedUnloggedSpend).toBeCloseTo((100 / 11) * 7, 6);
+    });
+});
+
 describe('computeRunwayState', () => {
     const runway = makeRunway();
 
     it('holds the allowance steady through the day while the headline drains', () => {
-        // Day 6 (10 Jul). £50 spent on earlier days, £4 spent today.
-        const txns = [spend(at(2026, 7, 6), 50), spend(at(2026, 7, 10, 9), 4)];
+        // Day 6 (10 Jul). £50 spent across the earlier days (£10 a day), £4 today.
+        const txns = [...dailySpend(5, 9, 10), spend(at(2026, 7, 10, 9), 4)];
         const state = computeRunwayState({ runway, transactions: txns, now: at(2026, 7, 10, 12) });
 
         expect(state.dayIndex).toBe(6);
@@ -306,7 +381,7 @@ describe('computeRunwayState', () => {
     });
 
     it('projects tomorrow from what is actually left, over one fewer day', () => {
-        const txns = [spend(at(2026, 7, 6), 50), spend(at(2026, 7, 10), 16)];
+        const txns = [...dailySpend(5, 9, 10), spend(at(2026, 7, 10), 16)];
         const state = computeRunwayState({ runway, transactions: txns, now: at(2026, 7, 10, 20) });
         expect(state.remaining).toBe(54);
         expect(state.daysLeft).toBe(6);
@@ -327,7 +402,7 @@ describe('computeRunwayState', () => {
     });
 
     it('handles the last day (1 day left) without dividing by zero', () => {
-        const txns = [spend(at(2026, 7, 6), 100)];
+        const txns = dailySpend(5, 14, 10);           // £100 over ten days, every day
         const state = computeRunwayState({ runway, transactions: txns, now: at(2026, 7, 15) });
         expect(state.daysLeft).toBe(1);
         expect(state.dailyAllowance).toBe(20);
@@ -360,7 +435,7 @@ describe('computeRunwayState', () => {
         const withTopup = makeRunway({
             topups: [{ amount: 40, date: '2026-07-08', transaction_id: 'in-1' }],
         });
-        const txns = [spend(at(2026, 7, 6), 60)];
+        const txns = dailySpend(5, 9, 12);            // £60 across five days, every day
         const state = computeRunwayState({ runway: withTopup, transactions: txns, now: at(2026, 7, 10) });
         expect(state.available).toBe(160);
         expect(state.remaining).toBe(100);

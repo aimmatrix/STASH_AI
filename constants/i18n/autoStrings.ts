@@ -36,6 +36,7 @@ import { SPLIT_BILL_TRANSLATIONS } from './splitBillStrings';
 import { SHOPPING_TRANSLATIONS } from './shoppingStrings';
 import { WALLET_NAME_TRANSLATIONS } from './walletNameStrings';
 import { HERO_TRANSLATIONS } from './heroStrings';
+import { SAFE_TO_SPEND_TRANSLATIONS } from './safeToSpendStrings';
 import { SOLON_METHOD_TRANSLATIONS } from './solonMethodStrings';
 import { RECAP_TRANSLATIONS } from './recapStrings';
 import { WEEKLY_REPORT_TRANSLATIONS } from './weeklyReportStrings';
@@ -67,6 +68,7 @@ import { OPEN_BANKING_HIDE_TRANSLATIONS } from './openBankingHideStrings';
 import { WHISPER_TRANSLATIONS } from './whisperStrings';
 import { ATLAS_ACTION_TRANSLATIONS } from './atlasActionStrings';
 import { PRO_UPSELL_TRANSLATIONS } from './proUpsellStrings';
+import { AUDIT_TRANSLATIONS } from './auditStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -160,6 +162,11 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // same reason as the modules above.
     const hero = HERO_TRANSLATIONS[code];
     if (hero) Object.assign(table, hero);
+
+    // 12b. "Why this number" sheet, hero zero states, goal-hold footnote
+    // (audit 2026-09-29) — own module, adds new sources only.
+    const safeToSpend = SAFE_TO_SPEND_TRANSLATIONS[code];
+    if (safeToSpend) Object.assign(table, safeToSpend);
 
     // 13. 16-item feedback-batch copy sweep (onboarding, signup, import, reveal) — own module, same reason as the modules above.
     const feedback = FEEDBACK_TRANSLATIONS[code];
@@ -269,6 +276,10 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // the per-feature PRO_UPSELL_SHEETS title/body/fallback, and the
     // out-of-free-chats panel + "1 free chat left today" counter.
     Object.assign(table, PRO_UPSELL_TRANSLATIONS[code]);
+    // Strategic Audit rebuild (2026-09-29): free-audit offer + confirmation,
+    // upgrade card, score parts and their notes, grade/severity words, payday
+    // banner amount templates, error-card messages.
+    Object.assign(table, AUDIT_TRANSLATIONS[code]);
     return table;
 }
 

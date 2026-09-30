@@ -39,13 +39,12 @@ import { invokeAuthedFunction } from '../../lib/functionAuth';
 import { supabase } from '../../lib/supabase';
 import {
     calculateNextPayday,
-    getHolidayDates,
     getOrdinalSuffix,
     isIrregularFrequency,
-    parseLocalDate,
     toAppPayFrequency,
     type PayFrequency,
 } from '../../utils/paydayLogic';
+import { parseStoredDate } from '../../utils/payCycle';
 import { getSubscriptionStatus, resetProSyncState } from '../../lib/subscription';
 import { getNotificationStatus, registerPushToken } from '../../lib/notificationService';
 import { isHourlyPayType } from '../../lib/hourlyPay';
@@ -172,7 +171,6 @@ export default function Profile() {
     const [payDay, setPayDay] = useState(25);
     const [anchorPayday, setAnchorPayday] = useState<Date | null>(null);
     const [workingDaysOnly, setWorkingDaysOnly] = useState(false);
-    const [holidays, setHolidays] = useState<Date[]>([]);
 
     // Regional
     const [region, setRegion] = useState('');
@@ -226,11 +224,9 @@ export default function Profile() {
                 setIncomeAmount(typeof raw === 'number' && raw > 0 ? raw : null);
                 if (d.pay_frequency) setPayFrequency(toAppPayFrequency(d.pay_frequency));
                 if (d.pay_day) setPayDay(d.pay_day);
-                setAnchorPayday(d.next_payday ? parseLocalDate(String(d.next_payday).slice(0, 10)) : null);
+                setAnchorPayday(parseStoredDate(d.next_payday ? String(d.next_payday) : null));
                 if (d.working_days_only !== null) setWorkingDaysOnly(!!d.working_days_only);
             }
-            const h = await getHolidayDates(data?.region || '');
-            if (!cancelled) setHolidays(h);
         }
         void fetchProfile();
         void getNotificationStatus().then((status) => {
@@ -279,8 +275,10 @@ export default function Profile() {
             while (d < today) d.setDate(d.getDate() + step);
             return d;
         }
-        return calculateNextPayday(payDay, workingDaysOnly, holidays);
-    }, [isIrregular, isShortCycle, anchorPayday, payFrequency, payDay, workingDaysOnly, holidays]);
+        // Weekends only, no device-calendar holidays: same rule as getPayCycle and
+        // the income processor (a holiday-shifted date matches no nominal month).
+        return calculateNextPayday(payDay, workingDaysOnly);
+    }, [isIrregular, isShortCycle, anchorPayday, payFrequency, payDay, workingDaysOnly]);
 
     const nextPaydayLabel = useMemo(() => {
         if (!nextPayday) return null;

@@ -1,9 +1,6 @@
 import { supabase } from '../supabase';
 import { isCountableSpend, isForeignLinkedTxn } from '../transactionFilters';
-import { getManualWalletBalance } from '../wallet';
-import { deriveSafeToSpend } from '../safeToSpend';
-import { loadGoalReserveInputs } from '../goalReserveLoader';
-import { getPayCycle, type PaydayProfile } from '../../utils/payCycle';
+import { computeSafeToSpend, loadSafeToSpendInputs, type LoadedSafeToSpendInputs } from '../safeToSpendInputs';
 import type { NearbyEvent, OutflowTxnLike } from './impulseRules';
 import { computeEventPace } from '../goalDeadlines';
 import { isForeignGoalCurrency } from '../goalReserve';
@@ -39,97 +36,43 @@ export interface SolonSpendContext {
     nearestHighEvent: NearbyEvent | null;
 }
 
-type ProfileRow = PaydayProfile & {
-    monthly_budget?: number | null;
-    monthly_income?: number | null;
-    stretch_horizon_days?: number | null;
-    currency_code?: string | null;
-};
-
 /**
- * Fetches profile, wallet, locked funds, and recent spending to mirror
- * dashboard safe-to-spend for Solon pre-check / reactive rules.
+ * Fetches profile, wallet, subscriptions, goals and recent spending to mirror
+ * dashboard safe-to-spend for Solon pre-check / reactive rules. The inputs come
+ * from the shared loader (lib/safeToSpendInputs.ts) so this can never quote a
+ * different figure than the hero (audit 2026-09-29 B1/B2).
  */
 export async function loadSolonSpendContext(userId: string): Promise<SolonSpendContext | null> {
     const now = new Date();
 
-    const { data: profile, error: profileErr } = await supabase
-        .from('profiles')
-        .select(
-            'monthly_income, monthly_budget, next_payday, pay_day, working_days_only, pay_frequency, stretch_horizon_days, currency_code',
-        )
-        .eq('id', userId)
-        .single();
-
-    if (profileErr || !profile) {
-        console.warn('[solon] loadSolonSpendContext profile failed', profileErr?.message ?? '');
+    let inputs: LoadedSafeToSpendInputs;
+    try {
+        inputs = await loadSafeToSpendInputs(supabase, userId, { now });
+    } catch (e) {
+        // Fail closed like the dashboard: no figure beats a wrong one.
+        console.warn('[solon] loadSolonSpendContext inputs failed', e instanceof Error ? e.message : '');
         return null;
     }
 
-    const p = profile as ProfileRow;
-    const payCycle = getPayCycle(p, now);
-    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-    const transactionStart = new Date(
-        Math.min(startOfMonth.getTime(), payCycle.cycleStart.getTime()),
-    ).toISOString();
-
-    const [{ data: potsData }, { data: transactions }, walletBalance, { data: activeSubsRows }] =
-        await Promise.all([
-            supabase.from('pots').select('amount_locked').eq('user_id', userId).neq('goal_type', 'debt_payoff'),
-            supabase
-                .from('transactions')
-                // currency_code + bank_account_id let deriveSafeToSpend drop
-                // foreign-currency linked-account spend (see homeCurrency).
-                .select('amount, category, created_at, currency_code, bank_account_id')
-                .eq('user_id', userId)
-                .gte('created_at', transactionStart)
-                .order('created_at', { ascending: false }),
-            getManualWalletBalance(userId),
-            // Active subscriptions feed deriveSafeToSpend's upcoming-bill
-            // reserve — same fetch as the dashboard so Solon's rules fire on
-            // the same reserved figure the user sees.
-            supabase
-                .from('subscriptions')
-                .select('amount, cycle, billing_day, next_billing_date, is_active, is_sample, currency_code, is_bnpl, bnpl_installment_count, bnpl_installments_paid')
-                .eq('user_id', userId)
-                .eq('is_active', true),
-        ]);
-
-    const totalLocked =
-        potsData?.reduce((sum, pot) => sum + Number(pot.amount_locked || 0), 0) || 0;
-
-    const all = transactions || [];
+    const homeCurrency = inputs.homeCurrency ?? null;
+    const all = inputs.transactions;
 
     // Daily safe-to-spend — THE single source of truth (lib/safeToSpend.ts),
     // identical to the dashboard and the Atlas context builders so Solon's
     // pre-check / reactive rules never disagree with what the user sees.
-    const goalReserveInputs = await loadGoalReserveInputs(userId);
-    const safeToSpendToday = deriveSafeToSpend({
-        profile: p,
-        transactions: all,
-        totalLocked,
-        walletBalance,
-        now,
-        homeCurrency: p.currency_code,
-        subscriptions: activeSubsRows ?? [],
-        // Priority-weighted target reservation — the same goals and
-        // priorities the dashboard reserves for (lib/goalReserveLoader.ts),
-        // so this surface can never quote a different daily figure.
-        goals: goalReserveInputs.goals,
-        goalPriorityPrefs: goalReserveInputs.prefs,
-        reserveForTargets: goalReserveInputs.reserveForTargets,
-    }).safeToSpend;
+    const safeToSpendToday = computeSafeToSpend(inputs, now).safeToSpend;
 
     const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-    // isCountableSpend excludes internal transfers AND manual balance
-    // Adjustment rows, so a reconciliation never shows up as an "outflow".
-    // Foreign-currency linked rows are excluded for the same reason
-    // deriveSafeToSpend drops them: a €50 charge is NOT £50, and velocity/
-    // amount rules compare these against a home-currency safe-to-spend.
+    // isCountableSpend excludes internal transfers, manual balance Adjustment
+    // rows, excluded-from-budget rows and linked card repayments, so a
+    // reconciliation never shows up as an "outflow". Foreign-currency linked
+    // rows are excluded for the same reason deriveSafeToSpend drops them: a
+    // EUR 50 charge is NOT GBP 50, and velocity/amount rules compare these
+    // against a home-currency safe-to-spend.
     const recentOutflows: OutflowTxnLike[] = all
         .filter(t =>
-            isCountableSpend({ amount: t.amount, category: t.category })
-            && !isForeignLinkedTxn(t, p.currency_code)
+            isCountableSpend(t)
+            && !isForeignLinkedTxn(t, homeCurrency)
             && new Date(t.created_at as string) >= weekAgo,
         )
         .map(t => ({
@@ -141,12 +84,12 @@ export async function loadSolonSpendContext(userId: string): Promise<SolonSpendC
     // Do not quote an unreserved fallback when the active plan cannot be read.
     let runway;
     try { runway = await loadActiveRunwayState(userId, true); } catch { return null; }
-    const nearestHighEvent = await loadNearestHighEvent(userId, now, p.currency_code);
+    const nearestHighEvent = await loadNearestHighEvent(userId, now, homeCurrency);
 
     return {
         safeToSpendToday: runway?.todaySafeToSpend ?? safeToSpendToday,
         recentOutflows,
-        homeCurrency: p.currency_code ?? null,
+        homeCurrency,
         runway,
         nearestHighEvent,
     };

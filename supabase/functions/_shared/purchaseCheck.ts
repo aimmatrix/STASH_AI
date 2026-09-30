@@ -123,6 +123,14 @@ export interface PurchaseContext {
     /** Today's countable spend from the server's USER SIGNALS; set by the caller, null when unknown. */
     spent_today?: number | null;
     /**
+     * Today's DISCRETIONARY spend as the client's engine counts it against
+     * `daily_allowance` (tracked subscription charges excluded; the runway's
+     * everyday spend when a runway is active). `spent_today` above includes bills,
+     * so an overspent day is carried from THIS figure when present. null = an older
+     * build that does not send it.
+     */
+    spent_today_discretionary?: number | null;
+    /**
      * Money arrives with no fixed date (pay_frequency irregular, or income_mode
      * irregular / none): a cashflow cycle end is not a payday, so no date is stated.
      */
@@ -1180,6 +1188,10 @@ export function readPurchaseContext(contextJSON: string | object | null | undefi
             return n != null && n >= 0 ? n : null;
         })(),
         spent_today: null,
+        spent_today_discretionary: (() => {
+            const n = parseMoneyValue(c.spent_today_discretionary);
+            return n != null && n >= 0 ? n : null;
+        })(),
         no_fixed_payday: runwayDays == null && noFixedPayday,
     };
 }
@@ -1239,7 +1251,31 @@ export function checkPurchase(ctx: PurchaseContext, purchase: Purchase, now: Dat
     if (safe == null && trueSafe != null && days != null) safe = trueSafe / days;
     // safe = what is left TODAY; allowance = one whole day, for every day after today.
     const allowance = dailyAllowanceOf(ctx, safe, trueSafe, days);
-    const through = (n: number): number | null => (safe != null && allowance != null ? safe + allowance * Math.max(0, n - 1) : null);
+    // safe is clamped at 0, so an OVERSPENT day would lose its overspend and
+    // hand the days ahead a full allowance each (£1,000 over 10 days, £900 spent
+    // today: £100 left, not £900). When the client sent its own whole-day
+    // allowance and nothing is left today, carry the overspend (server-read
+    // spend − allowance) across the days ahead. Without the client's allowance
+    // the day's size is only a rebuilt guess (dailyAllowanceOf), so no carry.
+    // The overspend pairs with the allowance, so it is measured the way the
+    // allowance is: the client's discretionary spend (bills excluded). The
+    // server-read spent_today counts tracked subscription charges, which the
+    // engine keeps out of today's drain — using it would carry a £500 bill as
+    // "overspend" (£100 allowance, £100 spent, £500 bill: ceiling £400, not £900).
+    // Builds that do not send the figure fall back to the server-read spend: it
+    // can over-state the overspend on a day a tracked bill posted, which errs
+    // towards caution (a smaller ceiling), never towards approving money that
+    // is not there; those builds age out as the client update rolls out.
+    const discretionary = ctx.spent_today_discretionary != null && Number.isFinite(ctx.spent_today_discretionary)
+        ? ctx.spent_today_discretionary
+        : null;
+    const spentToday = discretionary != null
+        ? Math.max(0, discretionary)
+        : (ctx.spent_today != null && Number.isFinite(ctx.spent_today) && ctx.spent_today > 0 ? ctx.spent_today : 0);
+    const overspend = safe === 0 && allowance != null && ctx.daily_allowance != null && Number.isFinite(ctx.daily_allowance)
+        ? Math.max(0, spentToday - allowance)
+        : 0;
+    const through = (n: number): number | null => (safe != null && allowance != null ? Math.max(0, safe + allowance * Math.max(0, n - 1) - overspend) : null);
 
     const cap = (n: number) => (trueSafe != null ? Math.min(n, trueSafe) : n);
     const unmCeiling = safe != null && days != null ? cap(through(days) as number) : trueSafe ?? safe;
@@ -1411,7 +1447,7 @@ export function checkPurchase(ctx: PurchaseContext, purchase: Purchase, now: Dat
     };
     if (verdict === 'yes_if' && judgedAsToday && safe != null && allowance != null && allowance > 0) {
         // Today's remainder, then whole days: the day it has been covered.
-        const laterDays = Math.max(0, Math.ceil((impact - safe) / allowance - 1e-9));
+        const laterDays = Math.max(0, Math.ceil((impact - safe + overspend) / allowance - 1e-9));
         out.wait_until = addDays(today, laterDays);
         const pda = out.per_day_after;
         out.cut_per_day = pda != null ? r(Math.max(0, allowance - pda)) : null;

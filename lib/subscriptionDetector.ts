@@ -8,6 +8,7 @@ import {
 import { supabase } from './supabase';
 import { Analytics } from './analytics';
 import { getNextBillingDate } from './nextBillingDate';
+import { emitDashboardInvalidate } from './offlineEvents';
 
 /** Join the paying bank account so lists and reminders can say "from Monzo". */
 export const SUBSCRIPTION_WITH_SOURCE_SELECT =
@@ -309,6 +310,8 @@ export async function confirmSubscription(
     if (__DEV__) console.log(`[SubDetector] ✅ Subscription confirmed: ${merchant}${trialActive ? ' (free trial)' : ''}`);
 
     Analytics.subscriptionDetected();
+    // A new bill joins the reserve, so today's figure moves.
+    emitDashboardInvalidate('subscription-added');
 
     // Schedule notification 48h before billing
     if (insertedData?.id) {

@@ -132,7 +132,9 @@ const COMPLAINT_RE =
 // excluded because "Review your streaming subscriptions" should route to open_subscriptions.
 const SUB_AUDIT_RE = /audit.*sub|sub.*audit|subscription audit/i;
 const SUBSCRIPTION_RE = /subscription|recurring|streaming|downgrade/i;
-const AUTO_SAVE_RE = /round[- ]?up|auto[- ]?save|pay ?day|pot\b/i;
+// Word boundaries on BOTH sides: a bare `pot\b` matched "spot" and "hotspot"
+// ("Spot the pattern" opened Auto-save). Plural "pots" is the Pots feature.
+const AUTO_SAVE_RE = /\bround[- ]?ups?\b|\bauto[- ]?sav\w*|\bpay ?days?\b|\bpots?\b/i;
 // NOTE (2026-06-24): Spending (→ Pots /spending) and Goals navigation are intentionally
 // NOT classified here. Product decision: an audit-carousel insight must never deep-link the
 // user into the raw Pots or Goals screen. Spending/budget/category and goal insights instead

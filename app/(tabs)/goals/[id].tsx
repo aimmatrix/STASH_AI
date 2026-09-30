@@ -667,6 +667,7 @@ function SharedGoalDetailScreen() {
                             return;
                         }
                         emitGoalsChanged({ reason: 'deleted', goalId: goal.id });
+                        emitDashboardInvalidate('goal-deleted');
                         router.replace('/(tabs)/goals');
                     },
                 },
@@ -1879,6 +1880,7 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                             return;
                         }
                         emitGoalsChanged({ reason: 'deleted', goalId: goalRow.id });
+                        emitDashboardInvalidate('goal-deleted');
                         onBack();
                     },
                 },

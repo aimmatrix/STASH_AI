@@ -13,6 +13,7 @@ import Constants from 'expo-constants';
 import { supabase } from './supabase';
 import { STASH_PRO_NAME } from './proFeatures';
 import { notifySubscriptionsChanged, subscribeToSubscriptionChanges } from './subscriptionEvents';
+import { emitDashboardInvalidate } from './offlineEvents';
 import { readServerGrantedProWindow, invalidateServerGrantCache } from './serverGrant';
 import { invokeAuthedFunction } from './functionAuth';
 import { evaluateSolonFreeCallEligibility } from './solonFreeCall';
@@ -1102,6 +1103,10 @@ export async function syncStashProSubscription(
         // remounts — which only happens via the dashboard paywall's
         // subRefreshKey hack, leaving every other paywall entry point stale.
         notifySubscriptionsChanged();
+        // The Stash Pro bill row feeds the bill reserve (safe-to-spend). Only
+        // reached when the synced state actually changed (see the cache guard
+        // above), so this can't loop with the dashboard's focus sync.
+        emitDashboardInvalidate('stash-pro-bill-synced');
       }
     } catch (e) {
       console.error('[subscription-sync-failed] syncStashProSubscription threw:', (e as Error)?.message ?? e);

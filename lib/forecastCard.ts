@@ -207,7 +207,7 @@ function paydayIncomeEvents(opts: {
         if (amount <= 0) break;
 
         // A configured next_payday can sit on a weekend while the roll-forward
-        // path shifts to the next working day — without a gap guard that emits
+        // path shifts to the previous working day — without a gap guard that emits
         // the same salary twice a few days apart.
         const minGapMs = (CADENCE_DAYS[cycle.cadence] / 2) * MS_PER_DAY;
         if (lastPaydayMs === null || payday.getTime() - lastPaydayMs >= minGapMs) {

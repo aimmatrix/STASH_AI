@@ -22,6 +22,7 @@ import { maybeSweepRoundup } from './roundupSweep';
 import type { TransactionSource } from './transactionSource';
 import { isDuplicateTxnInsertError, txnExternalIdForLocalId } from './txnIdempotency';
 import { knownWalletCurrency, normalizeCurrencyCode, resolveWalletCurrency } from './walletCurrency';
+import { isSameLocalDay } from './localDay';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -710,7 +711,16 @@ export async function getCachedDashboardData(): Promise<any | null> {
         const age = Date.now() - Number(ts);
         if (age > CACHE_MAX_AGE_MS) return null;
 
-        return JSON.parse(raw);
+        const cached = JSON.parse(raw);
+        // The safe-to-spend figure belongs to one LOCAL day. A snapshot written
+        // yesterday (00:00–04:00 is inside the 4h window) is still good for the
+        // wallet, activity and budgets, but its "left today" is yesterday's:
+        // flag it so the hero says "Allowance unavailable" instead of showing
+        // it as today's number (audit B8c).
+        if (cached && typeof cached === 'object' && !isSameLocalDay(Number(ts), Date.now())) {
+            return { ...cached, heroStale: true };
+        }
+        return cached;
     } catch {
         return null;
     }

@@ -1262,6 +1262,8 @@ export function BankImportScreen() {
                 }
 
                 notifySubscriptionsChanged();
+                // The imported bills join the reserve before payday.
+                emitDashboardInvalidate('statement-subscriptions-applied');
                 scheduleAllSubscriptionReminders(currencySymbol).catch(() => {});
 
                 // 1b. Log any already-passed charges the user opted to include,

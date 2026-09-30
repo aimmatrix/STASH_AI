@@ -18,6 +18,7 @@ import { translateUiString } from '../lib/i18n/translationStore';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { getSubscriptionStatus } from '../lib/subscription';
 import { supabase } from '../lib/supabase';
+import { emitDashboardInvalidate } from '../lib/offlineEvents';
 import { FriendPicker } from './FriendPicker';
 import { sendGoalInvite } from '../hooks/useGoalInvites';
 import {
@@ -183,6 +184,8 @@ export const GoalBottomSheet = forwardRef<BottomSheet, GoalBottomSheetProps>(
                 }
 
                 emitGoalsChanged({ reason: 'created', goalId: insertedGoal.id });
+                // A new dated target moves the goal hold, hence today's figure.
+                emitDashboardInvalidate('goal-created');
                 await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
                 // Fire friend invites (best-effort — each invite also kicks

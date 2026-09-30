@@ -45,6 +45,7 @@ import { formatMoneyAnyCurrency } from '../constants/Currencies';
 import { useCurrency } from '../context/CurrencyContext';
 import { respondToGoalInvite, useGoalInvites } from '../hooks/useGoalInvites';
 import { emitGoalsChanged } from '../lib/goals';
+import { emitDashboardInvalidate } from '../lib/offlineEvents';
 import { supabase } from '../lib/supabase';
 import { resolveDisplayName } from '../lib/userDisplay';
 import { parseLocalDate } from '../utils/paydayLogic';
@@ -342,6 +343,9 @@ export const JoinGoalSheet = forwardRef<JoinGoalSheetRef, JoinGoalSheetProps>(
                     setError('Something went wrong. Please try again.');
                     return;
                 }
+
+                // A joined goal adds its hold to safe-to-spend: tell the dashboard.
+                if (data?.success || data?.error === 'already_member') emitDashboardInvalidate('goal-joined');
 
                 switch (data?.error) {
                     case 'invalid_code':

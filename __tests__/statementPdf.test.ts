@@ -120,6 +120,13 @@ describe('buildStatementHtml', () => {
         expect(html).not.toContain('UNTIL PAYDAY');
     });
 
+    it('prints a dash, never a figure, when the hero\'s allowance is unavailable (Runway read failed)', () => {
+        const html = buildStatementHtml({ ...baseData, dailySafeToSpend: null });
+        expect(html).not.toContain('£29.20');
+        expect(html).toMatch(/cover-sts-value">—<span/);
+        expect(html).toMatch(/sts-amount">— <span class="avail">AVAILABLE TODAY/);
+    });
+
     it('escapes user-controlled strings', () => {
         const html = buildStatementHtml({
             ...baseData,

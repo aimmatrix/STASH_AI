@@ -1,5 +1,6 @@
 import { DeviceEventEmitter } from 'react-native';
 import { supabase } from './supabase';
+import { emitDashboardInvalidate } from './offlineEvents';
 import {
     priorityStorageFor,
     type GoalPriority,
@@ -197,6 +198,8 @@ export async function setGoalPriority(
             console.error('[setGoalPriority] pref upsert failed', error);
             return false;
         }
+        // Priority weights the goal hold, so it moves today's figure.
+        emitDashboardInvalidate('goal-priority');
         return true;
     }
 
@@ -210,6 +213,7 @@ export async function setGoalPriority(
         console.error('[setGoalPriority] goal update failed', error);
         return false;
     }
+    emitDashboardInvalidate('goal-priority');
     return true;
 }
 

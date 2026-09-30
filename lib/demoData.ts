@@ -298,6 +298,6 @@ export const DEMO_DASHBOARD_DATA: DashboardData = {
         })
         .reduce((sum, s) => sum + s.amount, 0),
     primaryIntent: 'Save More',
-    yesterdaySafeToSpend: safeToSpend + 5,
+    yesterdayAllowance: dailyAllowance - 0.5,
     safeToSpendDisplayTotal: safeToSpend,
 };

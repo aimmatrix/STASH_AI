@@ -14,6 +14,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "1 friend": "صديق واحد",
     "{n} friend requests": "{n} من طلبات الصداقة",
     "1 friend request": "طلب صداقة واحد",
+    // Payday weekend rule is BACKWARD only, no holidays (income screen + calendar banner) — 2026-09-29
+    "If payday lands on a weekend, we count it on the Friday before": "إذا وقع يوم الراتب في عطلة نهاية الأسبوع، نحتسبه يوم الجمعة السابق",
+    ". Weekend paydays count on the Friday before.": ". يُحتسب يوم الراتب الواقع في عطلة نهاية الأسبوع يوم الجمعة السابق.",
     // Free tries: Atlas Nearby pin + map-mode pill (app/assistant/[id]) — 2026-09-28
     "1 free try": "تجربة مجانية واحدة",
     "Nearby recommendations, 1 free try": "توصيات قريبة، تجربة مجانية واحدة",
@@ -1391,7 +1394,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "month": "شهر",
     "monthly": "شهريًا",
     "Monthly": "شهريًا",
-    "Monthly audits, reports and subscription audits, on demand.": "عمليات تدقيق شهرية وتقارير وتدقيق للاشتراكات، عند الطلب.",
     "Monthly est.": "تقدير شهري",
     "Monthly Income": "الدخل الشهري",
     "more": "المزيد",
@@ -3311,6 +3313,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "1 friend": "1 Freund",
     "{n} friend requests": "{n} Freundschaftsanfragen",
     "1 friend request": "1 Freundschaftsanfrage",
+    // Payday weekend rule is BACKWARD only, no holidays (income screen + calendar banner) — 2026-09-29
+    "If payday lands on a weekend, we count it on the Friday before": "Fällt der Zahltag auf ein Wochenende, zählen wir ihn am Freitag davor",
+    ". Weekend paydays count on the Friday before.": ". Ein Zahltag am Wochenende zählt am Freitag davor.",
     // Free tries: Atlas Nearby pin + map-mode pill (app/assistant/[id]) — 2026-09-28
     "1 free try": "1 Gratis-Versuch",
     "Nearby recommendations, 1 free try": "Empfehlungen in der Nähe, 1 Gratis-Versuch",
@@ -4684,7 +4689,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "month": "Monat",
     "monthly": "monatlich",
     "Monthly": "Monatlich",
-    "Monthly audits, reports and subscription audits, on demand.": "Monatliche Audits, Berichte und Abo-Audits, auf Abruf.",
     "Monthly est.": "Monatl. Schätzung",
     "Monthly Income": "Monatliches Einkommen",
     "more": "mehr",
@@ -6613,6 +6617,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "1 friend": "1 ami",
     "{n} friend requests": "{n} demandes d'ami",
     "1 friend request": "1 demande d'ami",
+    // Payday weekend rule is BACKWARD only, no holidays (income screen + calendar banner) — 2026-09-29
+    "If payday lands on a weekend, we count it on the Friday before": "Si la paie tombe un week-end, nous la comptons le vendredi précédent",
+    ". Weekend paydays count on the Friday before.": ". Une paie tombant un week-end compte le vendredi précédent.",
     // Free tries: Atlas Nearby pin + map-mode pill (app/assistant/[id]) — 2026-09-28
     "1 free try": "1 essai gratuit",
     "Nearby recommendations, 1 free try": "Recommandations à proximité, 1 essai gratuit",
@@ -7984,7 +7991,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "month": "mois",
     "monthly": "mensuel",
     "Monthly": "Mensuel",
-    "Monthly audits, reports and subscription audits, on demand.": "Audits mensuels, rapports et audits d’abonnements, à la demande.",
     "Monthly est.": "Est. mensuelle",
     "Monthly Income": "Revenu mensuel",
     "more": "plus",
@@ -9916,6 +9922,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "1 friend": "1 amigo",
     "{n} friend requests": "{n} solicitudes de amistad",
     "1 friend request": "1 solicitud de amistad",
+    // Payday weekend rule is BACKWARD only, no holidays (income screen + calendar banner) — 2026-09-29
+    "If payday lands on a weekend, we count it on the Friday before": "Si el día de pago cae en fin de semana, lo contamos el viernes anterior",
+    ". Weekend paydays count on the Friday before.": ". Un día de pago en fin de semana cuenta el viernes anterior.",
     // Free tries: Atlas Nearby pin + map-mode pill (app/assistant/[id]) — 2026-09-28
     "1 free try": "1 prueba gratis",
     "Nearby recommendations, 1 free try": "Recomendaciones cercanas, 1 prueba gratis",
@@ -11291,7 +11300,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "month": "mes",
     "monthly": "mensual",
     "Monthly": "Mensual",
-    "Monthly audits, reports and subscription audits, on demand.": "Auditorías mensuales, informes y auditorías de suscripciones, a demanda.",
     "Monthly est.": "Est. mensual",
     "Monthly Income": "Ingresos mensuales",
     "more": "más",
@@ -13219,6 +13227,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "1 friend": "1 amico",
     "{n} friend requests": "{n} richieste di amicizia",
     "1 friend request": "1 richiesta di amicizia",
+    // Payday weekend rule is BACKWARD only, no holidays (income screen + calendar banner) — 2026-09-29
+    "If payday lands on a weekend, we count it on the Friday before": "Se il giorno di paga cade nel fine settimana, lo conteggiamo il venerdì precedente",
+    ". Weekend paydays count on the Friday before.": ". Una paga nel fine settimana conta il venerdì precedente.",
     // Free tries: Atlas Nearby pin + map-mode pill (app/assistant/[id]) — 2026-09-28
     "1 free try": "1 prova gratuita",
     "Nearby recommendations, 1 free try": "Consigli nelle vicinanze, 1 prova gratuita",
@@ -14584,7 +14595,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "month": "mese",
     "monthly": "mensile",
     "Monthly": "Mensile",
-    "Monthly audits, reports and subscription audits, on demand.": "Audit mensili, report e audit degli abbonamenti, su richiesta.",
     "Monthly est.": "Stima mensile",
     "Monthly Income": "Reddito mensile",
     "more": "altro",
@@ -16521,6 +16531,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "1 friend": "1 vriend",
     "{n} friend requests": "{n} vriendschapsverzoeken",
     "1 friend request": "1 vriendschapsverzoek",
+    // Payday weekend rule is BACKWARD only, no holidays (income screen + calendar banner) — 2026-09-29
+    "If payday lands on a weekend, we count it on the Friday before": "Valt je betaaldag in het weekend, dan tellen we hem op de vrijdag ervoor",
+    ". Weekend paydays count on the Friday before.": ". Een betaaldag in het weekend telt op de vrijdag ervoor.",
     // Free tries: Atlas Nearby pin + map-mode pill (app/assistant/[id]) — 2026-09-28
     "1 free try": "1 keer gratis",
     "Nearby recommendations, 1 free try": "Aanbevelingen in de buurt, 1 keer gratis",
@@ -17890,7 +17903,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "month": "maand",
     "monthly": "maandelijks",
     "Monthly": "Maandelijks",
-    "Monthly audits, reports and subscription audits, on demand.": "Maandelijkse audits, rapporten en abonnementsaudits, op aanvraag.",
     "Monthly est.": "Maandelijks geschat",
     "Monthly Income": "Maandelijks inkomen",
     "more": "meer",
@@ -19824,6 +19836,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "1 friend": "1 arkadaş",
     "{n} friend requests": "{n} arkadaşlık isteği",
     "1 friend request": "1 arkadaşlık isteği",
+    // Payday weekend rule is BACKWARD only, no holidays (income screen + calendar banner) — 2026-09-29
+    "If payday lands on a weekend, we count it on the Friday before": "Maaş günü hafta sonuna denk gelirse, bir önceki Cuma günü sayarız",
+    ". Weekend paydays count on the Friday before.": ". Hafta sonuna denk gelen maaş günü bir önceki Cuma günü sayılır.",
     // Free tries: Atlas Nearby pin + map-mode pill (app/assistant/[id]) — 2026-09-28
     "1 free try": "1 ücretsiz deneme",
     "Nearby recommendations, 1 free try": "Yakındaki öneriler, 1 ücretsiz deneme",
@@ -21200,7 +21215,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "month": "ay",
     "monthly": "aylık",
     "Monthly": "Aylık",
-    "Monthly audits, reports and subscription audits, on demand.": "İstediğin zaman aylık denetimler, raporlar ve abonelik denetimleri.",
     "Monthly est.": "Aylık tahmini",
     "Monthly Income": "Aylık Gelir",
     "more": "daha fazla",

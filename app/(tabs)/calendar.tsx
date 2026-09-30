@@ -41,19 +41,21 @@ import {
 } from '../../lib/loanCadence';
 import { fetchActiveRunway } from '../../lib/runwayStore';
 import { deriveLiquidCash } from '../../lib/safeToSpend';
+import { resolveWalletKnown } from '../../lib/safeToSpendInputs';
+import { manualWalletFromProfile } from '../../lib/walletMath';
 import { hydrateSubscriptionSource, SUBSCRIPTION_WITH_SOURCE_SELECT, Subscription } from '../../lib/subscriptionDetector';
 import { supabase } from '../../lib/supabase';
+import { fetchLastCreditedPayday, withLastCreditedPayday } from '../../lib/lastCreditedPayday';
+import { calendarDaysBetween } from '../../utils/calendarDays';
 import {
-    calculateNextPayday,
-    daysUntil,
     getActualPaydayForMonth,
-    getHolidayDates,
     getIntendedPaydayForMonth,
     getOrdinalSuffix,
     isIrregularFrequency,
     parseLocalDate,
     toDateString,
 } from '../../utils/paydayLogic';
+import { getPayCycle } from '../../utils/payCycle';
 
 interface GoalRow {
     id: string;
@@ -90,7 +92,6 @@ export default function PaydayCalendar() {
     const { currencyCode } = useCurrency();
     const [payDay, setPayDay] = useState(25);
     const [workingDaysOnly, setWorkingDaysOnly] = useState(false);
-    const [holidays, setHolidays] = useState<Date[]>([]);
     const [monthlyIncome, setMonthlyIncome] = useState(0);
     const [isIrregularFreq, setIsIrregularFreq] = useState(false);
     // A scheduled payday is meaningless both for an irregular pay_frequency AND
@@ -115,6 +116,10 @@ export default function PaydayCalendar() {
     const [cashAccounts, setCashAccounts] = useState<
         { account_type?: string | null; balance_minor?: number | string | null; currency?: string | null }[]
     >([]);
+    // Whether the manual wallet was ever set by the user (resolveWalletKnown, the
+    // same probe the dashboard and loadSafeToSpendInputs use): a never-set wallet
+    // the biller took to -£30 is unknown, not a known -£30. False until proven.
+    const [walletKnown, setWalletKnown] = useState(false);
     const [hasLinkedAccounts, setHasLinkedAccounts] = useState(false);
     const [loanDeposit, setLoanDeposit] = useState<LoanDepositMatch | null>(null);
     const [hasActiveRunway, setHasActiveRunway] = useState(false);
@@ -123,13 +128,19 @@ export default function PaydayCalendar() {
     const loadProfile = useCallback(async () => {
         try {
             const { data: { user } } = await supabase.auth.getUser();
-            if (!user) { setForecastProfile(null); setPlannedCashflows([]); setCashAccounts([]); return; }
+            if (!user) { setForecastProfile(null); setPlannedCashflows([]); setCashAccounts([]); setWalletKnown(false); return; }
 
-            const { data: profile, error: profileError } = await supabase
-                .from('profiles')
-                .select('pay_day, working_days_only, monthly_income, region, pay_frequency, monthly_budget, income_amount, income_mode, income_sources, next_payday, manual_wallet_balance, wallet_balance')
-                .eq('id', user.id)
-                .single();
+            // The credited-payday marker is its own tolerant query (never in this
+            // select list: a pre-migration DB would fail the whole profile read).
+            const [{ data: profileRow, error: profileError }, creditedMarker] = await Promise.all([
+                supabase
+                    .from('profiles')
+                    .select('pay_day, working_days_only, monthly_income, region, pay_frequency, monthly_budget, income_amount, income_mode, income_sources, next_payday, manual_wallet_balance, wallet_balance')
+                    .eq('id', user.id)
+                    .single(),
+                fetchLastCreditedPayday(supabase, user.id),
+            ]);
+            const profile = withLastCreditedPayday(profileRow, creditedMarker);
 
             if (profileError || !profile) throw profileError ?? new Error('Profile unavailable');
             if (profile) {
@@ -138,9 +149,6 @@ export default function PaydayCalendar() {
                 setMonthlyIncome(Number(profile.monthly_income) || 0);
                 setIsIrregularFreq(isIrregularFrequency((profile as any).pay_frequency));
                 setForecastProfile(profile as any);
-
-                const h = await getHolidayDates(profile.region || '');
-                setHolidays(h);
             }
 
             // Forecast inputs: obligations (largest lumpy outflows — previously
@@ -174,7 +182,7 @@ export default function PaydayCalendar() {
                 return goalsData;
             };
 
-            const [obligationsRes, accountsRes, incomeRes, activeRunway, goalsData, subsRes, planned] = await Promise.all([
+            const [obligationsRes, accountsRes, incomeRes, activeRunway, goalsData, subsRes, planned, walletProven] = await Promise.all([
                 supabase
                     .from('obligations')
                     .select('name, total_amount, currency_code, frequency, next_due_date, is_active')
@@ -203,12 +211,18 @@ export default function PaydayCalendar() {
                     .eq('is_active', true)
                     .order('next_billing_date', { ascending: true, nullsFirst: false }),
                 fetchPlannedCashflows(user.id),
+                // One extra query, and only when the wallet reads <= 0. Never throws.
+                resolveWalletKnown(supabase, user.id, {
+                    walletBalance: manualWalletFromProfile(profile as any),
+                    transactions: null,
+                }),
             ]);
             if (obligationsRes.error || accountsRes.error || subsRes.error) {
                 setForecastError(true);
                 throw obligationsRes.error || accountsRes.error || subsRes.error;
             }
             setPlannedCashflows(planned);
+            setWalletKnown(walletProven);
             setForecastError(false);
             setObligations((obligationsRes.data as ForecastObligation[] | null) ?? []);
             const accounts = (accountsRes.data as {
@@ -260,20 +274,28 @@ export default function PaydayCalendar() {
     // navigating forward keeps populating the grid instead of running off the
     // end of a fixed window.
     const { nextPayday, remaining, cycleDays, marks } = useMemo(() => {
-        const next = calculateNextPayday(payDay, workingDaysOnly, holidays);
-        const rem = daysUntil(next);
-
-        // Real length of the current pay cycle (previous payday → next payday)
-        // so the countdown progress bar doesn't assume a 30-day month.
-        const prevMonthIndex = next.getMonth() - 1;
-        const prev = getActualPaydayForMonth(
-            payDay,
-            next.getFullYear() + (prevMonthIndex < 0 ? -1 : 0),
-            (prevMonthIndex + 12) % 12,
-            workingDaysOnly,
-            holidays,
-        );
-        const cycle = Math.max(1, Math.round((next.getTime() - prev.getTime()) / (1000 * 60 * 60 * 24)));
+        // ONE source of truth: the same getPayCycle the dashboard and the income
+        // processor use. Weekends only (shifted to the PRECEDING Friday), NO
+        // device-calendar holidays — a holiday-shifted date here would disagree
+        // with the day the money is actually counted. The cycle length is
+        // cycleStart → nextPayday from that same call: deriving the previous
+        // payday from next.getMonth() - 1 measured the wrong month when a
+        // weekend shift moved the payday across a month boundary (a 59-day
+        // "cycle" for pay_day 1/2 with working days only).
+        const payCycle = getPayCycle({
+            pay_day: payDay,
+            working_days_only: workingDaysOnly,
+            pay_frequency: forecastProfile?.pay_frequency,
+            next_payday: forecastProfile?.next_payday,
+            last_credited_payday: forecastProfile?.last_credited_payday,
+        });
+        // getPayCycle starts a NEW cycle ON payday (nextPayday = the following
+        // one, cycleStart = today). This panel keeps its "Today!" celebration:
+        // on payday show today as the payday with nothing remaining.
+        const paydayToday = calendarDaysBetween(payCycle.cycleStart, new Date()) === 0;
+        const next = paydayToday ? payCycle.cycleStart : payCycle.nextPayday;
+        const rem = paydayToday ? 0 : payCycle.daysRemaining;
+        const cycle = Math.max(1, calendarDaysBetween(payCycle.cycleStart, payCycle.nextPayday));
 
         const m: MarkMap = {};
         const add = (dateStr: string, kind: MarkKind) => {
@@ -296,7 +318,6 @@ export default function PaydayCalendar() {
                     anchor.getFullYear(),
                     anchor.getMonth(),
                     workingDaysOnly,
-                    holidays,
                 );
 
                 const intendedStr = toDateString(intended);
@@ -351,7 +372,7 @@ export default function PaydayCalendar() {
             if (payment.status === 'planned' && payment.currency_code === currencyCode) add(payment.due_date, payment.direction === 'income' ? 'payday' : 'subscription');
         }
         return { nextPayday: next, remaining: rem, cycleDays: cycle, marks: m };
-    }, [payDay, workingDaysOnly, holidays, goals, subscriptions, isIrregular, viewMonth, plannedCashflows, currencyCode]);
+    }, [payDay, workingDaysOnly, forecastProfile, goals, subscriptions, isIrregular, viewMonth, plannedCashflows, currencyCode]);
 
     // Forward balance line + student nudges. Pure math in lib/forecastCard.ts /
     // lib/loanCadence.ts; this memo only assembles inputs.
@@ -363,6 +384,7 @@ export default function PaydayCalendar() {
             profile: forecastProfile,
             cashAccounts,
             homeCurrency: currencyCode,
+            walletKnown,
         });
         const student = isStudentLoanFunded({
             incomeMode: forecastProfile.income_mode,
@@ -388,7 +410,7 @@ export default function PaydayCalendar() {
                   })
                 : null;
         return { forecastModel: model, rentCrunch: crunch, isStudent: student };
-    }, [forecastProfile, cashAccounts, subscriptions, obligations, hasLinkedAccounts, isIrregular, currencyCode, plannedCashflows, forecastError]);
+    }, [forecastProfile, cashAccounts, walletKnown, subscriptions, obligations, hasLinkedAccounts, isIrregular, currencyCode, plannedCashflows, forecastError]);
 
     const runwayNudge = useFeatureNudge(NUDGE_KEYS.studentLoanRunwayV1, {
         enabled: isStudent && !hasActiveRunway && !!loanDeposit,
@@ -576,7 +598,7 @@ export default function PaydayCalendar() {
                             </View>
                         )}
 
-                        {/* Pay-day reminder banner. Carries the weekend/holiday
+                        {/* Pay-day reminder banner. Carries the weekend
                             adjustment note, without which a shifted payday date
                             just looks wrong. */}
                         {!isIrregular && (
@@ -587,7 +609,7 @@ export default function PaydayCalendar() {
                                 <Text style={styles.paydayBannerText}>
                                     Your pay day is set to the{' '}
                                     <Text style={styles.paydayBannerStrong}>{getOrdinalSuffix(payDay)}</Text>
-                                    {workingDaysOnly ? '. Adjusted for weekends & holidays.' : '.'}
+                                    {workingDaysOnly ? '. Weekend paydays count on the Friday before.' : '.'}
                                 </Text>
                             </View>
                         )}

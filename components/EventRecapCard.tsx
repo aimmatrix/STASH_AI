@@ -25,6 +25,7 @@ import { isEventGoal } from '../lib/goalEvents';
 import { pickSpareMoneyGoal } from '../lib/goalPriority';
 import { emitGoalsChanged } from '../lib/goals';
 import { supabase } from '../lib/supabase';
+import { emitDashboardInvalidate } from '../lib/offlineEvents';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 
@@ -109,6 +110,8 @@ export function EventRecapCard({ goals, currencyCode, viewerUserId, onArchived }
         Analytics.eventCompleted({ funded_pct: fundedPct, had_leftover: leftover > 0 });
         await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         emitGoalsChanged({ reason: 'updated', goalId: event.id });
+        // An archived target holds nothing, so today's figure moves.
+        emitDashboardInvalidate('goal-archived');
         onArchived?.();
         setArchiving(false);
     };

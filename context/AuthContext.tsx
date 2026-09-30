@@ -22,6 +22,7 @@ import { resetCoachIntensityStore } from '../hooks/useCoachIntensity';
 import { resetSolonCharacterStore } from '../hooks/useSolonCharacter';
 import { invalidate as invalidateSWRCache } from '../lib/cache/persistentCache';
 import { clearWidgetSnapshot } from '../lib/widgetSnapshot';
+import { clearStrategicAuditStorage } from '../lib/auditStorage';
 import { hasSignedInBefore, markSignedIn } from '../lib/deviceHistory';
 import { decideAuthRoute, isAlreadyAt, type AnonLanding } from '../lib/authRoute';
 import { clearDraft, claimDraft } from '../lib/onboardingDraft';
@@ -468,6 +469,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                     } catch {
                         // Non-critical in-memory cleanup.
                     }
+                    // Every sign-out path (profile, delete account, expired
+                    // session) lands here: the previous account's Strategic
+                    // Audit, its free audit and its last health score must not
+                    // outlive it on a shared device.
+                    void clearStrategicAuditStorage();
                 }
 
                 // New Google/Apple users sign in through the shared OAuth methods,

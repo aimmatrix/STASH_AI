@@ -208,6 +208,7 @@ export type LogSheetEntry =
   | 'scanner'
   | 'first_wins'
   | 'review_queue'
+  | 'audit'
   | 'unknown';
 
 /** Where Restore Purchases was tapped. */

@@ -22,6 +22,7 @@
 
 import {
     assessGoalReachability,
+    cycleHoldForGoal,
     reserveLineForGoal,
     type GoalReachability,
     type GoalReserveLine,
@@ -77,9 +78,33 @@ export interface TargetReserveNoticeInputs {
      * "we can't tell" rather than a false accusation.
      */
     allowancePerDay: number | null | undefined;
-    /** What the user's OTHER targets already claim per day, so the second
-     *  ambitious target is judged against what's left. */
+    /** What the user's OTHER targets already take off today's figure per day, so
+     *  the second ambitious target is judged against what's left. In budget mode
+     *  that is their whole-cycle hold ÷ days REMAINING (what the ring actually
+     *  deducts), not the stable hold ÷ cycle days. */
     existingReservePerDay?: number;
+    /**
+     * The pay cycle, in BUDGET mode. When given, the target is quoted the way the
+     * dashboard now holds it (audit A2, 2026-09-29): a whole-cycle hold taken out
+     * of the pool, so what it takes off TODAY's figure is holdTotal ÷ days
+     * remaining — not the legacy remaining ÷ days-to-deadline. Omit in stretch
+     * mode (no cycle), which keeps the per-day haircut.
+     */
+    cycle?: { cycleStart: Date; nextPayday: Date; daysRemaining: number } | null;
+    /**
+     * What the REAL engine (lib/safeToSpend.ts) shows before and after this target
+     * exists — both the headline dailyAllowance, the second with the prospective
+     * goal added to the same inputs (moneyFormPulseLoader.previewDailyAllowanceWithGoal).
+     * When given, the notice promises THESE numbers: "your new daily" is the
+     * post-creation headline and "we're holding back X" is what the target really
+     * takes off it. The closed form below cannot see the pool cap (a big target
+     * asks for far more than the pool can hold) or the cash limit, and quoted a
+     * figure the ring then contradicted (audit 2026-09-29). Omit for the
+     * closed-form estimate (no engine figures to hand, e.g. a Runway user or a
+     * failed pulse read). For an 'unreachable' outcome the spare/shortfall the
+     * modal quotes are re-based on this same gap so they agree with "holding back".
+     */
+    engine?: { dailyAllowanceBefore: number; dailyAllowanceAfter: number } | null;
     now?: Date;
     homeCurrency?: string | null;
     /**
@@ -104,14 +129,28 @@ export function buildTargetReserveNotice(
     inputs: TargetReserveNoticeInputs,
 ): TargetReserveNotice | null {
     if (inputs.reserveForTargets === false) return null;
-    const line = reserveLineForGoal(inputs.goal, {
-        priority: inputs.priority,
-        now: inputs.now,
-        homeCurrency: inputs.homeCurrency,
-    });
+    let line = inputs.cycle
+        ? cycleHoldForGoal(inputs.goal, {
+            priority: inputs.priority,
+            cycleStart: inputs.cycle.cycleStart,
+            nextPayday: inputs.cycle.nextPayday,
+            now: inputs.now,
+            homeCurrency: inputs.homeCurrency,
+        })
+        : reserveLineForGoal(inputs.goal, {
+            priority: inputs.priority,
+            now: inputs.now,
+            homeCurrency: inputs.homeCurrency,
+        });
     if (!line || line.reservedPerDay <= 0) return null;
+    if (inputs.cycle && line.holdTotal != null) {
+        // The quoted per-day figure is what comes off TODAY's allowance: the
+        // whole-cycle hold spread over the days that are left (the ring's own
+        // deduction), so "£X/day" and "your new daily number" agree with it.
+        line = { ...line, reservedPerDay: line.holdTotal / Math.max(1, inputs.cycle.daysRemaining) };
+    }
 
-    const reachability = assessGoalReachability({
+    let reachability = assessGoalReachability({
         line,
         allowancePerDay: inputs.allowancePerDay,
         existingReservePerDay: inputs.existingReservePerDay,
@@ -122,14 +161,43 @@ export function buildTargetReserveNotice(
     // target is unreachable would be a guess dressed as a fact.
     const outcome: TargetReserveOutcome = reachability.reachable ? 'accepted' : 'unreachable';
 
-    const appliedPerDay = outcome === 'accepted'
-        ? line.reservedPerDay
-        : reachability.sparePerDay;
+    const eng = inputs.engine;
+    const engineKnown = !!eng
+        && Number.isFinite(eng.dailyAllowanceBefore)
+        && Number.isFinite(eng.dailyAllowanceAfter);
 
-    const allowance = Number(inputs.allowancePerDay);
-    const newDailyAllowance = Number.isFinite(allowance)
-        ? Math.max(0, allowance - appliedPerDay)
-        : 0;
+    const appliedPerDay = engineKnown
+        // What this target REALLY takes off the day's figure.
+        ? Math.max(0, eng!.dailyAllowanceBefore - eng!.dailyAllowanceAfter)
+        : outcome === 'accepted'
+            ? line.reservedPerDay
+            : reachability.sparePerDay;
+
+    // An unreachable notice says BOTH "you can spare {spare} a day" and "we're
+    // holding back {amount} a day — everything you can spare". With the engine's
+    // own gap as {amount}, {spare} must be that same figure (it was the closed
+    // form's cap estimate), or one screen quotes two numbers for one thing.
+    if (engineKnown && outcome === 'unreachable') {
+        reachability = {
+            ...reachability,
+            sparePerDay: appliedPerDay,
+            shortfallPerDay: Math.max(0, reachability.neededPerDay - appliedPerDay),
+        };
+    }
+
+    // null/undefined = "no budget or income to judge against". Number(null) is 0,
+    // which would read as a known £0 allowance and print a "new daily" of £0.00.
+    const allowanceKnown = inputs.allowancePerDay != null && Number.isFinite(Number(inputs.allowancePerDay));
+    const allowance = allowanceKnown ? Number(inputs.allowancePerDay) : NaN;
+    // The allowance passed in is BEFORE every hold, so other targets' claims
+    // come off it too — otherwise the modal promised a figure the ring would not
+    // show as soon as a second target existed. With the engine's own figure the
+    // promise IS the post-creation headline.
+    const newDailyAllowance = engineKnown
+        ? Math.max(0, eng!.dailyAllowanceAfter)
+        : Number.isFinite(allowance)
+            ? Math.max(0, allowance - Math.max(0, Number(inputs.existingReservePerDay) || 0) - appliedPerDay)
+            : 0;
 
     const money = inputs.formatMoney;
     const vars: Record<string, string> = {
@@ -176,7 +244,7 @@ export function buildTargetReserveNotice(
         titleKey: 'target_reserve_title',
         bodyKey: 'target_reserve_body',
         whyKey: WHY_KEY_BY_PRIORITY[line.priority],
-        footnoteKey: Number.isFinite(allowance) ? 'target_reserve_new_daily' : null,
+        footnoteKey: Number.isFinite(allowance) || engineKnown ? 'target_reserve_new_daily' : null,
         acceptKey: 'target_reserve_accept',
         atlasKey: 'target_reserve_talk_atlas',
         atlasSeedKey: 'target_reserve_atlas_seed_ok',

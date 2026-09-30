@@ -375,7 +375,11 @@ describe('deriveSafeToSpend — weekly/bi-weekly cadence', () => {
         expect(r.cycleSpent).toBeCloseTo(45, 2);
         // Same divisor getNormalizedMonthly multiplies weekly income by.
         expect(r.cycleBudget).toBeCloseTo(548 / 4.333, 4);
-        expect(r.dailyAllowance).toBeCloseTo((548 / 4.333 - 35) / 4, 4);
+        // First logged spend is the 20th, one day into the 19–25 cycle: that lead-in
+        // day is assumed spent at the steady pace (budget ÷ 7 days).
+        const weekBudget = 548 / 4.333;
+        expect(r.assumedUnloggedSpend).toBeCloseTo(weekBudget / 7, 4);
+        expect(r.dailyAllowance).toBeCloseTo((weekBudget - 35 - weekBudget / 7) / 4, 4);
         expect(r.safeToSpend).toBeCloseTo(r.dailyAllowance - 10, 4);
     });
 
@@ -690,13 +694,23 @@ describe('deriveSafeToSpend — subscription charge day (budget mode)', () => {
 
     it('reconciles to the penny across the day-before / day-after boundary', () => {
         const dayBefore = new Date(2026, 5, 21, 12, 0, 0);
-        const before = deriveSafeToSpend({ profile: chargeDayProfile, transactions: [], subscriptions: subDueToday, ...base, now: dayBefore });
-        const after = deriveSafeToSpend({ profile: chargeDayProfile, transactions: chargeTxn, subscriptions: subCharged, ...base });
+        // The boundary is a charge day INSIDE a cycle. (Reusing chargeDayProfile,
+        // whose payday is the 22nd itself, put the day-before on the last day of
+        // the previous cycle with a next_payday a MONTH out — an anchor later
+        // than the pay_day-derived next payday, which getPayCycle now correctly
+        // ignores; the bill then fell into the NEXT cycle and was not reserved.)
+        const midCycleProfile: SafeToSpendProfile = { ...chargeDayProfile, pay_day: 10, next_payday: '2026-07-10' };
+        const before = deriveSafeToSpend({ profile: midCycleProfile, transactions: [], subscriptions: subDueToday, ...base, now: dayBefore });
+        const after = deriveSafeToSpend({ profile: midCycleProfile, transactions: chargeTxn, subscriptions: subCharged, ...base });
 
-        // Same envelope left (£450 − the £40 bill), only the days it spreads over
-        // changed. No money is created or destroyed by the charge posting.
-        expect(before.dailyAllowance * before.payCycle.daysRemaining).toBeCloseTo(410, 4);
-        expect(after.dailyAllowance * after.payCycle.daysRemaining).toBeCloseTo(410, 4);
+        // Same envelope left (£450 − the £40 bill). Nothing has been logged, so
+        // both sides sit on the steady pace (£410 ÷ the whole cycle) — and the
+        // day the charge posts (a day later, one fewer day left) does not move it.
+        expect(before.pacingMode).toBe('no_logging');
+        expect(after.pacingMode).toBe('no_logging');
+        expect(before.dailyAllowance).toBeCloseTo(410 / before.cycleDaysTotal, 6);
+        expect(after.dailyAllowance).toBeCloseTo(410 / after.cycleDaysTotal, 6);
+        expect(after.dailyAllowance).toBeCloseTo(before.dailyAllowance, 6);
     });
 
     it('drains discretionary spend on charge day exactly as usual', () => {

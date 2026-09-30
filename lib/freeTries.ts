@@ -1,8 +1,9 @@
 /**
  * One free try of each Pro action for free users (owner decision 2026-09-28,
  * after the all-Pro promo ends on 1 Oct): a Nearby search in Atlas and a Money
- * Scan of a statement. The server owns the counts and spends them; this module
- * only reads what is left through `get_free_tries()` so the app can show it.
+ * Scan of a statement, plus (2026-09-29) ONE lifetime Strategic Audit. The
+ * server owns the counts and spends them; this module only reads what is left
+ * through `get_free_tries()` so the app can show it.
  *
  * Any failure (network, RPC not deployed yet, empty or malformed row) reads as
  * null, and null means "show nothing": the app behaves exactly as it did before
@@ -15,6 +16,12 @@ import { supabase } from './supabase';
 export interface FreeTries {
     nearby: number;
     statementScan: number;
+    /**
+     * The one free Strategic Audit. A database that predates the column has no
+     * `audit_remaining`, and that reads as 0: the app must never offer a try the
+     * server would refuse.
+     */
+    audit: number;
 }
 
 function toCount(v: unknown): number | null {
@@ -32,7 +39,7 @@ export async function fetchFreeTries(): Promise<FreeTries | null> {
         const nearby = toCount(row.nearby_remaining);
         const statementScan = toCount(row.statement_scan_remaining);
         if (nearby === null || statementScan === null) return null;
-        return { nearby, statementScan };
+        return { nearby, statementScan, audit: toCount(row.audit_remaining) ?? 0 };
     } catch {
         return null;
     }

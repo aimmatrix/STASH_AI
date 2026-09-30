@@ -7,13 +7,15 @@
  * (see lib/functionsErrorInfo.ts), so wrappers must respond quietly with a
  * Pro-specific message instead of console.error / a generic fallback.
  *
- *   - generateAIInsights (ai_insights): 402 → "Stash Pro required" card,
+ *   - generateAIInsights (ai_insights): 402 → { ok:false, error:'pro_required' },
  *     NO console.error (it RedBoxed every free-account audit load before
- *     this was classified), summary mentions "Pro" so audit.tsx's
- *     stale-entitlement retry detection works, id stays 'error' so
- *     audit.tsx never caches the card.
- *   - generateAIInsights: non-402 failures still console.error + return
- *     the generic "Thinking…" fallback.
+ *     this was classified). 402 { error:'free_audit_used' } is told apart
+ *     from it (the one free audit is gone for good). No fake insight card is
+ *     ever returned: audit.tsx detects the state by `error`, never by
+ *     matching card text, and an error can never be cached as an audit.
+ *   - generateAIInsights: non-402 failures still console.error and return
+ *     { ok:false, error:'failed' } with a user-safe message (never the old
+ *     "Thinking…" card).
  *   - getRegionTaxChatResponse: 402 → Pro-specific reply, not the misleading
  *     "check your connection" fallback. This is now the ONLY tax chat client —
  *     the UK used to have a parallel getUkTaxChatResponse/uk_tax_chat path, and
@@ -44,7 +46,8 @@ jest.mock('expo-calendar', () => ({
     EntityTypes: { EVENT: 'event' },
 }));
 
-import { generateAIInsights } from '../lib/gemini_v2';
+import { FunctionsHttpError } from '@supabase/supabase-js';
+import { generateAIInsights, type GenerateAuditInput } from '../lib/gemini_v2';
 import { getRegionTaxChatResponse } from '../lib/tax/regions/chat';
 import { GB_CHAT_MODEL } from '../lib/tax/regions/data/gb';
 import type { RegionTaxModel } from '../lib/tax/regions/types';
@@ -92,29 +95,48 @@ describe('PRO_REQUIRED classification across Pro-gated AI wrappers', () => {
     });
 
     describe('generateAIInsights (strategic audit)', () => {
-        it('returns a Pro card quietly on 402 — no console.error', async () => {
-            pro402();
-
-            const audit = await generateAIInsights([], 1000, 'GBP');
-
-            expect(errorSpy).not.toHaveBeenCalled();
-            expect(audit.score).toBeNull();
-            expect(audit.insights).toHaveLength(1);
-            // id 'error' → audit.tsx excludes the card from the AsyncStorage cache
-            expect(audit.insights[0].id).toBe('error');
-            expect(audit.insights[0].title).toBe('Stash Pro required');
-            // audit.tsx detects the paywalled state via summary.includes('pro')
-            expect(audit.insights[0].summary.toLowerCase()).toContain('pro');
+        const input = (over: Partial<GenerateAuditInput> = {}): GenerateAuditInput => ({
+            facts: { score: { total: 61, grade: 'Steady', components: [] } } as any,
+            transactions: [],
+            currentBalance: 1000,
+            currencyCode: 'GBP',
+            ...over,
         });
 
-        it('still console.errors + returns the generic fallback on non-402 failures', async () => {
+        it('returns pro_required quietly on 402 — no console.error, no fake card', async () => {
+            pro402();
+
+            const result = await generateAIInsights(input());
+
+            expect(errorSpy).not.toHaveBeenCalled();
+            expect(result).toEqual({ ok: false, error: 'pro_required', message: 'This feature requires Stash Pro.' });
+        });
+
+        it('tells free_audit_used apart from a plain Pro gate (both are 402)', async () => {
+            // The real client throws a FunctionsHttpError whose context is the Response.
+            const err = Object.assign(new (FunctionsHttpError as any)('non-2xx'), {
+                context: {
+                    status: 402,
+                    clone: () => ({ json: () => Promise.resolve({ error: 'free_audit_used', code: 'pro_required' }) }),
+                },
+            });
+            invokeMock.mockResolvedValue({ data: null, error: err });
+
+            const result = await generateAIInsights(input({ useFreeAudit: true }));
+
+            expect(errorSpy).not.toHaveBeenCalled();
+            expect(result).toMatchObject({ ok: false, error: 'free_audit_used' });
+        });
+
+        it('still console.errors and returns a failed result on non-402 failures', async () => {
             invokeMock.mockResolvedValue({ data: null, error: httpError(500, { error: 'kaboom' }) });
 
-            const audit = await generateAIInsights([], 1000, 'GBP');
+            const result = await generateAIInsights(input());
 
             expect(errorSpy).toHaveBeenCalled();
-            expect(audit.insights[0].id).toBe('error');
-            expect(audit.insights[0].title).toBe('Thinking…');
+            expect(result).toMatchObject({ ok: false, error: 'failed' });
+            // Never the old "Thinking…" card, and never a raw server string.
+            expect(JSON.stringify(result)).not.toMatch(/Thinking|kaboom|Atlas is analyzing/);
         });
     });
 
