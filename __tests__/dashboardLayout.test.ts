@@ -64,7 +64,7 @@ describe('resolveOrder', () => {
       (id) => id !== 'topGoal',
     ) as DashboardWidgetId[];
     const result = resolveOrder(withoutTopGoal);
-    // topGoal should reappear right after reviewTransactions (its canonical predecessor)
+    // topGoal should reappear right after its canonical predecessor
     const predecessor = DEFAULT_WIDGET_ORDER[DEFAULT_WIDGET_ORDER.indexOf('topGoal') - 1];
     const rtIdx = result.indexOf(predecessor);
     const tgIdx = result.indexOf('topGoal');
@@ -207,7 +207,6 @@ describe('defaultLayout', () => {
     const shouldBeVisible: DashboardWidgetId[] = [
       'aiWhisper',
       'firstWins',
-      'reviewTransactions',
       'topGoal',
       'solonCall',
     ];
@@ -225,8 +224,16 @@ describe('defaultLayout', () => {
 });
 
 it('keeps automatic interventions out of both ordering and hidden preferences', () => {
-    const ids: DashboardWidgetId[] = ['habitChange', 'budgetRebalance', 'recalibrate', 'firstWins', 'incomeModeCatchUp', 'reviewTransactions'];
+    const ids: DashboardWidgetId[] = ['habitChange', 'budgetRebalance', 'recalibrate', 'firstWins', 'incomeModeCatchUp'];
     const order = resolveOrder(ids);
     for (const id of ids) expect(order).not.toContain(id);
     expect(sanitizeHidden(ids)).toEqual([]);
+});
+
+it('cleans the removed reviewTransactions widget out of a saved layout', () => {
+    // A layout saved before the review queue was deleted still names it; the id
+    // is in no registry list any more, so it drops like any unknown id.
+    const stale = ['aiWhisper', 'reviewTransactions', 'topGoal'] as unknown as DashboardWidgetId[];
+    expect(resolveOrder(stale)).not.toContain('reviewTransactions');
+    expect(sanitizeHidden(stale)).not.toContain('reviewTransactions');
 });

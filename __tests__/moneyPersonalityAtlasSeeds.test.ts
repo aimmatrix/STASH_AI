@@ -52,7 +52,6 @@ jest.mock('../lib/financialPersonality', () => {
     };
 });
 jest.mock('../lib/loggingStreak', () => ({ getLoggingStreak: jest.fn() }));
-jest.mock('../lib/reviewQueue', () => ({ fetchReviewQueueTransactions: jest.fn() }));
 jest.mock('../lib/moneyFormPulseLoader', () => ({
     loadDayPulseInputs: jest.fn(),
     loadGoalsForMomentum: jest.fn(),

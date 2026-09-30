@@ -57,7 +57,6 @@ const COVERED_FILES: Record<string, string> = {
     'lib/plan/planPersist.ts': 'runs in onboarding, before the dashboard mounts and does its initial fetch',
     'lib/solonTrigger.ts': 'only writes the solon_* flag columns, which safe-to-spend never reads',
     'components/SolonFlagsCard.tsx': 'only writes solon_status, which safe-to-spend never reads',
-    'lib/reviewQueue.ts': 'only sets is_verified (and a blank category to Other), neither of which changes counted spend',
     'context/CurrencyContext.tsx': 'a conversion bumps conversionVersion, which the dashboard turns into refetch()',
     'lib/subscriptionBilling.ts': 'bill_subscription runs only from the dashboard focus effect, which refetches when anything billed',
     'lib/onboardingSeed.ts': 'first-run sample subscriptions (is_sample) never count toward the bill reserve, and seeding runs before the dashboard mounts',
@@ -65,8 +64,6 @@ const COVERED_FILES: Record<string, string> = {
 
 /** Single functions (`file:function`) the dashboard hears about another way. */
 const COVERED_FUNCTIONS: Record<string, string> = {
-    'components/SwipeQueue.tsx:SwipeQueue > onSwipeRight': 'only sets is_verified, which safe-to-spend never reads',
-    'components/SwipeQueue.tsx:SwipeQueue > handleSaveEdit': 'writes only is_verified itself; the amount edit goes through editTransactionAmount, which emits',
     'lib/splitBill.ts:rejectParticipantProof': 'reject_proof only resets the participant\'s proof status on the server; no transaction or wallet moves',
     'lib/transactionEdit.ts:applyWalletAmountEdit': 'a step of editTransactionAmount, which emits once the whole edit has landed',
     'lib/transactionEdit.ts:editTransactionAmount > rollbackRow': 'puts the row back after a failed balance step, so nothing the dashboard shows has changed',

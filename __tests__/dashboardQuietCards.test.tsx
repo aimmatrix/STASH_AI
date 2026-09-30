@@ -1,7 +1,6 @@
 /**
  * The dashboard stack's quiet cards (components/dashboard/QuietCard.tsx) and
- * the three that moved onto them: Review transactions, Shopping lists and the
- * habit-change alert.
+ * the two that moved onto them: Shopping lists and the habit-change alert.
  *
  * Pins what the redesign decided, so a later tweak cannot quietly bring back
  * the old noise: one number in the habit alert instead of four, a count that is
@@ -14,7 +13,6 @@ import path from 'path';
 import React from 'react';
 import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
-import ReviewTransactionsBtn from '../components/ReviewTransactionsBtn';
 import { ShoppingListsCard } from '../components/ShoppingListsCard';
 import { HabitChangeCard } from '../components/HabitChangeCard';
 import { getAutoTranslations } from '../constants/i18n/autoStrings';
@@ -91,25 +89,6 @@ beforeEach(() => {
     jest.clearAllMocks();
     mockDictionary = {};
     mockSetDriftStatus.mockResolvedValue(undefined);
-});
-
-describe('ReviewTransactionsBtn', () => {
-    it('renders nothing with nothing to review', () => {
-        const { queryByTestId } = render(<ReviewTransactionsBtn count={0} onPress={jest.fn()} />);
-        expect(queryByTestId('review-transactions-row')).toBeNull();
-    });
-
-    it('is one quiet row: sentence-case label and the count, and it opens the queue', () => {
-        const onPress = jest.fn();
-        const { getByTestId, getByText } = render(<ReviewTransactionsBtn count={5} onPress={onPress} />);
-        expect(getByText('Review transactions')).toBeTruthy();
-        expect(getByText('5')).toBeTruthy();
-        const row = getByTestId('review-transactions-row');
-        expect(row.props.accessibilityLabel).toBe('Review transactions, 5');
-        expect(sideMargin(row.props.style)).toEqual([]);
-        fireEvent.press(row);
-        expect(onPress).toHaveBeenCalledTimes(1);
-    });
 });
 
 describe('ShoppingListsCard', () => {
@@ -240,7 +219,6 @@ describe('quiet card strings', () => {
         'On pace to spend {amount} more than usual this month.',
         'Review my budget',
         'Your {category} spending is running above your usual this month.',
-        'Review transactions',
         'Shopping lists',
         '1 active list',
         '{count} active lists',

@@ -23,7 +23,12 @@ describe('Home opens Quick Expense for every "log a spend"', () => {
         expect(HOME).toMatch(/useCallback\(\(\) => openLogSheet\('weekly_recap'\)/);
         expect(HOME).toMatch(/openLogSheet\('offline'\)/);
         expect(HOME).toMatch(/openLogSheet\('first_wins'\)/);
-        expect(HOME).toMatch(/openLogSheet\('review_queue'\)/);
+    });
+
+    it('has no review queue left: no swipe queue, no hold-to-review on the Add expense button', () => {
+        expect(HOME).not.toMatch(/SwipeQueue/);
+        expect(HOME).not.toMatch(/ReviewTransactionsBtn/);
+        expect(HOME).not.toMatch(/review queue/i);
     });
 
     it('offers Add money everywhere except the offline fallback, which has no add-cash sheet', () => {

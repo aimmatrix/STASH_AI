@@ -16,7 +16,6 @@ import { AccessibilityInfo, Alert, AppState, DeviceEventEmitter, InteractionMana
 // Reanimated drives the edit-mode widget layout/exit transitions per the idiom
 // already used in app/solon-call.tsx.
 import { useSharedValue } from 'react-native-reanimated';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Text } from '../../components/Text';
 import { Pressable, Pressable as StashPressable } from '../../components/Pressable';
 import { ScreenOverlay } from '../../components/ScreenOverlay';
@@ -54,7 +53,6 @@ import { HabitChangeCard } from '../../components/HabitChangeCard';
 import { RecalibrateCard } from '../../components/RecalibrateCard';
 import { MoneyProfileTile } from '../../components/MoneyProfileTile';
 import { BudgetRebalanceCard } from '../../components/BudgetRebalanceCard';
-import ReviewTransactionsBtn from '../../components/ReviewTransactionsBtn';
 import { SolonFlagsCard } from '../../components/SolonFlagsCard';
 import type { SolonTapPayload } from '../../components/SolonFlagsCard';
 import { SolonMethodSheet } from '../../components/SolonMethodSheet';
@@ -74,7 +72,6 @@ import { SubscriptionConfirmModal } from '../../components/SubscriptionConfirmMo
 import { ProPaywallModal } from '../../components/ProPaywallModal';
 import { SubscriptionBilledModal } from '../../components/SubscriptionBilledModal';
 import { SubscriptionToast } from '../../components/SubscriptionToast';
-import SwipeQueue from '../../components/SwipeQueue';
 import { dashboardTutorialSeenKey } from '../../lib/dashboardFirstVisit';
 import { PENDING_CHALLENGE_INVITE_KEY } from '../join-challenge/[code]';
 import { consumePendingWebAudit } from '../../lib/webAudit';
@@ -150,7 +147,6 @@ import {
   requestPermissionsInteractively,
   rescheduleSavedIncomeNotification,
   scheduleDailyCheckInReminder,
-  scheduleReviewQueueReminder,
 } from '../../lib/notificationService';
 import { scheduleAllSubscriptionReminders } from '../../lib/subscriptionNotifications';
 import { scheduleAllObligationReminders } from '../../lib/obligationNotifications';
@@ -160,7 +156,6 @@ import { clearSampleSubscriptionsIfReal } from '../../lib/onboardingSeed';
 import { useNetwork } from '../../context/NetworkContext';
 import { useProStatus } from '../../context/ProStatusContext';
 import { supabase } from '../../lib/supabase';
-import { fetchReviewQueueCount } from '../../lib/reviewQueue';
 import { getFunctionsErrorInfo } from '../../lib/functionsErrorInfo';
 import { Analytics, track } from '../../lib/analytics';
 import { getLoggingStreak } from '../../lib/loggingStreak';
@@ -506,8 +501,6 @@ export default function DashboardScreen() {
   dataRef.current = data;
   const [billingResult, setBillingResult] = useState<BillingResult | null>(null);
   const [billedModalVisible, setBilledModalVisible] = useState(false);
-  const [showSwipeQueue, setShowSwipeQueue] = useState(false);
-  const [pendingReviewCount, setPendingReviewCount] = useState(0);
   const [importModalVisible, setImportModalVisible] = useState(false);
   const [cardAlerts, setCardAlerts] = useState<CardAlert[]>([]);
   const [cashflowSummary, setCashflowSummary] = useState<CashflowSummary | null>(null);
@@ -1507,27 +1500,11 @@ export default function DashboardScreen() {
     return !isDashboardFresh(lastFetchedAtRef.current);
   }, [lastFetchedAtRef]);
 
-  const fetchPendingReviewCount = useCallback(async () => {
-    if (!user) return;
-    const pending = await fetchReviewQueueCount(user.id);
-    setPendingReviewCount(pending);
-    // Schedule or cancel the review queue reminder based on count
-    if (pending > 0) {
-      scheduleReviewQueueReminder(pending).catch(() => {});
-    } else {
-      cancelReviewQueueReminder().catch(() => {});
-    }
-  }, [user]);
-
-  useFocusEffect(useCallback(() => {
-    if (isDashboardStale()) void fetchPendingReviewCount();
-  }, [fetchPendingReviewCount, isDashboardStale]));
-
+  // Older builds booked a 9pm "N transactions waiting for your review" local
+  // notification. The queue it points at is gone, so clear any already booked.
   useEffect(() => {
-    return subscribeTransactionChanges(() => {
-      void fetchPendingReviewCount();
-    });
-  }, [subscribeTransactionChanges, fetchPendingReviewCount]);
+    cancelReviewQueueReminder().catch(() => {});
+  }, []);
   useFocusEffect(useCallback(() => {
     if (!user?.id) return;
     // In the first days this also sets up the sign-up default reminder, for an
@@ -1983,7 +1960,6 @@ export default function DashboardScreen() {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     setBudgetModalVisible(true);
   }, []);
-  const handleReviewTransactionsPress = useCallback(() => setShowSwipeQueue(true), []);
   const handleWhisperWeeklyRecap = useCallback(() => openWeeklyRecap(), [openWeeklyRecap]);
   const handleRecalibrateEditBudget = useCallback(() => {
     recalibrateOpenedBudget.current = true;
@@ -2522,15 +2498,6 @@ export default function DashboardScreen() {
 
       case 'creditCard':
         return creditTileEl ?? <CreditCardDashboardCard currencyCode={currencyCode} />;
-
-      case 'reviewTransactions':
-        return (
-          <ReviewTransactionsBtn
-            ph-label="home.review-transactions"
-            count={pendingReviewCount}
-            onPress={handleReviewTransactionsPress}
-          />
-        );
 
       case 'shoppingLists':
         return user ? <ShoppingListsCard /> : null;
@@ -3333,15 +3300,9 @@ export default function DashboardScreen() {
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
                 handleOpenBottomSheet();
               }}
-              onLongPress={() => {
-                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
-                setShowSwipeQueue(true);
-              }}
-              delayLongPress={400}
               accessible={true}
               accessibilityRole="button"
               accessibilityLabel="Add expense"
-              accessibilityHint="Hold to open the review queue"
             >
               <Plus color="#000000" size={22} strokeWidth={2.5} />
               <Text style={styles.fabLabel}>Add expense</Text>
@@ -3660,28 +3621,6 @@ export default function DashboardScreen() {
               onDismiss={() => setBilledModalVisible(false)}
             />
           )}
-
-          {/* Swipe Queue Modal — nest SafeAreaProvider so insets resolve inside
-              RN Modal (parent provider doesn't propagate across the modal root). */}
-          <Modal
-            visible={showSwipeQueue}
-            animationType="slide"
-            presentationStyle="fullScreen"
-            onRequestClose={() => setShowSwipeQueue(false)}
-          >
-            <SafeAreaProvider>
-              <View style={styles.swipeQueueModal}>
-                <SwipeQueue
-                  onClose={() => { setShowSwipeQueue(false); fetchPendingReviewCount(); }}
-                  onAddTransaction={() => {
-                    setShowSwipeQueue(false);
-                    setTimeout(() => openLogSheet('review_queue'), 300);
-                  }}
-                  currencySymbol={currencySymbol}
-                />
-              </View>
-            </SafeAreaProvider>
-          </Modal>
 
           {/* Debt payoff celebration — hoisted here so it survives the
               DebtSummaryCard unmounting once the paid-off debt is removed. */}
@@ -4504,11 +4443,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: '#9CA3AF',
     fontFamily: 'Inter_400Regular',
-  },
-  // Review Queue Trigger Button
-  swipeQueueModal: {
-    flex: 1,
-    backgroundColor: '#111827',
   },
   creditTile: {
     alignSelf: 'stretch',

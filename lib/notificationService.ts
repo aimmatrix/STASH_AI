@@ -594,46 +594,12 @@ export async function cancelDailyCheckInReminder(): Promise<void> {
     }
 }
 
-// ─── Review Queue Reminder ───────────────────────────────────────────────────
+// ─── Review Queue Reminder (removed) ─────────────────────────────────────────
 
 /**
- * Schedule a reminder for 9:00 PM tonight if there are unreviewed transactions.
- */
-export async function scheduleReviewQueueReminder(count: number): Promise<void> {
-    try {
-        if (!(await hasPermission())) return;
-
-        await Notifications.cancelScheduledNotificationAsync(ID.REVIEW_QUEUE).catch(() => {});
-
-        if (count <= 0) return;
-
-        const now = new Date();
-        const trigger = new Date(now);
-        trigger.setHours(21, 0, 0, 0); // 9:00 PM
-
-        if (trigger <= now) return; // Already past 9pm
-
-        await Notifications.scheduleNotificationAsync({
-            identifier: ID.REVIEW_QUEUE,
-            content: {
-                title: 'Stash AI',
-                body: `📋 You have ${count} transaction${count > 1 ? 's' : ''} waiting for your review. Categorise them before the day ends.`,
-                sound: 'default',
-                ...(Platform.OS === 'android' ? { color: '#10B981' } : {}),
-            },
-            trigger: {
-                type: Notifications.SchedulableTriggerInputTypes.DATE,
-                date: trigger,
-            },
-        });
-
-    } catch (err) {
-        console.warn('[Notifications] Review queue reminder error:', err);
-    }
-}
-
-/**
- * Cancel the review queue reminder (call when queue is cleared).
+ * Clear the 9pm review-queue reminder. The review queue is gone, but builds
+ * before its removal may already have booked tonight's reminder, so Home cancels
+ * it once on mount.
  */
 export async function cancelReviewQueueReminder(): Promise<void> {
     try {

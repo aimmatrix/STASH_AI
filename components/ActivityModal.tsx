@@ -83,52 +83,68 @@ const ActivityRow = React.memo(function ActivityRow({
     const editable = item.type === 'transaction' && !!onEdit;
     const hasOverflow =
         isOutflow || (item.type === 'transaction' && !!item.category);
+    // One string for what the amount shows and what VoiceOver reads.
+    const signedAmount = `${isOutflow ? '-' : '+'}${formatMoney(Math.abs(item.amount), currencyCode as CurrencyCode)}`;
 
     return (
         <View style={styles.activityItem}>
+            {/* The edit target and the "…" button are SIBLINGS, not nested: an
+                accessible element hides its descendants from VoiceOver, so a
+                "…" inside the edit Pressable could not be reached, and siblings
+                also leave no nested-touchable priority to reason about. The
+                edit Pressable covers the description, amount and pen, so a tap
+                on any of them edits. A non-editable row is not accessible as a
+                whole, so its description and amount are still read out. */}
             <Pressable
-                style={styles.activityLeft}
+                testID={`activity-row-${item.id}`}
+                style={({ pressed }) => [styles.activityEdit, editable && pressed && styles.activityItemPressed]}
                 onPress={editable ? () => onEdit!(item) : undefined}
+                accessible={editable}
                 accessibilityRole={editable ? 'button' : undefined}
-                accessibilityLabel={editable ? `${translateUiString('Edit')} ${item.description}` : undefined}
+                accessibilityLabel={editable ? `${translateUiString('Edit')} ${item.description}, ${signedAmount}` : undefined}
             >
-                <Text style={styles.activityEmoji}>{item.emoji}</Text>
-                <View style={styles.activityInfo}>
-                    <Text style={styles.activityDescription} numberOfLines={1}>
-                        {item.description}
+                <View style={styles.activityLeft}>
+                    <Text style={styles.activityEmoji}>{item.emoji}</Text>
+                    <View style={styles.activityInfo}>
+                        <Text style={styles.activityDescription} numberOfLines={1}>
+                            {item.description}
+                        </Text>
+                        <Text style={styles.activityMeta} translate={false}>
+                            {formatMetadataLine(item)}
+                        </Text>
+                    </View>
+                </View>
+                <View style={styles.activityRight}>
+                    <Text style={[
+                        styles.activityAmount,
+                        isOutflow ? styles.amountNegative : styles.amountPositive,
+                    ]}>
+                        {signedAmount}
                     </Text>
-                    <Text style={styles.activityMeta} translate={false}>
-                        {formatMetadataLine(item)}
-                    </Text>
+                    {editable ? (
+                        // A visual cue inside the edit target, same grey as "…" so
+                        // it reads as tappable. Not a Pressable of its own.
+                        <Pencil
+                            testID={`activity-row-edit-${item.id}`}
+                            size={14}
+                            color="#9CA3AF"
+                            style={styles.editAffordanceIcon}
+                        />
+                    ) : null}
                 </View>
             </Pressable>
-            <View style={styles.activityRight}>
-                <Text style={[
-                    styles.activityAmount,
-                    isOutflow ? styles.amountNegative : styles.amountPositive,
-                ]}>
-                    {isOutflow ? '-' : '+'}{formatMoney(Math.abs(item.amount), currencyCode as CurrencyCode)}
-                </Text>
-                {editable ? (
-                    // FIX (push-notif-batch U4a): purely a visual affordance — the
-                    // row read as tappable-to-edit with no signal before this. The
-                    // actual tap target remains `activityLeft` above; this icon
-                    // doesn't add its own hit area so it can't shrink the "…"
-                    // button's touch target.
-                    <Pencil size={14} color="#4B5563" style={styles.editAffordanceIcon} />
-                ) : null}
-                {hasOverflow ? (
-                    <Pressable
-                        onPress={() => onShowOverflow(item)}
-                        hitSlop={8}
-                        style={({ pressed }) => [styles.overflowButton, pressed && styles.overflowButtonPressed]}
-                        accessibilityRole="button"
-                        accessibilityLabel={`${translateUiString('More actions for')} ${item.description}`}
-                    >
-                        <MoreHorizontal size={16} color="#9CA3AF" />
-                    </Pressable>
-                ) : null}
-            </View>
+            {hasOverflow ? (
+                <Pressable
+                    testID={`activity-row-more-${item.id}`}
+                    onPress={() => onShowOverflow(item)}
+                    hitSlop={8}
+                    style={({ pressed }) => [styles.overflowButton, pressed && styles.overflowButtonPressed]}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${translateUiString('More actions for')} ${item.description}`}
+                >
+                    <MoreHorizontal size={16} color="#9CA3AF" />
+                </Pressable>
+            ) : null}
         </View>
     );
 });
@@ -603,11 +619,19 @@ const styles = StyleSheet.create({
     },
     activityItem: {
         flexDirection: 'row',
-        justifyContent: 'space-between',
         alignItems: 'center',
-        paddingVertical: 14,
         borderBottomWidth: 1,
         borderBottomColor: '#1a1a1a',
+    },
+    // Owns the row's vertical padding so the edit tap target spans the full row.
+    activityEdit: {
+        flex: 1,
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingVertical: 14,
+    },
+    activityItemPressed: {
+        opacity: 0.7,
     },
     activityLeft: {
         flexDirection: 'row',
@@ -653,6 +677,7 @@ const styles = StyleSheet.create({
         width: 28,
         height: 28,
         borderRadius: 14,
+        marginLeft: 8,
         alignItems: 'center',
         justifyContent: 'center',
     },

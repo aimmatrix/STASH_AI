@@ -41,7 +41,6 @@ import {
 } from '../lib/financialPersonality';
 import { useAuth } from '../context/AuthContext';
 import { getLoggingStreak } from '../lib/loggingStreak';
-import { fetchReviewQueueTransactions } from '../lib/reviewQueue';
 import { deriveReinforcements, REINFORCEMENT_EXPLAINERS } from '../lib/operantConditioning';
 import { Analytics } from '../lib/analytics';
 import { translateUiString } from '../lib/i18n/translationStore';
@@ -238,7 +237,6 @@ export default function MoneyPersonalityScreen() {
     const [showHowStashHelps, setShowHowStashHelps] = useState(false);
     // Live behavioural signals for the "How Stash keeps you on track" section.
     const [streakDays, setStreakDays] = useState(0);
-    const [reviewCount, setReviewCount] = useState(0);
     // "Today" pulse + "Your goals" momentum — live signals loaded alongside
     // the rest of the profile (see lib/moneyFormPulseLoader.ts).
     const [pulse, setPulse] = useState<DayPulse | null>(null);
@@ -356,15 +354,12 @@ export default function MoneyPersonalityScreen() {
         });
     }, [personality, viewerIsPro]);
 
-    // Pull the two cheap live signals that personalise the reinforcement section:
-    // the current logging streak (positive) and the review-queue size (negative).
+    // Pull the cheap live signal that personalises the reinforcement section:
+    // the current logging streak (positive).
     useEffect(() => {
         if (!viewerIsPro || !user) return;
         let alive = true;
         void getLoggingStreak(user.id).then((n) => { if (alive) setStreakDays(n); }).catch(() => {});
-        void fetchReviewQueueTransactions(user.id)
-            .then(({ data }) => { if (alive) setReviewCount(data?.length ?? 0); })
-            .catch(() => {});
         return () => { alive = false; };
     }, [viewerIsPro, user]);
 
@@ -430,10 +425,9 @@ export default function MoneyPersonalityScreen() {
     }));
 
     // Operant-conditioning levers, personalised with the user's real signals:
-    // streak (positive), review queue (negative), #1 budget-tripper (punishment).
+    // streak (positive), #1 budget-tripper (punishment).
     const reinforcements = deriveReinforcements({
         loggingStreakDays: streakDays,
-        reviewQueueCount: reviewCount,
         topOverspendTrigger: triggers[0]?.label ?? null,
         formatMoney: (n: number) => money(cs, n),
     });

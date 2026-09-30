@@ -207,7 +207,6 @@ export type LogSheetEntry =
   | 'check_in'
   | 'scanner'
   | 'first_wins'
-  | 'review_queue'
   | 'audit'
   | 'unknown';
 
