@@ -39,6 +39,19 @@ describe('analyze-bank-statement function logs carry no statement content', () =
     expect(source).toMatch(/balance reconciliation FAILED', \{\s*deltaPct: reconciliation\.deltaPct,\s*\}\)/);
   });
 
+  it('logs Gemini upstream errors as allowlisted diagnostics, never the provider body or details', () => {
+    // A provider error body or its errorDetails could echo part of the request.
+    const start = source.indexOf("console.error('Gemini upstream error:'");
+    expect(start).toBeGreaterThan(-1);
+    const block = source.slice(start, source.indexOf('});', start) + 3);
+    expect(block).not.toContain('errorDetails ??');
+    expect(block).not.toMatch(/\bdetails:/);
+    expect(block).toContain('/^[A-Z0-9_]{1,64}$/');
+    expect(block).toMatch(/\breasons:/);
+    // The message is only logged for a transport failure with no HTTP status.
+    expect(block).toMatch(/message: upstreamStatus === null \? logSafeError\(error\) : null/);
+  });
+
   it('does not log a raw error message at the parse-sensitive sites', () => {
     expect(source).not.toMatch(/console\.(warn|error)\([^\n]*err instanceof Error \? err\.message/);
     expect(source).not.toMatch(/console\.(warn|error)\([^\n]*providerErr instanceof Error \? providerErr\.message/);

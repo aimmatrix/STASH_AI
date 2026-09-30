@@ -311,10 +311,18 @@ async function callGemini(
             throw error;
         }
 
+        // Allowlisted diagnostics only: a provider error body or its details could echo part of the request (statement content).
+        const upstreamStatus = typeof (error as any)?.status === 'number' ? (error as any).status : null;
+        const upstreamDetails = (error as any)?.errorDetails;
         console.error('Gemini upstream error:', {
-            status: typeof (error as any)?.status === 'number' ? (error as any).status : null,
-            message: logSafeError(error),
-            details: (error as any)?.errorDetails ?? null,
+            status: upstreamStatus,
+            name: typeof (error as any)?.name === 'string' ? (error as any).name : null,
+            reasons: Array.isArray(upstreamDetails)
+                ? upstreamDetails
+                    .map((d: any) => d?.reason)
+                    .filter((r: unknown): r is string => typeof r === 'string' && /^[A-Z0-9_]{1,64}$/.test(r))
+                : [],
+            message: upstreamStatus === null ? logSafeError(error) : null,
         });
 
         throw buildGeminiError(error);
