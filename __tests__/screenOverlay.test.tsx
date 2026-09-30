@@ -136,12 +136,23 @@ describe('dashboard auto-presented prompts never use a transparent native Modal'
         // The one-time "How should Solon talk to you?" card, auto-presented
         // from the dashboard and reopened from Profile.
         'components/CoachStylePrompt.tsx',
+        // Converted 2026-09-30: the root-mounted username gate collided with the
+        // native Pro welcome at launch and left an empty window eating taps.
+        'components/UsernameGateHost.tsx',
     ];
 
     it.each(AUTO_PRESENTED)('%s renders through ScreenOverlay, not <Modal>', (rel) => {
         const src = fs.readFileSync(path.join(__dirname, '..', rel), 'utf8');
         expect(src).not.toMatch(/<Modal\b/);
         expect(src).toMatch(/from ['"](?:\.\.?\/)+ScreenOverlay['"]/);
+    });
+
+    it('app/_layout.tsx declares no native <Modal>: root auto-presented surfaces are in-tree', () => {
+        // Two native modal windows presented together at launch leave an empty
+        // window that swallows every tap (2026-09-30). The only native auto-modal
+        // left at the root is the Pro welcome, and it lives in its own file.
+        const src = fs.readFileSync(path.join(__dirname, '..', 'app/_layout.tsx'), 'utf8');
+        expect(src).not.toMatch(/<Modal\b/);
     });
 
     // Screens converted 2026-09-15 (the shopping-list sweep). Other transparent

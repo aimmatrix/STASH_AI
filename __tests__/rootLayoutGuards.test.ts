@@ -108,10 +108,19 @@ describe('app/_layout.tsx guards', () => {
     });
 
     it('gates the username form through shouldShowUsernameGate (D17), only after the server confirms the username', () => {
-        expect(layout).toContain('shouldShowUsernameGate({ createdAt: user?.created_at, hasCompletedOnboarding, username })');
-        expect(layout).toContain('const server = useServerUsername(gated ? userId : null);');
-        expect(layout).toContain('if (!gated || !server || server.username) return null;');
-        expect(layout).toContain(".from('profiles').select('username').eq('id', userId).maybeSingle()");
+        const host = fs.readFileSync(path.join(__dirname, '..', 'components', 'UsernameGateHost.tsx'), 'utf8');
+        expect(host).toContain('shouldShowUsernameGate({ createdAt: user?.created_at, hasCompletedOnboarding, username })');
+        expect(host).toContain('const server = useServerUsername(gated ? userId : null);');
+        expect(host).toContain('return usernameGatePhase({ gated, server });');
+        expect(host).toContain(".from('profiles').select('username').eq('id', userId).maybeSingle()");
+        // The gate shows only for phase 'show'; the native Pro welcome waits for
+        // 'off', so the two can never be presented together (2026-09-30).
+        expect(host).toContain("visible={splashDone && phase === 'show'}");
+        expect(host).toContain("<ProWelcomeHost enabled={splashDone && phase === 'off'} />");
+        // The root mounts both through the one component, and owns neither directly.
+        expect(layout).toContain('<LaunchTakeovers splashDone={!showSplash} />');
+        expect(layout).not.toContain('<ProWelcomeHost');
+        expect(layout).not.toContain('UsernameGateMount');
     });
 
     it('draws quick add and quick subscription only while the vault is unlocked', () => {

@@ -9,7 +9,8 @@
  * from an hour or more in the background — blanked the flag for up to
  * PROFILE_STATUS_TIMEOUT_MS. Every gate on `=== true` read that as "not
  * ready": app/voice-expense.tsx cancelled a live recording (2026-09-22) and
- * UsernameGateMount unmounted its modal mid-typing.
+ * the username gate (LaunchTakeovers, components/UsernameGateHost.tsx) dropped
+ * its form mid-typing.
  *
  * These tests pin:
  *   - a token refresh for the same user keeps a known status, with no

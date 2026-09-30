@@ -24,3 +24,25 @@ export function shouldShowUsernameGate(i: UsernameGateInput): boolean {
     const created = Date.parse(i.createdAt);
     return Number.isFinite(created) && created < Date.parse(USERNAME_GATE_CUTOFF);
 }
+
+export type UsernameGatePhase = 'off' | 'pending' | 'show';
+
+/**
+ * Where the gate is for this launch. `gated` is shouldShowUsernameGate for the
+ * signed-in account; `server` is the username the server confirmed, or null
+ * while that read has not answered (a failed or offline read never answers).
+ * 'pending' is neither shown nor cleared: whatever else wants the screen at
+ * launch (the Pro welcome) waits until this resolves to 'off'.
+ */
+export function usernameGatePhase({
+    gated,
+    server,
+}: {
+    gated: boolean;
+    server: { username: string | null } | null;
+}): UsernameGatePhase {
+    if (!gated) return 'off';
+    if (server === null) return 'pending';
+    if (server.username) return 'off';
+    return 'show';
+}

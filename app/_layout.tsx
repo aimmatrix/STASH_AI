@@ -12,8 +12,7 @@ import { isSolonCallMounted } from '@/lib/solonCallRoute';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, Image, Linking, Modal, Platform, View } from 'react-native';
-import { UsernameForm } from '../components/UsernameGate';
+import { ActivityIndicator, AppState, Image, Linking, Platform, View } from 'react-native';
 import { UsernamePromptHost } from '../components/UsernamePromptHost';
 import { InvitesBanner } from '../components/InvitesBanner';
 import { GoalInviteCard } from '../components/GoalInviteCard';
@@ -40,7 +39,7 @@ import {
 } from '../lib/quickSubscriptionEvents';
 
 import { NewBadgeModal } from '../components/achievements/NewBadgeModal';
-import { ProWelcomeHost } from '../components/pro/ProWelcomeHost';
+import { LaunchTakeovers } from '../components/UsernameGateHost';
 import { AnimatedSplashScreen, SPLASH_QUICK_MS, SPLASH_TOTAL_MS } from '../components/AnimatedSplashScreen';
 import { markFullSplashSeen, readSplashMode } from '../lib/splashPrefs';
 import { ExpenseLoggedToast } from '../components/ExpenseLoggedToast';
@@ -93,7 +92,6 @@ import {
   type ResponseHandler,
   type TapDeps,
 } from '../lib/notificationTap';
-import { shouldShowUsernameGate } from '../lib/usernameGate';
 import { refreshScanAllowance } from '../lib/scanAllowance';
 import { registerDeviceMarket, syncAnalyticsTraits } from '../lib/analyticsTraits';
 import { friendsRoute } from '../lib/friendsTracking';
@@ -561,60 +559,6 @@ try {
     void captureFatal(err);
   }
   console.error('[envCheck] Missing required env vars — app may not function correctly:', err);
-}
-
-/**
- * The account's username as the server has it, read once for a user the
- * username gate would show for (a handful of legacy accounts).
- * null until a read succeeds; a failed or offline read never answers, so the
- * gate stays down.
- */
-function useServerUsername(userId: string | null): { userId: string; username: string | null } | null {
-  const [answer, setAnswer] = useState<{ userId: string; username: string | null } | null>(null);
-  useEffect(() => {
-    if (!userId) return;
-    let alive = true;
-    (async () => {
-      try {
-        const { data, error } = await supabase.from('profiles').select('username').eq('id', userId).maybeSingle();
-        if (!alive || error) return;
-        const row = data as { username?: string | null } | null;
-        setAnswer({ userId, username: row?.username ?? null });
-      } catch {
-        // Offline or timed out: no answer, no gate.
-      }
-    })();
-    return () => { alive = false; };
-  }, [userId]);
-  return answer && answer.userId === userId ? answer : null;
-}
-
-function UsernameGateMount() {
-  const { user, isLoading, username, hasCompletedOnboarding, signOut } = useAuth();
-  const userId = user?.id ?? null;
-  // Only the LEGACY cohort is gated: accounts created before the username step
-  // existed (2026-05-18). The plan flow never asks for a username, so new
-  // sign-ups must never see this form (D17).
-  const gated = !isLoading && !!userId
-    && shouldShowUsernameGate({ createdAt: user?.created_at, hasCompletedOnboarding, username });
-  // A null `username` from AuthContext is not proof: a slow or offline launch
-  // answers onboarding from cache and never reads the profile fields (38
-  // legacy accounts DO have a username). So the form waits for the server to
-  // confirm there is none; offline, it stays down for that session.
-  const server = useServerUsername(gated ? userId : null);
-  if (!gated || !server || server.username) return null;
-  return (
-    <Modal
-      visible
-      animationType="slide"
-      presentationStyle="fullScreen"
-      onRequestClose={() => { /* non-dismissable */ }}
-    >
-      <View style={{ flex: 1, backgroundColor: '#0A0A0A' }}>
-        <UsernameForm mode="onboarding" onSignOut={signOut} />
-      </View>
-    </Modal>
-  );
 }
 
 /**
@@ -1429,19 +1373,23 @@ export default function RootLayout() {
                     <GoalsProvider>
                     <RootLayoutNav splashFinished={!showSplash} />
                     <NewBadgeModal />
-                    {/* Full-screen Pro welcome. Mounted at the root (not on the
-                        dashboard) because purchases complete on /solon-call,
-                        /assistant/[id] and /cashflow too. Gated on the splash so
-                        the celebration never fires underneath it. */}
-                    <ProWelcomeHost enabled={!showSplash} />
                     <OfflineBanner />
                     <AuthTimeoutBanner />
-                    {/* Re-mounted 2026-05-19: ~102 of 107 onboarded users have
-                        username IS NULL (legacy cohort from before the username
-                        step was added to onboarding). Gate now strictly guards
-                        on hasCompletedOnboarding === true so fresh signups
-                        going through the new onboarding flow are unaffected. */}
-                    <UsernameGateMount />
+                    {/* Launch takeovers, one component so the two can never be
+                        presented together (2026-09-30: a native modal window for
+                        each, presented ~1s apart, left an empty window eating
+                        every tap). The full-screen Pro welcome is mounted at the
+                        root (not on the dashboard) because purchases complete on
+                        /solon-call, /assistant/[id] and /cashflow too; it waits
+                        for the username gate to be answered and gone. The gate
+                        is in-tree (ScreenOverlay, zIndex 10000), so it paints
+                        over the root siblings before it. Re-mounted 2026-05-19:
+                        ~102 of 107 onboarded users had username IS NULL (legacy
+                        cohort from before the username step was added to
+                        onboarding); it strictly guards on hasCompletedOnboarding
+                        === true so fresh signups are unaffected. Both wait on
+                        the splash. */}
+                    <LaunchTakeovers splashDone={!showSplash} />
                     <InvitesBanner />
                     <GoalInviteCard />
                     <StatusBar style="light" />

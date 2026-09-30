@@ -1,4 +1,4 @@
-import { USERNAME_GATE_CUTOFF, shouldShowUsernameGate } from '../lib/usernameGate';
+import { USERNAME_GATE_CUTOFF, shouldShowUsernameGate, usernameGatePhase } from '../lib/usernameGate';
 
 const legacy = '2026-04-01T10:00:00Z';
 const fresh = '2026-09-20T10:00:00Z';
@@ -32,5 +32,26 @@ describe('shouldShowUsernameGate (D17)', () => {
 
     it('the cutoff is the day the username step shipped', () => {
         expect(USERNAME_GATE_CUTOFF).toBe('2026-05-18T00:00:00Z');
+    });
+});
+
+describe('usernameGatePhase', () => {
+    it('is off whenever the account is not gated, whatever the server said', () => {
+        expect(usernameGatePhase({ gated: false, server: null })).toBe('off');
+        expect(usernameGatePhase({ gated: false, server: { username: null } })).toBe('off');
+        expect(usernameGatePhase({ gated: false, server: { username: 'sam' } })).toBe('off');
+    });
+
+    it('is pending while a gated account waits on the server read', () => {
+        expect(usernameGatePhase({ gated: true, server: null })).toBe('pending');
+    });
+
+    it('is off once the server confirms a username', () => {
+        expect(usernameGatePhase({ gated: true, server: { username: 'sam' } })).toBe('off');
+    });
+
+    it('shows only when the server confirms there is no username', () => {
+        expect(usernameGatePhase({ gated: true, server: { username: null } })).toBe('show');
+        expect(usernameGatePhase({ gated: true, server: { username: '' } })).toBe('show');
     });
 });
