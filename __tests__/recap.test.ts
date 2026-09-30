@@ -3,7 +3,7 @@ import path from 'path';
 import { SOLON_CHARACTER_ORDER } from '../lib/solonCharacter';
 import {
     SOLON_CHARACTER_IDS, SOLON_CHARACTER_SELF_NAME, normalizeSolonCharacter,
-    solonCharacterBlock, solonCharacterTail, RECAP_REPETITION_RULE,
+    solonCharacterBlock, solonCharacterTail, RECAP_REPETITION_RULE, SOLON_RECAP_REPETITION_RULE,
 } from '../supabase/functions/_shared/solonCharacters';
 import { CHARACTER_TTS } from '../supabase/functions/_shared/characterVoices';
 
@@ -50,7 +50,9 @@ it.each(['solon', 'solon_call', 'roast'] as const)('keeps Recap’s intentional 
     expect(prompt).toContain('keep verdict null');
     expect(prompt).toContain('TRUTH FIRST');
     expect(prompt).toContain('HARDSHIP OVERRIDES THE ACT');
+    // Every turn keeps the original rule; only a Roast me turn on a Solon surface carries the Roast me version (2026-09-29).
     expect(prompt.endsWith(RECAP_REPETITION_RULE)).toBe(true);
+    expect(solonCharacterBlock('recap', surface, { roastMe: true }).endsWith(surface === 'roast' ? RECAP_REPETITION_RULE : SOLON_RECAP_REPETITION_RULE)).toBe(true);
     expect(solonCharacterBlock('wise_shifu', surface)).not.toContain('RECAP EXCEPTION');
 });
 
@@ -71,7 +73,17 @@ it.each(['solon', 'solon_call', 'roast'] as const)('teaches the stall-restate-la
 
 it.each(['gentle', 'balanced', 'direct'] as const)('preserves Recap’s warm recap after the %s intensity override', level => {
     const tail = solonCharacterTail('recap', level);
+    // Without Roast me the tail carries the original rule, whatever the stored level.
     expect(tail.endsWith(RECAP_REPETITION_RULE)).toBe(true);
     expect(tail).toContain('never scolding, mockery or shaming');
+    expect(tail).not.toContain('Roast me');
+    expect(tail).toContain('Keep jokes and analogy subjects fresh across turns');
+});
+
+it('carries the Roast me recap rule in the tail only for the roast tone', () => {
+    const tail = solonCharacterTail('recap', 'roast');
+    expect(tail.endsWith(SOLON_RECAP_REPETITION_RULE)).toBe(true);
+    expect(tail).toContain('never scolding, mockery or shaming');
+    expect(tail).toContain('At Roast me (see CHARACTER INTENSITY) the recap itself is the roast');
     expect(tail).toContain('Keep jokes and analogy subjects fresh across turns');
 });

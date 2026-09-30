@@ -141,3 +141,27 @@ describe('withStrippedAddressTerms — the atlas_chat envelope', () => {
         expect(JSON.parse(withStrippedAddressTerms(raw, true)).text_reply).toBe('Skip it.');
     });
 });
+
+// 2026-09-29 — Roast me. Solon may now call an opted-in user a clown or an
+// idiot; the strip must only ever delete terms of ADDRESS, never the insults
+// themselves (a mangled roast ships to a paying user).
+describe('stripAddressTermsFromReply — leaves Roast me insults alone', () => {
+    it.each([
+        'Skip it. You clown, £180 on a hoodie when your allowance is £41?',
+        'Clown. Absolute clown. £180 is more than four of your days.',
+        "Idiot, that's what this is, a £250 belt on a £41 day. Wait until the 27th.",
+        'You absolute idiot, go for it, it is £3.50. Genius. Slow clap.',
+        'Genius move. Truly. Skip it, though.',
+        "Delusional, that's what you are. You have £41 today and £420 in the Japan fund.",
+        'Stupid, stupid, stupid. £70. Skip it.',
+        'Donkey. Clown. Absolute walnut.',
+    ])('never strips %s, banned or not', (reply) => {
+        expect(stripAddressTermsFromReply(reply, false)).toBe(reply);
+        expect(stripAddressTermsFromReply(reply, true)).toBe(reply);
+    });
+
+    it('still strips the address term next to an insult, and only that', () => {
+        expect(stripAddressTermsFromReply('Bro, you clown, no.', true)).toBe('You clown, no.');
+        expect(stripAddressTermsFromReply('You total numpty. Bestie, no.', true)).toBe('You total numpty. No.');
+    });
+});

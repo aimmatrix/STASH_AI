@@ -92,6 +92,28 @@ export class GeminiRestResponseError extends Error {
 
 const BAD_FINISH_REASONS = new Set(['SAFETY', 'RECITATION', 'LANGUAGE', 'BLOCKLIST', 'PROHIBITED_CONTENT', 'SPII']);
 
+// The safety-type subset of BAD_FINISH_REASONS (a RECITATION or LANGUAGE stop
+// is not the content filter and a softer voice would not help), plus any
+// prompt-level "Response was blocked". Read off the message so the SDK's
+// "[GoogleGenerativeAI Error]: Candidate was blocked due to SAFETY" form
+// matches too, with no import of either error class.
+const SAFETY_BLOCK_RE = /blocked due to (?:SAFETY|PROHIBITED_CONTENT|BLOCKLIST|SPII)\b|Response was blocked/i;
+
+/**
+ * True when a model call failed because Gemini's content filter blocked the
+ * reply (or the prompt). False for everything else: a timeout, a 429/5xx or
+ * any other HTTP failure, a dropped connection, a parse error, a RECITATION
+ * or LANGUAGE stop.
+ */
+export function isGeminiSafetyBlock(err: unknown): boolean {
+    const e = err as { name?: string; status?: unknown; message?: string } | null;
+    if (!e || typeof e !== 'object') return false;
+    if (e.name === 'TimeoutError' || e.name === 'AbortError') return false;
+    // An HTTP failure is never a block: the filter answers 200 with a stop reason.
+    if (typeof e.status === 'number') return false;
+    return SAFETY_BLOCK_RE.test(String(e.message ?? ''));
+}
+
 function blockMessage(json: any): string {
     const c = json?.candidates?.[0];
     if (c?.finishReason) return `Candidate was blocked due to ${c.finishReason}`;
