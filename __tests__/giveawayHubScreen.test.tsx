@@ -117,6 +117,15 @@ jest.mock('../lib/notificationService', () => ({
     registerPushToken: (userId: string) => mockRegisterPushToken(userId),
 }));
 
+// The pre-prompt reads the stored reminder time; a grant stores the reminder.
+const mockEnableReminderFromPrompt = jest.fn(async (_userId: string, _time?: { hour: number; minute: number }) => true);
+jest.mock('../lib/loggingReminder', () => ({
+    DEFAULT_REMINDER: { hour: 20, minute: 30 },
+    loadLoggingReminder: jest.fn(async () => null),
+    reminderWords: () => ({ title: 'What’s in your account now?', body: 'Update it in 5 seconds.' }),
+    enableReminderFromPrompt: (userId: string, time?: { hour: number; minute: number }) => mockEnableReminderFromPrompt(userId, time),
+}));
+
 const mockFetchGiveawayStatus = jest.fn();
 const mockFetchGiveawayLeaderboard = jest.fn();
 const mockEnterGiveaway = jest.fn();
@@ -187,6 +196,7 @@ beforeEach(() => {
     mockRequestBudgetModalOpen.mockReset();
     mockRequestPermissionsInteractively.mockReset().mockResolvedValue('granted');
     mockRegisterPushToken.mockReset().mockResolvedValue(true);
+    mockEnableReminderFromPrompt.mockReset().mockResolvedValue(true);
     mockGiveawayQuestTapped.mockReset();
     mockSearchParams.source = undefined;
     mockFetchGiveawayLeaderboard.mockResolvedValue(boardFixture());
@@ -376,6 +386,13 @@ describe('hub — quests', () => {
     });
 });
 
+// The CTA is inert until the stored reminder time has been read.
+async function pressRemindMe(screen: ReturnType<typeof render>) {
+    await waitFor(() => expect(screen.getByText(/^Remind me at /)).toBeTruthy());
+    await waitFor(() => expect(screen.getByLabelText(/^Remind me at /).props.accessibilityState).toEqual({ disabled: false }));
+    fireEvent.press(screen.getByText(/^Remind me at /));
+}
+
 describe('hub — notification pre-prompt', () => {
     function questsFixture() {
         return [
@@ -392,11 +409,11 @@ describe('hub — notification pre-prompt', () => {
 
         await waitFor(() => expect(screen.getByText('Setup quests')).toBeTruthy());
         // Before the tap, only the quest row carries this label.
-        expect(screen.queryByText('Stay on top of your money')).toBeNull();
+        expect(screen.queryByText('One nudge each evening')).toBeNull();
 
         fireEvent.press(screen.getByText('Turn on notifications'));
 
-        await waitFor(() => expect(screen.getByText('Stay on top of your money')).toBeTruthy());
+        await waitFor(() => expect(screen.getByText('One nudge each evening')).toBeTruthy());
         // requestPermissionsInteractively is only ever called from onEnable, never on the row tap itself.
         expect(mockRequestPermissionsInteractively).not.toHaveBeenCalled();
     });
@@ -408,19 +425,51 @@ describe('hub — notification pre-prompt', () => {
 
         await waitFor(() => expect(screen.getByText('Setup quests')).toBeTruthy());
         fireEvent.press(screen.getByText('Turn on notifications'));
-        await waitFor(() => expect(screen.getByText('Stay on top of your money')).toBeTruthy());
+        await waitFor(() => expect(screen.getByText('One nudge each evening')).toBeTruthy());
 
-        // The row label and the pre-prompt's own CTA share the same string,
-        // but the overlay sets accessibilityViewIsModal — RNTL excludes the
-        // now-inert background row from text queries, so this resolves to
-        // the prompt's own "Turn on notifications" button unambiguously.
-        fireEvent.press(screen.getByText('Turn on notifications'));
+        // The prompt's own CTA names the reminder time.
+        await pressRemindMe(screen);
 
         await waitFor(() => expect(mockRequestPermissionsInteractively).toHaveBeenCalled());
         await waitFor(() => expect(mockRegisterPushToken).toHaveBeenCalledWith('u1'));
+        // The button promised a reminder, so the grant stores it.
+        await waitFor(() => expect(mockEnableReminderFromPrompt).toHaveBeenCalledWith('u1', { hour: 20, minute: 30 }));
         // fetchGiveawayStatus: once on mount, once from the post-grant reload.
         await waitFor(() => expect(mockFetchGiveawayStatus.mock.calls.length).toBeGreaterThanOrEqual(2));
-        expect(screen.queryByText('Stay on top of your money')).toBeNull();
+        expect(screen.queryByText('One nudge each evening')).toBeNull();
+    });
+
+    it('a reminder helper that never resolves cannot stall push registration or the status refresh', async () => {
+        mockFetchGiveawayStatus.mockResolvedValue(statusFixture({ phase: 'main', quests: questsFixture() }));
+        mockRequestPermissionsInteractively.mockResolvedValue('granted');
+        mockEnableReminderFromPrompt.mockReturnValue(new Promise<boolean>(() => {}));
+        const screen = render(<GiveawayHubScreen />);
+
+        await waitFor(() => expect(screen.getByText('Setup quests')).toBeTruthy());
+        fireEvent.press(screen.getByText('Turn on notifications'));
+        await waitFor(() => expect(screen.getByText('One nudge each evening')).toBeTruthy());
+        await pressRemindMe(screen);
+
+        await waitFor(() => expect(mockRegisterPushToken).toHaveBeenCalledWith('u1'));
+        await waitFor(() => expect(mockFetchGiveawayStatus.mock.calls.length).toBeGreaterThanOrEqual(2));
+        expect(mockEnableReminderFromPrompt.mock.invocationCallOrder[0])
+            .toBeLessThan(mockRegisterPushToken.mock.invocationCallOrder[0]);
+    });
+
+    it('a push-token registration that never resolves cannot lose the reminder, and it gets the shown time', async () => {
+        mockFetchGiveawayStatus.mockResolvedValue(statusFixture({ phase: 'main', quests: questsFixture() }));
+        mockRequestPermissionsInteractively.mockResolvedValue('granted');
+        mockRegisterPushToken.mockReturnValue(new Promise<boolean>(() => {}));
+        const screen = render(<GiveawayHubScreen />);
+
+        await waitFor(() => expect(screen.getByText('Setup quests')).toBeTruthy());
+        fireEvent.press(screen.getByText('Turn on notifications'));
+        await waitFor(() => expect(screen.getByText('One nudge each evening')).toBeTruthy());
+        await pressRemindMe(screen);
+
+        await waitFor(() => expect(mockEnableReminderFromPrompt).toHaveBeenCalledWith('u1', { hour: 20, minute: 30 }));
+        expect(mockEnableReminderFromPrompt.mock.invocationCallOrder[0])
+            .toBeLessThan(mockRegisterPushToken.mock.invocationCallOrder[0] ?? Infinity);
     });
 
     it('denied: opens Settings and never registers a push token', async () => {
@@ -431,13 +480,14 @@ describe('hub — notification pre-prompt', () => {
 
         await waitFor(() => expect(screen.getByText('Setup quests')).toBeTruthy());
         fireEvent.press(screen.getByText('Turn on notifications'));
-        await waitFor(() => expect(screen.getByText('Stay on top of your money')).toBeTruthy());
+        await waitFor(() => expect(screen.getByText('One nudge each evening')).toBeTruthy());
 
-        fireEvent.press(screen.getByText('Turn on notifications'));
+        await pressRemindMe(screen);
 
         await waitFor(() => expect(mockRequestPermissionsInteractively).toHaveBeenCalled());
         await waitFor(() => expect(openSettingsSpy).toHaveBeenCalled());
         expect(mockRegisterPushToken).not.toHaveBeenCalled();
+        expect(mockEnableReminderFromPrompt).not.toHaveBeenCalled();
 
         openSettingsSpy.mockRestore();
     });
@@ -449,11 +499,11 @@ describe('hub — notification pre-prompt', () => {
 
         await waitFor(() => expect(screen.getByText('Setup quests')).toBeTruthy());
         fireEvent.press(screen.getByText('Turn on notifications'));
-        await waitFor(() => expect(screen.getByText('Stay on top of your money')).toBeTruthy());
+        await waitFor(() => expect(screen.getByText('One nudge each evening')).toBeTruthy());
 
         fireEvent.press(screen.getByText('Not now'));
 
-        await waitFor(() => expect(screen.queryByText('Stay on top of your money')).toBeNull());
+        await waitFor(() => expect(screen.queryByText('One nudge each evening')).toBeNull());
         expect(mockRequestPermissionsInteractively).not.toHaveBeenCalled();
         expect(mockRegisterPushToken).not.toHaveBeenCalled();
         expect(openSettingsSpy).not.toHaveBeenCalled();

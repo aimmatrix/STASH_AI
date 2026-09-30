@@ -51,6 +51,7 @@ import {
     type GiveawayStatus,
 } from '../../lib/giveaway';
 import { safeGoBack } from '../../lib/navigation';
+import { enableReminderFromPrompt } from '../../lib/loggingReminder';
 import { registerPushToken, requestPermissionsInteractively } from '../../lib/notificationService';
 import { shareGiveawayInvite } from '../../lib/referral';
 
@@ -239,12 +240,20 @@ export default function GiveawayHubScreen() {
     }, [router]);
 
     // Runs after the user accepts the in-app pre-prompt.
-    const enableNotifications = useCallback(async () => {
+    const enableNotifications = useCallback(async (time?: { hour: number; minute: number }) => {
         setNotifPromptVisible(false);
         try {
             const permission = await requestPermissionsInteractively();
             if (permission === 'granted') {
-                if (user?.id) await registerPushToken(user.id);
+                if (user?.id) {
+                    // The prompt's button said "Remind me at …": make that true.
+                    // Not awaited: it stores the preference first and never
+                    // throws, and scheduling waits on a server read that has no
+                    // deadline, which must not stall token registration or the
+                    // quest refresh below.
+                    void enableReminderFromPrompt(user.id, time);
+                    await registerPushToken(user.id);
+                }
                 await load(true);
             } else if (permission === 'denied') {
                 // Already refused at the OS level — the prompt never shows
@@ -380,7 +389,7 @@ export default function GiveawayHubScreen() {
             </ScrollView>
             <NotificationPrePrompt
                 visible={notifPromptVisible}
-                onEnable={() => void enableNotifications()}
+                onEnable={time => void enableNotifications(time)}
                 onDismiss={() => setNotifPromptVisible(false)}
             />
         </SafeAreaView>
