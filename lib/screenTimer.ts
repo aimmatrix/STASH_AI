@@ -24,7 +24,9 @@ export const SCREEN_TIME_MAX_MS = 30 * 60 * 1000;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // Routes whose second segment is a person's handle or an invite code, not an id.
-const HANDLE_PARENTS = new Set(['add-friend', 'join', 'join-challenge', 'join-goal', 'join-split']);
+// 'web-audit' carries a money-check code that lets whoever holds it read that
+// audit; a code made only of letters would slip past looksLikeId below.
+const HANDLE_PARENTS = new Set(['add-friend', 'join', 'join-challenge', 'join-goal', 'join-split', 'web-audit']);
 
 // A route word: letters, digits, '_', '-' and the (group) parentheses.
 const ROUTE_WORD = /^[A-Za-z0-9_()-]+$/;

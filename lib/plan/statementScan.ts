@@ -89,6 +89,86 @@ function isIsoDate(value: unknown): value is string {
     return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
 }
 
+/**
+ * Turn an analyze-bank-statement response into what the plan flow reviews:
+ * the regular payments (pre-ticked when due inside the period) and the closing
+ * balance, which is offered and never applied. Pure, so a fresh scan and a
+ * claimed website audit (lib/webAudit.ts) are read by exactly the same code.
+ */
+export function statementScanResultFromResponse(
+    data: any,
+    opts: { today: string; endDate: string; fileName: string },
+): StatementScanResult {
+    const { today, endDate, fileName } = opts;
+    const analysis = data?.analysis ?? {};
+    const now = new Date(`${today}T00:00:00`);
+    const rawSubs: any[] = Array.isArray(analysis.subscriptions) ? analysis.subscriptions : [];
+
+    const found: FoundPayment[] = rawSubs
+        .map((sub, index): FoundPayment | null => {
+            const name = String(sub?.name ?? '').trim();
+            const amount = toNumber(sub?.amount);
+            if (!name || amount === null || amount <= 0) return null;
+
+            // resolveBillingSchedule owns "what is the next real charge date",
+            // anchored on last_transaction_date → next_due_date → billing_day.
+            let due: string | null = null;
+            try {
+                due = resolveBillingSchedule(
+                    {
+                        name,
+                        amount,
+                        frequency: sub?.frequency ?? null,
+                        last_transaction_date: sub?.last_transaction_date ?? null,
+                        next_due_date: sub?.next_due_date ?? null,
+                        billing_day: sub?.billing_day ?? null,
+                    },
+                    now,
+                ).nextBillingDate;
+            } catch {
+                due = isIsoDate(sub?.next_due_date) ? sub.next_due_date : null;
+            }
+
+            const merchant = String(sub?.merchant ?? name).trim();
+            return {
+                id: `scan-${index}-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+                name,
+                merchant,
+                amount,
+                due,
+                kind: classify(name, merchant),
+                selected: due !== null && due >= today && due <= endDate,
+            };
+        })
+        .filter((p): p is FoundPayment => p !== null);
+
+    // The server now returns closing_balance / bank_name TOP-LEVEL on the
+    // response (the deterministic parser owns them; the model never sees them).
+    // The reads inside `analysis` stay as fallbacks so an older deployed
+    // function, or a model that volunteers the figure, still lights up the
+    // "is this your money today?" offer.
+    const closingAmount =
+        toNumber(data?.closing_balance?.amount ?? data?.closing_balance) ??
+        toNumber(analysis.closing_balance?.amount ?? analysis.closing_balance) ??
+        toNumber(analysis.current_balance);
+    // The server reports the window it read as date_range { from, to }; the
+    // statement's last day (`to`) is the date the closing balance is as of.
+    const closingDate =
+        (isIsoDate(data?.closing_balance?.date) && data.closing_balance.date) ||
+        (isIsoDate(analysis.closing_balance?.date) && analysis.closing_balance.date) ||
+        (isIsoDate(analysis.date_range?.to) && analysis.date_range.to) ||
+        null;
+
+    return {
+        fileName,
+        bankName: typeof data?.bank_name === 'string'
+            ? data.bank_name
+            : (typeof analysis.bank_name === 'string' ? analysis.bank_name : null),
+        found,
+        closingBalance: closingAmount !== null ? { amount: closingAmount, date: closingDate } : null,
+    };
+}
+
 export async function scanStatements(
     files: StatementFile[],
     opts: { today: string; endDate: string; onProgress?: (step: 0 | 1 | 2) => void },
@@ -180,71 +260,11 @@ export async function scanStatements(
 
     onProgress?.(2);
 
-    const analysis = data.analysis;
-    const now = new Date(`${today}T00:00:00`);
-    const rawSubs: any[] = Array.isArray(analysis.subscriptions) ? analysis.subscriptions : [];
-
-    const found: FoundPayment[] = rawSubs
-        .map((sub, index): FoundPayment | null => {
-            const name = String(sub?.name ?? '').trim();
-            const amount = toNumber(sub?.amount);
-            if (!name || amount === null || amount <= 0) return null;
-
-            // resolveBillingSchedule owns "what is the next real charge date",
-            // anchored on last_transaction_date → next_due_date → billing_day.
-            let due: string | null = null;
-            try {
-                due = resolveBillingSchedule(
-                    {
-                        name,
-                        amount,
-                        frequency: sub?.frequency ?? null,
-                        last_transaction_date: sub?.last_transaction_date ?? null,
-                        next_due_date: sub?.next_due_date ?? null,
-                        billing_day: sub?.billing_day ?? null,
-                    },
-                    now,
-                ).nextBillingDate;
-            } catch {
-                due = isIsoDate(sub?.next_due_date) ? sub.next_due_date : null;
-            }
-
-            const merchant = String(sub?.merchant ?? name).trim();
-            return {
-                id: `scan-${index}-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
-                name,
-                merchant,
-                amount,
-                due,
-                kind: classify(name, merchant),
-                selected: due !== null && due >= today && due <= endDate,
-            };
-        })
-        .filter((p): p is FoundPayment => p !== null);
-
-    // The server now returns closing_balance / bank_name TOP-LEVEL on the
-    // response (the deterministic parser owns them; the model never sees them).
-    // The reads inside `analysis` stay as fallbacks so an older deployed
-    // function, or a model that volunteers the figure, still lights up the
-    // "is this your money today?" offer.
-    const closingAmount =
-        toNumber(data.closing_balance?.amount ?? data.closing_balance) ??
-        toNumber(analysis.closing_balance?.amount ?? analysis.closing_balance) ??
-        toNumber(analysis.current_balance);
-    const closingDate =
-        (isIsoDate(data.closing_balance?.date) && data.closing_balance.date) ||
-        (isIsoDate(analysis.closing_balance?.date) && analysis.closing_balance.date) ||
-        (isIsoDate(analysis.date_range?.end) && analysis.date_range.end) ||
-        null;
-
-    return {
+    return statementScanResultFromResponse(data, {
+        today,
+        endDate,
         fileName: selectedFiles.map((file) => file.name).join(', '),
-        bankName: typeof data.bank_name === 'string'
-            ? data.bank_name
-            : (typeof analysis.bank_name === 'string' ? analysis.bank_name : null),
-        found,
-        closingBalance: closingAmount !== null ? { amount: closingAmount, date: closingDate } : null,
-    };
+    });
 }
 
 /** Backwards-compatible single-file entry point for callers outside onboarding. */

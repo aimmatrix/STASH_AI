@@ -71,6 +71,7 @@ import { PRO_UPSELL_TRANSLATIONS } from './proUpsellStrings';
 import { AUDIT_TRANSLATIONS } from './auditStrings';
 import { ATLAS_WAIT_TRANSLATIONS } from './atlasWaitStrings';
 import { GOAL_OPTIONS_TRANSLATIONS } from './goalOptionsStrings';
+import { WEB_AUDIT_TRANSLATIONS } from './webAuditStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -289,6 +290,10 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // New goal form "More goal options" row and its Personal Goal summary word
     // (2026-09-30). "Shared Goal" is already a generic source.
     Object.assign(table, GOAL_OPTIONS_TRANSLATIONS[code]);
+    // Website money check -> app handoff (2026-09-30): the "From your money
+    // check on stashai.co.uk" line, the save screen's code helper, and the
+    // /web-audit/<code> landing route's states.
+    Object.assign(table, WEB_AUDIT_TRANSLATIONS[code]);
     return table;
 }
 

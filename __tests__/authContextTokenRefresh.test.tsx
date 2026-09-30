@@ -23,6 +23,9 @@
  *   - the password-recovery guard still ignores recovery sessions
  *   - an anonymous session is never identified and never owns a push token,
  *     and signing out of one keeps the analytics id (no posthog.reset)
+ *   - a website money check waiting in memory for Money Scan is dropped when
+ *     the signed-in account changes or signs out, never on a token refresh
+ *     (lib/webAudit.resetWebAuditSessionState)
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -36,6 +39,7 @@ import { initRevenueCat } from '../lib/subscription';
 import { claimDraft } from '../lib/onboardingDraft';
 import { resetCoachIntensityStore } from '../hooks/useCoachIntensity';
 import { resetSolonCharacterStore } from '../hooks/useSolonCharacter';
+import { resetWebAuditSessionState } from '../lib/webAudit';
 import { posthog } from '../lib/posthog';
 import { isPasswordRecoveryInProgress } from '../lib/recoveryFlow';
 
@@ -137,6 +141,7 @@ jest.mock('../lib/analytics', () => ({
 }));
 jest.mock('../hooks/useSolonCharacter', () => ({ resetSolonCharacterStore: jest.fn() }));
 jest.mock('../hooks/useCoachIntensity', () => ({ resetCoachIntensityStore: jest.fn() }));
+jest.mock('../lib/webAudit', () => ({ resetWebAuditSessionState: jest.fn() }));
 jest.mock('../lib/cache/persistentCache', () => ({ invalidate: jest.fn(async () => undefined) }));
 jest.mock('../lib/widgetSnapshot', () => ({ clearWidgetSnapshot: jest.fn() }));
 jest.mock('../lib/deviceHistory', () => ({
@@ -459,5 +464,47 @@ describe('AuthContext anonymous sessions (UK activation W4)', () => {
         expect(posthog.identify).toHaveBeenCalledWith('anon-1', expect.anything());
         expect(registerPushToken).toHaveBeenCalledWith('anon-1');
         await waitFor(() => expect(syncNotificationStateToProfile).toHaveBeenCalledWith('anon-1'));
+    });
+});
+
+describe('AuthContext and a claimed website money check waiting in memory', () => {
+    it('drops it when the account signs out', async () => {
+        mockOnboarded['user-a'] = true;
+        await renderSignedIn('user-a');
+        jest.mocked(resetWebAuditSessionState).mockClear();
+
+        await emit('SIGNED_OUT', null);
+        expect(resetWebAuditSessionState).toHaveBeenCalledTimes(1);
+    });
+
+    it('drops it when another account signs in, even with no sign-out in between', async () => {
+        mockOnboarded['user-a'] = true;
+        mockOnboarded['user-b'] = true;
+        await renderSignedIn('user-a');
+        jest.mocked(resetWebAuditSessionState).mockClear();
+
+        await emit('SIGNED_IN', sessionFor('user-b', 'token-b'));
+        expect(resetWebAuditSessionState).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps it through token refreshes and repeat sign-in events for the same account (new user object each time)', async () => {
+        mockOnboarded['user-a'] = true;
+        await renderSignedIn('user-a');
+        jest.mocked(resetWebAuditSessionState).mockClear();
+
+        await emit('TOKEN_REFRESHED', sessionFor('user-a', 'token-2'));
+        await emit('SIGNED_IN', sessionFor('user-a', 'token-3'));
+        await emit('USER_UPDATED', sessionFor('user-a', 'token-4'));
+        expect(resetWebAuditSessionState).not.toHaveBeenCalled();
+    });
+
+    it('does not let a failing reset block the new session', async () => {
+        mockOnboarded['user-a'] = true;
+        mockOnboarded['user-b'] = true;
+        const { result } = await renderSignedIn('user-a');
+        jest.mocked(resetWebAuditSessionState).mockImplementationOnce(() => { throw new Error('boom'); });
+
+        await emit('SIGNED_IN', sessionFor('user-b', 'token-b'));
+        expect(result.current.user?.id).toBe('user-b');
     });
 });

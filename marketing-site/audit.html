@@ -1,0 +1,1179 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>What's your money score? — Stash AI</title>
+<meta name="description" content="Upload your last 1–3 months of bank statements and get a free money score out of 100, plus the first things to fix. No sign-up. We read your statement, then discard the file." />
+<link rel="canonical" href="https://stashai.co.uk/audit" />
+<meta name="theme-color" content="#04070c" />
+<meta name="color-scheme" content="dark" />
+<!-- /audit/<CODE> carries a 7-day code that opens someone's statement numbers.
+     Never leak it through the Referer header. (vercel.json also sends
+     X-Robots-Tag: noindex for /audit/*.) -->
+<meta name="referrer" content="no-referrer" />
+
+<meta property="og:type" content="website" />
+<meta property="og:url" content="https://stashai.co.uk/audit" />
+<meta property="og:title" content="What's your money score? — Stash AI" />
+<meta property="og:description" content="Upload your last 1–3 months of bank statements. Get a score out of 100 and the first things to fix. Free, no sign-up." />
+<meta property="og:image" content="https://stashai.co.uk/og-image.png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta property="og:image:alt" content="Stash AI — money's in. Make it last." />
+<meta property="og:site_name" content="Stash AI" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="What's your money score? — Stash AI" />
+<meta name="twitter:description" content="Upload your last 1–3 months of bank statements. Get a score out of 100 and the first things to fix." />
+<meta name="twitter:image" content="https://stashai.co.uk/og-image.png" />
+
+<meta name="apple-itunes-app" content="app-id=6760971684" />
+
+<link rel="icon" href="/favicon.ico" sizes="any" />
+<link rel="icon" type="image/png" sizes="64x64" href="/img/favicon-64.png" />
+<link rel="apple-touch-icon" href="/img/logo-512.png" />
+
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link rel="preconnect" href="https://api.fontshare.com" />
+<link rel="preconnect" href="https://cdn.fontshare.com" crossorigin />
+<link rel="stylesheet" href="https://api.fontshare.com/v2/css?f[]=clash-display@500,600&display=swap" />
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Instrument+Serif:ital@1&display=swap" />
+
+<style>
+/* ============ Tokens ============ */
+:root {
+  --bg: #04070c; --ink: #f2f6fb; --ink-2: #a4b0c0; --ink-3: #667183;
+  --line: rgba(255,255,255,0.08); --line-2: rgba(255,255,255,0.14);
+  --glass: rgba(255,255,255,0.035); --glass-2: rgba(255,255,255,0.06);
+  --em: #10B981; --em-bright: #43e5a0; --em-ink: #03291c;
+  --amber: #fbbf24; --red: #f87171;
+  --display: "Clash Display", "Geist", system-ui, sans-serif;
+  --body: "Geist", -apple-system, system-ui, sans-serif;
+  --serif: "Instrument Serif", Georgia, serif;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-snap: cubic-bezier(0.32, 0.72, 0, 1);
+}
+/* --ink-3 is ~4.1:1 on --bg, below AA for small text. On this page it only
+   colours decoration; every readable line uses --ink-2. */
+
+/* ============ Base ============ */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+[hidden] { display: none !important; }
+body {
+  background: var(--bg); color: var(--ink); font-family: var(--body);
+  font-size: 1rem; line-height: 1.6; -webkit-font-smoothing: antialiased;
+  min-height: 100dvh; display: flex; flex-direction: column; overflow-x: hidden;
+}
+img { max-width: 100%; height: auto; display: block; }
+p { text-wrap: pretty; }
+a { color: inherit; text-decoration: none; }
+button { font: inherit; color: inherit; background: none; border: none; cursor: pointer; }
+::selection { background: rgba(16,185,129,0.35); color: #eafff6; }
+:focus-visible { outline: 2px solid var(--em); outline-offset: 3px; border-radius: 6px; }
+h1 { font-family: var(--display); font-weight: 600; letter-spacing: -0.02em; font-size: clamp(1.7rem, 7vw, 2.25rem); line-height: 1.12; text-wrap: balance; }
+h1:focus { outline: none; }
+h2, h3 { font-family: var(--display); font-weight: 600; letter-spacing: -0.01em; text-wrap: balance; }
+.serif-accent { font-family: var(--serif); font-style: italic; font-weight: 400; letter-spacing: 0; color: var(--em-bright); }
+.vh { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; padding: 0; margin: -1px; }
+
+.skip-link {
+  position: fixed; top: -60px; left: 16px; z-index: 200;
+  background: var(--em); color: var(--em-ink);
+  padding: 10px 18px; border-radius: 999px; font-weight: 600; font-size: 0.85rem;
+  transition: top 0.3s var(--ease);
+}
+.skip-link:focus { top: 16px; }
+.grain {
+  position: fixed; inset: 0; z-index: 90; pointer-events: none; opacity: 0.05;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E");
+}
+.aurora { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
+.aurora i { position: absolute; border-radius: 50%; }
+.aurora .a1 { width: 70vmax; height: 70vmax; top: -30vmax; right: -25vmax; background: radial-gradient(circle, rgba(16,185,129,0.14) 0%, transparent 62%); }
+.aurora .a2 { width: 55vmax; height: 55vmax; bottom: -28vmax; left: -22vmax; background: radial-gradient(circle, rgba(20,120,110,0.12) 0%, transparent 60%); }
+
+/* ============ Header / footer ============ */
+.top { position: relative; z-index: 1; width: 100%; max-width: 1180px; margin-inline: auto; padding: 18px 20px 0; }
+.nav-logo { display: inline-flex; align-items: center; gap: 10px; font-family: var(--display); font-weight: 600; font-size: 1.05rem; letter-spacing: -0.01em; padding: 6px 0; }
+.logo-mark { width: 26px; height: 26px; border-radius: 8px; display: block; object-fit: cover; box-shadow: 0 0 18px rgba(16,185,129,0.3); }
+footer {
+  border-top: 1px solid var(--line); padding: 22px 20px;
+  display: flex; flex-wrap: wrap; gap: 10px 24px; align-items: center; justify-content: space-between;
+  max-width: 1180px; margin-inline: auto; width: 100%; position: relative; z-index: 1;
+}
+.foot-brand { font-family: var(--display); font-weight: 600; display: inline-flex; align-items: center; gap: 8px; }
+.foot-brand .logo-mark { width: 22px; height: 22px; border-radius: 7px; }
+footer nav { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 0.82rem; color: var(--ink-2); }
+footer nav a { padding: 9px 0; }
+footer nav a:hover { color: var(--em-bright); }
+.foot-copy { font-size: 0.78rem; color: var(--ink-2); }
+
+/* ============ Layout ============ */
+main { flex: 1; display: flex; justify-content: center; padding: clamp(20px, 5vw, 48px) 16px clamp(36px, 6vw, 64px); position: relative; }
+.stack { width: 100%; max-width: 520px; position: relative; z-index: 1; }
+.state { display: flex; flex-direction: column; gap: 18px; text-align: center; align-items: stretch; animation: stackIn 0.8s var(--ease) both; }
+@keyframes stackIn { from { opacity: 0; transform: translateY(16px); filter: blur(8px); } to { opacity: 1; transform: none; filter: blur(0); } }
+.head { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.eyebrow {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 6px 14px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--glass);
+  font-size: 0.68rem; font-weight: 600; letter-spacing: 0.22em; text-transform: uppercase;
+  color: var(--em-bright);
+}
+.eyebrow::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--em); box-shadow: 0 0 8px var(--em); }
+.subhead { color: var(--ink-2); font-size: 1.05rem; max-width: 40ch; }
+
+/* ============ Double-bezel card ============ */
+.shell { background: var(--glass); border: 1px solid var(--line); border-radius: 24px; padding: 7px; width: 100%; position: relative; }
+.shell::after {
+  content: ""; position: absolute; inset: -1px; border-radius: inherit; pointer-events: none;
+  padding: 1px; opacity: 0;
+  background: radial-gradient(300px circle at var(--mx, 50%) var(--my, 50%), rgba(67,229,160,0.55), rgba(67,229,160,0.08) 45%, transparent 70%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor; mask-composite: exclude;
+  transition: opacity 0.7s var(--ease);
+}
+@media (hover: hover) { .shell:hover::after { opacity: 1; } }
+.core {
+  background: linear-gradient(180deg, rgba(14,20,31,0.92), rgba(7,11,18,0.96));
+  border: 1px solid rgba(255,255,255,0.06); border-radius: 17px;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.07);
+}
+
+/* ============ Buttons ============ */
+.btn-block {
+  width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+  border-radius: 999px; padding: 16px 24px; min-height: 56px;
+  background: var(--em); color: var(--em-ink); font-weight: 600; font-size: 1.02rem;
+  box-shadow: 0 10px 34px rgba(16,185,129,0.3), inset 0 1px 0 rgba(255,255,255,0.28);
+  transition: transform 0.5s var(--ease-snap), box-shadow 0.5s var(--ease-snap), background 0.4s var(--ease-snap), color 0.4s var(--ease-snap);
+  position: relative; overflow: hidden; isolation: isolate;
+}
+.btn-block::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: linear-gradient(105deg, transparent 35%, rgba(255,255,255,0.34) 50%, transparent 65%);
+  transform: translateX(-130%); transition: transform 0s;
+}
+.btn-block:hover::before { transform: translateX(130%); transition: transform 0.9s var(--ease-snap); }
+.btn-block:hover { transform: translateY(-2px); box-shadow: 0 16px 44px rgba(16,185,129,0.4), inset 0 1px 0 rgba(255,255,255,0.28); }
+.btn-block:active { transform: scale(0.98); }
+.btn-block:disabled, .btn-block[aria-disabled="true"] {
+  background: var(--glass); border: 1px solid var(--line-2); color: var(--ink-2);
+  box-shadow: none; cursor: not-allowed; transform: none;
+}
+.btn-block:disabled::before { display: none; }
+.btn-ghost-sm {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 16px; border-radius: 999px;
+  border: 1px solid var(--line-2); background: var(--glass); font-size: 0.88rem; font-weight: 500; white-space: nowrap;
+  transition: background 0.4s var(--ease-snap), border-color 0.4s var(--ease-snap);
+}
+.btn-ghost-sm:hover { background: var(--glass-2); border-color: rgba(255,255,255,0.24); }
+.quiet-link {
+  display: inline-block; padding: 12px 8px; min-height: 44px; font-size: 0.9rem; color: var(--ink-2);
+  text-decoration: underline; text-decoration-color: rgba(164,176,192,0.4); text-underline-offset: 4px;
+  transition: color 0.35s var(--ease-snap);
+}
+.quiet-link:hover { color: var(--em-bright); text-decoration-color: currentColor; }
+.fine { font-size: 0.8rem; color: var(--ink-2); max-width: 44ch; margin-inline: auto; }
+.fine a { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: rgba(164,176,192,0.45); }
+.fine a:hover { color: var(--em-bright); }
+
+.notice {
+  width: 100%; border-radius: 14px; padding: 12px 16px; font-size: 0.9rem; text-align: left;
+  border: 1px solid rgba(245,158,11,0.35); background: rgba(245,158,11,0.10); color: #fbd38d;
+}
+
+/* ============ 1 · Upload ============ */
+.last-core { display: flex; align-items: center; gap: 12px; padding: 12px 12px 12px 16px; text-align: left; flex-wrap: wrap; }
+.last-text { flex: 1 1 140px; min-width: 0; font-size: 0.94rem; color: var(--ink-2); }
+.last-text b { color: var(--ink); font-family: var(--display); font-size: 1.2rem; font-variant-numeric: tabular-nums; margin-left: 2px; }
+.last-reset-row { display: flex; justify-content: center; margin-top: -6px; }
+
+.file-form { display: flex; flex-direction: column; gap: 14px; }
+.drop { display: block; cursor: pointer; transition: transform 0.45s var(--ease-snap); }
+.drop .core { display: flex; align-items: center; gap: 16px; padding: 18px 18px; text-align: left; border-style: dashed; border-color: rgba(255,255,255,0.2); transition: border-color 0.4s var(--ease-snap), background 0.4s var(--ease-snap); }
+.drop:hover .core, .drop.is-drag .core { border-color: rgba(67,229,160,0.6); background: linear-gradient(180deg, rgba(16,185,129,0.1), rgba(7,11,18,0.96)); }
+.drop:active { transform: scale(0.99); }
+#file-input:focus-visible + .drop { outline: 2px solid var(--em); outline-offset: 3px; border-radius: 24px; }
+.drop-ico { width: 48px; height: 48px; border-radius: 16px; flex: none; border: 1px solid var(--line-2); background: var(--glass); display: grid; place-items: center; color: var(--em-bright); }
+.drop-txt { min-width: 0; }
+.drop-title { display: block; font-family: var(--display); font-weight: 600; font-size: 1.1rem; line-height: 1.25; }
+.drop-sub { display: block; color: var(--ink-2); font-size: 0.88rem; margin-top: 2px; }
+.drop-desk { display: none; }
+@media (hover: hover) and (pointer: fine) { .drop-desk { display: inline; } }
+
+.files { list-style: none; display: flex; flex-direction: column; gap: 8px; }
+.files:empty { display: none; }
+.file { display: flex; align-items: center; gap: 12px; padding: 6px 6px 6px 12px; border-radius: 16px; border: 1px solid var(--line); background: var(--glass); text-align: left; }
+.file-ico { flex: none; width: 36px; height: 36px; border-radius: 11px; background: rgba(16,185,129,0.1); border: 1px solid rgba(16,185,129,0.28); color: var(--em-bright); display: grid; place-items: center; font-size: 0.62rem; font-weight: 700; letter-spacing: 0.06em; }
+.file-main { flex: 1; min-width: 0; }
+.file-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.94rem; font-weight: 500; }
+.file-meta { display: block; color: var(--ink-2); font-size: 0.78rem; }
+.file-x { flex: none; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; color: var(--ink-2); transition: background 0.35s var(--ease-snap), color 0.35s var(--ease-snap); }
+.file-x:hover { background: var(--glass-2); color: var(--ink); }
+
+/* ============ Reviews (compact) ============ */
+.rv { text-align: center; }
+.rv-line { color: var(--ink-2); font-size: 0.92rem; }
+.rv-line b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.rv-star, .rv-stars .on { color: var(--em-bright); }
+.rv-line .rv-star { margin: 0 6px 0 3px; }
+.rv-sep { margin: 0 6px; color: var(--ink-3); }
+.rv-list { list-style: none; display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
+.rv-card { display: flex; }
+.rv-core { width: 100%; padding: 16px 18px; text-align: left; display: flex; flex-direction: column; gap: 6px; }
+.rv-stars { font-size: 0.95rem; letter-spacing: 0.12em; line-height: 1; }
+.rv-stars .off { color: rgba(255,255,255,0.2); }
+.rv-title { font-size: 1.02rem; line-height: 1.25; }
+.rv-text { color: var(--ink-2); font-size: 0.94rem; }
+.rv-text::before { content: "\201C"; }
+.rv-text::after { content: "\201D"; }
+.rv-by { font-size: 0.8rem; color: var(--ink-2); }
+.rv-link { align-self: flex-start; font-size: 0.8rem; color: var(--em-bright); text-decoration: underline; text-decoration-color: rgba(67,229,160,0.35); text-underline-offset: 3px; padding: 8px 0 4px; min-height: 32px; }
+.rv-link:hover { text-decoration-color: currentColor; }
+.rv-note { margin-top: 10px; }
+
+/* ============ 2 · Reading ============ */
+.read-orb {
+  width: 88px; height: 88px; border-radius: 50%; position: relative; align-self: center; margin-block: 8px 4px;
+  background: radial-gradient(circle at 32% 28%, #59f0b4, #10B981 52%, #045c40);
+  box-shadow: 0 0 50px rgba(16,185,129,0.4), inset 0 2px 10px rgba(255,255,255,0.3);
+}
+.read-orb::after { content: ""; position: absolute; inset: -12px; border-radius: 50%; border: 1px solid rgba(16,185,129,0.4); animation: orbPulse 3s var(--ease) infinite; }
+@keyframes orbPulse { 0% { transform: scale(0.9); opacity: 1; } 100% { transform: scale(1.25); opacity: 0; } }
+
+/* ============ 3 · Result ============ */
+@property --pct { syntax: "<number>"; inherits: false; initial-value: 0; }
+.score-head { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.ring {
+  --ring: var(--em);
+  width: 152px; height: 152px; border-radius: 50%; display: grid; place-items: center; position: relative; flex: none;
+  background: conic-gradient(var(--ring) calc(var(--pct) * 1%), rgba(255,255,255,0.08) 0);
+  transition: --pct 1.1s var(--ease);
+}
+.ring::before { content: ""; position: absolute; inset: 11px; border-radius: 50%; background: #0b111c; }
+.ring[data-band="excellent"] { --ring: #34d399; }
+.ring[data-band="solid"] { --ring: #10b981; }
+.ring[data-band="mixed"] { --ring: #fbbf24; }
+.ring[data-band="rebuild"] { --ring: #ef4444; }
+.ring span { position: relative; text-align: center; line-height: 1; }
+.ring b { display: block; font-family: var(--display); font-weight: 600; font-size: 3.2rem; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+.ring small { display: block; margin-top: 4px; font-size: 0.68rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-2); }
+.verdict-pill { display: inline-flex; align-items: center; gap: 8px; font-size: 0.7rem; font-weight: 700; letter-spacing: 0.18em; text-transform: uppercase; padding: 6px 13px; border-radius: 999px; }
+.verdict-pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; box-shadow: 0 0 9px currentColor; }
+.vp-red { background: rgba(248,113,113,0.12); color: var(--red); border: 1px solid rgba(248,113,113,0.3); }
+.vp-amber { background: rgba(251,191,36,0.1); color: var(--amber); border: 1px solid rgba(251,191,36,0.3); }
+.vp-green { background: rgba(16,185,129,0.12); color: var(--em-bright); border: 1px solid rgba(16,185,129,0.35); }
+
+.lines { list-style: none; padding: 6px 18px; text-align: left; }
+.line { display: flex; align-items: flex-start; gap: 12px; padding: 13px 0; border-bottom: 1px solid var(--line); font-size: 0.95rem; color: var(--ink-2); }
+.line:last-child { border-bottom: none; }
+.line > span:last-child { flex: 1; min-width: 0; }
+.line b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.line-ico { flex: none; width: 22px; height: 22px; margin-top: 1px; border-radius: 50%; display: grid; place-items: center; }
+.line-good .line-ico { border: 1px solid rgba(16,185,129,0.5); color: var(--em-bright); }
+.line-watch .line-ico { border: 1px solid rgba(251,191,36,0.5); color: var(--amber); }
+.line-info .line-ico { border: 1px solid var(--line-2); color: var(--ink-2); }
+
+.locked .core { padding: 18px 18px 14px; text-align: left; border-style: dashed; border-color: rgba(255,255,255,0.16); }
+.lock-head { display: flex; align-items: center; gap: 12px; }
+.lock-ico { width: 38px; height: 38px; border-radius: 12px; flex: none; border: 1px solid var(--line-2); background: var(--glass); display: grid; place-items: center; color: var(--ink-2); }
+.lock-head h2 { font-size: 1.08rem; line-height: 1.25; }
+.ghost { display: flex; align-items: flex-end; gap: 8px; height: 46px; margin: 14px 0 6px; filter: blur(3.5px); opacity: 0.55; pointer-events: none; }
+.ghost i { flex: 1; border-radius: 6px 6px 3px 3px; background: linear-gradient(180deg, var(--em-bright), rgba(16,185,129,0.25)); }
+.lock-list { list-style: none; }
+.lock-list li { display: flex; align-items: center; gap: 10px; padding: 9px 0; font-size: 0.94rem; color: var(--ink-2); border-top: 1px solid var(--line); }
+.lock-list li:first-child { border-top: none; }
+.lock-list svg { flex: none; color: var(--ink-2); opacity: 0.75; }
+
+/* Handoff (shared by result + handoff state) */
+.handoff { display: flex; flex-direction: column; gap: 14px; align-items: stretch; }
+.ho-action { display: flex; flex-direction: column; gap: 10px; align-items: stretch; }
+.soon-core { padding: 16px 18px; text-align: center; }
+.soon-core strong { display: block; font-family: var(--display); font-size: 1.05rem; }
+.soon-core span { color: var(--ink-2); font-size: 0.9rem; }
+.qr { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.qr-tile { width: min(232px, 66vw); aspect-ratio: 1; border-radius: 20px; overflow: hidden; background: #fff; box-shadow: 0 18px 50px rgba(0,0,0,0.5), 0 0 60px rgba(16,185,129,0.12); }
+.qr-tile svg { display: block; width: 100%; height: 100%; }
+.qr figcaption { color: var(--ink-2); font-size: 0.95rem; max-width: 30ch; }
+.code-core { padding: 16px 18px; text-align: center; }
+.code-label { font-size: 0.66rem; font-weight: 600; letter-spacing: 0.22em; text-transform: uppercase; color: var(--ink-2); margin-bottom: 8px; }
+.code-row { display: flex; align-items: center; justify-content: center; gap: 8px 12px; flex-wrap: wrap; }
+.code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 600; font-size: clamp(1.3rem, 6.6vw, 1.75rem); letter-spacing: 0.08em; color: var(--em-bright); user-select: all; -webkit-user-select: all; }
+.copy-btn {
+  display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding: 8px 14px; border-radius: 999px;
+  border: 1px solid var(--line-2); background: var(--glass); font-size: 0.85rem; font-weight: 500;
+  transition: background 0.4s var(--ease-snap), border-color 0.4s var(--ease-snap), color 0.3s;
+}
+.copy-btn:hover { background: var(--glass-2); border-color: rgba(255,255,255,0.24); }
+.copy-btn .ok { display: none; }
+.copy-btn.copied { border-color: rgba(16,185,129,0.5); color: var(--em-bright); }
+.copy-btn.copied .ok { display: inline; }
+.copy-btn.copied .cp { display: none; }
+.code-note { margin-top: 8px; color: var(--ink-2); font-size: 0.86rem; max-width: 38ch; margin-inline: auto; }
+.ho-foot { text-align: center; }
+
+/* ============ 5 · Error ============ */
+.err-ico { width: 72px; height: 72px; border-radius: 24px; align-self: center; background: var(--glass); border: 1px solid var(--line-2); display: grid; place-items: center; color: var(--amber); box-shadow: 0 0 40px rgba(251,191,36,0.1), inset 0 1px 0 rgba(255,255,255,0.1); }
+.err-hint { color: var(--ink-2); font-size: 1.02rem; margin-top: 8px; max-width: 34ch; margin-inline: auto; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+  .state { animation: none; }
+}
+</style>
+</head>
+<body>
+<a class="skip-link" href="#main-content">Skip to content</a>
+<div class="grain" aria-hidden="true"></div>
+<div class="aurora" aria-hidden="true"><i class="a1"></i><i class="a2"></i></div>
+
+<header class="top">
+  <a class="nav-logo" href="/" aria-label="Stash AI home"><img class="logo-mark" src="/img/logo-128.png" alt="" width="26" height="26" decoding="async" />Stash AI</a>
+</header>
+
+<main id="main-content">
+  <div class="stack" id="audit-app" data-state="upload">
+    <!-- Polite announcements for state changes and file adds -->
+    <p class="vh" id="sr-status" role="status" aria-live="polite"></p>
+
+    <!-- ============ 1 · UPLOAD ============ -->
+    <section class="state" id="st-upload" aria-labelledby="h-upload">
+      <div class="head">
+        <span class="eyebrow">Free money check</span>
+        <h1 id="h-upload" tabindex="-1">What's your money <span class="serif-accent">score?</span></h1>
+        <p class="subhead">Upload the last 1–3 months of bank statements. Get a score out of 100 and the first things to fix.</p>
+      </div>
+
+      <!-- Shown only on a plain /audit visit when an unexpired audit is saved in this browser -->
+      <div id="last-audit" hidden>
+        <div class="shell">
+          <div class="core last-core">
+            <p class="last-text">Your last money check:<b id="last-score">0</b></p>
+            <button type="button" class="btn-ghost-sm" id="last-open">Open in Stash
+              <svg width="12" height="12" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M5 2.5L9.5 7L5 11.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="last-reset-row"><button type="button" class="quiet-link" id="last-reset">Start again</button></div>
+      </div>
+
+      <form class="file-form" id="upload-form" novalidate>
+        <input class="vh" id="file-input" type="file" multiple aria-labelledby="drop-title" aria-describedby="drop-sub"
+               accept="application/pdf,.pdf,text/csv,.csv,text/plain,.txt,image/jpeg,image/png,image/webp,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.heic,.heif" />
+        <label class="shell drop" id="drop-zone" for="file-input">
+          <span class="core">
+            <span class="drop-ico" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 20 20" fill="none"><path d="M10 13V3.5M10 3.5L6.5 7M10 3.5L13.5 7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M3.5 12.5V15C3.5 15.8 4.2 16.5 5 16.5H15C15.8 16.5 16.5 15.8 16.5 15V12.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+            </span>
+            <span class="drop-txt">
+              <span class="drop-title" id="drop-title">Choose your statements</span>
+              <span class="drop-sub" id="drop-sub">PDF, CSV or screenshots<span class="drop-desk"> · or drop them here</span></span>
+            </span>
+          </span>
+        </label>
+        <ul class="files" id="file-list" aria-label="Chosen files"></ul>
+        <p class="notice" id="file-error" role="alert" hidden></p>
+        <button class="btn-block" id="submit-btn" type="submit" disabled>
+          Get my score
+          <svg width="15" height="15" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M3 11L11 3M11 3H4.5M11 3V9.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <p class="fine" id="fine-print">We read your statement, then discard the file. We keep just the numbers for 7 days so you can open them in the app. Not financial advice · <a href="/privacy">Privacy</a></p>
+        <noscript><p class="notice">The money check needs JavaScript. Turn it on and reload this page.</p></noscript>
+      </form>
+
+      <!-- App Store reviews, compact. Baked fallback = real UK App Store reviews
+           (the owner's own excluded); /js/reviews.js refreshes them live. -->
+      <div class="rv" id="reviews-compact" data-reviews data-max="2">
+        <p class="rv-line"><b data-rv="avg">5.0</b><span class="vh"> out of 5 stars,</span><span class="rv-star" aria-hidden="true">★</span><span class="rv-sep" aria-hidden="true">·</span><span data-rv="count">6 ratings</span> on the App Store (UK)</p>
+        <ul class="rv-list" data-rv="list">
+          <li class="shell rv-card">
+            <article class="core rv-core">
+              <div class="rv-stars" role="img" aria-label="5 out of 5 stars" data-f="stars"><span class="on">★★★★★</span></div>
+              <h3 class="rv-title" data-f="title">Best to manage my finances</h3>
+              <p class="rv-text" data-f="text">Very easy to use and comes in very handy</p>
+              <p class="rv-by"><span data-f="author">Amtuu</span> · <span data-f="date">14 Sep 2026</span></p>
+              <a class="rv-link" data-f="link" href="https://apps.apple.com/gb/app/id6760971684?see-all=reviews" rel="noopener" aria-label="Read on the App Store, review by Amtuu">Read on the App Store</a>
+            </article>
+          </li>
+          <li class="shell rv-card">
+            <article class="core rv-core">
+              <div class="rv-stars" role="img" aria-label="5 out of 5 stars" data-f="stars"><span class="on">★★★★★</span></div>
+              <h3 class="rv-title" data-f="title">Zed</h3>
+              <p class="rv-text" data-f="text">Excellent app</p>
+              <p class="rv-by"><span data-f="author">Zsoven</span> · <span data-f="date">9 Sep 2026</span></p>
+              <a class="rv-link" data-f="link" href="https://apps.apple.com/gb/app/id6760971684?see-all=reviews" rel="noopener" aria-label="Read on the App Store, review by Zsoven">Read on the App Store</a>
+            </article>
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- ============ 2 · READING ============ -->
+    <section class="state" id="st-reading" aria-labelledby="h-reading" hidden>
+      <div class="read-orb" aria-hidden="true"></div>
+      <div>
+        <h1 id="h-reading" tabindex="-1">Reading your statement…</h1>
+        <p class="subhead" id="reading-sub" role="status" style="margin:10px auto 0">About 30 seconds. Keep this tab open.</p>
+      </div>
+    </section>
+
+    <!-- ============ 3 · RESULT ============ -->
+    <section class="state" id="st-result" aria-labelledby="h-result" hidden>
+      <div class="score-head">
+        <div class="ring" id="score-ring" data-band="solid" style="--pct:0" role="img" aria-label="Score out of 100">
+          <span aria-hidden="true"><b id="score-num">0</b><small>out of 100</small></span>
+        </div>
+        <span class="verdict-pill vp-green" id="score-band">Solid</span>
+        <h1 id="h-result" tabindex="-1"></h1>
+      </div>
+
+      <div class="shell" id="lines-card" hidden>
+        <ul class="core lines" id="score-lines"></ul>
+      </div>
+
+      <div class="shell locked" id="locked-card">
+        <div class="core">
+          <div class="lock-head">
+            <span class="lock-ico" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 20 20" fill="none"><rect x="4.5" y="8.5" width="11" height="8" rx="2.4" stroke="currentColor" stroke-width="1.4"/><path d="M7 8.5V6.5C7 4.8 8.3 3.5 10 3.5C11.7 3.5 13 4.8 13 6.5V8.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+            </span>
+            <h2>Waiting for you in the app</h2>
+          </div>
+          <div class="ghost" aria-hidden="true"><i style="height:38%"></i><i style="height:72%"></i><i style="height:54%"></i><i style="height:92%"></i><i style="height:46%"></i><i style="height:64%"></i></div>
+          <ul class="lock-list">
+            <li><svg width="14" height="14" viewBox="0 0 20 20" fill="none" aria-hidden="true"><rect x="4.5" y="8.5" width="11" height="8" rx="2.4" stroke="currentColor" stroke-width="1.6"/><path d="M7 8.5V6.5C7 4.8 8.3 3.5 10 3.5C11.7 3.5 13 4.8 13 6.5V8.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>Your full breakdown</li>
+            <li><svg width="14" height="14" viewBox="0 0 20 20" fill="none" aria-hidden="true"><rect x="4.5" y="8.5" width="11" height="8" rx="2.4" stroke="currentColor" stroke-width="1.6"/><path d="M7 8.5V6.5C7 4.8 8.3 3.5 10 3.5C11.7 3.5 13 4.8 13 6.5V8.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>A budget built from this statement</li>
+            <li><svg width="14" height="14" viewBox="0 0 20 20" fill="none" aria-hidden="true"><rect x="4.5" y="8.5" width="11" height="8" rx="2.4" stroke="currentColor" stroke-width="1.6"/><path d="M7 8.5V6.5C7 4.8 8.3 3.5 10 3.5C11.7 3.5 13 4.8 13 6.5V8.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>Every transaction, ready to add</li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- No code came back (the server couldn't save this read for the app): the score stays, the
+           card below is just the App Store, and there is nothing to retry. -->
+      <p class="notice" id="save-failed" hidden>Couldn't save it for the app — you'll upload again there.</p>
+      <div id="result-slot"></div>
+      <p class="fine">Based on the statements you uploaded. Not financial advice.</p>
+    </section>
+
+    <!-- ============ 4 · HANDOFF (/audit/<CODE>) ============ -->
+    <section class="state" id="st-handoff" aria-labelledby="h-handoff" hidden>
+      <div class="head">
+        <span class="eyebrow">Free money check</span>
+        <h1 id="h-handoff" tabindex="-1">Your money check is <span class="serif-accent">ready</span></h1>
+      </div>
+      <div id="handoff-slot"></div>
+    </section>
+
+    <!-- ============ 5 · ERROR ============ -->
+    <section class="state" id="st-error" aria-labelledby="h-error" hidden>
+      <div class="err-ico" aria-hidden="true">
+        <svg width="32" height="32" viewBox="0 0 20 20" fill="none"><circle cx="10" cy="10" r="7.2" stroke="currentColor" stroke-width="1.3"/><path d="M10 6V10.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="10" cy="13.4" r="0.9" fill="currentColor"/></svg>
+      </div>
+      <div>
+        <h1 id="h-error" tabindex="-1">Something went wrong.</h1>
+        <p class="err-hint" id="err-hint"></p>
+      </div>
+      <button class="btn-block" type="button" id="err-retry">Try again</button>
+      <button class="btn-block" type="button" id="err-change" hidden>Choose different files</button>
+      <a class="btn-block" id="err-store" href="https://apps.apple.com/app/id6760971684" rel="noopener" hidden>Get Stash on the App Store
+        <svg width="15" height="15" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M3 11L11 3M11 3H4.5M11 3V9.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </a>
+      <a class="btn-block" id="err-new" href="/audit" hidden>Start a money check</a>
+      <div class="shell" id="err-play" hidden><div class="core soon-core"><strong>Google Play is coming soon</strong></div></div>
+    </section>
+
+    <!-- The one handoff card. JS moves it into #result-slot or #handoff-slot. -->
+    <div class="handoff" id="handoff" hidden>
+      <div class="ho-action">
+        <button class="btn-block" type="button" id="continue-btn" hidden>
+          <span id="continue-label">Continue in the app</span>
+          <svg width="15" height="15" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M3 11L11 3M11 3H4.5M11 3V9.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <a class="btn-block" id="store-primary" href="https://apps.apple.com/app/id6760971684" rel="noopener" hidden>Get Stash on the App Store
+          <svg width="15" height="15" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M3 11L11 3M11 3H4.5M11 3V9.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </a>
+        <div class="shell" id="play-soon" hidden><div class="core soon-core"><strong>Google Play is coming soon</strong></div></div>
+        <figure class="qr" id="qr-wrap" hidden>
+          <div class="qr-tile" id="qr-tile"></div>
+          <figcaption>Scan with your phone camera to open it in Stash</figcaption>
+        </figure>
+      </div>
+      <div class="shell" id="code-shell">
+        <div class="core code-core">
+          <p class="code-label" id="code-label">Your code</p>
+          <div class="code-row">
+            <span class="code" id="code-display" translate="no">XXXXX-XXXXX</span>
+            <button type="button" class="copy-btn" id="copy-btn" aria-label="Copy code">
+              <svg class="cp" width="14" height="14" viewBox="0 0 20 20" fill="none" aria-hidden="true"><rect x="7" y="7" width="9.5" height="9.5" rx="2.2" stroke="currentColor" stroke-width="1.5"/><path d="M13 7V5.2C13 4.2 12.3 3.5 11.3 3.5H5.2C4.2 3.5 3.5 4.2 3.5 5.2V11.3C3.5 12.3 4.2 13 5.2 13H7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+              <svg class="ok" width="14" height="14" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2 6.5L4.5 9L10 3.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span id="copy-label">Copy</span>
+            </button>
+          </div>
+          <p class="code-note">Works for 7 days. Enter it under 'Have a code?' when you sign up.</p>
+        </div>
+      </div>
+      <p class="ho-foot" id="store-link-row" hidden><a class="quiet-link" id="store-link" href="https://apps.apple.com/app/id6760971684" rel="noopener">Get Stash on the App Store</a></p>
+    </div>
+  </div>
+</main>
+
+<footer>
+  <span class="foot-brand"><img class="logo-mark" src="/img/logo-128.png" alt="" width="22" height="22" decoding="async" />Stash AI</span>
+  <nav aria-label="Footer">
+    <a href="/">Home</a>
+    <a href="/privacy">Privacy</a>
+    <a href="/terms">Terms</a>
+    <a href="mailto:support@stashai.co.uk">Support</a>
+  </nav>
+  <span class="foot-copy">© 2026 Stash AI Ltd · Company no. 17428170 · Made in the UK</span>
+</footer>
+
+<!-- Same-origin bundles (generated by scripts/site/build-site-bundles.js). Never edit. -->
+<script src="/js/money-score.js" defer></script>
+<script src="/js/qr.js" defer></script>
+<script src="/js/reviews.js" defer></script>
+
+<script>
+(function () {
+  'use strict';
+
+  /* ---------- Constants ---------- */
+  var SUPA = 'https://inilmwnucqhxdnznlidt.supabase.co';
+  var ANON = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImluaWxtd251Y3FoeGRuem5saWR0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Njk2MTYzODgsImV4cCI6MjA4NTE5MjM4OH0.s3uGeLd3joUukjTrRi0acWVgPLrs1Vxdr1t6Cd_KieM';
+  var STORE_URL = 'https://apps.apple.com/app/id6760971684';
+  var APP_SCHEME = 'stashai://web-audit/';
+  var UNIVERSAL = 'https://stashai.co.uk/audit/';
+  var CODE_RE = /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{10}$/;
+  var SESSION_KEY = 'stash.webAudit.session';
+  var SAVED_KEY = 'stash.webAudit';
+  var ANALYZE_TIMEOUT_MS = 90000;
+
+  var MAX_STATEMENTS = 3;            // PDF + CSV/text files together
+  var MAX_IMAGES = 6;
+  var MAX_DOC_BYTES = 10 * 1024 * 1024;   // PDF / CSV / text
+  var MAX_IMAGE_BYTES = 5 * 1024 * 1024;  // the function rejects > ~5 MB per screenshot
+  var MAX_IMAGES_TOTAL_BYTES = 18 * 1024 * 1024; // the function caps the total at ~18 MB
+
+  var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var UA = navigator.userAgent || '';
+
+  var IMAGE_MIME = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', heic: 'image/heic', heif: 'image/heif' };
+  var BAND_WORD = { excellent: 'Excellent', solid: 'Solid', mixed: 'Needs attention', rebuild: 'Under pressure' };
+  var BAND_PILL = { excellent: 'vp-green', solid: 'vp-green', mixed: 'vp-amber', rebuild: 'vp-red' };
+  var BAND_HEADLINE = {
+    excellent: "You're in great shape.",
+    solid: "You're in a good place — a few things to tighten.",
+    mixed: 'A few things are worth fixing first.',
+    rebuild: "Your money's under pressure — here's where to start."
+  };
+
+  /* ---------- Tiny helpers ---------- */
+  function $(id) { return document.getElementById(id); }
+  function svgEl(markup) { var t = document.createElement('template'); t.innerHTML = markup.trim(); return t.content.firstChild; }
+  function announce(msg) { var n = $('sr-status'); if (n) { n.textContent = ''; setTimeout(function () { n.textContent = msg; }, 30); } }
+  function formatCode(code) { return code.slice(0, 5) + '-' + code.slice(5); }
+  function normalizeCode(raw) { return String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); }
+  function fmtSize(b) { return b >= 1048576 ? (b / 1048576).toFixed(b >= 10485760 ? 0 : 1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB'; }
+  function shortName(n) { return n.length > 44 ? n.slice(0, 30) + '…' + n.slice(-10) : n; }
+
+  var platformOverride = null;
+  function platform() {
+    if (platformOverride) return platformOverride;
+    if (/Android/i.test(UA)) return 'android';
+    // iPadOS 13+ Safari reports a Mac UA; touch points give it away.
+    if (/iPhone|iPad|iPod/i.test(UA) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) return 'ios';
+    return 'desktop';
+  }
+
+  /* ---------- Storage (every access guarded) ---------- */
+  function sGet(store, key) { try { return window[store].getItem(key); } catch (e) { return null; } }
+  function sSet(store, key, val) { try { window[store].setItem(key, val); } catch (e) {} }
+  function sDel(store, key) { try { window[store].removeItem(key); } catch (e) {} }
+
+  function loadSaved() {
+    var raw = sGet('localStorage', SAVED_KEY); if (!raw) return null;
+    try {
+      var s = JSON.parse(raw);
+      if (!s || !CODE_RE.test(String(s.code)) || typeof s.score !== 'number') return null;
+      var exp = Date.parse(s.expiresAt);
+      if (!exp || exp <= Date.now()) { sDel('localStorage', SAVED_KEY); return null; }
+      return s;
+    } catch (e) { return null; }
+  }
+
+  /* ---------- State machine ---------- */
+  var STATES = ['upload', 'reading', 'result', 'handoff', 'error'];
+  var app = { state: 'upload', files: [], busy: false, lastError: null };
+
+  function setState(name, focus) {
+    STATES.forEach(function (s) { $('st-' + s).hidden = (s !== name); });
+    app.state = name;
+    $('audit-app').setAttribute('data-state', name);
+    if (focus) {
+      window.scrollTo(0, 0);
+      var h = $('st-' + name).querySelector('h1');
+      if (h) h.focus({ preventScroll: true });
+    }
+  }
+
+  /* ---------- 1 · Upload: file picking ---------- */
+  var input = $('file-input'), fileList = $('file-list'), fileErr = $('file-error'), submitBtn = $('submit-btn'), dropZone = $('drop-zone');
+
+  function extOf(name) { var m = /\.([a-z0-9]+)$/i.exec(name || ''); return m ? m[1].toLowerCase() : ''; }
+  function classify(file) {
+    var ext = extOf(file.name), type = (file.type || '').toLowerCase();
+    if (ext === 'pdf' || (!ext && type === 'application/pdf')) return { kind: 'pdf' };
+    if (ext === 'csv' || ext === 'txt' || (!ext && (type === 'text/csv' || type === 'text/plain'))) return { kind: 'text' };
+    if (IMAGE_MIME[ext]) return { kind: 'image', mime: IMAGE_MIME[ext] };
+    if (!ext && /^image\/(jpeg|jpg|png|webp|heic|heif)$/.test(type)) return { kind: 'image', mime: type === 'image/jpg' ? 'image/jpeg' : type };
+    return null;
+  }
+  function counts() {
+    var c = { docs: 0, images: 0, imageBytes: 0 };
+    app.files.forEach(function (f) { if (f.kind === 'image') { c.images++; c.imageBytes += f.file.size; } else c.docs++; });
+    return c;
+  }
+  function showFileError(msg) { fileErr.textContent = msg; fileErr.hidden = !msg; }
+
+  function addFiles(list) {
+    var err = '';
+    Array.prototype.slice.call(list || []).forEach(function (file) {
+      var info = classify(file), name = shortName(file.name || 'That file');
+      if (!info) { err = name + " isn't a PDF, CSV or screenshot."; return; }
+      if (!file.size) { err = name + ' is empty.'; return; }
+      var limit = info.kind === 'image' ? MAX_IMAGE_BYTES : MAX_DOC_BYTES;
+      if (file.size > limit) { err = name + ' is over ' + (limit / 1048576) + ' MB. Try a smaller file.'; return; }
+      var dupe = app.files.some(function (f) { return f.file.name === file.name && f.file.size === file.size && f.file.lastModified === file.lastModified; });
+      if (dupe) return;
+      var c = counts();
+      if (info.kind === 'image') {
+        if (c.images >= MAX_IMAGES) { err = 'Up to ' + MAX_IMAGES + ' screenshots at a time. Remove one to add another.'; return; }
+        if (c.imageBytes + file.size > MAX_IMAGES_TOTAL_BYTES) { err = 'Those screenshots are too big together. Remove one or two.'; return; }
+      } else if (c.docs >= MAX_STATEMENTS) { err = 'Up to ' + MAX_STATEMENTS + ' statements at a time. Remove one to add another.'; return; }
+      app.files.push({ id: String(Date.now()) + Math.random().toString(36).slice(2, 7), file: file, kind: info.kind, mime: info.mime });
+    });
+    showFileError(err);
+    renderFiles();
+    if (!err && list && list.length) announce(app.files.length + (app.files.length === 1 ? ' file chosen.' : ' files chosen.'));
+  }
+
+  function renderFiles() {
+    fileList.textContent = '';
+    app.files.forEach(function (f) {
+      var li = document.createElement('li'); li.className = 'file';
+      var ico = document.createElement('span'); ico.className = 'file-ico'; ico.setAttribute('aria-hidden', 'true');
+      ico.textContent = f.kind === 'pdf' ? 'PDF' : f.kind === 'text' ? 'CSV' : 'IMG';
+      var main = document.createElement('span'); main.className = 'file-main';
+      var nm = document.createElement('span'); nm.className = 'file-name'; nm.textContent = f.file.name;
+      var meta = document.createElement('span'); meta.className = 'file-meta'; meta.textContent = fmtSize(f.file.size);
+      main.appendChild(nm); main.appendChild(meta);
+      var x = document.createElement('button'); x.type = 'button'; x.className = 'file-x';
+      x.setAttribute('aria-label', 'Remove ' + f.file.name);
+      x.appendChild(svgEl('<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 4L12 12M12 4L4 12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>'));
+      x.addEventListener('click', function () {
+        app.files = app.files.filter(function (o) { return o.id !== f.id; });
+        showFileError(''); renderFiles();
+        announce('Removed ' + f.file.name + '.');
+        input.focus({ preventScroll: true });
+      });
+      li.appendChild(ico); li.appendChild(main); li.appendChild(x); fileList.appendChild(li);
+    });
+    submitBtn.disabled = app.files.length === 0 || app.busy;
+    $('drop-title').textContent = app.files.length ? 'Add another file' : 'Choose your statements';
+  }
+
+  input.addEventListener('change', function () { addFiles(input.files); input.value = ''; });
+  ['dragenter', 'dragover'].forEach(function (t) {
+    dropZone.addEventListener(t, function (e) { e.preventDefault(); dropZone.classList.add('is-drag'); });
+  });
+  ['dragleave', 'drop'].forEach(function (t) {
+    dropZone.addEventListener(t, function (e) { e.preventDefault(); dropZone.classList.remove('is-drag'); });
+  });
+  dropZone.addEventListener('drop', function (e) { if (e.dataTransfer) addFiles(e.dataTransfer.files); });
+  // A drop that misses the card must not navigate the tab to the file.
+  window.addEventListener('dragover', function (e) { e.preventDefault(); });
+  window.addEventListener('drop', function (e) { e.preventDefault(); });
+
+  $('upload-form').addEventListener('submit', function (e) { e.preventDefault(); run(); });
+
+  /* ---------- Pipeline (SPEC §5) ---------- */
+  function AuditError(kind, detail) { this.kind = kind; this.detail = detail; }
+
+  function fetchJson(url, opts, timeoutMs) {
+    var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    var timer = ctl && timeoutMs ? setTimeout(function () { ctl.abort(); }, timeoutMs) : null;
+    if (ctl) opts.signal = ctl.signal;
+    return fetch(url, opts).then(function (res) {
+      if (timer) clearTimeout(timer);
+      return res.text().then(function (txt) {
+        var json = null; try { json = txt ? JSON.parse(txt) : null; } catch (e) {}
+        return { ok: res.ok, status: res.status, json: json };
+      }, function (err) { throw new AuditError('network', err); });   // the answer was cut off mid-read
+    }, function (err) {
+      if (timer) clearTimeout(timer);
+      throw new AuditError(err && err.name === 'AbortError' ? 'busy' : 'network', err);
+    });
+  }
+  function authHeaders(token) { return { 'Content-Type': 'application/json', apikey: ANON, Authorization: 'Bearer ' + token }; }
+
+  function readSession() {
+    var raw = sGet('sessionStorage', SESSION_KEY); if (!raw) return null;
+    try { var s = JSON.parse(raw); return s && s.access_token ? s : null; } catch (e) { return null; }
+  }
+  function storeSession(j) {
+    if (!j || !j.access_token) return null;
+    var exp = j.expires_at ? j.expires_at * 1000 : Date.now() + (Number(j.expires_in) || 3600) * 1000;
+    var s = { access_token: j.access_token, refresh_token: j.refresh_token || null, exp: exp };
+    sSet('sessionStorage', SESSION_KEY, JSON.stringify(s));
+    return s;
+  }
+  // Forget the anonymous session so the next upload mints a fresh one (and a fresh free read).
+  // Only for "Start again" and for a read that succeeded but couldn't be used: a busy/network/
+  // unreadable failure is refunded server-side, so a plain retry keeps the same session.
+  function discardSession() { sDel('sessionStorage', SESSION_KEY); }
+
+  // Step 1 — anonymous session. Reused for retries in this tab: the function allows
+  // ONE free statement check per user id, and a failed read is refunded server-side.
+  // A stored session past its expiry gets one refresh. Never throws: null = couldn't.
+  function refreshSession(s) {
+    if (!s || !s.refresh_token) return Promise.resolve(null);
+    return fetchJson(SUPA + '/auth/v1/token?grant_type=refresh_token', { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: ANON }, body: JSON.stringify({ refresh_token: s.refresh_token }) }, 20000)
+      .then(function (r) { return r.ok ? storeSession(r.json) : null; }, function () { return null; });
+  }
+  function ensureSession(forceNew) {
+    var s = forceNew ? null : readSession();
+    if (s && s.exp - 60000 > Date.now()) return Promise.resolve(s);
+    function signUp() {
+      return fetchJson(SUPA + '/auth/v1/signup', { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: ANON }, body: '{}' }, 20000).then(function (r) {
+        if (r.status === 429) throw new AuditError('busy');
+        var ns = r.ok ? storeSession(r.json) : null;
+        if (!ns) throw new AuditError('generic', r.status);
+        return ns;
+      });
+    }
+    return refreshSession(s).then(function (ns) { return ns || signUp(); });
+  }
+  // The anonymous session already stored in this tab (refreshed if expired), or null.
+  // Unlike ensureSession it NEVER mints one: a brand-new session can't own an audit.
+  function storedSession() {
+    var s = readSession();
+    if (!s) return Promise.resolve(null);
+    return s.exp - 60000 > Date.now() ? Promise.resolve(s) : refreshSession(s);
+  }
+
+  function readB64(file) {
+    return new Promise(function (resolve, reject) {
+      var fr = new FileReader();
+      fr.onload = function () { var s = String(fr.result), i = s.indexOf(','); resolve(i >= 0 ? s.slice(i + 1) : s); };
+      fr.onerror = function () { reject(new AuditError('unreadable')); };
+      fr.readAsDataURL(file);
+    });
+  }
+  function readText(file) {
+    return new Promise(function (resolve, reject) {
+      var fr = new FileReader();
+      fr.onload = function () { resolve(String(fr.result)); };
+      fr.onerror = function () { reject(new AuditError('unreadable')); };
+      fr.readAsText(file);
+    });
+  }
+  function buildBody() {
+    var pdfs = [], texts = [], images = [];
+    var jobs = app.files.map(function (f) {
+      if (f.kind === 'pdf') return readB64(f.file).then(function (b) { pdfs.push(b); });
+      if (f.kind === 'text') return readText(f.file).then(function (t) { texts.push(t); });
+      return readB64(f.file).then(function (b) { images.push({ data: b, mimeType: f.mime }); });
+    });
+    return Promise.all(jobs).then(function () {
+      // save_web_audit: the server keeps the parsed numbers for the app and returns { web_audit: { code, expires_at } | null }.
+      return { file_pdfs: pdfs, file_texts: texts, file_images: images, region_code: 'GB', include_itemized: true, save_web_audit: true };
+    });
+  }
+
+  function mapAnalyzeFailure(r) {
+    var code = r.json && r.json.code;
+    if (r.status === 402 || code === 'PRO_REQUIRED') return 'used';
+    if (r.status === 429 || code === 'RATE_LIMIT' || /^GEMINI_/.test(code || '') || code === 'SERVER_CONFIG') return 'busy';
+    if (code === 'FILE_TOO_LARGE') return 'toolarge';
+    if (code === 'INVALID_PROVIDER_RESPONSE' || code === 'EMPTY_FILE' || code === 'BINARY_FILE' || code === 'INVALID_REQUEST') return 'unreadable';
+    if (r.status === 400 || r.status === 422) return 'unreadable';
+    return 'generic';
+  }
+
+  // Step 2 — analyze-bank-statement. One retry with a fresh session on 401.
+  function analyze(body, session, retried) {
+    return fetchJson(SUPA + '/functions/v1/analyze-bank-statement', { method: 'POST', headers: authHeaders(session.access_token), body: JSON.stringify(body) }, ANALYZE_TIMEOUT_MS)
+      .then(function (r) {
+        if (r.status === 401 && !retried) {
+          sDel('sessionStorage', SESSION_KEY);
+          return ensureSession(true).then(function (ns) { return analyze(body, ns, true); });
+        }
+        if (!r.ok) throw new AuditError(mapAnalyzeFailure(r), r.status);
+        if (!r.json || r.json.success !== true || !r.json.analysis || typeof r.json.analysis !== 'object') throw new AuditError('unreadable');
+        return r.json;
+      });
+  }
+
+  // Step 3 — the app's own score (same code as Money Scan).
+  function scoreOf(resp) {
+    var M = window.StashMoneyScore;
+    if (!M || typeof M.scoreFromResponse !== 'function') throw new AuditError('generic', 'score bundle missing');
+    var sc = M.scoreFromResponse(resp, { currencyCode: 'GBP', currencySymbol: '£' });
+    if (!sc || typeof sc.score !== 'number' || !isFinite(sc.score)) throw new AuditError('unreadable');
+    return sc;
+  }
+
+  // Step 4 — the server keeps the parsed numbers (never the file) for the app when the request
+  // carries save_web_audit, and answers { web_audit: { code, expires_at } | null }. This page never
+  // writes an audit itself. null or missing = it couldn't: the score still shows, with a plain note.
+  function savedOf(resp) {
+    var w = resp && resp.web_audit;
+    return w && CODE_RE.test(String(w.code)) ? { code: w.code, expiresAt: w.expires_at } : null;
+  }
+  function rememberSaved(saved, sc) {
+    sSet('localStorage', SAVED_KEY, JSON.stringify({ code: saved.code, expiresAt: saved.expiresAt, score: Math.round(sc.score), band: sc.band }));
+  }
+
+  // Recovery: the audit this tab's anonymous session already has on the server (the answer to a read
+  // got lost, or the tab was reloaded), scored from its payload. Resolves { sc, saved } or null. Never
+  // throws: no stored session, nothing saved, rate limited, unscorable and offline all mean "nothing to show".
+  function fetchSavedAudit() {
+    return storedSession().then(function (s) {
+      if (!s) return null;
+      return fetchJson(SUPA + '/rest/v1/rpc/get_my_web_audit', { method: 'POST', headers: authHeaders(s.access_token), body: '{}' }, 20000).then(function (r) {
+        var j = r.json; if (Array.isArray(j)) j = j[0];
+        if (!r.ok || !j || j.status !== 'ok' || !CODE_RE.test(String(j.code)) || !j.payload || !j.payload.analysis) return null;
+        var sc = scoreOf({ analysis: j.payload.analysis });   // throws when unscorable
+        return { sc: sc, saved: { code: j.code, expiresAt: j.expires_at } };
+      });
+    }).catch(function () { return null; });
+  }
+
+  // Show a score, from a fresh read or a recovered one. saved = { code, expiresAt } or null (plain fallback).
+  function showDone(sc, saved) {
+    if (saved) rememberSaved(saved, sc);
+    app.files = []; renderFiles(); showFileError('');
+    showResult({ score: sc, saved: saved });
+  }
+
+  var readingTimer = null;
+  // lookFirst (a retry after an error): the server may have finished the earlier attempt even though its
+  // answer never arrived, so look for what this session saved before spending another read.
+  function run(lookFirst) {
+    if (app.busy || !app.files.length) return;
+    app.busy = true; submitBtn.disabled = true;
+    $('h-reading').textContent = app.files.length > 1 ? 'Reading your statements…' : 'Reading your statement…';
+    $('reading-sub').textContent = 'About 30 seconds. Keep this tab open.';
+    setState('reading', true);
+    readingTimer = setTimeout(function () { $('reading-sub').textContent = 'Still reading — longer statements take a little longer.'; }, 35000);
+    var read = false;
+    function settle() { clearTimeout(readingTimer); app.busy = false; renderFiles(); }
+    (lookFirst ? fetchSavedAudit() : Promise.resolve(null))
+      .then(function (found) {
+        if (found) return showDone(found.sc, found.saved);
+        return buildBody()
+          .then(function (body) { return ensureSession(false).then(function (s) { return analyze(body, s, false); }); })
+          .then(function (resp) { read = true; showDone(scoreOf(resp), savedOf(resp)); });
+      })
+      .catch(function (e) {
+        var kind = e && e.kind ? e.kind : (e && e.name === 'AbortError' ? 'busy' : 'generic');
+        // The read succeeded (free check spent, nothing refunded) but the score couldn't be used:
+        // the next upload in this tab needs a fresh session or it would hit "You've had your free check".
+        if (read) discardSession();
+        if (kind !== 'used') return showError(kind);
+        // This session's free check is already spent: show the audit it saved, if it has one.
+        return fetchSavedAudit().then(function (found) { if (found) showDone(found.sc, found.saved); else showError('used'); });
+      })
+      .then(settle, settle);
+  }
+
+  /* ---------- 3 · Result ---------- */
+  var countTimer = null;
+  function countTo(el, to) {
+    if (countTimer) cancelAnimationFrame(countTimer);
+    if (reduceMotion || document.hidden) { el.textContent = String(to); return; }
+    var t0 = performance.now(), dur = 900;
+    (function step(now) {
+      var p = Math.min(1, (now - t0) / dur); p = 1 - Math.pow(1 - p, 3);
+      el.textContent = String(Math.round(to * p));
+      if (p < 1) countTimer = requestAnimationFrame(step);
+    })(t0);
+  }
+  function bandWord(band) {
+    var M = window.StashMoneyScore;
+    return (M && typeof M.scoreBandWord === 'function' && M.scoreBandWord(band)) || BAND_WORD[band] || 'Your score';
+  }
+  var ICON_GOOD = '<svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2 6.5L4.5 9L10 3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  var ICON_WATCH = '<svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M6 3V6.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="6" cy="9" r="0.9" fill="currentColor"/></svg>';
+  var ICON_INFO = '<svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 6A3.5 3.5 0 0 1 9 4.2M9.5 6A3.5 3.5 0 0 1 3 7.8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M9.3 2.3V4.4H7.2M2.7 9.7V7.6H4.8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+  // prefix = screen-reader-only label (the icon alone is colour/shape); content = string or nodes.
+  function lineItem(kind, prefix, content) {
+    var li = document.createElement('li'); li.className = 'line line-' + kind;
+    var ico = document.createElement('span'); ico.className = 'line-ico'; ico.setAttribute('aria-hidden', 'true');
+    ico.appendChild(svgEl(kind === 'good' ? ICON_GOOD : kind === 'watch' ? ICON_WATCH : ICON_INFO));
+    var body = document.createElement('span');
+    if (prefix) { var vh = document.createElement('span'); vh.className = 'vh'; vh.textContent = prefix; body.appendChild(vh); }
+    (Array.isArray(content) ? content : [document.createTextNode(content)]).forEach(function (n) { body.appendChild(n); });
+    li.appendChild(ico); li.appendChild(body);
+    return li;
+  }
+  function money(n) {
+    var r = Math.round(n * 100) / 100;
+    return '£' + r.toLocaleString('en-GB', { minimumFractionDigits: r % 1 ? 2 : 0, maximumFractionDigits: 2 });
+  }
+
+  function showResult(d) {
+    var sc = d.score, score = Math.max(0, Math.min(100, Math.round(sc.score))), band = sc.band || 'mixed';
+    var ring = $('score-ring'), num = $('score-num'), pill = $('score-band');
+    ring.setAttribute('data-band', band);
+    var M = window.StashMoneyScore;   // the app's own band colour, allowRed = true (CSS data-band is the same fallback)
+    if (M && typeof M.scoreBandColor === 'function') ring.style.setProperty('--ring', M.scoreBandColor(band, true));
+    ring.setAttribute('aria-label', 'Score ' + score + ' out of 100');
+    pill.className = 'verdict-pill ' + (BAND_PILL[band] || 'vp-amber');
+    pill.textContent = bandWord(band);
+    $('h-result').textContent = BAND_HEADLINE[band] || BAND_HEADLINE.mixed;
+
+    // At most three lines: the first thing going well, then up to two to watch.
+    var list = $('score-lines'); list.textContent = '';
+    var good = (sc.doingWell || [])[0], watch = (sc.watchOut || []).slice(0, 2), shownSubs = false;
+    if (good && good.text) { list.appendChild(lineItem('good', 'Going well: ', good.text)); if (good.category === 'Subscriptions') shownSubs = true; }
+    watch.forEach(function (w) { if (w && w.text) { list.appendChild(lineItem('watch', 'Watch out: ', w.text)); if (w.category === 'Subscriptions') shownSubs = true; } });
+    var subsMonthly = sc.pillars && sc.pillars.subscriptions ? Number(sc.pillars.subscriptions.monthly) : 0;
+    if (subsMonthly > 0 && !shownSubs) {
+      var b = document.createElement('b'); b.textContent = money(subsMonthly);
+      list.appendChild(lineItem('info', '', [document.createTextNode('Subscriptions: '), b, document.createTextNode(' a month')]));
+    }
+    $('lines-card').hidden = list.children.length === 0;
+
+    // The save outcome under the score. Saved: the teaser + the handoff card (code, QR or Continue in the
+    // app). Not saved: no teaser (nothing is waiting in the app), the plain note, and the App Store as the one primary.
+    $('locked-card').hidden = !d.saved;
+    $('save-failed').hidden = !!d.saved;
+    mountHandoff('result-slot', { code: d.saved ? d.saved.code : null, label: 'Continue in the app' });
+    setState('result', true);
+
+    if (reduceMotion || document.hidden) { ring.style.transition = 'none'; ring.style.setProperty('--pct', score); num.textContent = String(score); }
+    else {
+      ring.style.transition = ''; ring.style.setProperty('--pct', 0); num.textContent = '0';
+      requestAnimationFrame(function () { requestAnimationFrame(function () { ring.style.setProperty('--pct', score); countTo(num, score); }); });
+    }
+    announce('Your score is ' + score + ' out of 100. ' + bandWord(band) + '.' + (d.saved ? '' : ' ' + $('save-failed').textContent));
+  }
+
+  /* ---------- Handoff card (code, QR, open-in-app) ---------- */
+  var handoffCode = null;
+  function mountHandoff(slotId, opts) {
+    var ho = $('handoff'), code = opts.code, p = platform();
+    $(slotId).appendChild(ho);
+    handoffCode = code || null;
+    ['continue-btn', 'store-primary', 'play-soon', 'qr-wrap', 'store-link-row'].forEach(function (id) { $(id).hidden = true; });
+    $('code-shell').hidden = !code;
+    if (code) $('code-display').textContent = formatCode(code);
+    $('continue-label').textContent = opts.label || 'Continue in the app';
+    $('copy-btn').hidden = !canCopy();
+
+    if (p === 'android') {
+      // The scheme is the Android route for now (SPEC §2). No Play URL yet, so a
+      // failed open ends in "coming soon", never a dead link.
+      if (code) $('continue-btn').hidden = false; else $('play-soon').hidden = false;
+    } else if (p === 'ios') {
+      if (code) $('continue-btn').hidden = false; else $('store-primary').hidden = false;
+    } else if (code && renderQr(UNIVERSAL + code)) {
+      $('qr-wrap').hidden = false; $('store-link-row').hidden = false;
+    } else {
+      $('store-primary').hidden = false;                   // desktop without a code (or QR bundle): App Store is the way on
+    }
+    ho.hidden = false;
+  }
+
+  function renderQr(text) {
+    try {
+      var Q = window.StashQR; if (!Q || typeof Q.matrix !== 'function') return false;
+      var m = Q.matrix(text), n = m.length, q = 4, size = n + q * 2, d = '';
+      for (var r = 0; r < n; r++) {
+        var c = 0;
+        while (c < n) {
+          if (!m[r][c]) { c++; continue; }
+          var s = c; while (c < n && m[r][c]) c++;
+          d += 'M' + (s + q) + ' ' + (r + q) + 'h' + (c - s) + 'v1h-' + (c - s) + 'z';
+        }
+      }
+      var NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg');
+      svg.setAttribute('viewBox', '0 0 ' + size + ' ' + size);
+      svg.setAttribute('role', 'img');
+      svg.setAttribute('aria-label', 'QR code that opens your money check in Stash');
+      svg.setAttribute('shape-rendering', 'crispEdges');
+      var bg = document.createElementNS(NS, 'rect'); bg.setAttribute('width', size); bg.setAttribute('height', size); bg.setAttribute('fill', '#ffffff');
+      var path = document.createElementNS(NS, 'path'); path.setAttribute('d', d); path.setAttribute('fill', '#0a0f17');
+      svg.appendChild(bg); svg.appendChild(path);
+      var tile = $('qr-tile'); tile.textContent = ''; tile.appendChild(svg);
+      return true;
+    } catch (e) { return false; }
+  }
+
+  function canCopy() { return !!(navigator.clipboard && navigator.clipboard.writeText) || !!(document.queryCommandSupported && document.queryCommandSupported('copy')); }
+  function execCopy(text) {
+    try {
+      var ta = document.createElement('textarea'); ta.value = text; ta.setAttribute('readonly', '');
+      ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0;';
+      document.body.appendChild(ta); ta.select(); ta.setSelectionRange(0, text.length);
+      var ok = document.execCommand('copy'); document.body.removeChild(ta); return ok;
+    } catch (e) { return false; }
+  }
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      try { return navigator.clipboard.writeText(text).then(function () { return true; }, function () { return execCopy(text); }); } catch (e) {}
+    }
+    return Promise.resolve(execCopy(text));
+  }
+
+  var copyReset = null;
+  $('copy-btn').addEventListener('click', function () {
+    if (!handoffCode) return;
+    var btn = this;
+    copyText(formatCode(handoffCode)).then(function (ok) {
+      if (!ok) return;
+      btn.classList.add('copied'); $('copy-label').textContent = 'Copied'; announce('Code copied.');
+      clearTimeout(copyReset);
+      copyReset = setTimeout(function () { btn.classList.remove('copied'); $('copy-label').textContent = 'Copy'; }, 1800);
+    });
+  });
+
+  // The phone handoff. Runs inside the tap: copy first (user gesture), then try the
+  // app; if the page is still visible after the reset-password timeout, it isn't
+  // installed: iOS goes to the App Store, Android shows "Google Play is coming soon".
+  // Never fired on page load.
+  function openInApp(code) {
+    if (!code) return;
+    copyText(formatCode(code));
+    var clickedAt = Date.now(), left = false;
+    function onLeave() { left = true; }
+    document.addEventListener('visibilitychange', onLeave, { once: true });
+    window.addEventListener('pagehide', onLeave, { once: true });
+    setTimeout(function () {
+      document.removeEventListener('visibilitychange', onLeave); window.removeEventListener('pagehide', onLeave);
+      if (left || document.hidden === true) return;
+      if (Date.now() - clickedAt >= 2000) return;
+      if (platform() === 'android') {                       // not installed and no Play listing yet
+        $('continue-btn').hidden = true; $('play-soon').hidden = false; announce('Google Play is coming soon.');
+      } else window.location.href = STORE_URL;
+    }, 1500);
+    window.location.href = APP_SCHEME + code;
+  }
+  $('continue-btn').addEventListener('click', function () { openInApp(handoffCode); });
+
+  /* ---------- 4 · Handoff mode (/audit/<CODE>) ---------- */
+  function showHandoff(code, focus) {
+    mountHandoff('handoff-slot', { code: code, label: 'Open in Stash' });
+    setState('handoff', !!focus);
+  }
+
+  /* ---------- 5 · Errors ---------- */
+  var ERRORS = {
+    unreadable: { title: "We couldn't read that.", hint: "Try the PDF from your bank's app or website.", action: 'change' },
+    toolarge: { title: 'That file is too big.', hint: 'Try a smaller one.', action: 'change' },
+    used: { title: "You've had your free check.", hint: 'Stash is free to download.', action: 'store' },
+    busy: { title: "We're busy — try again in a minute.", hint: '', action: 'retry' },
+    network: { title: "Couldn't connect.", hint: 'Check your connection, then try again.', action: 'retry' },
+    generic: { title: 'Something went wrong.', hint: 'Try again in a minute.', action: 'retry' },
+    badlink: { title: "That link doesn't look right.", hint: 'Start a new money check instead.', action: 'new' }
+  };
+  function showError(kind) {
+    var e = ERRORS[kind] || ERRORS.generic, p = platform();
+    app.lastError = kind;
+    $('h-error').textContent = e.title;
+    $('err-hint').textContent = e.hint; $('err-hint').hidden = !e.hint;
+    $('err-retry').hidden = e.action !== 'retry';
+    $('err-change').hidden = e.action !== 'change';
+    $('err-new').hidden = e.action !== 'new';
+    $('err-store').hidden = !(e.action === 'store' && p !== 'android');
+    $('err-play').hidden = !(e.action === 'store' && p === 'android');
+    setState('error', true);
+  }
+  $('err-retry').addEventListener('click', function () { if (app.files.length) run(true); else setState('upload', true); });
+  $('err-change').addEventListener('click', function () { setState('upload', true); });
+
+  /* ---------- Last-audit banner (plain /audit only) ---------- */
+  var saved = null;
+  function showBanner() {
+    saved = loadSaved();
+    $('last-audit').hidden = !saved;
+    if (saved) $('last-score').textContent = String(saved.score);
+  }
+  // No summary in this browser but the tab still has an anonymous session: the server may hold an audit
+  // for it (an earlier read whose answer was lost, or a cleared localStorage). Look quietly, AFTER the page
+  // is usable; any failure leaves the plain upload page. Skipped once the visitor has started something, so
+  // the banner never pops in under a moving finger.
+  function restoreBanner() {
+    fetchSavedAudit().then(function (found) {
+      if (!found || app.busy || app.state !== 'upload' || app.files.length || loadSaved()) return;
+      rememberSaved(found.saved, found.sc);
+      showBanner();                                        // read back through loadSaved: same validation as any stored summary
+    });
+  }
+  $('last-open').addEventListener('click', function () {
+    if (!saved) return;
+    if (platform() === 'ios') openInApp(saved.code);       // one tap: copy, open, or App Store
+    else showHandoff(saved.code, true);                    // desktop: QR; Android: code + "coming soon"
+  });
+  $('last-reset').addEventListener('click', function () {
+    // "Start again" = a clean slate: the saved audit AND the anonymous session (one free read per
+    // session), so the next upload isn't answered with "You've had your free check".
+    sDel('localStorage', SAVED_KEY); discardSession();
+    saved = null; $('last-audit').hidden = true; announce('Cleared.');
+    $('file-input').focus({ preventScroll: true });
+  });
+
+  /* ---------- Boot ---------- */
+  function boot() {
+    renderFiles();
+    var m = /^\/audit\/([^\/]+)\/?$/i.exec(window.location.pathname);
+    if (m) {
+      var code = normalizeCode(decodeURIComponentSafe(m[1]));
+      if (CODE_RE.test(code)) showHandoff(code); else showError('badlink');
+    } else {
+      showBanner();
+      if (!saved && readSession()) restoreBanner();
+    }
+  }
+  function decodeURIComponentSafe(s) { try { return decodeURIComponent(s); } catch (e) { return s; } }
+
+  // Console/testing hook: StashAuditPage.show('result', { score, saved:{code,expiresAt} }) (saved:null = the plain not-saved fallback),
+  // .show('handoff', { code }), .show('error', { kind }), .platform = 'ios'|'android'|'desktop'.
+  window.StashAuditPage = {
+    show: function (state, fx) {
+      fx = fx || {};
+      if (state === 'result') showResult(fx);
+      else if (state === 'handoff') showHandoff(fx.code, true);
+      else if (state === 'error') showError(fx.kind);
+      else if (state === 'reading') setState('reading', true);
+      else setState('upload', true);
+    },
+    set platform(v) { platformOverride = v || null; },
+    get platform() { return platform(); }
+  };
+
+  // The bundles are <script defer>: they run after parsing, before DOMContentLoaded.
+  // Boot must wait for them or /audit/<CODE> would render without its QR.
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
+})();
+</script>
+<script>
+(function () {
+  if (!window.matchMedia("(hover: hover)").matches) return;
+  document.addEventListener("pointermove", function (e) {
+    var shell = e.target.closest && e.target.closest(".shell");
+    if (!shell) return;
+    var r = shell.getBoundingClientRect();
+    shell.style.setProperty("--mx", (e.clientX - r.left) + "px");
+    shell.style.setProperty("--my", (e.clientY - r.top) + "px");
+  }, { passive: true });
+})();
+</script>
+</body>
+</html>

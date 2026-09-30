@@ -62,6 +62,7 @@ import { t, tf } from '../ui/format';
 import { FIELD_ICON, planStyles as p } from '../ui/planStyles';
 
 import { capturePendingReferralCode, getPendingReferralCode } from '../../../../lib/referral';
+import { isWebAuditCode, setPendingWebAuditCode } from '../../../../lib/webAudit';
 
 /** Long enough for the keyboard's frame change to resize the body first. */
 const KEYBOARD_SETTLE_MS = Platform.OS === 'ios' ? 280 : 120;
@@ -171,8 +172,19 @@ export function SavePlanScreen({
     };
 
     /**
-     * One field, two kinds of code. Neither can be checked while signed out, so
-     * the typed string is tried BOTH ways and whichever one claims it wins:
+     * One field, three kinds of code. None can be checked while signed out, so
+     * the typed string is sorted by shape and held until there is an account:
+     *
+     *  · A website money-check code (10 characters from the audit alphabet,
+     *    lib/webAudit.ts) is tested FIRST. The referral pattern below accepts
+     *    6-16 characters of the very same alphabet, so it would swallow one;
+     *    this shape is what tells them apart (referral codes are 8 long, and
+     *    creator codes are never issued as exactly 10 of these characters). It
+     *    becomes the pending audit, the field is cleared, and it never reaches
+     *    the referral or creator paths. After sign-up the dashboard opens the
+     *    audit in Money Scan.
+     *
+     * Everything else is tried BOTH ways and whichever one claims it wins:
      *
      *  · capturePendingReferralCode stores it only if it matches the invite
      *    alphabet (6-16 chars, no 0/1/I/L/O). Anything else is a silent no-op.
@@ -189,6 +201,15 @@ export function SavePlanScreen({
     const captureCode = async (): Promise<boolean> => {
         const typed = code.trim().toUpperCase();
         if (!typed) return true;
+        if (isWebAuditCode(typed)) {
+            setCodeError(null);
+            // A storage failure must not stop sign-up; the audit can be re-entered.
+            if (await setPendingWebAuditCode(typed)) {
+                try { Analytics.webAudit({ stage: 'captured', via: 'typed' }); } catch { /* best-effort */ }
+            }
+            onChangeCode?.('');
+            return true;
+        }
         if (typed.length < 4) {
             // The error lives inside the drawer, so a refusal has to open it
             // and bring it into view — otherwise sign-up just silently does
@@ -338,7 +359,7 @@ export function SavePlanScreen({
                 </Pressable>
             )}
             {showCode ? (
-                <Text style={p.label}>From a friend, or a creator code for a free month of Pro.</Text>
+                <Text style={p.label}>From a friend, a creator, or your stashai.co.uk money check.</Text>
             ) : null}
             {codeError ? <AuthError message={t(codeError)} /> : null}
         </View>

@@ -1,0 +1,190 @@
+/**
+ * __tests__/webAuditRoute.test.tsx
+ *
+ * app/web-audit/[code].tsx: the landing route for the website money check.
+ * A signed-in, onboarded account claims the audit and Money Scan replaces the
+ * route; anyone else only has the code stored while routing carries on; a dead
+ * end says what to do instead of spinning.
+ */
+
+import React from 'react';
+import { render, waitFor, act, fireEvent } from '@testing-library/react-native';
+
+const mockReplace = jest.fn();
+let mockParams: { code?: string | string[] } = { code: 'ABCDE23456' };
+jest.mock('expo-router', () => ({
+    Stack: { Screen: () => null },
+    useLocalSearchParams: () => mockParams,
+    useNavigation: () => ({ isFocused: () => true }),
+    useRouter: () => ({ replace: mockReplace, push: jest.fn(), canGoBack: () => false }),
+}));
+
+jest.mock('../lib/supabase', () => ({ supabase: { rpc: jest.fn(), auth: { getSession: jest.fn() } } }));
+jest.mock('../lib/analytics', () => ({ Analytics: { webAudit: jest.fn() } }));
+
+let mockAuth: Record<string, unknown> = {};
+jest.mock('../context/AuthContext', () => ({ useAuth: () => mockAuth }));
+
+const mockSetPending = jest.fn(async (_code: unknown) => true);
+const mockConsume = jest.fn();
+jest.mock('../lib/webAudit', () => ({
+    ...jest.requireActual('../lib/webAudit'),
+    setPendingWebAuditCode: (code: unknown) => mockSetPending(code),
+    consumePendingWebAudit: (deps: unknown) => mockConsume(deps),
+}));
+
+const mockOpen = jest.fn();
+jest.mock('../lib/webAuditNavigation', () => ({ openWebAuditInMoneyScan: (...args: unknown[]) => mockOpen(...args) }));
+jest.mock('../lib/navigation', () => ({ safeGoBack: jest.fn() }));
+jest.mock('../lib/i18n/translationStore', () => ({ translateUiString: (s: string) => s }));
+jest.mock('lucide-react-native', () => ({ ArrowLeft: () => null }));
+jest.mock('react-native-safe-area-context', () => {
+    const RN = require('react-native');
+    return { SafeAreaView: ({ children }: { children: React.ReactNode }) => <RN.View>{children}</RN.View> };
+});
+jest.mock('../components/Text', () => ({ Text: jest.requireActual('react-native').Text }));
+jest.mock('../components/Pressable', () => ({ Pressable: jest.requireActual('react-native').Pressable }));
+
+import WebAuditScreen from '../app/web-audit/[code]';
+import { safeGoBack } from '../lib/navigation';
+
+const CODE = 'ABCDE23456';
+const onboarded = { user: { id: 'u1', is_anonymous: false }, isLoading: false, hasCompletedOnboarding: true };
+
+beforeEach(() => {
+    jest.clearAllMocks();
+    mockParams = { code: CODE };
+    mockAuth = { ...onboarded };
+    mockSetPending.mockResolvedValue(true);
+    mockConsume.mockResolvedValue({ kind: 'opened', code: CODE });
+});
+
+describe('a signed-in, onboarded account', () => {
+    it('claims through the shared orchestrator and replaces this route with Money Scan', async () => {
+        const ui = render(<WebAuditScreen />);
+        expect(ui.getByText('Opening your money check…')).toBeTruthy();
+        await waitFor(() => expect(mockConsume).toHaveBeenCalledTimes(1));
+        expect(mockSetPending).toHaveBeenCalledWith(CODE);
+
+        const { open } = mockConsume.mock.calls[0][0] as { open: (audit: unknown) => void };
+        const audit = { code: CODE, payload: {}, expiresAt: null };
+        open(audit);
+        // replace, so Back from Money Scan never lands on this spinner.
+        expect(mockOpen).toHaveBeenCalledWith(audit, 'replace');
+    });
+
+    it('normalises the code it was given (dashed, lower case, or an array param)', async () => {
+        mockParams = { code: ['abcde-23456'] };
+        render(<WebAuditScreen />);
+        await waitFor(() => expect(mockConsume).toHaveBeenCalledTimes(1));
+        expect(mockSetPending).toHaveBeenCalledWith(CODE);
+    });
+
+    it('says so when the code is expired or mistyped, with a way back', async () => {
+        mockConsume.mockResolvedValue({ kind: 'not_found' });
+        const ui = render(<WebAuditScreen />);
+        await waitFor(() => expect(ui.getByText("We couldn't find that money check")).toBeTruthy());
+        expect(ui.getByText(/Run it again at stashai\.co\.uk/)).toBeTruthy();
+        fireEvent.press(ui.getByText('Go back'));
+        expect(safeGoBack).toHaveBeenCalled();
+    });
+
+    it.each([['rate_limited'], ['error'], ['signed_out']])('a %s answer says to try again, not that the audit is gone', async (kind) => {
+        mockConsume.mockResolvedValue({ kind });
+        const ui = render(<WebAuditScreen />);
+        await waitFor(() => expect(ui.getByText("We couldn't open it just now")).toBeTruthy());
+        expect(ui.queryByText("We couldn't find that money check")).toBeNull();
+    });
+
+    it('says nothing when the claim was dropped because the account changed: the new account owns it', async () => {
+        jest.useFakeTimers();
+        try {
+            mockConsume.mockResolvedValue({ kind: 'account_changed' });
+            const ui = render(<WebAuditScreen />);
+            await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+            await act(async () => { jest.advanceTimersByTime(5000); });
+            // No false "couldn't open it" and no dead end over a claim that is
+            // simply not this account's; it does not navigate either.
+            expect(ui.queryByText("We couldn't open it just now")).toBeNull();
+            expect(ui.queryByText("We couldn't find that money check")).toBeNull();
+            expect(mockReplace).not.toHaveBeenCalled();
+            expect(mockOpen).not.toHaveBeenCalled();
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+
+    it('claims again for the account that signs in next (the effect is keyed on the account id)', async () => {
+        const ui = render(<WebAuditScreen />);
+        await waitFor(() => expect(mockConsume).toHaveBeenCalledTimes(1));
+
+        // Same account, re-issued user object (a token refresh): no second claim.
+        mockAuth = { ...onboarded, user: { id: 'u1', is_anonymous: false, refreshed: true } };
+        ui.rerender(<WebAuditScreen />);
+        await act(async () => { await Promise.resolve(); });
+        expect(mockConsume).toHaveBeenCalledTimes(1);
+
+        // Another account straight away, with no signed-out render in between.
+        mockAuth = { ...onboarded, user: { id: 'u2', is_anonymous: false } };
+        ui.rerender(<WebAuditScreen />);
+        await waitFor(() => expect(mockConsume).toHaveBeenCalledTimes(2));
+    });
+
+    it('does not spin forever when it could not even store the code', async () => {
+        mockSetPending.mockResolvedValue(false);
+        const ui = render(<WebAuditScreen />);
+        await waitFor(() => expect(ui.getByText("We couldn't open it just now")).toBeTruthy());
+        expect(mockConsume).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['busy', { kind: 'busy' }],
+        ['none', { kind: 'none' }],
+        // The code was already handed to Money Scan this session and is still
+        // loading (or failed, to be retried next launch): not a dead end either.
+        ['already_opened', { kind: 'already_opened', code: CODE }],
+    ])('goes home if another claimer owns the navigation (%s) and nothing opened over it', async (_label, outcome) => {
+        jest.useFakeTimers();
+        try {
+            mockConsume.mockResolvedValue(outcome);
+            const ui = render(<WebAuditScreen />);
+            await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+            expect(mockReplace).not.toHaveBeenCalled();
+            await act(async () => { jest.advanceTimersByTime(2000); });
+            expect(mockReplace).toHaveBeenCalledWith('/(tabs)');
+            expect(ui.queryByText("We couldn't open it just now")).toBeNull();
+            expect(ui.queryByText("We couldn't find that money check")).toBeNull();
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+});
+
+describe('anyone else', () => {
+    it.each([
+        ['signed out', { user: null, isLoading: false, hasCompletedOnboarding: null }],
+        ['on the anonymous onboarding session', { user: { id: 'a1', is_anonymous: true }, isLoading: false, hasCompletedOnboarding: false }],
+        ['signed in but not onboarded', { user: { id: 'u2', is_anonymous: false }, isLoading: false, hasCompletedOnboarding: false }],
+        ['still loading the profile', { user: { id: 'u3', is_anonymous: false }, isLoading: false, hasCompletedOnboarding: null }],
+        ['while auth is loading', { user: null, isLoading: true, hasCompletedOnboarding: null }],
+    ])('%s: only stores the code and never claims or navigates', async (_label, auth) => {
+        mockAuth = auth;
+        const ui = render(<WebAuditScreen />);
+        await waitFor(() => expect(mockSetPending).toHaveBeenCalledWith(CODE));
+        expect(mockConsume).not.toHaveBeenCalled();
+        expect(mockOpen).not.toHaveBeenCalled();
+        expect(mockReplace).not.toHaveBeenCalled();
+        // The auth guard redirects from here; meanwhile it reads as opening.
+        expect(ui.getByText('Opening your money check…')).toBeTruthy();
+    });
+});
+
+describe('a link with no usable code', () => {
+    it.each([[undefined], ['nope'], ['ABCD2345']])('%s is a dead end with a way back, stores nothing and claims nothing', (code) => {
+        mockParams = { code: code as string | undefined };
+        const ui = render(<WebAuditScreen />);
+        expect(ui.getByText("We couldn't find that money check")).toBeTruthy();
+        expect(mockSetPending).not.toHaveBeenCalled();
+        expect(mockConsume).not.toHaveBeenCalled();
+    });
+});

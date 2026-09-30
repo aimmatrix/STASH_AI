@@ -308,8 +308,9 @@ h1, h2, h3 { font-family: var(--display); font-weight: 600; letter-spacing: -0.0
 .mobile-menu.open a:nth-child(5) { transition-delay: 0.32s; }
 .mobile-menu.open a:nth-child(6) { transition-delay: 0.38s; }
 .mobile-menu.open a:nth-child(7) { transition-delay: 0.44s; }
+.mobile-menu.open a:nth-child(8) { transition-delay: 0.5s; }
 .mobile-menu a:hover { color: var(--em-bright); }
-.mobile-menu .menu-meta { margin-top: 36px; color: var(--ink-3); font-size: 0.85rem; opacity: 0; transition: opacity 0.7s var(--ease) 0.45s; }
+.mobile-menu .menu-meta { margin-top: 36px; color: var(--ink-3); font-size: 0.85rem; opacity: 0; transition: opacity 0.7s var(--ease) 0.55s; }
 .mobile-menu.open .menu-meta { opacity: 1; }
 
 /* ============ Hero ============ */
@@ -753,6 +754,47 @@ html.js img.is-loaded { opacity: 1; }
   .rc-hero { flex-direction: column; text-align: center; }
   .rc-out { align-items: center; }
 }
+
+/* ============ Money check band (links to /audit) ============ */
+.mc-band { padding-block: clamp(24px, 4vw, 48px); }
+.mc-shell { max-width: 980px; margin-inline: auto; }
+.mc-core { display: grid; grid-template-columns: 1.5fr auto; gap: clamp(24px, 4vw, 56px); align-items: center; padding: clamp(28px, 4vw, 48px); }
+.mc-copy .eyebrow { margin-bottom: 1rem; }
+.mc-copy .h-section { font-size: clamp(1.8rem, 3.6vw, 2.6rem); margin-bottom: 0.75rem; }
+.mc-cta { display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
+.mc-note { font-size: 0.84rem; color: var(--ink-2); max-width: 26ch; }
+@media (max-width: 860px) {
+  .mc-core { grid-template-columns: 1fr; text-align: center; }
+  .mc-copy .lead { margin-inline: auto; }
+  .mc-cta { align-items: center; }
+}
+
+/* ============ App Store reviews (real, from Apple; see js/reviews.js) ============ */
+.rv-line { color: var(--ink-2); font-size: 1.05rem; }
+.rv-line b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.rv-line .rv-star { color: var(--em-bright); margin: 0 6px 0 3px; }
+.rv-line .rv-sep { margin: 0 8px; color: var(--ink-3); }
+.vh { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; padding: 0; margin: -1px; }
+.rv-grid { list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+.rv-card { display: flex; }
+.rv-core { width: 100%; padding: clamp(22px, 3vw, 30px); display: flex; flex-direction: column; gap: 10px; }
+.rv-stars { font-size: 1rem; letter-spacing: 0.12em; line-height: 1; }
+.rv-stars .on { color: var(--em-bright); }
+.rv-stars .off { color: rgba(255,255,255,0.2); }
+.rv-title { font-size: 1.15rem; line-height: 1.25; letter-spacing: -0.01em; }
+.rv-text { color: var(--ink-2); font-size: 0.97rem; flex: 1; }
+.rv-text::before { content: "\201C"; }
+.rv-text::after { content: "\201D"; }
+.rv-by { font-size: 0.84rem; color: var(--ink-2); }
+.rv-link { align-self: flex-start; font-size: 0.84rem; color: var(--em-bright); border-bottom: 1px solid rgba(67,229,160,0.35); padding: 8px 0 3px; margin-top: 4px; transition: border-color 0.4s var(--ease); }
+.rv-link:hover { border-color: var(--em-bright); }
+.rv-note { text-align: center; margin-top: 28px; font-size: 0.84rem; color: var(--ink-2); }
+@media (max-width: 900px) { .rv-grid { grid-template-columns: 1fr; max-width: 560px; margin-inline: auto; } }
+
+/* Mobile menu: one more link; keep it on short phones */
+@media (max-height: 740px) {
+  .mobile-menu a { padding: 4px 0; font-size: clamp(1.7rem, 7.6vw, 2.4rem); }
+}
 </style>
 </head>
 <body>
@@ -768,6 +810,7 @@ html.js img.is-loaded { opacity: 1; }
   <div class="nav-links">
     <a href="#how">How it works</a>
     <a href="#demo">Make it last</a>
+    <a href="/audit">Money check</a>
     <a href="#solon">Solon</a>
     <a href="/no-job">No job?</a>
     <a href="#pricing">Pricing</a>
@@ -787,6 +830,7 @@ html.js img.is-loaded { opacity: 1; }
 <div class="mobile-menu" id="mobile-menu">
   <a href="#how">How it works</a>
   <a href="#demo">Make it last</a>
+  <a href="/audit">Money check</a>
   <a href="#solon">Solon</a>
   <a href="/no-job">No job?</a>
   <a href="#pricing">Pricing</a>
@@ -890,6 +934,28 @@ html.js img.is-loaded { opacity: 1; }
             </div>
           </div>
           <p class="demo-foot">In the app this runs off your <strong>real</strong> balance, your actual rent date and when the next money is due — and Solon knows the number when you call.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ MONEY CHECK (→ /audit) ============ -->
+  <section id="money-check" class="mc-band" aria-labelledby="mc-heading">
+    <div class="container">
+      <div class="shell mc-shell" data-reveal>
+        <div class="core mc-core">
+          <div class="mc-copy">
+            <span class="eyebrow">Free money check</span>
+            <h2 class="h-section" id="mc-heading">What's your money <span class="serif-accent">score?</span></h2>
+            <p class="lead">Upload the last 1–3 months of bank statements. Get a score out of 100 and the first things to fix.</p>
+          </div>
+          <div class="mc-cta">
+            <a href="/audit" class="btn btn-primary">
+              Get my free score
+              <span class="btn-orb" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 14 14" fill="none"><path d="M3 11L11 3M11 3H4.5M11 3V9.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+            </a>
+            <p class="mc-note">No sign-up. We discard your file after reading it.</p>
+          </div>
         </div>
       </div>
     </div>
@@ -1076,6 +1142,47 @@ html.js img.is-loaded { opacity: 1; }
     </div>
   </section>
 
+  <!-- ============ REVIEWS (real App Store reviews; js/reviews.js refreshes them) ============ -->
+  <section id="reviews" aria-labelledby="reviews-heading">
+    <div class="container" data-reviews data-max="3">
+      <div class="sec-head">
+        <span class="eyebrow" data-reveal>App Store reviews</span>
+        <h2 class="h-section" id="reviews-heading" data-reveal style="--d:80ms">What people say <span class="serif-accent">on the App Store.</span></h2>
+        <p class="rv-line" data-reveal style="--d:160ms"><b data-rv="avg">5.0</b><span class="vh"> out of 5 stars,</span><span class="rv-star" aria-hidden="true">★</span><span class="rv-sep" aria-hidden="true">·</span><span data-rv="count">6 ratings</span> on the App Store (UK)</p>
+      </div>
+      <ul class="rv-grid" data-rv="list" data-reveal style="--d:200ms">
+        <li class="shell rv-card">
+          <article class="core rv-core">
+            <div class="rv-stars" role="img" aria-label="5 out of 5 stars" data-f="stars"><span class="on">★★★★★</span></div>
+            <h3 class="rv-title" data-f="title">Best to manage my finances</h3>
+            <p class="rv-text" data-f="text">Very easy to use and comes in very handy</p>
+            <p class="rv-by"><span data-f="author">Amtuu</span> · <span data-f="date">14 Sep 2026</span></p>
+            <a class="rv-link" data-f="link" href="https://apps.apple.com/gb/app/id6760971684?see-all=reviews" rel="noopener" aria-label="Read on the App Store, review by Amtuu">Read on the App Store</a>
+          </article>
+        </li>
+        <li class="shell rv-card">
+          <article class="core rv-core">
+            <div class="rv-stars" role="img" aria-label="5 out of 5 stars" data-f="stars"><span class="on">★★★★★</span></div>
+            <h3 class="rv-title" data-f="title">Zed</h3>
+            <p class="rv-text" data-f="text">Excellent app</p>
+            <p class="rv-by"><span data-f="author">Zsoven</span> · <span data-f="date">9 Sep 2026</span></p>
+            <a class="rv-link" data-f="link" href="https://apps.apple.com/gb/app/id6760971684?see-all=reviews" rel="noopener" aria-label="Read on the App Store, review by Zsoven">Read on the App Store</a>
+          </article>
+        </li>
+        <li class="shell rv-card">
+          <article class="core rv-core">
+            <div class="rv-stars" role="img" aria-label="5 out of 5 stars" data-f="stars"><span class="on">★★★★★</span></div>
+            <h3 class="rv-title" data-f="title">Great app!</h3>
+            <p class="rv-text" data-f="text">Really helped me manage my finances</p>
+            <p class="rv-by"><span data-f="author">Rania Aliyu</span> · <span data-f="date">27 May 2026</span></p>
+            <a class="rv-link" data-f="link" href="https://apps.apple.com/gb/app/id6760971684?see-all=reviews" rel="noopener" aria-label="Read on the App Store, review by Rania Aliyu">Read on the App Store</a>
+          </article>
+        </li>
+      </ul>
+      <p class="rv-note" data-reveal>Ratings and reviews are Apple's, from the UK App Store, shown as published. We leave out reviews from our own team.</p>
+    </div>
+  </section>
+
   <!-- ============ PRICING ============ -->
   <section id="pricing">
     <div class="container">
@@ -1240,6 +1347,7 @@ html.js img.is-loaded { opacity: 1; }
         <h4>Product</h4>
         <a href="#how">How it works</a>
         <a href="#demo">Make it last</a>
+        <a href="/audit">Money check</a>
         <a href="#solon">Solon</a>
         <a href="#features">Features</a>
         <a href="/no-job">No job?</a>
@@ -1266,6 +1374,7 @@ html.js img.is-loaded { opacity: 1; }
   <span class="footer-ghost" aria-hidden="true">STASH</span>
 </footer>
 
+<script src="/js/reviews.js" defer></script>
 <script>
 (function () {
   var reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;

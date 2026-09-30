@@ -4,7 +4,7 @@
     "details": [
       {
         "appID": "3SMVT3F46H.com.ammadd04.stashai",
-        "paths": ["/join", "/join/*", "/add-friend", "/add-friend/*", "/reset-password", "/reset-password/*"]
+        "paths": ["/join", "/join/*", "/add-friend", "/add-friend/*", "/reset-password", "/reset-password/*", "/audit/*"]
       }
     ]
   }

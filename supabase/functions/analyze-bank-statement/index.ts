@@ -7,6 +7,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { GoogleGenerativeAI } from 'npm:@google/generative-ai';
 import { reconcileProEntitlement } from '../_shared/auth.ts';
 import { assertUserRateLimit } from '../_shared/userRateLimit.ts';
+import { clientIpFrom, deriveIpSalt, hashIpForRateLimit, rateLimitKeyForIp } from '../_shared/clientIp.ts';
 import {
     classifyRecurringMerchant,
     shouldKeepAiSubscription,
@@ -22,6 +23,7 @@ import {
     isUsableStatementAnalysis,
     refundFreeStatementScan,
 } from './freeScan.ts';
+import { maybeSaveWebAudit, type SavedWebAudit } from './webAuditPayload.ts';
 import {
     DEFAULT_NUMBER_FORMAT,
     detectDateOrder,
@@ -42,7 +44,16 @@ const ALLOWED_ORIGINS = [
     'https://www.stashai.co.uk',
     'http://localhost:8081',
     'http://localhost:19006',
+    'http://localhost:8766', // local preview of the marketing site's money check
 ];
+
+let ipSaltMemo: string | null = null;
+/** Salt for hashing client IPs into rate-limit keys (_shared/clientIp.ts). */
+async function rateLimitIpSalt(): Promise<string> {
+    if (ipSaltMemo) return ipSaltMemo;
+    ipSaltMemo = await deriveIpSalt(Deno.env.get('RATE_LIMIT_IP_SALT'), Deno.env.get('SUPABASE_SERVICE_ROLE_KEY'));
+    return ipSaltMemo;
+}
 
 function getCorsHeaders(req?: Request) {
     const origin = req?.headers.get('Origin') ?? '';
@@ -1406,14 +1417,18 @@ Deno.serve(async (req: Request) => {
             // callers only — generous enough for a campus NAT (one onboarding
             // is 1-2 scans), tight enough that a sign-in loop cannot turn the
             // provider key into unbounded vision spend. Unknown IP → skip the
-            // bucket rather than collapse every anonymous user into one.
+            // bucket rather than collapse every anonymous user into one. The
+            // key is a salted hash of the address (an IPv6 address's /64) from
+            // _shared/clientIp.ts, never the raw x-forwarded-for first hop,
+            // which the caller controls and which would land in
+            // edge_rate_limits as plain text.
             if (isAnonymousUser) {
-                const clientIp = (req.headers.get('x-forwarded-for') ?? '').split(',')[0].trim();
+                const clientIp = clientIpFrom(req.headers);
                 if (clientIp) {
                     const ipLimited = await assertUserRateLimit(
                         serviceClient,
-                        `anon-ip:${clientIp}`,
-                        [{ bucket: 'ai:statement:anon-ip:hour', limit: 40, windowSecs: 3600 }],
+                        `anon-ip:${await hashIpForRateLimit(rateLimitKeyForIp(clientIp), await rateLimitIpSalt())}`,
+                        [{ bucket: 'ai:statement:anon-ip:hour', limit: 20, windowSecs: 3600 }],
                         getCorsHeaders(req),
                     );
                     if (ipLimited) return ipLimited;
@@ -1445,6 +1460,14 @@ Deno.serve(async (req: Request) => {
         // call entirely — the analysis call alone is several times faster.
         // Absent flag (old clients) keeps the field, as before.
         const wantItemized = body.include_itemized !== false;
+        // Website money check: an ANONYMOUS caller (the stashai.co.uk visitor)
+        // may send save_web_audit: true to have this function persist what it
+        // parsed and answer with a short code (see webAuditPayload.ts). Real
+        // accounts never create a row; for them the flag is ignored and the
+        // response is unchanged. No Origin check: the origin header is
+        // caller-set and adds nothing, and the row only ever holds our own
+        // analysis.
+        const wantWebAudit = isAnonymousUser && body.save_web_audit === true;
         // Phone screenshots of a banking app's transaction list, base64 with
         // their own mime type. Overlapping scrolls are expected — the prompt
         // tells the model to deduplicate rather than the client to crop.
@@ -1614,6 +1637,31 @@ Deno.serve(async (req: Request) => {
         // Nothing in the parser detects a bank or export format by name, so
         // this is honestly null rather than guessed. See closingBalanceFor.
         const bankName: string | null = null;
+        // The web_audit response field, for the three success returns below. Empty
+        // unless wantWebAudit, so every other caller's response is byte-for-byte
+        // what it was. maybeSaveWebAudit never throws and never fails the scan:
+        // null = not saved (the score still shows, the app handoff does not). It
+        // is called only with an analysis that is being returned as a success, and
+        // it re-checks isUsableStatementAnalysis itself, so nothing the refund path
+        // disowns is ever persisted.
+        const webAuditField = async (
+            analysisToSave: unknown,
+        ): Promise<{ web_audit?: SavedWebAudit | null }> =>
+            wantWebAudit
+                ? {
+                    web_audit: await maybeSaveWebAudit({
+                        serviceClient,
+                        userId,
+                        isAnonymousUser,
+                        flag: body.save_web_audit,
+                        analysis: analysisToSave,
+                        closingBalance,
+                        reconciliation,
+                        regionCode,
+                    }),
+                }
+                : {};
+
         if (reconciliation && reconciliation.ok === false) {
             console.warn('[analyze-bank-statement] balance reconciliation FAILED', {
                 net: reconciliation.net,
@@ -1708,14 +1756,16 @@ Deno.serve(async (req: Request) => {
                 fileCount: fileTexts.length,
                 transactionCount: parsedTransactions.length,
             });
+            const csvAnalysis = buildDeterministicAnalysis(parsedTransactions, currencySymbol);
             return jsonResponse({
                 success: true,
-                analysis: buildDeterministicAnalysis(parsedTransactions, currencySymbol),
+                analysis: csvAnalysis,
                 reconciliation,
                 closing_balance: closingBalance,
                 bank_name: bankName,
                 message: `Parsed ${parsedTransactions.length} transaction(s) from CSV.`,
                 deterministic: true,
+                ...(await webAuditField(csvAnalysis)),
             }, 200, req);
         }
 
@@ -1885,14 +1935,16 @@ ${readableText ? `\nTRANSACTION DATA (text/CSV):\n${readableText}` : ''}`;
             // The rethrow lands in the outer catch, which refunds.
             if (parsedTransactions.length > 0 && !(providerErr instanceof FunctionHttpError && providerErr.code === 'RATE_LIMIT')) {
                 console.warn('[analyze-bank-statement] Gemini failed; using deterministic CSV fallback:', providerErr instanceof Error ? providerErr.message : String(providerErr));
+                const fallbackAnalysis = buildDeterministicAnalysis(parsedTransactions, currencySymbol);
                 return jsonResponse({
                     success: true,
-                    analysis: buildDeterministicAnalysis(parsedTransactions, currencySymbol),
+                    analysis: fallbackAnalysis,
                     reconciliation,
                     closing_balance: closingBalance,
                     bank_name: bankName,
                     message: 'Analysed statement using deterministic parser.',
                     fallback: true,
+                    ...(await webAuditField(fallbackAnalysis)),
                 }, 200, req);
             }
             throw providerErr;
@@ -2256,6 +2308,7 @@ ${readableText ? `\nTRANSACTION DATA:\n${readableText.slice(0, 4000)}` : ''}`;
             closing_balance: closingBalance,
             bank_name: bankName,
             message: `Found ${analysis.subscriptions?.length || 0} recurring payment(s).`,
+            ...(await webAuditField(analysis)),
         }, 200, req);
 
     } catch (err: any) {
