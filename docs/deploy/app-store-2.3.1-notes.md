@@ -1,7 +1,12 @@
-# App Store 2.3.1: listing copy and App Review notes (draft, 2026-09-30)
+# App Store 2.3.1: listing copy and App Review notes (build 142, 2026-09-30)
 
 Paste into App Store Connect, on the version page for 2.3.1
 (`appstoreconnect.apple.com/apps/6760971684/distribution/ios/version/inflight`).
+
+Build 141 was submitted on 30 Sep and removed from review the same day, so that
+2.3.1 could carry the safe-to-spend/Strategic Audit overhaul, the goal-priority
+fix, the two budget fixes and the Atlas "Stop waiting" control. Build 142 comes
+from branch `release/2.3.1-b142`.
 
 ## What's New in This Version
 
@@ -10,11 +15,15 @@ Roast Me. Tell Solon how to talk to you: Gentle, Balanced, or Roast Me, where he
 
 Logging is faster: one simple expense form, amount first, "Yesterday" in one tap, and Undo if you slip.
 
+A safe-to-spend number you can trust: it now handles weekend paydays, clock changes and days you didn't log, and one tap shows why it's that number.
+
+Try the Strategic Audit free once, plus a free try of Nearby, Money Scan and a Solon call. And a simpler Stash Pro page.
+
 New daily balance check-in: tell Stash what's in your account and your safe-to-spend stays honest.
 
-A simpler Stash Pro page, plus a free try of Nearby, Money Scan and a Solon call.
+Goal priority now means the same thing everywhere, new goals are quicker to set up, and Build from spending keeps the budget you already set.
 
-Friends now live on Home, Atlas gives shorter answer-first replies, and lots of fixes.
+Friends now live on Home, Atlas gives shorter answer-first replies, you can stop waiting on a slow reply, and lots of fixes.
 ```
 
 ## App Review Information: Notes
@@ -29,9 +38,23 @@ In Roast Me, Solon teases the user about their spending decisions. It uses no pr
 To see it: open Solon (the second assistant in the chat screen), tap the character button under the title, choose Roast Me in "Solon's style", then ask "Should I buy a £180 hoodie?"
 ```
 
+## Server first: deploy before this build can reach users
+
+Build 142 needs the server side of Roast Me and of the Strategic Audit free try.
+Live gemini-proxy v171 has neither (it predates both), and live cashflow-summary
+v50 predates the pay-cycle fixes. Deploy `gemini-proxy` and `cashflow-summary`
+from the `release/2.3.1-b142` tree (live v171 is strictly older than this branch
+in every file, so nothing live-only is lost), then smoke one Atlas chat, one Solon
+Roast Me turn, one Pro Strategic Audit, one free audit on a throwaway account,
+and a dashboard load. Both STS migrations are already applied (30 Sep).
+The older 2.3.0 build is compatible with the new server (it never sends the new
+audit fields).
+
 ## Before pressing Submit for Review
 
-- **Build:** the version holds build 141 (the one just uploaded), not a stale build.
-- **App Store Version Release:** set to *Automatically release this version*. It defaults to Manually release every time.
+- **Build:** the version holds build 142, not 141 (removed) or a stale build.
+- **App Store Version Release:** *Manually release this version* until the two
+  functions above are deployed and smoked; switch to automatic (or press
+  Release) only after that.
 - **Screenshots:** the 2.3.0 set carries over. Only replace it if the UI in the frames changed.
 - **Age rating:** Roast Me has no profanity and no crude or sexual humour, so the existing answers should stand. If the questionnaire asks about "Infrequent/Mild Profanity or Crude Humor", the answer stays None.
