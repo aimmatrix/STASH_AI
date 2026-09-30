@@ -76,6 +76,14 @@ describe('marketing site content guards', () => {
     expect(privacy).toContain('our legal basis');
   });
 
+  it('privacy notice makes no assurance about health information (the analyser does categorise health spending)', () => {
+    expect(read('privacy/index.html')).not.toContain('health or religious beliefs');
+  });
+
+  it('audit page does not promise the numbers are kept for 7 days unconditionally (nothing is saved before the migration)', () => {
+    expect(read('audit.html')).not.toContain('We keep just the numbers for 7 days');
+  });
+
   it("reviews.js still leaves out the owner's own review", () => {
     const reviews = read('js/reviews.js');
     expect(reviews).toMatch(/EXCLUDED_AUTHORS\s*=\s*\[[^\]]*'Ammad04'[^\]]*\]/);
