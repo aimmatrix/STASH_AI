@@ -201,9 +201,10 @@ describe('free audit try migration: get_free_tries', () => {
 });
 
 describe('free audit try migration: header', () => {
-    it('is staged and not applied, applied by name, with order, verification SQL and a rollback', () => {
-        expect(raw).toMatch(/^-- STAGED 2026-09-29, NOT applied/);
-        expect(raw).not.toMatch(/^-- APPLIED/);
+    it('is marked applied to prod on 2026-09-30, applied by name, with order, verification SQL and a rollback', () => {
+        expect(raw).toMatch(/^-- APPLIED 2026-09-30 to prod/);
+        expect(raw).not.toMatch(/STAGED/);
+        expect(raw).not.toMatch(/NOT applied/);
         expect(raw).toContain('MCP apply_migration (name: free_audit_try)');
         expect(raw).toContain('never\n-- `supabase db push`');
         expect(raw).toContain('20260928224618_free_tries.sql');
