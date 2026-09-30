@@ -52,6 +52,15 @@ type Problem = 'not_found' | 'retry' | null;
 /** How long to wait for another claimer that owns the navigation before going home. */
 const HANDOFF_SETTLE_MS = 1500;
 
+/**
+ * How long a link opened by a real account may wait for the account to be
+ * ready (auth loaded and onboarding known) before this screen stops spinning.
+ * If the profile lookup times out on a device with no cached onboarding status,
+ * hasCompletedOnboarding stays null and the auth guard deliberately does not
+ * redirect, so without this bound the screen would have no exit.
+ */
+const NOT_READY_TIMEOUT_MS = 10_000;
+
 export default function WebAuditScreen() {
     const router = useRouter();
     const navigation = useNavigation();
@@ -83,8 +92,23 @@ export default function WebAuditScreen() {
         if (valid) void setPendingWebAuditCode(code);
     }, [valid, code]);
 
+    // A link that has waited too long for the account to be ready gets the same
+    // dead end as a failed claim, with its way back. The pending code is left
+    // alone (it must survive for the dashboard or the next launch), and if the
+    // account becomes ready later the claim effect below clears this and runs.
+    useEffect(() => {
+        if (!valid || ready) return;
+        const timer = setTimeout(() => {
+            if (mounted.current) setProblem((current) => current ?? 'retry');
+        }, NOT_READY_TIMEOUT_MS);
+        return () => clearTimeout(timer);
+    }, [valid, ready]);
+
     useEffect(() => {
         if (!valid || !ready) return;
+        // A late-arriving ready state must show the spinner again and be able to
+        // open Money Scan, even if the not-ready timeout has already fired.
+        setProblem(null);
         let settleTimer: ReturnType<typeof setTimeout> | null = null;
         void (async () => {
             if (!(await setPendingWebAuditCode(code))) {

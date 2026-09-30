@@ -745,9 +745,14 @@ export default function DashboardScreen() {
 
   // Same redemption for a split invite opened while signed out: nothing read
   // this key before, so the bill was lost after sign-in. Cleared before
-  // navigating, as with the challenge effect above.
+  // navigating, as with the challenge effect above. Gated on an ONBOARDED real
+  // account exactly like the web-audit effect: this screen can mount for a
+  // moment before the auth guard sends a half-onboarded account back to
+  // onboarding, and removing the code then would push /join-split over a screen
+  // that is about to be replaced, losing the invite. It stays stored until the
+  // account is onboarded (this screen mounts again after onboarding completes).
   useEffect(() => {
-    if (!user?.id) return;
+    if (!realUserId || hasCompletedOnboarding !== true) return;
     let cancelled = false;
     (async () => {
       try {
@@ -760,7 +765,7 @@ export default function DashboardScreen() {
       }
     })();
     return () => { cancelled = true; };
-  }, [user?.id, router]);
+  }, [realUserId, hasCompletedOnboarding, router]);
 
   // Cold-start hydration — render last-known cashflow/net-worth from
   // AsyncStorage immediately (if within 24h) so a fresh app launch doesn't

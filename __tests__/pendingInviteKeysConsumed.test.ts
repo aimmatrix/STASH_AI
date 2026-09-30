@@ -57,3 +57,40 @@ describe('pending invite keys', () => {
         expect(value).not.toBe('pending_split_invite_code');
     });
 });
+
+// The dashboard can mount for a moment before the auth guard sends a
+// half-onboarded account back to onboarding. A split invite consumed then
+// (key removed, /join-split pushed over a screen about to be replaced) is lost,
+// so its effect must hold until the account is an onboarded, real one, exactly
+// like the web-audit claim next to it.
+describe('the dashboard split-invite effect', () => {
+    const dashboard = fs.readFileSync(path.join(APP_DIR, '(tabs)', 'index.tsx'), 'utf8');
+    const readAt = dashboard.indexOf('AsyncStorage.getItem(PENDING_SPLIT_INVITE_KEY)');
+    const effectStart = dashboard.lastIndexOf('useEffect(() => {', readAt);
+    const depsEnd = dashboard.indexOf('}, [', readAt);
+    const effect = dashboard.slice(effectStart, dashboard.indexOf(']);', depsEnd) + 3);
+    const beforeRead = effect.slice(0, effect.indexOf('AsyncStorage.getItem(PENDING_SPLIT_INVITE_KEY)'));
+
+    it('finds the effect', () => {
+        expect(readAt).toBeGreaterThan(-1);
+        expect(effect).toContain('AsyncStorage.removeItem(PENDING_SPLIT_INVITE_KEY)');
+        expect(effect).toContain('/join-split/');
+    });
+
+    it('returns before reading or removing the key unless the account is a real, onboarded one', () => {
+        expect(beforeRead).toContain('if (!realUserId || hasCompletedOnboarding !== true) return;');
+        expect(beforeRead).not.toContain('removeItem');
+    });
+
+    it('is keyed on the account id and onboarding flag, never the user object', () => {
+        expect(effect).toContain('}, [realUserId, hasCompletedOnboarding, router]);');
+        expect(effect).not.toContain('user?.id');
+        expect(effect).not.toMatch(/\[\s*user\s*[,\]]/);
+    });
+
+    it('reads realUserId only after declaring it', () => {
+        expect(dashboard.indexOf('const realUserId = user && user.is_anonymous !== true')).toBeGreaterThan(-1);
+        expect(dashboard.indexOf('const realUserId = user && user.is_anonymous !== true')).toBeLessThan(effectStart);
+    });
+});
+

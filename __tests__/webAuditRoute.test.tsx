@@ -27,9 +27,11 @@ jest.mock('../context/AuthContext', () => ({ useAuth: () => mockAuth }));
 
 const mockSetPending = jest.fn(async (_code: unknown) => true);
 const mockConsume = jest.fn();
+const mockClearPending = jest.fn(async (_only?: unknown) => undefined);
 jest.mock('../lib/webAudit', () => ({
     ...jest.requireActual('../lib/webAudit'),
     setPendingWebAuditCode: (code: unknown) => mockSetPending(code),
+    clearPendingWebAuditCode: (only?: unknown) => mockClearPending(only),
     consumePendingWebAudit: (deps: unknown) => mockConsume(deps),
 }));
 
@@ -176,6 +178,85 @@ describe('anyone else', () => {
         expect(mockReplace).not.toHaveBeenCalled();
         // The auth guard redirects from here; meanwhile it reads as opening.
         expect(ui.getByText('Opening your money check…')).toBeTruthy();
+    });
+});
+
+describe('a signed-in account whose onboarding status never arrives', () => {
+    // A profile lookup that timed out on a device with no cached status leaves
+    // hasCompletedOnboarding null, and the auth guard deliberately does not
+    // redirect in that state: the screen must not spin forever.
+    const unknown = { user: { id: 'u4', is_anonymous: false }, isLoading: false, hasCompletedOnboarding: null };
+
+    beforeEach(() => { jest.useFakeTimers(); });
+    afterEach(() => { jest.useRealTimers(); });
+
+    const flush = () => act(async () => { await Promise.resolve(); await Promise.resolve(); });
+
+    it('gives up after a bounded wait with a way back, and keeps the pending code for later', async () => {
+        mockAuth = { ...unknown };
+        const ui = render(<WebAuditScreen />);
+        await flush();
+        expect(ui.getByText('Opening your money check…')).toBeTruthy();
+
+        await act(async () => { jest.advanceTimersByTime(9_000); });
+        expect(ui.getByText('Opening your money check…')).toBeTruthy();
+        expect(ui.queryByText('Go back')).toBeNull();
+
+        await act(async () => { jest.advanceTimersByTime(1_500); });
+        expect(ui.getByText("We couldn't open it just now")).toBeTruthy();
+        fireEvent.press(ui.getByText('Go back'));
+        expect(safeGoBack).toHaveBeenCalled();
+
+        // Stored (for the dashboard or the next launch), never claimed or cleared.
+        expect(mockSetPending).toHaveBeenCalledWith(CODE);
+        expect(mockClearPending).not.toHaveBeenCalled();
+        expect(mockConsume).not.toHaveBeenCalled();
+        expect(mockOpen).not.toHaveBeenCalled();
+    });
+
+    it('never shows the dead end when the account is ready before the timeout, and claims', async () => {
+        mockAuth = { ...unknown };
+        const ui = render(<WebAuditScreen />);
+        await flush();
+        await act(async () => { jest.advanceTimersByTime(5_000); });
+
+        mockAuth = { ...onboarded, user: { id: 'u4', is_anonymous: false } };
+        ui.rerender(<WebAuditScreen />);
+        await flush();
+        expect(mockConsume).toHaveBeenCalledTimes(1);
+
+        // The wait timer was cleared with the account becoming ready.
+        await act(async () => { jest.advanceTimersByTime(20_000); });
+        expect(ui.queryByText("We couldn't open it just now")).toBeNull();
+        expect(ui.queryByText('Go back')).toBeNull();
+        expect(mockClearPending).not.toHaveBeenCalled();
+    });
+
+    it('still claims when the account only becomes ready after the dead end appeared', async () => {
+        mockAuth = { ...unknown };
+        const ui = render(<WebAuditScreen />);
+        await flush();
+        await act(async () => { jest.advanceTimersByTime(10_500); });
+        expect(ui.getByText("We couldn't open it just now")).toBeTruthy();
+        expect(mockConsume).not.toHaveBeenCalled();
+
+        mockAuth = { ...onboarded, user: { id: 'u4', is_anonymous: false } };
+        ui.rerender(<WebAuditScreen />);
+        await flush();
+        expect(mockConsume).toHaveBeenCalledTimes(1);
+        expect(ui.queryByText("We couldn't open it just now")).toBeNull();
+        expect(ui.getByText('Opening your money check…')).toBeTruthy();
+    });
+
+    it('does not replace a not-found dead end with the generic retry one', async () => {
+        mockAuth = { ...onboarded };
+        mockConsume.mockResolvedValue({ kind: 'not_found' });
+        const ui = render(<WebAuditScreen />);
+        await flush();
+        expect(ui.getByText("We couldn't find that money check")).toBeTruthy();
+        await act(async () => { jest.advanceTimersByTime(20_000); });
+        expect(ui.getByText("We couldn't find that money check")).toBeTruthy();
+        expect(ui.queryByText("We couldn't open it just now")).toBeNull();
     });
 });
 
