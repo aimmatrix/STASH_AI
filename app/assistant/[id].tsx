@@ -58,7 +58,7 @@ import { safeGoBack } from '../../lib/navigation';
 import { supabase } from '../../lib/supabase';
 import { fetchLastCreditedPayday, withLastCreditedPayday } from '../../lib/lastCreditedPayday';
 import { emitDashboardInvalidate } from '../../lib/offlineEvents';
-import { isCountableSpend, isForeignLinkedTxn } from '../../lib/transactionFilters';
+import { chatMonthSpend, chatSpendForModel } from '../../lib/atlasChatSpend';
 import { fetchGoalsForAiContext } from '../../lib/aiGoalsFetch';
 import { computeSafeToSpend, loadSafeToSpendInputs, type LoadedSafeToSpendInputs } from '../../lib/safeToSpendInputs';
 import { resolveGoalPriority } from '../../lib/goalPriority';
@@ -355,7 +355,13 @@ interface FinancialContext {
     startOfDayLiquid?: number | null;
     trueSafeToSpend: number;
     monthlyIncome: number;
+    /** 0 when `spentThisMonthKnown` is false — a placeholder for local UI only,
+     *  NEVER to be presented to the model as a real figure. */
     totalSpentThisMonth: number;
+    /** False when the safe-to-spend inputs (the shared loader) failed to load:
+     *  `totalSpentThisMonth` is then a placeholder, not "£0 spent" — even when the
+     *  failing read had nothing to do with spending (bank_accounts, goals, ...). */
+    spentThisMonthKnown?: boolean;
     totalLocked: number;
     totalGoalContributions: number;
     upcomingObligationsTotal: number;
@@ -1280,7 +1286,6 @@ export default function Chat() {
                     } catch (stsError) {
                         if (__DEV__) console.warn('fetchContext: safe-to-spend inputs failed:', stsError);
                     }
-                    const transactions = stsInputs?.transactions ?? [];
 
                     // Internal transfers (Manual Stash / Goal) already reduce
                     // safe-to-spend via totalLocked / goalContributions — never
@@ -1289,13 +1294,11 @@ export default function Chat() {
                     // home-currency total (a €50 charge is NOT £50) — same exclusion
                     // as the dashboard and lib/atlasContext.ts so "spent this month"
                     // can never disagree between text-Atlas, voice-Solon, and the hero.
+                    // The loader throws when ANY of its reads fails, so a null
+                    // `stsInputs` means the month is UNKNOWN, not £0: `spentThisMonthKnown`
+                    // carries that to the model payload (lib/atlasChatSpend.ts).
                     const homeCurrencyCode = (profile as { currency_code?: string })?.currency_code;
-                    const realSpend = transactions.filter(
-                        t => isCountableSpend(t) && !isForeignLinkedTxn(t, homeCurrencyCode),
-                    );
-                    const spent = realSpend
-                        .filter(t => new Date(t.created_at) >= startOfMonth)
-                        .reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0);
+                    const { spent, known: spentThisMonthKnown } = chatMonthSpend(stsInputs, homeCurrencyCode, startOfMonth);
                     const totalLocked = pots?.reduce((sum, p) => sum + p.amount_locked, 0) ?? 0;
                     // Owned goals only: a shared goal's current_amount includes
                     // co-members' money — counting it would overstate what THIS
@@ -1608,6 +1611,7 @@ export default function Chat() {
                         trueSafeToSpend,
                         monthlyIncome: income,
                         totalSpentThisMonth: spent,
+                        spentThisMonthKnown,
                         totalLocked,
                         totalGoalContributions: goalContributions,
                         upcomingObligationsTotal: upcomingObsTotal,
@@ -2449,6 +2453,9 @@ export default function Chat() {
                     ? await localShoppingAtlasSnapshot(user.id, shoppingListRef.current)
                     : undefined;
                 throwIfRequestCancelled(signal);
+                // Unknown month spend (the loader failed) goes as null and is named in
+                // data_incomplete_fields, never as a fake "£0 spent".
+                const spendForModel = chatSpendForModel(context!);
                 // From here a chat, or the free Nearby try, could be spent.
                 requestStarted = true;
                 return getAtlasResponse(
@@ -2465,7 +2472,8 @@ export default function Chat() {
                         daily_allowance: context!.dailyAllowance ?? null,
                         spent_today_discretionary: context!.todaySpending ?? null,
                         true_safe_to_spend: context!.trueSafeToSpend,
-                        spent_this_month: context!.totalSpentThisMonth,
+                        spent_this_month: spendForModel.spent_this_month,
+                        data_incomplete_fields: spendForModel.data_incomplete_fields,
                         total_locked_in_pots: context!.totalLocked,
                         upcoming_obligations_total: context!.upcomingObligationsTotal,
                         pots: context!.pots,

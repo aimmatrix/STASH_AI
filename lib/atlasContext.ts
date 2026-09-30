@@ -113,7 +113,8 @@ function minimalContext(
         // Unknown, not "£0 left": null omits the key from the model payload.
         safe_to_spend_today: null,
         true_safe_to_spend: 0,
-        spent_this_month: 0,
+        // Same for the month's spend: never a fake "£0 spent".
+        spent_this_month: null,
         total_locked_in_pots: 0,
         upcoming_obligations_total: 0,
         pots: [],
@@ -426,9 +427,13 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
         // same month-or-cycle start as before, so `spent` below is unchanged
         // apart from now honouring exclude_from_budget / card repayments.
         let stsInputs: LoadedSafeToSpendInputs | null = null;
+        // True when the loader threw: `spent` below is then a placeholder, not a
+        // real £0, and goes to the model as null (omitted) — see the return.
+        let spendUnknown = false;
         try {
             stsInputs = await loadSafeToSpendInputs(supabase, userId, { now });
         } catch (error) {
+            spendUnknown = true;
             // A failed spend read makes spent_this_month AND safe-to-spend
             // fiction — fail closed on both and let the ledger name them.
             noteMissing('transactions');
@@ -778,7 +783,7 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
             daily_allowance: dailyAllowance,
             spent_today_discretionary: spentTodayDiscretionary,
             true_safe_to_spend: trueSafeToSpend,
-            spent_this_month: spent,
+            spent_this_month: spendUnknown ? null : spent,
             total_locked_in_pots: totalLocked,
             upcoming_obligations_total: upcomingObsTotal,
             pots: pots ?? [],

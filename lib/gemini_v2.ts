@@ -1145,7 +1145,10 @@ export interface AtlasFinancialContext {
      *  then OMITTED from the model payload — never sent as a fake £0 (audit B8 #8). */
     safe_to_spend_today: number | null;
     true_safe_to_spend: number;
-    spent_this_month: number;
+    /** Calendar-month spend. null = unknown (the spend inputs failed to load): the key is
+     *  then OMITTED from the model payload and named in data_incomplete_fields — never
+     *  sent as a fake "£0.00 spent". */
+    spent_this_month: number | null;
     total_locked_in_pots: number;
     upcoming_obligations_total: number;
     pots: { name: string; amount_locked: number }[];
@@ -1426,6 +1429,10 @@ export const getAtlasResponse = async (
     const noteMissing = (field: string) => {
         if (!missingFields.includes(field)) missingFields.push(field);
     };
+    // Unknown spend is omitted from the payload below; say so here rather than
+    // let the model read the absent key as "nothing spent".
+    const spentThisMonthKnown = typeof context.spent_this_month === 'number' && Number.isFinite(context.spent_this_month);
+    if (!spentThisMonthKnown) noteMissing('spent_this_month');
 
     // Learned financial personality — use what the caller passed, else lazily
     // fetch (cached) so both the text chat and voice paths get it without each
@@ -1509,7 +1516,9 @@ export const getAtlasResponse = async (
             ? { safe_to_spend_today: `${cs}${context.safe_to_spend_today.toFixed(moneyDp)}` }
             : {}),
         true_safe_to_spend: `${cs}${context.true_safe_to_spend.toFixed(moneyDp)}`,
-        spent_this_month: `${cs}${context.spent_this_month.toFixed(moneyDp)}`,
+        ...(spentThisMonthKnown
+            ? { spent_this_month: `${cs}${(context.spent_this_month as number).toFixed(moneyDp)}` }
+            : {}),
         total_locked_in_pots: `${cs}${context.total_locked_in_pots.toFixed(moneyDp)}`,
         upcoming_obligations_30d: context.upcoming_obligations.map(o => ({
             name: o.name,

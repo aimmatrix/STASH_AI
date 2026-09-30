@@ -131,6 +131,8 @@ describe('buildAtlasContext — names what it could not read', () => {
         expect(ctx.data_incomplete_fields).toContain('all');
         // Unknown safe-to-spend is null (omitted from the payload), never a fake £0.
         expect(ctx.safe_to_spend_today).toBeNull();
+        // ...and so is the month's spend: never a fake "£0 spent".
+        expect(ctx.spent_this_month).toBeNull();
     });
 
     it('flags a missing user id too — there is nothing real behind those zeros', async () => {
