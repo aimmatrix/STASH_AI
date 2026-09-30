@@ -18,6 +18,9 @@ its pay-cycle rules change 2.3.0 users' server tile the moment it deploys.
 Migration `20260930150000_web_audits` and the `analyze-bank-statement` change
 are NOT applied/deployed; the app's "Have a code?" handoff stays dormant until
 the web-audit runbook (`docs/deploy/web-audit-2026-09-30.md`) is run.
+Plan from 1 Oct (branch `site/web-audit-live`): the function and the site go first,
+and the migration is applied only once 2.3.1 is live in the App Store. See the go-live
+plan at the top of that runbook.
 
 Submitted build is **143** (bc070f42 + the buildNumber bump): 142 plus the
 Codex pass-2 fixes (web-audit claim bounded at 15 s, no Money Scan from a screen
