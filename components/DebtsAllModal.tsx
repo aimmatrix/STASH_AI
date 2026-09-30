@@ -1,11 +1,20 @@
+import { useRouter, type Href } from 'expo-router';
 import { X } from 'lucide-react-native';
-import { useCallback } from 'react';
+import { useCallback, useRef } from 'react';
 import { Modal, Platform, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { DebtSummary } from '../hooks/useDashboardData';
 import { DebtsList } from './DebtsList';
+
+/**
+ * How long the modal's slide-out takes to finish before a route can be pushed.
+ * A push while a native Modal is still on screen is lost on iOS, and the
+ * modal's own dismissal is not observable on Android, so wait it out, the same
+ * way ProPaywallModal does before it opens the student-verification route.
+ */
+const MODAL_DISMISS_MS = 420;
 
 interface DebtsAllModalProps {
     visible: boolean;
@@ -35,6 +44,25 @@ export function DebtsAllModal({
     onUpdate,
     onDebtPaidOff,
 }: DebtsAllModalProps) {
+    const router = useRouter();
+    const navigatingRef = useRef(false);
+
+    // The overdraft line leaves this modal for an account screen: close first,
+    // then navigate once the modal has gone. Guarded so a second tap during the
+    // slide-out can't push the route twice.
+    const handleOpenOverdraft = useCallback(
+        (href: string) => {
+            if (navigatingRef.current) return;
+            navigatingRef.current = true;
+            onClose();
+            setTimeout(() => {
+                navigatingRef.current = false;
+                router.push(href as Href);
+            }, MODAL_DISMISS_MS);
+        },
+        [onClose, router],
+    );
+
     // Close ourselves first so the celebration shows on top of the dashboard
     // cleanly, then escalate to the parent which owns the celebration. The
     // onUpdate() is delayed so the dashboard doesn't re-render and unmount us
@@ -79,6 +107,7 @@ export function DebtsAllModal({
                     currencyCode={currencyCode}
                     onUpdate={onUpdate}
                     onDebtPaidOff={onDebtPaidOff ? handleDebtPaidOff : undefined}
+                    onOpenOverdraft={handleOpenOverdraft}
                 />
             </SafeAreaView>
         </Modal>

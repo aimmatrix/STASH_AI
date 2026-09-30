@@ -790,6 +790,9 @@ export function useDashboardData() {
                 bankRows
                     .filter(a => a.account_type === 'TRANSACTION')
                     .map(a => ({
+                        // id + name let the overdraft tile open the account that owns it.
+                        id: a.id,
+                        name: a.account_name,
                         balance_minor: Number(a.balance_minor) || 0,
                         overdraft_minor: a.overdraft_minor == null ? null : Number(a.overdraft_minor),
                         apr: a.apr == null ? null : Number(a.apr),

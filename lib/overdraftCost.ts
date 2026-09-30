@@ -26,6 +26,14 @@
 
 /** One `bank_accounts` row, narrowed to only what the cost maths needs. */
 export interface OverdraftAccountLike {
+    /**
+     * `bank_accounts.id`. Optional so callers that only need the maths (the
+     * chat context, tests) stay valid; the dashboard and the /debts screen pass
+     * it so the overdraft tile knows which account to open.
+     */
+    id?: string;
+    /** `bank_accounts.account_name`, for the same callers. */
+    name?: string | null;
     /** Signed balance in minor units. Negative = overdrawn. */
     balance_minor: number;
     /**
@@ -39,6 +47,19 @@ export interface OverdraftAccountLike {
     apr: number | null;
     /** ISO 4217 code the balance is denominated in. */
     currency: string;
+}
+
+/**
+ * One overdrawn account the summary counted, so a tap on the overdraft tile can
+ * open the account that owns the overdraft instead of a dead end.
+ */
+export interface OverdraftAccountRef {
+    id: string;
+    name: string | null;
+    /** Overdrawn as a POSITIVE magnitude, minor units, in the summary's currency. */
+    overdrawnMinor: number;
+    /** False when this account has no EAR set (a 0% EAR counts as known). */
+    rateKnown: boolean;
 }
 
 export interface OverdraftCostSummary {
@@ -61,6 +82,63 @@ export interface OverdraftCostSummary {
      * an acknowledged partial one.
      */
     skippedForeignCurrency: boolean;
+    /**
+     * The overdrawn accounts that were counted (never the skipped foreign ones)
+     * and have an id: rate-unknown first, then the largest overdraft first.
+     *
+     * OPTIONAL on purpose. Dashboard snapshots cached before this field existed
+     * do not carry it, and `lib/demoData.ts` has no summary at all. Read it
+     * through `overdraftTargetHref`, which never returns a dead route.
+     */
+    accounts?: OverdraftAccountRef[];
+}
+
+/** Where a tap on the overdraft tile goes when no single account is the answer. */
+export const OVERDRAFT_FALLBACK_HREF = '/connected-accounts';
+
+/**
+ * What a tap on an overdraft tile opens, and what to call it out loud:
+ *   • `rate`     an overdrawn account with no rate set, straight into its
+ *                overdraft editor (`?edit=overdraft`);
+ *   • `account`  exactly one overdrawn account;
+ *   • `accounts` the account list.
+ */
+export type OverdraftTargetKind = 'rate' | 'account' | 'accounts';
+
+export interface OverdraftTarget {
+    href: string;
+    kind: OverdraftTargetKind;
+}
+
+/**
+ * Where a tap on an overdraft tile goes.
+ *
+ *   • no summary, or no `accounts` (a stale cached snapshot) → the account list,
+ *     so the tap is never dead;
+ *   • an overdrawn account with no rate set → that account's overdraft editor,
+ *     opened straight away: the missing rate is the thing the user can fix, and
+ *     it is why the tile may have no cost to show;
+ *   • exactly one account → that account;
+ *   • otherwise → the account list.
+ */
+export function overdraftTarget(
+    summary: OverdraftCostSummary | null | undefined,
+): OverdraftTarget {
+    const accounts = summary?.accounts;
+    if (!Array.isArray(accounts) || accounts.length === 0) {
+        return { href: OVERDRAFT_FALLBACK_HREF, kind: 'accounts' };
+    }
+    const unknown = accounts.find(a => a.rateKnown === false);
+    if (unknown) return { href: `/bank-account/${unknown.id}?edit=overdraft`, kind: 'rate' };
+    if (accounts.length === 1) return { href: `/bank-account/${accounts[0].id}`, kind: 'account' };
+    return { href: OVERDRAFT_FALLBACK_HREF, kind: 'accounts' };
+}
+
+/** The route half of `overdraftTarget`. */
+export function overdraftTargetHref(
+    summary: OverdraftCostSummary | null | undefined,
+): string {
+    return overdraftTarget(summary).href;
 }
 
 /**
@@ -129,6 +207,7 @@ export function summarizeOverdrafts(
     let hasUnknownRate = false;
     let skippedForeignCurrency = false;
     let sawOverdrawn = false;
+    const refs: OverdraftAccountRef[] = [];
 
     for (const account of accounts ?? []) {
         const balanceMinor = Number(account?.balance_minor);
@@ -170,11 +249,31 @@ export function summarizeOverdrafts(
         } else if (costInDisplay != null) {
             totalMonthlyCostMinor += costInDisplay;
         }
+
+        if (typeof account.id === 'string' && account.id) {
+            refs.push({
+                id: account.id,
+                name: account.name ?? null,
+                overdrawnMinor: overdrawnInDisplay,
+                rateKnown: !rateIsAbsent,
+            });
+        }
     }
 
     // Overdrawn only on rows we had to skip: still worth telling the caller
     // nothing is summarisable rather than drawing a "£0 overdrawn" row.
     if (!sawOverdrawn || overdrawnCount === 0) return null;
+
+    // Rate-unknown first (that is the one the user can fix), then the biggest
+    // overdraft. The original index breaks ties so the order never depends on
+    // the engine's sort stability.
+    const order = new Map(refs.map((r, i) => [r, i] as const));
+    refs.sort(
+        (a, b) =>
+            Number(a.rateKnown) - Number(b.rateKnown) ||
+            b.overdrawnMinor - a.overdrawnMinor ||
+            order.get(a)! - order.get(b)!,
+    );
 
     return {
         currency: display,
@@ -183,5 +282,6 @@ export function summarizeOverdrafts(
         overdrawnCount,
         hasUnknownRate,
         skippedForeignCurrency,
+        accounts: refs,
     };
 }
