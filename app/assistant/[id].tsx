@@ -589,8 +589,11 @@ export default function Chat() {
     const [loading, setLoading] = useState(true);
     const [sending, setSending] = useState(false);
     // "Stop waiting": the controller of the one Atlas/Solon reply in flight.
-    // Set only while the app is waiting on the reply, cleared the moment it
-    // arrives, so the button can never appear halfway through saving one.
+    // Set only once the AI request itself is under way (not during the
+    // conversation / user-message saves before it: those settle on their own),
+    // cleared the moment the reply arrives, so the button can never appear
+    // halfway through saving one. activeRequestRef below is registered earlier,
+    // so leaving the screen still aborts the send during those saves.
     const [cancellableRequest, setCancellableRequest] = useState<AbortController | null>(null);
     const [cancelledRequestConversationId, setCancelledRequestConversationId] = useState<string | null>(null);
     const activeRequestRef = useRef<AbortController | null>(null);
@@ -2257,11 +2260,13 @@ export default function Chat() {
         if (!isMountedRef.current) { isSendingRef.current = false; return; }
         // Register the controller FIRST, before any await below. It used to be
         // created only after the conversation + user-message saves, so an unmount
-        // (activeRequestRef was still null) or a "Stop waiting" during those
-        // saves could not cancel anything and the request ran anyway.
+        // (activeRequestRef was still null) during those saves could not cancel
+        // anything and the request ran anyway. It is NOT offered as "Stop
+        // waiting" yet (setCancellableRequest below, right before the AI
+        // request): that button promises to stop the reply wait, and a stalled
+        // save would not react to it until the save settled.
         const requestController = new AbortController();
         activeRequestRef.current = requestController;
-        setCancellableRequest(requestController);
         setSending(true);
         setCancelledRequestConversationId(null);
         setInputText('');
@@ -2407,6 +2412,10 @@ export default function Chat() {
                 history = history.slice(1);
             }
 
+            // The reply wait starts here: from now "Stop waiting" is real. Set only
+            // after the saves above, so it never shows over a save that would
+            // ignore it.
+            setCancellableRequest(requestController);
             const atlasResponse = await runCancellableRequest(async (signal) => {
                 // The location service shares pending fixes and falls back only to
                 // a recent OS fix after checking permission on every send.
@@ -2519,8 +2528,8 @@ export default function Chat() {
             // Once the reply has arrived, commit it normally. Stopping the wait
             // is offered only while waiting, never halfway through saving a reply.
             throwIfRequestCancelled(requestController.signal);
-            setCancellableRequest(null);
-            activeRequestRef.current = null;
+            setCancellableRequest(current => (current === requestController ? null : current));
+            if (activeRequestRef.current === requestController) activeRequestRef.current = null;
 
             // Don't persist transient error fallbacks — they clutter conversation history
             // and appear as stale messages on next reload.

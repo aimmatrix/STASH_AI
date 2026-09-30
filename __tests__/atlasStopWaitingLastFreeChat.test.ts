@@ -39,7 +39,14 @@ describe('atlasComposerState', () => {
         const before = atlasComposerState({ ...base, atlasRemaining: 1 });
         expect(before).toEqual({ quotaLocked: false, showStopWaiting: false, showStoppedNotice: false });
 
-        // sendMessage: optimistic decrement (1 -> 0), then executeSend registers the request.
+        // sendMessage: optimistic decrement (1 -> 0), then executeSend saves the
+        // conversation and message. The lock is on already, but there is nothing to
+        // stop yet: the button is offered only once the AI request itself starts.
+        const saving = atlasComposerState({ ...base, atlasRemaining: 0, sending: true, hasCancellableRequest: false });
+        expect(saving.quotaLocked).toBe(true);
+        expect(saving.showStopWaiting).toBe(false);
+
+        // The AI request starts: the request is handed to the button.
         const pending = atlasComposerState({
             ...base, atlasRemaining: Math.max(0, 1 - 1), sending: true, hasCancellableRequest: true,
         });
@@ -59,7 +66,8 @@ describe('atlasComposerState', () => {
                 expect(s.showStopWaiting).toBe(true);
             }
         }
-        // Sending but not yet holding a request, or a request but not sending: no control.
+        // Sending but not yet holding a request (the saves before the AI request),
+        // or a request but not sending: no control.
         expect(atlasComposerState({ ...base, sending: true }).showStopWaiting).toBe(false);
         expect(atlasComposerState({ ...base, hasCancellableRequest: true }).showStopWaiting).toBe(false);
     });

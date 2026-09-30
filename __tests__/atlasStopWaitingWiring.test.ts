@@ -3,7 +3,8 @@
  * reply. The screen is too heavy to render here, so this pins the wiring that
  * matters as source guards: the old Promise.race timeout is gone, the abort
  * signal reaches getAtlasResponse, the button exists only while waiting and is
- * a 44pt outlined secondary action, and a reply that has arrived is committed
+ * a 44pt outlined secondary action, appears only once the AI request starts
+ * (not over the saves before it), and a reply that has arrived is committed
  * normally (never aborted halfway through saving).
  */
 import { readFileSync } from 'fs';
@@ -33,7 +34,18 @@ describe('assistant chat: stop waiting', () => {
         const cleared = src.indexOf('activeRequestRef.current = null;', arrived);
         expect(cleared).toBeGreaterThan(arrived);
         expect(cleared).toBeLessThan(at('if (isAtlasErrorReply(atlasResponse))'));
-        expect(src.slice(arrived, cleared)).toContain('setCancellableRequest(null)');
+        expect(src.slice(arrived, cleared)).toContain('setCancellableRequest(current => (current === requestController ? null : current))');
+    });
+
+    it('offers the button only once the AI request starts, not during the saves before it', () => {
+        // The controller is registered early (unmount still aborts) but only handed
+        // to the button right before the cancellable request, after the saves.
+        const registered = at('activeRequestRef.current = requestController;');
+        const prep = at('await prepareAtlasSend');
+        const exposed = at('setCancellableRequest(requestController);');
+        expect(registered).toBeLessThan(prep);
+        expect(exposed).toBeGreaterThan(prep);
+        expect(exposed).toBeLessThan(at('await runCancellableRequest(async (signal) =>'));
     });
 
     it('treats a stop as a notice, not an error bubble, and re-reads the real quota', () => {

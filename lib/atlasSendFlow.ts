@@ -3,16 +3,19 @@
 // The steps that run BEFORE the Atlas / Solon request in app/assistant/[id].tsx
 // executeSend: create the conversation (first message of a new chat), title an
 // empty existing thread, and save the user's message. Each is an await that can
-// outlive the user: they can press "Stop waiting", or leave the screen, while
-// one is pending. Before this, the request's AbortController did not exist yet
-// during those awaits, so an unmount (or a stop) could not reach them and the
-// AI request ran anyway once the save resolved (consuming a chat or the free
-// Nearby try, and persisting a reply for a user who had gone).
+// outlive the user: they can leave the screen while one is pending. Before this,
+// the request's AbortController did not exist yet during those awaits, so an
+// unmount could not reach them and the AI request ran anyway once the save
+// resolved (consuming a chat or the free Nearby try, and persisting a reply for
+// a user who had gone).
 //
-// The rule now: the controller is registered first; after EVERY await here the
-// signal is re-checked, and the request only runs when the outcome is 'ready'.
-// Writes that were already under way are not undone (a saved message stays in
-// the thread: history stays correct); nothing NEW starts once cancelled.
+// The rule now: the controller is registered first (activeRequestRef, so an
+// unmount aborts it); after EVERY await here the signal is re-checked, and the
+// request only runs when the outcome is 'ready'. Writes that were already under
+// way are not undone (a saved message stays in the thread: history stays
+// correct); nothing NEW starts once cancelled. The "Stop waiting" button is a
+// different, later thing: it is offered only once the AI request itself starts,
+// because these writes ignore it until they settle.
 //
 // Pure, with the three writes injected, so the rule is unit-testable without
 // rendering the screen. It never throws: a rejected write is reported as the

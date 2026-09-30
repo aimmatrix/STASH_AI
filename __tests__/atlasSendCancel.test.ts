@@ -1,6 +1,8 @@
 /**
- * Leaving the chat screen (or pressing "Stop waiting") during the saves that
- * precede an Atlas / Solon request must never let that request run.
+ * Leaving the chat screen during the saves that precede an Atlas / Solon
+ * request must never let that request run. ("Stop waiting" is not offered during
+ * those saves: it appears only once the AI request starts, see the wiring
+ * guards below.)
  *
  * executeSend used to create its AbortController only AFTER awaiting the
  * conversation create and the user-message save, so the unmount cleanup aborted
@@ -95,13 +97,13 @@ describe('prepareAtlasSend - the request only runs on "ready"', () => {
         expect(result).toEqual({ status: 'cancelled', convId: 'c-old', newlyCreatedConvId: null, savedUserMsg: { id: 'm1' } });
     });
 
-    it('STOP pressed during the save: cancelled with the saved message, so the screen shows the notice and clears sending', async () => {
+    it('ABORT during the save (whatever aborts it): cancelled with the saved message, so the screen shows the notice and clears sending', async () => {
         const h = harness();
         const outcome = h.run();
         h.create.resolve({ id: 'c-new' });
         await flush();
         expect(h.saveUserMessage).toHaveBeenCalledTimes(1);
-        h.controller.abort(); // the Stop waiting button
+        h.controller.abort();
         h.save.resolve({ id: 'm1' });
         const result = await outcome;
         expect(result.status).toBe('cancelled');
@@ -199,17 +201,34 @@ describe('app/assistant/[id].tsx wiring (source guards: the screen cannot be ren
         expect(guard).toBeLessThan(at('await prepareAtlasSend', start));
     });
 
-    it('registers the controller FIRST: before sending flips, and before any conversation / message await', () => {
+    it('registers the controller FIRST (for the unmount abort): before sending flips, and before any conversation / message await', () => {
         const start = executeSendStart();
         const created = at('const requestController = new AbortController();', start);
         const registered = at('activeRequestRef.current = requestController;', start);
-        const exposed = at('setCancellableRequest(requestController);', start);
         expect(created).toBeLessThan(registered);
-        expect(registered).toBeLessThan(exposed);
-        expect(exposed).toBeLessThan(at('setSending(true);', start));
-        expect(exposed).toBeLessThan(at('await prepareAtlasSend', start));
+        expect(registered).toBeLessThan(at('setSending(true);', start));
+        expect(registered).toBeLessThan(at('await prepareAtlasSend', start));
         // ...and it is not created a second time after the saves, as it used to be.
         expect(src.slice(start, at('// ── Atlas Check-ins', start)).split('new AbortController()')).toHaveLength(2);
+    });
+
+    it('does NOT offer "Stop waiting" until the AI request starts: setCancellableRequest(controller) comes after the ready check, not before prepareAtlasSend', () => {
+        const start = executeSendStart();
+        const body = src.slice(start, at('// ── Atlas Check-ins', start));
+        // One place exposes the controller to the button.
+        expect(body.split('setCancellableRequest(requestController);')).toHaveLength(2);
+        const exposed = at('setCancellableRequest(requestController);', start);
+        // Not during the saves...
+        expect(exposed).toBeGreaterThan(at('await prepareAtlasSend', start));
+        // ...only after every non-ready outcome has returned...
+        for (const status of ['conversation_failed', 'save_failed', 'cancelled']) {
+            expect(exposed).toBeGreaterThan(at(`prep.status === '${status}'`, start));
+        }
+        expect(exposed).toBeGreaterThan(at('const savedUserMsg = prep.savedUserMsg;', start));
+        // ...and immediately before the cancellable request begins.
+        const request = at('await runCancellableRequest(async (signal) =>', start);
+        expect(exposed).toBeLessThan(request);
+        expect(src.slice(exposed, request)).not.toContain('await ');
     });
 
     it('does the conversation create, the title write and the message save only through prepareAtlasSend', () => {
@@ -242,7 +261,7 @@ describe('app/assistant/[id].tsx wiring (source guards: the screen cannot be ren
     it('holds everything under ONE try/finally, so no early return can leave the stop control or `sending` stuck', () => {
         const start = executeSendStart();
         const tryIndex = at('try {\n            const prep = await prepareAtlasSend', start);
-        expect(tryIndex).toBeGreaterThan(at('setCancellableRequest(requestController);', start));
+        expect(tryIndex).toBeGreaterThan(at('activeRequestRef.current = requestController;', start));
         // Nothing between the try and the `finally` resets sending by hand any more.
         const inTry = src.slice(tryIndex, finallyIndex());
         expect(inTry).not.toContain('isSendingRef.current = false;');
@@ -283,8 +302,17 @@ describe('app/assistant/[id].tsx wiring (source guards: the screen cannot be ren
 
     it('does not break the arrived-reply rule: the stop control clears before the reply is committed', () => {
         const start = executeSendStart();
-        const arrived = at('throwIfRequestCancelled(requestController.signal);\n            setCancellableRequest(null);', start);
+        const arrived = at('throwIfRequestCancelled(requestController.signal);\n            setCancellableRequest(current => (current === requestController ? null : current));', start);
         expect(arrived).toBeGreaterThan(at('await runCancellableRequest(async (signal) =>', start));
         expect(arrived).toBeLessThan(at('if (isAtlasErrorReply(atlasResponse))', start));
+    });
+
+    it('every exit path clears the stop control only if it is still THIS controller (no bare setCancellableRequest(null))', () => {
+        const start = executeSendStart();
+        const body = src.slice(start, at('// ── Atlas Check-ins', start));
+        expect(body).not.toContain('setCancellableRequest(null)');
+        // The reply-arrived clear and the finally: both compare against this send's controller.
+        expect(body.split('setCancellableRequest(current => (current === requestController ? null : current));')).toHaveLength(3);
+        expect(body.split('if (activeRequestRef.current === requestController) activeRequestRef.current = null;')).toHaveLength(3);
     });
 });
