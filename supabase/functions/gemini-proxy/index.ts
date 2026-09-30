@@ -14,6 +14,17 @@ import { isNearbyFoodRequest, NEARBY_LOCATION_RULES } from '../_shared/nearbyInt
 import { resolveNearbyHalal, type HalalProfileReader } from '../_shared/nearbyHalal.ts';
 import type { NearbyReplyState } from '../_shared/nearbyReplyGuard.ts';
 import { startNearbyToolTurn } from '../_shared/nearbyToolTurn.ts';
+import {
+    classifyFreeTryConsume,
+    classifyFreeTryLoopBound,
+    NEARBY_FREE_TRY_ACTION,
+    NEARBY_FREE_TRY_LOOP_WINDOW,
+    nearbyFreeTryRefusal,
+    resolveNearbyFreeTry,
+    settleNearbyFreeTry,
+    type FreeTryConsumeOutcome,
+    type NearbyFreeTryLedger,
+} from '../_shared/nearbyFreeTry.ts';
 import { budgetMealsFallbackText, executeBudgetMeals } from './budgetMeals.ts';
 import { buildRegionTaxKnowledgeContext, REGION_TAX_KNOWLEDGE } from '../_shared/regionTaxKnowledge.ts';
 import {
@@ -46,8 +57,7 @@ import { withTimeout } from '../_shared/withTimeout.ts';
 import { regionAdviceFor } from '../_shared/regionAdvice.ts';
 import { personaCore, personaIdentity } from '../_shared/personaCore.ts';
 import { normalizeSolonCharacter, type SolonCharacter } from '../_shared/solonCharacters.ts';
-import { ATLAS_CODE_HELP_MODEL, buildAtlasRequest, deriveAtlasTurn, type AtlasTurnInput } from '../_shared/atlasPrompt.ts';
-import { isCodeHelpRequest } from '../_shared/atlasIntent.ts';
+import { buildAtlasRequest, deriveAtlasTurn, type AtlasTurnInput } from '../_shared/atlasPrompt.ts';
 import { CANONICAL_CATEGORIES, finalizeAtlasResponse, purchaseFallbackEnvelope, sliceJsonEnvelope } from '../_shared/atlasResponse.ts';
 import { resolveGroundedLinks } from '../_shared/grounding.ts';
 import { sanitizeCaps } from '../_shared/clientCaps.ts';
@@ -454,6 +464,13 @@ Deno.serve(async (req: Request) => {
     // screenshot scan. A scan that throws or reads no transactions hands it
     // back (same best-effort, idempotent contract as refundAtlasMessage).
     let refundFreeScan: (() => Promise<void>) | null = null;
+    // A free user's one lifetime Atlas Nearby search (_shared/nearbyFreeTry.ts).
+    // 'held' once consume_free_try has spent it in this request; settled when
+    // the reply is known (kept for a venues card, handed back otherwise, and
+    // handed back in the catch). Same best-effort refund contract as above.
+    // A holder, not two lets: the consume/refund closures write it, and TS
+    // would otherwise keep a let narrowed to its null initializer.
+    const freeNearby: { ledger: NearbyFreeTryLedger; refund: (() => Promise<void>) | null } = { ledger: null, refund: null };
     // The Atlas call budget counts from here, so auth and context reads eat
     // into it rather than pushing the reply past the client's race.
     const requestStartedAt = Date.now();
@@ -630,14 +647,14 @@ Deno.serve(async (req: Request) => {
         // Growth plan #7 — Solon VOICE call gate. A Solon voice turn arrives as
         // action 'atlas_chat' with persona 'solon' + voice_call:true (set only by
         // lib/solonCall.ts; Solon TEXT chat omits the flag and stays on the Atlas
-        // cap below). Pro users are unlimited; a free user gets ONE call in their
-        // first 7 days. consume_solon_call() is the authoritative, server-side
-        // consumer — it checks created_at SERVER-side (never trust client time) and
-        // is idempotent within a short grant so the many turns of one call don't
-        // each burn the allowance. A voice turn does NOT consume the Atlas daily
-        // quota. Fails CLOSED on any infra error (503); only an explicit
-        // allowed:false (the free call is spent / the 7-day window elapsed)
-        // blocks, as a 402 the client classifies as Pro-required → paywall.
+        // cap below). Pro users are unlimited; a free user gets ONE call per
+        // account, any time (no signup window). consume_solon_call() is the
+        // authoritative, server-side consumer — it decides on server state only
+        // (never trust client time) and is idempotent within a short grant so the
+        // many turns of one call don't each burn the allowance. A voice turn does
+        // NOT consume the Atlas daily quota. Fails CLOSED on any infra error (503);
+        // only an explicit allowed:false (the free call is spent) blocks, as a 402
+        // the client classifies as Pro-required → paywall.
         const isSolonVoiceCall =
             action === 'atlas_chat' && payload?.persona === 'solon' && payload?.voice_call === true;
 
@@ -1277,10 +1294,8 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                     : userMessage;
 
                 // The Atlas family model (ATLAS_GEMINI_MODEL), over REST: the SDK
-                // sends tool results as role "function", which 3.x rejects. A
-                // code question goes to the lite model, as on atlas_chat:
-                // 3.8-flash takes 25–45 s to answer one.
-                const groupModel = isCodeHelpRequest(userMessage) ? ATLAS_CODE_HELP_MODEL : modelFor('atlas', Deno.env);
+                // sends tool results as role "function", which 3.x rejects.
+                const groupModel = modelFor('atlas', Deno.env);
                 const groupAI = new GeminiRestClient(apiKey);
                 if (groupNearbyMode === 'on' && groupPlacesApiKey && groupNearbyReq) {
                     // Tool-enabled path. group_chat replies are plain prose (no
@@ -1473,7 +1488,7 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                 const cs = atlasCurrency.symbol;
                 const atlasCurrencyCode = atlasCurrency.code;
 
-                // ── Nearby recommendations (Pro-only, client-flag gated) ─────
+                // ── Nearby recommendations (Pro + one free try, client-flag gated) ─
                 // Old clients never send `nearby`, so this whole block is dormant
                 // for them (same pattern as the affordability flag). Coordinates
                 // come from the client per-request and are used in-memory only —
@@ -1486,13 +1501,17 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                     return { lat: n.lat, lng: n.lng };
                 })();
                 const placesApiKey = Deno.env.get('GOOGLE_PLACES_API_KEY') ?? null;
-                // 'on' = tool enabled; 'upsell' = coords sent but user isn't Pro;
+                // 'on' = tool enabled (Pro, or a free user's unspent lifetime try);
+                // 'upsell' = coords sent, not Pro and the free try is spent/unreadable;
                 // 'no_location' = nearby-capable client, no coords this message
                 // (free user, or location not granted) — model must not invent
                 // venues and should point at the location toggle / Pro;
                 // 'off' = old client / solon persona / key missing (prompt
                 // unchanged, exactly today's behavior).
                 let nearbyMode: 'off' | 'upsell' | 'on' | 'no_location' | 'unavailable' = 'off';
+                // True when 'on' comes only from a free user's unspent lifetime
+                // try: every Places search below must consume it first.
+                let nearbyFreeTry = false;
                 if (!nearbyReq && nearbySupported === true && persona === 'atlas') {
                     nearbyMode = nearbyEnabled === true ? 'unavailable' : 'no_location';
                 }
@@ -1504,9 +1523,43 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                         // Server-side entitlement check — the client flag is UX only.
                         // reconcileProEntitlement includes the RevenueCat fallback so a
                         // fresh trial isn't locked out. Each Places call costs real money
-                        // (Enterprise SKU), hence Pro-only.
+                        // (Enterprise SKU), hence Pro-only, except a free user's ONE
+                        // lifetime try (_shared/nearbyFreeTry.ts).
                         const nearbyIsPro = await reconcileProEntitlement(authContext.serviceClient, authContext.user.id);
-                        nearbyMode = nearbyIsPro ? 'on' : 'upsell';
+                        if (nearbyIsPro) {
+                            nearbyMode = 'on';
+                        } else if (authContext.user.is_anonymous === true) {
+                            // Anonymous sessions can be minted in bulk; the one
+                            // free try belongs to a real account.
+                            nearbyMode = 'upsell';
+                        } else {
+                            // PEEK only: the try is consumed when find_nearby_food
+                            // actually runs, so an unrelated question with the pin
+                            // on never spends it. A failed read stays 'upsell'.
+                            let peekUsed: unknown = null;
+                            let peekError = false;
+                            try {
+                                const { data, error } = await authContext.serviceClient
+                                    .from('free_action_usage')
+                                    .select('used')
+                                    .eq('user_id', authContext.user.id)
+                                    .eq('action', NEARBY_FREE_TRY_ACTION)
+                                    .maybeSingle();
+                                if (error) {
+                                    peekError = true;
+                                    console.warn('[gemini-proxy] nearby free-try peek failed (fail-closed)', error.message);
+                                } else {
+                                    peekUsed = (data as { used?: unknown } | null)?.used ?? null;
+                                }
+                            } catch (e) {
+                                peekError = true;
+                                console.warn('[gemini-proxy] nearby free-try peek threw (fail-closed)', e instanceof Error ? e.message : String(e));
+                            }
+                            const freeTryDecision = resolveNearbyFreeTry({ isPro: false, peekUsed, peekError });
+                            nearbyMode = freeTryDecision.mode;
+                            nearbyFreeTry = freeTryDecision.freeTry;
+                            if (freeTryDecision.spent) freeNearby.ledger = 'spent';
+                        }
                     }
                 }
                 // Budget meals remains available for short follow-ups such as
@@ -1606,7 +1659,6 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                         caps: [...atlasDerived.caps].sort(),
                         allowed_kinds: atlasDerived.allowedKinds,
                         intent: atlasDerived.intent.primary,
-                        code_help: atlasDerived.intent.codeHelp || null,
                         prompt_chars: systemPrompt.length,
                         path: atlasRequest.path,
                         voice: isSolonVoiceCall,
@@ -1626,8 +1678,7 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                     path: 'tools' | 'json',
                 ): Promise<GeminiCallResult> => generateWithModelFallback(
                     atlasAI,
-                    // Usually atlasModel; a code-help turn runs on the lite model (atlasModelConfigFor).
-                    atlasRequest.model,
+                    atlasModel,
                     modelOpts,
                     run,
                     {
@@ -1664,6 +1715,94 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                     false,
                     { thinking: 'minimal', retryTransient: true, budget: atlasBudget, startedAt: requestStartedAt },
                 );
+
+                // A free try is consumed at the first find_nearby_food that would
+                // reach Places, once per request: later calls, and a fallback-model
+                // retry of the whole loop, reuse the same outcome. Only 'allowed'
+                // lets a search run (fail closed, like consume_free_scan).
+                let nearbyFreeTryConsume: Promise<FreeTryConsumeOutcome> | null = null;
+                const consumeNearbyFreeTry = (): Promise<FreeTryConsumeOutcome> => {
+                    nearbyFreeTryConsume ??= (async (): Promise<FreeTryConsumeOutcome> => {
+                        const userId = authContext.user.id;
+                        let outcome: FreeTryConsumeOutcome;
+                        try {
+                            const { data, error } = await authContext.serviceClient
+                                .rpc('consume_free_try', { p_user_id: userId, p_action: NEARBY_FREE_TRY_ACTION });
+                            outcome = classifyFreeTryConsume({ error, data });
+                            if (outcome === 'unavailable') {
+                                console.error('[gemini-proxy] consume_free_try failed (fail-closed)', {
+                                    userId,
+                                    message: error?.message ?? 'no row',
+                                });
+                            }
+                        } catch (e) {
+                            console.error('[gemini-proxy] consume_free_try threw (fail-closed)', {
+                                userId,
+                                message: e instanceof Error ? e.message : String(e),
+                            });
+                            return 'unavailable';
+                        }
+                        if (outcome === 'spent') freeNearby.ledger = 'spent';
+                        if (outcome !== 'allowed') return outcome;
+                        freeNearby.ledger = 'held';
+                        let refunded = false;
+                        const refund = async () => {
+                            if (refunded) return;
+                            refunded = true;
+                            freeNearby.ledger = null;
+                            // Never throws: a failed refund must not turn a reply into a 500.
+                            try {
+                                const { error: e } = await authContext.serviceClient
+                                    .rpc('refund_free_try', { p_user_id: userId, p_action: NEARBY_FREE_TRY_ACTION });
+                                if (e) console.warn('[gemini-proxy] refund_free_try failed', e.message);
+                            } catch (e) {
+                                console.warn('[gemini-proxy] refund_free_try threw', e instanceof Error ? e.message : String(e));
+                            }
+                        };
+                        freeNearby.refund = refund;
+                        // Per-address ceiling, same pattern as the free scan's
+                        // scan-ip bucket: one try per account is only a cap when
+                        // accounts are not scripted in bulk. Salted hash, no raw
+                        // IP stored. Over the limit (or the limiter down), the try
+                        // is handed back and this search reports unavailable.
+                        const nearbyIp = rateLimitKeyForIp(clientIpFrom(req.headers) ?? 'unknown');
+                        const ipLimited = await assertUserRateLimit(
+                            authContext.serviceClient,
+                            `nearby-ip:${await hashIpForRateLimit(nearbyIp, await rateLimitIpSalt())}`,
+                            [
+                                { bucket: 'ai:nearby:free-ip:hour', limit: 10, windowSecs: 3600 },
+                                { bucket: 'ai:nearby:free-ip:day', limit: 30, windowSecs: 24 * 3600 },
+                            ],
+                            getCorsHeaders(req),
+                        );
+                        if (ipLimited) {
+                            await refund();
+                            return 'unavailable';
+                        }
+                        // Counts only allowed tries: bounds the refund-on-nothing loop.
+                        const loopLimited = await assertUserRateLimit(
+                            authContext.serviceClient,
+                            userId,
+                            [NEARBY_FREE_TRY_LOOP_WINDOW],
+                            getCorsHeaders(req),
+                        );
+                        const bound = classifyFreeTryLoopBound(loopLimited?.status ?? null);
+                        if (bound === 'spent') {
+                            // Over the loop cap: this one stays SPENT (never
+                            // refunded) and is answered like a used-up try.
+                            freeNearby.ledger = 'spent';
+                            freeNearby.refund = null;
+                            return 'spent';
+                        }
+                        if (bound === 'unavailable') {
+                            // The limiter itself is down: transient, hand it back.
+                            await refund();
+                            return 'unavailable';
+                        }
+                        return 'allowed';
+                    })();
+                    return nearbyFreeTryConsume;
+                };
 
                 // The tool path's malformed reply, kept for when the strict turn cannot help.
                 let toolSalvage: string | null = null;
@@ -1767,6 +1906,23 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                                                 },
                                             });
                                             continue;
+                                        }
+                                        if (nearbyFreeTry) {
+                                            // Only a consumed try reaches Places.
+                                            const tryOutcome = await consumeNearbyFreeTry();
+                                            if (signal.aborted) return res;
+                                            if (tryOutcome !== 'allowed') {
+                                                const refusal = nearbyFreeTryRefusal(tryOutcome);
+                                                if (nearbyReplyState) {
+                                                    nearbyReplyState.mode = refusal.replyMode;
+                                                    nearbyReplyState.attempted = true;
+                                                    nearbyReplyState.failed = true;
+                                                }
+                                                toolResponses.push({
+                                                    functionResponse: { name: 'find_nearby_food', response: refusal.payload },
+                                                });
+                                                continue;
+                                            }
                                         }
                                         nearbySearchCount++;
                                         const exec = await executeNearbyFoodSearch(
@@ -3508,7 +3664,15 @@ RULES
             });
         }
 
-        return json(atlasPlacesData ? { result, places_data: atlasPlacesData } : { result }, 200, req);
+        // A free user's nearby try (atlas_chat only): kept when a venues card
+        // ships, handed back when every search failed or matched nothing.
+        // nearby_free_try:'spent' tells the client to lock the pin; every
+        // other response (and every Pro one) is unchanged.
+        const nearbySettle = settleNearbyFreeTry(freeNearby.ledger, !!atlasPlacesData);
+        if (nearbySettle.refund && freeNearby.refund) await freeNearby.refund();
+        const body: Record<string, unknown> = atlasPlacesData ? { result, places_data: atlasPlacesData } : { result };
+        if (nearbySettle.reportSpent) body.nearby_free_try = 'spent';
+        return json(body, 200, req);
 
     } catch (e: any) {
         // The model call threw (provider error, TimeoutError, safety block) after
@@ -3521,6 +3685,10 @@ RULES
         // Same for a spent free screenshot scan (provider throw, timeout).
         if (refundFreeScan) {
             try { await refundFreeScan(); } catch { /* already logged */ }
+        }
+        // And a nearby free try held by this request: the user got no reply.
+        if (freeNearby.ledger === 'held' && freeNearby.refund) {
+            try { await freeNearby.refund(); } catch { /* already logged */ }
         }
         if (e instanceof AuthError) {
             return authErrorResponse(e, getCorsHeaders(req));

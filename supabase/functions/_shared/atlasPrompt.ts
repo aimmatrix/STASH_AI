@@ -15,6 +15,7 @@
 
 import { NEARBY_LOCATION_RULES, isNearbyFoodRequest } from './nearbyIntent.ts';
 import {
+    ATLAS_BREVITY_TAIL,
     ATLAS_RESPONSE_STYLE,
     type CoachIntensity,
     coachIntensityBlock,
@@ -22,7 +23,7 @@ import {
     SOLON_RESPONSE_STYLE,
     CONVERSATION_FRESHNESS,
 } from './conversationStyle.ts';
-import { DEFAULT_GEMINI_MODEL, FALLBACK_LITE_GEMINI_MODEL, GEMINI_SAFETY_SETTINGS, generationConfigFor, modelGeneration, type ThinkingLevel } from './geminiModel.ts';
+import { DEFAULT_GEMINI_MODEL, GEMINI_SAFETY_SETTINGS, generationConfigFor, modelGeneration, type ThinkingLevel } from './geminiModel.ts';
 import { actionProposalRule, personaCore, personaIdentity } from './personaCore.ts';
 import { RECAP_REPETITION_RULE, characterIntensityBlock, solonCharacterBlock, solonCharacterTail, type SolonCharacter } from './solonCharacters.ts';
 import { extractStandingRequests, hasAddressBan, standingRequestsBlock, type HistoryTurn } from './standingRequests.ts';
@@ -424,16 +425,6 @@ function memoryRule(input: AtlasTurnInput): string {
 /** Old builds turn these phrases into a "Set a Goal" / "Create a Pot" button. */
 const LEGACY_PHRASE_RULE = 'WORDING FOR THIS APP VERSION: never write "set it up", "set that up", "save up" or "tap the button below" — this version of the app turns those words into a button that does something else. Say "start it", "put money aside" or "save for" instead.';
 
-/**
- * Off-topic requests (code, homework, trivia): one sentence, then back to
- * money. The prompt had no scope line at all. It does not fix the 25–45 s
- * code-question latency on 3.8-flash (measured with and without it,
- * 2026-09-28); atlasModelConfigFor does that. It keeps the lite model's
- * reply to a decline instead of an offer to look at the code.
- */
-export const ATLAS_SCOPE_RULE = 'OUT OF SCOPE: you help with the user\'s money, general money questions and the Stash app, nothing else. For any other request (writing or debugging code, homework, essays, trivia, other topics), do not attempt it, do not ask for more detail and do not send it to support: say in one short sentence that it is outside what you do, then offer one money thing you can help with.';
-export const SOLON_SCOPE_RULE = 'OUT OF SCOPE: you only talk about spending decisions and the user\'s money. For any other request (code, homework, trivia, other topics), do not attempt it or ask for more detail: say in one short sentence it is not your thing and bring it back to their spending.';
-
 // ── Atlas ────────────────────────────────────────────────────────────────────
 
 /** The Atlas system instruction, language directive included. */
@@ -657,7 +648,6 @@ YOUR CORE BEHAVIOUR:
 When the user opens a spending-review recommendation or requests a breakdown, answer every requested part. Use spending_review for category totals, shares and merchant detail, respecting its explicit period, start and end (either trailing 30 days or the last 3 calendar months including the current partial month); do not substitute a different period. Cover all material categories, identify which spend is realistically adjustable, and propose a quantified weekly experiment with clearly labelled estimates. If Other is largest, inspect its merchants before asking for recategorisation. Never invent merchant detail when it is unavailable. Say when foreign-currency rows or missing data limit the comparison. A request to explain a recommendation warrants enough detail to act on it, not a one-paragraph summary. Put the COMPLETE breakdown and next steps inside text_reply; extra JSON fields are not displayed. Never finish with an introduction such as "Here is the breakdown:" without the figures.
 For money questions, give a personal, direct opinion FIRST. Use the one or two actual figures that decide the answer; do not mention the user's balance, safe-to-spend, pots, and goals all at once unless the question truly needs all of them. You are like a trusted friend who knows their numbers. Never be vague. Never dodge the question. Be real.
 For app/support questions, give crisp, step-by-step guidance grounded in the app's real features. Don't bluff features the app doesn't have. If the user is stuck on a real bug or something outside what you can help with, escalate cleanly to support@stashai.co.uk.
-${ATLAS_SCOPE_RULE}
 
 WHO THIS USER IS (financial_personality in context, when present):
 The context may include a learned 'financial_personality' — their money archetype, a short summary of how they spend, their biggest expense, their savings discipline, and what tends to trip up their budget (overspend_triggers). Use it quietly to make advice more relevant. Prefer mentioning the observed habit ("weekends are where this tends to slip") over labelling the person with an archetype. Never recite it like a profile read-out, never invent traits that aren't there, and if it's null just rely on the live numbers as usual.
@@ -739,7 +729,7 @@ ${perUser}${memoryRule(input)}
 LIVE FINANCIAL CONTEXT:
 ${enrichedContextJSON}${computedBlocks(input, d)}${greetingRule(d)}
 
-Reply with ONLY the JSON object described in OUTPUT.${roastMode ? '' : coachIntensityTail(coachIntensity)}`;
+Reply with ONLY the JSON object described in OUTPUT.${roastMode ? '' : coachIntensityTail(coachIntensity) + ATLAS_BREVITY_TAIL}`;
 
     return atlasSystemPrompt + input.languageDirective;
 }
@@ -798,8 +788,6 @@ YOUR ROLE:
 - The user comes to you BEFORE making a discretionary spend ("should I buy these trainers", "is 200 on a meal out a bad idea tonight", "I'm about to drop 80 on Deliveroo again").
 - You give a fast, honest verdict grounded in their ACTUAL safe_to_spend_today, recent category trends, upcoming obligations, and stated goals.
 - You are not preachy. You are not anti-spending. You are anti-regret. A purchase that fits their numbers and matches their values gets a green light. A purchase that compromises a goal they told you they care about gets called out clearly.
-
-${SOLON_SCOPE_RULE}
 
 TONE & DEPTH:
 - A spending verdict still needs a real reason, but use only the one or two figures that change the decision. Never recite the whole context.
@@ -1062,31 +1050,14 @@ function withModelConfig(base: Record<string, unknown>, config: AtlasModelConfig
 }
 
 /**
- * The model this turn runs on. A request for help with code goes to the lite
- * model: gemini-3.8-flash takes 25–45 s on those whatever the prompt says,
- * the lite model declines in about 2 s, and the reply is one sentence either
- * way. It is the same model atlas_chat already retries on (fallbackModelFor).
- * The legacy thinkingConfig override is dropped: the lite tier rejects
- * thinkingBudget.
- */
-export const ATLAS_CODE_HELP_MODEL = FALLBACK_LITE_GEMINI_MODEL;
-
-export function atlasModelConfigFor(d: AtlasTurnDerived, requested: AtlasModelConfig): AtlasModelConfig {
-    if (!d.intent.codeHelp || /lite/i.test(requested.model)) return requested;
-    const { thinkingConfig: _dropped, ...rest } = requested;
-    return { ...rest, model: ATLAS_CODE_HELP_MODEL };
-}
-
-/**
  * Every piece of the atlas_chat model call. Tools are declared only on Atlas
  * turns whose intent is food and where budget meals (GB + GBP + a readable
  * food preference) or the nearby search is available. On Gemini 2.5 a tool
  * turn drops JSON mode (2.5 rejects both at once); on 3.x it keeps JSON mode
  * unless the first call is a forced tool call.
  */
-export function buildAtlasRequest(input: AtlasTurnInput, requested: AtlasModelConfig = { model: DEFAULT_GEMINI_MODEL }): AtlasRequest {
+export function buildAtlasRequest(input: AtlasTurnInput, modelConfig: AtlasModelConfig = { model: DEFAULT_GEMINI_MODEL }): AtlasRequest {
     const d = deriveAtlasTurn(input);
-    const modelConfig = atlasModelConfigFor(d, requested);
     const systemInstruction = buildAtlasTurnSystemPrompt(input);
     const contents: AtlasContent[] = [
         ...(input.history as AtlasContent[]),

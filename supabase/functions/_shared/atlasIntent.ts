@@ -29,8 +29,6 @@ export interface AtlasIntent {
     roast: boolean;
     /** Real currency-conversion wording (see hasCurrencyIntent). */
     fx: boolean;
-    /** A request for help with code (isCodeHelpRequest): off topic, answered by the lite model. */
-    codeHelp: boolean;
 }
 
 export interface AtlasIntentInput {
@@ -67,29 +65,6 @@ const CHIP_INTENTS: Readonly<Record<string, AtlasIntentName>> = {
     food: 'food',
     roast: 'roast',
 };
-
-// ── Code help (off topic) ────────────────────────────────────────────────────
-
-/** Code pasted into the message. Tested on the raw text: case and punctuation matter. */
-const CODE_SYNTAX_RE = /```|\bfrom\s+[\w.]+\s+import\s+\w|\bdef\s+\w+\s*\(|\bconsole\.log\s*\(|\bfunction\s+\w+\s*\(|#include\s*<|\bpublic\s+static\s+void\b/;
-/**
- * Asking for programming help. Deliberately narrow: "promo code", "sort code",
- * "error code", "colour coding", "import my statement" and "debug why my
- * balance is wrong" are app or money words, so a bare "code", "import" or
- * "debug" never counts.
- */
-const CODE_TOPIC_RE = /\b(?:python|javascript|typescript|node ?js|php|golang|kotlin|html|css|sql quer(?:y|ies)|regex|programming|source code|stack ?trace|syntax error|compiler? error|discord bot|telegram bot|github|leetcode|refactor\w*)\b|\bdebug\w* (?:my |this |the )?(?:code|script|program|function|bot)\b|(?<!colou?r[- ])\bcoding\b|\bwrite (?:me )?(?:a |an |some |the |this )?(?:script|program|function|code)\b/;
-
-/**
- * "can you debug my python discord bot?": help with code, which Stash does
- * not do. gemini-3.8-flash takes 25–45 s to answer these (0 thought tokens
- * reported; the same with no system prompt at all, 2026-09-28), past the
- * 12 s text budget, so atlas_chat sends them to the lite model instead.
- */
-export function isCodeHelpRequest(message: string): boolean {
-    if (typeof message !== 'string' || !message) return false;
-    return CODE_SYNTAX_RE.test(message) || CODE_TOPIC_RE.test(normalise(message));
-}
 
 // ── Currency intent ──────────────────────────────────────────────────────────
 
@@ -259,7 +234,5 @@ export function classifyAtlasIntent(input: AtlasIntentInput): AtlasIntent {
         nearby,
         roast,
         fx,
-        // "spent 20 on a python course" is a spend to log, not a code question.
-        codeHelp: isCodeHelpRequest(message) && !(log && /\d/.test(text)),
     };
 }
