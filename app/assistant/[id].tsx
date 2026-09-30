@@ -48,6 +48,7 @@ import { SolonVerdictBadge } from '../../components/chat/SolonVerdictBadge';
 import { NEW_CONVERSATION_INACTIVITY_MS, shouldResumeConversation, shouldSkipAdoptionReload, shouldWipeOnConversationChange, withOptimisticSend } from '../../lib/chatSession';
 import { AtlasResponse, getAtlasResponse, isAtlasErrorReply } from '../../lib/gemini_v2';
 import { runCancellableRequest, throwIfRequestCancelled } from '../../lib/requestCancellation';
+import { prepareAtlasSend } from '../../lib/atlasSendFlow';
 import { canUseAtlas, canUseSolonCall, getSubscriptionStatus, ensureStashProSync, canCreateNewConversation, formatTimeUntilReset } from '../../lib/subscription';
 import { Analytics, markActivatedOnce, track } from '../../lib/analytics';
 import { markFirstReadDone } from '../../lib/firstWins';
@@ -595,7 +596,17 @@ export default function Chat() {
     // Bumped on every send, so a quota re-read from an older send that lands
     // late cannot overwrite the counter a newer send already set.
     const requestVersionRef = useRef(0);
-    useEffect(() => () => { activeRequestRef.current?.abort(); }, []);
+    // False once the screen has unmounted (set in the effect body too, so a
+    // dev StrictMode remount does not leave it false). executeSend refuses to
+    // start when the user left during sendMessage's entitlement preflight.
+    const isMountedRef = useRef(true);
+    useEffect(() => {
+        isMountedRef.current = true;
+        return () => {
+            isMountedRef.current = false;
+            activeRequestRef.current?.abort();
+        };
+    }, []);
     const [context, setContext] = useState<FinancialContext | null>(null);
     // A4 — state (not just a ref) so the empty-state ListEmptyComponent
     // re-renders once the synthesized opener message has landed, instead of
@@ -2238,6 +2249,17 @@ export default function Chat() {
         // Heat only exists for a roast turn; undefined everywhere else so the
         // request body omits roast_level entirely (server default = 3).
         const roastLevelForTurn: RoastLevel | undefined = roastTurn ? roastLevelRef.current : undefined;
+        // The user left the screen during sendMessage's entitlement preflight
+        // (RevenueCat sync + quota check): nothing has been written yet, so
+        // there is nothing to do, and above all no AI request to start.
+        if (!isMountedRef.current) { isSendingRef.current = false; return; }
+        // Register the controller FIRST, before any await below. It used to be
+        // created only after the conversation + user-message saves, so an unmount
+        // (activeRequestRef was still null) or a "Stop waiting" during those
+        // saves could not cancel anything and the request ran anyway.
+        const requestController = new AbortController();
+        activeRequestRef.current = requestController;
+        setCancellableRequest(requestController);
         setSending(true);
         setCancelledRequestConversationId(null);
         setInputText('');
@@ -2269,41 +2291,11 @@ export default function Chat() {
 
         let convId = currentConversationId;
         let newlyCreatedConvId: string | null = null;
-
-        if (!convId) {
-            const newConv = await createNewConversation(userMessage);
-            if (!newConv) {
-                if (stillCurrent()) { setMessages(prev => prev.filter(m => m.id !== optimisticId)); setInputText(userMessage); }
-                setSending(false); isSendingRef.current = false; return;
-            }
-            convId = newConv.id;
-            newlyCreatedConvId = convId;
-        } else {
-            if (messages.length === 0) {
-                const title = userMessage.slice(0, 50) + (userMessage.length > 50 ? '...' : '');
-                await supabase.from('conversations').update({ title }).eq('id', convId);
-                setConversations(prev => prev.map(c => c.id === convId ? { ...c, title } : c));
-            }
-        }
-
-        const savedUserMsg = await saveMessage('user', userMessage, convId!);
-        if (!savedUserMsg) {
-            if (stillCurrent()) {
-                setMessages(prev => prev.map(m =>
-                    m.id === optimisticId ? { ...m, sendFailed: true } : m,
-                ));
-                setInputText(userMessage);
-            }
-            setSending(false);
-            isSendingRef.current = false;
-            if (newlyCreatedConvId && stillCurrent()) { adoptedConversationIdRef.current = newlyCreatedConvId; skipReloadConversationIdRef.current = newlyCreatedConvId; setCurrentConversationId(newlyCreatedConvId); setHasMoreOlder(false); }
-            return;
-        }
-        if (stillCurrent()) setMessages(prev => prev.map(m => (m.id === optimisticId ? savedUserMsg : m)));
-
-        const requestController = new AbortController();
-        activeRequestRef.current = requestController;
-        setCancellableRequest(requestController);
+        // Set on the catch's behalf: null until the user message has been saved.
+        let persistedUserMsg: Message | null = null;
+        // True once the AI request itself has been handed to the network, i.e.
+        // from when a chat or the free Nearby try could have been spent.
+        let requestStarted = false;
 
         const reconcileAtlasCounter = async () => {
             if (isPro === true) return;
@@ -2317,7 +2309,68 @@ export default function Chat() {
             } catch { /* non-fatal */ }
         };
 
+        // Stop pressed, or the screen left, before the reply. Not a failure: no
+        // error bubble, nothing reported.
+        const handleStoppedWait = () => {
+            if (stillCurrent()) setCancelledRequestConversationId(convId);
+            // Re-read the real chat count: sendMessage already dropped it
+            // optimistically. This restores nothing and promises no refund; it
+            // only shows what the server says.
+            void reconcileAtlasCounter();
+            // Only a request that reached the network could have used the free
+            // Nearby try; a stop during the saves spent nothing.
+            if (requestStarted) void refreshFreeTries();
+        };
+
+        // One try/finally for the whole send, saves included: every early return
+        // below (failed save, cancelled, error reply) clears the stop control,
+        // `sending` and the double-tap guard in the `finally` at the end.
         try {
+            const prep = await prepareAtlasSend<Message>({
+                signal: requestController.signal,
+                conversationId: convId,
+                titleExistingThread: messages.length === 0,
+                createConversation: () => createNewConversation(userMessage),
+                titleConversation: async (existingConvId) => {
+                    const title = userMessage.slice(0, 50) + (userMessage.length > 50 ? '...' : '');
+                    await supabase.from('conversations').update({ title }).eq('id', existingConvId);
+                    setConversations(prev => prev.map(c => c.id === existingConvId ? { ...c, title } : c));
+                },
+                saveUserMessage: (savedConvId) => saveMessage('user', userMessage, savedConvId),
+            });
+
+            if (prep.status === 'conversation_failed') {
+                if (stillCurrent()) { setMessages(prev => prev.filter(m => m.id !== optimisticId)); setInputText(userMessage); }
+                return;
+            }
+            convId = prep.convId ?? convId;
+            newlyCreatedConvId = prep.newlyCreatedConvId;
+            if (prep.status === 'save_failed') {
+                if (stillCurrent()) {
+                    setMessages(prev => prev.map(m =>
+                        m.id === optimisticId ? { ...m, sendFailed: true } : m,
+                    ));
+                    setInputText(userMessage);
+                }
+                return;
+            }
+            if (prep.status === 'cancelled') {
+                if (prep.savedUserMsg) {
+                    // The write landed before the stop: the question stays in the thread.
+                    const landed = prep.savedUserMsg;
+                    if (stillCurrent()) setMessages(prev => prev.map(m => (m.id === optimisticId ? landed : m)));
+                } else if (stillCurrent()) {
+                    // Never saved: the message goes back in the box, not into limbo.
+                    setMessages(prev => prev.filter(m => m.id !== optimisticId));
+                    setInputText(userMessage);
+                }
+                handleStoppedWait();
+                return;
+            }
+            const savedUserMsg = prep.savedUserMsg;
+            persistedUserMsg = savedUserMsg;
+            if (stillCurrent()) setMessages(prev => prev.map(m => (m.id === optimisticId ? savedUserMsg : m)));
+
             // Exclude local-only opener messages (id starts with "opener-") — they are
             // never persisted to DB and Gemini requires history to start with a user turn.
             // Also skip sendFailed bubbles: they never saved, so the model must not see them.
@@ -2385,6 +2438,8 @@ export default function Chat() {
                     ? await localShoppingAtlasSnapshot(user.id, shoppingListRef.current)
                     : undefined;
                 throwIfRequestCancelled(signal);
+                // From here a chat, or the free Nearby try, could be spent.
+                requestStarted = true;
                 return getAtlasResponse(
                     history,
                     {
@@ -2826,14 +2881,11 @@ export default function Chat() {
 
         } catch (error: any) {
             if (error?.name === 'AbortError' && requestController.signal.aborted) {
-                // The user chose to stop waiting (or left the screen). Not a
-                // failure: no error bubble, nothing reported.
-                if (stillCurrent()) setCancelledRequestConversationId(convId);
-                // A request the server already accepted may still have used a
-                // chat or the free Nearby try. Read the real numbers rather
-                // than promising a refunded turn.
-                void reconcileAtlasCounter();
-                void refreshFreeTries();
+                // The user chose to stop waiting (or left the screen). A request
+                // the server already accepted may still have used a chat or the
+                // free Nearby try, so the real numbers are re-read rather than a
+                // refunded turn being promised (handleStoppedWait).
+                handleStoppedWait();
                 return;
             }
             if (__DEV__) console.error('Atlas send error:', error);
@@ -2866,7 +2918,7 @@ export default function Chat() {
                 localOnly: true,
                 // Everything that lands here (timeout, offline, unexpected
                 // throw) is worth one more try.
-                retry: { userMessageId: savedUserMsg.id, text: userMessage },
+                ...(persistedUserMsg ? { retry: { userMessageId: persistedUserMsg.id, text: userMessage } } : {}),
             };
             if (stillCurrent()) setMessages(prev => [localErrMsg, ...prev]);
             await reconcileAtlasCounter();
@@ -3323,10 +3375,14 @@ export default function Chat() {
 
         // Live Pro check — always re-check RevenueCat on every send
         const { isPro: liveIsPro } = await getSubscriptionStatus({ forceSync: true });
+        // Left the screen during the preflight: send nothing (the `finally`
+        // below releases the double-tap guard). executeSend re-checks too.
+        if (!isMountedRef.current) return;
         setIsPro(liveIsPro);
 
         // Check Atlas message limit for free users
         const atlasCheck = await canUseAtlas();
+        if (!isMountedRef.current) return;
         setAtlasResetAt(atlasCheck.resetAt);
         if (!atlasCheck.allowed) {
             // The per-message cap is the most common paywall trigger; instrument

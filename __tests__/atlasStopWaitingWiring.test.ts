@@ -37,11 +37,15 @@ describe('assistant chat: stop waiting', () => {
     });
 
     it('treats a stop as a notice, not an error bubble, and re-reads the real quota', () => {
+        // The catch hands off to handleStoppedWait (shared with a stop during the
+        // pre-request saves), which sets the notice and re-reads the quota.
         const branch = src.slice(at("error?.name === 'AbortError'"), at("error?.message === 'ATLAS_QUOTA'"));
-        expect(branch).toContain('setCancelledRequestConversationId(convId)');
-        expect(branch).toContain('void reconcileAtlasCounter()');
+        expect(branch).toContain('handleStoppedWait();');
         expect(branch).toMatch(/return;\s*\}/);
         expect(branch).not.toContain('localErrMsg');
+        const handler = src.slice(at('const handleStoppedWait = () => {'), at('try {\n            const prep = await prepareAtlasSend'));
+        expect(handler).toContain('setCancelledRequestConversationId(convId)');
+        expect(handler).toContain('void reconcileAtlasCounter()');
     });
 
     it('ignores a quota re-read that a newer send has overtaken', () => {
@@ -50,7 +54,7 @@ describe('assistant chat: stop waiting', () => {
     });
 
     it('aborts the request in flight when the screen unmounts', () => {
-        expect(src).toContain('useEffect(() => () => { activeRequestRef.current?.abort(); }, []);');
+        expect(src).toMatch(/isMountedRef\.current = false;\s*activeRequestRef\.current\?\.abort\(\);/);
     });
 
     it('shows the button only while waiting, and the notice only when not', () => {
