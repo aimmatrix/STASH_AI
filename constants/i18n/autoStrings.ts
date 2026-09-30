@@ -70,6 +70,7 @@ import { ATLAS_ACTION_TRANSLATIONS } from './atlasActionStrings';
 import { PRO_UPSELL_TRANSLATIONS } from './proUpsellStrings';
 import { AUDIT_TRANSLATIONS } from './auditStrings';
 import { ATLAS_WAIT_TRANSLATIONS } from './atlasWaitStrings';
+import { GOAL_OPTIONS_TRANSLATIONS } from './goalOptionsStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -285,6 +286,9 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // (2026-09-30). Deliberately not the generic "Cancel request", which means
     // withdrawing a friend request.
     Object.assign(table, ATLAS_WAIT_TRANSLATIONS[code]);
+    // New goal form "More goal options" row and its Personal Goal summary word
+    // (2026-09-30). "Shared Goal" is already a generic source.
+    Object.assign(table, GOAL_OPTIONS_TRANSLATIONS[code]);
     return table;
 }
 

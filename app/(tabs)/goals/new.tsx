@@ -22,6 +22,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Platform, ScrollView, Share, StyleSheet, Switch, View } from 'react-native';
 import { Pressable } from '../../../components/Pressable';
 import { TextInput } from '../../../components/TextInput';
+import { Disclosure } from '../../../components/ui/Disclosure';
 import { Text } from '../../../components/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ProPaywallModal } from '../../../components/ProPaywallModal';
@@ -703,25 +704,6 @@ export default function NewGoalScreen() {
                         </Pressable>
                     )}
 
-                    {/* Emoji Picker */}
-                    <View style={styles.section}>
-                        <Text style={styles.label}>Choose an Emoji</Text>
-                        <View style={styles.emojiGrid}>
-                            {EMOJI_OPTIONS.map((emoji) => (
-                                <Pressable
-                                    key={emoji}
-                                    style={[
-                                        styles.emojiButton,
-                                        selectedEmoji === emoji && styles.emojiButtonSelected,
-                                    ]}
-                                    onPress={() => setSelectedEmoji(emoji)}
-                                >
-                                    <Text style={styles.emoji}>{emoji}</Text>
-                                </Pressable>
-                            ))}
-                        </View>
-                    </View>
-
                     {/* Goal Name Input */}
                     <View style={styles.section}>
                         <Text style={styles.label}>Goal Name</Text>
@@ -886,37 +868,67 @@ export default function NewGoalScreen() {
                         )}
                     </View>
 
-                    {/* Shared Goal Toggle */}
-                    <View style={styles.section}>
-                        <View style={styles.toggleRow}>
-                            <View style={styles.toggleLabelGroup}>
-                                <View style={styles.toggleTitleRow}>
-                                    <Users color="#10B981" size={16} />
-                                    <Text style={styles.label}>Shared Goal</Text>
-                                    <View style={styles.proBadge}>
-                                        <Text style={styles.proBadgeText}>PRO</Text>
-                                    </View>
-                                </View>
-                                <Text style={styles.toggleHint}>
-                                    Invite friends to contribute together
-                                </Text>
+                    {/* Optional choices stay behind one quiet row: the name, amount
+                        and date above are all a goal needs. Field state lives in
+                        this screen, so collapsing never discards a pick. Priority
+                        is not asked for here (see the header comment). */}
+                    <Disclosure
+                        title={translateUiString('More goal options')}
+                        summary={`${selectedEmoji} · ${translateUiString(isShared ? 'Shared Goal' : 'Personal Goal')}`}
+                    >
+                        {/* Emoji Picker */}
+                        <View style={styles.section}>
+                            <Text style={styles.label}>Choose an Emoji</Text>
+                            <View style={styles.emojiGrid}>
+                                {EMOJI_OPTIONS.map((emoji) => (
+                                    <Pressable
+                                        key={emoji}
+                                        style={[
+                                            styles.emojiButton,
+                                            selectedEmoji === emoji && styles.emojiButtonSelected,
+                                        ]}
+                                        onPress={() => setSelectedEmoji(emoji)}
+                                    >
+                                        <Text style={styles.emoji}>{emoji}</Text>
+                                    </Pressable>
+                                ))}
                             </View>
-                            <Switch
-                                value={isShared}
-                                onValueChange={handleSharedToggle}
-                                trackColor={{ false: '#374151', true: '#10B981' }}
-                                thumbColor={isShared ? '#FFFFFF' : '#9CA3AF'}
-                                ios_backgroundColor="#374151"
-                            />
                         </View>
-                        {isShared && (
-                            <View style={styles.trackingBanner}>
-                                <Text style={styles.trackingBannerText}>
-                                    📊 For tracking purposes only — contributions won't move real money. Virtual wallet coming soon.
-                                </Text>
+
+                        {/* Shared Goal Toggle */}
+                        <View style={styles.section}>
+                            <View style={styles.toggleRow}>
+                                <View style={styles.toggleLabelGroup}>
+                                    <View style={styles.toggleTitleRow}>
+                                        <Users color="#10B981" size={16} />
+                                        <Text style={styles.label}>Shared Goal</Text>
+                                        <View style={styles.proBadge}>
+                                            <Text style={styles.proBadgeText}>PRO</Text>
+                                        </View>
+                                    </View>
+                                    <Text style={styles.toggleHint}>
+                                        Invite friends to contribute together
+                                    </Text>
+                                </View>
+                                <Switch
+                                    value={isShared}
+                                    onValueChange={handleSharedToggle}
+                                    trackColor={{ false: '#374151', true: '#10B981' }}
+                                    thumbColor={isShared ? '#FFFFFF' : '#9CA3AF'}
+                                    ios_backgroundColor="#374151"
+                                />
                             </View>
-                        )}
-                    </View>
+                        </View>
+                    </Disclosure>
+                    {/* Outside the disclosure: when a goal is shared this must be
+                        seen even with the options collapsed. */}
+                    {isShared && (
+                        <View style={styles.trackingBanner}>
+                            <Text style={styles.trackingBannerText}>
+                                📊 For tracking purposes only — contributions won't move real money. Virtual wallet coming soon.
+                            </Text>
+                        </View>
+                    )}
 
                     {/* Preview */}
                     <View style={styles.preview}>
@@ -1289,7 +1301,9 @@ const styles = StyleSheet.create({
         letterSpacing: 0.5,
     },
     trackingBanner: {
-        marginTop: 10,
+        // Sits after the "More goal options" disclosure, which brings its own
+        // bottom gap; this one separates it from the preview below.
+        marginBottom: 24,
         backgroundColor: '#1E3A2F',
         borderRadius: 10,
         paddingHorizontal: 14,
