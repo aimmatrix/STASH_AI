@@ -81,7 +81,14 @@ import {
     ensureScanSession,
     pickStatementFiles,
     scanStatements,
+    statementScanResultFromResponse,
 } from '../../../lib/plan/statementScan';
+import {
+    loadWebAuditForPrefill,
+    responseFromWebAuditPayload,
+    webAuditCurrencyMismatch,
+    type ClaimedWebAudit,
+} from '../../../lib/webAudit';
 import type { SpendScanOutcomeKind } from '../../../lib/analytics';
 import type { ScannedTransaction } from '../../../lib/scanParsing';
 import {
@@ -114,6 +121,13 @@ import { planStyles as p } from './ui/planStyles';
 import { CreatorPromoCard } from '../../CreatorPromoCard';
 
 const DRAFT_WRITE_DEBOUNCE_MS = 400;
+
+/**
+ * What a statement scan's "file name" reads as when the payments came from the
+ * stashai.co.uk money check instead: the receipt line becomes "4 regular
+ * payments added · stashai.co.uk". A domain, never translated.
+ */
+const WEB_AUDIT_SOURCE_NAME = 'stashai.co.uk';
 
 const MONTHS = [
     'January', 'February', 'March', 'April', 'May', 'June',
@@ -287,6 +301,14 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     const [scanSelectedIds, setScanSelectedIds] = useState<string[]>([]);
     const [useClosingBalance, setUseClosingBalance] = useState(false);
     const [scanBusyMessage, setScanBusyMessage] = useState<string | null>(null);
+    // The stashai.co.uk money check (lib/webAudit.ts): the audit read for a
+    // pending code, held here and never in the draft (it is large and is
+    // re-claimable from the still-pending code). It is offered as a normal
+    // statement review on the payments step, never added silently.
+    const [webAudit, setWebAudit] = useState<ClaimedWebAudit | null>(null);
+    const [scanFromWebAudit, setScanFromWebAudit] = useState(false);
+    const webAuditStarted = useRef(false);
+    const webAuditOffered = useRef(false);
 
     // Spend step scan — local only: rows under review are not answers yet, and
     // images never touch the draft.
@@ -387,6 +409,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     const runScan = useCallback(async () => {
         if (!draft) return;
         setScanBusyMessage(null);
+        setScanFromWebAudit(false);
         try {
             // The upload happens before there is an account, so the analysis
             // runs against an anonymous session. It is signed out again before
@@ -480,7 +503,63 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
         patch(changes);
         setStatementState('done');
         setSheet(null);
-    }, [draft, scanResult, scanSelectedIds, scanFileCount, useClosingBalance, patch]);
+        if (scanFromWebAudit) {
+            try { Analytics.webAudit({ stage: 'prefill_added' }); } catch { /* best-effort */ }
+        }
+    }, [draft, scanResult, scanSelectedIds, scanFileCount, useClosingBalance, scanFromWebAudit, patch]);
+
+    // Read the pending money-check audit as soon as the flow is on a screen
+    // before sign-up. One attempt per mount (and lib/webAudit caches the result
+    // across remounts); an unreadable or missing audit just leaves the scan
+    // offer exactly as it was.
+    const beforeSave = !!draft && draft.screen !== 'save';
+    useEffect(() => {
+        if (!beforeSave || webAuditStarted.current) return;
+        webAuditStarted.current = true;
+        void loadWebAuditForPrefill({ ensureSession: ensureScanSession })
+            .then((audit) => { if (mounted.current && audit) setWebAudit(audit); })
+            .catch(() => { /* a courtesy: never the reason onboarding breaks */ });
+    }, [beforeSave]);
+
+    // The moment: the student opens "Add rent or bills". That is where a
+    // statement is asked for, and the review sheet is the only thing that
+    // writes payments (PaymentsScreen promises nothing is added without a
+    // look), so the audit arrives as that same sheet, once. Closing it leaves
+    // the ordinary "Let a statement do it" row.
+    const offerScreen = draft?.screen ?? null;
+    const offerEndDate = draft?.endDate ?? '';
+    const offerCurrency = draft?.currencyCode ?? '';
+    const offerHasStatement = !!draft?.statement;
+    // Idle = no sheet open and nothing typed yet. A late-arriving audit must not
+    // replace a sheet the student opened, or pile onto rows they are entering.
+    const offerIdle = sheet === null && (draft?.payments.length ?? 0) === 0;
+    useEffect(() => {
+        if (!webAudit || offerScreen !== 'payments' || webAuditOffered.current || !offerIdle) return;
+        webAuditOffered.current = true;
+        const audit = webAudit.payload;
+        // A statement already read (a resumed draft) is not replaced unasked.
+        if (offerHasStatement) return;
+        // Amounts are in the audit's currency; never show them under another
+        // symbol. An audit that names no currency is GBP (the website only ever
+        // saves GBP), and a plan with none reads as GBP too, so a missing
+        // currency can never pass for "the plan's".
+        if (webAuditCurrencyMismatch(audit, offerCurrency)) return;
+        const offered = statementScanResultFromResponse(responseFromWebAuditPayload(audit), {
+            today,
+            endDate: offerEndDate,
+            fileName: WEB_AUDIT_SOURCE_NAME,
+        });
+        if (offered.found.length === 0) return;
+        setScanResult(offered);
+        setScanSelectedIds(offered.found.filter((row) => row.selected).map((row) => row.id));
+        setUseClosingBalance(false);
+        setScanFileName(WEB_AUDIT_SOURCE_NAME);
+        setScanFileCount(1);
+        setScanFromWebAudit(true);
+        setScanPhase('review');
+        setSheet('scan');
+        try { Analytics.webAudit({ stage: 'prefill_offered' }); } catch { /* best-effort */ }
+    }, [webAudit, offerScreen, offerIdle, offerEndDate, offerCurrency, offerHasStatement, today]);
 
     /* ----------------------------------------------------------- spend path */
 
@@ -1035,6 +1114,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                 endDate={draft.endDate}
                 formatDayMonth={(iso) => formatDayMonth(iso, draft.languageCode)}
                 onAddSelected={addFoundPayments}
+                sourceLine={scanFromWebAudit ? t('From your money check on stashai.co.uk') : null}
             />
 
             <SpendReviewSheet

@@ -3,7 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import LottieView from 'lottie-react-native';
-import { AlertTriangle, Camera, Check, ChevronDown, FileText, FolderOpen, Lightbulb, Lock, Plus, Smartphone, Sparkles, UploadCloud, X } from 'lucide-react-native';
+import { AlertTriangle, Camera, Check, ChevronDown, ChevronRight, FileText, FolderOpen, Lightbulb, Lock, Plus, Smartphone, Sparkles, UploadCloud, X } from 'lucide-react-native';
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Image, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { Pressable } from './Pressable';
@@ -26,6 +26,17 @@ import { currencyCodeField, resolveWalletCurrency } from '../lib/walletCurrency'
 import { uint8ArrayToBase64 } from '../lib/base64';
 import { deletePickerCacheCopies, MAX_SCAN_SCREENSHOTS, pickTransactionScreenshots, type PickedScreenshot } from '../lib/scanTransactions';
 import { track } from '../lib/analytics';
+import {
+    acknowledgeWebAuditLoaded,
+    createAnalysisRunTracker,
+    discardWebAudit,
+    fillWebAuditCurrencyLine,
+    responseFromWebAuditPayload,
+    takeWebAuditForAccount,
+    webAuditCurrencyMismatch,
+    type ClaimedWebAudit,
+} from '../lib/webAudit';
+import { peekWebAuditHandoffId, subscribeWebAuditHandoff } from '../lib/webAuditHandoff';
 import { invokeAuthedFunction } from '../lib/functionAuth';
 import { resolveBillingSchedule } from '../lib/importBillingSchedule';
 import { collectImportDuplicates, type DuplicateSubscriptionGroup } from '../lib/duplicateSubscriptions';
@@ -237,9 +248,15 @@ function isQuotaError(parsed: { status?: number; code?: string }): boolean {
     return parsed.status === 402 || parsed.code === 'PRO_REQUIRED';
 }
 
-export function BankImportScreen() {
+/**
+ * Money Scan. `acceptWebAudit` is set only by the Money Scan route
+ * (app/(tabs)/import.tsx): it makes the screen pick up a website money check
+ * handed over by lib/webAuditNavigation, the same analysis a fresh upload
+ * would have produced. The dashboard's modal copy never takes one.
+ */
+export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: boolean } = {}) {
     const { user } = useAuth();
-    const { currencySymbol, currencyCode } = useCurrency();
+    const { currencySymbol, currencyCode, loading: currencyLoading } = useCurrency();
     // The dashboard opens this screen inside a native pageSheet Modal, and
     // UIKit will not present the root paywall over it. So the Pro sheet opens
     // this screen's own paywall, which presents from the sheet.
@@ -371,6 +388,38 @@ export function BankImportScreen() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [user?.id]);
     const reviewSheetRef = useRef<BottomSheet>(null);
+    /** The results on screen came from the stashai.co.uk money check, not an upload. */
+    const [webAuditOrigin, setWebAuditOrigin] = useState(false);
+    /** A website audit was just loaded: open the results once the sheet exists. */
+    const [expandWhenReady, setExpandWhenReady] = useState(false);
+    /**
+     * A website audit that was not shown because it is in another currency than
+     * this account's (both codes). Nothing was processed or applied; the line
+     * under the header says to scan a statement here instead.
+     */
+    const [webAuditMismatch, setWebAuditMismatch] = useState<{ audit: string; account: string } | null>(null);
+    /**
+     * Every analysis run (an upload, or a website audit handed over by a link)
+     * takes an id when it starts, and a run that is no longer the latest drops
+     * whatever it still has to say (lib/webAudit.createAnalysisRunTracker). It
+     * also holds the upload reservation a website audit waits for. A ref-like
+     * object, not state: handoff listeners fire synchronously and read it live.
+     */
+    const [analysisRuns] = useState(createAnalysisRunTracker);
+    /** The live "look for a handed-over audit" function, present while the handoff effect is subscribed. */
+    const takeWebAuditRef = useRef<(() => void) | null>(null);
+    /**
+     * An upload produced a result while a website audit was held back for it:
+     * that result stays. This is the id (webAuditHandoff.peekWebAuditHandoffId) of
+     * the one handoff left alone for it. The handoff stays in the store, so a
+     * fresh Money Scan (a remount, within its short life) still finds it, but
+     * this mounted screen never takes it: a token refresh re-runs the handoff
+     * effect, and that must not swap the scan's result for the audit. A newer
+     * handoff has another id and loads as usual.
+     */
+    const leftForFreshScanRef = useRef<number | null>(null);
+    /** The upload that is running (or just ran) put a result on screen. */
+    const uploadProducedResultRef = useRef(false);
 
     // Staged checklist (canvas 2026-08-27). Time-based, same honesty as the
     // old cycling text — one server call backs all three, the stages just make
@@ -528,20 +577,20 @@ export function BankImportScreen() {
         handlePickAccountForFile(fileName, accountId);
     };
 
-    const handleAnalyse = async () => {
-        // Live Pro check — kept for the UI's own copy, but it no longer gates:
-        // the server grants every user 3 free analyses and answers 402 after
-        // that, which is the ONE place the quota is decided.
-        const { isPro: liveIsPro } = await getSubscriptionStatus({ forceSync: true });
-        setIsPro(liveIsPro);
-        if (uploadedFiles.length === 0 && screenshots.length === 0) {
-            Alert.alert('Nothing to analyse', 'Add a few screenshots of your transactions, or a CSV/PDF statement.');
-            return;
-        }
-
-        track('statement_scan_started', { files: uploadedFiles.length, screenshots: screenshots.length });
-
-        setIsAnalyzing(true);
+    /**
+     * The start of any run that ends in a result on this screen: clear the
+     * previous run's results (a second statement never shows the first one's
+     * numbers) and read the score's delta baseline. Shared by an upload and a
+     * website money check. Returns the storage keys the upload path bumps
+     * afterwards; a website audit never touches them.
+     *
+     * `runId` was claimed from the run tracker by the caller, in the same
+     * tick: a later run can begin while this one is reading storage, and then
+     * this one must not touch the baseline (the caller checks the run is still
+     * active before it does anything else).
+     */
+    const beginAnalysisRun = async (runId: number) => {
+        setWebAuditMismatch(null);
         setCoverage(null);
         setDuplicateGroups([]); // clear any duplicates from a previous run
         setReconciliation(null);
@@ -566,6 +615,7 @@ export function BankImportScreen() {
                 firstScan = false;
             }
         }
+        if (!analysisRuns.isActive(runId)) return { scanCountKey, firstScoreKey };
         // The score from the user's very first scan. This is what licenses the
         // red ring: a 31 that was amber at signup renders red here, so the
         // frame has to be able to say "no change since your first scan" and
@@ -576,11 +626,342 @@ export function BankImportScreen() {
             try {
                 const raw = await AsyncStorage.getItem(firstScoreKey);
                 const parsed = raw != null ? Number(raw) : NaN;
-                if (Number.isFinite(parsed)) setFirstStatementScore(parsed);
+                if (Number.isFinite(parsed) && analysisRuns.isActive(runId)) setFirstStatementScore(parsed);
             } catch { /* no baseline — chip and red both stay off */ }
         }
+        return { scanCountKey, firstScoreKey };
+    };
+
+    /**
+     * Everything that happens to an analyze-bank-statement response once there
+     * is one: the bills, the duplicate check, the Recent Activity offer, the
+     * grounded budget, the score and the evidence behind it, insights,
+     * warnings, reconciliation and coverage. ONE function, used both by a fresh
+     * upload (handleAnalyse) and by a website money check handed over from
+     * stashai.co.uk (loadWebAuditAnalysis), so the same analysis can never read
+     * differently depending on how it arrived. Returns the score so the upload
+     * path can seed its baseline, or null when `runId` was superseded while it
+     * waited (nothing was written: the caller must not treat that as a result).
+     *
+     * The one await in here comes FIRST and every state write comes after it in
+     * one synchronous stretch, so two runs can never leave half of each on screen.
+     */
+    const processAnalysisResponse = async (
+        data: any,
+        ctx: { files: number; screenshots: number; origin: 'upload' | 'web_audit' },
+        runId: number,
+    ): Promise<{ score: StatementScore | null } | null> => {
+        // Fetch user's set monthly income from profile
+        const { data: profile } = await supabase
+            .from('profiles')
+            .select('monthly_income, income_sources, living_situation')
+            .eq('id', user!.id)
+            .single();
+        // Another run began while the profile was on the wire: its result is the
+        // one to show, this one says nothing.
+        if (!analysisRuns.isActive(runId)) return null;
+
+        // Snapshot the server payload BEFORE any local reshaping below,
+        // so the score is pure arithmetic over what the server said:
+        // identical analysis + identical income → identical score, on
+        // every surface (onboarding finale included).
+        const rawAnalysis = data.analysis as StatementAnalysisLike;
+        const now = new Date();
+        const subs: SubscriptionMatch[] = (data.analysis.subscriptions || []).map((s: any) => {
+            const base = {
+                name: s.name,
+                amount: Number.isFinite(Number(s.amount)) ? Number(s.amount) : 0,
+                frequency: s.frequency,
+                last_transaction_date: s.last_transaction_date ?? null,
+                next_due_date: s.next_due_date ?? null,
+                billing_day: typeof s.billing_day === 'number' ? s.billing_day : null,
+                duplicate_count: typeof s.duplicate_count === 'number' ? s.duplicate_count : null,
+                // Server says it could NOT confirm recurrence (usually a
+                // short window). Additive field — an older function build
+                // omits it, which reads as "confirmed" and behaves exactly
+                // as before.
+                provisional: s.provisional === true,
+            };
+            // Resolve the real next-billing date up front so the review
+            // sheet can show it (and the already-passed prompt) instead of
+            // computing it silently at Apply time.
+            const schedule = resolveBillingSchedule(base, now);
+            return {
+                ...base,
+                billingDay: schedule.billingDay,
+                nextBillingDate: schedule.nextBillingDate,
+                alreadyPassedThisPeriod: schedule.alreadyPassedThisPeriod,
+                lastOccurrenceDate: schedule.lastOccurrenceDate,
+                includePassedCharge: false,
+                // An unconfirmed match is opt-IN: we never quietly add a
+                // recurring payment we aren't sure recurs.
+                keep: !base.provisional,
+                // The analysis response has no per-file attribution, so a
+                // paying account is only known when every uploaded
+                // statement maps to the same one — resolved at apply time.
+                sourceAccountId: null,
+            };
+        }).filter((sub: SubscriptionMatch) => Number.isFinite(sub.amount) && sub.amount > 0);
+        setSubscriptions(subs);
+
+        // Flag duplicate recurring subscriptions — within this statement
+        // and against what the user already tracks — with a heads-up.
+        void runDuplicateCheck(subs, runId);
+
+        // Recent Activity backfill offer. `itemized_transactions` is an
+        // additive server field — an older function build simply omits
+        // it, which lands here as an empty list (no offer, no error).
+        // Below the threshold we say so plainly rather than offering a
+        // "history" made of three rows.
+        const lines = normalizeItemizedLines(data.analysis.itemized_transactions);
+        setItemizedLines(lines);
+        setBackfillStatus(lines.length >= BACKFILL_MIN_LINES ? 'offer' : 'thin');
+
+        const userMonthlyIncome = Number(profile?.monthly_income) || 0;
+        const aiIncomeEstimate = Number(data.analysis.monthly_income_estimate) || 0;
+        // Use the user's set income if available, otherwise use AI estimate
+        const effectiveIncome = userMonthlyIncome > 0 ? userMonthlyIncome : aiIncomeEstimate;
+
+        // Ground the server's per-category figures into a budget that
+        // actually helps instead of mirroring spend: keep essentials,
+        // trim discretionary toward a ~15% savings floor, and fit it to
+        // income (lib/spendingAudit.buildBudgetFromAudit). The raw server
+        // budget == current spend, which leaves every category at ~100%
+        // with no headroom and permanent over-budget warnings. This
+        // grounded budget is BOTH previewed here and persisted on Apply,
+        // so the review sheet and the saved budget always match.
+        const rawBudget = data.analysis.suggested_budget;
+        let budget: BudgetLimits = rawBudget || null;
+        if (rawBudget) {
+            const averages = (['needs', 'wants', 'savings'] as const).flatMap((bucket) =>
+                Object.entries(rawBudget[bucket]?.categories || {}).map(([category, amount]) => ({
+                    category,
+                    monthly_average: roundMoney(Number(amount) || 0, currencyCode),
+                })),
+            );
+            const audit = auditFromCategoryAverages(averages, { income: effectiveIncome });
+            // Recurring charges the statement confirmed are a floor, as in
+            // Edit Budget: the plan can't be cheaper than bills on their way.
+            const confirmedSubsMonthly = subscriptionsMonthlyTotal(subs.filter((s) => !s.provisional));
+            budget = stashBudgetToBuckets(
+                buildBudgetFromAudit(audit, {
+                    currencySymbol,
+                    currencyCode,
+                    committedMonthly: confirmedSubsMonthly > 0 ? { Subscriptions: confirmedSubsMonthly } : undefined,
+                }),
+                currencyCode,
+            );
+        }
+
+        // ONE scoring function, shared with the onboarding finale, so
+        // the same statement cannot score differently on the two
+        // surfaces. The duplicate penalty comes from the STATEMENT
+        // (`duplicate_count`), not from the account's existing
+        // subscriptions — the banner above still compares against the
+        // account, but a score that moved because the database changed
+        // while the statement didn't is exactly the "different score,
+        // same file" complaint. Income falls back to undefined rather
+        // than 0, so the savings pillar goes dashed instead of scoring
+        // against a number we don't have.
+        const score = statementScoreFromAnalysis(rawAnalysis, {
+            studentContext: profile?.income_sources?.includes('student_loan') || profile?.living_situation === 'Student Housing',
+            income: effectiveIncome > 0 ? effectiveIncome : undefined,
+            currencySymbol,
+            currencyCode,
+        });
+
+        setSuggestedBudget(budget);
+        setStatementScore(score);
+        setScoreEvidence({
+            monthsCovered: Number(rawAnalysis.months_covered) || null,
+            transactionCount: Number(rawAnalysis.transaction_count) || null,
+            accountCount: Number(rawAnalysis.account_count) || null,
+        });
+        setInsights(data.analysis.insights || []);
+        setWarnings(data.analysis.warnings || []);
+        setMonthlyIncomeEstimate(effectiveIncome > 0 ? effectiveIncome : aiIncomeEstimate);
+        setExpandedBucket(null);
+
+        // What the batch actually covered. Additive server field — absent
+        // on an older build, which simply renders no chip.
+        // Balance reconciliation — top-level response field, additive.
+        // Absent on an older function build, which renders no row.
+        const rawReconciliation = (data as { reconciliation?: unknown })?.reconciliation
+            ?? (data.analysis as { reconciliation?: unknown })?.reconciliation;
+        setReconciliation(
+            rawReconciliation && typeof rawReconciliation === 'object'
+                ? (rawReconciliation as StatementReconciliation)
+                : null,
+        );
+
+        const range = (data.analysis as any).date_range;
+        const hadScreenshots = ctx.screenshots > 0;
+        if (range && typeof range.from === 'string' && typeof range.to === 'string') {
+            setCoverage({ from: range.from, to: range.to, fromScreenshots: hadScreenshots });
+        }
+
+        if (ctx.origin === 'upload') {
+            track('statement_scan_completed', {
+                files: ctx.files,
+                screenshots: ctx.screenshots,
+                months_covered: Number(rawAnalysis.months_covered) || 0,
+                transaction_count: Number(rawAnalysis.transaction_count) || 0,
+            });
+        }
+        setWebAuditOrigin(ctx.origin === 'web_audit');
+
+        return { score };
+    };
+
+    /**
+     * Show a website money check (stashai.co.uk) exactly as a fresh scan would
+     * show it: same processing, same score, same budget, same Recent Activity
+     * offer, same apply step and the same Pro sheet where there is one. What it
+     * never does is upload anything, call analyze-bank-statement or spend one of
+     * the account's scans: the analysis was made on the website. Only the
+     * first-score baseline is seeded (once), because this IS their first score;
+     * the scan counter is left alone.
+     *
+     * Two rules about the pending code (lib/webAudit.ts): it is spent only once
+     * the shared processing has succeeded (a failure keeps it, so the next
+     * launch retries), and an audit in another currency than this account's is
+     * never processed at all. The website always saves GBP and its amounts are
+     * bare numbers, so under a different currency they would be scored and
+     * saved as that currency. That is checked against the same `currencyCode`
+     * the score is computed with, and is terminal: retrying cannot change it.
+     *
+     * A third: it is spent only by the run whose result is the one showing. The
+     * audit is its own run (analysisRuns), and a run that was superseded before
+     * it landed (a newer link, or an upload started meanwhile) says nothing and
+     * spends nothing, so its code stays for the next cold start.
+     */
+    const loadWebAuditAnalysis = async (audit: ClaimedWebAudit) => {
+        if (!user) return;
+        const mismatch = webAuditCurrencyMismatch(audit.payload, currencyCode);
+        if (mismatch) {
+            // This link is the newest: an older audit still loading must not land
+            // (or acknowledge) underneath the notice that says this one was refused.
+            analysisRuns.begin();
+            setWebAuditMismatch(mismatch);
+            void discardWebAudit(audit.code);
+            return;
+        }
+        const runId = analysisRuns.begin();
+        try {
+            const { firstScoreKey } = await beginAnalysisRun(runId);
+            if (!analysisRuns.isActive(runId)) return;
+            const processed = await processAnalysisResponse(responseFromWebAuditPayload(audit.payload), {
+                files: 0,
+                screenshots: 0,
+                origin: 'web_audit',
+            }, runId);
+            if (!processed || !analysisRuns.isActive(runId)) return;
+            // Shown exactly as a scan would show it: the audit is spent.
+            void acknowledgeWebAuditLoaded(audit.code);
+            if (firstScoreKey && processed.score) {
+                try {
+                    const existing = await AsyncStorage.getItem(firstScoreKey);
+                    if (existing == null) await AsyncStorage.setItem(firstScoreKey, String(processed.score.score));
+                } catch {
+                    // Non-critical: no baseline just means no delta chip.
+                }
+            }
+            if (analysisRuns.isActive(runId)) setExpandWhenReady(true);
+        } catch (error) {
+            if (!analysisRuns.isActive(runId)) return;
+            if (__DEV__) console.warn('[Import] web audit load failed:', error);
+            Alert.alert('Analysis Failed', 'There was an error analyzing your statements.');
+        }
+    };
+
+    // Pick up an audit handed over by lib/webAuditNavigation: on mount, and
+    // again whenever one arrives while this tab is already mounted (tab screens
+    // stay mounted, so a second open must not need a remount). Not while the Pro
+    // check still has the screen on its spinner: the handoff simply waits (it is
+    // held for a couple of minutes), so a duplicate-subscription alert never
+    // lands over a spinner and the results sheet exists when it is asked to
+    // open. Nor before the account's currency has been read: it reads as GBP
+    // until then, which would let a non-GBP account's check through the
+    // currency guard. Nor while an upload is analysing: the two would fill the
+    // same state, so the handoff stays where it is (not taken) and handleAnalyse
+    // looks again through takeWebAuditRef once the upload has ended. The audit
+    // must have been claimed by the account showing it (takeWebAuditForAccount).
+    // The subscription reads the latest closure through a ref.
+    const loadWebAuditRef = useRef(loadWebAuditAnalysis);
+    loadWebAuditRef.current = loadWebAuditAnalysis;
+    useEffect(() => {
+        if (!acceptWebAudit || !user?.id || loadingPro || currencyLoading) return;
+        const take = () => {
+            if (!analysisRuns.canStartWebAudit()) return;
+            const heldId = peekWebAuditHandoffId();
+            if (heldId !== null && heldId === leftForFreshScanRef.current) return;
+            // Only this account's own audit: one claimed under another account
+            // is dropped (its pending code stays), never shown here.
+            const audit = takeWebAuditForAccount(user.id);
+            if (audit) void loadWebAuditRef.current(audit);
+        };
+        takeWebAuditRef.current = take;
+        take();
+        const unsubscribe = subscribeWebAuditHandoff(take);
+        return () => {
+            if (takeWebAuditRef.current === take) takeWebAuditRef.current = null;
+            unsubscribe();
+        };
+    }, [acceptWebAudit, user?.id, loadingPro, currencyLoading, analysisRuns]);
+
+    // The results sheet only exists once the Pro check has let the screen
+    // render, so a freshly loaded audit opens it then, after the sheet has laid out.
+    useEffect(() => {
+        if (!expandWhenReady || loadingPro) return;
+        const timer = setTimeout(() => {
+            reviewSheetRef.current?.expand();
+            setExpandWhenReady(false);
+        }, 350);
+        return () => clearTimeout(timer);
+    }, [expandWhenReady, loadingPro]);
+
+    /**
+     * One upload at a time, reserved from the tap on Analyse (before the live
+     * Pro check, which is a network call) until it has fully ended, whichever way
+     * it ends. A website audit that arrives meanwhile is not taken (see the
+     * handoff effect) and stays held. When the upload ends:
+     *  - it failed or produced nothing: the screen has no result, so the held
+     *    audit is looked for again here and lands on its own;
+     *  - it produced a result: that result is what the person is looking at and
+     *    it is kept. The held audit is left alone (leftForFreshScanRef) and its
+     *    code stays pending: a fresh Money Scan or the next cold start loads it.
+     */
+    const handleAnalyse = async () => {
+        if (!analysisRuns.reserveUpload()) return;
+        uploadProducedResultRef.current = false;
+        try {
+            await analyseStatements();
+        } finally {
+            analysisRuns.releaseUpload();
+            if (uploadProducedResultRef.current) leftForFreshScanRef.current = peekWebAuditHandoffId();
+            else takeWebAuditRef.current?.();
+        }
+    };
+
+    const analyseStatements = async () => {
+        // Live Pro check — kept for the UI's own copy, but it no longer gates:
+        // the server grants every user 3 free analyses and answers 402 after
+        // that, which is the ONE place the quota is decided.
+        const { isPro: liveIsPro } = await getSubscriptionStatus({ forceSync: true });
+        setIsPro(liveIsPro);
+        if (uploadedFiles.length === 0 && screenshots.length === 0) {
+            Alert.alert('Nothing to analyse', 'Add a few screenshots of your transactions, or a CSV/PDF statement.');
+            return;
+        }
+
+        track('statement_scan_started', { files: uploadedFiles.length, screenshots: screenshots.length });
+
+        setIsAnalyzing(true);
+        const runId = analysisRuns.begin();
+        const { scanCountKey, firstScoreKey } = await beginAnalysisRun(runId);
 
         try {
+            if (!analysisRuns.isActive(runId)) return;
             // Separate PDFs from text files
             const fileTexts: string[] = [];
             const filePdfs: string[] = []; // base64 encoded
@@ -638,6 +1019,10 @@ export function BankImportScreen() {
                 },
             });
 
+            // A newer run took the screen while this one was on the wire: its
+            // answer is not the one showing, so it raises nothing and changes nothing.
+            if (!analysisRuns.isActive(runId)) return;
+
             if (error) {
                 console.error('Edge Function Error:', error);
                 const parsedError = await parseFunctionInvokeError(error, {
@@ -671,158 +1056,14 @@ export function BankImportScreen() {
             }
 
             if (data?.analysis) {
-                // Snapshot the server payload BEFORE any local reshaping below,
-                // so the score is pure arithmetic over what the server said:
-                // identical analysis + identical income → identical score, on
-                // every surface (onboarding finale included).
-                const rawAnalysis = data.analysis as StatementAnalysisLike;
-                const now = new Date();
-                const subs: SubscriptionMatch[] = (data.analysis.subscriptions || []).map((s: any) => {
-                    const base = {
-                        name: s.name,
-                        amount: Number.isFinite(Number(s.amount)) ? Number(s.amount) : 0,
-                        frequency: s.frequency,
-                        last_transaction_date: s.last_transaction_date ?? null,
-                        next_due_date: s.next_due_date ?? null,
-                        billing_day: typeof s.billing_day === 'number' ? s.billing_day : null,
-                        duplicate_count: typeof s.duplicate_count === 'number' ? s.duplicate_count : null,
-                        // Server says it could NOT confirm recurrence (usually a
-                        // short window). Additive field — an older function build
-                        // omits it, which reads as "confirmed" and behaves exactly
-                        // as before.
-                        provisional: s.provisional === true,
-                    };
-                    // Resolve the real next-billing date up front so the review
-                    // sheet can show it (and the already-passed prompt) instead of
-                    // computing it silently at Apply time.
-                    const schedule = resolveBillingSchedule(base, now);
-                    return {
-                        ...base,
-                        billingDay: schedule.billingDay,
-                        nextBillingDate: schedule.nextBillingDate,
-                        alreadyPassedThisPeriod: schedule.alreadyPassedThisPeriod,
-                        lastOccurrenceDate: schedule.lastOccurrenceDate,
-                        includePassedCharge: false,
-                        // An unconfirmed match is opt-IN: we never quietly add a
-                        // recurring payment we aren't sure recurs.
-                        keep: !base.provisional,
-                        // The analysis response has no per-file attribution, so a
-                        // paying account is only known when every uploaded
-                        // statement maps to the same one — resolved at apply time.
-                        sourceAccountId: null,
-                    };
-                }).filter((sub: SubscriptionMatch) => Number.isFinite(sub.amount) && sub.amount > 0);
-                setSubscriptions(subs);
-
-                // Flag duplicate recurring subscriptions — within this statement
-                // and against what the user already tracks — with a heads-up.
-                void runDuplicateCheck(subs);
-
-                // Recent Activity backfill offer. `itemized_transactions` is an
-                // additive server field — an older function build simply omits
-                // it, which lands here as an empty list (no offer, no error).
-                // Below the threshold we say so plainly rather than offering a
-                // "history" made of three rows.
-                const lines = normalizeItemizedLines(data.analysis.itemized_transactions);
-                setItemizedLines(lines);
-                setBackfillStatus(lines.length >= BACKFILL_MIN_LINES ? 'offer' : 'thin');
-
-                // Fetch user's set monthly income from profile
-                const { data: profile } = await supabase
-                    .from('profiles')
-                    .select('monthly_income, income_sources, living_situation')
-                    .eq('id', user!.id)
-                    .single();
-
-                const userMonthlyIncome = Number(profile?.monthly_income) || 0;
-                const aiIncomeEstimate = Number(data.analysis.monthly_income_estimate) || 0;
-                // Use the user's set income if available, otherwise use AI estimate
-                const effectiveIncome = userMonthlyIncome > 0 ? userMonthlyIncome : aiIncomeEstimate;
-
-                // Ground the server's per-category figures into a budget that
-                // actually helps instead of mirroring spend: keep essentials,
-                // trim discretionary toward a ~15% savings floor, and fit it to
-                // income (lib/spendingAudit.buildBudgetFromAudit). The raw server
-                // budget == current spend, which leaves every category at ~100%
-                // with no headroom and permanent over-budget warnings. This
-                // grounded budget is BOTH previewed here and persisted on Apply,
-                // so the review sheet and the saved budget always match.
-                const rawBudget = data.analysis.suggested_budget;
-                let budget: BudgetLimits = rawBudget || null;
-                if (rawBudget) {
-                    const averages = (['needs', 'wants', 'savings'] as const).flatMap((bucket) =>
-                        Object.entries(rawBudget[bucket]?.categories || {}).map(([category, amount]) => ({
-                            category,
-                            monthly_average: roundMoney(Number(amount) || 0, currencyCode),
-                        })),
-                    );
-                    const audit = auditFromCategoryAverages(averages, { income: effectiveIncome });
-                    // Recurring charges the statement confirmed are a floor, as in
-                    // Edit Budget: the plan can't be cheaper than bills on their way.
-                    const confirmedSubsMonthly = subscriptionsMonthlyTotal(subs.filter((s) => !s.provisional));
-                    budget = stashBudgetToBuckets(
-                        buildBudgetFromAudit(audit, {
-                            currencySymbol,
-                            currencyCode,
-                            committedMonthly: confirmedSubsMonthly > 0 ? { Subscriptions: confirmedSubsMonthly } : undefined,
-                        }),
-                        currencyCode,
-                    );
-                }
-
-                // ONE scoring function, shared with the onboarding finale, so
-                // the same statement cannot score differently on the two
-                // surfaces. The duplicate penalty comes from the STATEMENT
-                // (`duplicate_count`), not from the account's existing
-                // subscriptions — the banner above still compares against the
-                // account, but a score that moved because the database changed
-                // while the statement didn't is exactly the "different score,
-                // same file" complaint. Income falls back to undefined rather
-                // than 0, so the savings pillar goes dashed instead of scoring
-                // against a number we don't have.
-                const score = statementScoreFromAnalysis(rawAnalysis, {
-                    studentContext: profile?.income_sources?.includes('student_loan') || profile?.living_situation === 'Student Housing',
-                    income: effectiveIncome > 0 ? effectiveIncome : undefined,
-                    currencySymbol,
-                    currencyCode,
-                });
-
-                setSuggestedBudget(budget);
-                setStatementScore(score);
-                setScoreEvidence({
-                    monthsCovered: Number(rawAnalysis.months_covered) || null,
-                    transactionCount: Number(rawAnalysis.transaction_count) || null,
-                    accountCount: Number(rawAnalysis.account_count) || null,
-                });
-                setInsights(data.analysis.insights || []);
-                setWarnings(data.analysis.warnings || []);
-                setMonthlyIncomeEstimate(effectiveIncome > 0 ? effectiveIncome : aiIncomeEstimate);
-                setExpandedBucket(null);
-
-                // What the batch actually covered. Additive server field — absent
-                // on an older build, which simply renders no chip.
-                // Balance reconciliation — top-level response field, additive.
-                // Absent on an older function build, which renders no row.
-                const rawReconciliation = (data as { reconciliation?: unknown })?.reconciliation
-                    ?? (data.analysis as { reconciliation?: unknown })?.reconciliation;
-                setReconciliation(
-                    rawReconciliation && typeof rawReconciliation === 'object'
-                        ? (rawReconciliation as StatementReconciliation)
-                        : null,
-                );
-
-                const range = (data.analysis as any).date_range;
-                const hadScreenshots = screenshots.length > 0;
-                if (range && typeof range.from === 'string' && typeof range.to === 'string') {
-                    setCoverage({ from: range.from, to: range.to, fromScreenshots: hadScreenshots });
-                }
-
-                track('statement_scan_completed', {
+                const processed = await processAnalysisResponse(data, {
                     files: uploadedFiles.length,
                     screenshots: screenshots.length,
-                    months_covered: Number(rawAnalysis.months_covered) || 0,
-                    transaction_count: Number(rawAnalysis.transaction_count) || 0,
-                });
+                    origin: 'upload',
+                }, runId);
+                if (!processed) return;
+                uploadProducedResultRef.current = true;
+                const { score } = processed;
 
                 // Screenshots are memory-only — drop them (and the picker's
                 // cache copies) the moment the analysis they were picked for
@@ -857,6 +1098,7 @@ export function BankImportScreen() {
             }
 
         } catch (error: any) {
+            if (!analysisRuns.isActive(runId)) return;
             console.error('Analysis Error:', error);
             const parsedError = await parseFunctionInvokeError(error, {
                 defaultMessage: 'Failed to analyse the statements.',
@@ -922,7 +1164,7 @@ export function BankImportScreen() {
      * user's already-tracked subscriptions, then surface a heads-up popup. The
      * persistent banner in the review sheet keeps the detail visible.
      */
-    const runDuplicateCheck = async (subs: SubscriptionMatch[]) => {
+    const runDuplicateCheck = async (subs: SubscriptionMatch[], runId: number) => {
         try {
             let existing: { merchant?: string | null; name?: string | null; amount: number; frequency?: string | null }[] = [];
             if (user) {
@@ -937,6 +1179,9 @@ export function BankImportScreen() {
                     frequency: r.cycle,
                 }));
             }
+            // A newer run owns the screen now: these bills are not the ones
+            // showing, so neither the groups nor the alert belong to it.
+            if (!analysisRuns.isActive(runId)) return;
 
             const groups = collectImportDuplicates(
                 subs.map(s => ({
@@ -1559,6 +1804,20 @@ export function BankImportScreen() {
                     <Text style={styles.subtitle}>Two minutes. No bank login needed.</Text>
                 </View>
 
+                {/* Where the results came from, and the way back to them once
+                    the sheet has been closed. Only for a website money check. */}
+                {webAuditOrigin && statementScore ? (
+                    <Pressable
+                        style={importStyles.webAuditRow}
+                        onPress={() => reviewSheetRef.current?.expand()}
+                        accessibilityRole="button"
+                        accessibilityLabel={translateUiString('From your money check on stashai.co.uk')}
+                    >
+                        <Text style={importStyles.webAuditRowText}>From your money check on stashai.co.uk</Text>
+                        <ChevronRight color="#10B981" size={16} />
+                    </Pressable>
+                ) : null}
+
                 <View style={styles.securityCallout}>
                     <Lock color="#10B981" size={16} />
                     <Text style={styles.securityCalloutText}>
@@ -1599,6 +1858,14 @@ export function BankImportScreen() {
                     </View>
                 ) : (
                     <>
+                        {webAuditMismatch ? (
+                            <Text style={importStyles.webAuditNotice} translate={false}>
+                                {fillWebAuditCurrencyLine(
+                                    translateUiString('This money check was in {0}, but your Stash uses {1}. Scan your statement here instead.'),
+                                    webAuditMismatch,
+                                )}
+                            </Text>
+                        ) : null}
                         {/* ── PRIMARY: screenshots straight from the banking app.
                             No export, no download, no desktop detour — this is
                             the path almost everyone can actually complete. ── */}
@@ -1780,6 +2047,9 @@ export function BankImportScreen() {
             >
                 <BottomSheetScrollView contentContainerStyle={styles.sheetContent}>
                     <Text style={styles.sheetTitle}>Here’s what we found</Text>
+                    {webAuditOrigin && (
+                        <Text style={importStyles.webAuditCaption}>From your money check on stashai.co.uk</Text>
+                    )}
 
                     {/* Coverage — how wide a window this read stands on, and
                         the one thing the user can do to widen it. Informational
@@ -2635,6 +2905,38 @@ const importStyles = StyleSheet.create({
         paddingHorizontal: 12,
         marginBottom: 16,
         gap: 4,
+    },
+    // One quiet line naming where a preloaded result came from; as a row it is
+    // also the way back to the results sheet once it has been closed.
+    webAuditRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 8,
+        minHeight: 44,
+        marginTop: -12,
+        marginBottom: 16,
+    },
+    webAuditRowText: {
+        flex: 1,
+        fontSize: 13,
+        color: '#10B981',
+        fontFamily: 'Inter_400Regular',
+    },
+    webAuditCaption: {
+        fontSize: 13,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_400Regular',
+        marginTop: -12,
+        marginBottom: 16,
+    },
+    // The one line when a website check was left out for being in another currency.
+    webAuditNotice: {
+        fontSize: 14,
+        lineHeight: 20,
+        color: '#E5E7EB',
+        fontFamily: 'Inter_400Regular',
+        marginBottom: 16,
     },
     coverageText: {
         fontSize: 13,

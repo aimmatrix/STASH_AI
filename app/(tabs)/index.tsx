@@ -12,7 +12,7 @@ import { useRouter, type Href } from 'expo-router';
 import { pushSolonCall } from '@/lib/solonCallRoute';
 import { AlertCircle, AlertTriangle, ChevronRight, Coins, CreditCard, FileText, Info, Lock, Pencil, Plus, ScanLine, SlidersHorizontal, Star, Target, Timer, TrendingUp, Upload, Wallet, WifiOff, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, AppState, DeviceEventEmitter, InteractionManager, Modal, RefreshControl, ScrollView, StyleSheet, type GestureResponderEvent, View } from 'react-native';
+import { AccessibilityInfo, Alert, AppState, DeviceEventEmitter, InteractionManager, Modal, RefreshControl, ScrollView, StyleSheet, type GestureResponderEvent, View } from 'react-native';
 // Reanimated drives the edit-mode widget layout/exit transitions per the idiom
 // already used in app/solon-call.tsx.
 import { useSharedValue } from 'react-native-reanimated';
@@ -77,6 +77,8 @@ import { SubscriptionToast } from '../../components/SubscriptionToast';
 import SwipeQueue from '../../components/SwipeQueue';
 import { dashboardTutorialSeenKey } from '../../lib/dashboardFirstVisit';
 import { PENDING_CHALLENGE_INVITE_KEY } from '../join-challenge/[code]';
+import { consumePendingWebAudit } from '../../lib/webAudit';
+import { openWebAuditInMoneyScan } from '../../lib/webAuditNavigation';
 import GetMoneyCard from '../../components/GetMoneyCard';
 import IncomeModeCatchUpCard from '../../components/IncomeModeCatchUpCard';
 import RunwayWidget from '../../components/RunwayWidget';
@@ -434,7 +436,7 @@ export default function DashboardScreen() {
   // tourVisibleRef/whatsNewVisibleRef so the survey never stacks on another modal.
   const [pmfVisible, setPmfVisible] = useState(false);
   const pmfVisibleRef = useRef(false);
-  const { user } = useAuth();
+  const { user, hasCompletedOnboarding } = useAuth();
   const { level: coachLevel, saving: coachSaving, setLevel: setCoachLevel } = useCoachIntensity(user?.id);
   // Quiet first days (D5): accounts under 72h get no tours, roast, coach-style,
   // auto weekly recap, bank-name sheet, shake prompt, giveaway or dashboard
@@ -714,6 +716,34 @@ export default function DashboardScreen() {
     })();
     return () => { cancelled = true; };
   }, [user?.id, router]);
+
+  // Open a website money check (stashai.co.uk) that is waiting for this
+  // account: the link was tapped signed out, the code was typed at sign-up, or
+  // a login/onboarding has just finished. Gated on an ONBOARDED real account,
+  // because this screen can mount for a moment before the auth guard sends a
+  // half-onboarded user back to onboarding, and Money Scan must never open
+  // over onboarding. After onboarding completes, its replace('/(tabs)') mounts
+  // this screen, so this is also "the moment onboarding is done". With nothing
+  // pending it reads one storage key and stops; a claim already running (the
+  // /web-audit/<code> route) wins, and a code already handed to Money Scan this
+  // session is not handed over again (the pending code stays until Money Scan
+  // has loaded it), so it can never open twice or loop when this effect re-runs.
+  // Keyed on the id and the flag, never the user object.
+  const realUserId = user && user.is_anonymous !== true ? user.id : null;
+  useEffect(() => {
+    if (!realUserId || hasCompletedOnboarding !== true) return;
+    void consumePendingWebAudit({ open: (audit) => openWebAuditInMoneyScan(audit, 'push') })
+      .then((outcome) => {
+        // A mistyped or expired code was the student's own input: say so once.
+        if (outcome.kind === 'not_found') {
+          Alert.alert(
+            translateUiString("We couldn't find that money check"),
+            translateUiString('It may have expired (they last 7 days), or the link was cut short. Run it again at stashai.co.uk.'),
+          );
+        }
+      })
+      .catch(() => { /* a missed handoff is retried on the next launch */ });
+  }, [realUserId, hasCompletedOnboarding]);
 
   // Cold-start hydration — render last-known cashflow/net-worth from
   // AsyncStorage immediately (if within 24h) so a fresh app launch doesn't

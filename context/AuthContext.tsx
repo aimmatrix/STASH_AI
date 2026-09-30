@@ -22,6 +22,7 @@ import { resetCoachIntensityStore } from '../hooks/useCoachIntensity';
 import { resetSolonCharacterStore } from '../hooks/useSolonCharacter';
 import { invalidate as invalidateSWRCache } from '../lib/cache/persistentCache';
 import { clearWidgetSnapshot } from '../lib/widgetSnapshot';
+import { resetWebAuditSessionState } from '../lib/webAudit';
 import { hasSignedInBefore, markSignedIn } from '../lib/deviceHistory';
 import { decideAuthRoute, isAlreadyAt, type AnonLanding } from '../lib/authRoute';
 import { clearDraft, claimDraft } from '../lib/onboardingDraft';
@@ -156,6 +157,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // Whether the last session applied was anonymous. SIGNED_OUT arrives with a
     // null session, so this is the only record of what is being signed out.
     const lastSessionAnonymousRef = useRef(false);
+    // The id of the account the last applied session belonged to (null = none).
+    // Keyed on the id, never the user object: that is re-issued on every token
+    // refresh, and only a different account (or signing out) resets anything.
+    const lastSessionUserIdRef = useRef<string | null>(null);
 
     const retrySessionCheck = useCallback(() => {
         setSessionCheckTimedOut(false);
@@ -296,6 +301,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             // Read by the SIGNED_OUT handler, which runs before this call
             // clears it: it still describes the session being signed out.
             lastSessionAnonymousRef.current = nextUser?.is_anonymous === true;
+            const nextUserId = nextUser?.id ?? null;
+            if (lastSessionUserIdRef.current !== nextUserId) {
+                lastSessionUserIdRef.current = nextUserId;
+                try {
+                    // A website money check waiting in memory for Money Scan
+                    // belongs to the account that claimed it (lib/webAudit): the
+                    // next account must never be handed it, nor inherit the
+                    // "already handed over" latch. The pending code is untouched.
+                    resetWebAuditSessionState();
+                } catch {
+                    // Non-critical in-memory cleanup.
+                }
+            }
             setSession(nextSession);
             setUser(nextUser);
             setSessionCheckTimedOut(!!options.timedOut);

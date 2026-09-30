@@ -862,6 +862,17 @@ export const Analytics = {
   // 2026-09-17 — the funnel is blind in between.)
   referralCodeEntered: (props: { valid: boolean; kind?: 'referral' | 'goal' | 'split' }) =>
     track('referral_code_entered', props),
+  // The stashai.co.uk money check -> app handoff (lib/webAudit.ts). One event,
+  // one `stage`, never the code itself (whoever holds it can read the audit):
+  //   captured         a link or typed code was stored as pending (`via`)
+  //   prefill_offered  onboarding showed the found payments for review
+  //   prefill_added    the student added them to the plan
+  //   opened           a real account claimed it and Money Scan opened with it
+  //   not_found        the code was expired or mistyped
+  webAudit: (props: {
+    stage: 'captured' | 'prefill_offered' | 'prefill_added' | 'opened' | 'not_found';
+    via?: 'link' | 'typed';
+  }) => track('web_audit_handoff', props),
   // A creator promo code (e.g. JSMCC) was redeemed: 'pending' until the promo
   // period starts, 'confirmed' once it is live. Added 2026-09-23.
   creatorCodeRedeemed: (props: { code: string; status: 'pending' | 'confirmed' }) =>

@@ -57,6 +57,12 @@ export interface ScanSheetProps {
     endDate: string;
     formatDayMonth: (iso: string) => string;
     onAddSelected: () => void;
+    /**
+     * One quiet line under the title, already translated, saying where the rows
+     * came from when it was not an upload the student just made ("From your
+     * money check on stashai.co.uk").
+     */
+    sourceLine?: string | null;
 }
 
 export function ScanSheet({
@@ -76,6 +82,7 @@ export function ScanSheet({
     endDate,
     formatDayMonth,
     onAddSelected,
+    sourceLine,
 }: ScanSheetProps) {
     if (phase === 'scanning') {
         return (
@@ -131,6 +138,8 @@ export function ScanSheet({
             onClose={onClose}
             title={tf('We found {count} regular payments', { '{count}': String(found.length) })}
         >
+            {sourceLine ? <Text style={p.meta} translate={false}>{sourceLine}</Text> : null}
+
             <Text style={p.label}>
                 Untick anything that&apos;s already paid or doesn&apos;t apply. Dates are the next time
                 each one is due.

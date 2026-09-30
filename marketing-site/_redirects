@@ -30,6 +30,11 @@
 /reset-password      /reset-password.html    200
 /reset-password/*    /reset-password.html    200
 
+# Website money check. /audit is the page; /audit/<CODE> is the same page in
+# hand-off mode (opens the audit in the app). Only /audit/* is in the AASA.
+/audit      /audit.html    200
+/audit/*    /audit.html    200
+
 # First-party legal pages.
 /privacy    /privacy/index.html    200
 /terms      /terms/index.html      200

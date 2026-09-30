@@ -12,6 +12,9 @@ import { safeGoBack } from '../../lib/navigation';
 // "Close" button around <BankImportScreen />), this route needs its own back
 // affordance. Adding the header here rather than inside BankImportScreen
 // keeps that modal usage untouched.
+//
+// This is also where a website money check lands (lib/webAuditNavigation):
+// `acceptWebAudit` lets this copy of Money Scan take the handed-over audit.
 export default function ImportTab() {
     return (
         <SafeAreaView style={styles.container} edges={['top']}>
@@ -20,7 +23,7 @@ export default function ImportTab() {
                     <ArrowLeft size={24} color="#FFFFFF" />
                 </Pressable>
             </View>
-            <BankImportScreen />
+            <BankImportScreen acceptWebAudit />
         </SafeAreaView>
     );
 }

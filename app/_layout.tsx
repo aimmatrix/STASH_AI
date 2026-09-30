@@ -21,6 +21,7 @@ import { presentGoalInviteCard } from '../lib/goalInviteStore';
 import { PENDING_INVITE_KEY } from './join-goal/[code]';
 import { PENDING_CHALLENGE_INVITE_KEY } from './join-challenge/[code]';
 import { parseInviteUrl } from '../lib/inviteLinks';
+import { getPendingWebAuditCode, parseWebAuditUrl, setPendingWebAuditCode } from '../lib/webAudit';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import 'react-native-reanimated';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -1289,6 +1290,26 @@ export default function RootLayout() {
             ? PENDING_CHALLENGE_INVITE_KEY
             : PENDING_INVITE_KEY;
         AsyncStorage.setItem(key, invite.code).catch(() => {});
+        return;
+      }
+
+      // Website money check: stashai://web-audit/<CODE> (the button on the
+      // page) and https://stashai.co.uk/audit/<CODE> (QR, email). Signed-out
+      // links are dropped by routing, so the code is stashed where it survives
+      // sign-up (like the invite keys above); a signed-in, onboarded account is
+      // taken to Money Scan by app/web-audit/[code].tsx, which expo-router
+      // navigates to on its own. A newer code replaces an older pending one.
+      const webAuditCode = parseWebAuditUrl(url);
+      if (webAuditCode) {
+        void (async () => {
+          try {
+            const alreadyPending = await getPendingWebAuditCode() === webAuditCode;
+            if (!(await setPendingWebAuditCode(webAuditCode)) || alreadyPending) return;
+            Analytics.webAudit({ stage: 'captured', via: 'link' });
+          } catch {
+            // A lost link is a missed handoff, never a crash.
+          }
+        })();
         return;
       }
 

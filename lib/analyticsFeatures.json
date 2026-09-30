@@ -318,6 +318,7 @@
     "share_profile_card_shared": "friends_challenges",
     "statement_backfill_accepted": "scanner",
     "statement_scan_completed": "scanner",
+    "web_audit_handoff": "scanner",
     "statement_scan_failed": "scanner",
     "statement_scan_started": "scanner",
     "statement_screenshots_added": "scanner",
@@ -646,6 +647,10 @@
     [
       "/upgrade",
       "pro_paywall"
+    ],
+    [
+      "/web-audit",
+      "scanner"
     ]
   ],
   "screensIgnored": [

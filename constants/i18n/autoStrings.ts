@@ -65,6 +65,7 @@ import { OPEN_BANKING_HIDE_TRANSLATIONS } from './openBankingHideStrings';
 import { WHISPER_TRANSLATIONS } from './whisperStrings';
 import { ATLAS_ACTION_TRANSLATIONS } from './atlasActionStrings';
 import { PRO_UPSELL_TRANSLATIONS } from './proUpsellStrings';
+import { WEB_AUDIT_TRANSLATIONS } from './webAuditStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -262,6 +263,10 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // the per-feature PRO_UPSELL_SHEETS title/body/fallback, and the
     // out-of-free-chats panel + "1 free chat left today" counter.
     Object.assign(table, PRO_UPSELL_TRANSLATIONS[code]);
+    // Website money check -> app handoff (2026-09-30): the "From your money
+    // check on stashai.co.uk" line, the save screen's code helper, and the
+    // /web-audit/<code> landing route's states.
+    Object.assign(table, WEB_AUDIT_TRANSLATIONS[code]);
     return table;
 }
 
