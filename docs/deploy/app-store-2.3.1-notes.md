@@ -19,6 +19,21 @@ Migration `20260930150000_web_audits` and the `analyze-bank-statement` change
 are NOT applied/deployed; the app's "Have a code?" handoff stays dormant until
 the web-audit runbook (`docs/deploy/web-audit-2026-09-30.md`) is run.
 
+Submitted build is **143** (bc070f42 + the buildNumber bump): 142 plus the
+Codex pass-2 fixes (web-audit claim bounded at 15 s, no Money Scan from a screen
+the person has left) and a date-pinned giveaway test. Build 142 exists on EAS
+but was never submitted.
+
+**Must fix before the website money check goes live** (Codex pass 3, the loop's
+last pass; unreachable until web-audit codes exist): if a split invite and a web
+audit are both pending when onboarding finishes, the dashboard's two handoff
+effects race; Money Scan can be pushed over the join-split screen after the
+split code was already erased, so closing the app from Money Scan loses the
+invite. Fix: serialise dashboard handoff destinations and keep each invite code
+until its join screen has handled it. Ship it (OTA) before the site step.
+Also open: `lib/webAudit` `consumeInFlight` stays latched for the session
+during a truly stalled claim (next cold start recovers).
+
 ## What's New in This Version
 
 ```
