@@ -283,3 +283,14 @@ export function friendsAlertCopy() {
         cancelRequest: t('Cancel request'),
     };
 }
+
+/** Home grid tile (components/dashboard/FriendsHomeSection.tsx). Whole
+ *  sentences per number, so each is one translatable key. */
+export function friendsHomeCardCopy() {
+    return {
+        friendCount: (n: number) => (n === 1 ? t('1 friend') : fill('{n} friends', { '{n}': String(n) })),
+        emptyBody: t('Split bills & share goals'),
+        requestCount: (n: number) =>
+            n === 1 ? t('1 friend request') : fill('{n} friend requests', { '{n}': String(n) }),
+    };
+}
