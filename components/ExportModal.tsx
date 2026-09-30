@@ -20,8 +20,8 @@ import { isForeignCurrencyRow, monthlyAmountOf, monthlyTotalInDisplayCurrency } 
 import { getSubscriptionStatus } from '../lib/subscription';
 import { supabase } from '../lib/supabase';
 import { resolveDisplayName } from '../lib/userDisplay';
-import { deriveLiquidCash, deriveSafeToSpend } from '../lib/safeToSpend';
-import { loadGoalReserveInputs } from '../lib/goalReserveLoader';
+import { computeSafeToSpend, loadSafeToSpendInputs } from '../lib/safeToSpendInputs';
+import { loadHeroFigure } from '../lib/heroFigureLoader';
 import { manualWalletFromProfile } from '../lib/walletMath';
 import { currencyMinorUnitFactor } from '../constants/Currencies';
 import { getPayCycle } from '../utils/payCycle';
@@ -93,6 +93,10 @@ export function ExportModal({ visible, onClose, currencySymbol }: ExportModalPro
             const now = new Date();
             const { from, to, label, titleLines } = getDateRange(selectedRange);
 
+            // select('*') carries last_credited_payday on a migrated DB and simply
+            // lacks it before (getPayCycle then uses the schedule alone), so no
+            // separate marker query is needed here. The engine figure below goes
+            // through loadSafeToSpendInputs, which reads the marker itself.
             const { data: profile, error: profileError } = await supabase
                 .from('profiles')
                 .select('*')
@@ -112,25 +116,15 @@ export function ExportModal({ visible, onClose, currencySymbol }: ExportModalPro
 
             const [
                 { data: rangeTx, error: txError },
-                { data: cycleTx },
                 { data: bankAccountsRaw },
-                { data: potsData },
                 { data: subsData },
             ] = await Promise.all([
                 rangeQuery,
-                supabase
-                    .from('transactions')
-                    // currency_code + bank_account_id let deriveSafeToSpend drop
-                    // foreign-currency linked-account spend (see homeCurrency).
-                    .select('amount, category, created_at, currency_code, bank_account_id')
-                    .eq('user_id', user.id)
-                    .gte('created_at', payCycle.cycleStart.toISOString()),
                 supabase
                     .from('bank_accounts')
                     .select('id, account_type, account_name, card_name, balance_minor, available_credit_minor, currency, account_number_last4, is_manual')
                     .eq('user_id', user.id)
                     .eq('is_hidden', false),
-                supabase.from('pots').select('amount_locked, goal_type').eq('user_id', user.id),
                 supabase
                     .from('subscriptions')
                     .select('*')
@@ -165,9 +159,6 @@ export function ExportModal({ visible, onClose, currencySymbol }: ExportModalPro
             const daysDiv = isStretch ? horizon : Math.max(1, payCycle.daysRemaining);
 
             const walletBalance = manualWalletFromProfile(profile);
-            const totalLocked = (potsData ?? [])
-                .filter(p => p.goal_type !== 'debt_payoff')
-                .reduce((s, p) => s + Number(p.amount_locked || 0), 0);
 
             type BankRow = {
                 account_type: string;
@@ -184,26 +175,25 @@ export function ExportModal({ visible, onClose, currencySymbol }: ExportModalPro
             const cash = bankRows.filter(a => a.account_type === 'TRANSACTION' || a.account_type === 'SAVINGS');
 
             const homeCurrency: string | null = (profile as any)?.currency_code || null;
-            const goalReserveInputs = await loadGoalReserveInputs(user.id);
-            const dailySafeToSpend = deriveSafeToSpend({
-                profile: profile as any,
-                transactions: cycleTx ?? [],
-                totalLocked,
-                walletBalance,
-                now,
-                homeCurrency,
-                subscriptions: (subsData ?? []) as any[],
-                liquidCash: deriveLiquidCash({
-                    profile: profile as any,
-                    cashAccounts: bankRows,
-                    homeCurrency,
-                }),
-                // Priority-weighted target reservation — the same goals and
-                // priorities the dashboard reserves for (lib/goalReserveLoader.ts),
-                // so this surface can never quote a different daily figure.
-                goals: goalReserveInputs.goals,
-                goalPriorityPrefs: goalReserveInputs.prefs,
-            }).safeToSpend;
+            // The shared loader fetches the engine's inputs exactly like the
+            // dashboard (full transaction columns, subscriptions with merchant,
+            // visible bank accounts, goals) — audit 2026-09-29 B1.
+            const stsInputs = await loadSafeToSpendInputs(supabase, user.id, { now });
+            const sts = computeSafeToSpend(stsInputs, now);
+            // The HERO's precedence (lib/heroFigure.ts): an active Runway outranks
+            // the budget figure, and a failed Runway read leaves the headline
+            // unknown (printed as a dash) rather than the budget number a Runway
+            // user would not recognise.
+            const { figure: heroFigure } = await loadHeroFigure(user.id, {
+                safeToSpend: sts.safeToSpend,
+                dailyAllowance: sts.dailyAllowance,
+                monthlyBudget: sts.monthlyBudget,
+                payCycleDaysRemaining: sts.payCycle.daysRemaining,
+                projectedTomorrowAllowance: sts.projectedTomorrowAllowance,
+            });
+            const dailySafeToSpend: number | null = heroFigure.source === 'unavailable'
+                ? null
+                : heroFigure.safeToSpend;
 
             // ── Accounts ledger (credit cards first, like the dashboard pager) ──
             const accounts: StatementAccount[] = [...cards, ...cash].map(acc => {
@@ -219,7 +209,9 @@ export function ExportModal({ visible, onClose, currencySymbol }: ExportModalPro
                     balance: (isCard ? -1 : 1) * Number(acc.balance_minor ?? 0) / factor,
                     // Credit cards get NO per-day figure: available credit is
                     // borrowing headroom, not a daily allowance (audit F2).
-                    dailySafeToSpend: isCard
+                    // Under a Runway (or an unavailable read) the hero shows no
+                    // per-account budget figures, so the statement prints none.
+                    dailySafeToSpend: isCard || heroFigure.source !== 'budget'
                         ? null
                         : Math.max(0, Number(acc.balance_minor ?? 0) / factor / daysDiv),
                 };

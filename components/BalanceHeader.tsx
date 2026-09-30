@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { ChevronDown, ChevronRight, Eye, EyeOff, Minus, Pencil, TrendingDown, TrendingUp } from 'lucide-react-native';
+import { ChevronDown, ChevronRight, Eye, EyeOff, Info, Minus, Pencil, TrendingDown, TrendingUp } from 'lucide-react-native';
 import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { accountPagerPages, disambiguateAccountLabels, MAIN_ACCOUNT_PAGE_ID } from '../lib/accountPagerPages';
 import { AccessibilityInfo, Animated, Easing, NativeScrollEvent, NativeSyntheticEvent, Platform, ScrollView, StyleSheet, View } from 'react-native';
@@ -14,6 +14,8 @@ import { refreshWidgetSnapshot } from '../lib/widgetSnapshot';
 import { RING_OVERDRAWN, heroRingColor, safeToSpendTone, useSafeToSpendColor } from '../lib/safeToSpendColor';
 import { HiddenAmount } from './HiddenAmount';
 import type { GoalReserveLine } from '../lib/goalReserve';
+import { allowanceTrend } from '../lib/allowanceTrend';
+import type { HeroZeroState } from '../lib/safeToSpendBreakdown';
 import { C, MONO } from './chat/chatTokens';
 
 // Re-exported for tests + widget parity (the source of truth is the lib).
@@ -205,7 +207,10 @@ interface BalanceHeaderProps {
     totalDebt?: number;
     /** Money sitting in Pots (goals) — rendered as the card's last row when > 0. */
     lockedInPots?: number;
-    yesterdaySafeToSpend?: number;
+    /** Yesterday's DAILY ALLOWANCE derived like-for-like (lib/safeToSpendTrend.ts),
+     *  compared against `dailyBudget` for the trend arrow. Leave undefined when
+     *  the hero shows a runway figure: there is nothing honest to compare. */
+    yesterdayAllowance?: number;
     isStretchMode?: boolean;
     stretchHorizonDays?: number;
     /** When set with 2+ entries, safe-to-spend becomes a horizontal pager. */
@@ -227,11 +232,24 @@ interface BalanceHeaderProps {
     /** Per-goal daily savings reservations from deriveSafeToSpend — used only
      *  to NAME the single-goal case in the footnote below the ring. */
     goalReserveLines?: GoalReserveLine[];
-    /** goalReserve.appliedPerDay — the reserve ACTUALLY taken off the
-     *  allowance after the cap. Summing goalReserveLines yields the REQUESTED
-     *  figure, which over-reports whenever the cap binds and would then
-     *  contradict the ring directly above. */
-    goalReservePerDay?: number | null;
+    /** The whole-cycle hold ACTUALLY taken out of the pool — resolved by
+     *  lib/heroGoalHold.ts resolveGoalHoldTotal from the same goals row the
+     *  "why this number" sheet shows, so a cash-limited user sees the cash hold,
+     *  not the budget one. Summing goalReserveLines would yield the REQUESTED
+     *  (pre-cap) figure and contradict the ring. The footnote states this total
+     *  ("holding £X until payday"), which stays true all cycle. null = no honest
+     *  cycle total (stretch mode, old-shape cache): the footnote hides. */
+    goalHoldTotal?: number | null;
+    /** Why the hero reads £0.00 (lib/safeToSpendBreakdown.heroZeroState). The
+     *  static kinds only; the spent-today note is derived live from the props
+     *  above so an offline-queued expense moves it. */
+    zeroState?: HeroZeroState | null;
+    /** Opens the "why this number" sheet. Omit when the hero shows a runway
+     *  figure (the sts breakdown would contradict it) — the caption is then
+     *  plain text, no info glyph. */
+    onExplainAllowance?: () => void;
+    /** Opens the budget-setting flow (the no-budget zero state). */
+    onSetBudget?: () => void;
     /** Rendered between the ring block and the wallet card — the dashboard's
      *  edit-mode colour swatches live here so they sit under the ring. */
     belowRing?: React.ReactNode;
@@ -294,7 +312,7 @@ const BalanceHeaderImpl = ({
     onOpenAccount,
     totalDebt = 0,
     lockedInPots,
-    yesterdaySafeToSpend,
+    yesterdayAllowance,
     isStretchMode,
     stretchHorizonDays = 30,
     safeToSpendPages,
@@ -305,7 +323,10 @@ const BalanceHeaderImpl = ({
     rightAction,
     ringRef,
     goalReserveLines,
-    goalReservePerDay,
+    goalHoldTotal,
+    zeroState,
+    onExplainAllowance,
+    onSetBudget,
     belowRing,
 }: BalanceHeaderProps) => {
     const [isBalanceHidden, setIsBalanceHidden] = useState(false);
@@ -344,20 +365,17 @@ const BalanceHeaderImpl = ({
         void refreshWidgetSnapshot();
     };
 
-    const prevAmount = yesterdaySafeToSpend ?? safeToSpend;
-    const diff = safeToSpend - prevAmount;
-
-    let TrendIcon = Minus;
-    let trendColor = '#888888';
-    if (diff > 0) {
-        TrendIcon = TrendingUp;
-        trendColor = '#10B981';
-    } else if (diff < 0) {
-        TrendIcon = TrendingDown;
-        trendColor = '#EF4444';
-    }
-
-    const showTrend = !pagerActive && !isStretchMode && yesterdaySafeToSpend !== undefined;
+    // Like-for-like (audit B7): today's daily ALLOWANCE against yesterday's, both
+    // from the same engine (lib/safeToSpendTrend.ts). The old arrow compared the
+    // amount LEFT today with a bare-formula yesterday, so it was permanently red
+    // for anyone with a goal or a cash cap. Wallet-only users only (the pager
+    // hides it), never stretch, never while a figure is unavailable.
+    const trend = !pagerActive && !isStretchMode && !allowanceUnavailable
+        ? allowanceTrend(dailyBudget ?? 0, yesterdayAllowance)
+        : null;
+    const TrendIcon = trend === 'up' ? TrendingUp : trend === 'down' ? TrendingDown : Minus;
+    const trendColor = trend === 'up' ? '#10B981' : trend === 'down' ? '#EF4444' : '#888888';
+    const showTrend = trend != null;
 
     // This is the NAMED wallet card, not the all-account net-worth tile.
     // Passing data.totalBalance here used to add unrelated bank/card balances
@@ -438,35 +456,50 @@ const BalanceHeaderImpl = ({
             if (p.isNegativeBalance) return RING_OVERDRAWN;
             return p.amount === 0 ? '#9CA3AF' : '#E8EDF4';
         }
-        return totalTextColor(p.amount, dailyBudget ?? 0, okTone.text);
+        return amountColorFor(p.amount);
     };
 
     // Full spoken description of a page (audit F14): VoiceOver/TalkBack users
     // previously heard a bare number with no metric, context or units.
     const pageA11yLabel = (p: SafeToSpendPage, idx: number): string => {
-        const position = pages && pages.length > 1 ? `, page ${idx + 1} of ${pages.length}` : '';
-        if (isBalanceHidden) return `${p.label}, balance hidden${position}`;
+        // Template-literal labels never matched a translation key (audit B12):
+        // translate the whole template, then substitute. {label} goes LAST so an
+        // account named "{amount}" can never be substituted into.
+        const say = (template: string, vars: Record<string, string> = {}) =>
+            fillTokens(translateUiString(template), { ...vars, '{label}': p.label });
+        const position = pages && pages.length > 1
+            ? fillTokens(translateUiString(', page {n} of {total}'), { '{n}': String(idx + 1), '{total}': String(pages.length) })
+            : '';
+        if (isBalanceHidden) return `${say('{label}, balance hidden')}${position}`;
         if (p.kind === 'account') {
             const amountSpoken = p.isNegativeBalance
                 ? formatMoneyAnyCurrency(p.balanceMajor ?? 0, p.currency)
                 : formatMoneyAnyCurrency(p.amount, p.currency);
             if (p.accountType === 'CREDIT_CARD') {
                 return p.isNegativeBalance
-                    ? `${p.label}, over limit by ${amountSpoken}${position}`
-                    : `${p.label}, available credit ${amountSpoken} — borrowing capacity, not money you can spend${position}`;
+                    ? `${say('{label}, over limit by {amount}', { '{amount}': amountSpoken })}${position}`
+                    : `${say('{label}, available credit {amount} — borrowing capacity, not money you can spend', { '{amount}': amountSpoken })}${position}`;
             }
             if (p.accountType === 'SAVINGS' && !p.isNegativeBalance) {
-                return `${p.label}, savings balance ${formatMoneyAnyCurrency(p.balanceMajor ?? p.amount, p.currency)}${position}`;
+                return `${say('{label}, savings balance {amount}', { '{amount}': formatMoneyAnyCurrency(p.balanceMajor ?? p.amount, p.currency) })}${position}`;
             }
-            return p.isNegativeBalance
-                ? `${p.label}, overdrawn by ${amountSpoken}${position}`
-                : `${p.label}, ${amountSpoken} per day, balance spread over ${p.spreadDays ?? 1} remaining day${(p.spreadDays ?? 1) === 1 ? '' : 's'}${position}`;
+            if (p.isNegativeBalance) {
+                return `${say('{label}, overdrawn by {amount}', { '{amount}': amountSpoken })}${position}`;
+            }
+            const spreadDays = p.spreadDays ?? 1;
+            return `${spreadDays === 1
+                ? say('{label}, {amount} per day, balance spread over 1 remaining day', { '{amount}': amountSpoken })
+                : say('{label}, {amount} per day, balance spread over {days} remaining days', { '{amount}': amountSpoken, '{days}': String(spreadDays) })}${position}`;
         }
         const amountSpoken = formatMoney(p.amount, currencyCode as CurrencyCode);
-        const ofAllowance = (dailyBudget ?? 0) > 0
-            ? ` of ${formatMoney(dailyBudget as number, currencyCode as CurrencyCode)} daily limit`
-            : '';
-        return `${isStretchMode ? 'Stretch per day' : 'Daily safe to spend'}, ${amountSpoken}${ofAllowance}${position}`;
+        const withLimit = (dailyBudget ?? 0) > 0;
+        const template = isStretchMode
+            ? (withLimit ? 'Stretch per day, {amount} of {limit} daily limit' : 'Stretch per day, {amount}')
+            : (withLimit ? 'Daily safe to spend, {amount} of {limit} daily limit' : 'Daily safe to spend, {amount}');
+        return `${fillTokens(translateUiString(template), {
+            '{amount}': amountSpoken,
+            '{limit}': withLimit ? formatMoney(dailyBudget as number, currencyCode as CurrencyCode) : '',
+        })}${position}`;
     };
 
     const updatePageFromOffset = (offsetX: number) => {
@@ -552,6 +585,105 @@ const BalanceHeaderImpl = ({
             : translateUiString('From tomorrow: {amount}/day').replace('{amount}', amount);
     }
 
+    // Why the hero reads £0.00 (audit B6): ONE short reason and at most ONE
+    // tappable next step, in the slot the "From tomorrow" note uses. The spent-
+    // today note (allowance > 0, spent out) stays above; this covers the three
+    // other reasons a bare £0.00 used to hide.
+    const staticZero = zeroState && zeroState.kind !== 'spent_today' ? zeroState : null;
+    const showZeroReason = !!staticZero && !allowanceUnavailable && !isBalanceHidden && onEnvelopePage
+        && (dailyBudget ?? 0) <= 0;
+    let zeroReasonText: string | null = null;
+    let zeroReasonPress: (() => void) | undefined;
+    if (showZeroReason && staticZero) {
+        switch (staticZero.kind) {
+            case 'set_budget':
+                zeroReasonText = translateUiString('Set a monthly budget to see your daily amount');
+                zeroReasonPress = onSetBudget;
+                break;
+            case 'budget_used_up': {
+                const soon = staticZero.daysLeft <= 1;
+                zeroReasonText = staticZero.heldByBillsAndGoals
+                    ? (soon
+                        ? translateUiString('Bills and goals are holding the rest until payday tomorrow')
+                        : translateUiString('Bills and goals are holding the rest until payday in {days} days')
+                            .replace('{days}', String(staticZero.daysLeft)))
+                    : (soon
+                        ? translateUiString('Budget used up until payday tomorrow')
+                        : translateUiString('Budget used up until payday in {days} days')
+                            .replace('{days}', String(staticZero.daysLeft)));
+                zeroReasonPress = onExplainAllowance;
+                break;
+            }
+            case 'bills_over_budget':
+                zeroReasonText = translateUiString('Your bills are more than your budget this cycle');
+                zeroReasonPress = onExplainAllowance;
+                break;
+            case 'covering_bills':
+                // Cash that falls SHORT of the bills must not claim to be covering
+                // them: name the gap instead (same single tap to the why-sheet).
+                zeroReasonText = (staticZero.shortfall ?? 0) > 0
+                    ? translateUiString('Your balance is {amount} short of upcoming bills').replace(
+                        '{amount}',
+                        formatIsolatedAmount('', formatMoney(staticZero.shortfall as number, currencyCode as CurrencyCode)))
+                    : translateUiString('Your balance is covering upcoming bills');
+                zeroReasonPress = onExplainAllowance;
+                break;
+            case 'no_cash':
+                zeroReasonText = translateUiString('No cash left to spend. Update your balance');
+                zeroReasonPress = onEditWallet;
+                break;
+            case 'runway_spent':
+                // The runway hero has no "why this number" sheet: plain text.
+                zeroReasonText = staticZero.daysLeft <= 1
+                    ? translateUiString('Your runway is spent — today is the last day')
+                    : translateUiString('Your runway is spent — {days} days to go')
+                        .replace('{days}', String(staticZero.daysLeft));
+                break;
+        }
+    }
+    // A zero with a stated reason is a state, not a warning: the amount reads
+    // neutral grey (matching the empty ring) rather than the amber/red ramp.
+    const zeroNeutral = showZeroReason && (current?.amount ?? safeToSpend) === 0;
+    const amountColorFor = (amount: number): string =>
+        zeroNeutral ? RING_TONE_COLORS.zero.text : totalTextColor(amount, dailyBudget ?? 0, okTone.text);
+
+    // The "of £X/day" caption. Tappable (with an info glyph, so it LOOKS
+    // tappable) when a breakdown exists; plain text otherwise (runway hero).
+    // Pre-translated as one template: the old split {'of '}{money}{'/day'}
+    // could never match a translation key (audit B12).
+    const allowanceCaption = (dailyBudget ?? 0) > 0 && !isBalanceHidden
+        ? translateUiString('of {amount}/day').replace(
+            '{amount}', formatIsolatedAmount('', formatMoney(dailyBudget as number, currencyCode as CurrencyCode)))
+        : null;
+    const renderAllowanceCaption = (hideFromA11y: boolean) => {
+        if (!allowanceCaption) return null;
+        if (!onExplainAllowance) {
+            return (
+                <Text
+                    translate={false}
+                    style={styles.ringCaption}
+                    numberOfLines={1}
+                    {...(hideFromA11y ? { accessibilityElementsHidden: true, importantForAccessibility: 'no-hide-descendants' as const } : {})}
+                >
+                    {allowanceCaption}
+                </Text>
+            );
+        }
+        return (
+            <Pressable
+                onPress={onExplainAllowance}
+                hitSlop={10}
+                style={styles.captionButton}
+                accessibilityRole="button"
+                accessibilityLabel="Why this number"
+                testID="sts-why-caption"
+            >
+                <Text translate={false} style={styles.ringCaption} numberOfLines={1}>{allowanceCaption}</Text>
+                <Info size={12} color="#6B7280" />
+            </Pressable>
+        );
+    };
+
     return (
         <View style={styles.container}>
             <View style={styles.safeToSpendRow}>
@@ -575,7 +707,7 @@ const BalanceHeaderImpl = ({
                     {loggingStreak != null && loggingStreak >= 2 ? (
                         <Text
                             style={styles.loggingStreakChip}
-                            accessibilityLabel={`${loggingStreak} day logging streak`}
+                            accessibilityLabel={fillTokens(translateUiString('{days} day logging streak'), { '{days}': String(loggingStreak) })}
                         >
                             {'🔥 '}{loggingStreak}
                         </Text>
@@ -606,6 +738,8 @@ const BalanceHeaderImpl = ({
 
             {allowanceUnavailable ? (
                 <SafeToSpendRing progress={0} tone="zero" okTone={okTone} ringRef={ringRef}>
+                    {/* Auto-translated by <Text> (keys in safeToSpendStrings.ts) —
+                        these two lines used to render in English in every language. */}
                     <Text style={styles.ringCaption} accessibilityRole="alert">Allowance unavailable</Text>
                     <Text style={styles.ringCaption}>Pull down to retry</Text>
                 </SafeToSpendRing>
@@ -670,11 +804,7 @@ const BalanceHeaderImpl = ({
                                             </Animated.Text>
                                         )}
                                         {isTot ? (
-                                            ((dailyBudget ?? 0) > 0 && !isBalanceHidden) ? (
-                                                <Text style={styles.ringCaption} numberOfLines={1}>
-                                                    {'of '}{formatMoney(dailyBudget as number, currencyCode as CurrencyCode)}{'/day'}
-                                                </Text>
-                                            ) : null
+                                            renderAllowanceCaption(false)
                                         ) : (
                                             <>
                                                 <View style={styles.pageChipRow}>
@@ -707,7 +837,7 @@ const BalanceHeaderImpl = ({
                                     onPress={() => goToPage(idx)}
                                     hitSlop={8}
                                     accessibilityRole="button"
-                                    accessibilityLabel={`Show ${p.label}`}
+                                    accessibilityLabel={fillTokens(translateUiString('Show {label}'), { '{label}': p.label })}
                                     style={[styles.dot, idx === pageIdx ? [styles.dotActive, { backgroundColor: okTone.text }] : null]}
                                 />
                             ))}
@@ -748,7 +878,7 @@ const BalanceHeaderImpl = ({
                             lineHeight={40}
                             style={[
                                 styles.safeToSpendAmount,
-                                { color: totalTextColor(displayedAmount, dailyBudget ?? 0, okTone.text) },
+                                { color: amountColorFor(displayedAmount) },
                             ]}
                             accessibilityLabel={pageA11yLabel(
                                 { id: 'total', kind: 'total', label: 'Total', amount: displayedAmount, currency: currencyCode },
@@ -757,18 +887,10 @@ const BalanceHeaderImpl = ({
                         />
                     )}
                     {/* The amount above already speaks "… of £X daily limit"
-                        (pageA11yLabel), so the visual caption is hidden from
-                        VoiceOver rather than read a second time. */}
-                    {(dailyBudget ?? 0) > 0 && !isBalanceHidden ? (
-                        <Text
-                            style={styles.ringCaption}
-                            numberOfLines={1}
-                            accessibilityElementsHidden
-                            importantForAccessibility="no-hide-descendants"
-                        >
-                            {'of '}{formatMoney(dailyBudget as number, currencyCode as CurrencyCode)}{'/day'}
-                        </Text>
-                    ) : null}
+                        (pageA11yLabel), so a plain caption is hidden from
+                        VoiceOver rather than read a second time; the tappable
+                        one is its own button. */}
+                    {renderAllowanceCaption(true)}
                 </SafeToSpendRing>
             )}
 
@@ -781,7 +903,26 @@ const BalanceHeaderImpl = ({
                 </Animated.Text>
             ) : null}
 
-            {isStretchMode && !allowanceUnavailable && stretchLineFits(current) && (
+            {zeroReasonText ? (
+                zeroReasonPress ? (
+                    <Pressable
+                        onPress={zeroReasonPress}
+                        hitSlop={8}
+                        style={styles.zeroReasonRow}
+                        accessibilityRole="button"
+                        testID="sts-zero-reason"
+                    >
+                        <Text translate={false} style={[styles.zeroReason, styles.zeroReasonTap]}>{zeroReasonText}</Text>
+                        <ChevronRight size={14} color="#34D399" />
+                    </Pressable>
+                ) : (
+                    <View style={styles.zeroReasonRow}>
+                        <Text translate={false} style={styles.zeroReason} testID="sts-zero-reason">{zeroReasonText}</Text>
+                    </View>
+                )
+            ) : null}
+
+            {isStretchMode && !allowanceUnavailable && !zeroReasonText && stretchLineFits(current) && (
                 <Text style={styles.stretchSubtitle}>
                     {translateUiString('Spend this much today so the rest lasts {days} days.')
                         .replace('{days}', String(stretchHorizonDays))}
@@ -811,12 +952,16 @@ const BalanceHeaderImpl = ({
                 // REQUESTED reserve, but when the cap binds lib/safeToSpend.ts
                 // subtracts only the clamped appliedPerDay — so summing here
                 // over-reports and contradicts the ring directly above.
-                const totalReserved = goalReservePerDay ?? lines.reduce((sum, l) => sum + l.reservedPerDay, 0);
-                if (lines.length === 0 || totalReserved <= 0) return null;
+                // No fallback to summing the lines: they carry the REQUESTED (pre-cap)
+                // hold, and on a snapshot without appliedTotal (old cache, stretch
+                // mode) they are PER-DAY figures — printed as a cycle total under
+                // "until payday" they would be wrong. No total = no footnote.
+                const totalReserved = goalHoldTotal;
+                if (lines.length === 0 || totalReserved == null || !(totalReserved > 0)) return null;
 
                 const cc = currencyCode as CurrencyCode;
                 const money = formatMoney(totalReserved, cc);
-                // Currency-agnostic zero gate — never print "£0.00 set aside".
+                // Currency-agnostic zero gate — never print "£0.00 held".
                 // formatMoney is Intl-backed per ISO fraction digits, so OMR's 3
                 // decimals and JPY's 0 both behave without a hardcoded epsilon.
                 if (money === formatMoney(0, cc)) return null;
@@ -836,9 +981,13 @@ const BalanceHeaderImpl = ({
                 // a key. Deliberately no count: 2 goals and 47 goals render the
                 // same string, which keeps Arabic's dual/paucal out of a table
                 // that cannot express them.
+                // "Holding £X for … until payday" is exactly true: the whole-cycle
+                // hold comes out of the pool and stays out until payday. The old
+                // "set aside TODAY" quoted a per-day figure (hold ÷ cycle days)
+                // while today's ring deducts hold ÷ days REMAINING.
                 const template = goalName
-                    ? translateUiString('{amount} set aside today for {goal}')
-                    : translateUiString('{amount} set aside today for your goals');
+                    ? translateUiString('Holding {amount} for {goal} until payday')
+                    : translateUiString('Holding {amount} for your goals until payday');
 
                 // Split the translated template so the mono span lands wherever
                 // the translator put the figure.
@@ -871,7 +1020,7 @@ const BalanceHeaderImpl = ({
                 only tappable one (edit balance); the others are read-only. */}
             <View style={styles.walletCard}>
                 <Pressable onPress={onEditWallet} style={[styles.walletRow, showTotal || showPots ? styles.walletRowDivider : null]}
-                    accessibilityRole="button" accessibilityLabel={`Update ${walletName} balance`}>
+                    accessibilityRole="button" accessibilityLabel={fillTokens(translateUiString('Update {wallet} balance'), { '{wallet}': walletName })}>
                     <Text translate={false} style={styles.walletLabel} numberOfLines={1}>{mainRowLabel}</Text>
                     <View style={styles.walletFigure}>
                         {isBalanceHidden ? <HiddenAmount currencyCode={currencyCode} variant="inline" /> : (
@@ -1182,6 +1331,33 @@ const styles = StyleSheet.create({
         textAlign: 'center',
         marginTop: 2,
         marginBottom: 8,
+    },
+    // Zero-state reason (audit B6): one quiet line, neutral grey; an emerald
+    // chevron marks the ones that open something.
+    zeroReasonRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 4,
+        alignSelf: 'stretch',
+        paddingHorizontal: 24,
+        marginTop: 2,
+        marginBottom: 8,
+    },
+    zeroReason: {
+        flexShrink: 1,
+        color: '#9CA3AF',
+        fontSize: 13,
+        lineHeight: 18,
+        fontFamily: 'Inter_500Medium',
+        textAlign: 'center',
+    },
+    zeroReasonTap: { color: '#34D399' },
+    captionButton: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 4,
+        marginTop: 3,
     },
     editBtn: {
         padding: 4,

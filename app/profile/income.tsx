@@ -69,17 +69,21 @@ import {
 import { supabase } from '../../lib/supabase';
 import type { StringKey } from '../../constants/i18n/strings';
 import {
-    calculateNextPayday,
-    getHolidayDates,
     getNormalizedMonthly,
     getOrdinalSuffix,
     isIrregularFrequency,
-    parseLocalDate,
     toAppPayFrequency,
     toDateString,
     toDbPayFrequency,
     type PayFrequency,
 } from '../../utils/paydayLogic';
+import {
+    parseLastRunDay,
+    parseStoredDate,
+    resolvePaydayForIncomeSave,
+    type StoredPaydayState,
+} from '../../utils/payCycle';
+import { CREDITED_MARKER_COLUMN, fetchStoredPaydayState, isMarkerWriteError } from '../../lib/paydayTrigger';
 
 const COLORS = {
     bg: '#111827',
@@ -99,6 +103,17 @@ const PAY_FREQUENCIES = [
     { label: 'Monthly', value: 'monthly' },
     { label: 'Irregular', value: 'ondemand' },
 ] as const;
+
+/**
+ * True when saving `next` changes the pay frequency the profile currently holds.
+ * A save that changes it also clears profiles.last_credited_payday (see
+ * handleUpdateIncome): for a weekly/bi-weekly row that marker is just an anchor
+ * date, so it must not stop the new monthly schedule paying its first salary.
+ * No stored frequency (null) is not a change.
+ */
+function isFrequencyChange(storedFrequency: string | null | undefined, next: PayFrequency): boolean {
+    return storedFrequency != null && toAppPayFrequency(storedFrequency) !== next;
+}
 
 /** Summary line for the "How money reaches you" row. */
 const INCOME_MODE_SUMMARY_KEY: Record<IncomeMode, StringKey> = {
@@ -135,7 +150,10 @@ export default function IncomeScreen() {
     const [workingDaysOnly, setWorkingDaysOnly] = useState(false);
     const [stretchHorizonDays, setStretchHorizonDays] = useState(30);
     const [stretchHorizonUnit, setStretchHorizonUnit] = useState<StretchHorizonUnit>('days');
-    const [holidays, setHolidays] = useState<Date[]>([]);
+    // What the profile held when this screen loaded — the next_payday to store
+    // must respect it (see resolveNextPaydayForSave): the income processor may
+    // already have credited today's payday and rolled it forward.
+    const [storedPayday, setStoredPayday] = useState<StoredPaydayState | null>(null);
     const [payDayModalVisible, setPayDayModalVisible] = useState(false);
     const [incomeSourceSheetVisible, setIncomeSourceSheetVisible] = useState(false);
     const [addCashModalVisible, setAddCashModalVisible] = useState(false);
@@ -144,13 +162,13 @@ export default function IncomeScreen() {
     const [currencyCode, setCurrencyCode] = useState('');
     const [currencySymbol, setCurrencySymbol] = useState('$');
 
-    // Fetch current profile data + holidays
+    // Fetch current profile data
     useEffect(() => {
         async function fetchProfile() {
             if (!user) return;
             const { data } = await supabase
                 .from('profiles')
-                .select('region, currency_code, currency_symbol, income_amount, pay_frequency, pay_day, working_days_only, stretch_horizon_days, next_payday, income_pay_type, hourly_rate, average_weekly_hours, hours_prompt_enabled')
+                .select('region, currency_code, currency_symbol, income_amount, pay_frequency, pay_day, working_days_only, stretch_horizon_days, next_payday, last_income_processed_at, income_pay_type, hourly_rate, average_weekly_hours, hours_prompt_enabled')
                 .eq('id', user.id)
                 .single();
 
@@ -168,11 +186,25 @@ export default function IncomeScreen() {
                 }
                 if (data.pay_frequency) setPayFrequency(toAppPayFrequency(data.pay_frequency));
                 if (data.pay_day) setPayDay(data.pay_day);
-                if ((data as any).next_payday) {
-                    // Leading YYYY-MM-DD, parsed as a LOCAL day (stored either as
-                    // a date column value or a toISOString timestamp).
-                    setAnchorPayday(parseLocalDate(String((data as any).next_payday).slice(0, 10)));
+                const storedNextPayday = parseStoredDate((data as any).next_payday);
+                if (storedNextPayday) {
+                    // A stored date-only value or timestamptz (a device's local
+                    // midnight can be '…T23:00:00+00:00'), parsed as the LOCAL day
+                    // it means — slicing the leading 10 chars read it a day early
+                    // and the next save wrote that day back.
+                    setAnchorPayday(storedNextPayday);
                 }
+                // The snapshot the on-screen preview resolves against. It goes stale
+                // the moment the income processor credits a payday, so Save
+                // refetches it (handleUpdateIncome); this copy also carries the
+                // credited-payday marker when the database has it.
+                const fresh = await fetchStoredPaydayState(user.id);
+                setStoredPayday(fresh?.stored ?? {
+                    nextPayday: storedNextPayday,
+                    payDay: data.pay_day ?? null,
+                    lastProcessedDate: parseLastRunDay((data as any).last_income_processed_at),
+                    frequency: data.pay_frequency ?? null,
+                });
                 if (data.working_days_only !== null) setWorkingDaysOnly(data.working_days_only);
                 if (typeof (data as any).stretch_horizon_days === 'number') {
                     const days = (data as any).stretch_horizon_days;
@@ -180,10 +212,6 @@ export default function IncomeScreen() {
                     setStretchHorizonUnit(inferStretchHorizonUnit(days));
                 }
             }
-
-            // Fetch holidays from calendar
-            const h = await getHolidayDates(data?.region || '');
-            setHolidays(h);
         }
         fetchProfile();
     }, [user]);
@@ -222,23 +250,30 @@ export default function IncomeScreen() {
     // monthly users derive it from the day-of-month picker.
     const isShortCycle = payFrequency === 'weekly' || payFrequency === 'biweekly';
     const nextPayday = useMemo(() => {
-        if (isShortCycle && anchorPayday) {
-            const step = payFrequency === 'weekly' ? 7 : 14;
-            const today = new Date();
-            today.setHours(0, 0, 0, 0);
-            const d = new Date(anchorPayday.getFullYear(), anchorPayday.getMonth(), anchorPayday.getDate());
-            // < (NOT <=): a payday-today anchor must stay TODAY. Saving this
-            // screen writes nextPayday back to profiles.next_payday, and the
-            // income trigger (lib/paydayTrigger.ts) credits today's paycheck
-            // off that stored value — rolling it past today here would
-            // silently skip the payday the user is standing on. getPayCycle
-            // applies its own <= roll for cycle math, so the dashboard cycle
-            // is unaffected either way.
-            while (d < today) d.setDate(d.getDate() + step);
-            return d;
-        }
-        return calculateNextPayday(payDay, workingDaysOnly, holidays);
-    }, [isShortCycle, anchorPayday, payFrequency, payDay, workingDaysOnly, holidays]);
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        // Weekly/bi-weekly keep the stored anchor unless the processor has
+        // already credited it (a payday-today anchor stays on TODAY until it is
+        // credited: saving writes it back to profiles.next_payday and the income
+        // trigger, lib/paydayTrigger.ts, credits today's paycheck off that value;
+        // once credited, re-storing it made tomorrow's open credit it again).
+        // Monthly derives from the pay-day picker. Weekends-only shift, NO
+        // device-calendar holidays: this value is STORED and drives credit/cycle
+        // math, which shifts weekends only (a holiday-shifted stored date matched
+        // no nominal month and was credited twice: Thu 31 Dec + Fri 1 Jan).
+        return resolvePaydayForIncomeSave({
+            stepDays: isShortCycle && anchorPayday ? (payFrequency === 'weekly' ? 7 : 14) : null,
+            anchor: anchorPayday,
+            payDay,
+            workingDaysOnly,
+            hourly: incomePayType === 'hourly',
+            today,
+            // Same view of the marker the save resolves against.
+            stored: storedPayday && isFrequencyChange(storedPayday.frequency, payFrequency)
+                ? { ...storedPayday, lastCreditedPayday: null }
+                : storedPayday,
+        });
+    }, [isShortCycle, anchorPayday, payFrequency, payDay, workingDaysOnly, storedPayday, incomePayType]);
 
     // Compute normalized monthly for display
     const hourlyRate = parseMoneyInput(incomeAmount) || 0;
@@ -292,7 +327,7 @@ export default function IncomeScreen() {
             // id = EXCLUDED.id, so every client upsert on profiles is rejected
             // with 42501 "permission denied for table profiles". The row always
             // exists for a signed-in user (created at sign-up).
-            const payload: Record<string, unknown> = {
+            const basePayload: Record<string, unknown> = {
                 income_amount: rawPaycheck,
                 pay_frequency: toDbPayFrequency(payFrequency),
                 monthly_income: normalizedValue,
@@ -304,40 +339,123 @@ export default function IncomeScreen() {
             };
 
             if (incomePayType !== 'hourly') {
-                payload.pending_payday_hours = null;
-                payload.pending_payday_date = null;
+                basePayload.pending_payday_hours = null;
+                basePayload.pending_payday_date = null;
             }
 
-            if (isIrregular) {
-                payload.pay_day = null;
-                payload.next_payday = null;
-                payload.working_days_only = false;
-            } else {
-                // Weekly/bi-weekly: pay_day (day-of-month) is derived from the
-                // anchor date — kept in sync for the server-side payday gates
-                // that still approximate on it.
-                payload.pay_day = isShortCycle ? nextPayday.getDate() : payDay;
-                // Local calendar date, NOT toISOString(): a local-midnight Date
-                // serialized through UTC lands on the previous day for UTC+
-                // timezones (UK BST), silently shifting payday (audit F10).
-                payload.next_payday = toDateString(nextPayday);
-                // A short-cycle anchor is an explicit weekday choice. Preserve
-                // Sunday/Thursday exactly; working-day shifting is only a
-                // meaningful option for monthly day-of-month payroll.
-                payload.working_days_only = isShortCycle ? false : workingDaysOnly;
+            // The payday to store is resolved against what the profile holds NOW,
+            // not the snapshot this screen loaded: the income processor credits a
+            // payday and rolls next_payday forward while the screen sits open, and
+            // saving from the old snapshot rewound it onto a payday already paid
+            // (working-days ON -> OFF after the Friday credit, an hourly save
+            // after the hours-triggered credit, even a no-edit save). The write
+            // is a compare-and-swap on the next_payday it was resolved against;
+            // if the processor moved it in between, refetch and resolve once more.
+            let savedNextPayday: Date = nextPayday;
+            let freshStored: StoredPaydayState | null = null;
+            let saved = false;
+            let savedPayload: Record<string, unknown> = basePayload;
+            const maxAttempts = isIrregular ? 1 : 2;
+            for (let attempt = 0; attempt < maxAttempts && !saved; attempt++) {
+                const payload: Record<string, unknown> = { ...basePayload };
+                let swapOn: { value: string | null } | null = null;
+
+                if (isIrregular) {
+                    payload.pay_day = null;
+                    payload.next_payday = null;
+                    payload.working_days_only = false;
+                } else {
+                    const fresh = await fetchStoredPaydayState(user.id);
+                    freshStored = fresh?.stored ?? null;
+                    const today = new Date();
+                    today.setHours(0, 0, 0, 0);
+                    // A pay-frequency CHANGE drops the credited-payday marker in the
+                    // same write. For a weekly/bi-weekly row the marker is only an
+                    // anchor date, indistinguishable from a monthly payday; kept, it
+                    // made a weekly -> monthly switch in the month of the last weekly
+                    // credit skip that month's first monthly salary (the marker's
+                    // nominal month is "already paid"). Cleared, the transition falls
+                    // back to the last-income-run guard, which credits it correctly.
+                    // A save that keeps the frequency leaves the marker untouched
+                    // (that is what stops a later pay_day move paying a month twice).
+                    const frequencyChanged = isFrequencyChange(
+                        fresh ? fresh.stored.frequency : storedPayday?.frequency,
+                        payFrequency,
+                    );
+                    if (frequencyChanged) payload[CREDITED_MARKER_COLUMN] = null;
+                    savedNextPayday = fresh
+                        ? resolvePaydayForIncomeSave({
+                            stepDays: isShortCycle && anchorPayday ? (payFrequency === 'weekly' ? 7 : 14) : null,
+                            anchor: anchorPayday,
+                            payDay,
+                            workingDaysOnly,
+                            hourly: incomePayType === 'hourly',
+                            today,
+                            stored: frequencyChanged ? { ...fresh.stored, lastCreditedPayday: null } : fresh.stored,
+                        })
+                        : nextPayday;
+                    if (fresh) swapOn = { value: fresh.rawNextPayday };
+                    // Weekly/bi-weekly: pay_day (day-of-month) is derived from the
+                    // anchor date — kept in sync for the server-side payday gates
+                    // that still approximate on it.
+                    payload.pay_day = isShortCycle ? savedNextPayday.getDate() : payDay;
+                    // Local calendar date, NOT toISOString(): a local-midnight Date
+                    // serialized through UTC lands on the previous day for UTC+
+                    // timezones (UK BST), silently shifting payday (audit F10).
+                    payload.next_payday = toDateString(savedNextPayday);
+                    // A short-cycle anchor is an explicit weekday choice. Preserve
+                    // Sunday/Thursday exactly; working-day shifting is only a
+                    // meaningful option for monthly day-of-month payroll.
+                    payload.working_days_only = isShortCycle ? false : workingDaysOnly;
+                }
+
+                const runUpdate = () => {
+                    let query = supabase.from('profiles').update(payload).eq('id', user.id);
+                    if (swapOn) {
+                        query = swapOn.value === null
+                            ? query.is('next_payday', null)
+                            : query.eq('next_payday', swapOn.value);
+                    }
+                    return query.select('id');
+                };
+                let { data: writtenRows, error } = await runUpdate();
+                // Database without the credited-payday column (42703 / PGRST204) or
+                // without the grant to write it (42501): nothing was written, so save
+                // the same values once more without the marker. A save never fails
+                // over it — there is no marker to clear on such a database anyway.
+                if (error && CREDITED_MARKER_COLUMN in payload && isMarkerWriteError(error)) {
+                    delete payload[CREDITED_MARKER_COLUMN];
+                    ({ data: writtenRows, error } = await runUpdate());
+                }
+
+                if (error) {
+                    console.error('Save income error:', error);
+                    Alert.alert(translateUiString('Something went wrong'), translateUiString('We couldn\'t save that. Please try again.'));
+                    setLoading(false);
+                    return;
+                }
+                saved = !swapOn || (Array.isArray(writtenRows) && writtenRows.length > 0);
+                if (saved) savedPayload = payload;
             }
 
-            const { error } = await supabase
-                .from('profiles')
-                .update(payload)
-                .eq('id', user.id);
-
-            if (error) {
-                console.error('Save income error:', error);
+            if (!saved) {
+                // The payday moved twice while saving — never overwrite it blind.
                 Alert.alert(translateUiString('Something went wrong'), translateUiString('We couldn\'t save that. Please try again.'));
                 setLoading(false);
                 return;
             }
+
+            // Keep the "what the profile holds" snapshot current so a second save
+            // on this screen resolves against what was JUST written.
+            setStoredPayday((prev) => ({
+                nextPayday: isIrregular ? null : savedNextPayday,
+                payDay: isIrregular ? null : (savedPayload.pay_day as number | null),
+                lastProcessedDate: freshStored?.lastProcessedDate ?? prev?.lastProcessedDate ?? null,
+                frequency: toDbPayFrequency(payFrequency),
+                lastCreditedPayday: CREDITED_MARKER_COLUMN in savedPayload
+                    ? null
+                    : freshStored?.lastCreditedPayday ?? prev?.lastCreditedPayday ?? null,
+            }));
 
             await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
@@ -356,25 +474,25 @@ export default function IncomeScreen() {
             } else if (incomePayType === 'hourly') {
                 cancelPaydayMidnightNotification().catch(() => {});
                 if (hoursPromptEnabled) {
-                    scheduleHourlyHoursNotification(nextPayday, 1).catch(() => {});
+                    scheduleHourlyHoursNotification(savedNextPayday, 1).catch(() => {});
                 } else {
                     cancelHourlyHoursNotification().catch(() => {});
                 }
                 Alert.alert(
                     translateUiString('Saved'),
-                    `Planning estimate: ${formatMoney(normalizedValue, currencyCode as CurrencyCode)}/month\nNext payday: ${nextPayday.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}\nActual pay will only be added after you confirm your hours.`,
+                    `Planning estimate: ${formatMoney(normalizedValue, currencyCode as CurrencyCode)}/month\nNext payday: ${savedNextPayday.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}\nActual pay will only be added after you confirm your hours.`,
                 );
             } else {
                 // Schedule the OS-level midnight notification for the next payday.
                 cancelHourlyHoursNotification().catch(() => {});
                 schedulePaydayMidnightNotification(
-                    nextPayday,
+                    savedNextPayday,
                     rawPaycheck,
                     currencySymbol,
                 ).catch(() => {});
                 Alert.alert(
                     translateUiString('Saved'),
-                    `${translateUiString('Saved as')} ${formatMoney(normalizedValue, currencyCode as CurrencyCode)}${translateUiString('/month')}\n${tm('profile_next_payday_label')}: ${nextPayday.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}`,
+                    `${translateUiString('Saved as')} ${formatMoney(normalizedValue, currencyCode as CurrencyCode)}${translateUiString('/month')}\n${tm('profile_next_payday_label')}: ${savedNextPayday.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}`,
                 );
             }
 
@@ -629,7 +747,7 @@ export default function IncomeScreen() {
             <View key="working-days" style={styles.row}>
                 <View style={styles.rowLabelWrap}>
                     <Text style={styles.rowLabel}>Only on working days</Text>
-                    <Text style={styles.rowHint}>Shifts payday if it falls on a weekend or holiday</Text>
+                    <Text style={styles.rowHint}>If payday lands on a weekend, we count it on the Friday before</Text>
                 </View>
                 <Switch
                     value={workingDaysOnly}

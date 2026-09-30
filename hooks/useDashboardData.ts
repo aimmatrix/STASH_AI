@@ -11,7 +11,7 @@ import { getWeekWindow, weeklyFromMonthly } from '../lib/budgetPeriod';
 import { DEMO_DASHBOARD_DATA, USE_DEMO_DATA } from '../lib/demoData';
 import { formatIncomeCadenceLine } from '../lib/incomeCadence';
 import { scheduleBankTransactionNotification, scheduleBudgetWarning } from '../lib/notificationService';
-import { DeviceEventEmitter } from 'react-native';
+import { AppState, DeviceEventEmitter } from 'react-native';
 import {
     DASHBOARD_INVALIDATE_EVENT,
     OFFLINE_QUEUE_CHANGED_EVENT,
@@ -25,9 +25,14 @@ import { getUpcomingSubscriptionTotal } from '../lib/subscriptionDetector';
 import { supabase } from '../lib/supabase';
 import { orderByTransactionDate } from '../lib/activityFilter';
 import { isCountableIncome, isCountableSpend, isForeignLinkedTxn } from '../lib/transactionFilters';
-import { calculateDailySafeToSpend, daysUntilPayday, getPayCycle } from '../utils/payCycle';
-import { deriveLiquidCash, deriveSafeToSpend } from '../lib/safeToSpend';
+import { getPayCycle } from '../utils/payCycle';
+import { fetchLastCreditedPayday, withLastCreditedPayday } from '../lib/lastCreditedPayday';
+import { deriveLiquidCash, deriveSafeToSpend, engineSubscriptionsFilter, hasLiveLinkedCash, type SafeToSpendInputs } from '../lib/safeToSpend';
+import { buildSafeToSpendBreakdown, heroZeroState, type HeroZeroState, type SafeToSpendBreakdown } from '../lib/safeToSpendBreakdown';
+import { deriveYesterdayAllowance } from '../lib/safeToSpendTrend';
+import { isSameLocalDay, msUntilNextLocalMidnight } from '../lib/localDay';
 import { loadGoalReserveInputs } from '../lib/goalReserveLoader';
+import { resolveWalletKnown } from '../lib/safeToSpendInputs';
 import type { GoalReserveResult } from '../lib/goalReserve';
 import { summarizeOverdrafts, type OverdraftCostSummary } from '../lib/overdraftCost';
 import { manualWalletFromProfile } from '../lib/wallet';
@@ -85,7 +90,16 @@ export interface DashboardData {
     todayWindfall: number;
     upcomingSubsTotal: number;
     primaryIntent: string;
-    yesterdaySafeToSpend: number | undefined;
+    /** Yesterday's daily allowance derived like-for-like (lib/safeToSpendTrend.ts);
+     *  undefined = no honest comparison (stretch mode, new pay cycle). */
+    yesterdayAllowance?: number;
+    /** Lines behind today's allowance + why the hero reads zero (audit B6).
+     *  Absent on cached snapshots predating it and on demo data. */
+    allowanceDetail?: AllowanceDetail;
+    /** Set when this snapshot came from the offline cache and was written on a
+     *  PREVIOUS local day: its safe-to-spend belongs to yesterday, so the hero
+     *  must not present it as today's figure (audit B8c). */
+    heroStale?: boolean;
     payCycleDaysRemaining?: number;
     /** Tomorrow's per-day allowance if nothing else moves today (null when
      *  tomorrow starts a new pay cycle) — the overspent-day hero note reads
@@ -112,6 +126,12 @@ export interface DashboardData {
     /** Per-goal daily reservation detail from deriveSafeToSpend. Optional:
      *  absent on cached snapshots predating this field. */
     goalReserve?: GoalReserveResult;
+}
+
+export interface AllowanceDetail {
+    breakdown: SafeToSpendBreakdown;
+    /** Why the hero reads £0.00 — null for a normal positive figure. */
+    zero: HeroZeroState | null;
 }
 
 export interface SafeToSpendPagerPage {
@@ -231,6 +251,24 @@ const IS_DEMO = __DEV__ && USE_DEMO_DATA;
 
 /** Focus refetches skip the query batch when data is fresher than this. */
 export const DASHBOARD_FRESHNESS_MS = 90_000;
+
+/**
+ * Is the last fetch still good? Fresh = inside the freshness window AND on the
+ * SAME local day: the safe-to-spend figure rolls at local midnight, so a fetch
+ * from 23:59 must not count as "fresh" at 00:00:30 (audit B8). Exported for tests.
+ */
+export function isDashboardFresh(
+    lastFetchedAt: number | null | undefined,
+    now: number = Date.now(),
+    freshnessMs: number = DASHBOARD_FRESHNESS_MS,
+): boolean {
+    if (lastFetchedAt == null) return false;
+    if (!isSameLocalDay(lastFetchedAt, now)) return false;
+    return now - lastFetchedAt < freshnessMs;
+}
+
+/** Slack after local midnight before the day-roll refetch fires. */
+export const MIDNIGHT_REFETCH_SLACK_MS = 2_000;
 
 /**
  * Hard ceiling on a single dashboard fetch. supabase-js RPCs carry NO timeout of
@@ -378,6 +416,27 @@ export function useDashboardData() {
         [],
     );
 
+    /**
+     * A refetch failed (error / hard timeout / 15s guard) and the snapshot we
+     * still hold is from a PREVIOUS local day: an app left open across midnight,
+     * or a background-alive app opened offline the next morning. Its "left
+     * today" is yesterday's, so flag it heroStale (the hero then says
+     * "Allowance unavailable") instead of quietly presenting it as today's
+     * (audit 2026-09-29). The last SUCCESSFUL fetch's stamp is the truth here,
+     * not the AsyncStorage cache timestamp: that cache is dropped after 4h and
+     * would report "nothing to flag" exactly when the data is oldest. Any
+     * successful pass replaces the snapshot with an unflagged one.
+     */
+    const markHeroStaleIfNewDay = useCallback(async () => {
+        const lastGood = lastFetchedAtRef.current;
+        const base = baseDataRef.current;
+        if (lastGood == null || !base || base.heroStale) return;
+        if (isSameLocalDay(lastGood, Date.now())) return;
+        baseDataRef.current = { ...base, heroStale: true };
+        overlayGenerationRef.current += 1;
+        await applyLatestBaseOverlay();
+    }, [applyLatestBaseOverlay]);
+
     useEffect(() => {
         overlayMountedRef.current = true;
         return () => {
@@ -417,14 +476,19 @@ export function useDashboardData() {
             // UI recovery must not depend on AsyncStorage answering.
             setLoading(false);
             setError(baseDataRef.current ? null : 'Data is taking too long to load. Pull down to refresh.');
+            // No usable cache → the snapshot we hold may be yesterday's.
             void getCachedDashboardData().then(async (cached) => {
                 if (fetchSettled || !isCurrent()) return;
                 if (cached && currentUserIdRef.current) {
                     replaceBaseSnapshot(cached);
                     await applyLatestBaseOverlay();
                     if (!fetchSettled && isCurrent()) setError(null);
+                } else {
+                    await markHeroStaleIfNewDay();
                 }
-            }).catch(() => {});
+            }).catch(() => {
+                if (!fetchSettled && isCurrent()) void markHeroStaleIfNewDay();
+            });
         }, 15000);
 
         try {
@@ -459,6 +523,13 @@ export function useDashboardData() {
             const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
             const thirtyDaysAgoISO = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString();
 
+            // profiles.last_credited_payday is read with its OWN tiny query, never
+            // added to the select list below: on a database that predates the
+            // migration a missing column would fail the full select and push every
+            // user onto the degraded fallback (no pay_day / next_payday / working
+            // days = wrong pay cycles). It never rejects: any error is "no marker".
+            const creditedMarkerPromise = fetchLastCreditedPayday(supabase, user.id);
+
             // Profile fetch runs concurrently with profile-independent queries.
             const profilePromise = (async () => {
                 try {
@@ -468,7 +539,9 @@ export function useDashboardData() {
                         .eq('id', user.id)
                         .single();
                     if (error) throw error;
-                    return profileRow;
+                    // Merge only into the FULL row: the degraded fallback carries no
+                    // pay_day, so a marker judged against a default pay day is noise.
+                    return withLastCreditedPayday(profileRow, await creditedMarkerPromise);
                 } catch (fullError) {
                     if (__DEV__) console.log('DEBUG: Full profile fetch failed, trying fallback:', fullError);
                     const { data: fallbackData } = await supabase
@@ -523,7 +596,11 @@ export function useDashboardData() {
                     .from('subscriptions')
                     .select('merchant, amount, cycle, billing_day, next_billing_date, is_active, is_sample, currency_code, is_bnpl, bnpl_installment_count, bnpl_installments_paid')
                     .eq('user_id', user.id)
-                    .eq('is_active', true),
+                    // Active rows PLUS a BNPL plan that just finished (audit B5):
+                    // billing flips it inactive before its final charge posts.
+                    // Same filter string as lib/safeToSpendInputs.ts. Display
+                    // consumers below must drop the inactive ones again.
+                    .or(engineSubscriptionsFilter(now)),
                 // Goals + the viewer's shared-goal priorities feed the
                 // priority-weighted target reservation (lib/goalReserve.ts).
                 // Shared via loadGoalReserveInputs so the dashboard, Atlas and
@@ -742,7 +819,11 @@ export function useDashboardData() {
             // (lib/safeToSpend.ts) — the same function powers Atlas
             // (useChatContext + app/assistant/[id].tsx), so the dashboard and
             // the assistant can never diverge on this figure.
-            const sts = deriveSafeToSpend({
+            const walletKnown = await resolveWalletKnown(supabase, user.id, {
+                walletBalance,
+                transactions: allTransactions,
+            });
+            const stsInputs: SafeToSpendInputs = {
                 profile,
                 transactions: allTransactions,
                 totalLocked,
@@ -765,15 +846,26 @@ export function useDashboardData() {
                         : profile,
                     cashAccounts: bankRows,
                     homeCurrency,
+                    // Audit A4: a wallet spent to exactly £0 is a KNOWN £0 (cap
+                    // applies). resolveWalletKnown only hits the ledger when the
+                    // wallet reads 0 with no proof in the window — the one case
+                    // it matters. Same call as loadSafeToSpendInputs.
+                    walletKnown,
                 }),
-                // Priority-weighted target reservation: each active DATED goal's
-                // required daily contribution, weighted by its priority, comes
-                // off the allowance (capped — see lib/goalReserve.ts). Computed
-                // on REMAINING only, so goal money already moved out of the
-                // wallet above is never charged a second time.
+                // Priority-weighted target reservation: in budget mode each
+                // active DATED goal holds a per-CYCLE amount (weight × remaining
+                // at cycle start × share of its window in this cycle) out of the
+                // pool, capped — see lib/goalReserve.ts. `contributions` keep
+                // that hold fixed when the user pays into a goal mid-cycle.
                 goals: goalReserveInputs.goals,
                 goalPriorityPrefs: goalReserveInputs.prefs,
-            });
+                goalContributions: goalReserveInputs.contributions ?? null,
+                // Live bank cash or the manual wallet alone? Decides whether the
+                // days the user didn't log are also taken off the cash figure
+                // (lib/safeToSpend.ts, CASH note). bankRows is the visible set.
+                hasLinkedCashAccount: hasLiveLinkedCash(bankRows, homeCurrency),
+            };
+            const sts = deriveSafeToSpend(stsInputs);
 
             // Calculate Total Spent This Month (sum of real outflows).
             // Exclude internal pot/goal transfers — those are already accounted
@@ -991,41 +1083,23 @@ export function useDashboardData() {
                 projectedTomorrowAllowance: sts.projectedTomorrowAllowance,
                 isStretchMode,
                 currencyCode,
-                subscriptions: activeSubsRaw ?? [],
+                // The widget lists upcoming bills: never a finished BNPL plan.
+                subscriptions: (activeSubsRaw ?? []).filter(s => s.is_active !== false),
                 // Same ordinals BalanceHeader shows (it re-runs this after a live rename).
                 accounts: widgetAccountPages(disambiguateAccountLabels(safeToSpendPages)),
             });
 
-            // Yesterday's Safe to Spend — used to show a trend arrow on the dashboard
-            const yesterday = new Date(today);
-            yesterday.setDate(today.getDate() - 1);
-            const yesterdaySpending = allTransactions
-                .filter(t => {
-                    const d = new Date(t.created_at);
-                    // Foreign linked-account rows excluded to stay coherent with
-                    // sts.cycleSpent (totalSpentThisPayCycle), which already drops
-                    // them — otherwise the yesterday delta would be mixed-basis.
-                    return d >= yesterday && d < today && isCountableSpend(t) && !isForeignLinkedTxn(t, homeCurrency);
-                })
-                .reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0);
-            const isYesterdayInPayCycle = yesterday >= payCycle.cycleStart;
-            // Gross (todayTotalSpending), not the discretionary `todaySpending`:
-            // a tracked subscription charge is still real money out of the
-            // cycle, so netting it out here would overstate spend-before-
-            // yesterday and fake a downward trend arrow on charge day.
-            const spentBeforeYesterday = totalSpentThisPayCycle - sts.todayTotalSpending - yesterdaySpending;
-            const daysRemainingYesterday = daysUntilPayday(yesterday, payCycle.nextPayday);
-            // Yesterday safe-to-spend is undefined for stretch-mode users — there's no cycle.
-            const yesterdaySafeToSpend: number | undefined = isStretchMode
-                ? undefined
-                : isYesterdayInPayCycle
-                    // Today's bill reserve is the best available proxy for
-                    // yesterday's — without it the trend arrow would show a fake
-                    // drop the moment a reserve exists at all.
-                    // sts.cycleBudget (not monthlyBudget): weekly/bi-weekly
-                    // cycles spread a prorated share of the monthly figure.
-                    ? calculateDailySafeToSpend(sts.cycleBudget, spentBeforeYesterday + yesterdaySpending, yesterdaySpending, daysRemainingYesterday, sts.upcomingBillsReserve)
-                    : undefined;
+            // Yesterday's daily allowance for the hero's trend arrow (audit B7):
+            // the SAME engine with the SAME inputs, clock set to the end of
+            // yesterday — see lib/safeToSpendTrend.ts for what is approximated.
+            const yesterdayAllowance = deriveYesterdayAllowance(stsInputs, sts, now);
+
+            // What the hero's "why this number" sheet and zero states read —
+            // plain JSON, derived once from the engine result (audit B6).
+            const allowanceDetail: AllowanceDetail = {
+                breakdown: buildSafeToSpendBreakdown(sts),
+                zero: heroZeroState(sts, currencyMinorUnitFactor(currencyCode)),
+            };
 
             // Net worth = wallet + linked liquid accounts + savings pots
             //             + debit cards − tracked debts − credit-card debt
@@ -1249,7 +1323,8 @@ export function useDashboardData() {
                 todayWindfall,
                 upcomingSubsTotal,
                 primaryIntent,
-                yesterdaySafeToSpend,
+                yesterdayAllowance,
+                allowanceDetail,
                 payCycleDaysRemaining: daysRemaining,
                 projectedTomorrowAllowance: sts.projectedTomorrowAllowance,
                 isStretchMode,
@@ -1318,6 +1393,7 @@ export function useDashboardData() {
                 await applyLatestBaseOverlay();
                 setError(null);
             } else {
+                await markHeroStaleIfNewDay();
                 setError('Unable to load your data. Please check your connection and try again.');
             }
         } finally {
@@ -1329,7 +1405,7 @@ export function useDashboardData() {
             // wedged the RefreshControl).
             if (reason === 'initial' && isCurrent()) setLoading(false);
         }
-    }, [applyLatestBaseOverlay, replaceBaseSnapshot]);
+    }, [applyLatestBaseOverlay, markHeroStaleIfNewDay, replaceBaseSnapshot]);
 
     /**
      * Serialised entry point for every dashboard refetch.
@@ -1349,11 +1425,7 @@ export function useDashboardData() {
         (reason: DashboardFetchReason, force = false): Promise<void> => {
             if (IS_DEMO) return Promise.resolve(); // Demo mode — skip all network calls
 
-            if (
-                !force &&
-                lastFetchedAtRef.current != null &&
-                Date.now() - lastFetchedAtRef.current < DASHBOARD_FRESHNESS_MS
-            ) {
+            if (!force && isDashboardFresh(lastFetchedAtRef.current)) {
                 return inFlightFetchRef.current ?? Promise.resolve();
             }
 
@@ -1396,6 +1468,8 @@ export function useDashboardData() {
                     if (err instanceof DashboardFetchTimeoutError) {
                         fetchGenerationRef.current += 1;
                         overlayGenerationRef.current += 1;
+                        // The pass never landed: yesterday's figure must not stand.
+                        void markHeroStaleIfNewDay();
                         if (overlayMountedRef.current) {
                             setLoading(false);
                             setError(baseDataRef.current ? null : 'Data is taking too long to load. Pull down to refresh.');
@@ -1442,11 +1516,45 @@ export function useDashboardData() {
             inFlightFetchRef.current = pass;
             return pass;
         },
-        [runFetch],
+        [runFetch, markHeroStaleIfNewDay],
     );
 
     useEffect(() => {
         fetchData('initial', true);
+    }, [fetchData]);
+
+    // Day roll + foreground (audit B8a). The figure belongs to a local day, and
+    // neither the realtime channel nor the focus effect fires when the app is
+    // simply left open across midnight or resumed the next morning.
+    //  • Foreground: a silent, NON-forced fetch — isDashboardFresh already treats
+    //    a fetch from a previous local day (or older than the freshness window)
+    //    as stale, so a quick app-switch inside 90s costs nothing.
+    //  • Midnight: one timer to the next local midnight (re-armed after it
+    //    fires). Timers pause while backgrounded; the foreground listener covers
+    //    that case, and whichever lands first stamps lastFetchedAt so the other
+    //    finds the data fresh — no double fetch.
+    // Both go through fetchData, so single-flight + coalescing apply. No
+    // supabase channel is created here (topic-dedupe gotcha).
+    useEffect(() => {
+        if (IS_DEMO) return;
+        // fetchData coalesces: with the initial pass still in flight this joins it
+        // (no double fetch), and after a failed initial pass (lastFetchedAt null)
+        // it is exactly the retry the user wants on returning to the app.
+        const sub = AppState.addEventListener('change', (state) => {
+            if (state === 'active') void fetchData('background', false);
+        });
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        const arm = () => {
+            timer = setTimeout(() => {
+                void fetchData('background', false);
+                arm();
+            }, msUntilNextLocalMidnight() + MIDNIGHT_REFETCH_SLACK_MS);
+        };
+        arm();
+        return () => {
+            sub.remove();
+            if (timer) clearTimeout(timer);
+        };
     }, [fetchData]);
 
     // Re-apply queue overlay in place when something is enqueued while we already

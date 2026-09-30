@@ -561,6 +561,8 @@ function useGoalsStore(enabled: boolean) {
             // because the realtime `goals` channel filters on user_id and Postgres
             // DELETE events don't carry user_id (no REPLICA IDENTITY FULL).
             emitGoalsChanged({ reason: 'deleted', goalId });
+            // A deleted target stops holding money out of today's figure.
+            emitDashboardInvalidate('goal-deleted');
 
             await fetchGoals('background');
             return true;

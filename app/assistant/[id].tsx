@@ -54,11 +54,11 @@ import { hasSeenNudge, markNudgeSeen, NUDGE_KEYS } from '../../lib/featureNudges
 import { claimReferrerRewardOnce } from '../../lib/referral';
 import { safeGoBack } from '../../lib/navigation';
 import { supabase } from '../../lib/supabase';
+import { fetchLastCreditedPayday, withLastCreditedPayday } from '../../lib/lastCreditedPayday';
 import { emitDashboardInvalidate } from '../../lib/offlineEvents';
 import { isCountableSpend, isForeignLinkedTxn } from '../../lib/transactionFilters';
 import { fetchGoalsForAiContext } from '../../lib/aiGoalsFetch';
-import { deriveLiquidCash, deriveSafeToSpend } from '../../lib/safeToSpend';
-import { loadGoalReserveInputs } from '../../lib/goalReserveLoader';
+import { computeSafeToSpend, loadSafeToSpendInputs, type LoadedSafeToSpendInputs } from '../../lib/safeToSpendInputs';
 import { effectiveIncomeMode, incomeModeAiContextLine, type IncomeMode } from '../../lib/incomeMode';
 import { buildCategorySpendingHistory, type CategorySpendingHistory } from '../../lib/categorySpendingHistory';
 import { computeMerchantAverages, type MerchantAverage } from '../../lib/merchantAverages';
@@ -88,7 +88,7 @@ import { requestBudgetModalOpen } from '../../lib/dashboardEvents';
 import { getPayCycle } from '../../utils/payCycle';
 import { hasIncomeEstimate, isIrregularFrequency } from '../../utils/paydayLogic';
 import { ProPaywallModal } from '../../components/ProPaywallModal';
-import { evaluateAffordability } from '../../lib/affordability';
+import { evaluateAffordability, resolveAffordabilityDaily } from '../../lib/affordability';
 import type { AffordabilityResult } from '../../lib/affordability';
 import { getProductSuggestions } from '../../lib/productSuggestions';
 import type { ProductPick } from '../../lib/productSuggestions';
@@ -319,9 +319,33 @@ interface FinancialContext {
     /** The runway line voice already sends (lib/atlasContext.ts); null without a runway. */
     runwayNote?: string | null;
     walletBalance: number;
+    /** What is left today. 0 when `safeToSpendKnown` is false — a placeholder for
+     *  local UI only, NEVER to be presented to the model as a real figure. */
     safeToSpend: number;
+    /** False when the safe-to-spend inputs failed to load and no runway is active:
+     *  `safeToSpend` above is then a placeholder, not "£0 left" (audit B8 #8). */
+    safeToSpendKnown?: boolean;
     /** The day's whole allowance before today's spending; null when unknown. */
     dailyAllowance?: number | null;
+    /** What was already spent today against the allowance (deriveSafeToSpend().todaySpending /
+     *  the runway's everyday spend today); unclamped, so an overspent day carries into the
+     *  affordability pool. null when unknown. */
+    todaySpending?: number | null;
+    /** Days left in the active runway (>= 1), when one is active. The runway's allowance
+     *  is spread over ITS days, not the pay cycle's. */
+    runwayDaysLeft?: number | null;
+    /** deriveSafeToSpend().cycleBudget; null when the figure couldn't be derived
+     *  (runway active / inputs failed). Gates the affordability wallet fallback. */
+    cycleBudget?: number | null;
+    /** deriveSafeToSpend().limitingConstraint; null = the engine could not compute an
+     *  allowance at all (no budget AND cash unknown) — the only case the affordability
+     *  wallet fallback may fire. undefined when there is no derived figure. */
+    limitingConstraint?: 'budget' | 'cash' | null;
+    isStretchMode?: boolean;
+    /** deriveSafeToSpend().startOfDayLiquid: the cash the stretch allowance was
+     *  spread from. Caps the affordability pool in stretch mode (money there IS
+     *  cash). null/undefined when there is no derived figure or cash is unknown. */
+    startOfDayLiquid?: number | null;
     trueSafeToSpend: number;
     monthlyIncome: number;
     totalSpentThisMonth: number;
@@ -1186,29 +1210,19 @@ export default function Chat() {
                     // remaining budget across days-until-the-user's-next-payday).
                     const now = new Date();
                     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-                    const payCycle = getPayCycle(profile, now);
-                    const fetchFrom = new Date(
-                        Math.min(startOfMonth.getTime(), payCycle.cycleStart.getTime())
-                    );
 
-                    const [{ data: transactions }, { data: activeSubsRows }] = await Promise.all([
-                        supabase
-                            .from('transactions')
-                            // currency_code + bank_account_id let deriveSafeToSpend drop
-                            // foreign-currency linked-account spend (see homeCurrency).
-                            .select('amount, category, created_at, currency_code, bank_account_id')
-                            .eq('user_id', user.id)
-                            .gte('created_at', fetchFrom.toISOString())
-                            .lt('amount', 0),
-                        // Active subscriptions feed deriveSafeToSpend's upcoming-bill
-                        // reserve — same fetch as the dashboard so Atlas quotes the
-                        // same reserved figure the user sees.
-                        supabase
-                            .from('subscriptions')
-                            .select('amount, cycle, billing_day, next_billing_date, is_active, is_sample, currency_code, is_bnpl, bnpl_installment_count, bnpl_installments_paid')
-                            .eq('user_id', user.id)
-                            .eq('is_active', true),
-                    ]);
+                    // Shared loader (lib/safeToSpendInputs.ts): the SAME transactions
+                    // (full column set), subscriptions (with merchant), visible bank
+                    // accounts and goals the dashboard feeds the engine, so Atlas
+                    // quotes exactly what the hero shows (audit 2026-09-29 B1).
+                    // Fails closed like the dashboard: no inputs = no derived figure.
+                    let stsInputs: LoadedSafeToSpendInputs | null = null;
+                    try {
+                        stsInputs = await loadSafeToSpendInputs(supabase, user.id, { now });
+                    } catch (stsError) {
+                        if (__DEV__) console.warn('fetchContext: safe-to-spend inputs failed:', stsError);
+                    }
+                    const transactions = stsInputs?.transactions ?? [];
 
                     // Internal transfers (Manual Stash / Goal) already reduce
                     // safe-to-spend via totalLocked / goalContributions — never
@@ -1218,12 +1232,12 @@ export default function Chat() {
                     // as the dashboard and lib/atlasContext.ts so "spent this month"
                     // can never disagree between text-Atlas, voice-Solon, and the hero.
                     const homeCurrencyCode = (profile as { currency_code?: string })?.currency_code;
-                    const realSpend = (transactions ?? []).filter(
+                    const realSpend = transactions.filter(
                         t => isCountableSpend(t) && !isForeignLinkedTxn(t, homeCurrencyCode),
                     );
                     const spent = realSpend
                         .filter(t => new Date(t.created_at) >= startOfMonth)
-                        .reduce((sum, t) => sum + Math.abs(t.amount), 0);
+                        .reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0);
                     const totalLocked = pots?.reduce((sum, p) => sum + p.amount_locked, 0) ?? 0;
                     // Owned goals only: a shared goal's current_amount includes
                     // co-members' money — counting it would overstate what THIS
@@ -1249,30 +1263,15 @@ export default function Chat() {
                     // (lib/safeToSpend.ts), identical to the dashboard
                     // (useDashboardData) and useChatContext so Atlas can never
                     // report a different figure than the dashboard.
-                    const goalReserveInputs = await loadGoalReserveInputs(user.id);
                     const activeRunway = await loadActiveRunwayState(user.id, true);
-                    const derivedSafe = activeRunway ? null : deriveSafeToSpend({
-                        profile,
-                        transactions: transactions ?? [],
-                        totalLocked,
-                        walletBalance,
-                        now,
-                        homeCurrency: (profile as { currency_code?: string })?.currency_code,
-                        subscriptions: activeSubsRows ?? [],
-                        // Same cash cap as the dashboard (audit F3) — wallet +
-                        // home-currency linked cash; null = unknown, no cap.
-                        liquidCash: deriveLiquidCash({
-                            profile: profile as any,
-                            cashAccounts: cashAccountRows,
-                            homeCurrency: (profile as { currency_code?: string })?.currency_code,
-                        }),
-                        // Priority-weighted target reservation — the same goals and
-                        // priorities the dashboard reserves for (lib/goalReserveLoader.ts),
-                        // so this surface can never quote a different daily figure.
-                        goals: goalReserveInputs.goals,
-                        goalPriorityPrefs: goalReserveInputs.prefs,
-                    });
+                    const derivedSafe = activeRunway || !stsInputs
+                        ? null
+                        : computeSafeToSpend(stsInputs, now);
                     const safeToSpend = activeRunway?.todaySafeToSpend ?? derivedSafe?.safeToSpend ?? 0;
+                    // The loader failed (no derived figure, no runway): the 0 above is
+                    // a placeholder for local UI, not "£0 left today". Carried as an
+                    // explicit flag so nothing downstream mistakes it for a real zero.
+                    const safeToSpendKnown = !!activeRunway || !!derivedSafe;
                     // What is left today is not a per-day rate: send the whole
                     // day's allowance too, so "before payday" counts full days.
                     const dailyAllowance = activeRunway?.dailyAllowance ?? derivedSafe?.dailyAllowance ?? null;
@@ -1531,7 +1530,14 @@ export default function Chat() {
                         runwayNote: runwayAiContextLine(activeRunway),
                         walletBalance,
                         safeToSpend,
+                        safeToSpendKnown,
                         dailyAllowance,
+                        todaySpending: activeRunway ? activeRunway.everydaySpentToday : (derivedSafe?.todaySpending ?? null),
+                        runwayDaysLeft: activeRunway && activeRunway.daysLeft >= 1 ? activeRunway.daysLeft : null,
+                        cycleBudget: derivedSafe?.cycleBudget ?? null,
+                        limitingConstraint: derivedSafe?.limitingConstraint,
+                        isStretchMode: derivedSafe?.isStretchMode ?? false,
+                        startOfDayLiquid: derivedSafe?.startOfDayLiquid ?? null,
                         trueSafeToSpend,
                         monthlyIncome: income,
                         totalSpentThisMonth: spent,
@@ -2276,8 +2282,11 @@ export default function Chat() {
                         currency_symbol: context!.currencySymbol,
                         currency_code: context!.currencyCode,
                         region: context!.region,
-                        safe_to_spend_today: context!.safeToSpend,
+                        // Unknown (loader failed, no runway) is OMITTED from the model
+                        // payload, never sent as a fake "£0 left today" (audit B8 #8).
+                        safe_to_spend_today: context!.safeToSpendKnown === false ? null : context!.safeToSpend,
                         daily_allowance: context!.dailyAllowance ?? null,
+                        spent_today_discretionary: context!.todaySpending ?? null,
                         true_safe_to_spend: context!.trueSafeToSpend,
                         spent_this_month: context!.totalSpentThisMonth,
                         total_locked_in_pots: context!.totalLocked,
@@ -2494,11 +2503,16 @@ export default function Chat() {
                         let committedBeforePayday = 0;
                         let payFrequency: string | null = null;
 
-                        const { data: profileCycle } = await supabase
-                            .from('profiles')
-                            .select('pay_day, next_payday, working_days_only, pay_frequency, stretch_horizon_days, monthly_income')
-                            .eq('id', user!.id)
-                            .single();
+                        const [{ data: profileCycleRow }, creditedMarker] = await Promise.all([
+                            supabase
+                                .from('profiles')
+                                .select('pay_day, next_payday, working_days_only, pay_frequency, stretch_horizon_days, monthly_income')
+                                .eq('id', user!.id)
+                                .single(),
+                            // Own tolerant query: a pre-migration DB must not fail the select above.
+                            fetchLastCreditedPayday(supabase, user!.id),
+                        ]);
+                        const profileCycle = withLastCreditedPayday(profileCycleRow, creditedMarker);
                         if (profileCycle) {
                             payFrequency = profileCycle.pay_frequency ?? null;
                             const cycle = getPayCycle(profileCycle, new Date());
@@ -2530,31 +2544,43 @@ export default function Chat() {
                             item_label: string | null;
                         } | null | undefined;
 
-                        // Daily discretionary figure. Normally this is the chat
-                        // context's safe-to-spend. But weekly-budget accounts (and
-                        // any profile with monthly_income=0) compute safeToSpend=0
-                        // here, which would collapse the whole engine to £0 and show
-                        // no products. Fall back to a balance-derived discretionary
-                        // estimate (free cash after locked savings + committed bills,
-                        // spread over the days to payday) so the feature degrades
-                        // gracefully instead of uselessly.
-                        const daysForCalc = Math.max(1, daysUntilPayday);
-                        // Fallback: free cash after committed bills spread to
-                        // payday. The wallet is already NET of pot money
-                        // (transfer_to_pot removes it at transfer time), so
-                        // totalLocked is NOT subtracted again (audit F4).
-                        const safeToSpendDaily = context!.hasActiveRunway || context!.safeToSpend > 0
-                            ? context!.safeToSpend
-                            : Math.max(
-                                0,
-                                (context!.walletBalance - committedBeforePayday) / daysForCalc,
-                            );
+                        // Daily figures. The pool is what is LEFT today plus the
+                        // WHOLE-day allowance for each day after it — never
+                        // `safeToSpend × days`: what is left shrinks as the day is
+                        // spent, so it is not a rate (audit 2026-09-29 B3).
+                        // The wallet-based fallback is only for accounts with NO
+                        // budget configured (it used to fire on safeToSpend === 0,
+                        // flipping an overspent day to a rosier verdict).
+                        // An active runway spreads its allowance over ITS days left, not
+                        // the pay cycle's (allowance × days must equal what is left).
+                        const daysForCalc = context!.hasActiveRunway && context!.runwayDaysLeft != null
+                            ? Math.max(1, context!.runwayDaysLeft)
+                            : Math.max(1, daysUntilPayday);
+                        const { dailyRate, leftToday, todaySpending } = resolveAffordabilityDaily({
+                            hasActiveRunway: !!context!.hasActiveRunway,
+                            safeToSpend: context!.safeToSpend,
+                            dailyAllowance: context!.dailyAllowance,
+                            cycleBudget: context!.cycleBudget,
+                            limitingConstraint: context!.limitingConstraint,
+                            isStretchMode: !!context!.isStretchMode,
+                            walletBalance: context!.walletBalance,
+                            committedBeforePayday,
+                            days: daysForCalc,
+                            todaySpending: context!.todaySpending,
+                        });
 
                         const result = evaluateAffordability({
                             price: affData?.price ?? null,
                             balance: context!.walletBalance,
-                            safeToSpendDaily,
+                            safeToSpendDaily: dailyRate,
+                            safeToSpendToday: leftToday,
+                            todaySpending,
                             daysUntilPayday: daysForCalc,
+                            // Stretch's allowance is spread over the horizon, not the
+                            // pay cycle, and its money IS cash: without these the pool
+                            // was allowance × pay-cycle days (audit 2026-09-29).
+                            stretchHorizonDays: context!.isStretchMode ? context!.stretchHorizonDays : null,
+                            startOfDayCash: context!.startOfDayLiquid ?? null,
                             committedBeforePayday,
                             expectedIncome,
                             payFrequency,
@@ -2849,7 +2875,8 @@ export default function Chat() {
             // seed effect gates on it).
             const advice = await requestCheckinAdvice(checkin, items, language, {
                 monthly_income: context?.monthlyIncome,
-                safe_to_spend: context?.safeToSpend,
+                // Unknown stays unknown: no figure beats a fabricated £0.
+                safe_to_spend: context?.safeToSpendKnown === false ? undefined : context?.safeToSpend,
             });
 
             const parts: string[] = [];

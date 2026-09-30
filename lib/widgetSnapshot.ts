@@ -18,6 +18,7 @@ import { formatIsolatedAmount } from './currencyBidi';
 import { getLoggingStreak } from './loggingStreak';
 import { getActiveTranslationLanguage, translateUiString } from './i18n/translationStore';
 import { clearWidgetReveal, getWidgetPrivateMode } from './widgetPrivacy';
+import { localDayKey } from './localDay';
 
 export const WIDGET_APP_GROUP = 'group.com.ammadd04.stashai';
 export const WIDGET_SNAPSHOT_KEY = 'widget_snapshot_v1';
@@ -53,6 +54,35 @@ let writeGeneration = 0;
 // with the write would leave it stuck there.
 let reloadedThisLaunch = false;
 
+/**
+ * The figure the HERO shows when it is not the budget-derived one (an active
+ * Runway overrides it — lib/heroFigure.ts). Set from the dashboard screen, which
+ * is the only place that knows the runway; applied on top of the inputs
+ * useDashboardData writes, so the widget mirrors the hero, not the engine.
+ */
+export interface WidgetHeroOverride {
+    safeToSpend: number;
+    dailyAllowance: number;
+    projectedTomorrowAllowance: number | null;
+}
+/** The hero says "Allowance unavailable" (runway read failed, or the snapshot
+ *  belongs to a previous local day): the widget must say "Open Stash" too, not
+ *  show the fresh engine figure the hero is withholding. */
+export interface WidgetHeroUnavailable { unavailable: true }
+let heroOverride: { userId: string; figure: WidgetHeroOverride | WidgetHeroUnavailable } | null = null;
+
+/** dayKey that can never equal a real local day: Swift's `isStaleForDay` then
+ *  shows the neutral "Open Stash" state. Works on every shipped widget binary
+ *  (no native change), unlike a new snapshot field. */
+export const WIDGET_DAY_UNAVAILABLE = 'unavailable';
+
+function applyHeroOverride(inputs: WidgetSnapshotInputs): WidgetSnapshotInputs {
+    if (!heroOverride || heroOverride.userId !== inputs.userId) return inputs;
+    if ('unavailable' in heroOverride.figure) return { ...inputs, heroUnavailable: true };
+    // A runway is not stretch mode: the hero shows its "of £X/day" caption.
+    return { ...inputs, ...heroOverride.figure, isStretchMode: false };
+}
+
 export interface WidgetSubscription {
     merchant?: string | null;
     amount?: number | string | null;
@@ -87,6 +117,8 @@ export interface WidgetSnapshotInputs {
     subscriptions?: WidgetSubscription[];
     /** Hero pager pages (Total + linked accounts); undefined = no pager. */
     accounts?: WidgetAccountInput[];
+    /** Set by applyHeroOverride when the hero withholds today's figure. */
+    heroUnavailable?: boolean;
 }
 
 /** Soonest upcoming tracked bill, or null. Exported for tests. Merchant and
@@ -185,12 +217,19 @@ export async function buildWidgetSnapshot(
     // ten seconds without the app being awake to rewrite anything.
     const privateMode = await getWidgetPrivateMode();
 
-    const safeRemaining = balanceHidden
-        ? '••••'
-        : formatMoney(Math.max(0, safeToSpend), currencyCode as CurrencyCode);
-    const safeRemainingCompact = balanceHidden
-        ? '••'
-        : formatMoneyWhole(Math.floor(Math.max(0, safeToSpend)), currencyCode as CurrencyCode);
+    // While the hero withholds today's figure no headline money ships at all
+    // (the day sentinel below makes Swift show "Open Stash" regardless).
+    const heroUnavailable = inputs.heroUnavailable === true;
+    const safeRemaining = heroUnavailable
+        ? ''
+        : balanceHidden
+            ? '••••'
+            : formatMoney(Math.max(0, safeToSpend), currencyCode as CurrencyCode);
+    const safeRemainingCompact = heroUnavailable
+        ? ''
+        : balanceHidden
+            ? '••'
+            : formatMoneyWhole(Math.floor(Math.max(0, safeToSpend)), currencyCode as CurrencyCode);
 
     // Per-account pages for the widget's "Account" picker — the hero pager's
     // exact figures and captions (account pages format in their OWN
@@ -204,7 +243,7 @@ export async function buildWidgetSnapshot(
                 label: translateUiString(p.basis === 'budget' ? 'Your budget' : 'All accounts'),
                 safeRemaining,
                 safeRemainingCompact,
-                safeSubline: balanceHidden ? '' : safeSubline,
+                safeSubline: balanceHidden || heroUnavailable ? '' : safeSubline,
                 overdrawn: false,
                 color: '',
             };
@@ -242,7 +281,7 @@ export async function buildWidgetSnapshot(
         // real balance because it misstates the figure; flooring can only ever
         // understate spendable money, which is the safe direction.
         safeRemainingCompact,
-        safeSubline: balanceHidden ? '' : safeSubline,
+        safeSubline: balanceHidden || heroUnavailable ? '' : safeSubline,
         // User-picked hero colour (lib/safeToSpendColor.ts); '' = default.
         // Swift swaps only the healthy tone, never the warning tones.
         accentColor: customColor ?? '',
@@ -281,6 +320,11 @@ export async function buildWidgetSnapshot(
         // remain visible; bill amounts follow the same reveal as the allowance.
         privateMode,
         labelTapToReveal: translateUiString('Tap to reveal'),
+        // The LOCAL calendar day this figure belongs to. "Left today" is a
+        // per-day quantity: Swift compares this with the day it is rendering
+        // and shows the neutral "Open Stash" state once they differ, instead of
+        // yesterday's figure until the 48h cutoff (audit B4).
+        dayKey: heroUnavailable ? WIDGET_DAY_UNAVAILABLE : localDayKey(now),
         updatedAt: Math.round(now.getTime() / 1000),
     };
 }
@@ -290,7 +334,7 @@ export async function writeWidgetSnapshot(inputs: WidgetSnapshotInputs): Promise
     if (Platform.OS !== 'ios') return;
     const generation = writeGeneration;
     try {
-        const snapshot = await buildWidgetSnapshot(inputs);
+        const snapshot = await buildWidgetSnapshot(applyHeroOverride(inputs));
         // A sign-out wiped the store while we were reading — landing this
         // write would put the previous account's money back on the home
         // screen for up to 48h (audit R6).
@@ -337,7 +381,22 @@ export function clearWidgetSnapshot(): void {
         lastContentKey = null;
         lastWriteAt = 0;
         lastInputs = null;
+        heroOverride = null;
     } catch { /* best-effort */ }
+}
+
+/** Tell the widget which figure the hero is showing when it is not the engine's
+ *  (an active Runway), or that the hero is withholding it (`{ unavailable: true }`).
+ *  `null` = the hero shows the engine figure again. Rewrites
+ *  from the last dashboard inputs only when the override actually changed. */
+export function setWidgetHeroOverride(
+    userId: string,
+    figure: WidgetHeroOverride | WidgetHeroUnavailable | null,
+): void {
+    const next = figure ? { userId, figure } : null;
+    if (JSON.stringify(next) === JSON.stringify(heroOverride)) return;
+    heroOverride = next;
+    void refreshWidgetSnapshot();
 }
 
 /** Re-derive and write from the last known inputs — for state that changes

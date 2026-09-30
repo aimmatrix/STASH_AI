@@ -8,6 +8,7 @@ import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
 import { invokeAuthedFunction } from '../lib/functionAuth';
 import { clearGoalInvitesCache, fetchGoalInvites } from '../lib/goalInviteStore';
+import { emitDashboardInvalidate } from '../lib/offlineEvents';
 
 export interface IncomingGoalInvite {
     invite_id: string;
@@ -123,6 +124,8 @@ export async function respondToGoalInvite(
             p_accept: accept,
         });
         if (error || !data) return { ok: false, code: 'network_error' };
+        // Accepting adds a goal (and its hold) to this user's safe-to-spend.
+        if (accept && (data as { ok?: boolean }).ok) emitDashboardInvalidate('goal-joined');
         return data as { ok: boolean; code?: string; goal_id?: string; message?: string };
     } catch {
         return { ok: false, code: 'network_error' };

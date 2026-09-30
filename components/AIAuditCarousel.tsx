@@ -17,8 +17,9 @@ import { Pressable } from './Pressable';
 import { ScoreRing } from './ScoreRing';
 import { buildInsightDiscussion, resolveInsightAction } from '../lib/insightActions';
 import { useInsightAction } from '../hooks/useInsightAction';
-import { translateUiString } from '../lib/i18n/translationStore';
+import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 import type { AIAudit, AIInsight, InsightSeverity } from '../lib/gemini_v2';
+import { gradeForScore, type AuditBreakdownRow, type AuditComponentKey } from '../lib/auditFacts';
 
 const { width } = Dimensions.get('window');
 const CARD_WIDTH = Math.min(width * 0.8, 340);
@@ -27,23 +28,32 @@ const CARD_GAP = 12;
 // ── Severity palette ─────────────────────────────────────────────────────────
 const SEV: Record<InsightSeverity, { color: string; label: string }> = {
     good: { color: '#10B981', label: 'On track' },
-    watch: { color: '#F59E0B', label: 'Watch' },
+    watch: { color: '#F59E0B', label: 'Heads up' },
     risk: { color: '#EF4444', label: 'Act now' },
 };
 const sevOf = (s?: InsightSeverity) => (s ? SEV[s] : SEV.watch);
 
-// Score → emerald/amber/red ramp + word grade fallback.
+// Grade → emerald/amber/red (the grade bands live in lib/auditFacts.ts).
 function scoreColor(score: number): string {
-    if (score >= 75) return '#10B981';
-    if (score >= 50) return '#F59E0B';
-    return '#EF4444';
+    const grade = gradeForScore(score);
+    if (grade === 'Excellent' || grade === 'Strong') return '#10B981';
+    if (grade === 'At Risk') return '#EF4444';
+    return '#F59E0B';
 }
-function scoreGrade(score: number): string {
-    if (score >= 85) return 'Excellent';
-    if (score >= 70) return 'Strong';
-    if (score >= 50) return 'Steady';
-    if (score >= 30) return 'Fragile';
-    return 'At Risk';
+
+// The four parts of the score, in the words a person uses for them.
+const COMPONENT_LABEL: Record<AuditComponentKey, string> = {
+    savings: 'Savings',
+    budget: 'Budget',
+    runway: 'Cash runway',
+    commitments: 'Subscriptions',
+};
+
+function barColor(points: number, max: number): string {
+    const share = max > 0 ? points / max : 0;
+    if (share >= 0.7) return '#10B981';
+    if (share >= 0.4) return '#F59E0B';
+    return '#EF4444';
 }
 
 // ── Score ring hero ──────────────────────────────────────────────────────────
@@ -51,10 +61,12 @@ const AuditScoreHero = memo(function AuditScoreHero({
     score,
     grade,
     headline,
+    breakdown,
 }: {
     score: number;
     grade: string | null;
     headline: string | null;
+    breakdown: AuditBreakdownRow[] | null;
 }) {
     const color = scoreColor(score);
 
@@ -69,12 +81,37 @@ const AuditScoreHero = memo(function AuditScoreHero({
                 />
 
                 <View style={styles.heroText}>
-                    <Text style={[styles.gradeWord, { color }]}>{grade || scoreGrade(score)}</Text>
+                    <Text style={[styles.gradeWord, { color }]}>{translateUiString(grade || gradeForScore(score))}</Text>
                     <Text style={styles.heroHeadline}>
                         {headline || 'Your financial health for the last 30 days.'}
                     </Text>
                 </View>
             </View>
+
+            {breakdown && breakdown.length > 0 ? (
+                <View style={styles.breakdown}>
+                    {breakdown.map((row) => (
+                        <View key={row.key} style={styles.breakRow}>
+                            <View style={styles.breakTop}>
+                                <Text style={styles.breakLabel}>{translateUiString(COMPONENT_LABEL[row.key])}</Text>
+                                <Text style={styles.breakPoints}>{`${row.points}/${row.max}`}</Text>
+                            </View>
+                            <View style={styles.barTrack}>
+                                <View
+                                    style={[
+                                        styles.barFill,
+                                        {
+                                            width: `${Math.round((row.max > 0 ? row.points / row.max : 0) * 100)}%`,
+                                            backgroundColor: barColor(row.points, row.max),
+                                        },
+                                    ]}
+                                />
+                            </View>
+                            <Text style={styles.breakNote}>{fillTokens(translateUiString(row.template), row.vars)}</Text>
+                        </View>
+                    ))}
+                </View>
+            ) : null}
         </View>
     );
 });
@@ -89,7 +126,13 @@ const InsightCard = memo(function InsightCard({
 }) {
     const sev = sevOf(item.severity);
     const resolved = resolveInsightAction(item);
-    const actionLabel = translateUiString(item.action && item.action.trim() ? item.action.trim() : resolved.label);
+    const advice = item.action && item.action.trim() ? item.action.trim() : '';
+    // A concrete in-app place (subscriptions, auto-save, a complaint) makes the
+    // advice line itself the button. Otherwise the advice is just words, and the
+    // one thing to tap is a plainly-labelled way to talk it through with Atlas:
+    // a button reading "Cancel Netflix" that opens a chat would be a lie.
+    const goesSomewhere = resolved.type !== 'ask_atlas';
+    const actionLabel = translateUiString(goesSomewhere && advice ? advice : goesSomewhere ? resolved.label : 'Ask Atlas about this');
 
     return (
         <View style={styles.cardOuter}>
@@ -100,7 +143,7 @@ const InsightCard = memo(function InsightCard({
                         <Text style={styles.cardTitle} numberOfLines={1}>{item.title}</Text>
                         <View style={styles.sevWrap}>
                             <View style={[styles.sevDot, { backgroundColor: sev.color }]} />
-                            <Text style={[styles.sevText, { color: sev.color }]}>{sev.label}</Text>
+                            <Text style={[styles.sevText, { color: sev.color }]}>{translateUiString(sev.label)}</Text>
                         </View>
                     </View>
 
@@ -111,6 +154,13 @@ const InsightCard = memo(function InsightCard({
                     ) : null}
                     <Text style={styles.cardSummary} numberOfLines={4}>{item.summary}</Text>
 
+                    {!goesSomewhere && advice ? (
+                        <View style={styles.adviceRow}>
+                            <Text style={[styles.actionArrow, { color: sev.color }]}>→</Text>
+                            <Text style={styles.actionText} numberOfLines={2}>{advice}</Text>
+                        </View>
+                    ) : null}
+
                     <Pressable
                         style={styles.actionRow}
                         onPress={() => onAction(item)}
@@ -118,8 +168,8 @@ const InsightCard = memo(function InsightCard({
                         accessibilityLabel={actionLabel}
                         hitSlop={6}
                     >
-                        <Text style={[styles.actionArrow, { color: sev.color }]}>→</Text>
-                        <Text style={styles.actionText} numberOfLines={2}>{actionLabel}</Text>
+                        {goesSomewhere ? <Text style={[styles.actionArrow, { color: sev.color }]}>→</Text> : null}
+                        <Text style={goesSomewhere ? styles.actionText : styles.askText} numberOfLines={2}>{actionLabel}</Text>
                         <Text style={[styles.actionChevron, { color: sev.color }]}>›</Text>
                     </Pressable>
                 </View>
@@ -133,9 +183,11 @@ export interface AIAuditCarouselProps {
     audit?: AIAudit | null;
     /** Back-compat: a bare insight array still renders the deck (no hero). */
     audits?: AIInsight[];
+    /** The four parts of the score with their notes, shown under the ring. */
+    breakdown?: AuditBreakdownRow[] | null;
 }
 
-function AIAuditCarousel({ audit, audits }: AIAuditCarouselProps) {
+function AIAuditCarousel({ audit, audits, breakdown }: AIAuditCarouselProps) {
     const insights = audit?.insights ?? audits ?? [];
     const score = audit?.score ?? null;
     const [currentIndex, setCurrentIndex] = useState(0);
@@ -165,7 +217,7 @@ function AIAuditCarousel({ audit, audits }: AIAuditCarouselProps) {
     return (
         <View style={styles.container}>
             {score !== null && (
-                <AuditScoreHero score={score} grade={audit?.grade ?? null} headline={audit?.headline ?? null} />
+                <AuditScoreHero score={score} grade={audit?.grade ?? null} headline={audit?.headline ?? null} breakdown={breakdown ?? null} />
             )}
 
             {insights.length > 0 && (
@@ -223,6 +275,15 @@ const styles = StyleSheet.create({
     gradeWord: { fontSize: 22, fontWeight: '700', fontFamily: 'Inter_700Bold', letterSpacing: -0.4 },
     heroHeadline: { fontSize: 14, color: '#9CA3AF', fontFamily: 'Inter_400Regular', lineHeight: 20 },
 
+    breakdown: { gap: 14, paddingTop: 4, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.06)' },
+    breakRow: { gap: 6, paddingTop: 10 },
+    breakTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+    breakLabel: { fontSize: 13, color: '#E5E7EB', fontFamily: 'Inter_600SemiBold', fontWeight: '600' },
+    breakPoints: { fontSize: 13, color: '#9CA3AF', fontFamily: 'Inter_600SemiBold', fontWeight: '600' },
+    barTrack: { height: 6, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.08)', overflow: 'hidden' },
+    barFill: { height: 6, borderRadius: 3 },
+    breakNote: { fontSize: 12.5, color: '#9CA3AF', fontFamily: 'Inter_400Regular', lineHeight: 18 },
+
     // Deck
     deck: { paddingHorizontal: 2, paddingVertical: 2 },
     cardOuter: { width: CARD_WIDTH, marginRight: CARD_GAP },
@@ -266,6 +327,15 @@ const styles = StyleSheet.create({
         paddingTop: 12,
         borderTopWidth: 1,
         borderTopColor: 'rgba(255,255,255,0.06)',
+    },
+    adviceRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+    askText: {
+        flex: 1,
+        fontSize: 12.5,
+        color: '#9CA3AF',
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+        lineHeight: 19,
     },
     actionArrow: { fontSize: 14, fontWeight: '700', fontFamily: 'Inter_700Bold', lineHeight: 19 },
     actionText: {

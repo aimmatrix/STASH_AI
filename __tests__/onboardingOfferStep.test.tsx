@@ -68,12 +68,32 @@ const catalogue = (over: Partial<LoadedOnboardingOffer> = {}): LoadedOnboardingO
     ...over,
 });
 
+// A fixed trial end and a CLOCK FROZEN RELATIVE TO IT: the tests below expect a
+// 7-day trial, which is only true while `endsAt` is 7 days ahead. With the real
+// clock this passed on 28 Sep 2026 and failed every day after (audit 2026-09-29).
+const TRIAL_ENDS_AT = '2026-10-05T10:00:00Z';
+const DAY = 86_400_000;
+// Only Date is faked: the timers the flows and RNTL's waitFor rely on stay real.
+const KEEP_REAL = [
+    'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate',
+    'nextTick', 'queueMicrotask', 'requestAnimationFrame', 'cancelAnimationFrame',
+    'requestIdleCallback', 'cancelIdleCallback', 'performance', 'hrtime',
+] as const;
+
 beforeEach(() => {
+    jest.useFakeTimers({
+        now: new Date(Date.parse(TRIAL_ENDS_AT) - 7 * DAY + 60_000),
+        doNotFake: [...KEEP_REAL],
+    });
     jest.clearAllMocks();
     mockAuth.user = { id: 'u1', is_anonymous: false, email: 'sam@gmail.com' };
     (getSubscriptionStatus as jest.Mock).mockResolvedValue({ isPro: false });
     load.mockResolvedValue(catalogue());
-    buy.mockResolvedValue({ success: true, isPro: true, isTrial: true, trialEndsAt: '2026-10-05T10:00:00Z' });
+    buy.mockResolvedValue({ success: true, isPro: true, isTrial: true, trialEndsAt: TRIAL_ENDS_AT });
+});
+
+afterEach(() => {
+    jest.useRealTimers();
 });
 
 async function renderStep(planSaved = true) {
@@ -129,7 +149,7 @@ describe('OfferStep, student pricing on', () => {
 
         await waitFor(() => expect(buy).toHaveBeenCalledTimes(1));
         expect(buy.mock.calls[0][0].product.identifier).toBe('stash_ai_pro_student_monthly');
-        await waitFor(() => expect(onFinish).toHaveBeenCalledWith({ trialDays: 7, endsAt: '2026-10-05T10:00:00Z' }));
+        await waitFor(() => expect(onFinish).toHaveBeenCalledWith({ trialDays: 7, endsAt: TRIAL_ENDS_AT }));
         expect(scheduleTrialEndingReminder).toHaveBeenCalledWith({ trialDays: 7 });
         expect(mockRefreshPro).toHaveBeenCalled();
     });

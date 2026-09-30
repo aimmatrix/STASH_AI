@@ -84,6 +84,10 @@ import { useIncomeMode } from '../../hooks/useIncomeMode';
 import { effectiveIncomeMode } from '../../lib/incomeMode';
 import { FeatureTourModal, type FeatureTourCloseReason, type TourSlide } from '../../components/FeatureTourModal';
 import { BankNameSheet } from '../../components/BankNameSheet';
+import { SafeToSpendWhySheet } from '../../components/SafeToSpendWhySheet';
+import { resolveHeroFigure, runwayZeroState } from '../../lib/heroFigure';
+import { resolveGoalHoldTotal } from '../../lib/heroGoalHold';
+import { setWidgetHeroOverride } from '../../lib/widgetSnapshot';
 import { buildWhatsStashDoesDeck, buildWhatsStashDoesSlides } from '../../lib/whatsStashDoesSlides';
 import { CreditCardDashboardCard } from '../../components/CreditCardDashboardCard';
 import HomeSkeleton from '../../components/skeletons/HomeSkeleton';
@@ -123,7 +127,7 @@ import { currencyMinorUnitFactor, formatMoney, getReviewCurrencyCode, SUPPORTED_
 import { useAuth } from '../../context/AuthContext';
 import { useCurrency } from '../../context/CurrencyContext';
 import { useActivityFeed } from '../../hooks/useActivityFeed';
-import { useDashboardData, DASHBOARD_FRESHNESS_MS } from '../../hooks/useDashboardData';
+import { useDashboardData, isDashboardFresh } from '../../hooks/useDashboardData';
 import { useGoals } from '../../hooks/useGoals';
 import { AddSavingsBottomSheet, AddSavingsBottomSheetRef } from '../../components/AddSavingsBottomSheet';
 import { compareGoalsByPriority, pickSpareMoneyGoal, type GoalPriority } from '../../lib/goalPriority';
@@ -1335,8 +1339,9 @@ export default function DashboardScreen() {
   }, [closeRoastPrompt, router]);
 
   const isDashboardStale = useCallback(() => {
-    const ts = lastFetchedAtRef.current;
-    return ts == null || Date.now() - ts >= DASHBOARD_FRESHNESS_MS;
+    // Same rule the hook's fetch gate uses: inside the window AND the same
+    // local day, so a focus after midnight also refetches (audit B8).
+    return !isDashboardFresh(lastFetchedAtRef.current);
   }, [lastFetchedAtRef]);
 
   const fetchPendingReviewCount = useCallback(async () => {
@@ -1880,24 +1885,66 @@ export default function DashboardScreen() {
   }, [router]);
 
   const activeRunwayState = runwaySnapshot?.userId === user?.id ? runwaySnapshot?.state : null;
-  const runwayUnavailable = runwaySnapshot?.userId === user?.id && !!runwaySnapshot?.error;
+  // "Unavailable" = the runway read failed OR the offline cache handed back a
+  // snapshot from a previous local day (its "left today" is yesterday's — audit
+  // B8c). The hero says "Allowance unavailable / Pull down to retry" rather than
+  // show a stale figure as today's.
+  const runwayReadFailed = runwaySnapshot?.userId === user?.id && !!runwaySnapshot?.error;
+  // (An active runway has its own read and is never served from the dashboard cache.)
+  const runwayUnavailable = runwayReadFailed || (!!data?.heroStale && !activeRunwayState);
   // The runway card draws nothing until its first read settles; the widget tip
   // stacked under it waits for that too (see HomeWidgetNudge `ready`).
   const runwaySettled = runwaySnapshot?.userId === user?.id && runwaySnapshot?.loading === false;
   const safeToSpendPages = useMemo(() => activeRunwayState || runwayUnavailable ? undefined : data?.safeToSpendPages, [activeRunwayState, runwayUnavailable, data?.safeToSpendPages]);
-  const heroSafeToSpend = useMemo(
-    () => (activeRunwayState ? activeRunwayState.todaySafeToSpend : runwayUnavailable ? 0 : safeToSpendPages?.length ? data?.safeToSpendDisplayTotal ?? 0 : data?.safeToSpend ?? 0),
-    [activeRunwayState, runwayUnavailable, safeToSpendPages, data?.safeToSpendDisplayTotal, data?.safeToSpend],
+  // THE hero figure — one resolver shared with the home-screen widget so the two
+  // can never disagree (audit B5, lib/heroFigure.ts).
+  const heroFigure = useMemo(
+    () => resolveHeroFigure({
+      runway: activeRunwayState,
+      runwayUnavailable,
+      data,
+      pagerShowsTotal: !!safeToSpendPages?.length,
+    }),
+    [activeRunwayState, runwayUnavailable, data, safeToSpendPages],
   );
+  const heroSafeToSpend = heroFigure.safeToSpend;
+  const dailyBudget = heroFigure.dailyAllowance;
 
-  const dailyBudget = useMemo(() => {
-    if (activeRunwayState) return activeRunwayState.dailyAllowance;
-    if (runwayUnavailable) return 0;
-    if (!data) return 0;
-    const fallbackMonthDays = new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate();
-    return data.dailyAllowance
-      ?? data.monthlyBudget / Math.max(1, data.payCycleDaysRemaining ?? fallbackMonthDays);
-  }, [data, activeRunwayState, runwayUnavailable]);
+  // Mirror an active runway's figure onto the widget (the budget figure is
+  // written by useDashboardData; this overrides it only while a runway shows).
+  useEffect(() => {
+    if (!user?.id) return;
+    setWidgetHeroOverride(
+      user.id,
+      heroFigure.source === 'runway'
+        ? {
+            safeToSpend: heroFigure.safeToSpend,
+            dailyAllowance: heroFigure.dailyAllowance,
+            projectedTomorrowAllowance: heroFigure.projectedTomorrowAllowance,
+          }
+        // The hero says "Allowance unavailable": the widget says "Open Stash"
+        // rather than show the fresh engine figure the hero is withholding.
+        : heroFigure.source === 'unavailable'
+          ? { unavailable: true }
+          : null,
+    );
+  }, [user?.id, heroFigure.source, heroFigure.safeToSpend, heroFigure.dailyAllowance, heroFigure.projectedTomorrowAllowance]);
+
+  // "Why this number" sheet — its lines come from the same engine result as the
+  // ring; never opened over a runway hero (the runway figure is not sts).
+  const [whySheetOpen, setWhySheetOpen] = useState(false);
+  // The sheet renders nothing without a breakdown. If it disappears while the
+  // sheet is open (a stale/logged-out snapshot replaces the data, a runway takes
+  // over), a plain `visible` flag would stay true and re-open the sheet the moment
+  // a breakdown returns — so close it with the data.
+  const whyBreakdownPresent = !!data?.allowanceDetail?.breakdown;
+  useEffect(() => {
+    if (!whyBreakdownPresent) setWhySheetOpen(false);
+  }, [whyBreakdownPresent]);
+  const handleExplainAllowance = useCallback(() => {
+    Haptics.selectionAsync().catch(() => {});
+    setWhySheetOpen(true);
+  }, []);
 
   // Start a Solon voice call from the dashboard. Mirrors chat.tsx startCall's
   // gating EXACTLY (Pro = unlimited; a free user gets ONE call in their first 7
@@ -2609,15 +2656,22 @@ export default function DashboardScreen() {
                 onOpenAccount={handleOpenAccount}
                 totalDebt={data.totalDebt}
                 lockedInPots={data.totalLocked}
-                yesterdaySafeToSpend={data.yesterdaySafeToSpend}
+                yesterdayAllowance={activeRunwayState ? undefined : data.yesterdayAllowance}
                 isStretchMode={data.isStretchMode}
                 stretchHorizonDays={data.stretchHorizonDays}
                 safeToSpendPages={safeToSpendPages}
                 loggingStreak={loggingStreak}
-                projectedTomorrowAllowance={activeRunwayState?.tomorrowAllowance ?? (runwayUnavailable ? null : data.projectedTomorrowAllowance ?? null)}
+                projectedTomorrowAllowance={heroFigure.projectedTomorrowAllowance}
                 payCycleDaysRemaining={data.payCycleDaysRemaining}
                 goalReserveLines={data.goalReserve?.lines}
-                goalReservePerDay={data.goalReserve?.appliedPerDay}
+                goalHoldTotal={resolveGoalHoldTotal({
+                  breakdown: data.allowanceDetail?.breakdown,
+                  goalReserve: data.goalReserve,
+                  isStretchMode: data.isStretchMode,
+                })}
+                zeroState={runwayUnavailable ? null : activeRunwayState ? runwayZeroState(activeRunwayState) : data.allowanceDetail?.zero ?? null}
+                onExplainAllowance={activeRunwayState || runwayUnavailable || !data.allowanceDetail ? undefined : handleExplainAllowance}
+                onSetBudget={handleOpenBudgetModal}
                 rightAction={
                   <Pressable
                     style={styles.heroSideButton}
@@ -3211,6 +3265,15 @@ export default function DashboardScreen() {
             saving={coachPromptSaving}
             onChoose={handleCoachPromptChoose}
             onDismiss={handleCoachPromptDismiss}
+          />
+
+          {/* "Why this number" — in-tree overlay at the screen root (see
+              components/SafeToSpendWhySheet.tsx). */}
+          <SafeToSpendWhySheet
+            visible={whySheetOpen}
+            onClose={() => setWhySheetOpen(false)}
+            breakdown={data?.allowanceDetail?.breakdown ?? null}
+            currencyCode={currencyCode}
           />
 
           {/* One-time "name your bank" sheet — the chosen name replaces "Wallet" */}

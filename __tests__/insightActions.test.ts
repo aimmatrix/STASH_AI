@@ -70,6 +70,28 @@ describe('resolveInsightAction', () => {
     ).toBe('open_auto_save');
   });
 
+  // C9 (audit 2026-09-29): a bare `pot\b` matched "spot"/"hotspot" and sent a
+  // spending insight to Auto-save. Both sides of the word are bounded now.
+  it.each([
+    'Spot the pattern in your takeaway spending',
+    'Your biggest hotspot is Friday night',
+    'A sweet spot for eating out is twice a week',
+    'Potential to save on food',
+    'Depot fees are adding up',
+  ])('"%s" is not an auto-save insight', (text) => {
+    expect(resolveInsightAction({ action: text }).type).toBe('ask_atlas');
+    expect(resolveInsightAction({ title: text, summary: text }).type).toBe('ask_atlas');
+  });
+
+  it.each([
+    'Move it into a pot',
+    'Add money to your Holiday Pot',
+    'Set up pots for your bills',
+    'Round up to your pot',
+  ])('"%s" is an auto-save insight (a real pot)', (text) => {
+    expect(resolveInsightAction({ action: text }).type).toBe('open_auto_save');
+  });
+
   it('maps "payday" auto-save pattern → open_auto_save', () => {
     expect(
       resolveInsightAction({ title: 'Payday sweep opportunity' }).type,

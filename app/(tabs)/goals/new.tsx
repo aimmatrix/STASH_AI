@@ -48,8 +48,10 @@ import {
 } from '../../../lib/goalEvents';
 import { translateUiString } from '../../../lib/i18n/translationStore';
 import { formatMoney, type CurrencyCode } from '../../../constants/Currencies';
-import { loadDayPulseInputs } from '../../../lib/moneyFormPulseLoader';
+import { loadDayPulseInputs, previewDailyAllowanceWithGoal } from '../../../lib/moneyFormPulseLoader';
+import type { ReservableGoal } from '../../../lib/goalReserve';
 import { buildTargetReserveNotice, type TargetReserveNotice } from '../../../lib/targetReserveNotice';
+import { emitDashboardInvalidate } from '../../../lib/offlineEvents';
 import { TargetReserveNoticeModal } from '../../../components/TargetReserveNoticeModal';
 import { fillTemplate } from '../../../lib/runway';
 import {
@@ -293,9 +295,9 @@ export default function NewGoalScreen() {
             // Snapshot the daily allowance BEFORE this target exists — the
             // notice has to quote what the number WAS in order to say what it
             // becomes. Read after the insert it would already include this
-            // target's own reservation. `goalReservePerDay` is added back so we
-            // judge against the pre-reservation allowance, and passed on as
-            // `existingReservePerDay` so other targets' claims still count.
+            // target's own reservation. The engine's pre-hold allowance is used so
+            // we judge against the allowance with NO goal held back, and the other
+            // targets' claims are passed on as `existingReservePerDay`.
             // Best-effort: a failed read downgrades the flag path to "we can't
             // tell", never a false "this is unreachable".
             const pulse = (hasDate && targetDate)
@@ -337,11 +339,17 @@ export default function NewGoalScreen() {
                 insertPayload.target_date = targetDate;
             }
 
-            const insertGoal = () => supabase
-                .from('goals')
-                .insert(insertPayload)
-                .select('id, invite_code')
-                .single();
+            const insertGoal = async () => {
+                const inserted = await supabase
+                    .from('goals')
+                    .insert(insertPayload)
+                    .select('id, invite_code')
+                    .single();
+                // A new dated target moves the goal hold, hence today's figure
+                // (audit B8b).
+                if (!inserted.error) emitDashboardInvalidate('goal-created');
+                return inserted;
+            };
 
             let { data: insertedGoal, error } = await insertGoal();
 
@@ -424,22 +432,43 @@ export default function NewGoalScreen() {
             // (B) + (C): tell the user what just happened to their daily number,
             // or flag the target as unreachable with the real figures. Undated
             // targets reserve nothing, so they get no interruption.
+            const noticeGoal: ReservableGoal = {
+                id: insertedGoal.id,
+                name: goalName.trim(),
+                target_amount: amount,
+                current_amount: 0,
+                target_date: targetDate,
+                is_shared: isShared,
+                currency_code: currencyCode,
+                // Holds from today: the cycle hold counts a goal created
+                // mid-cycle only from its creation day.
+                created_at: new Date().toISOString(),
+            };
+            // A Runway user's hero is the Runway's figure, which goals never touch,
+            // so there is no daily number to promise them (nor a budget figure to
+            // judge the target against): quote the target only.
+            const budgetPulse = pulse && pulse.source === 'budget' ? pulse : null;
             const notice = (hasDate && targetDate)
                 ? buildTargetReserveNotice({
-                    goal: {
-                        id: insertedGoal.id,
-                        name: goalName.trim(),
-                        target_amount: amount,
-                        current_amount: 0,
-                        target_date: targetDate,
-                        is_shared: isShared,
-                        currency_code: currencyCode,
-                    },
+                    goal: noticeGoal,
                     priority,
-                    allowancePerDay: pulse
-                        ? pulse.dailyAllowance + pulse.goalReservePerDay
+                    // Pre-hold allowance straight from the engine
+                    // (allowanceBeforeGoalHold): `dailyAllowance + goalReservePerDay`
+                    // stopped reconstructing it when the hold became a per-CYCLE
+                    // amount (audit A2, 2026-09-29).
+                    allowancePerDay: budgetPulse ? budgetPulse.allowanceBeforeGoalHold : null,
+                    existingReservePerDay: budgetPulse?.existingHoldPerDay ?? 0,
+                    cycle: budgetPulse?.cycle ?? null,
+                    // The promised numbers come from the REAL engine re-run with
+                    // this goal added, so "your new daily" equals the headline the
+                    // ring shows next (the closed form disagreed under the pool cap
+                    // and the cash limit).
+                    engine: budgetPulse
+                        ? {
+                            dailyAllowanceBefore: budgetPulse.engineDailyAllowance,
+                            dailyAllowanceAfter: previewDailyAllowanceWithGoal(budgetPulse, noticeGoal, priority),
+                        }
                         : null,
-                    existingReservePerDay: pulse?.goalReservePerDay ?? 0,
                     homeCurrency: currencyCode,
                     formatMoney: (v) => formatMoney(v, currencyCode as CurrencyCode),
                     formatDate: (iso) => {

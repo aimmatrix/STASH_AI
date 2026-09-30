@@ -58,7 +58,9 @@ export interface StatementData {
     totalLiquidity: number;
     /** Inflows − outflows over the statement period. */
     netPosition: number;
-    dailySafeToSpend: number;
+    /** The hero's figure (lib/heroFigure.ts). Null = unavailable (a Runway read
+     *  failed): printed as a dash, never a budget figure the hero would not show. */
+    dailySafeToSpend: number | null;
     /** Null for stretch-mode users (no scheduled payday). */
     daysUntilPayday: number | null;
     /** Stretch-mode horizon, shown instead of the payday countdown. */
@@ -430,7 +432,7 @@ export function buildStatementHtml(data: StatementData): string {
 
   <div class="cover-sts">
     <div class="micro">DAILY SAFE SPEND</div>
-    <div class="cover-sts-value">${formatMoney(data.dailySafeToSpend, sym)}<span class="per-day"> /day</span></div>
+    <div class="cover-sts-value">${data.dailySafeToSpend == null ? '—' : formatMoney(data.dailySafeToSpend, sym)}<span class="per-day"> /day</span></div>
   </div>
 
   <div class="cover-spacer"></div>
@@ -473,7 +475,7 @@ export function buildStatementHtml(data: StatementData): string {
     <div class="main">
       <div class="sts-box">
         <div class="micro">DAILY SAFE TO SPEND</div>
-        <div class="sts-amount">${formatMoney(data.dailySafeToSpend, sym)} <span class="avail">AVAILABLE TODAY</span></div>
+        <div class="sts-amount">${data.dailySafeToSpend == null ? '—' : formatMoney(data.dailySafeToSpend, sym)} <span class="avail">AVAILABLE TODAY</span></div>
         <div class="cycle">
           <div class="cycle-head">
             <span class="micro steel">CYCLE PROGRESS</span>

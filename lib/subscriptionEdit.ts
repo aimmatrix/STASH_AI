@@ -18,6 +18,7 @@
 import * as Haptics from 'expo-haptics';
 import { supabase } from './supabase';
 import { notifySubscriptionsChanged } from './subscriptionEvents';
+import { emitDashboardInvalidate } from './offlineEvents';
 import {
     cancelFreeTrialEndingReminder,
     cancelSubscriptionReminder,
@@ -137,6 +138,8 @@ export async function saveSubscriptionEdit(
 
     await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     notifySubscriptionsChanged();
+    // Amount / date / cycle set the bill reserve, so today's figure moves.
+    emitDashboardInvalidate('subscription-edited');
     return { ok: true };
 }
 
@@ -156,5 +159,6 @@ export async function removeSubscription(subscriptionId: string): Promise<Subscr
     await cancelSubscriptionReminder(subscriptionId);
     await cancelFreeTrialEndingReminder(subscriptionId);
     notifySubscriptionsChanged();
+    emitDashboardInvalidate('subscription-removed');
     return { ok: true };
 }

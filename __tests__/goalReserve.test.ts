@@ -244,14 +244,18 @@ describe('no double-counting of money already inside a goal', () => {
         expect(deriveGoalReserve({ goals: [goal({ id: 'a', priority: 'high', current_amount: 1000 })], now: NOW }).appliedPerDay).toBe(0);
     });
 
-    it('moving £300 into a goal costs the daily figure that £300 ONCE, not twice', () => {
-        // The scenario that would break a naive implementation:
-        //   before — nothing saved, wallet holds the full £3,000
-        //   after  — £300 moved into the goal, so the wallet is £300 lighter
-        //            AND the goal needs £300 less.
-        // Deliberately sized so the cap does NOT bind — under a cap both the
-        // correct and the double-counting answer collapse to the same number and
-        // the test would pass while proving nothing.
+    it('moving £300 into a goal is headline-NEUTRAL: the hold is on remaining-at-cycle-start, counted once', () => {
+        // Rewritten 2026-09-29 (A2). The old test asserted the per-day model —
+        // "the ask falls £30 → £20/day so the headline RISES £5/day when you fund
+        // the goal" — which is exactly the bug: funding raised the headline while
+        // the pool was unchanged. Budget mode now holds X = weight × R0 × fraction
+        // out of the cycle pool, R0 = remaining AT CYCLE START (current remaining
+        // + contributions since). Moving money into the goal changes neither the
+        // pool (a transfer is not spend) nor X, and on the cash side liquid falls
+        // by £300 while the UNFUNDED hold falls by the same £300.
+        //
+        // Sized so the cap does NOT bind (it would hide the maths). Cycle is
+        // 28 Jul → 28 Aug (31 days), NOW = 29 Jul so 30 days remain.
         const profile: SafeToSpendProfile = {
             monthly_budget: 3000,
             monthly_income: 4000,
@@ -260,47 +264,55 @@ describe('no double-counting of money already inside a goal', () => {
             next_payday: '2026-08-28',
             working_days_only: false,
         };
-        const base = { profile, transactions: [], totalLocked: 0, now: NOW, homeCurrency: 'GBP' as const };
+        // One logged £1 purchase (before today) so the NORMAL pace applies — with
+        // nothing logged the steady pace (÷ 31) would decide the headline and this
+        // test could no longer exercise the cash side. Cash is set just under the
+        // budget pace so cash is the binding constraint on both sides.
+        const base = {
+            profile, totalLocked: 0, now: NOW, homeCurrency: 'GBP' as const,
+            transactions: [{ amount: -1, category: 'Food', created_at: new Date(2026, 6, 29 - 1, 9, 0, 0) }],
+        };
         const target = { target_amount: 900, target_date: '2026-08-28', priority: 'medium' as const };
 
         const before = deriveSafeToSpend({
             ...base,
-            walletBalance: 3000,
-            liquidCash: 3000,
+            walletBalance: 2990,
+            liquidCash: 2990,
             goals: [goal({ id: 'a', ...target, current_amount: 0 })],
         });
         const after = deriveSafeToSpend({
             ...base,
-            walletBalance: 2700,
-            liquidCash: 2700,
+            walletBalance: 2690,
+            liquidCash: 2690,
             goals: [goal({ id: 'a', ...target, current_amount: 300 })],
+            // The £300 goal_contributions row written by add_personal_goal_savings.
+            goalContributions: [{ goal_id: 'a', amount: 300, created_at: new Date(2026, 6, 29, 9, 0, 0) }],
         });
 
         expect(before.goalReserve.capped).toBe(false);
         expect(after.goalReserve.capped).toBe(false);
 
-        // 30 days remain, so the ask falls from £30/day to £20/day of required
-        // pace — precisely the £300 spread over the same 30 days, counted once.
-        expect(before.goalReserve.lines[0].requiredPerDay).toBeCloseTo(30, 8);
-        expect(after.goalReserve.lines[0].requiredPerDay).toBeCloseTo(20, 8);
-        // MEDIUM weight halves it: £15/day held back, then £10/day.
-        expect(before.goalReservePerDay).toBeCloseTo(15, 8);
-        expect(after.goalReservePerDay).toBeCloseTo(10, 8);
+        // MEDIUM: X = 0.5 × £900 × fraction 1 = £450, over 31 cycle days.
+        expect(before.goalReserve.appliedTotal).toBeCloseTo(450, 8);
+        expect(after.goalReserve.appliedTotal).toBeCloseTo(450, 8);
+        expect(before.goalReservePerDay).toBeCloseTo(450 / 31, 8);
+        expect(after.goalReservePerDay).toBeCloseTo(450 / 31, 8);
+        // Unweighted pace is remaining-at-cycle-start ÷ window — unchanged by the transfer.
+        expect(before.goalReserve.lines[0].requiredPerDay).toBeCloseTo(900 / 31, 8);
+        expect(after.goalReserve.lines[0].requiredPerDay).toBeCloseTo(900 / 31, 8);
+        // The line still reports what is left NOW.
+        expect(after.goalReserve.lines[0].remaining).toBe(600);
 
-        // THE COUNTERFACTUAL. An implementation that reserved against the FULL
-        // target instead of the remainder would still hold back £15/day after
-        // the transfer — charging the user for £300 that has already left their
-        // wallet. The allowance below must sit exactly £5/day above that.
-        const doubleCountedReserve = (900 / 30) * PRIORITY_RESERVE_WEIGHTS.medium; // £15/day
-        const cashAllowanceAfter = 2700 / 30;                                      // £90/day
-        expect(after.dailyAllowance).toBeCloseTo(cashAllowanceAfter - 10, 8);
-        expect(after.dailyAllowance).toBeCloseTo(cashAllowanceAfter - doubleCountedReserve + 5, 8);
-        expect(after.dailyAllowance).toBeGreaterThan(cashAllowanceAfter - doubleCountedReserve);
-
-        // And the day only ever loses the transfer through the cash position
-        // moving (£3,000 → £2,700 over 30 days = £10/day), minus the £5/day the
-        // shrinking reservation gives back — never £10 + a stale £5.
-        expect(before.dailyAllowance - after.dailyAllowance).toBeCloseTo(5, 8);
+        // Headline: budget pace (3000 − 1 − 450) / 30 = £84.97; cash (before) is
+        // (2990 − 450) / 30 = £84.67 (binding), cash (after) = (2690 − (450 − 300
+        // unfunded)) / 30 = £84.67 — the SAME figure.
+        expect(before.limitingConstraint).toBe('cash');
+        expect(before.dailyAllowance).toBeCloseTo((2990 - 450) / 30, 8);
+        expect(after.dailyAllowance).toBeCloseTo((2990 - 450) / 30, 8);
+        expect(after.dailyAllowance - before.dailyAllowance).toBeCloseTo(0, 8);
+        // The counterfactual double-count (holding the full £450 against the
+        // lighter wallet AND the goal) would be (2690 − 450) / 30 = £74.67.
+        expect(after.dailyAllowance).toBeGreaterThan((2690 - 450) / 30);
     });
 
     it('the reservation never pushes the headline below zero', () => {
@@ -325,9 +337,15 @@ describe('no double-counting of money already inside a goal', () => {
         expect(r.dailyAllowance).toBeGreaterThanOrEqual(0);
         expect(r.safeToSpend).toBeGreaterThanOrEqual(0);
         expect(Number.isFinite(r.safeToSpend)).toBe(true);
-        // Capped at half the day, and the cap is reported so the UI can explain it.
+        // Capped at half the CYCLE budget (£30 of £60, 31-day cycle), and the cap is
+        // reported so the UI can explain it. Rewritten 2026-09-29 (A2): the hold is
+        // taken from the pool, so the headline is (60 − 30) / 31-day steady pace
+        // (nothing logged) = £0.9677, and the stable per-day figure is 30 / 31.
         expect(r.goalReserve.capped).toBe(true);
-        expect(r.goalReservePerDay).toBeCloseTo(r.dailyAllowance, 8);
+        expect(r.goalReserve.appliedTotal).toBeCloseTo(30, 8);
+        expect(r.goalReservePerDay).toBeCloseTo(30 / 31, 8);
+        expect(r.pacingMode).toBe('no_logging');
+        expect(r.dailyAllowance).toBeCloseTo(30 / 31, 8);
     });
 
     it('omitting `goals` preserves the pre-feature figure exactly (legacy callers unaffected)', () => {
