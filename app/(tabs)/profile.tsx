@@ -50,7 +50,7 @@ import { getSubscriptionStatus, resetProSyncState } from '../../lib/subscription
 import { getNotificationStatus, registerPushToken } from '../../lib/notificationService';
 import { isHourlyPayType } from '../../lib/hourlyPay';
 import { translateUiString } from '../../lib/i18n/translationStore';
-import { Analytics, track } from '../../lib/analytics';
+import { Analytics } from '../../lib/analytics';
 import { useSolonCharacter } from '../../hooks/useSolonCharacter';
 import { usePendingFriendRequestCount } from '../../hooks/usePendingFriendRequestCount';
 import { friendsRequestsCopy } from '../../components/friends/friendsCopy';
@@ -62,11 +62,12 @@ import { OFFLINE_QUEUE_CHANGED_EVENT } from '../../lib/offlineEvents';
 import { getDeadLetterCount } from '../../lib/offlineQueue';
 import {
     COACH_INTENSITY_LABEL,
-    DEFAULT_COACH_INTENSITY,
-    nextCoachIntensity,
-    normalizeCoachIntensity,
-    type CoachIntensity,
+    COACH_STYLE_ROW_A11Y_HINT,
+    COACH_STYLE_ROW_TITLE,
+    type CoachIntensityChoice,
 } from '../../lib/coachIntensity';
+import { useCoachIntensity } from '../../hooks/useCoachIntensity';
+import { CoachStylePrompt } from '../../components/CoachStylePrompt';
 import { LEGAL_URLS } from '../../constants/Legal';
 import { CURRENCY_LIST, COUNTRIES, countryByValue, formatMoney, type CurrencyCode } from '../../constants/Currencies';
 import { LANGUAGES, getLanguage } from '../../constants/i18n/languages';
@@ -182,7 +183,11 @@ export default function Profile() {
     const [languageModalVisible, setLanguageModalVisible] = useState(false);
     const [savingRegional, setSavingRegional] = useState(false);
 
-    const [coachIntensity, setCoachIntensity] = useState<CoachIntensity>(DEFAULT_COACH_INTENSITY);
+    // Solon's style (Gentle / Balanced / Roast me) — shared with the dashboard
+    // card and the Solon chat sheet via hooks/useCoachIntensity. The row opens
+    // the card; it never cycles.
+    const { level: coachLevel, loaded: coachLoaded, saving: coachSaving, setLevel: setCoachLevel } = useCoachIntensity(user?.id);
+    const [stylePickerVisible, setStylePickerVisible] = useState(false);
     // Solon character — shared with the chat header, Roast Me sheet and call
     // screen via the single in-memory store (hooks/useSolonCharacter.ts).
     const { character: solonCharacter, setCharacter: setSolonCharacter } = useSolonCharacter(user?.id);
@@ -206,13 +211,12 @@ export default function Profile() {
             if (!user) return;
             const { data } = await supabase
                 .from('profiles')
-                .select('region, currency_code, currency_symbol, income_amount, pay_frequency, pay_day, working_days_only, next_payday, income_pay_type, hourly_rate, coach_intensity')
+                .select('region, currency_code, currency_symbol, income_amount, pay_frequency, pay_day, working_days_only, next_payday, income_pay_type, hourly_rate')
                 .eq('id', user.id)
                 .single();
             if (cancelled) return;
             if (data) {
                 const d = data as any;
-                setCoachIntensity(normalizeCoachIntensity(d.coach_intensity));
                 setRegion(d.region || '');
                 setCurrencyCode(d.currency_code || '');
                 setCurrencySymbol(d.currency_symbol || '$');
@@ -355,30 +359,16 @@ export default function Profile() {
         }
     };
 
-    // ── Coaching style: gentle → balanced → direct → gentle ──
-    const coachSavingRef = useRef(false);
-    const handleCycleCoachIntensity = async () => {
-        if (!user || coachSavingRef.current) return;
-        coachSavingRef.current = true;
-        const previous = coachIntensity;
-        const next = nextCoachIntensity(previous);
-        setCoachIntensity(next);
+    // ── Solon's style: the row opens the card; picking a row saves and closes ──
+    const handleStyleChoose = async (level: CoachIntensityChoice) => {
         Haptics.selectionAsync().catch(() => {});
-
-        const { error } = await supabase
-            .from('profiles')
-            .update({ coach_intensity: next })
-            .eq('id', user.id);
-
-        coachSavingRef.current = false;
-        if (error) {
-            setCoachIntensity(previous);
-            Alert.alert(translateUiString("Couldn't save your coaching style. Try again."));
-            return;
-        }
-
-        AccessibilityInfo.announceForAccessibility(translateUiString(COACH_INTENSITY_LABEL[next]));
-        track('coach_style_set', { level: next, source: 'settings' });
+        // The hook writes, tracks and alerts on failure; on failure the card
+        // stays open (value rolled back) so they can try again. The card locks
+        // its rows while `saving`, so `ok` means this level is stored.
+        const ok = await setCoachLevel(level, 'settings');
+        if (!ok) return;
+        setStylePickerVisible(false);
+        AccessibilityInfo.announceForAccessibility(translateUiString(COACH_INTENSITY_LABEL[level]));
     };
 
     const handleExport = async () => {
@@ -741,10 +731,10 @@ export default function Profile() {
                     <Row ph-label="profile.language" label="Language" value={languageLabel} onPress={() => setLanguageModalVisible(true)} />
                     <Row
                         ph-label="profile.coaching-style"
-                        label="Coaching style"
-                        value={translateUiString(COACH_INTENSITY_LABEL[coachIntensity])}
-                        onPress={handleCycleCoachIntensity}
-                        accessibilityHint="Tap to change how direct Atlas and Solon are"
+                        label={COACH_STYLE_ROW_TITLE}
+                        value={coachLoaded ? translateUiString(COACH_INTENSITY_LABEL[coachLevel]) : null}
+                        onPress={() => setStylePickerVisible(true)}
+                        accessibilityHint={translateUiString(COACH_STYLE_ROW_A11Y_HINT)}
                     />
                     <Row
                         ph-label="profile.solon-character"
@@ -1005,6 +995,15 @@ export default function Profile() {
                     </View>
                 </Pressable>
             </ScreenOverlay>
+
+            <CoachStylePrompt
+                mode="picker"
+                visible={stylePickerVisible}
+                value={coachLevel}
+                saving={coachSaving}
+                onChoose={handleStyleChoose}
+                onDismiss={() => setStylePickerVisible(false)}
+            />
 
             <SolonCharacterPickerSheet
                 visible={characterPickerVisible}

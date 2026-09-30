@@ -1,31 +1,56 @@
 /**
  * lib/coachIntensity.ts
  *
- * "Coaching style" — how blunt the AI (Atlas, Solon, whisper cards, check-ins,
- * monthly report) is about the user's money. Stored on profiles.coach_intensity
- * and read SERVER-SIDE by gemini-proxy, so the client only ever writes it.
+ * "Solon's style" — how Solon (and, more mildly, Atlas, whisper cards,
+ * check-ins and the monthly report) talks to the user about their money.
+ * Stored on profiles.coach_intensity and read SERVER-SIDE by gemini-proxy, so
+ * the client only ever writes it.
  *
  * Product contract (2026-09-03, from user interviews — some wanted brutal
- * accountability, some found it discouraging):
+ * accountability, some found it discouraging; 2026-09-29: "Roast me" added as
+ * its own stored value):
  *   gentle   — leads with the path forward, then the number. Still honest,
  *              never hides an overspend.
  *   balanced — today's voice (the default; server sends no extra prompt).
- *   direct   — verdict first, no hedging or cushioning. Blunt, never shaming:
- *              a "no" still comes with a way through. The app has minors.
+ *   roast    — shown as "Roast me". The user's explicit consent to be insulted.
+ *              On SOLON it is brutal comedy: Solon calls the user out and
+ *              insults them, for laughs. On Atlas and the other surfaces it
+ *              stays plain blunt — verdict first, no cushioning, never
+ *              insulting. A "no" still comes with a way through. The app has
+ *              minors, hence one value that means exactly one thing.
+ *   direct   — LEGACY. Written only by builds before 2026-09-29, under the old
+ *              "Direct — no cushioning" copy. It stays blunt everywhere and is
+ *              NEVER insulting. The new UI never writes it. A stored 'direct'
+ *              shows as "Direct" on the Profile row and ticks no option in the
+ *              card or the chat segments; any tap writes the tapped choice.
+ *
+ * `roast` needs the migration that widens the profiles CHECK
+ * (20260930000748_profiles_coach_intensity_roast.sql) before this ships.
+ * Old builds are unaffected by design: they normalise an unknown 'roast' to
+ * 'balanced' for display and never write it back on their own.
+ *
+ * Two types, on purpose: CoachIntensity is everything the column can hold;
+ * CoachIntensityChoice is the three options the UI offers and writes.
  *
  * Every string here is an ENGLISH SOURCE KEY rendered through components/Text
  * or translateUiString; constants/i18n/supplementalStrings.ts carries the
- * translations (pinned by __tests__/coachIntensityI18n.test.ts).
+ * translations (pinned by __tests__/coachIntensityI18n.test.ts). Emoji are
+ * data, not copy: render them with translate={false}, never inside a
+ * translated string.
  */
 
-export type CoachIntensity = 'gentle' | 'balanced' | 'direct';
+/** Everything profiles.coach_intensity can hold. */
+export type CoachIntensity = 'gentle' | 'balanced' | 'direct' | 'roast';
 
-export const COACH_INTENSITY_ORDER: readonly CoachIntensity[] = ['gentle', 'balanced', 'direct'];
+/** The three options the UI offers, and the only values it writes ('direct' is legacy). */
+export type CoachIntensityChoice = 'gentle' | 'balanced' | 'roast';
+
+export const COACH_INTENSITY_ORDER: readonly CoachIntensityChoice[] = ['gentle', 'balanced', 'roast'];
 
 export const DEFAULT_COACH_INTENSITY: CoachIntensity = 'balanced';
 
 export function isCoachIntensity(value: unknown): value is CoachIntensity {
-    return value === 'gentle' || value === 'balanced' || value === 'direct';
+    return value === 'gentle' || value === 'balanced' || value === 'direct' || value === 'roast';
 }
 
 /** Anything unexpected (null column, old client, typo) is the default. */
@@ -33,78 +58,88 @@ export function normalizeCoachIntensity(value: unknown): CoachIntensity {
     return isCoachIntensity(value) ? value : DEFAULT_COACH_INTENSITY;
 }
 
-/** Settings row cycles gentle → balanced → direct → gentle. */
-export function nextCoachIntensity(current: CoachIntensity): CoachIntensity {
-    const i = COACH_INTENSITY_ORDER.indexOf(current);
-    return COACH_INTENSITY_ORDER[(i + 1) % COACH_INTENSITY_ORDER.length];
-}
+/**
+ * Where a pick came from — analytics only (`coach_style_set.source`). The
+ * Profile row reports 'settings' (its value since the event shipped), never
+ * 'profile': renaming a value splits every existing PostHog filter.
+ */
+export type CoachIntensitySource = 'prompt' | 'settings' | 'chat';
 
-/** Short value shown on the Profile → App settings row. */
+/**
+ * Short name shown on the Profile row, the picker rows and the chat segments.
+ * 'Direct' is only ever shown for a legacy stored 'direct' (the Profile row);
+ * its translations already exist in supplementalStrings.ts, so it is reused,
+ * not redefined.
+ */
 export const COACH_INTENSITY_LABEL: Record<CoachIntensity, string> = {
     gentle: 'Gentle',
     balanced: 'Balanced',
     direct: 'Direct',
+    roast: 'Roast me',
 };
 
-/** Profile row copy. */
-export const COACH_STYLE_ROW_TITLE = 'Coaching style';
-export const COACH_STYLE_ROW_HINT =
-    'How blunt Atlas and Solon are about your money. Same honest numbers — only the delivery changes.';
-/** Screen-reader hint on the row (it cycles, which the eye can see and a reader cannot). */
-export const COACH_STYLE_ROW_A11Y_HINT = 'Tap to switch between gentle, balanced and direct.';
-
-/**
- * Onboarding card copy. The card_selection step stores the OPTION STRING in
- * formData, so the save path maps it back to the enum with
- * coachIntensityFromOnboardingOption. Keep the two in sync.
- */
-export const COACH_STYLE_STEP_TITLE = 'How should we talk to you about money?';
-export const COACH_STYLE_STEP_SUBTITLE =
-    'Same honest numbers either way — this only changes the delivery. Change it any time in settings.';
-
-export const COACH_INTENSITY_ONBOARDING_OPTION: Record<CoachIntensity, string> = {
-    gentle: 'Gentle — encourage me first, then the numbers',
-    balanced: 'Balanced — straight, but kind',
-    direct: 'Direct — no cushioning, just the verdict',
-};
-
-export const COACH_STYLE_STEP_OPTIONS: readonly string[] = COACH_INTENSITY_ORDER.map(
-    (k) => COACH_INTENSITY_ONBOARDING_OPTION[k],
-);
-
-export function coachIntensityFromOnboardingOption(option: unknown): CoachIntensity {
-    for (const key of COACH_INTENSITY_ORDER) {
-        if (COACH_INTENSITY_ONBOARDING_OPTION[key] === option) return key;
-    }
-    return DEFAULT_COACH_INTENSITY;
+export interface CoachIntensityMeta {
+    /** Data, not copy: render with translate={false}. */
+    emoji: string;
+    name: string;
+    /** One line under the name. */
+    line: string;
 }
 
+export const COACH_INTENSITY_META: Record<CoachIntensityChoice, CoachIntensityMeta> = {
+    gentle: {
+        emoji: '🕊️',
+        name: COACH_INTENSITY_LABEL.gentle,
+        line: 'Kind and encouraging. Still honest about the numbers.',
+    },
+    balanced: {
+        emoji: '⚖️',
+        name: COACH_INTENSITY_LABEL.balanced,
+        line: 'Straight answers. No drama.',
+    },
+    roast: {
+        emoji: '🔥',
+        name: COACH_INTENSITY_LABEL.roast,
+        line: 'Brutal. Solon calls you out and insults you. For laughs.',
+    },
+};
+
+/** Profile row title, and the heading over the three segments in Solon's chat sheet. */
+export const COACH_STYLE_ROW_TITLE = "Solon's style";
+/** Screen-reader hint on the Profile row (it opens the card, which a reader cannot see coming). */
+export const COACH_STYLE_ROW_A11Y_HINT = 'Opens the style picker';
+
+/** Shown when the profiles write fails (the value is rolled back). */
+export const COACH_STYLE_SAVE_ERROR = "Couldn't save Solon's style. Try again.";
+
 /**
- * One-time dashboard card for accounts that onboarded before the step existed
- * (components/CoachStylePrompt.tsx). Seen-key is per user and device-local
- * (like the Roast invite): written when the card is SHOWN, so it asks once.
+ * The card (components/CoachStylePrompt.tsx): asked ONCE on the dashboard for
+ * everyone, and opened again from Profile. The seen-key is per user and
+ * device-local (like the Roast invite): written when the card is SHOWN, so it
+ * asks once. It is versioned (v2, 2026-09-29) so every user — including the
+ * few who answered the old "Set your accountability" card — sees this one.
  */
-export const COACH_PROMPT_TITLE = 'Set your accountability';
-export const COACH_PROMPT_BODY =
-    'How blunt should Atlas and Solon be about your money? Same honest numbers — only the delivery changes.';
-export const COACH_PROMPT_FOOTNOTE = 'You can change this any time in Profile → App settings.';
-export const COACH_PROMPT_DISMISS_A11Y = 'Dismiss coaching style prompt';
+export const COACH_PROMPT_TITLE = 'How should Solon talk to you?';
+export const COACH_PROMPT_BODY = 'Same honest numbers. You pick the attitude.';
+export const COACH_PROMPT_FOOTNOTE =
+    "Only Solon insults you. Change it any time in Profile or in Solon's chat.";
+export const COACH_PROMPT_NOT_NOW = 'Not now';
+export const COACH_PROMPT_DISMISS_A11Y = 'Close style picker';
 
 export function coachStylePromptSeenKey(userId: string): string {
-    return `coachStylePromptSeen:${userId}`;
+    return `coachStylePromptSeen:v2:${userId}`;
 }
 
 /** Every user-facing source string in this module, for the i18n pin test. */
 export const COACH_INTENSITY_UI_STRINGS: readonly string[] = [
     ...Object.values(COACH_INTENSITY_LABEL),
+    ...COACH_INTENSITY_ORDER.map((level) => COACH_INTENSITY_META[level].line),
     COACH_STYLE_ROW_TITLE,
-    COACH_STYLE_ROW_HINT,
     COACH_STYLE_ROW_A11Y_HINT,
-    COACH_STYLE_STEP_TITLE,
-    COACH_STYLE_STEP_SUBTITLE,
-    ...COACH_STYLE_STEP_OPTIONS,
+    COACH_STYLE_SAVE_ERROR,
     COACH_PROMPT_TITLE,
     COACH_PROMPT_BODY,
     COACH_PROMPT_FOOTNOTE,
+    COACH_PROMPT_NOT_NOW,
     COACH_PROMPT_DISMISS_A11Y,
 ];

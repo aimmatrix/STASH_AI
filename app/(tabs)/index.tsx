@@ -12,7 +12,7 @@ import { useRouter, type Href } from 'expo-router';
 import { pushSolonCall } from '@/lib/solonCallRoute';
 import { AlertCircle, AlertTriangle, ChevronRight, Coins, CreditCard, FileText, Info, Lock, Pencil, Plus, ScanLine, SlidersHorizontal, Star, Target, Timer, TrendingUp, Upload, Wallet, WifiOff, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, Alert, AppState, DeviceEventEmitter, InteractionManager, Modal, RefreshControl, ScrollView, StyleSheet, type GestureResponderEvent, View } from 'react-native';
+import { AccessibilityInfo, AppState, DeviceEventEmitter, InteractionManager, Modal, RefreshControl, ScrollView, StyleSheet, type GestureResponderEvent, View } from 'react-native';
 // Reanimated drives the edit-mode widget layout/exit transitions per the idiom
 // already used in app/solon-call.tsx.
 import { useSharedValue } from 'react-native-reanimated';
@@ -107,7 +107,8 @@ import { RoastMeModal } from '../../components/RoastMeModal';
 import { CoachStylePrompt } from '../../components/CoachStylePrompt';
 import { PlanHomeSection } from '../../components/plan/PlanHomeSection';
 import { readPlanHome } from '../../lib/plan/planHome';
-import { coachStylePromptSeenKey, type CoachIntensity } from '../../lib/coachIntensity';
+import { coachStylePromptSeenKey, type CoachIntensityChoice } from '../../lib/coachIntensity';
+import { loadCoachIntensity, useCoachIntensity } from '../../hooks/useCoachIntensity';
 import { WeeklyRecapModal } from '../../components/WeeklyRecapModal';
 import { NotificationPrePrompt } from '../../components/NotificationPrePrompt';
 import { readNotificationAsk, RemindersOffBanner } from '../../components/dashboard/RemindersOffBanner';
@@ -387,12 +388,12 @@ export default function DashboardScreen() {
   // inside setTimeout callbacks, same as the recap/tour flags above.
   const [roastPromptVisible, setRoastPromptVisible] = useState(false);
   const roastPromptVisibleRef = useRef(false);
-  // One-time "Set your accountability" card (components/CoachStylePrompt) for
-  // accounts that onboarded before the coaching-style step (2026-09-04). Ref
-  // mirrors state for the same setTimeout reason as the roast flag.
+  // One-time "How should Solon talk to you?" card (components/CoachStylePrompt),
+  // asked once of everyone (seen-key v2, 2026-09-29). Ref mirrors state for the
+  // same setTimeout reason as the roast flag. The style itself and its
+  // "saving" flag live in the shared store (hooks/useCoachIntensity).
   const [coachPromptVisible, setCoachPromptVisible] = useState(false);
   const coachPromptVisibleRef = useRef(false);
-  const [coachPromptSaving, setCoachPromptSaving] = useState<CoachIntensity | null>(null);
   // One-time "name your bank" sheet (components/BankNameSheet.tsx). The ref
   // mirrors the state so getCurrentDashboardModalState() reads the live value
   // inside setTimeout callbacks, same as the recap/tour/roast flags.
@@ -434,6 +435,7 @@ export default function DashboardScreen() {
   const [pmfVisible, setPmfVisible] = useState(false);
   const pmfVisibleRef = useRef(false);
   const { user } = useAuth();
+  const { level: coachLevel, saving: coachSaving, setLevel: setCoachLevel } = useCoachIntensity(user?.id);
   // Quiet first days (D5): accounts under 72h get no tours, roast, coach-style,
   // auto weekly recap, bank-name sheet, shake prompt, giveaway or dashboard
   // hints, and the notification ask waits for their first logged spend. Each
@@ -1374,11 +1376,11 @@ export default function DashboardScreen() {
     // which is exactly when this should re-evaluate.
   }, [user?.id, data, deferSecondaryPrompts, inQuietDays]);
 
-  // "Set your accountability" — asks accounts that onboarded before the
-  // coaching-style step which tone they want, once, so they never have to
-  // find the dial in Profile → App settings. Same deferral + stagger + shown-
-  // key rules as the roast invite above. Skipped (and latched) when the
-  // profile already carries a non-default choice — they found the setting.
+  // "How should Solon talk to you?" — asks everyone which style they want
+  // (Gentle / Balanced / Roast me), once, so nobody has to find it in Profile.
+  // Same deferral + stagger + shown-key rules as the roast invite above. There
+  // is no "already chose one, skip" branch: the key is v2, so people who
+  // answered the old card see this one too, with their current style ticked.
   const coachPromptAttemptedUserRef = useRef<string | null>(null);
   useEffect(() => {
     const userId = user?.id;
@@ -1391,19 +1393,16 @@ export default function DashboardScreen() {
         const key = coachStylePromptSeenKey(userId);
         const seen = await AsyncStorage.getItem(key);
         if (cancelled || seen === '1') return;
-        const { data: row } = await supabase
-          .from('profiles')
-          .select('coach_intensity')
-          .eq('id', userId)
-          .maybeSingle();
+        // Have their stored style in the shared store before the card opens, so
+        // the right row is ticked. Never throws; on a failed read the card
+        // still opens on the default and a tap then writes for real.
+        await loadCoachIntensity(userId);
         if (cancelled) return;
-        if (row?.coach_intensity && row.coach_intensity !== 'balanced') {
-          coachPromptAttemptedUserRef.current = userId;
-          AsyncStorage.setItem(key, '1').catch(() => {});
-          return;
-        }
-        // A student who just finished the weekly-plan onboarding is not asked for a
-        // coaching style on Home; Solon asks on first use.
+        // The card is held back for the first 24 h after the weekly-plan
+        // onboarding, so it does not land on the week card and the Pro ask
+        // (shouldDeferCoachPrompt). It is only deferred, not skipped: the seen-key is
+        // not written yet, so it can open on a later Home visit once the window has
+        // passed. Solon does not ask on first use.
         if (deferSecondaryPrompts() || shouldDeferCoachPrompt(await readPlanHome())) return; // retry on a later render
         timer = setTimeout(() => {
           if (cancelled || deferSecondaryPrompts()) return;
@@ -1426,7 +1425,6 @@ export default function DashboardScreen() {
   const closeCoachPrompt = useCallback(() => {
     coachPromptVisibleRef.current = false;
     setCoachPromptVisible(false);
-    setCoachPromptSaving(null);
   }, []);
 
   const handleCoachPromptDismiss = useCallback(() => {
@@ -1434,24 +1432,16 @@ export default function DashboardScreen() {
     try { track('coach_style_prompt_dismissed'); } catch { /* best-effort */ }
   }, [closeCoachPrompt]);
 
-  const handleCoachPromptChoose = useCallback(async (level: CoachIntensity) => {
-    if (!user?.id) return;
-    setCoachPromptSaving(level);
+  const handleCoachPromptChoose = useCallback(async (level: CoachIntensityChoice) => {
     Haptics.selectionAsync().catch(() => {});
-    const { error } = await supabase
-      .from('profiles')
-      .update({ coach_intensity: level })
-      .eq('id', user.id);
-    if (error) {
-      // Leave the card up so they can retry; the seen-key is already written,
-      // so a second failure just means the settings row is the fallback.
-      setCoachPromptSaving(null);
-      Alert.alert(translateUiString("Couldn't save your coaching style. Try again."));
-      return;
-    }
-    try { track('coach_style_set', { level, source: 'prompt' }); } catch { /* best-effort */ }
-    closeCoachPrompt();
-  }, [user?.id, closeCoachPrompt]);
+    // The hook writes, tracks `coach_style_set`, and alerts on failure. On
+    // failure the card stays up (rolled back) so they can retry; the seen-key
+    // is already written, so a second failure just leaves Profile as the way in.
+    // The card locks its rows while `saving`, so no later pick can replace this
+    // one: `ok` means this level is stored (last pick wins in the hook).
+    const ok = await setCoachLevel(level, 'prompt');
+    if (ok) closeCoachPrompt();
+  }, [setCoachLevel, closeCoachPrompt]);
 
   const closeRoastPrompt = useCallback(() => {
     roastPromptVisibleRef.current = false;
@@ -3512,10 +3502,12 @@ export default function DashboardScreen() {
             onDismiss={handleRoastDismiss}
           />
 
-          {/* One-time "Set your accountability" card for pre-existing accounts */}
+          {/* One-time "How should Solon talk to you?" card */}
           <CoachStylePrompt
+            mode="prompt"
             visible={coachPromptVisible}
-            saving={coachPromptSaving}
+            value={coachLevel}
+            saving={coachSaving}
             onChoose={handleCoachPromptChoose}
             onDismiss={handleCoachPromptDismiss}
           />

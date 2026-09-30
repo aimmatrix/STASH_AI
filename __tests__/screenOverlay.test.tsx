@@ -133,6 +133,9 @@ describe('dashboard auto-presented prompts never use a transparent native Modal'
         // StatementAccountPicker) were lifted to their screen roots in the same
         // commit; the conversion is only correct with those lifts.
         'components/BankNameSheet.tsx',
+        // The one-time "How should Solon talk to you?" card, auto-presented
+        // from the dashboard and reopened from Profile.
+        'components/CoachStylePrompt.tsx',
     ];
 
     it.each(AUTO_PRESENTED)('%s renders through ScreenOverlay, not <Modal>', (rel) => {

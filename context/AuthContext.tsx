@@ -18,6 +18,7 @@ import { syncNotificationStateToProfile } from '../lib/notificationPermission';
 import { posthog } from '../lib/posthog';
 import { registerDeviceMarket } from '../lib/analyticsTraits';
 import { Analytics, trackSignUpIfNew } from '../lib/analytics';
+import { resetCoachIntensityStore } from '../hooks/useCoachIntensity';
 import { resetSolonCharacterStore } from '../hooks/useSolonCharacter';
 import { invalidate as invalidateSWRCache } from '../lib/cache/persistentCache';
 import { clearWidgetSnapshot } from '../lib/widgetSnapshot';
@@ -456,6 +457,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                     } catch {
                         // Widgets are a mirror, never a dependency.
                     }
+                    try {
+                        // A server-side sign-out (revoked or expired session,
+                        // signed out on another device) never passes through
+                        // signOut() below, so the per-user stores reset here
+                        // too: the next account must not inherit this one's
+                        // Solon character or style, nor a queued style write.
+                        resetSolonCharacterStore();
+                        resetCoachIntensityStore();
+                    } catch {
+                        // Non-critical in-memory cleanup.
+                    }
                 }
 
                 // New Google/Apple users sign in through the shared OAuth methods,
@@ -679,9 +691,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const signOut = useCallback(async () => {
         try { Analytics.signOut(); } catch {}
-        // The next account must not inherit this one's Solon character between
-        // sign-in and its own profile load.
+        // The next account must not inherit this one's Solon character or
+        // style between sign-in and its own profile load.
         resetSolonCharacterStore();
+        resetCoachIntensityStore();
         // Cancel all scheduled notifications so old-account reminders don't fire for new users
         await Notifications.cancelAllScheduledNotificationsAsync().catch(() => {});
         // Wipe SWR caches for this user (both memory and AsyncStorage) so the

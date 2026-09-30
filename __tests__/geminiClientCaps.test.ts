@@ -194,6 +194,50 @@ describe('atlas_chat request', () => {
     });
 });
 
+describe('atlas_chat payload carries no style flag (the choice lives in profiles.coach_intensity)', () => {
+    // "Roast me" is its own stored value, read by the server from the profile.
+    // A per-request `roast_me_ui` flag described the BUILD, not the user's
+    // choice, and was removed; this pins that it stays gone on every turn shape.
+    it.each([
+        ['a Solon text turn', 'solon', undefined],
+        ['a Solon voice call', 'solon', { voiceCall: true }],
+        ['a Solon turn with Atlas roast options', 'solon', { roastMode: true, roastLevel: 4 }],
+        ['an Atlas text turn', 'atlas', undefined],
+        ['an Atlas default-persona turn', undefined, undefined],
+        ['an Atlas Roast Me turn', 'atlas', { roastMode: true, roastLevel: 3 }],
+    ] as const)('never sends roast_me_ui on %s', async (_label, persona, opts) => {
+        invokeMock.mockResolvedValue(reply({ type: 'chat', text_reply: 'Hi' }));
+
+        await getAtlasResponse([], CONTEXT, 'roast me', persona as 'solon' | 'atlas' | undefined, opts as never);
+
+        const payload = atlasChatBody();
+        expect(payload).not.toHaveProperty('roast_me_ui');
+        expect(JSON.stringify(payload)).not.toContain('roast_me_ui');
+    });
+
+    it('does not put it in client_caps either', async () => {
+        invokeMock.mockResolvedValue(reply({ type: 'chat', text_reply: 'Wait.' }));
+
+        await getAtlasResponse([], CONTEXT, 'Should I buy it?', 'solon');
+
+        expect(atlasChatBody().client_caps).toEqual([...ATLAS_CLIENT_CAPS]);
+        expect(atlasChatBody().client_caps).not.toContain('roast_me_ui');
+    });
+
+    it('keeps the Atlas-only roast fields off a Solon turn and on an Atlas Roast Me turn', async () => {
+        invokeMock.mockResolvedValue(reply({ type: 'chat', text_reply: 'Oof.' }));
+
+        await getAtlasResponse([], CONTEXT, 'roast me', 'solon', { roastMode: true, roastLevel: 4 });
+        expect(atlasChatBody()).not.toHaveProperty('roast_mode');
+        expect(atlasChatBody()).not.toHaveProperty('roast_level');
+
+        invokeMock.mockClear();
+        await getAtlasResponse([], CONTEXT, 'roast me', 'atlas', { roastMode: true, roastLevel: 3 });
+        expect(atlasChatBody().roast_mode).toBe(true);
+        expect(atlasChatBody().roast_level).toBe(3);
+    });
+});
+
 describe('atlas_chat response', () => {
     it('passes the envelope affordability_result through untouched', async () => {
         const affordability = {

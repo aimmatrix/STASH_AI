@@ -34,6 +34,8 @@ import { registerPushToken } from '../lib/notificationService';
 import { touchLastActive } from '../lib/lastActive';
 import { initRevenueCat } from '../lib/subscription';
 import { claimDraft } from '../lib/onboardingDraft';
+import { resetCoachIntensityStore } from '../hooks/useCoachIntensity';
+import { resetSolonCharacterStore } from '../hooks/useSolonCharacter';
 import { posthog } from '../lib/posthog';
 import { isPasswordRecoveryInProgress } from '../lib/recoveryFlow';
 
@@ -134,6 +136,7 @@ jest.mock('../lib/analytics', () => ({
     trackSignUpIfNew: jest.fn(async () => undefined),
 }));
 jest.mock('../hooks/useSolonCharacter', () => ({ resetSolonCharacterStore: jest.fn() }));
+jest.mock('../hooks/useCoachIntensity', () => ({ resetCoachIntensityStore: jest.fn() }));
 jest.mock('../lib/cache/persistentCache', () => ({ invalidate: jest.fn(async () => undefined) }));
 jest.mock('../lib/widgetSnapshot', () => ({ clearWidgetSnapshot: jest.fn() }));
 jest.mock('../lib/deviceHistory', () => ({
@@ -414,6 +417,36 @@ describe('AuthContext anonymous sessions (UK activation W4)', () => {
 
         await emit('SIGNED_OUT', null);
         expect(posthog.reset).toHaveBeenCalledTimes(1);
+    });
+
+    it('a server-side sign-out resets the per-user Solon stores (character and style), not only signOut()', async () => {
+        mockOnboarded['user-a'] = true;
+        await renderSignedIn('user-a');
+        expect(resetSolonCharacterStore).not.toHaveBeenCalled();
+        expect(resetCoachIntensityStore).not.toHaveBeenCalled();
+
+        // No signOut() call: the session was revoked / ended on another device.
+        await emit('SIGNED_OUT', null);
+        expect(resetSolonCharacterStore).toHaveBeenCalledTimes(1);
+        expect(resetCoachIntensityStore).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaving an anonymous session resets them too, so the new account starts clean', async () => {
+        mockOnboarded['anon-1'] = false;
+        await renderSignedIn('anon-1', { anonymous: true });
+
+        await emit('SIGNED_OUT', null);
+        expect(resetSolonCharacterStore).toHaveBeenCalledTimes(1);
+        expect(resetCoachIntensityStore).toHaveBeenCalledTimes(1);
+    });
+
+    it('a token refresh or sign-in leaves the stores alone', async () => {
+        mockOnboarded['user-a'] = true;
+        await renderSignedIn('user-a');
+
+        await emit('TOKEN_REFRESHED', sessionFor('user-a', 'token-2'));
+        expect(resetSolonCharacterStore).not.toHaveBeenCalled();
+        expect(resetCoachIntensityStore).not.toHaveBeenCalled();
     });
 
     it('an anonymous session upgraded to a real account is identified then', async () => {

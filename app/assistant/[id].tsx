@@ -110,7 +110,9 @@ import {
 import { RoastHeatSheet } from '../../components/RoastHeatSheet';
 import { SolonCharacterPickerSheet } from '../../components/SolonCharacterPicker';
 import { ShareSolonSheet, type SolonShareTarget } from '../../components/share/ShareCardSolon';
+import { useCoachIntensity } from '../../hooks/useCoachIntensity';
 import { useSolonCharacter } from '../../hooks/useSolonCharacter';
+import { COACH_INTENSITY_META } from '../../lib/coachIntensity';
 import {
     SOLON_CHARACTER_CHIP_A11Y,
     SOLON_CHARACTER_META,
@@ -655,6 +657,11 @@ export default function Chat() {
     // prompt, tts-stream for the voice), so the only client obligation is that
     // the write has landed before the next turn goes out; see handleHeatConfirm.
     const { character: solonCharacter, setCharacter: setSolonCharacter } = useSolonCharacter(user?.id);
+    // Solon's style (Gentle / Balanced / Roast me) — the same shared copy as the
+    // dashboard card and the Profile row. Set from the segments in the sheet
+    // below; only 'roast' (Roast me) gets a 🔥 on the header chip — a legacy
+    // stored 'direct' is blunt but never insulting, so it gets none.
+    const { level: coachLevel, setLevel: setCoachLevel } = useCoachIntensity(user?.id);
     // The roast sheet is presentational, so it edits this pending copy and the
     // commit happens on confirm — a dismissed sheet must change nothing.
     const [pendingCharacter, setPendingCharacter] = useState<SolonCharacter>(solonCharacter);
@@ -4442,6 +4449,11 @@ export default function Chat() {
                                     {SOLON_CHARACTER_META[solonCharacter].name}
                                 </Text>
                             )}
+                            {coachLevel === 'roast' ? (
+                                <Text style={styles.characterChipEmoji} translate={false}>
+                                    {COACH_INTENSITY_META.roast.emoji}
+                                </Text>
+                            ) : null}
                         </Pressable>
                     ) : null}
                 </View>
@@ -4943,6 +4955,8 @@ export default function Chat() {
                 value={solonCharacter}
                 source="chat"
                 onSelect={(next) => { void setSolonCharacter(next, 'chat'); }}
+                style={coachLevel}
+                onStyleChange={(level) => { void setCoachLevel(level, 'chat'); }}
                 onDismiss={() => setCharacterSheetVisible(false)}
             />
 

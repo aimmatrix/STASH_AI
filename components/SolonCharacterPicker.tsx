@@ -8,7 +8,12 @@
 //     below (full).
 //   • SolonCharacterPickerSheet — the bottom sheet the chat header chip and
 //     the Profile row open: title, subtitle, a VERTICAL LIST of character
-//     rows, a spoken sample of the selected character, and Done.
+//     rows, a spoken sample of the selected character, and Done. Mounts that
+//     pass `style` + `onStyleChange` (the Solon chat) also get their own
+//     section at the top of the scroll content: a "Solon's style" heading and
+//     a three-segment control (Gentle | Balanced | Roast me), one line under it
+//     describing the SELECTED style (nothing for a legacy stored 'direct'), then
+//     a divider before "Who's talking?"; without them it is hidden.
 //
 // Built on components/ScreenOverlay, NOT `<Modal transparent>`: a transparent
 // RN Modal torn down across backgrounding can be orphaned as an invisible
@@ -29,6 +34,14 @@ import React, { useCallback, useEffect, useRef } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { accent, border, control, radius, surface, text } from '../constants/designTokens';
 import { Analytics } from '../lib/analytics';
+import {
+    COACH_INTENSITY_LABEL,
+    COACH_INTENSITY_META,
+    COACH_INTENSITY_ORDER,
+    COACH_STYLE_ROW_TITLE,
+    type CoachIntensity,
+    type CoachIntensityChoice,
+} from '../lib/coachIntensity';
 import {
     SOLON_CHARACTER_META,
     SOLON_CHARACTER_ORDER,
@@ -151,6 +164,14 @@ export interface SolonCharacterPickerSheetProps {
     source: SolonCharacterSource;
     onSelect: (next: SolonCharacter) => void;
     onDismiss: () => void;
+    /**
+     * Solon's style (profiles.coach_intensity). Pass BOTH `style` and
+     * `onStyleChange` to show the Style control; omit them and it is hidden,
+     * so other mounts keep working unchanged. `style` is the STORED value: a
+     * legacy 'direct' ticks no segment, and any tap writes the tapped one.
+     */
+    style?: CoachIntensity;
+    onStyleChange?: (level: CoachIntensityChoice) => void;
 }
 
 export function SolonCharacterPickerSheet({
@@ -159,6 +180,8 @@ export function SolonCharacterPickerSheet({
     source,
     onSelect,
     onDismiss,
+    style: styleLevel,
+    onStyleChange,
 }: SolonCharacterPickerSheetProps): React.JSX.Element {
     const insets = useScreenOverlaySafeInsets();
     const sample = SOLON_CHARACTER_META[value].sample;
@@ -220,6 +243,56 @@ export function SolonCharacterPickerSheet({
                         showsVerticalScrollIndicator={false}
                         bounces={false}
                     >
+                    {styleLevel !== undefined && onStyleChange ? (
+                        <>
+                        <View style={styles.styleBlock}>
+                            <Text style={styles.styleHeading} accessibilityRole="header">
+                                {COACH_STYLE_ROW_TITLE}
+                            </Text>
+                            <View
+                                style={styles.segments}
+                                accessibilityRole="radiogroup"
+                                accessibilityLabel={translateUiString(COACH_STYLE_ROW_TITLE)}
+                            >
+                                {COACH_INTENSITY_ORDER.map((level) => {
+                                    const selected = level === styleLevel;
+                                    return (
+                                        <Pressable
+                                            key={level}
+                                            onPress={() => onStyleChange(level)}
+                                            accessibilityRole="radio"
+                                            accessibilityState={{ selected }}
+                                            accessibilityLabel={translateUiString(COACH_INTENSITY_LABEL[level])}
+                                            testID={`solon-style-segment-${level}`}
+                                            style={[
+                                                styles.segment,
+                                                selected ? styles.segmentSelected : styles.segmentMuted,
+                                            ]}
+                                        >
+                                            <Text
+                                                style={[styles.segmentText, selected ? styles.segmentTextSelected : null]}
+                                            >
+                                                {COACH_INTENSITY_LABEL[level]}
+                                                {level === 'roast' ? (
+                                                    <Text translate={false}>{` ${COACH_INTENSITY_META.roast.emoji}`}</Text>
+                                                ) : null}
+                                            </Text>
+                                        </Pressable>
+                                    );
+                                })}
+                            </View>
+                            {/* What the picked style means, in words: the label alone ("Roast me") does not say Solon will insult
+                                you, and in ar / tr it reads "criticise me". Nothing for a legacy stored 'direct' (no segment ticked). */}
+                            {styleLevel !== 'direct' ? (
+                                <Text style={styles.styleDescription} testID="solon-style-description">
+                                    {COACH_INTENSITY_META[styleLevel].line}
+                                </Text>
+                            ) : null}
+                        </View>
+                        <View style={styles.styleDivider} testID="solon-style-divider" />
+                        </>
+                    ) : null}
+
                     <View style={styles.titleBlock}>
                         <Text style={styles.title}>{SOLON_CHARACTER_PICKER_TITLE}</Text>
                         <Text style={styles.subtitle}>{SOLON_CHARACTER_PICKER_SUBTITLE}</Text>
@@ -339,6 +412,61 @@ const styles = StyleSheet.create({
         height: 4,
         borderRadius: 2,
         backgroundColor: SLATE_25,
+    },
+    styleBlock: {
+        gap: 10,
+    },
+    // A small section heading, quieter than the sheet title below it.
+    styleHeading: {
+        fontSize: 15,
+        lineHeight: 20,
+        color: text.primary,
+        fontFamily: 'Inter_700Bold',
+    },
+    // One line under the segments: the selected style's description (COACH_INTENSITY_META[style].line).
+    styleDescription: {
+        fontSize: 13,
+        lineHeight: 19,
+        color: text.secondary,
+        fontFamily: 'Inter_400Regular',
+    },
+    // Closes the style section before "Who's talking?". Sits in scrollContent's
+    // 18pt gap, so it has 18pt of space above and below.
+    styleDivider: {
+        height: 1,
+        backgroundColor: border.divider,
+    },
+    segments: {
+        flexDirection: 'row',
+        gap: 8,
+    },
+    segment: {
+        flex: 1,
+        minHeight: 44,
+        paddingVertical: 8,
+        paddingHorizontal: 6,
+        borderRadius: radius.control,
+        borderWidth: 1,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    segmentSelected: {
+        borderColor: accent.base,
+        backgroundColor: accent.washStrong,
+    },
+    segmentMuted: {
+        borderColor: border.hairline,
+        backgroundColor: surface.subtle,
+    },
+    segmentText: {
+        fontSize: 13,
+        lineHeight: 18,
+        textAlign: 'center',
+        color: text.secondary,
+        fontFamily: 'Inter_600SemiBold',
+    },
+    segmentTextSelected: {
+        color: text.primary,
     },
     titleBlock: {
         gap: 4,

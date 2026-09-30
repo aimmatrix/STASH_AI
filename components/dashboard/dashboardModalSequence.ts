@@ -33,9 +33,9 @@ export interface DashboardModalBlockingState {
      */
     giveawayCardVisible?: boolean;
     /**
-     * One-time "Set your accountability" card (components/CoachStylePrompt)
-     * for accounts that onboarded before the coaching-style step. OPTIONAL
-     * for the same back-compat reason as the flags above.
+     * One-time "How should Solon talk to you?" card
+     * (components/CoachStylePrompt), asked once of everyone. OPTIONAL for the
+     * same back-compat reason as the flags above.
      */
     coachPromptVisible?: boolean;
     /**
@@ -94,8 +94,8 @@ export function shouldDeferSecondaryPrompts(state: DashboardModalBlockingState):
 
 /**
  * The weekly-plan student's first session shows the week card and the Pro ask
- * (components/plan/PlanHomeSection). The one-time "Set your accountability"
- * card must not land on top of that: the design defers every secondary prompt
+ * (components/plan/PlanHomeSection). The one-time "How should Solon talk to
+ * you?" card must not land on top of that: the design defers every secondary prompt
  * until the plan surface has been seen at least once.
  *
  * `planHome` is the marker from lib/plan/planHome.readPlanHome() — null for

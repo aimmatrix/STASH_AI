@@ -91,6 +91,24 @@ describe('Home quiet first days (D5): each guard sits before its stamp', () => {
         expect(coach.deps).toContain('inQuietDays');
     });
 
+    it('coach-style card: everyone sees it once (v2 key), nobody is skipped for already having a style', () => {
+        const guard = 'if (!userId || !data || inQuietDays) return;';
+        const roast = effectFrom(guard);
+        const coach = effectFrom(guard, roast.at + guard.length);
+        // The old branch read the profile and latched the key for a non-balanced
+        // account. It is gone: the stored style is only loaded, to tick its row.
+        expect(coach.body).not.toContain('coach_intensity');
+        expect(coach.body).toContain('await loadCoachIntensity(userId)');
+        // Every existing deferral still sits ahead of the timer that shows it.
+        expect(coach.body.indexOf('deferSecondaryPrompts()')).toBeGreaterThan(-1);
+        expect(coach.body.indexOf('shouldDeferCoachPrompt(')).toBeGreaterThan(-1);
+        expect(coach.body).toContain('}, 2200);');
+        expect(coach.body).toContain("track('coach_style_prompt_shown')");
+        // Saved through the shared hook (which tracks coach_style_set), source 'prompt'.
+        expect(HOME).toContain("setCoachLevel(level, 'prompt')");
+        expect(HOME).toContain('<CoachStylePrompt\n            mode="prompt"');
+    });
+
 
     it('reminders-off banner is hidden in the first days', () => {
         expect(HOME).toMatch(/<RemindersOffBanner userId=\{user\.id\} hidden=\{notifPromptVisible \|\| inFirstDays\} \/>/);

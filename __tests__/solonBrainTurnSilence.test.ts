@@ -67,6 +67,15 @@ describe('brainTurn — silence-hallucination guard', () => {
         expect(getAtlasResponse).toHaveBeenCalledTimes(1);
     });
 
+    it("runs the brain as the Solon voice call: getAtlasResponse(..., 'solon', { voiceCall: true })", async () => {
+        // Solon's style is read by the server from the profile, but only the
+        // 'solon' persona gets Solon's prompt, and voiceCall routes the turn
+        // through the free-call gate. Change either and the call quietly stops
+        // being Solon (and stops roasting for a Roast me user).
+        await brainTurn('how much can I spend', history, ctx);
+        expect((getAtlasResponse as jest.Mock).mock.calls[0].slice(3)).toEqual(['solon', { voiceCall: true }]);
+    });
+
     it('still runs the brain when no confidence meta is supplied', async () => {
         const r = await brainTurn('how much can I spend', history, ctx);
         expect(r.empty).toBe(false);
