@@ -71,7 +71,7 @@ export function PlanHomeSection({ userId, onAddSpend, refreshToken, onReadyChang
 
     return (
         <>
-            <PlanWeekCard plan={plan} onAddSpend={onAddSpend} />
+            <PlanWeekCard plan={plan} onAddSpend={onAddSpend} showAddSpend={false} />
             {plan.status === 'ready' ? <PlanProCard
                 isPro={viewerIsPro}
                 expiresAt={entitlement.expiresAt}

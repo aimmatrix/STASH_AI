@@ -9,6 +9,7 @@ import type { CurrencyCode } from '../constants/Currencies';
 import { SUPPORTED_CURRENCIES, currencyFractionDigits, currencyMinorUnitFactor } from '../constants/Currencies';
 import { formatBalance } from './banking/trueLayer';
 import { invokeAuthedFunction } from './functionAuth';
+import { throwIfRequestCancelled } from './requestCancellation';
 import { monthlyAmountOf } from './subscriptionMath';
 import { sanitizeNextStep, sanitizeSubscriptionAlternatives, type SubscriptionAlternative } from './subscriptionAuditParse';
 import { overdraftMonthlyCostMinor } from './overdraftCost';
@@ -84,10 +85,13 @@ function mapProxyHttpError(
  * single source of truth so the two never drift. invokeGeminiProxy below is
  * a thin wrapper over this that stays byte-identical to its old behavior.
  */
-export async function invokeGeminiProxyRaw(action: string, payload: object): Promise<{ result: string; data: any }> {
+export async function invokeGeminiProxyRaw(action: string, payload: object, signal?: AbortSignal): Promise<{ result: string; data: any }> {
+    throwIfRequestCancelled(signal);
     const { data, error } = await invokeAuthedFunction('gemini-proxy', {
         body: { action, payload },
+        ...(signal ? { signal } : {}),
     });
+    throwIfRequestCancelled(signal);
     if (error) {
         if (error instanceof FunctionsHttpError) {
             const res = error.context as Response;
@@ -609,11 +613,12 @@ function detectCurrencyQuery(msg: string): { from: string; to: string; amount: n
  * Returns a formatted string to inject into Atlas context, or null on failure.
  */
 async function fetchLiveExchangeRate(
-    from: string, to: string, amount: number,
+    from: string, to: string, amount: number, signal?: AbortSignal,
 ): Promise<string | null> {
     try {
         const { data, error } = await invokeAuthedFunction('gemini-proxy', {
             body: { action: 'fetch_exchange_rate', payload: { from, to, amount } },
+            ...(signal ? { signal } : {}),
         });
         if (error || data?.error) return null;
         const r = JSON.parse(data.result as string);
@@ -1085,6 +1090,7 @@ export const getAtlasResponse = async (
     // Solon voice turn through the free-call gate (consume_solon_call) instead of
     // the Atlas daily cap, so a multi-turn call doesn't burn the 5/day quota.
     opts?: {
+        signal?: AbortSignal;
         voiceCall?: boolean;
         shoppingListId?: string;
         shoppingListSnapshot?: ShoppingListSnapshot;
@@ -1119,6 +1125,7 @@ export const getAtlasResponse = async (
         roastLevel?: RoastLevel;
     },
 ): Promise<AtlasReply> => {
+    throwIfRequestCancelled(opts?.signal);
     const cs = context.currency_symbol;
     const verifiedPurchaseProjection = (() => {
         if (!isHypotheticalSpendQuestion(userMessage)) return null;
@@ -1154,6 +1161,7 @@ export const getAtlasResponse = async (
         }
     }
 
+    throwIfRequestCancelled(opts?.signal);
     // If the user is asking about currency exchange, fetch a live rate and inject it.
     // Resolved BEFORE contextJSON so a failed rate lookup can be declared in
     // data_incomplete_fields rather than silently answered around.
@@ -1162,6 +1170,7 @@ export const getAtlasResponse = async (
     if (exchangeQuery) {
         exchangeRateNote = await fetchLiveExchangeRate(
             exchangeQuery.from, exchangeQuery.to, exchangeQuery.amount,
+            opts?.signal,
         );
         if (!exchangeRateNote) noteMissing('exchange_rate');
     }
@@ -1661,7 +1670,7 @@ export const getAtlasResponse = async (
             ...(isAtlasTextTurn && opts?.roastMode === true && opts?.roastLevel !== undefined
                 ? { roast_level: opts.roastLevel }
                 : {}),
-        });
+        }, opts?.signal);
 
         // Robustly extract JSON — handles code fences, leading/trailing text, and nested braces
         let jsonStr = raw.replace(/```json?\s*/g, '').replace(/```/g, '').trim();
@@ -1783,6 +1792,7 @@ export const getAtlasResponse = async (
             verdict: persona === 'solon' ? parseSolonVerdict(parsed.verdict) : null,
         };
     } catch (error: any) {
+        throwIfRequestCancelled(opts?.signal);
         if (__DEV__) console.warn(`[${persona === 'solon' ? 'Solon' : 'Atlas'}] Error: ${error.message}`);
         const msg = error.message ?? '';
         // Quota is a control-flow signal the caller unwinds on, not a failure.

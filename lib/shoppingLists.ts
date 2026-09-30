@@ -25,14 +25,16 @@ export function reusableShoppingPlan(list: ShoppingPlan): ShoppingPlan {
         actual_total: null })) };
 }
 
-/** Integer minor units throughout: unknown prices never become zero-cost purchases. */
+/** Sum integer line totals: unknown prices never become zero-cost purchases. */
 export function shoppingSummary(plan: ShoppingPlan) {
     const factor = 10 ** currencyFractionDigits(plan.currency_code);
     const minor = (n: number) => Math.round(n * factor);
     const budget = minor(plan.budget);
     const buffer = Math.round(budget * plan.buffer_percent / 100);
     const cost = (i: ShoppingItem) => i.purchased && i.actual_total !== null ? minor(i.actual_total)
-        : i.estimated_unit_price !== null ? minor(i.estimated_unit_price) * i.quantity : null;
+        // Reused prices can be fractional minor units (three items for £10).
+        // Round once per line so multiplying the estimate recovers what was paid.
+        : i.estimated_unit_price !== null ? minor(i.estimated_unit_price * i.quantity) : null;
     const bought = plan.items.filter(i => i.purchased);
     const pending = sortShoppingItems(plan.items.filter(i => !i.purchased));
     const spent = bought.reduce((sum, i) => sum + (cost(i) ?? 0), 0);
@@ -45,7 +47,9 @@ export function shoppingSummary(plan: ShoppingPlan) {
     const fits: string[] = [];
     const wait: string[] = [];
     const needsPrice: string[] = [];
-    let higherPriorityUnpriced = false;
+    // An already bought item consumes money regardless of its priority. Until
+    // it has either an estimate or a paid total, no further allocation is safe.
+    let higherPriorityUnpriced = bought.some(i => cost(i) === null);
     for (const item of pending) {
         const price = cost(item);
         if (price === null) {

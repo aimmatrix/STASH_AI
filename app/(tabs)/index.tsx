@@ -2996,7 +2996,28 @@ export default function DashboardScreen() {
 
             {/* Hero Section — Wallet Balance + Safe-to-Spend */}
             {/* A plan student sees their week card instead of a second money headline. */}
-            {planHomeReady ? null : (
+            {planHomeReady ? (
+              // The hero (and the sliders button in it) is hidden behind the
+              // plan card, so keep the door to Customize dashboard reachable.
+              !editMode ? (
+                <View style={styles.planCustomizeRow}>
+                  <StashPressable
+                    ref={customizeRef}
+                    collapsable={false}
+                    style={styles.heroSideButton}
+                    onPress={() => {
+                      try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); } catch {}
+                      setEditMode(true);
+                    }}
+                    accessible
+                    accessibilityRole="button"
+                    accessibilityLabel={translateUiString('Customize dashboard')}
+                  >
+                    <SlidersHorizontal size={18} color="#9CA3AF" strokeWidth={2} />
+                  </StashPressable>
+                </View>
+              ) : null
+            ) : (
             <View ref={heroRef} collapsable={false} style={styles.hero}>
               {/* New Balance Header implementation */}
               <BalanceHeader
@@ -4393,6 +4414,11 @@ const styles = StyleSheet.create({
     alignSelf: 'stretch',
     paddingVertical: 28,
     marginBottom: 20,
+  },
+  planCustomizeRow: {
+    alignSelf: 'stretch',
+    alignItems: 'flex-end',
+    marginBottom: 12,
   },
   heroSideButton: {
     width: 40,

@@ -1,4 +1,3 @@
-import { Disclosure } from './ui/Disclosure';
 import { ExpenseEntry, SAVED_HOLD_MS, type ExpenseInputComponent, type ExpensePicker } from './ExpenseEntry';
 import { useReceiptExpense } from '../hooks/useReceiptExpense';
 import { suggestCategory } from '../lib/categorySuggest';
@@ -7,12 +6,11 @@ import { BottomSheetTextInput } from './BottomSheetTextInput';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
-import { Users } from 'lucide-react-native';
+import { AudioLines, Bell } from 'lucide-react-native';
 import { forwardRef, useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Keyboard, Platform, ScrollView, StyleSheet, View, type TextInput as RNTextInput } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
-import { FeatureNudgeCard } from './FeatureNudgeCard';
 import { SiriShortcutSetupSheet } from './SiriShortcutSetupSheet';
 import { surface, text } from '../constants/designTokens';
 import { useAuth } from '../context/AuthContext';
@@ -57,7 +55,6 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
         const [amount, setAmount] = useState('');
         const [merchant, setMerchant] = useState('');
         const [selectedCategory, setSelectedCategory] = useState('Food');
-        const [moreWaysExpanded, setMoreWaysExpanded] = useState(false);
         const [openPicker, setOpenPicker] = useState<ExpensePicker | null>(null);
         const [saved, setSaved] = useState(false);
         // Bumped on every open: a save whose tick outlives a dismiss + reopen
@@ -96,6 +93,10 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
             surface: 'transaction_sheet',
         });
         const { isOnline, refreshPendingCount } = useNetwork();
+        const closeSheet = () => {
+            Keyboard.dismiss();
+            if (ref && typeof ref !== 'function' && ref.current) ref.current.close();
+        };
 
         const loadBankAccounts = useCallback(async () => {
             if (!user?.id) {
@@ -505,7 +506,6 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                 accessible={false}
                 enableContentPanningGesture={false}
                 onChange={(index) => {
-                    setMoreWaysExpanded(false);
                     setOpenPicker(null);
                     if (index >= 0 && lastSheetIndex.current === -1) {
                         setSaved(false);
@@ -530,10 +530,32 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                     contentContainerStyle={[styles.content, { paddingBottom: Math.max(insets.bottom, 16) + 24 }]}
                     keyboardShouldPersistTaps="handled"
                 >
-                    {/* Header with Done button */}
+                    {/* Header. With an Add money flow the title becomes the
+                        Expense | Add money switch (money out vs in); the
+                        selected side is neutral so Save stays the only green. */}
                     <View style={styles.header}>
-                        <Text style={styles.title}>Log expense</Text>
-                        <Pressable onPress={() => { Keyboard.dismiss(); if (ref && typeof ref !== 'function' && ref.current) ref.current.close(); }} style={styles.doneButton}>
+                        {onAddMoney ? (
+                            <View style={styles.modeSegment} accessibilityRole="tablist">
+                                <View style={[styles.modeSegmentBtn, styles.modeSegmentBtnActive]} accessibilityRole="tab" accessibilityState={{ selected: true }}>
+                                    <Text style={[styles.modeSegmentText, styles.modeSegmentTextActive]}>Expense</Text>
+                                </View>
+                                <Pressable
+                                    style={styles.modeSegmentBtn}
+                                    onPress={() => {
+                                        Haptics.selectionAsync().catch(() => {});
+                                        closeSheet();
+                                        onAddMoney();
+                                    }}
+                                    accessibilityRole="tab"
+                                    accessibilityState={{ selected: false }}
+                                >
+                                    <Text style={styles.modeSegmentText}>Add money</Text>
+                                </Pressable>
+                            </View>
+                        ) : (
+                            <Text style={styles.title}>Log expense</Text>
+                        )}
+                        <Pressable onPress={closeSheet} style={styles.doneButton} accessibilityRole="button">
                             <Text style={styles.doneButtonText}>Close</Text>
                         </Pressable>
                     </View>
@@ -555,14 +577,12 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                         canSave={canSave}
                         onSave={handleSubmit}
                         onSpeakExpense={() => {
-                            Keyboard.dismiss();
-                            if (ref && typeof ref !== 'function' && ref.current) ref.current.close();
+                            closeSheet();
                             router.push('/voice-expense');
                         }}
                         onScanBankApp={() => {
                             try { Analytics.logSheetScanTapped(); } catch { /* best-effort */ }
-                            Keyboard.dismiss();
-                            if (ref && typeof ref !== 'function' && ref.current) ref.current.close();
+                            closeSheet();
                             router.push('/scan-expenses' as never);
                         }}
                         Input={BottomSheetTextInput as unknown as ExpenseInputComponent}
@@ -573,79 +593,38 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                         onScanReceipt={receipt.run}
                         receiptStatus={receipt.status}
                         receiptRunId={receipt.runId}
-                    >
-                    {/* Split-with-others toggle. When on, we save the expense
-                        then hand off to /split-bill/create with merchant +
-                        amount prefilled so the user lands on a started form. */}
-                    {isOnline ? (
+                        splitWithOthers={splitWithOthers}
+                        onSplitWithOthersChange={setSplitWithOthers}
+                    />
+
+                    {/* Quiet extras under the one primary action: plain links, no fold. */}
+                    <View style={styles.extras}>
                         <Pressable
-                            onPress={() => setSplitWithOthers((v) => !v)}
-                            style={[styles.splitToggle, splitWithOthers && styles.splitToggleActive]}
-                            accessibilityRole="switch"
-                            accessibilityState={{ checked: splitWithOthers }}
-                            accessibilityLabel="Split this expense with others"
+                            style={styles.extraLink}
+                            accessibilityRole="button"
+                            onPress={() => {
+                                closeSheet();
+                                router.push('/logging-reminder' as never);
+                            }}
                         >
-                            <Users size={16} color={splitWithOthers ? '#10B981' : '#9CA3AF'} />
-                            <View style={{ flex: 1 }}>
-                                <Text style={[styles.splitToggleTitle, splitWithOthers && styles.splitToggleTitleActive]}>
-                                    Split this with others
-                                </Text>
-                                {splitWithOthers && <Text style={styles.splitToggleHint}>
-                                    After saving we'll open the split-bill flow with this amount prefilled.
-                                </Text>}
-                            </View>
+                            <Bell size={16} color={text.secondary} />
+                            <Text style={styles.extraLinkText}>Daily reminder</Text>
                         </Pressable>
-                    ) : null}
-
-                    </ExpenseEntry>
-
-                    <Disclosure title="More options" summary={onAddMoney ? "Add money or set up reminders" : "Set up reminders"} expanded={moreWaysExpanded} onExpandedChange={setMoreWaysExpanded}>
-                        {/* Expense / Add money picker — money OUT (this form) vs money IN.
-                            Tapping "Add money" hands off to the Add Cash flow (income →
-                            wallet/bank), so "+" isn't expense-only. */}
-                        {onAddMoney ? (
-                            <View style={styles.modeSegment}>
-                                <View style={[styles.modeSegmentBtn, styles.modeSegmentBtnActive]}>
-                                    <Text style={[styles.modeSegmentText, styles.modeSegmentTextActive]}>Expense</Text>
-                                </View>
-                                <Pressable
-                                    style={styles.modeSegmentBtn}
-                                    onPress={() => {
-                                        Haptics.selectionAsync().catch(() => {});
-                                        Keyboard.dismiss();
-                                        if (ref && typeof ref !== 'function' && ref.current) ref.current.close();
-                                        onAddMoney();
-                                    }}
-                                    accessible={true}
-                                    accessibilityRole="button"
-                                    accessibilityLabel="Add money to your account instead of logging an expense"
-                                >
-                                    <Text style={styles.modeSegmentText}>Add money</Text>
-                                </Pressable>
-                            </View>
-                        ) : null}
-
-                        <Pressable accessibilityRole="button" onPress={() => {
-                            Keyboard.dismiss();
-                            if (ref && typeof ref !== 'function' && ref.current) ref.current.close();
-                            router.push('/logging-reminder' as never);
-                        }}><Text style={styles.doneButtonText}>Set a daily logging reminder</Text></Pressable>
-
-                        {/* Siri Shortcut tip — iOS only, dismissible, shows once */}
-                        {siriNudge.visible && (
-                            <FeatureNudgeCard
-                                emoji="💡"
-                                body="Say a purchase once with voice logging, or set up a short Siri phrase."
-                                ctaLabel="Set up Siri Shortcut"
-                                onPressCta={() => {
+                        {siriNudge.visible && (<>
+                            <View style={styles.extraDot} />
+                            <Pressable
+                                style={styles.extraLink}
+                                accessibilityRole="button"
+                                onPress={() => {
                                     siriNudge.markActed();
                                     setSiriSheetOpen(true);
                                 }}
-                                onDismiss={siriNudge.dismiss}
-                                variant="inline-strip"
-                            />
-                        )}
-                    </Disclosure>
+                            >
+                                <AudioLines size={16} color={text.secondary} />
+                                <Text style={styles.extraLinkText}>Siri shortcut</Text>
+                            </Pressable>
+                        </>)}
+                    </View>
 
                 </ScrollView>
             </BottomSheet>
@@ -687,8 +666,10 @@ const styles = StyleSheet.create({
         color: text.primary,
     },
     doneButton: {
-        paddingHorizontal: 12,
-        paddingVertical: 6,
+        minHeight: 44,
+        justifyContent: 'center',
+        paddingLeft: 12,
+        paddingRight: 4,
     },
     doneButtonText: {
         fontSize: 16,
@@ -698,58 +679,54 @@ const styles = StyleSheet.create({
     },
     modeSegment: {
         flexDirection: 'row',
-        backgroundColor: '#111827',
+        backgroundColor: surface.track,
         borderRadius: 12,
-        borderWidth: 1,
-        borderColor: '#222222',
-        padding: 4,
-        gap: 4,
+        padding: 3,
+        gap: 2,
     },
     modeSegmentBtn: {
-        flex: 1,
+        minHeight: 38,
         alignItems: 'center',
         justifyContent: 'center',
-        paddingVertical: 10,
+        paddingHorizontal: 14,
         borderRadius: 9,
     },
     modeSegmentBtnActive: {
-        backgroundColor: '#10B981',
+        backgroundColor: '#1c2638',
     },
     modeSegmentText: {
         fontSize: 14,
-        color: '#9CA3AF',
+        color: text.secondary,
         fontWeight: '600',
         fontFamily: 'Inter_600SemiBold',
     },
     modeSegmentTextActive: {
-        color: '#000000',
+        color: text.primary,
     },
-    splitToggle: {
+    extras: {
+        flexDirection: 'row',
+        justifyContent: 'center',
+        alignItems: 'center',
+        flexWrap: 'wrap',
+        gap: 8,
+        marginTop: -4,
+    },
+    extraLink: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 10,
-        backgroundColor: '#111827',
-        borderRadius: 12,
-        borderWidth: 1,
-        borderColor: '#222222',
-        paddingHorizontal: 14,
-        paddingVertical: 12,
+        gap: 6,
+        minHeight: 44,
+        paddingHorizontal: 10,
     },
-    splitToggleActive: {
-        borderColor: '#10B981',
-        backgroundColor: '#0D2B23',
-    },
-    splitToggleTitle: {
-        color: '#E5E7EB',
+    extraLinkText: {
         fontSize: 14,
-        fontWeight: '600',
-        fontFamily: 'Inter_600SemiBold',
+        color: text.secondary,
+        fontWeight: '500',
     },
-    splitToggleTitleActive: { color: '#10B981' },
-    splitToggleHint: {
-        color: '#9CA3AF',
-        fontSize: 11,
-        marginTop: 2,
-        fontFamily: 'Inter_400Regular',
+    extraDot: {
+        width: 3,
+        height: 3,
+        borderRadius: 2,
+        backgroundColor: text.dayMuted,
     },
 });

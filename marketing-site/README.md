@@ -32,7 +32,9 @@ The checked-in association files already contain the production identities:
 
 - Apple app ID: `3SMVT3F46H.com.ammadd04.stashai`
 - Android package: `com.ammadd04.stashai`
-- Android app-signing SHA-256: stored in `.well-known/assetlinks.json`
+- Android Play app-signing SHA-256 and upload-key SHA-256: stored in
+  `.well-known/assetlinks.json`. Play installs use the app-signing fingerprint;
+  the upload-key fingerprint also supports directly installed test builds.
 
 If either signing identity changes, update the corresponding association file
 before releasing that build.

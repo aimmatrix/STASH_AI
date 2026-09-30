@@ -1,11 +1,18 @@
 /** Regressions from the 2026-09-15 shopping-list stress test. Each block names the finding it pins. */
-import { amountText, mergeShoppingProposal, parseAmountText, parseShoppingProposal, proposalPlanChanges, shoppingSummary, type ShoppingItem, type ShoppingList } from '../lib/shoppingLists';
+import { amountText, mergeShoppingProposal, parseAmountText, parseShoppingProposal, proposalPlanChanges, reusableShoppingPlan, shoppingSummary, type ShoppingItem, type ShoppingList } from '../lib/shoppingLists';
 import { resolveShoppingContext, shoppingSchemaUnavailable } from '../supabase/functions/_shared/shoppingPlan';
 
 const item = (o: Partial<ShoppingItem> & { id: string }): ShoppingItem => ({
     name: o.id, category: 'Food', quantity: 1, estimated_unit_price: null, priority: 'important', purchased: false, actual_total: null, ...o });
 const plan = (items: ShoppingItem[], extra: Record<string, unknown> = {}) => ({ name: 'L', store: '', currency_code: 'GBP', budget: 100, buffer_percent: 10, items, ...extra });
 const list = (p: ReturnType<typeof plan>, revision = 1): ShoppingList => ({ ...p, id: 'l1', revision, archived: false, updated_at: '' });
+
+describe('reused paid prices', () => {
+    it.each([[3, 10], [999, 1], [2, 0.05]])('retains the paid total for %i units costing %f', (quantity, paid) => {
+        const reused = reusableShoppingPlan(plan([item({ id: 'bought', quantity, purchased: true, actual_total: paid })]));
+        expect(shoppingSummary(reused).projected).toBe(paid);
+    });
+});
 
 describe('04 typed money', () => {
     it('reads thousands groups as groups, not as a fraction — 1,234 OMR is 1234', () => {
@@ -57,6 +64,13 @@ describe('12 unpriced count', () => {
     it('only counts pending items — bought items without a total are unconfirmed purchases', () => {
         const s = shoppingSummary(plan([item({ id: 'a', purchased: true }), item({ id: 'b' })]));
         expect(s).toMatchObject({ unknown: 1, needsPrice: ['b'], unconfirmedPurchases: 1 });
+    });
+    it('does not allocate more spending while an already bought item has no known cost', () => {
+        const s = shoppingSummary(plan([
+            item({ id: 'already-bought', purchased: true }),
+            item({ id: 'next-item', estimated_unit_price: 20, priority: 'optional' }),
+        ]));
+        expect(s).toMatchObject({ fits: [], wait: ['next-item'], unconfirmedPurchases: 1 });
     });
 });
 

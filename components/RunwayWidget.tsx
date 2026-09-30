@@ -170,14 +170,14 @@ export default function RunwayWidget({ userId, onStateChange, compact = false, r
                 <Text style={styles.title}>{compact ? translateUiString('Your daily allowance uses this plan') : t('runway_hero_title')}</Text>
                 <Text style={styles.body}>{t('runway_error_body')}</Text>
                 <Pressable
-                    style={[styles.cta, retrying && styles.ctaBusy]}
+                    style={[styles.cta, compact && styles.secondaryCta, retrying && styles.ctaBusy]}
                     onPress={retry}
                     disabled={retrying}
                     accessibilityRole="button"
                     accessibilityState={{ busy: retrying, disabled: retrying }}
                     testID="runway-error-retry"
                 >
-                    <Text style={styles.ctaText}>{t('runway_error_retry')}</Text>
+                    <Text style={[styles.ctaText, compact && styles.secondaryCtaText]}>{t('runway_error_retry')}</Text>
                 </Pressable>
             </View>
         );
@@ -195,8 +195,8 @@ export default function RunwayWidget({ userId, onStateChange, compact = false, r
                         {incomeMode === 'student' ? t('runway_empty_title_student') : t('runway_empty_title')}
                     </Text>
                     <Text style={styles.body}>{t('runway_empty_body')}</Text>
-                    <Pressable style={styles.cta} onPress={openSetup} testID="runway-empty-cta">
-                        <Text style={styles.ctaText}>{t('runway_empty_cta')}</Text>
+                    <Pressable style={[styles.cta, compact && styles.secondaryCta]} onPress={openSetup} testID="runway-empty-cta">
+                        <Text style={[styles.ctaText, compact && styles.secondaryCtaText]}>{t('runway_empty_cta')}</Text>
                     </Pressable>
                 </View>
                 <RunwaySetupSheet
@@ -349,6 +349,8 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
         backgroundColor: COLORS.emerald,
     },
+    secondaryCta: { backgroundColor: 'transparent', borderWidth: 1, borderColor: '#374151' },
+    secondaryCtaText: { color: '#D1D5DB' },
     ctaBusy: { opacity: 0.5 },
     ctaText: {
         color: accent.onAccent,

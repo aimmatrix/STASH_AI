@@ -1,3 +1,4 @@
+import { Disclosure } from '../../../components/ui/Disclosure';
 /**
  * New goal — ONE create flow.
  *
@@ -680,25 +681,6 @@ export default function NewGoalScreen() {
                         </Pressable>
                     )}
 
-                    {/* Emoji Picker */}
-                    <View style={styles.section}>
-                        <Text style={styles.label}>Choose an Emoji</Text>
-                        <View style={styles.emojiGrid}>
-                            {EMOJI_OPTIONS.map((emoji) => (
-                                <Pressable
-                                    key={emoji}
-                                    style={[
-                                        styles.emojiButton,
-                                        selectedEmoji === emoji && styles.emojiButtonSelected,
-                                    ]}
-                                    onPress={() => setSelectedEmoji(emoji)}
-                                >
-                                    <Text style={styles.emoji}>{emoji}</Text>
-                                </Pressable>
-                            ))}
-                        </View>
-                    </View>
-
                     {/* Goal Name Input */}
                     <View style={styles.section}>
                         <Text style={styles.label}>Goal Name</Text>
@@ -863,49 +845,72 @@ export default function NewGoalScreen() {
                         )}
                     </View>
 
-                    {/* Priority — decides where spare money goes first, so it
-                        sits right after the amount/deadline it competes on. */}
-                    <View style={styles.section}>
-                        <GoalPrioritySelector
-                            value={priority}
-                            onChange={(next) => {
-                                setPriorityTouched(true);
-                                setPriority(next);
-                            }}
-                        />
-                    </View>
-
-                    {/* Shared Goal Toggle */}
-                    <View style={styles.section}>
-                        <View style={styles.toggleRow}>
-                            <View style={styles.toggleLabelGroup}>
-                                <View style={styles.toggleTitleRow}>
-                                    <Users color="#10B981" size={16} />
-                                    <Text style={styles.label}>Shared Goal</Text>
-                                    <View style={styles.proBadge}>
-                                        <Text style={styles.proBadgeText}>PRO</Text>
-                                    </View>
-                                </View>
-                                <Text style={styles.toggleHint}>
-                                    Invite friends to contribute together
-                                </Text>
+                    <Disclosure
+                        title="More goal options"
+                        summary={`${selectedEmoji} · ${t('goal_priority_label')}: ${t(({ high: 'goal_priority_high', medium: 'goal_priority_medium', low: 'goal_priority_low' } as const)[priority])} · ${translateUiString(isShared ? 'Shared Goal' : 'Personal goal')}`}
+                    >
+                        {/* Emoji Picker */}
+                        <View style={styles.section}>
+                            <Text style={styles.label}>Choose an Emoji</Text>
+                            <View style={styles.emojiGrid}>
+                                {EMOJI_OPTIONS.map((emoji) => (
+                                    <Pressable
+                                        key={emoji}
+                                        style={[
+                                            styles.emojiButton,
+                                            selectedEmoji === emoji && styles.emojiButtonSelected,
+                                        ]}
+                                        onPress={() => setSelectedEmoji(emoji)}
+                                    >
+                                        <Text style={styles.emoji}>{emoji}</Text>
+                                    </Pressable>
+                                ))}
                             </View>
-                            <Switch
-                                value={isShared}
-                                onValueChange={handleSharedToggle}
-                                trackColor={{ false: '#374151', true: '#10B981' }}
-                                thumbColor={isShared ? '#FFFFFF' : '#9CA3AF'}
-                                ios_backgroundColor="#374151"
+                        </View>
+
+                        {/* The selected priority remains visible in the summary. */}
+                        <View style={styles.section}>
+                            <GoalPrioritySelector
+                                value={priority}
+                                onChange={(next) => {
+                                    setPriorityTouched(true);
+                                    setPriority(next);
+                                }}
                             />
                         </View>
-                        {isShared && (
-                            <View style={styles.trackingBanner}>
-                                <Text style={styles.trackingBannerText}>
-                                    📊 For tracking purposes only — contributions won't move real money. Virtual wallet coming soon.
-                                </Text>
+
+                        {/* Shared Goal Toggle */}
+                        <View style={styles.section}>
+                            <View style={styles.toggleRow}>
+                                <View style={styles.toggleLabelGroup}>
+                                    <View style={styles.toggleTitleRow}>
+                                        <Users color="#10B981" size={16} />
+                                        <Text style={styles.label}>Shared Goal</Text>
+                                        <View style={styles.proBadge}>
+                                            <Text style={styles.proBadgeText}>PRO</Text>
+                                        </View>
+                                    </View>
+                                    <Text style={styles.toggleHint}>
+                                        Invite friends to contribute together
+                                    </Text>
+                                </View>
+                                <Switch
+                                    value={isShared}
+                                    onValueChange={handleSharedToggle}
+                                    trackColor={{ false: '#374151', true: '#10B981' }}
+                                    thumbColor={isShared ? '#FFFFFF' : '#9CA3AF'}
+                                    ios_backgroundColor="#374151"
+                                />
                             </View>
-                        )}
-                    </View>
+                        </View>
+                    </Disclosure>
+                    {isShared && (
+                        <View style={styles.trackingBanner}>
+                            <Text style={styles.trackingBannerText}>
+                                📊 For tracking purposes only — contributions won't move real money. Virtual wallet coming soon.
+                            </Text>
+                        </View>
+                    )}
 
                     {/* Preview */}
                     <View style={styles.preview}>

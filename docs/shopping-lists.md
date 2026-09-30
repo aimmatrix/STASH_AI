@@ -16,8 +16,8 @@ Shopping lists help students plan everyday purchases separately from long-term s
 - Mark a shopping trip as done. The completion sheet asks which items were bought, requires the amount paid for each one and optionally records the loyalty or membership card used.
 - Reuse a completed list as a fresh active list. Paid unit prices become the new estimates, while bought marks and paid totals reset.
 - Opt in to sharing item prices with Atlas. This is off by default and shares item, store, price, broad region and loyalty-card use without the user's name or list name.
-- Archive, restore and (from the archived tab) delete lists.
-- Use one main bottom action: Save list while editing, then Get prices from Atlas or Plan with Atlas. Editing an archived list saves it in the archive before offering Restore list.
+- Archive and restore lists, or delete any saved list directly from the top of its editor. Deletion is available for active, completed and archived lists, including while editing, and requires confirmation.
+- Use one main bottom action: Save list while editing, then Estimate prices with Atlas while any price is missing, otherwise Mark list as done. A list Atlas already priced is never sent back to Atlas to plan again, and an empty list has no bottom action. Editing an archived list saves it in the archive before offering Restore list.
 - Save items still typed in the add box without needing to tap + first. Failed saves retain that text, and navigating back asks before discarding it.
 - Review Atlas revisions with plan-level changes (budget, name, shop, buffer) called out explicitly, since a revision may change more than the pending items.
 

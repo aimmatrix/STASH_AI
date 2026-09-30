@@ -31,12 +31,14 @@ export interface PlanWeekCardProps {
     plan: UsePlanWeek;
     /** Opens the same transaction sheet the dashboard "+" opens. */
     onAddSpend?: () => void;
+    /** Dashboard supplies one persistent expense action outside this card. */
+    showAddSpend?: boolean;
 }
 
 /** Where "Improve your plan" goes — money dates / income (app/money-plan.tsx). */
 const IMPROVE_ROUTE = '/money-plan' as Href;
 
-export function PlanWeekCard({ plan, onAddSpend }: PlanWeekCardProps) {
+export function PlanWeekCard({ plan, onAddSpend, showAddSpend = true }: PlanWeekCardProps) {
     const router = useRouter();
     const [dateOpen, setDateOpen] = useState(false);
     const [dateError, setDateError] = useState(false);
@@ -151,16 +153,18 @@ export function PlanWeekCard({ plan, onAddSpend }: PlanWeekCardProps) {
                 </View>
             ) : null}
 
-            <Pressable
-                style={styles.primary}
-                onPress={onAddSpend}
-                disabled={!onAddSpend}
-                accessibilityRole="button"
-                accessibilityLabel={t('Add a spend')}
-            >
-                <Plus size={18} color={accent.onAccent} strokeWidth={2.25} />
-                <Text style={styles.primaryText}>Add a spend</Text>
-            </Pressable>
+            {showAddSpend && (
+                <Pressable
+                    style={styles.primary}
+                    onPress={onAddSpend}
+                    disabled={!onAddSpend}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('Add expense')}
+                >
+                    <Plus size={18} color={accent.onAccent} strokeWidth={2.25} />
+                    <Text style={styles.primaryText}>Add expense</Text>
+                </Pressable>
+            )}
 
             <Pressable
                 style={[p.card, styles.improveRow]}

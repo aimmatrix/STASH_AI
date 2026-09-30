@@ -39,3 +39,53 @@ it('lets the user mark another item bought during the final review', () => {
     fireEvent.press(ui.getByLabelText('Finish list'));
     expect(onComplete.mock.calls[0][0].plan.items[1]).toMatchObject({ purchased: true, actual_total: 1.2 });
 });
+
+it('shows submission failures inside the review while keeping the paid amounts for retry', () => {
+    const onComplete = jest.fn();
+    const props = { visible: true, plan, busy: false, onCancel: jest.fn(), onComplete };
+    const ui = render(<ShoppingCompletionModal {...props} />);
+    fireEvent.changeText(ui.getByLabelText('Paid for Milk (GBP)'), '4.50');
+    ui.rerender(<ShoppingCompletionModal {...props} submissionError="Your list was not saved. Try again." />);
+    expect(ui.getByRole('alert').props.children).toBe('Your list was not saved. Try again.');
+    expect(ui.getByLabelText('Paid for Milk (GBP)').props.value).toBe('4.50');
+    fireEvent.press(ui.getByLabelText('Finish list'));
+    expect(onComplete).toHaveBeenCalledWith(expect.objectContaining({ plan: expect.objectContaining({ items: expect.arrayContaining([expect.objectContaining({ actual_total: 4.5 })]) }) }));
+});
+
+it('locks the submitted prices, consent and modal dismissal while saving', () => {
+    const onCancel = jest.fn();
+    const onComplete = jest.fn();
+    const ui = render(<ShoppingCompletionModal visible plan={plan} busy onCancel={onCancel} onComplete={onComplete} />);
+    expect(ui.getByLabelText('Paid for Milk (GBP)').props.editable).toBe(false);
+    fireEvent.press(ui.getByLabelText('Mark Bread bought'));
+    fireEvent.press(ui.getByLabelText('Used a loyalty or membership card'));
+    fireEvent.press(ui.getByLabelText('Share anonymous prices with Atlas'));
+    expect(ui.getByLabelText('Mark Bread bought').props.accessibilityState.checked).toBe(false);
+    expect(ui.queryByLabelText('Card name')).toBeNull();
+    expect(ui.getByLabelText('Share anonymous prices with Atlas').props.accessibilityState.checked).toBe(false);
+    fireEvent(ui.UNSAFE_getByType(require('react-native').Modal), 'requestClose');
+    expect(onCancel).not.toHaveBeenCalled();
+    fireEvent.press(ui.getByLabelText('Finishing…'));
+    expect(onComplete).not.toHaveBeenCalled();
+});
+
+it('preserves review amounts and choices when returning to shopping and reopening', () => {
+    const props = { plan, busy: false, onCancel: jest.fn(), onComplete: jest.fn() };
+    const ui = render(<ShoppingCompletionModal {...props} visible />);
+    fireEvent.changeText(ui.getByLabelText('Paid for Milk (GBP)'), '4.50');
+    fireEvent.press(ui.getByLabelText('Used a loyalty or membership card'));
+    fireEvent.changeText(ui.getByLabelText('Card name'), 'Clubcard');
+    fireEvent.press(ui.getByLabelText('Share anonymous prices with Atlas'));
+    ui.rerender(<ShoppingCompletionModal {...props} visible={false} />);
+    ui.rerender(<ShoppingCompletionModal {...props} visible />);
+    expect(ui.getByLabelText('Paid for Milk (GBP)').props.value).toBe('4.50');
+    expect(ui.getByLabelText('Card name').props.value).toBe('Clubcard');
+    expect(ui.getByLabelText('Share anonymous prices with Atlas').props.accessibilityState.checked).toBe(true);
+    fireEvent.press(ui.getByLabelText('Used a loyalty or membership card'));
+    fireEvent.press(ui.getByLabelText('Used a loyalty or membership card'));
+    expect(ui.getByLabelText('Card name').props.value).toBe('Clubcard');
+    ui.rerender(<ShoppingCompletionModal {...props} visible={false} plan={{ ...plan, name: 'Another list' }} />);
+    ui.rerender(<ShoppingCompletionModal {...props} visible plan={{ ...plan, name: 'Another list' }} />);
+    expect(ui.getByLabelText('Paid for Milk (GBP)').props.value).toBe('');
+    expect(ui.getByLabelText('Share anonymous prices with Atlas').props.accessibilityState.checked).toBe(false);
+});

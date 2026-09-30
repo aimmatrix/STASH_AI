@@ -13,7 +13,8 @@ export class ShoppingListsUnavailableError extends Error {
 const unavailable = (error: { code?: string } | null) => error?.code === '42P01' || error?.code === '42703'
     || error?.code === 'PGRST204' || error?.code === 'PGRST205';
 const localFallbackUsers = new Set<string>();
-export const isUsingLocalShoppingLists = (userId: string) => localFallbackUsers.has(userId);
+const isStressTestUser = (userId: string) => __DEV__ && userId === 'dev:shopping-stress';
+export const isUsingLocalShoppingLists = (userId: string) => isStressTestUser(userId) || localFallbackUsers.has(userId);
 const runLocalFallback = <T>(userId: string, operation: () => Promise<T>) => {
     localFallbackUsers.add(userId);
     return operation();
@@ -29,6 +30,7 @@ function decode(row: Record<string, any>): ShoppingList {
         shared_prices: row.shared_prices === true };
 }
 export async function fetchShoppingLists(userId: string): Promise<ShoppingList[]> {
+    if (isStressTestUser(userId)) return fetchLocalShoppingLists(userId);
     const { data, error } = await withDeadline(supabase.from('shopping_lists')
         .select('id, plan, revision, archived, updated_at, completed_at, loyalty_used, loyalty_program, shared_prices')
         .eq('user_id', userId).order('updated_at', { ascending: false }));
@@ -45,6 +47,7 @@ export async function fetchShoppingLists(userId: string): Promise<ShoppingList[]
 }
 /** Dashboard widget: a count is all it shows, so a count is all it fetches. */
 export async function fetchActiveShoppingListCount(userId: string): Promise<number> {
+    if (isStressTestUser(userId)) return fetchLocalActiveShoppingListCount(userId);
     const { count, error } = await withDeadline(supabase.from('shopping_lists').select('id', { count: 'exact', head: true }).eq('user_id', userId).eq('archived', false).is('completed_at', null));
     if (unavailable(error)) return __DEV__ ? runLocalFallback(userId, () => fetchLocalActiveShoppingListCount(userId)) : Promise.reject(new ShoppingListsUnavailableError());
     if (error) throw new Error('Shopping lists could not load. Check your connection and try again.');
@@ -110,7 +113,10 @@ export async function saveShoppingList(userId: string, id: string, plan: Shoppin
         // A create whose response was lost, then edited: the row is the user's
         // own, seconds old, so the create simply becomes its first update.
         // Without this every retry re-takes the insert path and dead-ends.
-        if (revision == null && existing) return saveShoppingList(userId, id, plan, existing.revision, archived);
+        if (revision == null && existing?.revision === 1 && !existing.archived && !existing.completed_at) {
+            return saveShoppingList(userId, id, plan, existing.revision, archived);
+        }
+        if (existing) throw new Error('This list changed on another screen or device. Reload before saving.');
     }
     if (unavailable(response.error)) {
         if (__DEV__) return runLocalFallback(userId, () => saveLocalShoppingList(userId, id, valid, revision, archived));

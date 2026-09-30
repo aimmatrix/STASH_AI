@@ -2,13 +2,14 @@ import { useFocusEffect } from '@react-navigation/native';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Stack, router, useLocalSearchParams } from 'expo-router';
 import * as Crypto from 'expo-crypto';
-import { ActivityIndicator, BackHandler, KeyboardAvoidingView, Modal, Platform, ScrollView, View } from 'react-native';
+import { ActivityIndicator, BackHandler, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ArrowLeft, Check, ChevronRight, Minus, Plus } from 'lucide-react-native';
+import { ArrowLeft, Check, ChevronRight, Minus, Plus, Trash2 } from 'lucide-react-native';
 import { Text } from '../../components/Text';
 import { Pressable } from '../../components/Pressable';
 import { TextInput } from '../../components/TextInput';
 import { ScreenOverlay } from '../../components/ScreenOverlay';
+import { DeleteButton } from '../../components/ui/ActionButtons';
 import { useAuth } from '../../context/AuthContext';
 import { useCurrency } from '../../context/CurrencyContext';
 import { formatMoneyAnyCurrency } from '../../constants/Currencies';
@@ -17,6 +18,7 @@ import { ShoppingSummary } from '../../components/shopping/ShoppingSummary';
 import { ShoppingCompletionModal, type ShoppingCompletionDetails } from '../../components/shopping/ShoppingCompletionModal';
 import { SC, ss, ShoppingButton, ShoppingField } from '../../components/shopping/ui';
 import { completeShoppingList, deleteShoppingList, fetchShoppingList, saveShoppingList } from '../../lib/shoppingListStore';
+import { SHOPPING_STRESS_USER_ID } from '../../lib/shoppingStressFixture';
 import { amountText, mergeShoppingProposal, parseAmountText, parseQuickAdd, parseShoppingProposal, priorityLabel, proposalPlanChanges, SHOPPING_MAX_ITEMS,
     reusableShoppingPlan, SHOPPING_PRIORITIES, ShoppingProposalStaleError, shoppingAtlasPrompt, shoppingSummary, sortShoppingItems, type ShoppingItem, type ShoppingList, type ShoppingPlan, type ShoppingProposal } from '../../lib/shoppingLists';
 
@@ -29,9 +31,10 @@ const errorMessage = (e: unknown) => e instanceof Error ? e.message : t('Somethi
 const changeLabel: Record<'name' | 'store' | 'budget' | 'buffer_percent', string> = { name: 'name', store: 'shop', budget: 'budget', buffer_percent: 'buffer' };
 
 export default function ShoppingListEditor() {
-    const params = useLocalSearchParams<{ id: string; proposal?: string }>();
+    const params = useLocalSearchParams<{ id: string; proposal?: string; simulator?: string }>();
     const { user } = useAuth();
-    const userId = user?.id;
+    const isStressScenario = __DEV__ && params.simulator === 'shopping-stress';
+    const userId = isStressScenario ? SHOPPING_STRESS_USER_ID : user?.id;
     const { currencyCode } = useCurrency();
     // A native Modal is its own window: its SafeAreaView gets no top inset on iOS, so pad it by hand.
     const insets = useSafeAreaInsets();
@@ -73,6 +76,7 @@ export default function ShoppingListEditor() {
         const gen = ++loadGeneration.current;
         setLoading(true); setError(null); setLoadFailed(false); setItem(null); setAddText(''); setDirty(false); setPlanChanges([]);
         setProposalNotice(null); setReviewingProposal(false); setReplacementProposal(null);
+        setFinishing(false); setLeaving(false); setConfirmingDelete(false); setReloadRequested(false);
         if (!userId) { setOwner(undefined); setLoading(false); return; }
         try {
             if (draftOwner.current !== userId) {
@@ -181,10 +185,11 @@ export default function ShoppingListEditor() {
     };
     const backToLists = () => router.dismissTo('/shopping-lists' as never);
     const remove = async () => {
-        if (!userId || !saved || saving.current) return;
+        if (!userId || owner !== userId || !saved || saving.current) return;
+        const generation = loadGeneration.current;
         saving.current = true; setBusy(true); setError(null); setConfirmingDelete(false);
-        try { await deleteShoppingList(userId, saved.id); backToLists(); }
-        catch (e) { setError(errorMessage(e)); }
+        try { await deleteShoppingList(userId, saved.id); if (generation === loadGeneration.current) backToLists(); }
+        catch (e) { if (generation === loadGeneration.current) setError(errorMessage(e)); }
         finally { saving.current = false; setBusy(false); }
     };
     const askAtlas = async () => {
@@ -192,21 +197,25 @@ export default function ShoppingListEditor() {
         if (result) router.replace({ pathname: '/assistant/atlas', params: { ask: shoppingAtlasPrompt(result), shoppingList: result.id } } as never);
     };
     const complete = async (details: ShoppingCompletionDetails) => {
-        if (!userId || !saved || saving.current) return;
+        if (!userId || owner !== userId || !saved || saving.current) return;
+        const generation = loadGeneration.current;
         saving.current = true; setBusy(true); setError(null);
         try {
             const result = await completeShoppingList(userId, saved, details.plan, details.loyaltyUsed, details.loyaltyProgram, details.sharePrices);
+            if (generation !== loadGeneration.current) return;
             setSaved(result); setPlan(result); setFinishing(false); setDirty(false);
-        } catch (e) { setError(errorMessage(e)); }
+        } catch (e) { if (generation === loadGeneration.current) setError(errorMessage(e)); }
         finally { saving.current = false; setBusy(false); }
     };
     const reuse = async () => {
         if (!userId || !saved || saving.current) return;
+        const generation = loadGeneration.current;
         saving.current = true; setBusy(true); setError(null);
         try {
             const result = await saveShoppingList(userId, Crypto.randomUUID(), reusableShoppingPlan(saved));
-            router.replace(`/shopping-lists/${result.id}` as never);
-        } catch (e) { setError(errorMessage(e)); }
+            if (generation !== loadGeneration.current) return;
+            router.replace(isStressScenario ? { pathname: '/shopping-lists/[id]', params: { id: result.id, simulator: 'shopping-stress' } } as never : `/shopping-lists/${result.id}` as never);
+        } catch (e) { if (generation === loadGeneration.current) setError(errorMessage(e)); }
         finally { saving.current = false; setBusy(false); }
     };
     const editItem = (value: ShoppingItem) => {
@@ -219,7 +228,10 @@ export default function ShoppingListEditor() {
     const commitItem = () => {
         if (!item) return;
         const quantity = Number(quantityText);
-        const price = priceText.trim() ? amountFromText(priceText) : null;
+        // Reused shops can have fractional unit prices (e.g. £10 for 3).
+        // Formatting the field must not change that estimate on a name edit.
+        const price = priceText === amountText(item.estimated_unit_price, plan.currency_code)
+            ? item.estimated_unit_price : priceText.trim() ? amountFromText(priceText) : null;
         const actual = actualText.trim() ? amountFromText(actualText) : null;
         // One message per mistake: the user fixes one thing, not a checklist.
         if (!item.name.trim()) { setItemError(t('Give the item a name.')); return; }
@@ -243,24 +255,32 @@ export default function ShoppingListEditor() {
         {!!userId && replacementProposal && <ShoppingButton label="Review as a new list" onPress={() => router.replace({ pathname: '/shopping-lists/[id]', params: {
             id: Crypto.randomUUID(), proposal: JSON.stringify(replacementProposal),
         } } as never)} />}
-        {!!userId && <ShoppingButton label="Try again" onPress={() => { void load(); }} />}
+        {!!userId && <ShoppingButton label="Try again" secondary={!!replacementProposal} onPress={() => { void load(); }} />}
         <ShoppingButton label="Back to lists" secondary onPress={backToLists} />
     </View></SafeAreaView>;
 
     const statusText = busy ? 'Saving…' : dirty ? 'Not saved yet' : saved ? 'Saved' : '';
     const items = sortShoppingItems(plan.items);
-    const canAdd = addText.trim().length > 0;
+    const canAdd = !busy && addText.trim().length > 0;
     const primary = dirty || !saved ? { label: busy ? 'Saving…' : 'Save list', onPress: () => { void save(); } }
         : saved.archived ? { label: 'Restore list', onPress: () => { void save(false); } }
         : saved.completed_at ? { label: busy ? 'Creating…' : 'Use this list again', onPress: () => { void reuse(); } }
-        : summary.purchasedCount > 0 ? { label: 'Mark list as done', onPress: () => setFinishing(true) }
-        : { label: summary.unknown > 0 ? 'Estimate prices with Atlas' : 'Plan with Atlas', onPress: () => { void askAtlas(); } };
+        // Atlas is only the next step while prices are missing. A priced list
+        // (the one Atlas just made, say) is already planned: next is the shop.
+        : summary.purchasedCount === 0 && summary.unknown > 0 ? { label: 'Estimate prices with Atlas', onPress: () => { void askAtlas(); } }
+        : plan.items.length > 0 ? { label: 'Mark list as done', onPress: () => setFinishing(true) }
+        : null;
     return <SafeAreaView style={ss.screen}>
-        <Stack.Screen options={{ headerShown: false, gestureEnabled: !dirty }} />
-        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <Stack.Screen options={{ headerShown: false, gestureEnabled: !dirty && !busy }} />
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            accessibilityElementsHidden={confirmingDelete} importantForAccessibility={confirmingDelete ? 'no-hide-descendants' : 'auto'}>
             <ScrollView contentContainerStyle={ss.content} keyboardShouldPersistTaps="handled">
                 <View style={ss.between}><Pressable accessibilityRole="button" accessibilityLabel={t('Back to shopping lists')} disabled={busy} style={{ padding: 8, marginLeft: -8 }} onPress={() => dirty ? setLeaving(true) : backToLists()}><ArrowLeft color={SC.ink} /></Pressable>
-                    <Text style={[ss.body, dirty && { color: SC.amber }]}>{statusText}</Text></View>
+                    <View style={{ flex: 1, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center', gap: 8 }}>
+                        <Text style={[ss.body, dirty && { color: SC.amber }]}>{statusText}</Text>
+                        {saved && <DeleteButton iconOnly accessibilityLabel={t('Delete list')} disabled={busy} style={{ marginLeft: 4 }}
+                            onPress={() => { Keyboard.dismiss(); setConfirmingDelete(true); }} />}
+                    </View></View>
                 {reviewingProposal && <Text style={ss.eyebrow}>{saved ? 'ATLAS CHANGED THIS LIST' : 'ATLAS MADE THIS LIST'}</Text>}
                 {proposalNotice && <View style={[ss.card, { borderColor: SC.amber }]}>
                     <Text accessibilityRole="alert" style={ss.body}>{proposalNotice}</Text>
@@ -299,9 +319,9 @@ export default function ShoppingListEditor() {
                             const detail = [priceLine, saved?.completed_at && !row.purchased ? t('Not bought') : couldWait ? t('Could wait') : ''].filter(Boolean).join(' · ');
                             return <View key={row.id} style={ss.itemRow}>
                                 {/* One tap marks it bought — the in-store loop. What you paid stays an optional edit. */}
-                                <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: row.purchased }} disabled={!!saved?.completed_at} accessibilityLabel={fillTokens(t(row.purchased ? 'Mark {name} to buy' : 'Mark {name} bought'), { '{name}': row.name })}
+                                <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: row.purchased, disabled: busy || !!saved?.completed_at }} disabled={busy || !!saved?.completed_at} accessibilityLabel={fillTokens(t(row.purchased ? 'Mark {name} to buy' : 'Mark {name} bought'), { '{name}': row.name })}
                                     onPress={() => setPurchased(row, !row.purchased)} style={ss.checkHit}><View style={[ss.check, row.purchased && ss.checkOn]}>{row.purchased && <Check size={18} color={SC.onMint} strokeWidth={3} />}</View></Pressable>
-                                <Pressable accessibilityRole="button" disabled={!!saved?.completed_at} accessibilityLabel={fillTokens(t('Edit {name}'), { '{name}': row.name })} onPress={() => editItem(row)} style={({ pressed }) => [ss.itemBody, pressed && { opacity: 0.6 }]}>
+                                <Pressable accessibilityRole="button" disabled={busy || !!saved?.completed_at} accessibilityLabel={fillTokens(t('Edit {name}'), { '{name}': row.name })} onPress={() => editItem(row)} style={({ pressed }) => [ss.itemBody, pressed && { opacity: 0.6 }]}>
                                     <View style={{ flex: 1, gap: 2 }}>
                                         <Text style={[ss.itemName, row.purchased && ss.itemDone]} translate={false}>{row.name}</Text>
                                         {!!detail && <Text style={ss.hint} translate={false}>{detail}</Text>}
@@ -319,16 +339,15 @@ export default function ShoppingListEditor() {
                         {!plan.items.length && <Text style={ss.hint}>Type what you need and tap +. Prices are optional. Atlas can fill them in later.</Text>}
                     </View>
                     {saved && !saved.archived && !dirty && <Pressable accessibilityRole="button" accessibilityLabel={t('Archive list')} disabled={busy} onPress={() => { void save(true); }}><Text style={ss.link}>Archive list</Text></Pressable>}
-                    {saved && !saved.archived && !saved.completed_at && !dirty && summary.purchasedCount === 0 && plan.items.length > 0 &&
+                    {saved && !saved.archived && !saved.completed_at && !dirty && summary.purchasedCount === 0 && summary.unknown > 0 &&
                         <Pressable accessibilityRole="button" accessibilityLabel={t('Mark list as done')} disabled={busy} onPress={() => setFinishing(true)}><Text style={ss.link}>Finished shopping? Mark list as done</Text></Pressable>}
-                    {saved?.archived && !dirty && <Pressable accessibilityRole="button" accessibilityLabel={t('Delete list')} disabled={busy} onPress={() => setConfirmingDelete(true)}><Text style={[ss.link, { color: SC.red }]}>Delete list</Text></Pressable>}
                 </View>
             </ScrollView>
-            <View style={ss.footer}>
+            {(error || primary) && <View style={ss.footer}>
                 {error && <Text accessibilityRole="alert" style={ss.error}>{error}</Text>}
                 {error && saved && <ShoppingButton label="Reload saved list" secondary disabled={busy} onPress={() => dirty ? (setReloadRequested(true), setLeaving(true)) : void load(true)} />}
-                <ShoppingButton label={primary.label} disabled={busy} onPress={primary.onPress} />
-            </View>
+                {primary && <ShoppingButton label={primary.label} disabled={busy} onPress={primary.onPress} />}
+            </View>}
         </KeyboardAvoidingView>
         <Modal visible={item !== null} animationType="slide" onRequestClose={() => setItem(null)}>
             <SafeAreaView style={ss.screen}><KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}><ScrollView contentContainerStyle={[ss.content, { paddingTop: insets.top + 20 }]} keyboardShouldPersistTaps="handled">
@@ -348,7 +367,7 @@ export default function ShoppingListEditor() {
                 </>}
             </ScrollView></KeyboardAvoidingView></SafeAreaView>
         </Modal>
-        <ShoppingCompletionModal visible={finishing} plan={plan} busy={busy} onCancel={() => setFinishing(false)} onComplete={details => { void complete(details); }} />
+        <ShoppingCompletionModal visible={finishing} plan={plan} busy={busy} submissionError={error} onCancel={() => setFinishing(false)} onComplete={details => { void complete(details); }} />
         {/* In-tree overlays, not native Modals — see components/ScreenOverlay.tsx (freeze class). */}
         <ScreenOverlay visible={leaving} onRequestClose={() => setLeaving(false)}>
             <View style={{ flex: 1, backgroundColor: '#000A', justifyContent: 'center', padding: 24 }}><View style={ss.card}><Text style={ss.heading}>Save your changes?</Text><Text style={ss.body}>This list has changes that are not saved yet.</Text>
@@ -358,10 +377,20 @@ export default function ShoppingListEditor() {
             </View></View>
         </ScreenOverlay>
         <ScreenOverlay visible={confirmingDelete} onRequestClose={() => setConfirmingDelete(false)}>
-            <View style={{ flex: 1, backgroundColor: '#000A', justifyContent: 'center', padding: 24 }}><View style={ss.card}><Text style={ss.heading}>Delete this list?</Text><Text style={ss.body}>This removes the list for good. Nothing else in the app changes.</Text>
-                <ShoppingButton label="Delete for good" disabled={busy} onPress={() => { void remove(); }} />
-                <ShoppingButton label="Keep it" secondary onPress={() => setConfirmingDelete(false)} />
-            </View></View>
+            <ScrollView style={{ flex: 1, backgroundColor: 'rgba(2,6,15,0.72)' }} contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', padding: 28 }} keyboardShouldPersistTaps="handled">
+                <View style={[ss.card, { width: '100%', maxWidth: 420, alignSelf: 'center', borderRadius: 20, padding: 24, gap: 0 }]}>
+                    <View style={{ width: 52, height: 52, borderRadius: 16, backgroundColor: SC.redWash, alignItems: 'center', justifyContent: 'center', marginBottom: 16 }}>
+                        <Trash2 size={24} color={SC.red} strokeWidth={1.9} />
+                    </View>
+                    <Text style={[ss.heading, { marginBottom: 8 }]} translate={false}>{fillTokens(t('Delete “{name}”?'), { '{name}': saved?.name ?? '' })}</Text>
+                    <Text style={[ss.body, { marginBottom: 24 }]}>This removes the list for good. Nothing else in the app changes.</Text>
+                    {/* Side by side, wrapping to a stack when a language or text size needs the room. */}
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+                        <ShoppingButton label="Keep it" secondary disabled={busy} style={{ flexGrow: 1, flexBasis: 120, backgroundColor: SC.subtle }} onPress={() => setConfirmingDelete(false)} />
+                        <ShoppingButton label="Delete" danger disabled={busy} style={{ flexGrow: 1, flexBasis: 120 }} onPress={() => { void remove(); }} />
+                    </View>
+                </View>
+            </ScrollView>
         </ScreenOverlay>
     </SafeAreaView>;
 }

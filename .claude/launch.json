@@ -2,6 +2,15 @@
   "version": "0.0.1",
   "configurations": [
     {
+      "name": "Bank accounts Metro",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "cd /Users/ammad/Downloads/Projects/STASH_AI-bank-accounts && npx expo start --dev-client --port 8099"
+      ],
+      "port": 8099
+    },
+    {
       "name": "Expo (React Native)",
       "runtimeExecutable": "npx",
       "runtimeArgs": [
@@ -115,6 +124,69 @@
         "/Users/ammad/Downloads/Projects/STASH_AI-main/docs/design/student-onboarding"
       ],
       "port": 8765
+    },
+    {
+      "name": "Balance Check-in (worktree)",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "cd /Users/ammad/Downloads/Projects/STASH_AI-checkin && npx expo start --dev-client --port 8095"
+      ],
+      "port": 8095
+    },
+    {
+      "name": "First session QA (worktree)",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "cd /Users/ammad/Downloads/Projects/STASH_AI-first-session && npx expo start --dev-client --clear --port 8091"
+      ],
+      "port": 8091
+    },
+    {
+      "name": "Logging Pass Metro",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "cd /Users/ammad/Downloads/Projects/STASH_AI-logging && npx expo start --dev-client --port 8095"
+      ],
+      "port": 8095
+    },
+    {
+      "name": "Balance Sheet Redesign Metro",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "mkdir -p /private/tmp/claude-501/-Users-ammad-Downloads-Projects-STASH-AI-main/057e8f1b-e808-4054-bbe0-7d720ec391bb/scratchpad/metro-tmp && cd /Users/ammad/Downloads/Projects/STASH_AI-balance-sheet && TMPDIR=/private/tmp/claude-501/-Users-ammad-Downloads-Projects-STASH-AI-main/057e8f1b-e808-4054-bbe0-7d720ec391bb/scratchpad/metro-tmp npx expo start --dev-client --clear --port 8097"
+      ],
+      "port": 8097
+    },
+    {
+      "name": "Finexer Metro",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "mkdir -p /private/tmp/claude-501/-Users-ammad-Downloads-Projects-STASH-AI-main/036857ec-ea62-4434-a394-d1682edeb4fe/scratchpad/metro-tmp && cd /Users/ammad/Downloads/Projects/STASH_AI-finexer && TMPDIR=/private/tmp/claude-501/-Users-ammad-Downloads-Projects-STASH-AI-main/036857ec-ea62-4434-a394-d1682edeb4fe/scratchpad/metro-tmp npx expo start --dev-client --clear --port 8098"
+      ],
+      "port": 8098
+    },
+    {
+      "name": "Atlas Concise Metro",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "mkdir -p /private/tmp/claude-501/-Users-ammad-Downloads-Projects-STASH-AI-main/4a79c473-1317-4169-a5b6-0bbb3b284961/scratchpad/metro-tmp && cd /Users/ammad/Downloads/Projects/STASH_AI-atlas-concise && TMPDIR=/private/tmp/claude-501/-Users-ammad-Downloads-Projects-STASH-AI-main/4a79c473-1317-4169-a5b6-0bbb3b284961/scratchpad/metro-tmp npx expo start --dev-client --clear --port 8096"
+      ],
+      "port": 8096
+    },
+    {
+      "name": "Dash sliders Metro",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "cd /Users/ammad/Downloads/Projects/STASH_AI-dash-sliders && npx expo start --dev-client --clear --port 8093"
+      ],
+      "port": 8093
     }
   ]
 }
