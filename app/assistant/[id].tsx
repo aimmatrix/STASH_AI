@@ -62,6 +62,7 @@ import { fetchGoalsForAiContext } from '../../lib/aiGoalsFetch';
 import { computeSafeToSpend, loadSafeToSpendInputs, type LoadedSafeToSpendInputs } from '../../lib/safeToSpendInputs';
 import { resolveGoalPriority } from '../../lib/goalPriority';
 import { goalHoldPerDayForAtlas } from '../../lib/goalReserve';
+import { atlasComposerState } from '../../lib/atlasComposerState';
 import { effectiveIncomeMode, incomeModeAiContextLine, type IncomeMode } from '../../lib/incomeMode';
 import { buildCategorySpendingHistory, type CategorySpendingHistory } from '../../lib/categorySpendingHistory';
 import { computeMerchantAverages, type MerchantAverage } from '../../lib/merchantAverages';
@@ -4469,7 +4470,40 @@ export default function Chat() {
     // Free user out of daily Atlas messages → composer locked. An armed
     // check-in interview is the one exception: that answer never reaches the
     // chat quota, so the lock would only stop the user replying to Atlas.
-    const quotaLocked = isPro === false && atlasRemaining === 0 && !activeCheckin;
+    // Stop waiting is independent of that lock: sendMessage optimistically drops
+    // atlasRemaining before the request runs, so sending the LAST free chat flips
+    // quotaLocked true while the reply is still pending. The control below is
+    // rendered in BOTH composer branches (lib/atlasComposerState.ts).
+    const { quotaLocked, showStopWaiting, showStoppedNotice } = atlasComposerState({
+        isPro,
+        atlasRemaining,
+        hasActiveCheckin: !!activeCheckin,
+        sending,
+        hasCancellableRequest: !!cancellableRequest,
+        cancelledRequestConversationId,
+        currentConversationId,
+    });
+    const stopWaitingControls = (
+        <>
+            {showStoppedNotice && (
+                <Text style={styles.stopWaitingNotice} accessibilityLiveRegion="polite" testID="atlas-stop-waiting-notice">
+                    {translateUiString('Stopped. You can ask again.')}
+                </Text>
+            )}
+            {showStopWaiting && cancellableRequest && (
+                <Pressable
+                    style={styles.stopWaitingButton}
+                    onPress={() => cancellableRequest.abort()}
+                    accessibilityRole="button"
+                    accessibilityLabel={translateUiString('Stop waiting')}
+                    accessibilityHint={translateUiString('Stop waiting for this reply')}
+                    testID="atlas-stop-waiting"
+                >
+                    <Text style={styles.stopWaitingText}>{translateUiString('Stop waiting')}</Text>
+                </Pressable>
+            )}
+        </>
+    );
 
     return (
         <KeyboardAvoidingView
@@ -4869,6 +4903,12 @@ export default function Chat() {
                 user can always reply to Atlas's own question. */}
             {quotaLocked ? (
                 <>
+                    {/* The last free chat was just sent: the reply is still pending
+                        while the upsell panel is already up, so the wait can still
+                        be stopped from here. */}
+                    {(showStopWaiting || showStoppedNotice) && (
+                        <View style={styles.stopWaitingDock}>{stopWaitingControls}</View>
+                    )}
                     {heldQuestion ? (
                         <View style={styles.heldQuestionWrap} testID="atlas-held-question">
                             <View style={styles.heldQuestionBubble}>
@@ -4900,23 +4940,7 @@ export default function Chat() {
                 </Text>
             )}
             <View style={[styles.inputContainer, { paddingBottom: Math.max(insets.bottom, 10) + 8 }]}>
-            {!sending && cancelledRequestConversationId !== null && cancelledRequestConversationId === currentConversationId && (
-                <Text style={styles.stopWaitingNotice} accessibilityLiveRegion="polite" testID="atlas-stop-waiting-notice">
-                    {translateUiString('Stopped. You can ask again.')}
-                </Text>
-            )}
-            {sending && cancellableRequest && (
-                <Pressable
-                    style={styles.stopWaitingButton}
-                    onPress={() => cancellableRequest.abort()}
-                    accessibilityRole="button"
-                    accessibilityLabel={translateUiString('Stop waiting')}
-                    accessibilityHint={translateUiString('Stop waiting for this reply')}
-                    testID="atlas-stop-waiting"
-                >
-                    <Text style={styles.stopWaitingText}>{translateUiString('Stop waiting')}</Text>
-                </Pressable>
-            )}
+            {stopWaitingControls}
             <View style={[styles.composerField, persona !== 'atlas' && styles.composerFieldNoPin]}>
                 {/* Atlas Nearby toggle — atlas persona only. Pro users toggle
                     live-location on/off; free users see a locked pin that opens
@@ -5717,6 +5741,12 @@ const styles = StyleSheet.create({
     },
     stopWaitingText: { color: textTok.primary, fontSize: 14, fontWeight: '600' },
     stopWaitingNotice: { color: textTok.secondary, fontSize: 14, paddingVertical: 8 },
+    // Where the same controls sit when the Pro panel has taken over the composer.
+    stopWaitingDock: {
+        paddingHorizontal: 16,
+        paddingTop: 8,
+        backgroundColor: surface.screen,
+    },
     // One field. No strip behind it: the composer is part of the surface.
     inputContainer: {
         paddingHorizontal: 16,

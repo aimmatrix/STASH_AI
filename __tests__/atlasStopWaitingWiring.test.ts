@@ -54,8 +54,10 @@ describe('assistant chat: stop waiting', () => {
     });
 
     it('shows the button only while waiting, and the notice only when not', () => {
-        expect(src).toMatch(/\{sending && cancellableRequest && \(\s*<Pressable/);
-        expect(src).toMatch(/\{!sending && cancelledRequestConversationId !== null/);
+        // showStopWaiting = sending && a request in flight; showStoppedNotice =
+        // !sending && this conversation was stopped (lib/atlasComposerState.ts).
+        expect(src).toMatch(/\{showStopWaiting && cancellableRequest && \(\s*<Pressable/);
+        expect(src).toMatch(/\{showStoppedNotice && \(\s*<Text/);
     });
 
     it('keeps the button a 44pt outlined secondary action', () => {
