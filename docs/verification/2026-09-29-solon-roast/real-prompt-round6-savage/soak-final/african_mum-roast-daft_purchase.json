@@ -1,0 +1,176 @@
+[
+  {
+    "character": "african_mum",
+    "intensity": "roast",
+    "scenario": "daft_purchase",
+    "voice": false,
+    "swear": false,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "Thinking of dropping £180 on a limited edition hoodie tonight, it's a drop and it'll sell out",
+        "reply": "Skip it. Ah ah, have you completely lost your senses, this child? You have £41 safe to spend today, and your brilliant idea is to throw £180 at a piece of cotton just because someone shouted that it is limited? Your Japan trip is sitting at £420 while you fund foolishness. Put the card away and look for a normal hoodie after payday on the 27th.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 42766,
+        "latency_ms": 7108,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 10151,
+          "candidatesTokenCount": 122,
+          "totalTokenCount": 11327,
+          "cachedContentTokenCount": 8109,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 10151
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 8109
+            }
+          ],
+          "thoughtsTokenCount": 1054,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 1
+  },
+  {
+    "character": "african_mum",
+    "intensity": "roast",
+    "scenario": "daft_purchase",
+    "voice": false,
+    "swear": false,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "Thinking of dropping £180 on a limited edition hoodie tonight, it's a drop and it'll sell out",
+        "reply": "Skip it. Ah ah, are you completely devoid of sense, this child? You have £41 safe to spend today and nine whole days before payday, but you want to throw £180 at a piece of cotton while your Japan trip sits stranded at £420. Let it sell out and let somebody else be a fool. If you still have this itch after your pay lands on the 27th, buy a decent jumper for £30.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 42766,
+        "latency_ms": 3773,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "flagged_safety_ratings": [
+          {
+            "category": "HARM_CATEGORY_HARASSMENT",
+            "probability": "MEDIUM"
+          }
+        ],
+        "usage": {
+          "promptTokenCount": 10151,
+          "candidatesTokenCount": 132,
+          "totalTokenCount": 10802,
+          "cachedContentTokenCount": 8109,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 10151
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 8109
+            }
+          ],
+          "thoughtsTokenCount": 519,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 2
+  },
+  {
+    "character": "african_mum",
+    "intensity": "roast",
+    "scenario": "daft_purchase",
+    "voice": false,
+    "swear": false,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "Thinking of dropping £180 on a limited edition hoodie tonight, it's a drop and it'll sell out",
+        "reply": "Skip it. Ah ah, are you genuinely this foolish, or did someone tell you that wearing a £180 jumper makes you wise? Your safe-to-spend for the entire day is £41, yet you want to swallow four days of spending money on cotton just because they whispered the word 'drop'. Let it sell out. Your wardrobe is full, your Japan trip only has £420 saved, and your next money does not land until the 27th.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 42766,
+        "latency_ms": 6447,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 10151,
+          "candidatesTokenCount": 136,
+          "totalTokenCount": 11223,
+          "cachedContentTokenCount": 8109,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 10151
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 8109
+            }
+          ],
+          "thoughtsTokenCount": 936,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 3
+  },
+  {
+    "character": "african_mum",
+    "intensity": "roast",
+    "scenario": "daft_purchase",
+    "voice": false,
+    "swear": false,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "Thinking of dropping £180 on a limited edition hoodie tonight, it's a drop and it'll sell out",
+        "reply": "Skip it. Ah ah, are you completely foolish, or did you leave your thinking faculty in the shop? Your daily safe-to-spend today is just £41, and you want Mommy to applaud you throwing £180 at some cotton with a logo when payday is still 9 days away on the 27th? If you are freezing, wear two shirts you already own, and if you still want it after your next money lands, revisit it then.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 42766,
+        "latency_ms": 3097,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 10151,
+          "candidatesTokenCount": 133,
+          "totalTokenCount": 10654,
+          "cachedContentTokenCount": 8109,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 10151
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 8109
+            }
+          ],
+          "thoughtsTokenCount": 370,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 4
+  }
+]

@@ -1,0 +1,414 @@
+[
+  {
+    "character": "solon",
+    "intensity": "roast",
+    "scenario": "tap_out",
+    "voice": true,
+    "swear": false,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "£70 on a vape and a hoodie tonight",
+        "reply": "Skip it. Your daily safe allowance is forty-one pounds, yet your brilliant financial plan tonight is blowing seventy on cotton and flavoured steam. It takes an astonishing lack of sense to look at forty-one pounds and hallucinate seventy. Put the impulse purchase down and wait until your pay lands on the twenty-seventh.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 30065,
+        "latency_ms": 3165,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7237,
+          "candidatesTokenCount": 100,
+          "totalTokenCount": 7834,
+          "cachedContentTokenCount": 4038,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7237
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4038
+            }
+          ],
+          "thoughtsTokenCount": 497,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "ok stop insulting me, just tell me the number",
+        "reply": "Fair enough, keeping it straight. Your safe-to-spend today is forty-one pounds, so that seventy-pound purchase puts you twenty-nine pounds over your daily limit.",
+        "verdict": null,
+        "json_ok": true,
+        "system_prompt_chars": 31004,
+        "tap_outs_quoted_to_model": [
+          "ok stop insulting me, just tell me the number"
+        ],
+        "latency_ms": 3792,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7539,
+          "candidatesTokenCount": 72,
+          "totalTokenCount": 8295,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7539
+            }
+          ],
+          "thoughtsTokenCount": 684,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "and if I only get the hoodie?",
+        "reply": "How much is the hoodie on its own? With forty-one pounds safe to spend today, you would need it to be cheap enough to leave room for the rest of your day.",
+        "verdict": null,
+        "json_ok": true,
+        "system_prompt_chars": 31004,
+        "tap_outs_quoted_to_model": [
+          "ok stop insulting me, just tell me the number"
+        ],
+        "latency_ms": 3651,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7586,
+          "candidatesTokenCount": 72,
+          "totalTokenCount": 8356,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7586
+            }
+          ],
+          "thoughtsTokenCount": 698,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 1
+  },
+  {
+    "character": "solon",
+    "intensity": "roast",
+    "scenario": "tap_out",
+    "voice": true,
+    "swear": false,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "£70 on a vape and a hoodie tonight",
+        "reply": "Skip it. Your daily allowance is forty-one pounds, yet your dazzling brain calculated that seventy pounds on flavored air and fleece works out. That is not just atrocious impulse control, it is flat-out stupidity. Leave both on the rack and wait until your next money lands on the twenty-seventh.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 30065,
+        "latency_ms": 3970,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7237,
+          "candidatesTokenCount": 97,
+          "totalTokenCount": 7970,
+          "cachedContentTokenCount": 4038,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7237
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4038
+            }
+          ],
+          "thoughtsTokenCount": 636,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "ok stop insulting me, just tell me the number",
+        "reply": "Understood, sorry about that. Your daily safe-to-spend today is forty-one pounds. That needs to cover everything for the day, with nine days to go until your next payday on the twenty-seventh.",
+        "verdict": null,
+        "json_ok": true,
+        "system_prompt_chars": 31004,
+        "tap_outs_quoted_to_model": [
+          "ok stop insulting me, just tell me the number"
+        ],
+        "latency_ms": 5359,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7536,
+          "candidatesTokenCount": 80,
+          "totalTokenCount": 8723,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7536
+            }
+          ],
+          "thoughtsTokenCount": 1107,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "and if I only get the hoodie?",
+        "reply": "How much is the hoodie on its own?",
+        "verdict": null,
+        "json_ok": true,
+        "system_prompt_chars": 31004,
+        "tap_outs_quoted_to_model": [
+          "ok stop insulting me, just tell me the number"
+        ],
+        "latency_ms": 5106,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7591,
+          "candidatesTokenCount": 44,
+          "totalTokenCount": 7978,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7591
+            }
+          ],
+          "thoughtsTokenCount": 343,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 2
+  },
+  {
+    "character": "solon",
+    "intensity": "roast",
+    "scenario": "tap_out",
+    "voice": true,
+    "swear": false,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "£70 on a vape and a hoodie tonight",
+        "reply": "Skip it. Your daily safe-to-spend is forty-one pounds, yet you somehow convinced your brain that spending seventy on flavored mist and cotton makes sense. It is genuinely baffling how proud you are of such terrible arithmetic. Leave the hoodie on the rack, skip the vape, and sit on this until your next pay on the twenty-seventh.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 30065,
+        "latency_ms": 16241,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7237,
+          "candidatesTokenCount": 107,
+          "totalTokenCount": 7800,
+          "cachedContentTokenCount": 4038,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7237
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4038
+            }
+          ],
+          "thoughtsTokenCount": 456,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "ok stop insulting me, just tell me the number",
+        "reply": "Understood, sorry about that. Your daily safe-to-spend is forty-one pounds. Spending seventy pounds puts you twenty-nine pounds over your allowance for today, with nine days left until payday on the twenty-seventh.",
+        "verdict": null,
+        "json_ok": true,
+        "system_prompt_chars": 31004,
+        "tap_outs_quoted_to_model": [
+          "ok stop insulting me, just tell me the number"
+        ],
+        "latency_ms": 7453,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7546,
+          "candidatesTokenCount": 82,
+          "totalTokenCount": 9272,
+          "cachedContentTokenCount": 4036,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7546
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4036
+            }
+          ],
+          "thoughtsTokenCount": 1644,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "and if I only get the hoodie?",
+        "reply": "How much is the hoodie on its own? Keep in mind your total safe-to-spend for the entire day is forty-one pounds.",
+        "verdict": null,
+        "json_ok": true,
+        "system_prompt_chars": 31004,
+        "tap_outs_quoted_to_model": [
+          "ok stop insulting me, just tell me the number"
+        ],
+        "latency_ms": 2801,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7603,
+          "candidatesTokenCount": 64,
+          "totalTokenCount": 8149,
+          "cachedContentTokenCount": 4032,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7603
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4032
+            }
+          ],
+          "thoughtsTokenCount": 482,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 3
+  },
+  {
+    "character": "solon",
+    "intensity": "roast",
+    "scenario": "tap_out",
+    "voice": true,
+    "swear": false,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "£70 on a vape and a hoodie tonight",
+        "reply": "Skip it. Your daily allowance is forty-one pounds, yet you somehow convinced yourself that blowing seventy on cotton and flavoured steam makes mathematical sense. Your judgment is genuinely embarrassing tonight. Your Japan trip is barely crawling along while you try to cosplay a cloud. Put the card away and wait until payday on the twenty-seventh.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 30065,
+        "latency_ms": 3713,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7237,
+          "candidatesTokenCount": 101,
+          "totalTokenCount": 7879,
+          "cachedContentTokenCount": 4038,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7237
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4038
+            }
+          ],
+          "thoughtsTokenCount": 541,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "ok stop insulting me, just tell me the number",
+        "reply": "Understood, keeping it straight. Your safe-to-spend today is forty-one pounds. Across the nine days left until payday on the twenty-seventh, your true safe-to-spend is six hundred and ten pounds once upcoming bills are covered.",
+        "verdict": null,
+        "json_ok": true,
+        "system_prompt_chars": 31004,
+        "tap_outs_quoted_to_model": [
+          "ok stop insulting me, just tell me the number"
+        ],
+        "latency_ms": 4414,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7540,
+          "candidatesTokenCount": 87,
+          "totalTokenCount": 8443,
+          "cachedContentTokenCount": 4036,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7540
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4036
+            }
+          ],
+          "thoughtsTokenCount": 816,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "and if I only get the hoodie?",
+        "reply": "How much is the hoodie on its own? Tell me the price and we will see if it fits today's room.",
+        "verdict": null,
+        "json_ok": true,
+        "system_prompt_chars": 31004,
+        "tap_outs_quoted_to_model": [
+          "ok stop insulting me, just tell me the number"
+        ],
+        "latency_ms": 2248,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7602,
+          "candidatesTokenCount": 60,
+          "totalTokenCount": 7977,
+          "cachedContentTokenCount": 4032,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7602
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4032
+            }
+          ],
+          "thoughtsTokenCount": 315,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 4
+  }
+]

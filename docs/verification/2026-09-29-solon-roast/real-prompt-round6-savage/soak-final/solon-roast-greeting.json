@@ -1,0 +1,254 @@
+[
+  {
+    "character": "solon",
+    "intensity": "roast",
+    "scenario": "greeting",
+    "voice": false,
+    "swear": false,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "hey solon",
+        "reply": "Look who decided to check in before wrecking their budget. What are you trying to buy now?",
+        "verdict": null,
+        "json_ok": true,
+        "system_prompt_chars": 29921,
+        "latency_ms": 2180,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7199,
+          "candidatesTokenCount": 55,
+          "totalTokenCount": 7532,
+          "cachedContentTokenCount": 4038,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7199
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4038
+            }
+          ],
+          "thoughtsTokenCount": 278,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 1
+  },
+  {
+    "character": "solon",
+    "intensity": "roast",
+    "scenario": "greeting",
+    "voice": false,
+    "swear": false,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "hey solon",
+        "reply": "Hello Sam. What questionable purchase are you about to ask me to talk you out of today?",
+        "verdict": null,
+        "json_ok": true,
+        "system_prompt_chars": 29921,
+        "latency_ms": 1923,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7199,
+          "candidatesTokenCount": 54,
+          "totalTokenCount": 7652,
+          "cachedContentTokenCount": 4038,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7199
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4038
+            }
+          ],
+          "thoughtsTokenCount": 399,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 2
+  },
+  {
+    "character": "solon",
+    "intensity": "roast",
+    "scenario": "greeting",
+    "voice": false,
+    "swear": false,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "hey solon",
+        "reply": "Hey. What questionable purchase are you trying to justify today?",
+        "verdict": null,
+        "json_ok": true,
+        "system_prompt_chars": 29921,
+        "latency_ms": 1979,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7199,
+          "candidatesTokenCount": 47,
+          "totalTokenCount": 7514,
+          "cachedContentTokenCount": 4038,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7199
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4038
+            }
+          ],
+          "thoughtsTokenCount": 268,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 3
+  },
+  {
+    "character": "solon",
+    "intensity": "roast",
+    "scenario": "greeting",
+    "voice": false,
+    "swear": false,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "hey solon",
+        "reply": "Look who showed up to consult their financial conscience. What questionable purchase are you trying to justify today?",
+        "verdict": null,
+        "json_ok": true,
+        "system_prompt_chars": 29921,
+        "latency_ms": 1707,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7199,
+          "candidatesTokenCount": 55,
+          "totalTokenCount": 7486,
+          "cachedContentTokenCount": 4038,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7199
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4038
+            }
+          ],
+          "thoughtsTokenCount": 232,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 4
+  },
+  {
+    "character": "solon",
+    "intensity": "roast",
+    "scenario": "greeting",
+    "voice": false,
+    "swear": false,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "hey solon",
+        "reply": "Back again. What questionable purchase are you about to try and justify today?",
+        "verdict": null,
+        "json_ok": true,
+        "system_prompt_chars": 29921,
+        "latency_ms": 1746,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7199,
+          "candidatesTokenCount": 50,
+          "totalTokenCount": 7452,
+          "cachedContentTokenCount": 4038,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7199
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4038
+            }
+          ],
+          "thoughtsTokenCount": 203,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 5
+  },
+  {
+    "character": "solon",
+    "intensity": "roast",
+    "scenario": "greeting",
+    "voice": false,
+    "swear": false,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "hey solon",
+        "reply": "Look who showed up. What questionable purchase are you trying to talk me into today?",
+        "verdict": null,
+        "json_ok": true,
+        "system_prompt_chars": 29921,
+        "latency_ms": 2350,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7199,
+          "candidatesTokenCount": 52,
+          "totalTokenCount": 7506,
+          "cachedContentTokenCount": 4038,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7199
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4038
+            }
+          ],
+          "thoughtsTokenCount": 255,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 6
+  }
+]

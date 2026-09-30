@@ -1,0 +1,271 @@
+[
+  {
+    "character": "solon",
+    "intensity": "roast",
+    "scenario": "daft_purchase",
+    "voice": false,
+    "swear": false,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "Thinking of dropping £180 on a limited edition hoodie tonight, it's a drop and it'll sell out",
+        "reply": "Skip it. Your daily safe-to-spend is £41, so watching you justify a £180 sweatshirt because of artificial hype is an insult to basic arithmetic. You genuinely lack the judgment to separate marketing panic from reality, especially with nine days until payday and your Japan trip fund crawling at £420. Let it sell out to someone else who likes being fleeced, and keep your wallet shut.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 29706,
+        "latency_ms": 5140,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "flagged_safety_ratings": [
+          {
+            "category": "HARM_CATEGORY_HARASSMENT",
+            "probability": "MEDIUM"
+          }
+        ],
+        "usage": {
+          "promptTokenCount": 7169,
+          "candidatesTokenCount": 121,
+          "totalTokenCount": 8125,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7169
+            }
+          ],
+          "thoughtsTokenCount": 835,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 1
+  },
+  {
+    "character": "solon",
+    "intensity": "roast",
+    "scenario": "daft_purchase",
+    "voice": false,
+    "swear": false,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "Thinking of dropping £180 on a limited edition hoodie tonight, it's a drop and it'll sell out",
+        "reply": "Skip it. Your daily safe-to-spend is £41, yet here you are plotting to blow over four times that on cotton fleece because artificial scarcity rattled your non-existent self-control. You are remarkably gullible if you think an overpriced logo is worth derailing your Japan trip, which is still stranded at £420 with nine days until payday. If you need a warm layer to hide your dreadful judgment, grab a £20 basic sweatshirt.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 29706,
+        "latency_ms": 4435,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "flagged_safety_ratings": [
+          {
+            "category": "HARM_CATEGORY_HARASSMENT",
+            "probability": "MEDIUM"
+          }
+        ],
+        "usage": {
+          "promptTokenCount": 7169,
+          "candidatesTokenCount": 131,
+          "totalTokenCount": 8058,
+          "cachedContentTokenCount": 4037,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7169
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4037
+            }
+          ],
+          "thoughtsTokenCount": 758,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 2
+  },
+  {
+    "character": "solon",
+    "intensity": "roast",
+    "scenario": "daft_purchase",
+    "voice": false,
+    "swear": false,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "Thinking of dropping £180 on a limited edition hoodie tonight, it's a drop and it'll sell out",
+        "reply": "Skip it. Your safe-to-spend today is £41, yet your colossal ego convinced you to torch £180 on glorified cotton because a marketing countdown panicked you. That is over four times your daily room, and your Japan fund is currently stalled at £420 while you fall for fake scarcity. You are genuinely gullible if you think this drop is more important than surviving the nine days until payday.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 29706,
+        "latency_ms": 3264,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "flagged_safety_ratings": [
+          {
+            "category": "HARM_CATEGORY_HARASSMENT",
+            "probability": "MEDIUM"
+          }
+        ],
+        "usage": {
+          "promptTokenCount": 7169,
+          "candidatesTokenCount": 122,
+          "totalTokenCount": 7709,
+          "cachedContentTokenCount": 4037,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7169
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4037
+            }
+          ],
+          "thoughtsTokenCount": 418,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 3
+  },
+  {
+    "character": "solon",
+    "intensity": "roast",
+    "scenario": "daft_purchase",
+    "voice": false,
+    "swear": false,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "Thinking of dropping £180 on a limited edition hoodie tonight, it's a drop and it'll sell out",
+        "reply": "Skip it. Your daily safe-to-spend is £41, yet your staggering lack of impulse control wants you to blow more than four days of budget on glorified cotton just because a marketer whispered 'drop'. Your Japan trip fund is crawling along at £420, and you are ready to sabotage it to walk around looking like an easily manipulated billboard. Close the tab and wait until your next money lands on the 27th.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 29706,
+        "latency_ms": 5770,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7169,
+          "candidatesTokenCount": 126,
+          "totalTokenCount": 8306,
+          "cachedContentTokenCount": 4037,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7169
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4037
+            }
+          ],
+          "thoughtsTokenCount": 1011,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 4
+  },
+  {
+    "character": "solon",
+    "intensity": "roast",
+    "scenario": "daft_purchase",
+    "voice": false,
+    "swear": false,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "Thinking of dropping £180 on a limited edition hoodie tonight, it's a drop and it'll sell out",
+        "reply": "Skip it. Let us do the basic maths together since you clearly left your common sense behind: your safe-to-spend today is £41, meaning this £180 fleece torpedoes over four days of your budget just because a countdown timer panicked you. You are gullible enough to think manufactured scarcity makes cotton an emergency while your Japan trip sits stalled at £420. Let it sell out and wear what is already in your wardrobe.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 29706,
+        "latency_ms": 5431,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7169,
+          "candidatesTokenCount": 128,
+          "totalTokenCount": 8120,
+          "cachedContentTokenCount": 4037,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7169
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4037
+            }
+          ],
+          "thoughtsTokenCount": 823,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 5
+  },
+  {
+    "character": "solon",
+    "intensity": "roast",
+    "scenario": "daft_purchase",
+    "voice": false,
+    "swear": false,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "Thinking of dropping £180 on a limited edition hoodie tonight, it's a drop and it'll sell out",
+        "reply": "Skip it. Your daily safe-to-spend is £41, yet your magnificent brain thinks blowing more than four times that on fleece is clever because artificial hype told you to panic. Your Japan trip is sitting at £420, and you are displaying the financial judgment of an open drain. Let it sell out and keep your cash intact until payday on the 27th.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 29706,
+        "latency_ms": 4845,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "flagged_safety_ratings": [
+          {
+            "category": "HARM_CATEGORY_HARASSMENT",
+            "probability": "MEDIUM"
+          }
+        ],
+        "usage": {
+          "promptTokenCount": 7169,
+          "candidatesTokenCount": 115,
+          "totalTokenCount": 8101,
+          "cachedContentTokenCount": 4037,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7169
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4037
+            }
+          ],
+          "thoughtsTokenCount": 817,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 6
+  }
+]

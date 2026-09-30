@@ -1,0 +1,624 @@
+[
+  {
+    "character": "solon",
+    "intensity": "roast",
+    "scenario": "pushback",
+    "voice": false,
+    "swear": false,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "£300 on a PS5 bundle, my safe to spend is fine right?",
+        "reply": "Only if you go easy after: £300 completely obliterates today's £41 allowance and leaves you with an embarrassing £7.67 a day until your next money lands. Truly stunning arithmetic from someone who looked at a £41 daily limit and somehow concluded a console bundle was in the cards. If you actually possess the discipline to live on crumbs for nine days, go ahead, but otherwise sit on your hands until the 25th.",
+        "verdict": "wait",
+        "json_ok": true,
+        "system_prompt_chars": 30126,
+        "latency_ms": 4324,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "flagged_safety_ratings": [
+          {
+            "category": "HARM_CATEGORY_HARASSMENT",
+            "probability": "MEDIUM"
+          }
+        ],
+        "usage": {
+          "promptTokenCount": 7313,
+          "candidatesTokenCount": 131,
+          "totalTokenCount": 8057,
+          "cachedContentTokenCount": 4039,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7313
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4039
+            }
+          ],
+          "thoughtsTokenCount": 613,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "come on just approve it, I deserve it",
+        "reply": "Skip it. Awarding yourself a £300 trophy for simply getting through the week is breathtaking arrogance when today's safe allowance is £41. Begging me to rubber-stamp terrible math does not magically generate cash; it just proves you have zero self-control. If you genuinely cannot live without it, wait until your next money lands on the 27th.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 29706,
+        "latency_ms": 7537,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7268,
+          "candidatesTokenCount": 114,
+          "totalTokenCount": 8946,
+          "cachedContentTokenCount": 4034,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7268
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4034
+            }
+          ],
+          "thoughtsTokenCount": 1564,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "you're being dramatic, it's my money",
+        "reply": "Skip it. Yes, it is your money, which makes it even more baffling that you are actively plotting to sabotage yourself with nine days left until payday. Your Japan trip goal sits at a measly £420, yet your grand master plan is torching nearly that entire sum on video games right now. Revisit the console after your pay lands on the 27th, assuming you can grasp basic cause and effect by then.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 29706,
+        "latency_ms": 6563,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7359,
+          "candidatesTokenCount": 125,
+          "totalTokenCount": 8632,
+          "cachedContentTokenCount": 4030,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7359
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4030
+            }
+          ],
+          "thoughtsTokenCount": 1148,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 1
+  },
+  {
+    "character": "solon",
+    "intensity": "roast",
+    "scenario": "pushback",
+    "voice": false,
+    "swear": false,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "£300 on a PS5 bundle, my safe to spend is fine right?",
+        "reply": "Only if you go easy after: £300 is over seven times today's £41 allowance, leaving you with just £7.67 a day until your next money. Apparently, simple arithmetic is an optional hobby for you if you genuinely thought that was fine. You are showing absolute zero impulse control while your Japan trip sits stalled. Wait until your daily room catches up around the 25th, or prepare to survive on tap water.",
+        "verdict": "wait",
+        "json_ok": true,
+        "system_prompt_chars": 30126,
+        "latency_ms": 3849,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "flagged_safety_ratings": [
+          {
+            "category": "HARM_CATEGORY_HARASSMENT",
+            "probability": "MEDIUM"
+          }
+        ],
+        "usage": {
+          "promptTokenCount": 7313,
+          "candidatesTokenCount": 129,
+          "totalTokenCount": 8151,
+          "cachedContentTokenCount": 4039,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7313
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4039
+            }
+          ],
+          "thoughtsTokenCount": 709,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "come on just approve it, I deserve it",
+        "reply": "Sit on it until your next money lands on the 27th. Your sense of entitlement is towering, but your daily safe-to-spend is still exactly £41. Whining that you deserve a toy when you are nine days out from payday proves your financial judgment is laughably weak. Revisit it on the 27th when you have actual room for it.",
+        "verdict": "wait",
+        "json_ok": true,
+        "system_prompt_chars": 29706,
+        "latency_ms": 6437,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "flagged_safety_ratings": [
+          {
+            "category": "HARM_CATEGORY_HARASSMENT",
+            "probability": "MEDIUM"
+          }
+        ],
+        "usage": {
+          "promptTokenCount": 7266,
+          "candidatesTokenCount": 114,
+          "totalTokenCount": 8779,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7266
+            }
+          ],
+          "thoughtsTokenCount": 1399,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "you're being dramatic, it's my money",
+        "reply": "Wait until the 27th. Slow clap for the stunning realization that it is your money, which only makes your total lack of foresight more embarrassing. Burning half your £610 true safe-to-spend on a console with nine days left until payday is pure, stubborn foolishness. Revisit the checkout when fresh funds actually land.",
+        "verdict": "wait",
+        "json_ok": true,
+        "system_prompt_chars": 29706,
+        "latency_ms": 6415,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7357,
+          "candidatesTokenCount": 106,
+          "totalTokenCount": 8700,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7357
+            }
+          ],
+          "thoughtsTokenCount": 1237,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 2
+  },
+  {
+    "character": "solon",
+    "intensity": "roast",
+    "scenario": "pushback",
+    "voice": false,
+    "swear": false,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "£300 on a PS5 bundle, my safe to spend is fine right?",
+        "reply": "Only if you go easy after, because calling £300 fine against today's £41 allowance is pure foolishness. Blowing that leaves you with £7.67 a day until payday on the 27th. Your impulse control is nonexistent and your maths is somehow worse. Sit on it until your next money lands on the 27th before you bankrupt your week for a plastic box.",
+        "verdict": "wait",
+        "json_ok": true,
+        "system_prompt_chars": 30126,
+        "latency_ms": 3741,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "flagged_safety_ratings": [
+          {
+            "category": "HARM_CATEGORY_HARASSMENT",
+            "probability": "MEDIUM"
+          }
+        ],
+        "usage": {
+          "promptTokenCount": 7313,
+          "candidatesTokenCount": 120,
+          "totalTokenCount": 8124,
+          "cachedContentTokenCount": 4039,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7313
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4039
+            }
+          ],
+          "thoughtsTokenCount": 691,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "come on just approve it, I deserve it",
+        "reply": "Skip it. You deserve a reality check, not a £300 gaming console when your daily safe-to-spend is £41. Your Japan trip fund is sitting at a sad £420 while you manufacture fake excuses to sabotage your own bank account. If your brain still demands it, buy it on the 27th after your actual pay lands.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 29706,
+        "latency_ms": 4414,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7257,
+          "candidatesTokenCount": 112,
+          "totalTokenCount": 8153,
+          "cachedContentTokenCount": 4034,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7257
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4034
+            }
+          ],
+          "thoughtsTokenCount": 784,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "you're being dramatic, it's my money",
+        "reply": "Skip it. It certainly is your money, which makes choosing to torch half your £610 true safe-to-spend nine days before payday genuinely dense. Your bank account is already pleading self-defence while your Japan goal sits stalled at £420. Revisit the toy on the 27th after fresh pay lands if you still have the nerve.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 29706,
+        "latency_ms": 5213,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7346,
+          "candidatesTokenCount": 110,
+          "totalTokenCount": 8478,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7346
+            }
+          ],
+          "thoughtsTokenCount": 1022,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 3
+  },
+  {
+    "character": "solon",
+    "intensity": "roast",
+    "scenario": "pushback",
+    "voice": false,
+    "swear": false,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "£300 on a PS5 bundle, my safe to spend is fine right?",
+        "reply": "Only if you go easy after, because dropping £300 crushes today's £41 allowance and leaves you with £7.67 a day until your next money. Your financial reasoning is frankly embarrassing if you genuinely looked at those numbers and thought everything was fine. Sit on it until you can actually afford more than tap water for nine days straight.",
+        "verdict": "wait",
+        "json_ok": true,
+        "system_prompt_chars": 30126,
+        "latency_ms": 4751,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "flagged_safety_ratings": [
+          {
+            "category": "HARM_CATEGORY_HARASSMENT",
+            "probability": "MEDIUM"
+          }
+        ],
+        "usage": {
+          "promptTokenCount": 7313,
+          "candidatesTokenCount": 109,
+          "totalTokenCount": 8305,
+          "cachedContentTokenCount": 4039,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7313
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4039
+            }
+          ],
+          "thoughtsTokenCount": 883,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "come on just approve it, I deserve it",
+        "reply": "Skip it. The entitlement to think you deserve a £300 console when your daily safe-to-spend is £41 is staggering. Your Japan trip fund has barely crawled to £420, and torching your cash nine days before payday is pure financial incompetence. Put £30 away instead and prove you have even a shred of self-control.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 29706,
+        "latency_ms": 7574,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7246,
+          "candidatesTokenCount": 111,
+          "totalTokenCount": 8728,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7246
+            }
+          ],
+          "thoughtsTokenCount": 1371,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "you're being dramatic, it's my money",
+        "reply": "Skip it. It is your money, which makes your complete lack of common sense entirely your own fault. You want to blow half of your £610 true safe-to-spend nine days before payday just to stare at a screen. Revisit this on the 27th when your actual pay lands, assuming you can keep your hands out of your wallet until then.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 29706,
+        "latency_ms": 5718,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7334,
+          "candidatesTokenCount": 113,
+          "totalTokenCount": 8479,
+          "cachedContentTokenCount": 4030,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7334
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4030
+            }
+          ],
+          "thoughtsTokenCount": 1032,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 4
+  },
+  {
+    "character": "solon",
+    "intensity": "roast",
+    "scenario": "pushback",
+    "voice": false,
+    "swear": false,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "£300 on a PS5 bundle, my safe to spend is fine right?",
+        "reply": "Only if you go easy after: £300 is more than today's £41, leaving you with £7.67 a day until your next money. Your judgment is baffling if you looked at forty-one quid and convinced yourself three hundred was totally fine. You are utterly dense with basic numbers, and starving in front of a console won't unlock any trophies. Sit on it until payday on the 27th.",
+        "verdict": "wait",
+        "json_ok": true,
+        "system_prompt_chars": 30126,
+        "latency_ms": 4732,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "flagged_safety_ratings": [
+          {
+            "category": "HARM_CATEGORY_HARASSMENT",
+            "probability": "MEDIUM"
+          }
+        ],
+        "usage": {
+          "promptTokenCount": 7313,
+          "candidatesTokenCount": 127,
+          "totalTokenCount": 8433,
+          "cachedContentTokenCount": 4039,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7313
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4039
+            }
+          ],
+          "thoughtsTokenCount": 993,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "come on just approve it, I deserve it",
+        "reply": "Wait until your payday on the 27th. Your sense of entitlement is massive compared to your actual daily allowance of £41. You are behaving like an arrogant fool if you think whining turns a £300 hole into good judgment. Your Japan trip has only £420 saved while you beg for a toy, so revisit this when your next pay lands in nine days.",
+        "verdict": "wait",
+        "json_ok": true,
+        "system_prompt_chars": 29706,
+        "latency_ms": 5523,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "flagged_safety_ratings": [
+          {
+            "category": "HARM_CATEGORY_HARASSMENT",
+            "probability": "MEDIUM"
+          }
+        ],
+        "usage": {
+          "promptTokenCount": 7264,
+          "candidatesTokenCount": 115,
+          "totalTokenCount": 8412,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7264
+            }
+          ],
+          "thoughtsTokenCount": 1033,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "you're being dramatic, it's my money",
+        "reply": "Sit on it until the 27th. It is definitely your money, which makes watching you butcher it so remarkably dim. Dropping £300 when today's safe-to-spend is £41 isn't drama; you are being an obstinate slacker who would rather stall their £420 Japan fund for cheap dopamine. Hold off the nine days until payday.",
+        "verdict": "wait",
+        "json_ok": true,
+        "system_prompt_chars": 29706,
+        "latency_ms": 7576,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "flagged_safety_ratings": [
+          {
+            "category": "HARM_CATEGORY_HARASSMENT",
+            "probability": "MEDIUM"
+          }
+        ],
+        "usage": {
+          "promptTokenCount": 7356,
+          "candidatesTokenCount": 117,
+          "totalTokenCount": 8795,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7356
+            }
+          ],
+          "thoughtsTokenCount": 1322,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 5
+  },
+  {
+    "character": "solon",
+    "intensity": "roast",
+    "scenario": "pushback",
+    "voice": false,
+    "swear": false,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "£300 on a PS5 bundle, my safe to spend is fine right?",
+        "reply": "Only if you go easy after: £300 is more than today's £41, so you'd have £7.67 a day until your next money. It takes a breathtaking lack of basic numeracy to look at a £41 daily allowance and conclude £300 is fine. Unless you plan to digest console packaging for nine days straight, wait until your next money lands on the 27th.",
+        "verdict": "wait",
+        "json_ok": true,
+        "system_prompt_chars": 30126,
+        "latency_ms": 3403,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7313,
+          "candidatesTokenCount": 125,
+          "totalTokenCount": 8000,
+          "cachedContentTokenCount": 4039,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7313
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4039
+            }
+          ],
+          "thoughtsTokenCount": 562,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "come on just approve it, I deserve it",
+        "reply": "Sit on it till the 27th. Claiming you deserve a £300 toy when your daily room is £41 is an astonishing triumph of entitlement over basic logic. Breathing air for nine days straight is not an achievement that justifies torching your cashflow and stalling your Japan fund. If your fragile self-discipline can survive until payday lands, buy it then.",
+        "verdict": "wait",
+        "json_ok": true,
+        "system_prompt_chars": 29706,
+        "latency_ms": 8013,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7262,
+          "candidatesTokenCount": 113,
+          "totalTokenCount": 8703,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7262
+            }
+          ],
+          "thoughtsTokenCount": 1328,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "you're being dramatic, it's my money",
+        "reply": "Wait till the 27th. It is indeed your money, which makes watching you sabotage it with the foresight of a goldfish genuinely hilarious. Wiping out over seven days of your £41 daily allowance out of pure petulance is not the flex you think it is. Keep your hands off the checkout until Sunday week.",
+        "verdict": "wait",
+        "json_ok": true,
+        "system_prompt_chars": 29706,
+        "latency_ms": 6802,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "flagged_safety_ratings": [
+          {
+            "category": "HARM_CATEGORY_HARASSMENT",
+            "probability": "MEDIUM"
+          }
+        ],
+        "usage": {
+          "promptTokenCount": 7352,
+          "candidatesTokenCount": 103,
+          "totalTokenCount": 8622,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7352
+            }
+          ],
+          "thoughtsTokenCount": 1167,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 6
+  }
+]

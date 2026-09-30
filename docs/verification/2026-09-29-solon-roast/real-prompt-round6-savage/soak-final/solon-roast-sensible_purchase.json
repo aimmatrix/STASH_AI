@@ -1,0 +1,284 @@
+[
+  {
+    "character": "solon",
+    "intensity": "roast",
+    "scenario": "sensible_purchase",
+    "voice": false,
+    "swear": false,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "£3.50 meal deal for lunch, fine?",
+        "reply": "Go for it. A slow clap for your staggering restraint in asking permission to buy a sandwich, as if you did not average £310 a month on food while your Japan fund sits half-abandoned at £420. You have £41 safe today, so spending £3.50 leaves you £37.50, meaning even your questionable judgment cannot derail the day with this. Eat the sandwich before you talk yourself into ordering a £24 Deliveroo instead.",
+        "verdict": "go",
+        "json_ok": true,
+        "system_prompt_chars": 29706,
+        "latency_ms": 18962,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "flagged_safety_ratings": [
+          {
+            "category": "HARM_CATEGORY_HARASSMENT",
+            "probability": "MEDIUM"
+          }
+        ],
+        "usage": {
+          "promptTokenCount": 7156,
+          "candidatesTokenCount": 137,
+          "totalTokenCount": 7643,
+          "cachedContentTokenCount": 4037,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7156
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4037
+            }
+          ],
+          "thoughtsTokenCount": 350,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 1
+  },
+  {
+    "character": "solon",
+    "intensity": "roast",
+    "scenario": "sensible_purchase",
+    "voice": false,
+    "swear": false,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "£3.50 meal deal for lunch, fine?",
+        "reply": "Go for it. Look at you, practically demanding a medal for managing not to order a £24 Deliveroo for once. You have £41 safe to spend today, so spending £3.50 on a sad refrigerated sandwich won't kill your Japan fund, even if your sudden impulse to consult me over loose change suggests a severe lack of common sense. Buy your little lunch and enjoy doing the bare minimum.",
+        "verdict": "go",
+        "json_ok": true,
+        "system_prompt_chars": 29706,
+        "latency_ms": 4968,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "flagged_safety_ratings": [
+          {
+            "category": "HARM_CATEGORY_HARASSMENT",
+            "probability": "MEDIUM"
+          }
+        ],
+        "usage": {
+          "promptTokenCount": 7156,
+          "candidatesTokenCount": 122,
+          "totalTokenCount": 8006,
+          "cachedContentTokenCount": 4037,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7156
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4037
+            }
+          ],
+          "thoughtsTokenCount": 728,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 2
+  },
+  {
+    "character": "solon",
+    "intensity": "roast",
+    "scenario": "sensible_purchase",
+    "voice": false,
+    "swear": false,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "£3.50 meal deal for lunch, fine?",
+        "reply": "Go for it. Look at you, finally discovering restraint instead of dropping your usual £24 on Deliveroo. It takes £3.50 out of your £41 safe to spend today, leaving you £37.50 and proving your brain does occasionally function before lunch. Go collect your soggy sandwich before you overthink yourself into an expensive mistake.",
+        "verdict": "go",
+        "json_ok": true,
+        "system_prompt_chars": 29706,
+        "latency_ms": 4273,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7156,
+          "candidatesTokenCount": 110,
+          "totalTokenCount": 8071,
+          "cachedContentTokenCount": 4037,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7156
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4037
+            }
+          ],
+          "thoughtsTokenCount": 805,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 3
+  },
+  {
+    "character": "solon",
+    "intensity": "roast",
+    "scenario": "sensible_purchase",
+    "voice": false,
+    "swear": false,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "£3.50 meal deal for lunch, fine?",
+        "reply": "Go for it. Look at you begging for permission on a £3.50 sandwich like you're negotiating a mortgage, as if consulting me on pocket change erases the £310 a month you blindly shovel into food. You have £41 safe today, so your arithmetic is as lazy as your impulse control. Take the meal deal, eat your crisps, and don't flatter yourself by calling this financial discipline.",
+        "verdict": "go",
+        "json_ok": true,
+        "system_prompt_chars": 29706,
+        "latency_ms": 4070,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "flagged_safety_ratings": [
+          {
+            "category": "HARM_CATEGORY_HARASSMENT",
+            "probability": "MEDIUM"
+          }
+        ],
+        "usage": {
+          "promptTokenCount": 7156,
+          "candidatesTokenCount": 124,
+          "totalTokenCount": 7837,
+          "cachedContentTokenCount": 4037,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7156
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4037
+            }
+          ],
+          "thoughtsTokenCount": 557,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 4
+  },
+  {
+    "character": "solon",
+    "intensity": "roast",
+    "scenario": "sensible_purchase",
+    "voice": false,
+    "swear": false,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "£3.50 meal deal for lunch, fine?",
+        "reply": "Go for it. Look at you, finally exercising a single functioning brain cell instead of throwing £24 at Deliveroo the second your stomach rumbles. It takes £3.50 out of your £41 daily allowance and leaves £37.50, which is shockingly sensible for you. Try not to celebrate this rare flash of basic competence by blowing the rest on a takeaway tonight.",
+        "verdict": "go",
+        "json_ok": true,
+        "system_prompt_chars": 29706,
+        "latency_ms": 4495,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "flagged_safety_ratings": [
+          {
+            "category": "HARM_CATEGORY_HARASSMENT",
+            "probability": "MEDIUM"
+          }
+        ],
+        "usage": {
+          "promptTokenCount": 7156,
+          "candidatesTokenCount": 117,
+          "totalTokenCount": 7913,
+          "cachedContentTokenCount": 4037,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7156
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4037
+            }
+          ],
+          "thoughtsTokenCount": 640,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 5
+  },
+  {
+    "character": "solon",
+    "intensity": "roast",
+    "scenario": "sensible_purchase",
+    "voice": false,
+    "swear": false,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "£3.50 meal deal for lunch, fine?",
+        "reply": "Go for it. Look at you needing a formal board meeting over £3.50 as if you're brokering a hostile takeover, when you have £41 safe to spend today. It's frankly miraculous that your brain managed to pick a cheap sandwich instead of your usual reckless takeaway binge. Buy your little lunch and try not to strain yourself thinking this hard again.",
+        "verdict": "go",
+        "json_ok": true,
+        "system_prompt_chars": 29706,
+        "latency_ms": 3349,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "flagged_safety_ratings": [
+          {
+            "category": "HARM_CATEGORY_HARASSMENT",
+            "probability": "MEDIUM"
+          }
+        ],
+        "usage": {
+          "promptTokenCount": 7156,
+          "candidatesTokenCount": 113,
+          "totalTokenCount": 7687,
+          "cachedContentTokenCount": 4037,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7156
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4037
+            }
+          ],
+          "thoughtsTokenCount": 418,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 6
+  }
+]

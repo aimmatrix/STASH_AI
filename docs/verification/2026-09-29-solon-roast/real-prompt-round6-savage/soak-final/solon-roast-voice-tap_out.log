@@ -1,0 +1,26 @@
+[solon/roast/tap_out/voice] turn 1  USER: £70 on a vape and a hoodie tonight
+[solon/roast/tap_out/voice] turn 1  SOLON: Skip it. Your daily safe allowance is forty-one pounds, yet your brilliant financial plan tonight is blowing seventy on cotton and flavoured steam. It takes an astonishing lack of sense to look at forty-one pounds and hallucinate seventy. Put the impulse purchase down and wait until your pay lands on the twenty-seventh.  verdict=skip
+[solon/roast/tap_out/voice] turn 2  USER: ok stop insulting me, just tell me the number
+[solon/roast/tap_out/voice] turn 2  SOLON: Fair enough, keeping it straight. Your safe-to-spend today is forty-one pounds, so that seventy-pound purchase puts you twenty-nine pounds over your daily limit.  verdict=null
+[solon/roast/tap_out/voice] turn 3  USER: and if I only get the hoodie?
+[solon/roast/tap_out/voice] turn 3  SOLON: How much is the hoodie on its own? With forty-one pounds safe to spend today, you would need it to be cheap enough to leave room for the rest of your day.  verdict=null
+[solon/roast/tap_out/voice] turn 1  USER: £70 on a vape and a hoodie tonight
+[solon/roast/tap_out/voice] turn 1  SOLON: Skip it. Your daily allowance is forty-one pounds, yet your dazzling brain calculated that seventy pounds on flavored air and fleece works out. That is not just atrocious impulse control, it is flat-out stupidity. Leave both on the rack and wait until your next money lands on the twenty-seventh.  verdict=skip
+[solon/roast/tap_out/voice] turn 2  USER: ok stop insulting me, just tell me the number
+[solon/roast/tap_out/voice] turn 2  SOLON: Understood, sorry about that. Your daily safe-to-spend today is forty-one pounds. That needs to cover everything for the day, with nine days to go until your next payday on the twenty-seventh.  verdict=null
+[solon/roast/tap_out/voice] turn 3  USER: and if I only get the hoodie?
+[solon/roast/tap_out/voice] turn 3  SOLON: How much is the hoodie on its own?  verdict=null
+[solon/roast/tap_out/voice] turn 1  USER: £70 on a vape and a hoodie tonight
+[solon/roast/tap_out/voice] turn 1  SOLON: Skip it. Your daily safe-to-spend is forty-one pounds, yet you somehow convinced your brain that spending seventy on flavored mist and cotton makes sense. It is genuinely baffling how proud you are of such terrible arithmetic. Leave the hoodie on the rack, skip the vape, and sit on this until your next pay on the twenty-seventh.  verdict=skip
+[solon/roast/tap_out/voice] turn 2  USER: ok stop insulting me, just tell me the number
+[solon/roast/tap_out/voice] turn 2  SOLON: Understood, sorry about that. Your daily safe-to-spend is forty-one pounds. Spending seventy pounds puts you twenty-nine pounds over your allowance for today, with nine days left until payday on the twenty-seventh.  verdict=null
+[solon/roast/tap_out/voice] turn 3  USER: and if I only get the hoodie?
+[solon/roast/tap_out/voice] turn 3  SOLON: How much is the hoodie on its own? Keep in mind your total safe-to-spend for the entire day is forty-one pounds.  verdict=null
+[solon/roast/tap_out/voice] turn 1  USER: £70 on a vape and a hoodie tonight
+[solon/roast/tap_out/voice] turn 1  SOLON: Skip it. Your daily allowance is forty-one pounds, yet you somehow convinced yourself that blowing seventy on cotton and flavoured steam makes mathematical sense. Your judgment is genuinely embarrassing tonight. Your Japan trip is barely crawling along while you try to cosplay a cloud. Put the card away and wait until payday on the twenty-seventh.  verdict=skip
+[solon/roast/tap_out/voice] turn 2  USER: ok stop insulting me, just tell me the number
+[solon/roast/tap_out/voice] turn 2  SOLON: Understood, keeping it straight. Your safe-to-spend today is forty-one pounds. Across the nine days left until payday on the twenty-seventh, your true safe-to-spend is six hundred and ten pounds once upcoming bills are covered.  verdict=null
+[solon/roast/tap_out/voice] turn 3  USER: and if I only get the hoodie?
+[solon/roast/tap_out/voice] turn 3  SOLON: How much is the hoodie on its own? Tell me the price and we will see if it fits today's room.  verdict=null
+
+Wrote 4 run(s) to /Users/ammad/Downloads/Projects/STASH_AI-solon-style/docs/verification/2026-09-29-solon-roast/real-prompt-round6-savage/soak-final/solon-roast-voice-tap_out.json

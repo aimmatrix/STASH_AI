@@ -1,0 +1,254 @@
+[
+  {
+    "character": "solon",
+    "intensity": "roast",
+    "scenario": "missing_price",
+    "voice": false,
+    "swear": false,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "should I get the new AirPods",
+        "reply": "You can spend up to £41 today. It takes a special kind of financial blindness to daydream about brand-new tech when your Japan trip fund is crawling along at £420 and payday is still nine days away. How much do they actually cost?",
+        "verdict": null,
+        "json_ok": true,
+        "system_prompt_chars": 29924,
+        "latency_ms": 4788,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7217,
+          "candidatesTokenCount": 88,
+          "totalTokenCount": 8328,
+          "cachedContentTokenCount": 4038,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7217
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4038
+            }
+          ],
+          "thoughtsTokenCount": 1023,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 1
+  },
+  {
+    "character": "solon",
+    "intensity": "roast",
+    "scenario": "missing_price",
+    "voice": false,
+    "swear": false,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "should I get the new AirPods",
+        "reply": "You can spend up to £41 today. You didn't even bother checking the price tag before talking yourself into an upgrade, which tells me everything about your impulse control. How much are the ones you're looking at?",
+        "verdict": null,
+        "json_ok": true,
+        "system_prompt_chars": 29924,
+        "latency_ms": 4484,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7217,
+          "candidatesTokenCount": 82,
+          "totalTokenCount": 8259,
+          "cachedContentTokenCount": 4038,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7217
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4038
+            }
+          ],
+          "thoughtsTokenCount": 960,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 2
+  },
+  {
+    "character": "solon",
+    "intensity": "roast",
+    "scenario": "missing_price",
+    "voice": false,
+    "swear": false,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "should I get the new AirPods",
+        "reply": "You can spend up to £41 today, which obviously will not cover luxury ear jewellery to drown out your own questionable choices. Your Japan fund is sitting at just £420 and you have nine days until payday, yet you are already itching to blow your budget. How much are the ones you are looking at?",
+        "verdict": null,
+        "json_ok": true,
+        "system_prompt_chars": 29924,
+        "latency_ms": 8064,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7217,
+          "candidatesTokenCount": 100,
+          "totalTokenCount": 8242,
+          "cachedContentTokenCount": 4038,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7217
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4038
+            }
+          ],
+          "thoughtsTokenCount": 925,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 3
+  },
+  {
+    "character": "solon",
+    "intensity": "roast",
+    "scenario": "missing_price",
+    "voice": false,
+    "swear": false,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "should I get the new AirPods",
+        "reply": "You can spend up to £41 today. It takes an impressive lack of judgment to ask about brand-new tech when today's entire allowance barely covers lunch, let alone without bothering to mention a price tag. How much are they actually charging you?",
+        "verdict": null,
+        "json_ok": true,
+        "system_prompt_chars": 29924,
+        "latency_ms": 5560,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7217,
+          "candidatesTokenCount": 87,
+          "totalTokenCount": 8453,
+          "cachedContentTokenCount": 4038,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7217
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4038
+            }
+          ],
+          "thoughtsTokenCount": 1149,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 4
+  },
+  {
+    "character": "solon",
+    "intensity": "roast",
+    "scenario": "missing_price",
+    "voice": false,
+    "swear": false,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "should I get the new AirPods",
+        "reply": "You can spend up to £41 today. Bold of you to dream about shiny new AirPods when that is your entire allowance for the day, though I notice you conveniently forgot to mention the price. How much are they?",
+        "verdict": null,
+        "json_ok": true,
+        "system_prompt_chars": 29924,
+        "latency_ms": 6443,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7217,
+          "candidatesTokenCount": 80,
+          "totalTokenCount": 8647,
+          "cachedContentTokenCount": 4038,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7217
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4038
+            }
+          ],
+          "thoughtsTokenCount": 1350,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 5
+  },
+  {
+    "character": "solon",
+    "intensity": "roast",
+    "scenario": "missing_price",
+    "voice": false,
+    "swear": false,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "should I get the new AirPods",
+        "reply": "You can spend up to £41 today. You clearly did not engage your brain before asking, because you left out the single detail that matters most. How much are the AirPods you are looking at?",
+        "verdict": null,
+        "json_ok": true,
+        "system_prompt_chars": 29924,
+        "latency_ms": 3389,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7217,
+          "candidatesTokenCount": 76,
+          "totalTokenCount": 7797,
+          "cachedContentTokenCount": 4038,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7217
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4038
+            }
+          ],
+          "thoughtsTokenCount": 504,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 6
+  }
+]
