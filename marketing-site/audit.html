@@ -743,7 +743,9 @@ main { flex: 1; display: flex; justify-content: center; padding: clamp(20px, 5vw
     var s = forceNew ? null : readSession();
     if (s && s.exp - 60000 > Date.now()) return Promise.resolve(s);
     function signUp() {
-      return fetchJson(SUPA + '/auth/v1/signup', { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: ANON }, body: '{}' }, 20000).then(function (r) {
+      // The source tag lets these website-only anonymous sessions be cleaned up
+      // later without ever touching the app's own anonymous users.
+      return fetchJson(SUPA + '/auth/v1/signup', { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: ANON }, body: JSON.stringify({ data: { source: 'web_money_check' } }) }, 20000).then(function (r) {
         if (r.status === 429) throw new AuditError('busy');
         var ns = r.ok ? storeSession(r.json) : null;
         if (!ns) throw new AuditError('generic', r.status);

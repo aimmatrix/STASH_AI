@@ -10,6 +10,8 @@
 //   3. Privacy notice section 13 (the website money check) exists and states its
 //      legal basis.
 //   4. js/reviews.js still excludes the owner's own review.
+//   5. The audit page tags its anonymous sign-up (web_money_check) and the privacy
+//      notice describes that session as a random ID stored on our servers.
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -74,6 +76,20 @@ describe('marketing site content guards', () => {
     const privacy = read('privacy/index.html');
     expect(privacy).toContain('id="13-website-money-check"');
     expect(privacy).toContain('our legal basis');
+  });
+
+  it('privacy notice explains the anonymous session as a random ID stored on our servers', () => {
+    expect(read('privacy/index.html')).toContain('a random ID stored on our servers');
+  });
+
+  it("audit page tags its anonymous sign-up so the website's sessions can be cleaned up without touching the app's", () => {
+    const audit = read('audit.html');
+    const signups = audit.split('/auth/v1/signup').length - 1;
+    expect(signups).toBeGreaterThan(0);
+    // Every sign-up call carries the tag, and none posts an empty body.
+    expect(audit.split('web_money_check').length - 1).toBeGreaterThanOrEqual(signups);
+    expect(audit).toMatch(/\/auth\/v1\/signup[^\n]*body: JSON\.stringify\(\{ data: \{ source: 'web_money_check' \} \}\)/);
+    expect(audit).not.toMatch(/\/auth\/v1\/signup[^\n]*body: '\{\}'/);
   });
 
   it('privacy notice makes no assurance about health information (the analyser does categorise health spending)', () => {

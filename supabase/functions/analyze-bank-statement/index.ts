@@ -107,6 +107,24 @@ class FunctionHttpError extends Error {
     }
 }
 
+/**
+ * Error text that is safe to write to the function logs. V8's JSON.parse
+ * SyntaxError messages quote a fragment of the input, and here that input is
+ * statement text or model output (merchant names, amounts), which the website
+ * money check promises not to keep. A SyntaxError is therefore reduced to its
+ * name; any other error keeps its message.
+ */
+function logSafeError(err: unknown): string {
+    if (err instanceof SyntaxError || (err as { name?: unknown } | null)?.name === 'SyntaxError') {
+        return 'SyntaxError';
+    }
+    if (err instanceof Error) return err.message;
+    // Plain-object errors (e.g. a PostgREST error) keep their message, as the
+    // handler logged before.
+    const message = (err as { message?: unknown } | null)?.message;
+    return typeof message === 'string' ? message : String(err);
+}
+
 function errorResponse(req: Request, err: FunctionHttpError) {
     return jsonResponse(
         { error: err.message, code: err.code },
@@ -273,7 +291,14 @@ async function callGemini(
             finishReason,
         });
         if (!text) {
-            console.error('[analyze-bank-statement] Gemini returned no text candidate:', JSON.stringify(result.response).slice(0, 1200));
+            // Content-free on purpose: the response body can hold model output
+            // (amounts, merchant names), so log only its shape.
+            const candidates = (result.response as any)?.candidates;
+            console.error('[analyze-bank-statement] Gemini returned no text candidate', {
+                candidateCount: Array.isArray(candidates) ? candidates.length : 0,
+                finishReason,
+                blockReason: (result.response as any)?.promptFeedback?.blockReason ?? null,
+            });
             throw new FunctionHttpError(
                 502,
                 'AI analysis returned an invalid format. Please try again.',
@@ -288,7 +313,7 @@ async function callGemini(
 
         console.error('Gemini upstream error:', {
             status: typeof (error as any)?.status === 'number' ? (error as any).status : null,
-            message: error instanceof Error ? error.message : String(error),
+            message: logSafeError(error),
             details: (error as any)?.errorDetails ?? null,
         });
 
@@ -1663,10 +1688,8 @@ Deno.serve(async (req: Request) => {
                 : {};
 
         if (reconciliation && reconciliation.ok === false) {
+            // deltaPct only: net / expectedNet / delta are statement amounts.
             console.warn('[analyze-bank-statement] balance reconciliation FAILED', {
-                net: reconciliation.net,
-                expectedNet: reconciliation.expectedNet,
-                delta: reconciliation.delta,
                 deltaPct: reconciliation.deltaPct,
             });
         }
@@ -1920,7 +1943,7 @@ ${readableText ? `\nTRANSACTION DATA (text/CSV):\n${readableText}` : ''}`;
                 userId,
                 action: 'statement_itemized',
             }).catch((err) => {
-                console.warn('[analyze-bank-statement] itemized extraction failed (non-fatal):', err instanceof Error ? err.message : String(err));
+                console.warn('[analyze-bank-statement] itemized extraction failed (non-fatal):', logSafeError(err));
                 return null;
             })
             : Promise.resolve(null);
@@ -1934,7 +1957,7 @@ ${readableText ? `\nTRANSACTION DATA (text/CSV):\n${readableText}` : ''}`;
             // Deterministic fallback = a usable analysis (scan stays spent).
             // The rethrow lands in the outer catch, which refunds.
             if (parsedTransactions.length > 0 && !(providerErr instanceof FunctionHttpError && providerErr.code === 'RATE_LIMIT')) {
-                console.warn('[analyze-bank-statement] Gemini failed; using deterministic CSV fallback:', providerErr instanceof Error ? providerErr.message : String(providerErr));
+                console.warn('[analyze-bank-statement] Gemini failed; using deterministic CSV fallback:', logSafeError(providerErr));
                 const fallbackAnalysis = buildDeterministicAnalysis(parsedTransactions, currencySymbol);
                 return jsonResponse({
                     success: true,
@@ -1968,9 +1991,14 @@ ${readableText ? `\nTRANSACTION DATA (text/CSV):\n${readableText}` : ''}`;
                 analysis = JSON.parse(repairTruncatedJson(jsonStr));
                 console.warn('Recovered from truncated Gemini JSON response');
             } catch {
-                console.error('Failed to parse Gemini response. First 400:', rawResponse.substring(0, 400));
-                console.error('Failed to parse Gemini response. Last 400:', rawResponse.substring(Math.max(0, rawResponse.length - 400)));
-                console.error('Response length:', rawResponse.length, 'jsonStr length:', jsonStr.length);
+                // Lengths and brace shape only: the raw text is model output and
+                // can contain amounts and merchant names.
+                console.error('[analyze-bank-statement] Gemini response unparseable', {
+                    responseLength: rawResponse.length,
+                    jsonStrLength: jsonStr.length,
+                    startsWithBrace: jsonStr.trimStart().startsWith('{'),
+                    endsWithBrace: jsonStr.trimEnd().endsWith('}'),
+                });
                 // ── One-shot retry with simplified prompt ─────────────────────
                 try {
                     const fallbackPrompt = `You are a financial analyst. Output ONLY valid JSON — no markdown, no code fences.
@@ -2022,7 +2050,7 @@ ${readableText ? `\nTRANSACTION DATA:\n${readableText.slice(0, 4000)}` : ''}`;
                         console.warn('Recovered via simplified retry + repair');
                     }
                 } catch (retryErr) {
-                    console.error('Retry also failed:', retryErr instanceof Error ? retryErr.message : String(retryErr));
+                    console.error('Retry also failed:', logSafeError(retryErr));
                     if (parsedTransactions.length > 0) {
                         analysis = buildDeterministicAnalysis(parsedTransactions, currencySymbol);
                         console.warn('Recovered via deterministic CSV fallback');
@@ -2321,7 +2349,7 @@ ${readableText ? `\nTRANSACTION DATA:\n${readableText.slice(0, 4000)}` : ''}`;
             return errorResponse(req, err);
         }
 
-        console.error('Edge Function Error:', err?.message ?? err);
+        console.error('Edge Function Error:', logSafeError(err));
         return errorResponse(
             req,
             new FunctionHttpError(500, 'Internal server error', 'INTERNAL_ERROR'),
