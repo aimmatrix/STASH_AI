@@ -68,12 +68,16 @@ const catalogue = (over: Partial<LoadedOnboardingOffer> = {}): LoadedOnboardingO
     ...over,
 });
 
+let trialEndsAt = '';
+
 beforeEach(() => {
     jest.clearAllMocks();
+    // Relative to now: a fixed date rots as the real clock passes it (startedTrialDays reads Date.now).
+    trialEndsAt = new Date(Date.now() + 7 * 86_400_000 - 60_000).toISOString();
     mockAuth.user = { id: 'u1', is_anonymous: false, email: 'sam@gmail.com' };
     (getSubscriptionStatus as jest.Mock).mockResolvedValue({ isPro: false });
     load.mockResolvedValue(catalogue());
-    buy.mockResolvedValue({ success: true, isPro: true, isTrial: true, trialEndsAt: '2026-10-05T10:00:00Z' });
+    buy.mockResolvedValue({ success: true, isPro: true, isTrial: true, trialEndsAt });
 });
 
 async function renderStep(planSaved = true) {
@@ -129,7 +133,7 @@ describe('OfferStep, student pricing on', () => {
 
         await waitFor(() => expect(buy).toHaveBeenCalledTimes(1));
         expect(buy.mock.calls[0][0].product.identifier).toBe('stash_ai_pro_student_monthly');
-        await waitFor(() => expect(onFinish).toHaveBeenCalledWith({ trialDays: 7, endsAt: '2026-10-05T10:00:00Z' }));
+        await waitFor(() => expect(onFinish).toHaveBeenCalledWith({ trialDays: 7, endsAt: trialEndsAt }));
         expect(scheduleTrialEndingReminder).toHaveBeenCalledWith({ trialDays: 7 });
         expect(mockRefreshPro).toHaveBeenCalled();
     });
