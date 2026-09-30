@@ -33,7 +33,7 @@ import { deriveYesterdayAllowance } from '../lib/safeToSpendTrend';
 import { isSameLocalDay, msUntilNextLocalMidnight } from '../lib/localDay';
 import { loadGoalReserveInputs } from '../lib/goalReserveLoader';
 import { resolveWalletKnown } from '../lib/safeToSpendInputs';
-import type { GoalReserveResult } from '../lib/goalReserve';
+import { withoutGoalReserve, type GoalReserveResult } from '../lib/goalReserve';
 import { summarizeOverdrafts, type OverdraftCostSummary } from '../lib/overdraftCost';
 import { manualWalletFromProfile } from '../lib/wallet';
 import { accountPageFigure, accountPageStandsAlone, disambiguateAccountLabels, MAIN_ACCOUNT_PAGE_ID, totalPageNaming, widgetAccountPages, withMainAccountPage } from '../lib/accountPagerPages';
@@ -868,7 +868,13 @@ export function useDashboardData() {
                 // (lib/safeToSpend.ts, CASH note). bankRows is the visible set.
                 hasLinkedCashAccount: hasLiveLinkedCash(bankRows, homeCurrency),
             };
-            const sts = deriveSafeToSpend(stsInputs);
+            const stsEngine = deriveSafeToSpend(stsInputs);
+            // An opted-out user (sts_reserve_basis = false) had NOTHING held back: the
+            // engine still reports what their targets ask (`goalReserve`) but took none
+            // of it off the figure. Everything the dashboard prints from the result (the
+            // "why this number" rows, the goal footnote) must therefore read an empty
+            // reserve, or it would list a goal deduction the figure never took.
+            const sts = goalReserveInputs.reserveForTargets === false ? withoutGoalReserve(stsEngine) : stsEngine;
 
             // Calculate Total Spent This Month (sum of real outflows).
             // Exclude internal pot/goal transfers — those are already accounted

@@ -159,11 +159,17 @@ export const GoalBottomSheet = forwardRef<BottomSheet, GoalBottomSheetProps>(
                     insertPayload.share_history_start_at = new Date().toISOString();
                 }
 
-                const insertGoal = () => supabase
-                    .from('goals')
-                    .insert(insertPayload)
-                    .select('id, invite_code')
-                    .single();
+                const insertGoal = async () => {
+                    const inserted = await supabase
+                        .from('goals')
+                        .insert(insertPayload)
+                        .select('id, invite_code')
+                        .single();
+                    // A new dated target moves the goal hold, hence today's figure
+                    // (audit B8b). Emitted where the write happens, once it succeeded.
+                    if (!inserted.error) emitDashboardInvalidate('goal-created');
+                    return inserted;
+                };
 
                 let { data: insertedGoal, error } = await insertGoal();
 
@@ -184,8 +190,6 @@ export const GoalBottomSheet = forwardRef<BottomSheet, GoalBottomSheetProps>(
                 }
 
                 emitGoalsChanged({ reason: 'created', goalId: insertedGoal.id });
-                // A new dated target moves the goal hold, hence today's figure.
-                emitDashboardInvalidate('goal-created');
                 await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
                 // Fire friend invites (best-effort — each invite also kicks

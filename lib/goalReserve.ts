@@ -380,6 +380,18 @@ const EMPTY_RESULT: GoalReserveResult = {
     lines: [],
 };
 
+/**
+ * The same engine result with the goal reserve reported as EMPTY. For a user who
+ * opted out of reserving (profiles.sts_reserve_basis = false) deriveSafeToSpend
+ * still computes and returns `goalReserve` (what the targets would ask) but
+ * subtracts none of it, so anything that PRINTS the hold (the "why this number"
+ * rows, the hero footnote) must read this instead — a printed deduction that was
+ * never taken off would stop the rows summing to the figure.
+ */
+export function withoutGoalReserve<T extends { goalReserve: GoalReserveResult }>(result: T): T {
+    return { ...result, goalReserve: EMPTY_RESULT };
+}
+
 // ── Cycle hold (budget mode) ─────────────────────────────────────────────────
 
 function netContributionsSince(

@@ -139,6 +139,9 @@ export function buildSafeToSpendInputs(rows: {
     goalPriorityPrefs?: GoalReserveInputsBundle['prefs'];
     /** goal_contributions rows for the cycle hold (GoalReserveInputsBundle.contributions). */
     goalContributions?: GoalReserveInputsBundle['contributions'];
+    /** profiles.sts_reserve_basis opt-out (GoalReserveInputsBundle.reserveForTargets):
+     *  false = do not subtract the goal hold. Anything else reserves. */
+    reserveForTargets?: GoalReserveInputsBundle['reserveForTargets'];
     /** fetchWalletKnown(): the manual wallet has been used, so a £0 wallet is a
      *  real £0 (audit A4). The window's own rows also count as proof. */
     walletKnown?: boolean;
@@ -166,6 +169,10 @@ export function buildSafeToSpendInputs(rows: {
         goals: rows.goals ?? [],
         goalPriorityPrefs: rows.goalPriorityPrefs,
         goalContributions: rows.goalContributions ?? null,
+        // Gates the SUBTRACTION only (same rule as cashflow-summary): every
+        // non-dashboard surface honours the opt-out, or Atlas / Solon / the export
+        // would quote a lower figure than the dashboard for an opted-out user.
+        reserveForTargets: rows.reserveForTargets,
         // Live bank cash vs the manual wallet alone: decides whether the unlogged
         // days are also taken off the cash (lib/safeToSpend.ts, CASH note).
         hasLinkedCashAccount: hasLiveLinkedCash(visibleBanks, homeCurrency),
@@ -327,6 +334,7 @@ export async function loadSafeToSpendInputs(
         goals: goalInputs.goals,
         goalPriorityPrefs: goalInputs.prefs,
         goalContributions: goalInputs.contributions,
+        reserveForTargets: goalInputs.reserveForTargets,
         walletKnown,
     });
 }
