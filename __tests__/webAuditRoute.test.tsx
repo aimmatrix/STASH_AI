@@ -12,10 +12,11 @@ import { render, waitFor, act, fireEvent } from '@testing-library/react-native';
 
 const mockReplace = jest.fn();
 let mockParams: { code?: string | string[] } = { code: 'ABCDE23456' };
+let mockFocused = true;
 jest.mock('expo-router', () => ({
     Stack: { Screen: () => null },
     useLocalSearchParams: () => mockParams,
-    useNavigation: () => ({ isFocused: () => true }),
+    useNavigation: () => ({ isFocused: () => mockFocused }),
     useRouter: () => ({ replace: mockReplace, push: jest.fn(), canGoBack: () => false }),
 }));
 
@@ -56,6 +57,7 @@ const onboarded = { user: { id: 'u1', is_anonymous: false }, isLoading: false, h
 beforeEach(() => {
     jest.clearAllMocks();
     mockParams = { code: CODE };
+    mockFocused = true;
     mockAuth = { ...onboarded };
     mockSetPending.mockResolvedValue(true);
     mockConsume.mockResolvedValue({ kind: 'opened', code: CODE });
@@ -255,6 +257,164 @@ describe('a signed-in account whose onboarding status never arrives', () => {
         await flush();
         expect(ui.getByText("We couldn't find that money check")).toBeTruthy();
         await act(async () => { jest.advanceTimersByTime(20_000); });
+        expect(ui.getByText("We couldn't find that money check")).toBeTruthy();
+        expect(ui.queryByText("We couldn't open it just now")).toBeNull();
+    });
+});
+
+describe('a claim that stalls after the account is ready', () => {
+    // The 10 s wait above only covers an account that is not ready. Once it is,
+    // the session reads and the claim call have no deadline of their own, so the
+    // screen bounds the whole wait itself (CLAIM_TIMEOUT_MS in the route: 15 s).
+    const CLAIM_TIMEOUT = 15_000;
+    const audit = { code: CODE, payload: {}, expiresAt: null, claimantId: 'u1' };
+
+    beforeEach(() => { jest.useFakeTimers(); });
+    afterEach(() => { jest.useRealTimers(); jest.restoreAllMocks(); });
+
+    const flush = () => act(async () => { for (let i = 0; i < 6; i += 1) await Promise.resolve(); });
+
+    /**
+     * A claim that has not answered yet. `settle` answers it the way
+     * consumePendingWebAudit does (lib/webAudit.ts): `open` is called first, a
+     * throwing `open` becomes an `error` outcome and a returning one `opened`;
+     * `settleWith` answers with any other outcome without calling `open`.
+     */
+    const stalledClaim = () => {
+        let deps!: { open: (a: unknown) => void | Promise<void> };
+        let resolve!: (outcome: { kind: string }) => void;
+        mockConsume.mockImplementation((d: typeof deps) => new Promise((r) => { deps = d; resolve = r; }));
+        return {
+            settle: async () => {
+                try {
+                    await deps.open(audit);
+                    resolve({ kind: 'opened' });
+                } catch {
+                    resolve({ kind: 'error' });
+                }
+            },
+            settleWith: (outcome: { kind: string }) => resolve(outcome),
+        };
+    };
+
+    it('gives up after CLAIM_TIMEOUT_MS with a way back, and keeps the pending code', async () => {
+        stalledClaim();
+        const ui = render(<WebAuditScreen />);
+        await flush();
+        expect(mockConsume).toHaveBeenCalledTimes(1);
+
+        await act(async () => { jest.advanceTimersByTime(CLAIM_TIMEOUT - 1); });
+        expect(ui.getByText('Opening your money check…')).toBeTruthy();
+        expect(ui.queryByText('Go back')).toBeNull();
+
+        await act(async () => { jest.advanceTimersByTime(1); });
+        expect(ui.getByText("We couldn't open it just now")).toBeTruthy();
+        expect(ui.queryByText('Opening your money check…')).toBeNull();
+        fireEvent.press(ui.getByText('Go back'));
+        expect(safeGoBack).toHaveBeenCalled();
+
+        // Kept for the dashboard or the next launch: never cleared, never opened.
+        expect(mockClearPending).not.toHaveBeenCalled();
+        expect(mockOpen).not.toHaveBeenCalled();
+    });
+
+    it('still opens Money Scan if the claim lands late while the person is still on this screen', async () => {
+        const claim = stalledClaim();
+        const ui = render(<WebAuditScreen />);
+        await flush();
+        await act(async () => { jest.advanceTimersByTime(CLAIM_TIMEOUT + 1_000); });
+        expect(ui.getByText("We couldn't open it just now")).toBeTruthy();
+
+        await act(async () => { await claim.settle(); });
+        // Mounted and focused: they are still waiting here, so open it (replace,
+        // as in the normal path).
+        expect(mockOpen).toHaveBeenCalledTimes(1);
+        expect(mockOpen).toHaveBeenCalledWith(audit, 'replace');
+        expect(mockClearPending).not.toHaveBeenCalled();
+    });
+
+    it('does not navigate if the claim lands late after the person went back (screen unmounted)', async () => {
+        const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+        const claim = stalledClaim();
+        const ui = render(<WebAuditScreen />);
+        await flush();
+        await act(async () => { jest.advanceTimersByTime(CLAIM_TIMEOUT + 1_000); });
+        ui.unmount();
+
+        await act(async () => { await claim.settle(); });
+        await act(async () => { jest.advanceTimersByTime(5_000); });
+        expect(mockOpen).not.toHaveBeenCalled();
+        expect(mockReplace).not.toHaveBeenCalled();
+        expect(mockClearPending).not.toHaveBeenCalled();
+        expect(errorSpy).not.toHaveBeenCalled();
+    });
+
+    it('does not navigate if the claim lands late while another screen has focus', async () => {
+        const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+        const claim = stalledClaim();
+        const ui = render(<WebAuditScreen />);
+        await flush();
+        await act(async () => { jest.advanceTimersByTime(CLAIM_TIMEOUT + 1_000); });
+        mockFocused = false;
+
+        await act(async () => { await claim.settle(); });
+        await act(async () => { jest.advanceTimersByTime(5_000); });
+        expect(mockOpen).not.toHaveBeenCalled();
+        expect(mockReplace).not.toHaveBeenCalled();
+        expect(ui.getByText("We couldn't open it just now")).toBeTruthy();
+        expect(errorSpy).not.toHaveBeenCalled();
+    });
+
+    it('a late not-found answer after the screen is gone does not throw or warn', async () => {
+        const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+        const claim = stalledClaim();
+        const ui = render(<WebAuditScreen />);
+        await flush();
+        await act(async () => { jest.advanceTimersByTime(CLAIM_TIMEOUT + 1_000); });
+        ui.unmount();
+
+        await act(async () => { claim.settleWith({ kind: 'not_found' }); });
+        await flush();
+        expect(mockOpen).not.toHaveBeenCalled();
+        expect(errorSpy).not.toHaveBeenCalled();
+    });
+
+    it('a late not-found answer while the screen is still here replaces the generic dead end with the accurate one', async () => {
+        const claim = stalledClaim();
+        const ui = render(<WebAuditScreen />);
+        await flush();
+        await act(async () => { jest.advanceTimersByTime(CLAIM_TIMEOUT + 1_000); });
+        expect(ui.getByText("We couldn't open it just now")).toBeTruthy();
+
+        await act(async () => { claim.settleWith({ kind: 'not_found' }); });
+        await flush();
+        expect(ui.getByText("We couldn't find that money check")).toBeTruthy();
+    });
+
+    it('a normal fast claim opens Money Scan and never shows a dead end, even long after', async () => {
+        const claim = stalledClaim();
+        const ui = render(<WebAuditScreen />);
+        await flush();
+        await act(async () => { jest.advanceTimersByTime(2_000); });
+        expect(ui.getByText('Opening your money check…')).toBeTruthy();
+
+        await act(async () => { await claim.settle(); });
+        expect(mockOpen).toHaveBeenCalledTimes(1);
+        expect(mockOpen).toHaveBeenCalledWith(audit, 'replace');
+
+        // The deadline was cleared with the outcome.
+        await act(async () => { jest.advanceTimersByTime(CLAIM_TIMEOUT * 2); });
+        expect(ui.queryByText("We couldn't open it just now")).toBeNull();
+        expect(ui.queryByText('Go back')).toBeNull();
+        expect(mockClearPending).not.toHaveBeenCalled();
+    });
+
+    it('does not time out a claim that has already failed with its own dead end', async () => {
+        mockConsume.mockResolvedValue({ kind: 'not_found' });
+        const ui = render(<WebAuditScreen />);
+        await flush();
+        expect(ui.getByText("We couldn't find that money check")).toBeTruthy();
+        await act(async () => { jest.advanceTimersByTime(CLAIM_TIMEOUT * 2); });
         expect(ui.getByText("We couldn't find that money check")).toBeTruthy();
         expect(ui.queryByText("We couldn't open it just now")).toBeNull();
     });

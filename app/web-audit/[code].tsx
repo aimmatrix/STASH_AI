@@ -61,6 +61,17 @@ const HANDOFF_SETTLE_MS = 1500;
  */
 const NOT_READY_TIMEOUT_MS = 10_000;
 
+/**
+ * How long a ready account may wait for the whole claim (storing the code, the
+ * session reads, the claim call and the handoff to Money Scan) before this
+ * screen stops spinning. None of those awaits has a deadline of its own, so a
+ * stalled request would otherwise leave "Opening your money check..." with no
+ * way out. Only the screen gives up: the pending code is kept for the dashboard
+ * or the next launch, and an answer that still arrives later is handled in the
+ * claim effect below.
+ */
+const CLAIM_TIMEOUT_MS = 15_000;
+
 export default function WebAuditScreen() {
     const router = useRouter();
     const navigation = useNavigation();
@@ -110,15 +121,40 @@ export default function WebAuditScreen() {
         // open Money Scan, even if the not-ready timeout has already fired.
         setProblem(null);
         let settleTimer: ReturnType<typeof setTimeout> | null = null;
+        // Bounds the whole claim and handoff once the account is ready. When it
+        // fires the screen shows the retry dead end (never over a problem that
+        // is already showing) and this run is marked as timed out, which only
+        // changes what a late answer may do: see `open` below.
+        let timedOut = false;
+        const claimTimer = setTimeout(() => {
+            timedOut = true;
+            if (mounted.current) setProblem((current) => current ?? 'retry');
+        }, CLAIM_TIMEOUT_MS);
         void (async () => {
             if (!(await setPendingWebAuditCode(code))) {
+                clearTimeout(claimTimer);
                 if (mounted.current) setProblem('retry');
                 return;
             }
             const outcome = await consumePendingWebAudit({
                 // replace: Back from Money Scan must not land on this spinner.
-                open: (audit) => openWebAuditInMoneyScan(audit, 'replace'),
+                open: (audit) => {
+                    // The answer came after this screen gave up. Open Money Scan
+                    // only if the person is still here waiting for it; if they
+                    // have left (unmounted, or another screen has focus) it would
+                    // replace whatever they are now looking at. Throwing, not
+                    // returning: consumePendingWebAudit counts a returned `open`
+                    // as handed over for the rest of the session (and would then
+                    // answer already_opened to every retry), while a throw keeps
+                    // the pending code and leaves it free to open again from the
+                    // dashboard or the next launch.
+                    if (timedOut && !(mounted.current && navigationRef.current.isFocused())) {
+                        throw new Error('web audit screen is no longer waiting');
+                    }
+                    return openWebAuditInMoneyScan(audit, 'replace');
+                },
             });
+            clearTimeout(claimTimer);
             if (!mounted.current) return;
             switch (outcome.kind) {
                 case 'opened':
@@ -149,7 +185,10 @@ export default function WebAuditScreen() {
                     setProblem('retry');
             }
         })();
-        return () => { if (settleTimer) clearTimeout(settleTimer); };
+        return () => {
+            clearTimeout(claimTimer);
+            if (settleTimer) clearTimeout(settleTimer);
+        };
     }, [valid, ready, code, realUserId]);
 
     const dead = !valid || problem !== null;
