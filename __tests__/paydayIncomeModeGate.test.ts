@@ -38,6 +38,10 @@ import { checkAndProcessPayday, submitHourlyHours } from '../lib/paydayTrigger';
 const { supabase } = require('../lib/supabase') as {
   supabase: { from: jest.Mock; rpc: jest.Mock; auth: { getUser: jest.Mock } };
 };
+const notifications = require('../lib/notificationService') as {
+  schedulePaydayNotification: jest.Mock;
+  schedulePaydayMidnightNotification: jest.Mock;
+};
 
 const MARKER = 'last_credited_payday';
 const MODE = 'income_mode';
@@ -47,6 +51,9 @@ interface FakeOptions {
   noModeColumn?: boolean;
   /** The first profiles read fails with an error that names no column. */
   transientFirstRead?: boolean;
+  /** After the first profiles read answers, the account's income_mode becomes this
+   *  (setIncomeSources landing between the processor's read and its write). */
+  switchModeAfterRead?: string | null;
 }
 
 /** A stateful profiles table that records every read and every write. */
@@ -56,8 +63,11 @@ class FakeDb {
   wallet = 0;
   selects: string[] = [];
   updates: Record<string, any>[] = [];
+  /** Every profiles write with the compare-and-swap predicates it carried, and how many rows it hit. */
+  writes: { payload: Record<string, any>; preds: [string, unknown][]; rows: number }[] = [];
   rpcCalls = 0;
   private failedOnce = false;
+  private switched = false;
   constructor(profile: Record<string, any>, private readonly options: FakeOptions = {}) {
     this.profile = {
       currency_symbol: '£', currency_code: 'GBP', income_pay_type: 'fixed', [MARKER]: null, ...profile,
@@ -91,6 +101,10 @@ class FakeDb {
               }
               const row = { ...this.profile };
               if (this.options.noModeColumn) delete row[MODE];
+              if ('switchModeAfterRead' in this.options && !this.switched) {
+                this.switched = true;
+                this.profile[MODE] = this.options.switchModeAfterRead;
+              }
               return { data: row, error: null };
             },
           }),
@@ -102,8 +116,12 @@ class FakeDb {
             eq: (c: string, v: unknown) => { preds.push([c, v]); return chain; },
             is: (c: string, v: unknown) => { preds.push([c, v]); return chain; },
             select: async () => {
-              if (!preds.every(([c, v]) => c === 'id' || this.profile[c] === v)) return { data: [], error: null };
+              if (!preds.every(([c, v]) => c === 'id' || this.profile[c] === v)) {
+                this.writes.push({ payload, preds: [...preds], rows: 0 });
+                return { data: [], error: null };
+              }
               Object.assign(this.profile, payload);
+              this.writes.push({ payload, preds: [...preds], rows: 1 });
               return { data: [{ id: 'u1' }], error: null };
             },
             then: (res: (v: unknown) => void) => { Object.assign(this.profile, payload); res({ error: null }); },
@@ -238,5 +256,104 @@ describe('submitHourlyHours', () => {
     const res = await submitHourlyHours(40);
     expect(res.status).toBe('hours_saved');
     expect(db.updates).toHaveLength(1);
+  });
+});
+
+
+describe('the mode is part of every write\'s compare-and-swap', () => {
+  const noWork = (db: FakeDb) => {
+    expect(db.rpcCalls).toBe(0);
+    expect(db.ledger).toEqual([]);
+    expect(db.wallet).toBe(0);
+    expect(notifications.schedulePaydayNotification).not.toHaveBeenCalled();
+    expect(notifications.schedulePaydayMidnightNotification).not.toHaveBeenCalled();
+  };
+
+  it.each(['none', 'irregular'])(
+    "the claim carries the mode it read: the account switches to '%s' between the read and the claim, so it matches 0 rows and credits nothing",
+    async (switchTo) => {
+      const db = new FakeDb(ownerAccount({ [MODE]: 'salary' }), { switchModeAfterRead: switchTo });
+      const res = await checkAndProcessPayday();
+      expect(res).toEqual({ status: 'already_processed' });
+      expect(db.writes).toHaveLength(1);
+      expect(db.writes[0].preds).toContainEqual([MODE, 'salary']);
+      expect(db.writes[0].rows).toBe(0);
+      expect(db.profile.next_payday).toBe('2026-09-25'); // untouched
+      expect(db.profile[MARKER]).toBeNull();
+      noWork(db);
+    },
+  );
+
+  it("an 'unset' account that switches to 'none' mid-run is not credited either", async () => {
+    const db = new FakeDb(ownerAccount({ [MODE]: 'unset' }), { switchModeAfterRead: 'none' });
+    expect(await checkAndProcessPayday()).toEqual({ status: 'already_processed' });
+    noWork(db);
+  });
+
+  it('a null income_mode is guarded too (.is null), and a switch to none still misses', async () => {
+    const db = new FakeDb(ownerAccount({ [MODE]: null }), { switchModeAfterRead: 'none' });
+    expect(await checkAndProcessPayday()).toEqual({ status: 'already_processed' });
+    expect(db.writes[0].preds).toContainEqual([MODE, null]);
+    noWork(db);
+  });
+
+  it('with the mode unchanged the claim still wins and credits once', async () => {
+    const db = new FakeDb(ownerAccount({ [MODE]: 'salary' }));
+    const res = await checkAndProcessPayday();
+    expect(res.status).toBe('success');
+    expect(db.writes[0].preds).toContainEqual([MODE, 'salary']);
+    expect(db.writes[0].rows).toBe(1);
+    expect(db.ledger).toHaveLength(1);
+    expect(notifications.schedulePaydayNotification).toHaveBeenCalledTimes(1);
+  });
+
+  it('the stale-rewind HEAL carries the mode: a switch to none leaves next_payday alone', async () => {
+    const db = new FakeDb(ownerAccount({
+      [MODE]: 'salary', [MARKER]: '2026-09-25', next_payday: '2026-09-25', last_income_processed_at: '2026-09-25T08:00:00.000Z',
+    }), { switchModeAfterRead: 'none' });
+    expect(await checkAndProcessPayday()).toEqual({ status: 'already_processed' });
+    expect(db.writes).toHaveLength(1);
+    expect(db.writes[0].preds).toContainEqual([MODE, 'salary']);
+    expect(db.writes[0].rows).toBe(0);
+    expect(db.profile.next_payday).toBe('2026-09-25');
+    noWork(db);
+  });
+
+  it('the ROLL-FORWARD carries the mode: a switch to none rolls nothing and schedules nothing', async () => {
+    // 24 Oct payday already paid by a run on 24 Oct; opened on 25 Oct with the date rewound onto it.
+    const db = new FakeDb(ownerAccount({
+      [MODE]: 'salary', next_payday: '2026-10-24', pay_day: 24, last_income_processed_at: '2026-10-24T12:00:00.000Z',
+    }), { switchModeAfterRead: 'none' });
+    jest.setSystemTime(at(2026, 10, 25, 9));
+    expect(await checkAndProcessPayday()).toEqual({ status: 'already_processed' });
+    expect(db.writes).toHaveLength(1);
+    expect(db.writes[0].preds).toContainEqual([MODE, 'salary']);
+    expect(db.writes[0].rows).toBe(0);
+    expect(db.profile.next_payday).toBe('2026-10-24');
+    noWork(db);
+  });
+
+  it('the roll-forward still rolls (and schedules the next payday) when the mode is unchanged', async () => {
+    const db = new FakeDb(ownerAccount({
+      [MODE]: 'salary', next_payday: '2026-10-24', pay_day: 24, last_income_processed_at: '2026-10-24T12:00:00.000Z',
+    }));
+    jest.setSystemTime(at(2026, 10, 25, 9));
+    expect(await checkAndProcessPayday()).toEqual({ status: 'already_processed' });
+    expect(db.writes[0].rows).toBe(1);
+    expect(db.profile.next_payday).toBe('2026-11-24');
+    expect(notifications.schedulePaydayMidnightNotification).toHaveBeenCalledTimes(1);
+    expect(db.rpcCalls).toBe(0);
+  });
+
+  it('a database without income_mode has no mode filter (and still credits)', async () => {
+    const db = new FakeDb(ownerAccount(), { noModeColumn: true });
+    expect((await checkAndProcessPayday()).status).toBe('success');
+    expect(db.writes[0].preds.map(([c]) => c)).not.toContain(MODE);
+  });
+
+  it('a row that carries no income_mode key adds no filter either', async () => {
+    const db = new FakeDb(ownerAccount());
+    expect((await checkAndProcessPayday()).status).toBe('success');
+    expect(db.writes[0].preds.map(([c]) => c)).not.toContain(MODE);
   });
 });

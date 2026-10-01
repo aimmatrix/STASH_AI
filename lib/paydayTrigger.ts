@@ -367,6 +367,19 @@ async function runPaydayPass(skipDayGate: boolean, allowHeal = true): Promise<Pa
             return outcome({ status: 'not_payday' });
         }
 
+        // The mode this run judged is part of every write's compare-and-swap (heal,
+        // roll-forward, claim), exactly like next_payday and last_income_processed_at:
+        // if setIncomeSources moves the account to 'none' / 'irregular' between the
+        // read above and a write, that write matches 0 rows and is "someone else
+        // changed it" (nothing credited, nothing notified), instead of paying an
+        // account that just said it has no payday. Skipped when the row carries no
+        // income_mode (a database without the column, read without it).
+        const modeGuard = <Q extends { eq: (c: string, v: any) => Q; is: (c: string, v: null) => Q }>(query: Q): Q => {
+            if (!incomeModeReadable || !('income_mode' in (profile as object))) return query;
+            const mode = (profile as any).income_mode;
+            return mode === null ? query.is(INCOME_MODE_COLUMN, null) : query.eq(INCOME_MODE_COLUMN, mode);
+        };
+
         // Irregular-income users (freelancers, students) never receive auto
         // payday top-ups — their income arrives ad-hoc via the Add Cash flow.
         if (isIrregularFrequency((profile as any).pay_frequency)) {
@@ -471,7 +484,7 @@ async function runPaydayPass(skipDayGate: boolean, allowHeal = true): Promise<Pa
             healQuery = profile.last_income_processed_at
                 ? healQuery.eq('last_income_processed_at', profile.last_income_processed_at)
                 : healQuery.is('last_income_processed_at', null);
-            const { data: healedRows, error: healError } = await healQuery.select('id');
+            const { data: healedRows, error: healError } = await modeGuard(healQuery).select('id');
             if (healError) {
                 if (__DEV__) console.error('[PaydayTrigger] Stale payday heal failed:', healError);
                 return outcome({ status: 'error', message: healError.message });
@@ -601,11 +614,14 @@ async function runPaydayPass(skipDayGate: boolean, allowHeal = true): Promise<Pa
             rollQuery = profile.last_income_processed_at
                 ? rollQuery.eq('last_income_processed_at', profile.last_income_processed_at)
                 : rollQuery.is('last_income_processed_at', null);
-            const { error: rollError } = await rollQuery.select('id');
+            const { data: rolledRows, error: rollError } = await modeGuard(rollQuery).select('id');
             if (rollError) {
                 if (__DEV__) console.error('[PaydayTrigger] Roll-forward failed:', rollError);
                 return outcome({ status: 'error', message: rollError.message });
             }
+            // Someone else moved the row (or its mode changed) first: nothing was
+            // rolled, so schedule nothing either.
+            if (!rolledRows || rolledRows.length === 0) return outcome({ status: 'already_processed' });
             emitDashboardInvalidate('payday');
             if (isHourly) {
                 if ((profile as any).hours_prompt_enabled !== false) {
@@ -688,7 +704,7 @@ async function runPaydayPass(skipDayGate: boolean, allowHeal = true): Promise<Pa
                     .eq('pending_payday_hours', (profile as any).pending_payday_hours)
                     .eq('pending_payday_date', String((profile as any).pending_payday_date));
             }
-            return claimQuery.select('id');
+            return modeGuard(claimQuery).select('id');
         };
 
         let { data: claimedRows, error: claimError } = await buildClaim(claimPayload);
