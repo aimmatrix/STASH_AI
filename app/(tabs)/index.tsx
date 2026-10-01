@@ -711,12 +711,18 @@ export default function DashboardScreen() {
   // code already handed to Money Scan this session is not handed over again (the
   // pending code stays until Money Scan has loaded it), so nothing opens twice
   // or loops when this runs again. Losing focus cancels the run: nothing starts
-  // after it, and a claim that lands late throws instead of navigating, which
-  // keeps the pending code. Keyed on the id and the flag, never the user object.
+  // after it. A claim is judged where it LANDS, not where it started: it opens
+  // Money Scan only if Home is focused right now for that same account
+  // (handoffLiveAccountRef), so a claim begun before a quick blur and refocus
+  // still opens, and one that lands while Home is blurred throws instead, which
+  // keeps the pending code for the next focus. Keyed on the id and the flag,
+  // never the user object.
   const realUserId = user && user.is_anonymous !== true ? user.id : null;
+  const handoffLiveAccountRef = useRef<string | null>(null);
   useFocusEffect(useCallback(() => {
     if (!realUserId || hasCompletedOnboarding !== true) return;
     let cancelled = false;
+    handoffLiveAccountRef.current = realUserId;
     void runDashboardHandoff({
       userId: realUserId,
       keys: { split: PENDING_SPLIT_INVITE_KEY, challenge: PENDING_CHALLENGE_INVITE_KEY },
@@ -724,7 +730,10 @@ export default function DashboardScreen() {
         split: (code) => router.push(`/join-split/${code}` as Href),
         challenge: (code) => router.push(`/join-challenge/${code}` as Href),
         webAudit: () => consumePendingWebAudit({
-          open: guardWebAuditOpen(() => cancelled, (audit) => openWebAuditInMoneyScan(audit, 'push')),
+          open: guardWebAuditOpen(
+            () => handoffLiveAccountRef.current === realUserId,
+            (audit) => openWebAuditInMoneyScan(audit, 'push'),
+          ),
         }).then((outcome) => {
           // A mistyped or expired code was the student's own input: say so once.
           if (outcome.kind === 'not_found') {
@@ -733,11 +742,16 @@ export default function DashboardScreen() {
               translateUiString('It may have expired (they last 7 days), or the link was cut short. Run it again at stashai.co.uk.'),
             );
           }
+          // The outcome goes back to the handoff, which backs off a failed claim.
+          return outcome;
         }),
       },
       isCancelled: () => cancelled,
     }).catch(() => { /* a missed handoff is retried the next time Home is focused */ });
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      handoffLiveAccountRef.current = null;
+    };
   }, [realUserId, hasCompletedOnboarding, router]));
 
   // Cold-start hydration — render last-known cashflow/net-worth from

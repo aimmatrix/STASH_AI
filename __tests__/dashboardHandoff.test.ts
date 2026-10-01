@@ -11,7 +11,12 @@
  *     closing it lost the invite for good;
  *  2. holding the audit for as long as an invite key was stored starved it when
  *     the person backed out of the join screen (the key stays) or declined it
- *     (the key is cleared but nothing re-ran), and audit codes expire in 7 days.
+ *     (the key is cleared but nothing re-ran), and audit codes expire in 7 days;
+ *  3. a slow claim started before a quick blur and refocus was judged by the run
+ *     that started it, so it threw when it landed into a Home that was focused
+ *     again, and nothing retried; the guard now judges live state at landing;
+ *  4. running on every focus could exhaust claim_web_audit's 20 claims an hour,
+ *     so failed attempts back off, per account, on an injectable clock.
  *
  * Storage is a real in-memory map (shared by every module copy, so a cold start
  * under jest.isolateModules still sees what the last session left stored).
@@ -435,27 +440,62 @@ describe('what is read from storage', () => {
         expect(deps.open.split).toHaveBeenCalledWith('AB12CD');
     });
 
-    it('a web-audit opener that throws is swallowed (a missed handoff is retried next run)', async () => {
+    it('a web-audit opener that throws is swallowed, and counts as a failed attempt (backoff)', async () => {
         const deps = makeDeps({ webAudit: jest.fn(async () => { throw new Error('claim blew up'); }) });
         await expect(runDashboardHandoff(deps)).resolves.toEqual({ kind: 'web_audit' });
+        await expect(runDashboardHandoff(deps)).resolves.toEqual({ kind: 'backoff' });
+        expect(deps.open.webAudit).toHaveBeenCalledTimes(1);
     });
 });
 
 describe('guardWebAuditOpen', () => {
-    it('navigates while the run is current, and throws instead of navigating once it is not', () => {
-        let cancelled = false;
+    it('navigates while it can, and throws instead of navigating once it cannot (live, not per run)', () => {
+        let canOpen = true;
         const navigate = jest.fn();
-        const open = guardWebAuditOpen(() => cancelled, navigate);
+        const open = guardWebAuditOpen(() => canOpen, navigate);
 
         open({ code: 'one' });
         expect(navigate).toHaveBeenCalledTimes(1);
         expect(navigate).toHaveBeenCalledWith({ code: 'one' });
 
-        cancelled = true;
+        canOpen = false;
         expect(() => open({ code: 'two' })).toThrow();
         expect(navigate).toHaveBeenCalledTimes(1);
+
+        // Focus came back before the next landing: the same guard opens again.
+        canOpen = true;
+        open({ code: 'three' });
+        expect(navigate).toHaveBeenCalledTimes(2);
     });
 });
+
+/**
+ * A stand-in for the dashboard's focus effect: each focus() is one run with its
+ * own cancelled flag; blur() is the cleanup (cancels that run, and the live
+ * account ref the guard reads goes null). The claim is the REAL
+ * consumePendingWebAudit, so its busy / error handling is the real contract.
+ */
+function simulateHome(navigate: jest.Mock, clock: { t: number }, userId = USER_A) {
+    let live: string | null = null;
+    let cleanup = () => {};
+    return {
+        focus() {
+            cleanup();
+            let cancelled = false;
+            live = userId;
+            cleanup = () => { cancelled = true; live = null; };
+            const deps = makeDeps(
+                { webAudit: () => consumePendingWebAudit({ open: guardWebAuditOpen(() => live === userId, navigate) }) },
+                { userId, isCancelled: () => cancelled, now: () => clock.t },
+            );
+            return runDashboardHandoff(deps);
+        },
+        blur() {
+            cleanup();
+            cleanup = () => {};
+        },
+    };
+}
 
 describe('with the real web-audit claim behind the opener', () => {
     const OK_ROW = {
@@ -465,62 +505,271 @@ describe('with the real web-audit claim behind the opener', () => {
     };
     const realSession = { data: { session: { user: { id: USER_A, is_anonymous: false } } } };
 
-    /** What the dashboard passes: the real claim, its navigation guarded by the focus flag. */
-    const dashboardAudit = (isCancelled: () => boolean, navigate: jest.Mock) => async () => {
-        await consumePendingWebAudit({ open: guardWebAuditOpen(isCancelled, navigate) });
-    };
-
     beforeEach(() => {
         supabase.auth.getSession.mockResolvedValue(realSession);
         supabase.rpc.mockResolvedValue({ data: OK_ROW, error: null });
     });
 
+    const deferredClaim = () => {
+        let resolve!: (value: unknown) => void;
+        supabase.rpc.mockReturnValueOnce(new Promise((r) => { resolve = r; }));
+        return (row: unknown = OK_ROW) => resolve({ data: row, error: null });
+    };
+    const claimInFlight = async () => { while (supabase.rpc.mock.calls.length === 0) await flushIo(); };
+
     it('Back out of a pending split: Money Scan opens on the next run, and the audit code stays until Money Scan loads it', async () => {
         const navigate = jest.fn();
+        const clock = { t: 0 };
+        const home = simulateHome(navigate, clock);
         mockStore.set(KEYS.split, SPLIT);
         mockStore.set(PENDING_WEB_AUDIT_KEY, AUDIT);
-        const deps = makeDeps({ webAudit: dashboardAudit(() => false, navigate) });
+        const pushSplit = jest.fn();
 
         // Onboarding has just finished with both pending: only the invite opens.
-        expect((await runDashboardHandoff(deps)).kind).toBe('invite');
+        const first = makeDeps({ split: pushSplit }, { isCancelled: () => false });
+        expect((await runDashboardHandoff(first)).kind).toBe('invite');
         expect(supabase.rpc).not.toHaveBeenCalled();
         expect(navigate).not.toHaveBeenCalled();
 
         // Back to Home (the key stays): the audit is next, not starved until a cold start.
-        expect((await runDashboardHandoff(deps)).kind).toBe('web_audit');
+        expect((await home.focus()).kind).toBe('web_audit');
         expect(supabase.rpc).toHaveBeenCalledTimes(1);
         expect(navigate).toHaveBeenCalledTimes(1);
-        expect(deps.open.split).toHaveBeenCalledTimes(1);
         expect(mockStore.get(PENDING_WEB_AUDIT_KEY)).toBe(AUDIT);
         expect(mockStore.get(KEYS.split)).toBe(SPLIT);
 
         // Focused again with Money Scan not yet settled: it is not opened a second time.
-        await runDashboardHandoff(deps);
+        await home.focus();
         expect(navigate).toHaveBeenCalledTimes(1);
     });
 
-    it('a claim that lands after Home lost focus throws instead of navigating, and the pending code survives', async () => {
+    it('blur then refocus while the claim is in flight: it lands into a focused Home and opens Money Scan', async () => {
         mockStore.set(PENDING_WEB_AUDIT_KEY, AUDIT);
-        let resolveClaim!: (value: unknown) => void;
-        supabase.rpc.mockReturnValueOnce(new Promise((resolve) => { resolveClaim = resolve; }));
-        let blurred = false;
         const navigate = jest.fn();
-        const deps = makeDeps({ webAudit: dashboardAudit(() => blurred, navigate) }, { isCancelled: () => blurred });
+        const home = simulateHome(navigate, { t: 0 });
+        const land = deferredClaim();
 
-        const run = runDashboardHandoff(deps);
-        while (supabase.rpc.mock.calls.length === 0) await flushIo(); // the claim is in flight
-        blurred = true; // the person left Home while it was
-        resolveClaim({ data: OK_ROW, error: null });
-        expect(await run).toEqual({ kind: 'web_audit' });
+        const run1 = home.focus();
+        await claimInFlight();
+        home.blur();
+        const run2 = home.focus(); // a claim is already running: it is busy and ends
+        expect(await run2).toEqual({ kind: 'web_audit' });
+        expect(supabase.rpc).toHaveBeenCalledTimes(1);
+        expect(navigate).not.toHaveBeenCalled();
 
+        land();
+        expect(await run1).toEqual({ kind: 'web_audit' });
+
+        // The old run's claim opened it, once, because Home is focused again.
+        expect(navigate).toHaveBeenCalledTimes(1);
+        expect(mockStore.get(PENDING_WEB_AUDIT_KEY)).toBe(AUDIT);
+        // And nothing is owed afterwards: the next focus neither claims nor opens again.
+        await home.focus();
+        expect(supabase.rpc).toHaveBeenCalledTimes(1);
+        expect(navigate).toHaveBeenCalledTimes(1);
+    });
+
+    it('the claim lands while Home is blurred: it throws, keeps the pending code, and the next focus after the backoff retries', async () => {
+        mockStore.set(PENDING_WEB_AUDIT_KEY, AUDIT);
+        const navigate = jest.fn();
+        const clock = { t: 0 };
+        const home = simulateHome(navigate, clock);
+        const land = deferredClaim();
+
+        const run1 = home.focus();
+        await claimInFlight();
+        home.blur(); // the person left Home while the claim was on the wire
+        land();
+        expect(await run1).toEqual({ kind: 'web_audit' });
         expect(navigate).not.toHaveBeenCalled();
         expect(mockStore.get(PENDING_WEB_AUDIT_KEY)).toBe(AUDIT);
 
-        // Back on Home: it is claimed and opened now (it was not marked as handed over).
-        const refocused = makeDeps({ webAudit: dashboardAudit(() => false, navigate) });
-        expect((await runDashboardHandoff(refocused)).kind).toBe('web_audit');
+        // Back on Home 10 s later: the failed attempt is still backing off, no claim.
+        clock.t = 10_000;
+        expect(await home.focus()).toEqual({ kind: 'backoff' });
+        expect(supabase.rpc).toHaveBeenCalledTimes(1);
+
+        // The first focus after the wait retries through the normal path and opens it
+        // (the code was never marked as handed over).
+        home.blur();
+        clock.t = 31_000;
+        expect(await home.focus()).toEqual({ kind: 'web_audit' });
         expect(supabase.rpc).toHaveBeenCalledTimes(2);
         expect(navigate).toHaveBeenCalledTimes(1);
         expect(mockStore.get(PENDING_WEB_AUDIT_KEY)).toBe(AUDIT);
+    });
+
+    it('a claim for one account landing after another account took Home throws instead of navigating', async () => {
+        mockStore.set(PENDING_WEB_AUDIT_KEY, AUDIT);
+        const navigate = jest.fn();
+        const clock = { t: 0 };
+        const asA = simulateHome(navigate, clock, USER_A);
+        const asB = simulateHome(navigate, clock, USER_B);
+        const land = deferredClaim();
+
+        const run1 = asA.focus();
+        await claimInFlight();
+        asA.blur();
+        const run2 = asB.focus(); // account B now owns a focused Home; A's claim is still on the wire
+        await run2;
+        land();
+        await run1;
+
+        expect(navigate).not.toHaveBeenCalled();
+        expect(mockStore.get(PENDING_WEB_AUDIT_KEY)).toBe(AUDIT);
+    });
+});
+
+describe('the audit attempt throttle (injectable clock, no timers)', () => {
+    const clock = { t: 0 };
+    const at = (seconds: number) => { clock.t = seconds * 1000; };
+    const outcomeOpener = (kinds: (string | undefined)[]) => {
+        let i = 0;
+        return jest.fn(async () => {
+            const kind = kinds[Math.min(i, kinds.length - 1)];
+            i += 1;
+            return kind === undefined ? undefined : { kind };
+        });
+    };
+    const depsFor = (opener: jest.Mock, userId = USER_A) => makeDeps({ webAudit: opener }, { userId, now: () => clock.t });
+    const run = async (deps: TestDeps, seconds: number) => {
+        at(seconds);
+        return (await runDashboardHandoff(deps)).kind;
+    };
+
+    beforeEach(() => { clock.t = 0; });
+
+    it('backs off 30 s, 60 s, 120 s, 240 s, 480 s, then 600 s from when each failed attempt began', async () => {
+        const opener = outcomeOpener(['error']);
+        const deps = depsFor(opener);
+
+        expect(await run(deps, 0)).toBe('web_audit'); // attempt 1
+        expect(await run(deps, 29)).toBe('backoff');
+        expect(opener).toHaveBeenCalledTimes(1);
+        expect(await run(deps, 31)).toBe('web_audit'); // attempt 2 began at 31 -> not before 91
+        expect(await run(deps, 90)).toBe('backoff');
+        expect(await run(deps, 91)).toBe('web_audit'); // attempt 3 -> not before 211
+        expect(await run(deps, 210)).toBe('backoff');
+        expect(await run(deps, 211)).toBe('web_audit'); // attempt 4 -> not before 451
+        expect(await run(deps, 450)).toBe('backoff');
+        expect(await run(deps, 451)).toBe('web_audit'); // attempt 5 -> not before 931
+        expect(await run(deps, 930)).toBe('backoff');
+        expect(await run(deps, 931)).toBe('web_audit'); // attempt 6 -> capped: not before 1531
+        expect(await run(deps, 1530)).toBe('backoff');
+        expect(await run(deps, 1531)).toBe('web_audit'); // attempt 7 -> still 600 s
+        expect(await run(deps, 2130)).toBe('backoff');
+        expect(await run(deps, 2131)).toBe('web_audit');
+        expect(opener).toHaveBeenCalledTimes(8);
+    });
+
+    it.each(['error', 'rate_limited', 'account_changed'])(
+        'rapid focus churn against a %s claim stays well under 20 attempts an hour (exactly 10)',
+        async (kind) => {
+            const opener = outcomeOpener([kind]);
+            const deps = depsFor(opener);
+            const began: number[] = [];
+
+            // Home focused (a fresh run) every second for an hour.
+            for (let s = 0; s < 3600; s += 1) {
+                const before = opener.mock.calls.length;
+                await run(deps, s);
+                if (opener.mock.calls.length > before) began.push(s);
+            }
+
+            expect(began).toEqual([0, 30, 90, 210, 450, 930, 1530, 2130, 2730, 3330]);
+            expect(opener).toHaveBeenCalledTimes(10);
+        },
+    );
+
+    it('many focus runs at the same instant start one claim', async () => {
+        const opener = outcomeOpener(['rate_limited']);
+        const deps = depsFor(opener);
+        const kinds = [];
+        for (let i = 0; i < 25; i += 1) kinds.push(await run(deps, 0));
+        expect(opener).toHaveBeenCalledTimes(1);
+        expect(kinds.filter((k) => k === 'backoff')).toHaveLength(24);
+    });
+
+    it.each(['none', 'opened', 'already_opened', 'not_found', undefined])(
+        'outcome %s resets the backoff: the next failure starts again at 30 s',
+        async (ended) => {
+            const opener = outcomeOpener(['error', ended, 'error']);
+            const deps = depsFor(opener);
+
+            expect(await run(deps, 0)).toBe('web_audit'); // fails: not before 30
+            expect(await run(deps, 31)).toBe('web_audit'); // ends (reset)
+            expect(await run(deps, 32)).toBe('web_audit'); // allowed at once; fails: first failure again, not before 62
+            expect(opener).toHaveBeenCalledTimes(3);
+            expect(await run(deps, 61)).toBe('backoff'); // 30 s, not the 90 s a kept count would give
+            expect(await run(deps, 62)).toBe('web_audit');
+            expect(opener).toHaveBeenCalledTimes(4);
+        },
+    );
+
+    it.each(['busy', 'signed_out'])(
+        'outcome %s made no claim: it does not count as an attempt and does not extend the wait',
+        async (noClaim) => {
+            const opener = outcomeOpener(['error', noClaim, 'error', 'error']);
+            const deps = depsFor(opener);
+
+            expect(await run(deps, 0)).toBe('web_audit'); // fails: not before 30
+            expect(await run(deps, 31)).toBe('web_audit'); // busy: state untouched
+            // Untouched: still allowed straight away (a counted busy would back off here).
+            expect(await run(deps, 32)).toBe('web_audit'); // fails: second failure, not before 92
+            expect(opener).toHaveBeenCalledTimes(3);
+            expect(await run(deps, 91)).toBe('backoff'); // 60 s, not 120 s from a counted busy
+            expect(await run(deps, 92)).toBe('web_audit');
+            expect(opener).toHaveBeenCalledTimes(4);
+        },
+    );
+
+    it('a busy answer on fresh state starts no wait', async () => {
+        const opener = outcomeOpener(['busy', 'busy']);
+        const deps = depsFor(opener);
+        expect(await run(deps, 0)).toBe('web_audit');
+        expect(await run(deps, 1)).toBe('web_audit');
+        expect(opener).toHaveBeenCalledTimes(2);
+    });
+
+    it('is per account: B is not backed off by A, and each keeps its own wait', async () => {
+        const openerA = outcomeOpener(['rate_limited']);
+        const openerB = outcomeOpener(['rate_limited']);
+        const asA = depsFor(openerA, USER_A);
+        const asB = depsFor(openerB, USER_B);
+
+        expect(await run(asA, 0)).toBe('web_audit'); // A: not before 30
+        expect(await run(asB, 1)).toBe('web_audit'); // B starts its own: not before 31
+        expect(openerB).toHaveBeenCalledTimes(1);
+        expect(await run(asA, 10)).toBe('backoff');
+        expect(await run(asB, 10)).toBe('backoff');
+        expect(await run(asA, 30)).toBe('web_audit'); // A's wait is over
+        expect(await run(asB, 30)).toBe('backoff'); // B's is not (31)
+        expect(await run(asB, 31)).toBe('web_audit');
+        expect(openerA).toHaveBeenCalledTimes(2);
+        expect(openerB).toHaveBeenCalledTimes(2);
+    });
+
+    it('a cancelled run starts no claim, whatever the throttle says', async () => {
+        const opener = outcomeOpener(['error']);
+        const deps = { ...depsFor(opener), isCancelled: () => true };
+        expect(await run(deps, 0)).toBe('cancelled');
+        expect(opener).not.toHaveBeenCalled();
+    });
+
+    it('a wait further away than the longest one is a clock that moved back: it does not block', async () => {
+        const opener = outcomeOpener(['error']);
+        const deps = depsFor(opener);
+        expect(await run(deps, 100_000)).toBe('web_audit'); // not before 100_030
+        expect(await run(deps, 0)).toBe('web_audit'); // the clock went back by a day
+        expect(opener).toHaveBeenCalledTimes(2);
+    });
+
+    it('the throttle never delays an invite', async () => {
+        mockStore.set(KEYS.split, SPLIT);
+        const opener = outcomeOpener(['error']);
+        const deps = depsFor(opener);
+        // The audit fails first (nothing stored under these keys), then an invite shows up: the wait is the audit's only.
+        expect(await run({ ...deps, keys: { split: 'unused_a', challenge: 'unused_b' } }, 0)).toBe('web_audit');
+        expect(await run(deps, 1)).toBe('invite');
     });
 });

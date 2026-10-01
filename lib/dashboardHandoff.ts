@@ -37,6 +37,15 @@
 //  * Nothing starts once the effect that asked is gone (Home lost focus, the
 //    account changed), and a run that finds another run pushed an invite while it
 //    was reading storage stands down, so two overlapping runs open one thing.
+//  * Running on every focus must not hammer claim_web_audit (20 claims an hour
+//    per caller on the server), so a failed audit attempt backs the next one
+//    off, per account: 30 s, 60 s, 120 s, 240 s, 480 s, then 600 s, measured from
+//    when the failed attempt BEGAN, with no timer (the first focus after it has
+//    elapsed retries). At most about 10 attempts an hour. A claim already in
+//    flight (`busy`) and a signed-out account made no claim, so they neither
+//    count nor extend the wait; success, "nothing pending" and "not found" reset
+//    it. The state is per account, not per code: this module never sees the
+//    audit code (consumePendingWebAudit reads its own key).
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -59,11 +68,23 @@ export interface DashboardHandoffDeps {
         /** Push the join screen. Synchronous: the offer is remembered the moment it returns. */
         split: (code: string) => void;
         challenge: (code: string) => void;
-        /** The existing web-audit claim and handoff. Reads its own pending code. */
-        webAudit: () => Promise<void> | void;
+        /**
+         * The existing web-audit claim and handoff. Reads its own pending code.
+         * It hands back consumePendingWebAudit's outcome so the throttle can tell
+         * a failed attempt from one that made no claim; nothing returned counts
+         * as a success. Throwing counts as a failure.
+         */
+        webAudit: () => Promise<AuditAttempt | void> | AuditAttempt | void;
     };
     /** True once the effect that started this run is gone. Checked before anything is started. */
     isCancelled?: () => boolean;
+    /** The clock the audit throttle reads. Defaults to Date.now. */
+    now?: () => number;
+}
+
+/** The part of lib/webAudit's ConsumeOutcome the throttle reads (matched by kind, so no import). */
+export interface AuditAttempt {
+    kind: string;
 }
 
 export type DashboardHandoffOutcome =
@@ -71,6 +92,8 @@ export type DashboardHandoffOutcome =
     | { kind: 'invite'; invite: HandoffInvite; code: string }
     /** No stored invite is left to offer: the web-audit claim ran (it decides for itself). */
     | { kind: 'web_audit' }
+    /** The last audit attempt failed and its wait has not elapsed: no claim was started. */
+    | { kind: 'backoff' }
     /** The effect was cleaned up, or another run pushed an invite meanwhile. Nothing started. */
     | { kind: 'cancelled' }
     /** Storage could not be read, or the push threw. Nothing was erased or remembered. */
@@ -82,26 +105,46 @@ let invitesPushed = 0;
 
 const offerId = (userId: string, invite: HandoffInvite) => `${userId}|${invite}`;
 
+// userId -> consecutive failed audit attempts, and the earliest time the next one may begin.
+const auditBackoff = new Map<string, { failures: number; notBefore: number }>();
+const BACKOFF_STEPS_MS = [30_000, 60_000, 120_000, 240_000, 480_000];
+const BACKOFF_CAP_MS = 600_000;
+const backoffAfter = (failures: number) => BACKOFF_STEPS_MS[failures - 1] ?? BACKOFF_CAP_MS;
+
+// consumePendingWebAudit outcomes, by what they say about the attempt.
+// - made no claim: another claim is running, or nobody is signed in (no server call at all)
+const NO_CLAIM_MADE = new Set(['busy', 'signed_out']);
+// - the claim failed and trying again soon would only spend the hourly limit
+//   (account_changed made the call, but its answer was for a different account)
+const FAILED = new Set(['error', 'rate_limited', 'account_changed']);
+// - everything else ends the wait: none (nothing pending), opened, already_opened,
+//   not_found (terminal: the code is cleared)
+
 /** Test hook: a cold start. */
 export function __resetDashboardHandoffState(): void {
     offeredThisSession.clear();
+    auditBackoff.clear();
     invitesPushed = 0;
 }
 
 /**
  * The `open` callback for consumePendingWebAudit. The claim is a network round
  * trip, so it can land after Home lost focus or the account changed; navigating
- * then would push Money Scan over whatever the person is looking at. Throwing
- * (not returning) is the contract lib/webAudit relies on: a thrown `open` is an
- * error, the code is NOT marked as handed over, and the pending code survives
- * for the next run (app/web-audit/[code].tsx does the same).
+ * then would push Money Scan over whatever the person is looking at. `canOpen`
+ * must judge LIVE state at the moment of navigation (is Home focused right now,
+ * is this still the same onboarded account), not the closure of the run that
+ * started the claim: a claim started before a quick blur and refocus lands into a
+ * Home that is focused again and must open. Throwing (not returning) when it
+ * cannot is the contract lib/webAudit relies on: a thrown `open` is an error, the
+ * code is NOT marked as handed over, and the pending code survives for a later
+ * run (app/web-audit/[code].tsx does the same).
  */
 export function guardWebAuditOpen<Audit>(
-    isCancelled: () => boolean,
+    canOpen: () => boolean,
     open: (audit: Audit) => void | Promise<void>,
 ): (audit: Audit) => void | Promise<void> {
     return (audit) => {
-        if (isCancelled()) throw new Error('dashboard handoff is no longer current');
+        if (!canOpen()) throw new Error('dashboard is not focused for this account');
         return open(audit);
     };
 }
@@ -145,10 +188,29 @@ export async function runDashboardHandoff(deps: DashboardHandoffDeps): Promise<D
         return { kind: 'invite', ...next };
     }
 
+    const now = deps.now ?? Date.now;
+    const startedAt = now();
+    const gate = auditBackoff.get(deps.userId);
+    // (A wait further away than the longest one can only be a clock that moved back.)
+    if (gate && startedAt < gate.notBefore && gate.notBefore - startedAt <= BACKOFF_CAP_MS) {
+        return { kind: 'backoff' };
+    }
+
+    let attempt: AuditAttempt | void = undefined;
+    let threw = false;
     try {
-        await deps.open.webAudit();
+        attempt = await deps.open.webAudit();
     } catch {
-        /* a missed handoff is retried on the next run */
+        threw = true; // a missed handoff is retried once the wait has elapsed
+    }
+
+    const kind = attempt?.kind;
+    if (kind !== undefined && NO_CLAIM_MADE.has(kind)) return { kind: 'web_audit' };
+    if (threw || (kind !== undefined && FAILED.has(kind))) {
+        const failures = (auditBackoff.get(deps.userId)?.failures ?? 0) + 1;
+        auditBackoff.set(deps.userId, { failures, notBefore: startedAt + backoffAfter(failures) });
+    } else {
+        auditBackoff.delete(deps.userId);
     }
     return { kind: 'web_audit' };
 }

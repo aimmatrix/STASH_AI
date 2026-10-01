@@ -48,19 +48,33 @@ describe('the dashboard hands everything to lib/dashboardHandoff and erases no i
         expect(dash).toMatch(/import \{[^}]*\buseFocusEffect\b[^}]*\} from '@react-navigation\/native'/);
         expect(effect).toContain('useFocusEffect(useCallback(() => {');
         // Losing focus (or a deps change) runs the cleanup that cancels the run.
-        expect(effect).toContain('return () => { cancelled = true; };');
+        expect(effect).toMatch(/return \(\) => \{\s*cancelled = true;/);
         expect(effect).toContain('isCancelled: () => cancelled');
     });
 
-    it('hands the account to the module: offers are remembered per account', () => {
+    it('hands the account to the module: offers and the audit throttle are kept per account', () => {
         expect(effect).toContain('userId: realUserId,');
     });
 
-    it('guards the web-audit navigation: a claim that lands after blur throws instead of navigating', () => {
+    it('judges the claim where it LANDS: the guard reads a live ref, never the starting run\'s flag', () => {
         expect(count(dash, 'guardWebAuditOpen(')).toBe(1);
         expect(effect).toMatch(
-            /consumePendingWebAudit\(\{\s*open: guardWebAuditOpen\(\(\) => cancelled, \(audit\) => openWebAuditInMoneyScan\(audit, 'push'\)\),\s*\}\)/,
+            /consumePendingWebAudit\(\{\s*open: guardWebAuditOpen\(\s*\(\) => handoffLiveAccountRef\.current === realUserId,\s*\(audit\) => openWebAuditInMoneyScan\(audit, 'push'\),\s*\),\s*\}\)/,
         );
+        // The ref: declared with the effect, set when the focus effect runs for an
+        // eligible account (after its early return), cleared by the cleanup.
+        expect(effect).toContain('const handoffLiveAccountRef = useRef<string | null>(null);');
+        const setAt = effect.indexOf('handoffLiveAccountRef.current = realUserId;');
+        expect(setAt).toBeGreaterThan(effect.indexOf('if (!realUserId || hasCompletedOnboarding !== true) return;'));
+        expect(setAt).toBeLessThan(effect.indexOf('runDashboardHandoff('));
+        expect(effect).toMatch(/handoffLiveAccountRef\.current = null;\s*\};/);
+        // The per-run flag stays for "before starting" only; it is not the guard.
+        expect(effect).not.toMatch(/guardWebAuditOpen\(\s*\(\) => cancelled/);
+    });
+
+    it('hands the claim outcome back to the module (it backs off a failed attempt) and keeps the not-found alert', () => {
+        expect(effect).toContain("outcome.kind === 'not_found'");
+        expect(effect).toMatch(/\n\s*return outcome;\n/);
     });
 
     it('never removes an invite key: the join screen does that once the invite is handled', () => {
@@ -135,6 +149,19 @@ describe('lib/dashboardHandoff.ts cannot erase a key, and stays free of the heav
         expect(firstCheck).toBeGreaterThan(-1);
         expect(remember).toBeGreaterThan(push);
         expect(code.slice(firstCheck, remember).includes('await')).toBe(false);
+    });
+
+    it('throttles the audit per account on an injectable clock, and only the audit', () => {
+        expect(code).toContain('const now = deps.now ?? Date.now;');
+        expect(code).toContain('const BACKOFF_STEPS_MS = [30_000, 60_000, 120_000, 240_000, 480_000];');
+        expect(code).toContain('const BACKOFF_CAP_MS = 600_000;');
+        expect(code).toContain("const NO_CLAIM_MADE = new Set(['busy', 'signed_out']);");
+        expect(code).toContain("const FAILED = new Set(['error', 'rate_limited', 'account_changed']);");
+        expect(code).toContain('auditBackoff.get(deps.userId)');
+        // After the invite branch has returned: an invite is never delayed.
+        expect(code.indexOf('auditBackoff.get(deps.userId)')).toBeGreaterThan(code.indexOf('deps.open[next.invite](next.code)'));
+        // No timers: the first focus after the wait retries.
+        expect(code).not.toMatch(/setTimeout|setInterval/);
     });
 
     it('scopes the memory to the account and to the offered code, and has no "held" outcome', () => {
