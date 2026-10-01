@@ -74,7 +74,7 @@ import { SubscriptionBilledModal } from '../../components/SubscriptionBilledModa
 import { SubscriptionToast } from '../../components/SubscriptionToast';
 import { dashboardTutorialSeenKey } from '../../lib/dashboardFirstVisit';
 import { PENDING_CHALLENGE_INVITE_KEY } from '../join-challenge/[code]';
-import { runDashboardHandoff } from '../../lib/dashboardHandoff';
+import { guardWebAuditOpen, runDashboardHandoff } from '../../lib/dashboardHandoff';
 import { consumePendingWebAudit } from '../../lib/webAudit';
 import { openWebAuditInMoneyScan } from '../../lib/webAuditNavigation';
 import { PENDING_SPLIT_INVITE_KEY } from '../join-split/[code]';
@@ -700,41 +700,45 @@ export default function DashboardScreen() {
   // onboarding has just finished). Three effects racing used to push Money Scan
   // over a join screen after the invite key was already erased. Now an invite
   // key is never removed here: it stays until its own join screen has handled
-  // it, and the audit waits until no invite is stored.
+  // it, and each invite is offered once per session, so backing out of one (or
+  // declining it) lets the next destination open the next time Home is focused.
   // Gated on an ONBOARDED real account, because this screen can mount for a
   // moment before the auth guard sends a half-onboarded user back to onboarding,
-  // and nothing may open over onboarding (an invite pushed then is latched for
-  // the session). After onboarding completes, its replace('/(tabs)') mounts this
-  // screen, so this is also "the moment onboarding is done". With nothing
-  // pending it reads three storage keys and stops; a claim already running (the
-  // /web-audit/<code> route) wins, and a code already handed to Money Scan this
-  // session is not handed over again (the pending code stays until Money Scan
-  // has loaded it), so nothing opens twice or loops when this effect re-runs.
-  // Keyed on the id and the flag, never the user object.
+  // and nothing may open over onboarding. After onboarding completes, its
+  // replace('/(tabs)') mounts this screen, so this is also "the moment
+  // onboarding is done". With nothing pending it reads three storage keys and
+  // stops; a claim already running (the /web-audit/<code> route) wins, and a
+  // code already handed to Money Scan this session is not handed over again (the
+  // pending code stays until Money Scan has loaded it), so nothing opens twice
+  // or loops when this runs again. Losing focus cancels the run: nothing starts
+  // after it, and a claim that lands late throws instead of navigating, which
+  // keeps the pending code. Keyed on the id and the flag, never the user object.
   const realUserId = user && user.is_anonymous !== true ? user.id : null;
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     if (!realUserId || hasCompletedOnboarding !== true) return;
     let cancelled = false;
     void runDashboardHandoff({
+      userId: realUserId,
       keys: { split: PENDING_SPLIT_INVITE_KEY, challenge: PENDING_CHALLENGE_INVITE_KEY },
       open: {
         split: (code) => router.push(`/join-split/${code}` as Href),
         challenge: (code) => router.push(`/join-challenge/${code}` as Href),
-        webAudit: () => consumePendingWebAudit({ open: (audit) => openWebAuditInMoneyScan(audit, 'push') })
-          .then((outcome) => {
-            // A mistyped or expired code was the student's own input: say so once.
-            if (outcome.kind === 'not_found') {
-              Alert.alert(
-                translateUiString("We couldn't find that money check"),
-                translateUiString('It may have expired (they last 7 days), or the link was cut short. Run it again at stashai.co.uk.'),
-              );
-            }
-          }),
+        webAudit: () => consumePendingWebAudit({
+          open: guardWebAuditOpen(() => cancelled, (audit) => openWebAuditInMoneyScan(audit, 'push')),
+        }).then((outcome) => {
+          // A mistyped or expired code was the student's own input: say so once.
+          if (outcome.kind === 'not_found') {
+            Alert.alert(
+              translateUiString("We couldn't find that money check"),
+              translateUiString('It may have expired (they last 7 days), or the link was cut short. Run it again at stashai.co.uk.'),
+            );
+          }
+        }),
       },
       isCancelled: () => cancelled,
-    }).catch(() => { /* a missed handoff is retried on the next launch */ });
+    }).catch(() => { /* a missed handoff is retried the next time Home is focused */ });
     return () => { cancelled = true; };
-  }, [realUserId, hasCompletedOnboarding, router]);
+  }, [realUserId, hasCompletedOnboarding, router]));
 
   // Cold-start hydration — render last-known cashflow/net-worth from
   // AsyncStorage immediately (if within 24h) so a fresh app launch doesn't

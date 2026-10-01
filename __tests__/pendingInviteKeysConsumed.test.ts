@@ -74,21 +74,23 @@ describe('pending invite keys', () => {
 
 // The dashboard can mount for a moment before the auth guard sends a
 // half-onboarded account back to onboarding. An invite pushed then (over a screen
-// about to be replaced) is spent for the session by the latch in
+// about to be replaced) is remembered as offered for the session by
 // lib/dashboardHandoff.ts, so the one handoff effect must hold until the account
 // is an onboarded, real one, exactly like the web-audit claim it now shares an
-// effect with. It must also never remove an invite key: the join screen clears it
-// once the invite is handled (see dashboardHandoffWiring.test.ts).
+// effect with. It runs on focus (so a destination that waited opens when Home is
+// back) and must never remove an invite key: the join screen clears it once the
+// invite is handled (see dashboardHandoffWiring.test.ts).
 describe('the dashboard handoff effect', () => {
     const dashboard = fs.readFileSync(path.join(APP_DIR, '(tabs)', 'index.tsx'), 'utf8');
     const callAt = dashboard.indexOf('runDashboardHandoff({');
-    const effectStart = dashboard.lastIndexOf('useEffect(() => {', callAt);
+    const effectStart = dashboard.lastIndexOf('useFocusEffect(useCallback(() => {', callAt);
     const depsEnd = dashboard.indexOf('}, [', callAt);
-    const effect = dashboard.slice(effectStart, dashboard.indexOf(']);', depsEnd) + 3);
+    const effect = dashboard.slice(effectStart, dashboard.indexOf(']));', depsEnd) + 4);
     const beforeCall = effect.slice(0, effect.indexOf('runDashboardHandoff({'));
 
     it('finds the effect and the invites it hands over', () => {
         expect(callAt).toBeGreaterThan(-1);
+        expect(effectStart).toBeGreaterThan(-1);
         expect(effect).toContain('/join-split/');
         expect(effect).toContain('/join-challenge/');
         expect(effect).toContain('PENDING_SPLIT_INVITE_KEY');
@@ -101,7 +103,7 @@ describe('the dashboard handoff effect', () => {
     });
 
     it('is keyed on the account id and onboarding flag, never the user object', () => {
-        expect(effect).toContain('}, [realUserId, hasCompletedOnboarding, router]);');
+        expect(effect).toContain('}, [realUserId, hasCompletedOnboarding, router]));');
         expect(effect).not.toContain('user?.id');
         expect(effect).not.toMatch(/\[\s*user\s*[,\]]/);
     });

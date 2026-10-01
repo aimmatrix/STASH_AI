@@ -3,15 +3,20 @@
  *
  * Which ONE thing Home opens for an account that was handed something while it
  * was signed out (lib/dashboardHandoff.ts): a split invite, a challenge invite
- * or a website money check. The bug these pin: with a split invite AND a web
- * audit pending when onboarding finished, three independent effects raced, the
- * invite key was erased before its join screen had handled it, and Money Scan
- * could land on top of the join screen, so closing it lost the invite for good.
+ * or a website money check. Home runs it on every focus. The bugs these pin:
+ *
+ *  1. with a split invite AND a web audit pending when onboarding finished, three
+ *     independent effects raced, the invite key was erased before its join screen
+ *     had handled it, and Money Scan could land on top of the join screen, so
+ *     closing it lost the invite for good;
+ *  2. holding the audit for as long as an invite key was stored starved it when
+ *     the person backed out of the join screen (the key stays) or declined it
+ *     (the key is cleared but nothing re-ran), and audit codes expire in 7 days.
  *
  * Storage is a real in-memory map (shared by every module copy, so a cold start
  * under jest.isolateModules still sees what the last session left stored).
- * supabase and analytics are faked for the one integration test that runs the
- * real consumePendingWebAudit behind the web-audit opener.
+ * supabase and analytics are faked for the integration tests that run the real
+ * consumePendingWebAudit behind the web-audit opener.
  */
 
 const mockStore = new Map<string, string>();
@@ -33,6 +38,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
     INVITE_PRIORITY,
     __resetDashboardHandoffState,
+    guardWebAuditOpen,
     runDashboardHandoff,
     type DashboardHandoffDeps,
 } from '../lib/dashboardHandoff';
@@ -46,11 +52,19 @@ const KEYS = { split: 'test_pending_split', challenge: 'test_pending_challenge' 
 const SPLIT = 'SPLIT123';
 const CHALLENGE = 'CHAL4567';
 const AUDIT = 'ABCDE23456';
+const USER_A = 'user-a';
+const USER_B = 'user-b';
 
-function makeDeps(overrides: Partial<DashboardHandoffDeps['open']> = {}): DashboardHandoffDeps & {
+type TestDeps = DashboardHandoffDeps & {
     open: { split: jest.Mock; challenge: jest.Mock; webAudit: jest.Mock };
-} {
+};
+
+function makeDeps(
+    overrides: Partial<DashboardHandoffDeps['open']> = {},
+    extra: Partial<Omit<DashboardHandoffDeps, 'open'>> = {},
+): TestDeps {
     return {
+        userId: USER_A,
         keys: KEYS,
         open: {
             split: jest.fn(),
@@ -58,6 +72,7 @@ function makeDeps(overrides: Partial<DashboardHandoffDeps['open']> = {}): Dashbo
             webAudit: jest.fn(async () => {}),
             ...overrides,
         } as { split: jest.Mock; challenge: jest.Mock; webAudit: jest.Mock },
+        ...extra,
     };
 }
 
@@ -65,6 +80,8 @@ function makeDeps(overrides: Partial<DashboardHandoffDeps['open']> = {}): Dashbo
 function joinScreenHandled(invite: 'split' | 'challenge') {
     mockStore.delete(KEYS[invite]);
 }
+
+const flushIo = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 beforeEach(() => {
     mockStore.clear();
@@ -123,80 +140,120 @@ describe('one destination per run, in a fixed order', () => {
         expect(both.open.split).toHaveBeenCalledWith(SPLIT);
         expect(both.open.challenge).not.toHaveBeenCalled();
     });
+});
 
-    it('with all three pending, hands them over one at a time as each is handled', async () => {
+describe('backing out or declining lets the next destination open on the next run', () => {
+    it('Back out of a split (its key stays stored): the next run opens the audit and does not re-push the split', async () => {
+        mockStore.set(KEYS.split, SPLIT);
+        mockStore.set(PENDING_WEB_AUDIT_KEY, AUDIT);
+        const deps = makeDeps();
+
+        expect((await runDashboardHandoff(deps)).kind).toBe('invite');
+        // Back to Home: the split screen was dismissed without a decision.
+        expect(mockStore.get(KEYS.split)).toBe(SPLIT);
+        expect(await runDashboardHandoff(deps)).toEqual({ kind: 'web_audit' });
+
+        expect(deps.open.split).toHaveBeenCalledTimes(1);
+        expect(deps.open.webAudit).toHaveBeenCalledTimes(1);
+        expect(mockStore.get(KEYS.split)).toBe(SPLIT);
+    });
+
+    it('declining a split (its key is cleared): the next run opens the audit', async () => {
+        mockStore.set(KEYS.split, SPLIT);
+        mockStore.set(PENDING_WEB_AUDIT_KEY, AUDIT);
+        const deps = makeDeps();
+
+        expect((await runDashboardHandoff(deps)).kind).toBe('invite');
+        joinScreenHandled('split');
+        expect(await runDashboardHandoff(deps)).toEqual({ kind: 'web_audit' });
+
+        expect(deps.open.split).toHaveBeenCalledTimes(1);
+        expect(deps.open.webAudit).toHaveBeenCalledTimes(1);
+    });
+
+    it('split and challenge both stored, Back each time: split, then challenge, then the audit across runs', async () => {
         mockStore.set(KEYS.split, SPLIT);
         mockStore.set(KEYS.challenge, CHALLENGE);
         mockStore.set(PENDING_WEB_AUDIT_KEY, AUDIT);
         const deps = makeDeps();
         const opened = () => [deps.open.split, deps.open.challenge, deps.open.webAudit].map((fn) => fn.mock.calls.length);
 
-        // 1. the split invite, alone.
-        expect((await runDashboardHandoff(deps)).kind).toBe('invite');
+        expect(await runDashboardHandoff(deps)).toEqual({ kind: 'invite', invite: 'split', code: SPLIT });
         expect(opened()).toEqual([1, 0, 0]);
 
-        // The split screen is still up (its key is still stored): nothing else is pushed over it.
-        expect(await runDashboardHandoff(deps)).toEqual({ kind: 'held', invite: 'split', code: SPLIT });
-        expect(opened()).toEqual([1, 0, 0]);
-
-        // 2. split handled and dismissed: the challenge is next.
-        joinScreenHandled('split');
         expect(await runDashboardHandoff(deps)).toEqual({ kind: 'invite', invite: 'challenge', code: CHALLENGE });
         expect(opened()).toEqual([1, 1, 0]);
 
-        // The challenge screen is up now: the audit still waits.
-        expect(await runDashboardHandoff(deps)).toEqual({ kind: 'held', invite: 'challenge', code: CHALLENGE });
-        expect(opened()).toEqual([1, 1, 0]);
-
-        // 3. both handled: only now the web audit, and its pending code was never dropped.
-        joinScreenHandled('challenge');
         expect(await runDashboardHandoff(deps)).toEqual({ kind: 'web_audit' });
         expect(opened()).toEqual([1, 1, 1]);
+
+        // Every later focus leaves both invites alone, and nothing was erased.
+        await runDashboardHandoff(deps);
+        await runDashboardHandoff(deps);
+        expect(opened()).toEqual([1, 1, 3]);
+        expect(mockStore.get(KEYS.split)).toBe(SPLIT);
+        expect(mockStore.get(KEYS.challenge)).toBe(CHALLENGE);
         expect(mockStore.get(PENDING_WEB_AUDIT_KEY)).toBe(AUDIT);
     });
 
-    it('holds the web audit while ANY invite is stored, even one pushed earlier this session', async () => {
+    it('split accepted (key cleared), challenge declined (key cleared), then the audit', async () => {
         mockStore.set(KEYS.split, SPLIT);
-        mockStore.set(PENDING_WEB_AUDIT_KEY, AUDIT);
+        mockStore.set(KEYS.challenge, CHALLENGE);
         const deps = makeDeps();
-        await runDashboardHandoff(deps);
-        // The person backed out of the join screen without deciding: the key is still stored.
-        for (let i = 0; i < 3; i += 1) {
-            expect((await runDashboardHandoff(deps)).kind).toBe('held');
-        }
-        expect(deps.open.webAudit).not.toHaveBeenCalled();
+
+        expect((await runDashboardHandoff(deps)).kind).toBe('invite');
+        joinScreenHandled('split');
+        expect(await runDashboardHandoff(deps)).toEqual({ kind: 'invite', invite: 'challenge', code: CHALLENGE });
+        joinScreenHandled('challenge');
+        expect(await runDashboardHandoff(deps)).toEqual({ kind: 'web_audit' });
+        expect(deps.open.split).toHaveBeenCalledTimes(1);
+        expect(deps.open.challenge).toHaveBeenCalledTimes(1);
     });
 });
 
-describe('the session latch', () => {
-    it('does not push the same stored code twice when the effect re-runs or Home remounts', async () => {
+describe('each invite is offered once per session', () => {
+    it('does not push the same stored code twice when Home is focused again or remounts', async () => {
         mockStore.set(KEYS.split, SPLIT);
         const deps = makeDeps();
 
         const outcomes = [];
         for (let i = 0; i < 4; i += 1) outcomes.push((await runDashboardHandoff(deps)).kind);
 
-        expect(outcomes).toEqual(['invite', 'held', 'held', 'held']);
+        expect(outcomes).toEqual(['invite', 'web_audit', 'web_audit', 'web_audit']);
         expect(deps.open.split).toHaveBeenCalledTimes(1);
     });
 
-    it('does not push it twice from two overlapping runs', async () => {
+    it('does not push it twice from two overlapping runs, and the second never opens the audit over it', async () => {
         mockStore.set(KEYS.split, SPLIT);
+        mockStore.set(PENDING_WEB_AUDIT_KEY, AUDIT);
         const deps = makeDeps();
 
         const outcomes = await Promise.all([runDashboardHandoff(deps), runDashboardHandoff(deps)]);
 
-        expect(outcomes.map((o) => o.kind).sort()).toEqual(['held', 'invite']);
+        expect(outcomes.map((o) => o.kind).sort()).toEqual(['cancelled', 'invite']);
         expect(deps.open.split).toHaveBeenCalledTimes(1);
+        expect(deps.open.challenge).not.toHaveBeenCalled();
+        expect(deps.open.webAudit).not.toHaveBeenCalled();
     });
 
-    it('redeems a code that is still pending on the NEXT cold start (fresh module state)', async () => {
+    it('overlapping runs with a second invite waiting still open only one', async () => {
+        mockStore.set(KEYS.split, SPLIT);
+        mockStore.set(KEYS.challenge, CHALLENGE);
+        const deps = makeDeps();
+
+        await Promise.all([runDashboardHandoff(deps), runDashboardHandoff(deps)]);
+
+        expect(deps.open.split).toHaveBeenCalledTimes(1);
+        expect(deps.open.challenge).not.toHaveBeenCalled();
+    });
+
+    it('offers a code that is still stored on the NEXT cold start again (fresh module state), once', async () => {
         mockStore.set(KEYS.split, SPLIT);
         const first = makeDeps();
         await runDashboardHandoff(first);
         expect(first.open.split).toHaveBeenCalledTimes(1);
-        // Same process: latched.
-        expect((await runDashboardHandoff(first)).kind).toBe('held');
+        // Same process: offered already.
+        expect((await runDashboardHandoff(first)).kind).toBe('web_audit');
         expect(first.open.split).toHaveBeenCalledTimes(1);
 
         // The app was killed before the invite was handled: nothing was erased.
@@ -209,9 +266,11 @@ describe('the session latch', () => {
         const second = makeDeps();
         expect(await coldStart.runDashboardHandoff(second)).toEqual({ kind: 'invite', invite: 'split', code: SPLIT });
         expect(second.open.split).toHaveBeenCalledWith(SPLIT);
+        expect((await coldStart.runDashboardHandoff(second)).kind).toBe('web_audit');
+        expect(second.open.split).toHaveBeenCalledTimes(1);
     });
 
-    it('is only set once the push returned: a push that throws is retried, not lost', async () => {
+    it('is remembered only after the push returned: a push that throws is retried, not lost', async () => {
         mockStore.set(KEYS.split, SPLIT);
         const failing = makeDeps({ split: jest.fn(() => { throw new Error('router not ready'); }) });
         expect(await runDashboardHandoff(failing)).toEqual({ kind: 'error' });
@@ -222,15 +281,107 @@ describe('the session latch', () => {
         expect(working.open.split).toHaveBeenCalledTimes(1);
     });
 
-    it('a cancelled run pushes nothing and latches nothing: the next run still redeems the code', async () => {
+    it('a cancelled run pushes nothing and remembers nothing: the next run still offers the code', async () => {
         mockStore.set(KEYS.split, SPLIT);
-        const cancelled = { ...makeDeps(), isCancelled: () => true };
+        const cancelled = makeDeps({}, { isCancelled: () => true });
         expect(await runDashboardHandoff(cancelled)).toEqual({ kind: 'cancelled' });
         expect(cancelled.open.split).not.toHaveBeenCalled();
 
         const next = makeDeps();
         expect((await runDashboardHandoff(next)).kind).toBe('invite');
         expect(next.open.split).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('the memory is per account and per outstanding code', () => {
+    it('account A offered a code, account B signs in with it still stored: B is offered it', async () => {
+        mockStore.set(KEYS.split, SPLIT);
+        const asA = makeDeps();
+        await runDashboardHandoff(asA);
+        expect((await runDashboardHandoff(asA)).kind).toBe('web_audit');
+
+        const asB = makeDeps({}, { userId: USER_B });
+        expect(await runDashboardHandoff(asB)).toEqual({ kind: 'invite', invite: 'split', code: SPLIT });
+        expect(asB.open.split).toHaveBeenCalledWith(SPLIT);
+        expect((await runDashboardHandoff(asB)).kind).toBe('web_audit');
+
+        // And A, signing back in, is not offered it a second time.
+        expect((await runDashboardHandoff(asA)).kind).toBe('web_audit');
+        expect(asA.open.split).toHaveBeenCalledTimes(1);
+    });
+
+    it('a different code stored for the same kind is offered fresh', async () => {
+        mockStore.set(KEYS.split, 'FIRST111');
+        const deps = makeDeps();
+        await runDashboardHandoff(deps);
+        mockStore.set(KEYS.split, 'SECOND22');
+
+        expect(await runDashboardHandoff(deps)).toEqual({ kind: 'invite', invite: 'split', code: 'SECOND22' });
+        expect(deps.open.split.mock.calls).toEqual([['FIRST111'], ['SECOND22']]);
+    });
+
+    it('a key that disappears drops the entry, so the same code stashed again is offered again', async () => {
+        mockStore.set(KEYS.split, SPLIT);
+        const deps = makeDeps();
+        await runDashboardHandoff(deps);
+        joinScreenHandled('split');
+        expect((await runDashboardHandoff(deps)).kind).toBe('web_audit');
+
+        mockStore.set(KEYS.split, SPLIT); // the same link opened signed out again
+        expect(await runDashboardHandoff(deps)).toEqual({ kind: 'invite', invite: 'split', code: SPLIT });
+        expect(deps.open.split).toHaveBeenCalledTimes(2);
+    });
+
+    it('splits and challenges are remembered separately, even with the same code', async () => {
+        mockStore.set(KEYS.split, 'SAME1234');
+        mockStore.set(KEYS.challenge, 'SAME1234');
+        const deps = makeDeps();
+        await runDashboardHandoff(deps);
+        await runDashboardHandoff(deps);
+        expect(deps.open.split).toHaveBeenCalledTimes(1);
+        expect(deps.open.challenge).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('nothing starts once the effect that asked is gone', () => {
+    it('a run cancelled before it starts opens no invite and no audit', async () => {
+        mockStore.set(KEYS.split, SPLIT);
+        const withInvite = makeDeps({}, { isCancelled: () => true });
+        expect(await runDashboardHandoff(withInvite)).toEqual({ kind: 'cancelled' });
+        expect(withInvite.open.split).not.toHaveBeenCalled();
+
+        mockStore.clear();
+        mockStore.set(PENDING_WEB_AUDIT_KEY, AUDIT);
+        const noInvite = makeDeps({}, { isCancelled: () => true });
+        expect(await runDashboardHandoff(noInvite)).toEqual({ kind: 'cancelled' });
+        expect(noInvite.open.webAudit).not.toHaveBeenCalled();
+    });
+
+    it('focus lost during the storage reads on the no-invite path: no audit claim is started', async () => {
+        mockStore.set(PENDING_WEB_AUDIT_KEY, AUDIT);
+        let blurred = false;
+        const deps = makeDeps({}, { isCancelled: () => blurred });
+        const getItem = AsyncStorage.getItem as jest.Mock;
+        const read = async (key: string) => { blurred = true; return mockStore.has(key) ? mockStore.get(key)! : null; };
+        getItem.mockImplementationOnce(read).mockImplementationOnce(read);
+
+        expect(await runDashboardHandoff(deps)).toEqual({ kind: 'cancelled' });
+        expect(deps.open.webAudit).not.toHaveBeenCalled();
+    });
+
+    it('focus lost during the storage reads with an invite waiting: it is not pushed or remembered', async () => {
+        mockStore.set(KEYS.split, SPLIT);
+        let blurred = false;
+        const deps = makeDeps({}, { isCancelled: () => blurred });
+        const getItem = AsyncStorage.getItem as jest.Mock;
+        const read = async (key: string) => { blurred = true; return mockStore.has(key) ? mockStore.get(key)! : null; };
+        getItem.mockImplementationOnce(read).mockImplementationOnce(read);
+
+        expect(await runDashboardHandoff(deps)).toEqual({ kind: 'cancelled' });
+        expect(deps.open.split).not.toHaveBeenCalled();
+
+        const later = makeDeps();
+        expect((await runDashboardHandoff(later)).kind).toBe('invite');
     });
 });
 
@@ -244,8 +395,9 @@ describe('invite keys are never removed by the dashboard path', () => {
         const deps = makeDeps();
         await runDashboardHandoff(deps);
         await runDashboardHandoff(deps);
-        await runDashboardHandoff({ ...makeDeps(), isCancelled: () => true });
-        await runDashboardHandoff(makeDeps({ split: jest.fn(() => { throw new Error('boom'); }) }));
+        await runDashboardHandoff(deps);
+        await runDashboardHandoff(makeDeps({}, { isCancelled: () => true }));
+        await runDashboardHandoff(makeDeps({ split: jest.fn(() => { throw new Error('boom'); }) }, { userId: USER_B }));
 
         expect(AsyncStorage.removeItem).not.toHaveBeenCalled();
         expect(AsyncStorage.setItem).not.toHaveBeenCalled();
@@ -283,15 +435,25 @@ describe('what is read from storage', () => {
         expect(deps.open.split).toHaveBeenCalledWith('AB12CD');
     });
 
-    it('does not cancel the web-audit claim: it was never cancellable and stays that way', async () => {
-        const deps = { ...makeDeps(), isCancelled: () => true };
-        expect(await runDashboardHandoff(deps)).toEqual({ kind: 'web_audit' });
-        expect(deps.open.webAudit).toHaveBeenCalledTimes(1);
-    });
-
-    it('a web-audit opener that throws is swallowed (a missed handoff is retried next launch)', async () => {
+    it('a web-audit opener that throws is swallowed (a missed handoff is retried next run)', async () => {
         const deps = makeDeps({ webAudit: jest.fn(async () => { throw new Error('claim blew up'); }) });
         await expect(runDashboardHandoff(deps)).resolves.toEqual({ kind: 'web_audit' });
+    });
+});
+
+describe('guardWebAuditOpen', () => {
+    it('navigates while the run is current, and throws instead of navigating once it is not', () => {
+        let cancelled = false;
+        const navigate = jest.fn();
+        const open = guardWebAuditOpen(() => cancelled, navigate);
+
+        open({ code: 'one' });
+        expect(navigate).toHaveBeenCalledTimes(1);
+        expect(navigate).toHaveBeenCalledWith({ code: 'one' });
+
+        cancelled = true;
+        expect(() => open({ code: 'two' })).toThrow();
+        expect(navigate).toHaveBeenCalledTimes(1);
     });
 });
 
@@ -301,35 +463,64 @@ describe('with the real web-audit claim behind the opener', () => {
         payload: { v: 1, analysis: { subscriptions: [], itemized_transactions: [] }, closing_balance: null, currency_code: 'GBP' },
         expires_at: '2026-10-07T12:00:00Z',
     };
+    const realSession = { data: { session: { user: { id: USER_A, is_anonymous: false } } } };
 
-    it('a pending split invite keeps Money Scan from opening, and the audit opens once the invite is handled', async () => {
-        supabase.auth.getSession.mockResolvedValue({ data: { session: { user: { id: 'u-real', is_anonymous: false } } } });
+    /** What the dashboard passes: the real claim, its navigation guarded by the focus flag. */
+    const dashboardAudit = (isCancelled: () => boolean, navigate: jest.Mock) => async () => {
+        await consumePendingWebAudit({ open: guardWebAuditOpen(isCancelled, navigate) });
+    };
+
+    beforeEach(() => {
+        supabase.auth.getSession.mockResolvedValue(realSession);
         supabase.rpc.mockResolvedValue({ data: OK_ROW, error: null });
-        const openMoneyScan = jest.fn();
+    });
 
+    it('Back out of a pending split: Money Scan opens on the next run, and the audit code stays until Money Scan loads it', async () => {
+        const navigate = jest.fn();
         mockStore.set(KEYS.split, SPLIT);
         mockStore.set(PENDING_WEB_AUDIT_KEY, AUDIT);
-        const deps = makeDeps({
-            webAudit: async () => { await consumePendingWebAudit({ open: openMoneyScan }); },
-        });
+        const deps = makeDeps({ webAudit: dashboardAudit(() => false, navigate) });
 
         // Onboarding has just finished with both pending: only the invite opens.
         expect((await runDashboardHandoff(deps)).kind).toBe('invite');
-        expect(deps.open.split).toHaveBeenCalledWith(SPLIT);
         expect(supabase.rpc).not.toHaveBeenCalled();
-        expect(openMoneyScan).not.toHaveBeenCalled();
-        expect(mockStore.get(PENDING_WEB_AUDIT_KEY)).toBe(AUDIT);
+        expect(navigate).not.toHaveBeenCalled();
 
-        // Money Scan cannot land over the join screen however often Home re-runs.
-        expect((await runDashboardHandoff(deps)).kind).toBe('held');
-        expect(openMoneyScan).not.toHaveBeenCalled();
-
-        // The invite was accepted: the join screen cleared its own key. The audit is next.
-        joinScreenHandled('split');
+        // Back to Home (the key stays): the audit is next, not starved until a cold start.
         expect((await runDashboardHandoff(deps)).kind).toBe('web_audit');
         expect(supabase.rpc).toHaveBeenCalledTimes(1);
-        expect(openMoneyScan).toHaveBeenCalledTimes(1);
-        // ...and its code stays until Money Scan has loaded it.
+        expect(navigate).toHaveBeenCalledTimes(1);
+        expect(deps.open.split).toHaveBeenCalledTimes(1);
+        expect(mockStore.get(PENDING_WEB_AUDIT_KEY)).toBe(AUDIT);
+        expect(mockStore.get(KEYS.split)).toBe(SPLIT);
+
+        // Focused again with Money Scan not yet settled: it is not opened a second time.
+        await runDashboardHandoff(deps);
+        expect(navigate).toHaveBeenCalledTimes(1);
+    });
+
+    it('a claim that lands after Home lost focus throws instead of navigating, and the pending code survives', async () => {
+        mockStore.set(PENDING_WEB_AUDIT_KEY, AUDIT);
+        let resolveClaim!: (value: unknown) => void;
+        supabase.rpc.mockReturnValueOnce(new Promise((resolve) => { resolveClaim = resolve; }));
+        let blurred = false;
+        const navigate = jest.fn();
+        const deps = makeDeps({ webAudit: dashboardAudit(() => blurred, navigate) }, { isCancelled: () => blurred });
+
+        const run = runDashboardHandoff(deps);
+        while (supabase.rpc.mock.calls.length === 0) await flushIo(); // the claim is in flight
+        blurred = true; // the person left Home while it was
+        resolveClaim({ data: OK_ROW, error: null });
+        expect(await run).toEqual({ kind: 'web_audit' });
+
+        expect(navigate).not.toHaveBeenCalled();
+        expect(mockStore.get(PENDING_WEB_AUDIT_KEY)).toBe(AUDIT);
+
+        // Back on Home: it is claimed and opened now (it was not marked as handed over).
+        const refocused = makeDeps({ webAudit: dashboardAudit(() => false, navigate) });
+        expect((await runDashboardHandoff(refocused)).kind).toBe('web_audit');
+        expect(supabase.rpc).toHaveBeenCalledTimes(2);
+        expect(navigate).toHaveBeenCalledTimes(1);
         expect(mockStore.get(PENDING_WEB_AUDIT_KEY)).toBe(AUDIT);
     });
 });

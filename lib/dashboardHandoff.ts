@@ -9,27 +9,34 @@
 // Money Scan could land on top of the join screen after the invite code was
 // already gone: closing the app from there lost the invite for good.
 //
-// Rules, all pinned in __tests__/dashboardHandoff.test.ts:
+// Home runs this every time it gains focus (not only on mount), so a destination
+// that had to wait is opened as soon as the person is back on Home. Rules, all
+// pinned in __tests__/dashboardHandoff.test.ts:
 //
 //  * One destination per run, in this order: split invite, challenge invite, web
 //    audit. A split carries a share somebody is waiting to be paid (and an unknown
 //    invite kind already defaults to split, lib/inviteLinks.inviteKindFromParam);
 //    the audit opens Money Scan, a long task, so it goes last.
 //  * An invite key is NEVER removed here. It stays stored until its own join
-//    screen has handled the invite (accepted, declined, already in, or the server
-//    says it does not exist), so an app kill or a replaced navigation loses
-//    nothing: the next cold start redeems it again. This module cannot remove a
-//    key (it has no way to), which is the point.
-//  * A session latch stops an invite from being pushed twice. It is module state,
-//    so a re-run or a remount in the same session leaves a code alone, while a
-//    code still stored on the NEXT cold start (fresh module state) is redeemed
-//    again. The latch is set only after the push returned without throwing.
-//  * The web audit waits for the invites: it never opens while an invite is
-//    stored, and nothing else is pushed while an invite already pushed this
-//    session is still stored (its screen may still be up). Its own pending code
-//    is not touched here; consumePendingWebAudit keeps that until Money Scan has
-//    loaded it. Once the invites are handled the audit opens on the next
-//    dashboard mount, not instantly.
+//    screen has handled it (accepted, declined, already in, or the server says it
+//    does not exist), so an app kill or a replaced navigation loses nothing: the
+//    next cold start offers it again. This module cannot remove a key (it has no
+//    way to), which is the point.
+//  * Each invite is OFFERED ONCE per session, per account. After its join screen
+//    has been shown, backing out of it (the key stays) does not hold the rest up:
+//    the next run skips it and moves on to the next invite, then the audit. The
+//    memory is module state keyed by account and invite kind, and holds the code
+//    that was offered; it only counts while the stored code is still that one, so
+//    a new or re-stashed code is offered fresh and another account is never
+//    blocked by this one. A fresh process starts empty, so a code still stored
+//    on the next cold start is offered again, once. It is set only after the
+//    push returned without throwing.
+//  * The web audit opens only when no stored invite is left to offer. Its own
+//    pending code is not touched here; consumePendingWebAudit keeps that until
+//    Money Scan has loaded it.
+//  * Nothing starts once the effect that asked is gone (Home lost focus, the
+//    account changed), and a run that finds another run pushed an invite while it
+//    was reading storage stands down, so two overlapping runs open one thing.
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -44,74 +51,104 @@ export const INVITE_PRIORITY: readonly HandoffInvite[] = ['split', 'challenge'];
 const INVITE_CODE_RE = /^[A-Za-z0-9]{1,32}$/;
 
 export interface DashboardHandoffDeps {
+    /** The real, onboarded account this run is for. Offers are remembered per account. */
+    userId: string;
     /** AsyncStorage key each invite waits under (the keys the join screens export). */
     keys: Record<HandoffInvite, string>;
     open: {
-        /** Push the join screen. Synchronous: the latch is set the moment it returns. */
+        /** Push the join screen. Synchronous: the offer is remembered the moment it returns. */
         split: (code: string) => void;
         challenge: (code: string) => void;
         /** The existing web-audit claim and handoff. Reads its own pending code. */
         webAudit: () => Promise<void> | void;
     };
-    /** True once the effect that started this run is gone. Checked before an invite is pushed. */
+    /** True once the effect that started this run is gone. Checked before anything is started. */
     isCancelled?: () => boolean;
 }
 
 export type DashboardHandoffOutcome =
     /** The join screen for this invite was pushed. */
     | { kind: 'invite'; invite: HandoffInvite; code: string }
-    /** An invite is already out this session and still stored: nothing else opens. */
-    | { kind: 'held'; invite: HandoffInvite; code: string }
-    /** No invite is stored: the web-audit claim ran (it decides for itself). */
+    /** No stored invite is left to offer: the web-audit claim ran (it decides for itself). */
     | { kind: 'web_audit' }
-    /** The effect was cleaned up before anything opened. Nothing was erased or latched. */
+    /** The effect was cleaned up, or another run pushed an invite meanwhile. Nothing started. */
     | { kind: 'cancelled' }
-    /** Storage could not be read, or the push threw. Nothing was erased or latched. */
+    /** Storage could not be read, or the push threw. Nothing was erased or remembered. */
     | { kind: 'error' };
 
-const pushedThisSession = new Set<string>();
+// `${userId}|${invite}` -> the code that was offered.
+const offeredThisSession = new Map<string, string>();
+let invitesPushed = 0;
 
-const latchId = (invite: HandoffInvite, code: string) => `${invite}:${code}`;
+const offerId = (userId: string, invite: HandoffInvite) => `${userId}|${invite}`;
 
 /** Test hook: a cold start. */
 export function __resetDashboardHandoffState(): void {
-    pushedThisSession.clear();
+    offeredThisSession.clear();
+    invitesPushed = 0;
+}
+
+/**
+ * The `open` callback for consumePendingWebAudit. The claim is a network round
+ * trip, so it can land after Home lost focus or the account changed; navigating
+ * then would push Money Scan over whatever the person is looking at. Throwing
+ * (not returning) is the contract lib/webAudit relies on: a thrown `open` is an
+ * error, the code is NOT marked as handed over, and the pending code survives
+ * for the next run (app/web-audit/[code].tsx does the same).
+ */
+export function guardWebAuditOpen<Audit>(
+    isCancelled: () => boolean,
+    open: (audit: Audit) => void | Promise<void>,
+): (audit: Audit) => void | Promise<void> {
+    return (audit) => {
+        if (isCancelled()) throw new Error('dashboard handoff is no longer current');
+        return open(audit);
+    };
 }
 
 export async function runDashboardHandoff(deps: DashboardHandoffDeps): Promise<DashboardHandoffOutcome> {
-    const waiting: { invite: HandoffInvite; code: string }[] = [];
+    const pushedAtStart = invitesPushed;
+    const stored: Partial<Record<HandoffInvite, string>> = {};
     try {
         for (const invite of INVITE_PRIORITY) {
-            const stored = await AsyncStorage.getItem(deps.keys[invite]);
-            if (typeof stored === 'string' && INVITE_CODE_RE.test(stored)) waiting.push({ invite, code: stored });
+            const value = await AsyncStorage.getItem(deps.keys[invite]);
+            if (typeof value === 'string' && INVITE_CODE_RE.test(value)) stored[invite] = value;
         }
     } catch {
         // Cannot tell whether an invite is waiting, so open nothing: the web
-        // audit must not guess its way past one. The next launch tries again.
+        // audit must not guess its way past one. The next run tries again.
         return { kind: 'error' };
     }
 
-    if (waiting.length === 0) {
-        try {
-            await deps.open.webAudit();
-        } catch {
-            /* a missed handoff is retried on the next launch */
-        }
-        return { kind: 'web_audit' };
-    }
-
-    // From here to the latch there is no await, so two overlapping runs cannot
+    // From here to the push there is no await, so two overlapping runs cannot
     // both push the same code.
-    const alreadyOut = waiting.find((entry) => pushedThisSession.has(latchId(entry.invite, entry.code)));
-    if (alreadyOut) return { kind: 'held', ...alreadyOut };
-
-    if (deps.isCancelled?.()) return { kind: 'cancelled' };
-    const next = waiting[0];
-    try {
-        deps.open[next.invite](next.code);
-    } catch {
-        return { kind: 'error' };
+    let next: { invite: HandoffInvite; code: string } | null = null;
+    for (const invite of INVITE_PRIORITY) {
+        const code = stored[invite];
+        const id = offerId(deps.userId, invite);
+        const offered = offeredThisSession.get(id);
+        // An offer only counts while that code is still the stored one.
+        if (offered !== undefined && offered !== code) offeredThisSession.delete(id);
+        if (!next && code !== undefined && offeredThisSession.get(id) !== code) next = { invite, code };
     }
-    pushedThisSession.add(latchId(next.invite, next.code));
-    return { kind: 'invite', ...next };
+
+    if (deps.isCancelled?.() || invitesPushed !== pushedAtStart) return { kind: 'cancelled' };
+
+    if (next) {
+        try {
+            deps.open[next.invite](next.code);
+        } catch {
+            return { kind: 'error' };
+        }
+        offeredThisSession.set(offerId(deps.userId, next.invite), next.code);
+        invitesPushed += 1;
+        return { kind: 'invite', ...next };
+    }
+
+    try {
+        await deps.open.webAudit();
+    } catch {
+        /* a missed handoff is retried on the next run */
+    }
+    return { kind: 'web_audit' };
 }

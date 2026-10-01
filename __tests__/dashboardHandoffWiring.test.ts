@@ -7,7 +7,8 @@
  * erased by the dashboard before its join screen has handled the invite (so a
  * killed app or a replaced navigation loses the invite for good), or a second
  * effect opening a destination next to the one the module chose (Money Scan
- * pushed over a join screen). The behaviour itself is in dashboardHandoff.test.ts.
+ * pushed over a join screen), or the run going back to mount-only so a Back-ed
+ * out invite starves the audit. The behaviour itself is in dashboardHandoff.test.ts.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -38,7 +39,28 @@ describe('the dashboard hands everything to lib/dashboardHandoff and erases no i
         expect(count(dash, 'runDashboardHandoff(')).toBe(1);
         expect(effect).toContain('runDashboardHandoff(');
         // The one effect between the realUserId declaration and the next section.
-        expect(count(effect, 'useEffect(() => {')).toBe(1);
+        expect(count(effect, 'useEffect(')).toBe(0);
+        expect(count(effect, 'useFocusEffect(')).toBe(1);
+    });
+
+    it('runs on FOCUS, not only on mount, so a destination that waited opens when Home is back', () => {
+        // @react-navigation/native's hook, the one this file already imports.
+        expect(dash).toMatch(/import \{[^}]*\buseFocusEffect\b[^}]*\} from '@react-navigation\/native'/);
+        expect(effect).toContain('useFocusEffect(useCallback(() => {');
+        // Losing focus (or a deps change) runs the cleanup that cancels the run.
+        expect(effect).toContain('return () => { cancelled = true; };');
+        expect(effect).toContain('isCancelled: () => cancelled');
+    });
+
+    it('hands the account to the module: offers are remembered per account', () => {
+        expect(effect).toContain('userId: realUserId,');
+    });
+
+    it('guards the web-audit navigation: a claim that lands after blur throws instead of navigating', () => {
+        expect(count(dash, 'guardWebAuditOpen(')).toBe(1);
+        expect(effect).toMatch(
+            /consumePendingWebAudit\(\{\s*open: guardWebAuditOpen\(\(\) => cancelled, \(audit\) => openWebAuditInMoneyScan\(audit, 'push'\)\),\s*\}\)/,
+        );
     });
 
     it('never removes an invite key: the join screen does that once the invite is handled', () => {
@@ -67,14 +89,9 @@ describe('the dashboard hands everything to lib/dashboardHandoff and erases no i
 
     it('keeps the guards: real onboarded account only, keyed on ids and flags, never the user object', () => {
         expect(effect).toContain('if (!realUserId || hasCompletedOnboarding !== true) return;');
-        expect(effect).toContain('}, [realUserId, hasCompletedOnboarding, router]);');
+        expect(effect).toContain('}, [realUserId, hasCompletedOnboarding, router]));');
         expect(effect).not.toMatch(/\[\s*user\s*[,\]]/);
         expect(effect).not.toContain('user?.id');
-    });
-
-    it('checks the effect is still alive before an invite is pushed', () => {
-        expect(effect).toContain('isCancelled: () => cancelled');
-        expect(effect).toContain('return () => { cancelled = true; };');
     });
 });
 
@@ -96,18 +113,34 @@ describe('lib/dashboardHandoff.ts cannot erase a key, and stays free of the heav
 
     it('opens a split invite before a challenge invite, and the audit last', () => {
         expect(lib).toContain("INVITE_PRIORITY: readonly HandoffInvite[] = ['split', 'challenge']");
-        const audit = code.indexOf('deps.open.webAudit()');
         const invite = code.indexOf('deps.open[next.invite](next.code)');
-        expect(audit).toBeGreaterThan(-1);
-        expect(invite).toBeGreaterThan(audit); // the audit branch returns before an invite is reached
-        expect(code.slice(0, audit)).toContain('if (waiting.length === 0)');
+        const audit = code.indexOf('deps.open.webAudit()');
+        expect(invite).toBeGreaterThan(-1);
+        expect(audit).toBeGreaterThan(invite); // the invite branch returns before the audit is reached
     });
 
-    it('sets the latch only after the push, and before the next await (there is none)', () => {
+    it('checks cancellation before EITHER branch starts, the audit included', () => {
+        const check = code.indexOf('deps.isCancelled?.()');
+        expect(check).toBeGreaterThan(-1);
+        expect(check).toBeLessThan(code.indexOf('deps.open[next.invite](next.code)'));
+        expect(check).toBeLessThan(code.indexOf('deps.open.webAudit()'));
+        // Not nested inside the invite branch: it is one unconditional line before both.
+        expect(code).toMatch(/if \(deps\.isCancelled\?\.\(\) \|\| invitesPushed !== pushedAtStart\) return \{ kind: 'cancelled' \};/);
+    });
+
+    it('remembers an offer only after the push, with no await between the check and the memory', () => {
+        const firstCheck = code.indexOf('offeredThisSession.get(');
         const push = code.indexOf('deps.open[next.invite](next.code)');
-        const latch = code.indexOf('pushedThisSession.add(');
-        expect(latch).toBeGreaterThan(push);
-        expect(code.slice(code.indexOf('const alreadyOut')).includes('await')).toBe(false);
+        const remember = code.indexOf('offeredThisSession.set(');
+        expect(firstCheck).toBeGreaterThan(-1);
+        expect(remember).toBeGreaterThan(push);
+        expect(code.slice(firstCheck, remember).includes('await')).toBe(false);
+    });
+
+    it('scopes the memory to the account and to the offered code, and has no "held" outcome', () => {
+        expect(code).toContain('`${userId}|${invite}`');
+        expect(code).toContain('if (offered !== undefined && offered !== code) offeredThisSession.delete(id);');
+        expect(code).not.toContain("'held'");
     });
 });
 
