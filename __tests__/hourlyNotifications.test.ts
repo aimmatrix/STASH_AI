@@ -210,4 +210,51 @@ describe('rescheduleSavedIncomeNotification (permission granted after setup)', (
         expect(mockCancelNotification).toHaveBeenCalledWith('hourly_hours_prompt');
         expect(mockScheduleNotification).not.toHaveBeenCalled();
     });
+
+    describe('an income mode with no paydays has no payday alert to restore', () => {
+        const saved = (income_mode: string | null) => ({
+            data: {
+                next_payday: '2026-08-21', income_pay_type: 'fixed', income_amount: 3000, monthly_income: 3000,
+                currency_symbol: '£', income_mode,
+            },
+        });
+
+        it.each(['none', 'irregular'])("income_mode '%s': cancels both reminder kinds and schedules nothing", async (mode) => {
+            jest.useFakeTimers();
+            jest.setSystemTime(new Date(2026, 7, 1));
+            mockSingle.mockResolvedValue(saved(mode));
+
+            await rescheduleSavedIncomeNotification('user-1');
+
+            expect(mockCancelNotification).toHaveBeenCalledWith('payday_notification');
+            expect(mockCancelNotification).toHaveBeenCalledWith('hourly_hours_prompt');
+            expect(mockScheduleNotification).not.toHaveBeenCalled();
+        });
+
+        it.each(['salary', 'student', 'allowance', 'unset', null])("income_mode %p still gets its midnight payday push", async (mode) => {
+            jest.useFakeTimers();
+            jest.setSystemTime(new Date(2026, 7, 1));
+            mockSingle.mockResolvedValue(saved(mode));
+
+            await rescheduleSavedIncomeNotification('user-1');
+
+            expect(mockScheduleNotification).toHaveBeenCalledTimes(1);
+            expect((mockScheduleNotification.mock.calls[0][0] as any).identifier).toBe('payday_notification');
+        });
+
+        it('a database without income_mode reads again without it and still restores the push', async () => {
+            jest.useFakeTimers();
+            jest.setSystemTime(new Date(2026, 7, 1));
+            mockSingle
+                .mockResolvedValueOnce({ data: null, error: { code: '42703', message: 'column profiles.income_mode does not exist' } })
+                .mockResolvedValueOnce({ data: saved(null).data });
+
+            await rescheduleSavedIncomeNotification('user-1');
+
+            expect(mockSelect).toHaveBeenCalledTimes(2);
+            expect((mockSelect.mock.calls[0] as unknown[])[0]).toContain('income_mode');
+            expect((mockSelect.mock.calls[1] as unknown[])[0]).not.toContain('income_mode');
+            expect(mockScheduleNotification).toHaveBeenCalledTimes(1);
+        });
+    });
 });

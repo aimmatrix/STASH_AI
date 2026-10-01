@@ -56,6 +56,23 @@ export type IncomeModeSurface = 'onboarding' | 'profile' | 'catch_up_card';
  */
 export const INCOME_MODE_LOADING_FALLBACK_MS = 5000;
 
+/**
+ * Cancels the scheduled payday push and the hourly worker's hours reminder
+ * (lib/notificationService.ts, ID.PAYDAY and ID.HOURLY_HOURS). Required on use,
+ * like lib/loggingReminder.ts does for the same module: this hook is imported by
+ * most of the app and must not pull the notification module in at startup.
+ * Best effort: a failure here never blocks the save.
+ */
+function cancelPaydayAlerts(): void {
+    try {
+        const { cancelHourlyHoursNotification, cancelPaydayNotification } =
+            require('../lib/notificationService') as typeof import('../lib/notificationService');
+        Promise.all([cancelPaydayNotification(), cancelHourlyHoursNotification()]).catch(() => {});
+    } catch {
+        // No notification module (or it failed to load): nothing is scheduled to cancel.
+    }
+}
+
 const DEFAULT_CONTEXT: IncomeModeContextType = {
     incomeMode: 'unset',
     incomeSources: [],
@@ -226,6 +243,11 @@ export const IncomeModeProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             setIncomeModeState(mode);
             // The user's own answer is an answer.
             setLoading(false);
+            // A mode with no paydays must not keep an alert scheduled for one: the
+            // midnight "Payday! ... has landed" push (and an hourly worker's hours
+            // reminder) were queued for a payday this account no longer has. Only
+            // cancelled here: a salary's own alert is the bank credit really landing.
+            if (suppressesPaydayFeatures(mode)) cancelPaydayAlerts();
             return true;
         } catch (error) {
             console.error('Error saving income mode:', error);

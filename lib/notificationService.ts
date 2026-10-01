@@ -5,6 +5,7 @@ import { formatMoney } from '../constants/Currencies';
 import { supabase } from './supabase';
 import { ACTIVATED_FLAG_KEY } from './activationFlag';
 import { translateUiString } from './i18n/translationStore';
+import { suppressesPaydayFeatures } from './incomeMode';
 import { paydayCatchUpLine } from './paydayCatchUp';
 import { shouldScheduleRatingPush } from './reviewPrompt';
 import { WeeklyPushSummary, computeWeeklyPushSummary } from './weeklyRecap';
@@ -419,11 +420,21 @@ export async function cancelHourlyHoursNotification(): Promise<void> {
 /** Rebuild the saved income reminder after notification permission is granted. */
 export async function rescheduleSavedIncomeNotification(userId: string): Promise<void> {
     try {
-        const { data: profile } = await supabase
-            .from('profiles')
-            .select('next_payday, income_pay_type, hours_prompt_enabled, hours_prompt_lead_days, income_amount, monthly_income, currency_symbol')
-            .eq('id', userId)
-            .single();
+        const columns = 'next_payday, income_pay_type, hours_prompt_enabled, hours_prompt_lead_days, income_amount, monthly_income, currency_symbol';
+        // Typed loosely: the column list is built at run time.
+        const readProfile = (cols: string): PromiseLike<{ data: any; error: any }> =>
+            supabase.from('profiles').select(cols).eq('id', userId).single();
+        // income_mode is optional (a database without it reads without it).
+        let { data: profile, error } = await readProfile(`${columns}, income_mode`);
+        if (error) ({ data: profile } = await readProfile(columns));
+
+        // An income mode with no paydays has no payday alert to restore: a permission
+        // grant after the user chose it must not bring the "Payday! ... has landed"
+        // push back (hooks/useIncomeMode.ts cancelled it when they chose).
+        if (suppressesPaydayFeatures(profile?.income_mode)) {
+            await Promise.all([cancelPaydayNotification(), cancelHourlyHoursNotification()]);
+            return;
+        }
 
         if (!profile?.next_payday) {
             await Promise.all([cancelPaydayNotification(), cancelHourlyHoursNotification()]);
