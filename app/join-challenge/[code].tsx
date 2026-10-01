@@ -92,8 +92,12 @@ export default function JoinChallengeScreen() {
         (async () => {
             const result = await previewChallenge(String(code));
             if (cancelled) return;
-            if (!result.ok) setError(t(errorKeyFor(result.code)));
-            else setPreview(result.data);
+            if (!result.ok) {
+                setError(t(errorKeyFor(result.code)));
+                // The server has no such challenge: this code can never work, so
+                // stop offering it on every launch. A failed call keeps it.
+                if (result.code === 'challenge_not_found') clearPendingChallengeInvite(String(code));
+            } else setPreview(result.data);
             setLoading(false);
         })();
         return () => { cancelled = true; };

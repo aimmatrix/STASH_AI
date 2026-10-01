@@ -260,7 +260,13 @@ export default function JoinSplitScreen() {
             setViewerId(uid);
 
             const billRow = (Array.isArray(previewRes.data) ? previewRes.data[0] : null) as PreviewBill | null;
-            if (!billRow) { setLoading(false); return; }
+            if (!billRow) {
+                // The server answered and has no such bill: this code can never
+                // work, so stop offering it on every launch. A failed call keeps it.
+                if (!previewRes.error) clearPendingSplitInvite(upper);
+                setLoading(false);
+                return;
+            }
             setBill(billRow);
             const selfMode = billRow.claim_mode === 'self';
 

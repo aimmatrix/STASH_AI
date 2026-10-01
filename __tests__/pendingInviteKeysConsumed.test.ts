@@ -1,9 +1,11 @@
 // The split invite key was written by app/_layout.tsx but never read anywhere,
 // so a split invite opened while signed out was silently lost after sign-in.
 // This guards every pending-invite key: app/_layout.tsx must write it, and a
-// file other than the key's own route screen must read it back with
-// AsyncStorage.getItem (the route screens also read it, only to clear it, which
-// must not count as redeeming it).
+// file other than the key's own route screen must redeem it. The route screens
+// also read it, only to clear it, which must not count as redeeming it. The goal
+// invite key is read directly; the split and challenge keys are handed by the
+// dashboard to lib/dashboardHandoff.ts, which reads them (and, by design, never
+// removes them: the join screens clear them once the invite is handled).
 //
 // Source-text only: the route modules pull in React Native, so they are read,
 // not imported.
@@ -19,6 +21,10 @@ const KEYS = [
     'PENDING_CHALLENGE_INVITE_KEY',
     'PENDING_INVITE_KEY',
 ] as const;
+
+// The keys the dashboard hands to lib/dashboardHandoff.ts instead of reading itself.
+const HANDED_TO_DASHBOARD_HANDOFF = ['PENDING_SPLIT_INVITE_KEY', 'PENDING_CHALLENGE_INVITE_KEY'] as const;
+const HANDOFF_LIB = path.resolve(__dirname, '..', 'lib', 'dashboardHandoff.ts');
 
 function sourceFiles(dir: string): string[] {
     return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -42,8 +48,16 @@ describe('pending invite keys', () => {
     it.each(KEYS)('%s is redeemed with AsyncStorage.getItem outside its own route screen', (key) => {
         const reader = new RegExp(`AsyncStorage\\.getItem\\(\\s*${key}\\s*\\)`);
         const declaration = new RegExp(`export const ${key}\\b`);
+        const handedOver = new RegExp(`keys:\\s*\\{[^}]*\\b${key}\\b[^}]*\\}`);
+        const readsHandedKeys = /AsyncStorage\.getItem\(\s*deps\.keys\[/.test(fs.readFileSync(HANDOFF_LIB, 'utf8'));
         const hits = readers
-            .filter(({ text }) => reader.test(text) && !declaration.test(text))
+            .filter(({ text }) => !declaration.test(text))
+            .filter(({ text }) => reader.test(text) || (
+                (HANDED_TO_DASHBOARD_HANDOFF as readonly string[]).includes(key)
+                && readsHandedKeys
+                && /runDashboardHandoff\(/.test(text)
+                && handedOver.test(text)
+            ))
             .map(({ file }) => path.relative(APP_DIR, file));
         expect(hits).not.toEqual([]);
     });
@@ -59,27 +73,31 @@ describe('pending invite keys', () => {
 });
 
 // The dashboard can mount for a moment before the auth guard sends a
-// half-onboarded account back to onboarding. A split invite consumed then
-// (key removed, /join-split pushed over a screen about to be replaced) is lost,
-// so its effect must hold until the account is an onboarded, real one, exactly
-// like the web-audit claim next to it.
-describe('the dashboard split-invite effect', () => {
+// half-onboarded account back to onboarding. An invite pushed then (over a screen
+// about to be replaced) is spent for the session by the latch in
+// lib/dashboardHandoff.ts, so the one handoff effect must hold until the account
+// is an onboarded, real one, exactly like the web-audit claim it now shares an
+// effect with. It must also never remove an invite key: the join screen clears it
+// once the invite is handled (see dashboardHandoffWiring.test.ts).
+describe('the dashboard handoff effect', () => {
     const dashboard = fs.readFileSync(path.join(APP_DIR, '(tabs)', 'index.tsx'), 'utf8');
-    const readAt = dashboard.indexOf('AsyncStorage.getItem(PENDING_SPLIT_INVITE_KEY)');
-    const effectStart = dashboard.lastIndexOf('useEffect(() => {', readAt);
-    const depsEnd = dashboard.indexOf('}, [', readAt);
+    const callAt = dashboard.indexOf('runDashboardHandoff({');
+    const effectStart = dashboard.lastIndexOf('useEffect(() => {', callAt);
+    const depsEnd = dashboard.indexOf('}, [', callAt);
     const effect = dashboard.slice(effectStart, dashboard.indexOf(']);', depsEnd) + 3);
-    const beforeRead = effect.slice(0, effect.indexOf('AsyncStorage.getItem(PENDING_SPLIT_INVITE_KEY)'));
+    const beforeCall = effect.slice(0, effect.indexOf('runDashboardHandoff({'));
 
-    it('finds the effect', () => {
-        expect(readAt).toBeGreaterThan(-1);
-        expect(effect).toContain('AsyncStorage.removeItem(PENDING_SPLIT_INVITE_KEY)');
+    it('finds the effect and the invites it hands over', () => {
+        expect(callAt).toBeGreaterThan(-1);
         expect(effect).toContain('/join-split/');
+        expect(effect).toContain('/join-challenge/');
+        expect(effect).toContain('PENDING_SPLIT_INVITE_KEY');
+        expect(effect).toContain('PENDING_CHALLENGE_INVITE_KEY');
     });
 
-    it('returns before reading or removing the key unless the account is a real, onboarded one', () => {
-        expect(beforeRead).toContain('if (!realUserId || hasCompletedOnboarding !== true) return;');
-        expect(beforeRead).not.toContain('removeItem');
+    it('returns before opening anything unless the account is a real, onboarded one', () => {
+        expect(beforeCall).toContain('if (!realUserId || hasCompletedOnboarding !== true) return;');
+        expect(beforeCall).not.toContain('removeItem');
     });
 
     it('is keyed on the account id and onboarding flag, never the user object', () => {
@@ -93,4 +111,3 @@ describe('the dashboard split-invite effect', () => {
         expect(dashboard.indexOf('const realUserId = user && user.is_anonymous !== true')).toBeLessThan(effectStart);
     });
 });
-

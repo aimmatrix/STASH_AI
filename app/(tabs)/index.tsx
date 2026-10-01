@@ -74,6 +74,7 @@ import { SubscriptionBilledModal } from '../../components/SubscriptionBilledModa
 import { SubscriptionToast } from '../../components/SubscriptionToast';
 import { dashboardTutorialSeenKey } from '../../lib/dashboardFirstVisit';
 import { PENDING_CHALLENGE_INVITE_KEY } from '../join-challenge/[code]';
+import { runDashboardHandoff } from '../../lib/dashboardHandoff';
 import { consumePendingWebAudit } from '../../lib/webAudit';
 import { openWebAuditInMoneyScan } from '../../lib/webAuditNavigation';
 import { PENDING_SPLIT_INVITE_KEY } from '../join-split/[code]';
@@ -692,78 +693,46 @@ export default function DashboardScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
 
-  // Redeem a challenge invite that arrived by deep link before the user was
-  // signed in (app/_layout.tsx stashes it). A cold install → signup → land in
-  // the challenge is the invited-friend growth path, and the auth redirect in
-  // the middle of it is what loses the code without this. Fire-and-forget: the
-  // key is cleared before navigating, so a failed route never traps the user in
-  // a redirect loop on every dashboard mount. Once the code is taken it is
-  // always pushed (router is global): cancelling after the clear would lose it.
-  useEffect(() => {
-    if (!user?.id) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const code = await AsyncStorage.getItem(PENDING_CHALLENGE_INVITE_KEY);
-        if (!code || cancelled) return;
-        await AsyncStorage.removeItem(PENDING_CHALLENGE_INVITE_KEY);
-        router.push(`/join-challenge/${code}` as Href);
-      } catch {
-        /* a lost invite code is a missed join, not a crash */
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [user?.id, router]);
-
-  // Open a website money check (stashai.co.uk) that is waiting for this
-  // account: the link was tapped signed out, the code was typed at sign-up, or
-  // a login/onboarding has just finished. Gated on an ONBOARDED real account,
-  // because this screen can mount for a moment before the auth guard sends a
-  // half-onboarded user back to onboarding, and Money Scan must never open
-  // over onboarding. After onboarding completes, its replace('/(tabs)') mounts
-  // this screen, so this is also "the moment onboarding is done". With nothing
-  // pending it reads one storage key and stops; a claim already running (the
+  // Open what was handed to this account while it was signed out, ONE thing at a
+  // time (lib/dashboardHandoff.ts): a split invite, then a challenge invite (both
+  // stashed by app/_layout.tsx), then a website money check (stashai.co.uk: the
+  // link was tapped signed out, the code was typed at sign-up, or a login/
+  // onboarding has just finished). Three effects racing used to push Money Scan
+  // over a join screen after the invite key was already erased. Now an invite
+  // key is never removed here: it stays until its own join screen has handled
+  // it, and the audit waits until no invite is stored.
+  // Gated on an ONBOARDED real account, because this screen can mount for a
+  // moment before the auth guard sends a half-onboarded user back to onboarding,
+  // and nothing may open over onboarding (an invite pushed then is latched for
+  // the session). After onboarding completes, its replace('/(tabs)') mounts this
+  // screen, so this is also "the moment onboarding is done". With nothing
+  // pending it reads three storage keys and stops; a claim already running (the
   // /web-audit/<code> route) wins, and a code already handed to Money Scan this
   // session is not handed over again (the pending code stays until Money Scan
-  // has loaded it), so it can never open twice or loop when this effect re-runs.
+  // has loaded it), so nothing opens twice or loops when this effect re-runs.
   // Keyed on the id and the flag, never the user object.
   const realUserId = user && user.is_anonymous !== true ? user.id : null;
   useEffect(() => {
     if (!realUserId || hasCompletedOnboarding !== true) return;
-    void consumePendingWebAudit({ open: (audit) => openWebAuditInMoneyScan(audit, 'push') })
-      .then((outcome) => {
-        // A mistyped or expired code was the student's own input: say so once.
-        if (outcome.kind === 'not_found') {
-          Alert.alert(
-            translateUiString("We couldn't find that money check"),
-            translateUiString('It may have expired (they last 7 days), or the link was cut short. Run it again at stashai.co.uk.'),
-          );
-        }
-      })
-      .catch(() => { /* a missed handoff is retried on the next launch */ });
-  }, [realUserId, hasCompletedOnboarding]);
-
-  // Same redemption for a split invite opened while signed out: nothing read
-  // this key before, so the bill was lost after sign-in. Cleared before
-  // navigating, as with the challenge effect above. Gated on an ONBOARDED real
-  // account exactly like the web-audit effect: this screen can mount for a
-  // moment before the auth guard sends a half-onboarded account back to
-  // onboarding, and removing the code then would push /join-split over a screen
-  // that is about to be replaced, losing the invite. It stays stored until the
-  // account is onboarded (this screen mounts again after onboarding completes).
-  useEffect(() => {
-    if (!realUserId || hasCompletedOnboarding !== true) return;
     let cancelled = false;
-    (async () => {
-      try {
-        const code = await AsyncStorage.getItem(PENDING_SPLIT_INVITE_KEY);
-        if (!code || cancelled) return;
-        await AsyncStorage.removeItem(PENDING_SPLIT_INVITE_KEY);
-        router.push(`/join-split/${code}` as Href);
-      } catch {
-        /* a lost invite code is a missed join, not a crash */
-      }
-    })();
+    void runDashboardHandoff({
+      keys: { split: PENDING_SPLIT_INVITE_KEY, challenge: PENDING_CHALLENGE_INVITE_KEY },
+      open: {
+        split: (code) => router.push(`/join-split/${code}` as Href),
+        challenge: (code) => router.push(`/join-challenge/${code}` as Href),
+        webAudit: () => consumePendingWebAudit({ open: (audit) => openWebAuditInMoneyScan(audit, 'push') })
+          .then((outcome) => {
+            // A mistyped or expired code was the student's own input: say so once.
+            if (outcome.kind === 'not_found') {
+              Alert.alert(
+                translateUiString("We couldn't find that money check"),
+                translateUiString('It may have expired (they last 7 days), or the link was cut short. Run it again at stashai.co.uk.'),
+              );
+            }
+          }),
+      },
+      isCancelled: () => cancelled,
+    }).catch(() => { /* a missed handoff is retried on the next launch */ });
     return () => { cancelled = true; };
   }, [realUserId, hasCompletedOnboarding, router]);
 

@@ -51,7 +51,9 @@ describe('the bound claim has exactly two callers, both past onboarding', () => 
         const dash = read('app/(tabs)/index.tsx');
         const effect = block(dash, 'const realUserId = user && user.is_anonymous !== true', 'Cold-start hydration');
         expect(effect).toContain('hasCompletedOnboarding !== true');
-        expect(effect).toContain('[realUserId, hasCompletedOnboarding]');
+        // One effect for every dashboard handoff (lib/dashboardHandoff.ts): `router`
+        // joined the deps when the invite pushes moved in next to the audit.
+        expect(effect).toContain('[realUserId, hasCompletedOnboarding, router]');
         expect(effect).toContain("openWebAuditInMoneyScan(audit, 'push')");
         // Never keyed on the user object (re-issued on every token refresh).
         expect(effect).not.toMatch(/\[\s*user\s*[,\]]/);
