@@ -298,6 +298,8 @@ export const ATLAS_CLIENT_CAPS: readonly string[] = [
     'proposal.log_transactions',
     'proposal.delete_transaction', 'proposal.edit_transaction',
     'proposal.set_category_budget',
+    // Safe-to-spend plans (2026-10-01): the card writes through lib/spendPlanStore.
+    'proposal.plan_day',
     'affordability_result.v1',
 ];
 
@@ -1172,6 +1174,22 @@ export interface AtlasFinancialContext {
      * back to the legacy per-day line.
      */
     goal_hold_per_day?: Record<string, number>;
+    /**
+     * Safe-to-spend plans (2026-10-01), derived ONCE for text and voice by
+     * lib/atlasPlansContext.ts from the same engine result the hero shows. Every
+     * field is optional and OMITTED when unknown, never sent as 0 / false: the
+     * server reads a missing field as "not sent" and a 0 as a real zero.
+     *   planned_days     the days they have planned from today on (major units).
+     *   plan_room_today  the most they can plan for today, in total.
+     *   usual_daily      their daily number with no plan in it.
+     *   comeback         the comeback they started: day `day` of `of`, `kept` held.
+     *   plans_supported  false for stretch mode / an active runway (no plan entry).
+     */
+    planned_days?: { date: string; label: string | null; amount: number }[];
+    plan_room_today?: number | null;
+    usual_daily?: number | null;
+    comeback?: { day: number; of: number; kept: number; daily_amount?: number | null } | null;
+    plans_supported?: boolean;
     upcoming_obligations: { name: string; total_amount: number; next_due_date: string }[];
     all_obligations: { name: string; total_amount: number; next_due_date: string; frequency: string }[];
     subscriptions?: { merchant: string; amount: number; cycle: string }[];
@@ -1356,6 +1374,39 @@ export interface AtlasFinancialContext {
 // Lives in lib/nearbyTypes.ts so the goal-chat hook can validate persisted
 // places_data rows without importing this module's Gemini surface.
 
+/**
+ * The safe-to-spend plan fields of the atlas_chat context: ONLY what the caller
+ * knew, money as plain numbers in the currency's own decimals (the server's
+ * readPlansContext reads them with parseMoneyValue). A field that is unknown is
+ * left out, never 0 / false / [], because the server reads a missing field as
+ * "not sent" and a zero as a real zero (supabase/functions/_shared/purchaseCheck.ts).
+ * Text turns and voice calls both go through here, so their payloads match.
+ */
+function plansPayload(context: AtlasFinancialContext, moneyDp: number): Record<string, unknown> {
+    const round = (n: number) => Number(n.toFixed(moneyDp));
+    const money = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? round(v) : null);
+    const out: Record<string, unknown> = {};
+    if (Array.isArray(context.planned_days)) {
+        out.planned_days = context.planned_days.flatMap(d => (
+            d && typeof d.date === 'string' && typeof d.amount === 'number' && Number.isFinite(d.amount) && d.amount > 0
+                ? [{ date: d.date, label: d.label ?? null, amount: round(d.amount) }]
+                : []
+        ));
+    }
+    const room = money(context.plan_room_today);
+    if (room !== null) out.plan_room_today = room;
+    const usual = money(context.usual_daily);
+    if (usual !== null) out.usual_daily = usual;
+    const cb = context.comeback;
+    if (cb && Number.isInteger(cb.day) && Number.isInteger(cb.of) && Number.isInteger(cb.kept)
+        && cb.day >= 1 && cb.day <= cb.of && cb.kept >= 0 && cb.kept <= cb.day) {
+        const daily = money(cb.daily_amount);
+        out.comeback = { day: cb.day, of: cb.of, kept: cb.kept, ...(daily !== null ? { daily_amount: daily } : {}) };
+    }
+    if (typeof context.plans_supported === 'boolean') out.plans_supported = context.plans_supported;
+    return out;
+}
+
 export const getAtlasResponse = async (
     history: { role: string; parts: { text: string }[] }[],
     context: AtlasFinancialContext,
@@ -1510,6 +1561,9 @@ export const getAtlasResponse = async (
         ...(typeof context.spent_today_discretionary === 'number' && Number.isFinite(context.spent_today_discretionary)
             ? { spent_today_discretionary: `${cs}${Math.max(0, context.spent_today_discretionary).toFixed(moneyDp)}` }
             : {}),
+        // Safe-to-spend plans (see AtlasFinancialContext). Plain numbers in the
+        // currency's own decimals; an unknown field is left OUT, never 0 / false.
+        ...plansPayload(context, moneyDp),
         currency: context.currency_code,
         region: context.region,
         ...(typeof context.safe_to_spend_today === 'number' && Number.isFinite(context.safe_to_spend_today)
