@@ -8,7 +8,7 @@
 // is dated) is not always the marker's own date.
 
 import { localDayNumber } from '../utils/calendarDays';
-import { moveToPreviousWorkingDay, parseStoredDate } from '../utils/payCycle';
+import { moveToPreviousWorkingDay, parseLastRunDay, parseStoredDate } from '../utils/payCycle';
 
 /** Column added by supabase/migrations/20260929180000_profiles_last_credited_payday.sql. */
 export const CREDITED_MARKER_COLUMN = 'last_credited_payday';
@@ -21,6 +21,22 @@ export const CREDITED_MARKER_COLUMN = 'last_credited_payday';
  * caller can fall back to its own rule. A marker of null (never credited since
  * the column existed) is `false`.
  *
+ * Landed today = the credited payday was PAID today, which is its nominal date
+ * (the marker) or the preceding working day (a weekend payday under
+ * working_days_only). Both are accepted rather than rebuilding the paid day from
+ * the profile's CURRENT working_days_only: toggling that setting on payday must
+ * not make a payday that was credited under the other setting vanish.
+ *
+ * Why that cannot announce the wrong day: the marker only reaches a nominal date
+ * N once cycle N has been credited, and that credit is made on N's paid day or
+ * later, never before. So today can equal N, or the working day before N, only on
+ * the day of the credit itself, or (today == N) the day after a credit made on
+ * the working day before N under the other setting. The run day closes that
+ * second case: the claim that wrote the marker also stamped
+ * last_income_processed_at, so a Friday credit seen on its Saturday nominal date
+ * (run day Friday) is not landed today. Without a readable run day the
+ * nominal / shifted rule stands alone.
+ *
  * Compared as LOCAL calendar days (never millisecond maths: a day is 25 hours
  * long on the autumn clock change).
  */
@@ -32,6 +48,12 @@ export function creditedPaydayLandedToday(
     const raw = profile[CREDITED_MARKER_COLUMN];
     const nominal = raw ? parseStoredDate(String(raw)) : null;
     if (!nominal) return false;
-    const paidOn = profile.working_days_only === true ? moveToPreviousWorkingDay(nominal) : nominal;
-    return localDayNumber(paidOn) === localDayNumber(now);
+
+    const today = localDayNumber(now);
+    const paidToday =
+        localDayNumber(nominal) === today || localDayNumber(moveToPreviousWorkingDay(nominal)) === today;
+    if (!paidToday) return false;
+
+    const ranOn = parseLastRunDay(profile.last_income_processed_at as string | null | undefined);
+    return ranOn === null || localDayNumber(ranOn) === today;
 }

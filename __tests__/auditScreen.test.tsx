@@ -1217,32 +1217,48 @@ describe('the payday banner says "landed" only when the credited payday is today
         expect(queryByText(NOT_LANDED)).toBeNull();
     });
 
-    describe('working days only: a weekend payday is PAID on the Friday', () => {
+    describe('a weekend payday credited on its working day, whatever working_days_only says now', () => {
         const FAKE_ALL_BUT_DATE = ['hrtime', 'nextTick', 'performance', 'queueMicrotask', 'requestAnimationFrame', 'cancelAnimationFrame',
             'requestIdleCallback', 'cancelIdleCallback', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval',
             'setTimeout', 'clearTimeout'] as any;
         // Sat 24 Oct 2026 is the nominal payday (what the marker stores); paid Fri 23 Oct.
-        const pinTo = (y: number, m: number, d: number) => {
-            jest.useFakeTimers({ doNotFake: FAKE_ALL_BUT_DATE, now: new Date(y, m - 1, d, 10, 0, 0) });
+        // `today` is the day the screen is opened, `ranOn` the day the credit was made.
+        const pin = (today: [number, number, number], ranOn: [number, number, number], workingDaysOnly: boolean) => {
+            jest.useFakeTimers({ doNotFake: FAKE_ALL_BUT_DATE, now: new Date(today[0], today[1] - 1, today[2], 10, 0, 0) });
             mockRows = enoughRows();
             mockProfile = {
-                monthly_income: 800, income_pay_type: 'salary', working_days_only: true, next_payday: '2026-11-24',
-                last_income_processed_at: new Date(y, m - 1, d, 9, 0, 0).toISOString(), last_credited_payday: '2026-10-24',
+                monthly_income: 800, income_pay_type: 'salary', working_days_only: workingDaysOnly, next_payday: '2026-11-24',
+                last_income_processed_at: new Date(ranOn[0], ranOn[1] - 1, ranOn[2], 9, 0, 0).toISOString(),
+                last_credited_payday: '2026-10-24',
             };
         };
         afterEach(() => jest.useRealTimers());
 
-        it('on the Friday it was paid (marker is the Saturday): landed', async () => {
-            pinTo(2026, 10, 23);
+        it.each([true, false])('credited on the Friday: landed on the Friday, working_days_only %p', async (wdo) => {
+            pin([2026, 10, 23], [2026, 10, 23], wdo);
             const { findByText } = await renderScreen();
             expect(await findByText(NOT_LANDED)).toBeTruthy();
         });
 
-        it('on the Saturday it was nominally due: not landed (it was paid the day before)', async () => {
-            pinTo(2026, 10, 24);
+        it.each([true, false])('the setting toggled on payday does not hide a Saturday credit, working_days_only %p', async (wdo) => {
+            pin([2026, 10, 24], [2026, 10, 24], wdo);
+            const { findByText } = await renderScreen();
+            expect(await findByText(NOT_LANDED)).toBeTruthy();
+        });
+
+        it.each([true, false])('the Saturday after a Friday credit: not landed today, working_days_only %p', async (wdo) => {
+            pin([2026, 10, 24], [2026, 10, 23], wdo);
             const { findByText, queryByText } = await renderScreen();
             await findByText('Top spend');
             expect(queryByText(NOT_LANDED)).toBeNull();
+        });
+
+        it.each([[2026, 10, 22], [2026, 10, 26], [2026, 10, 30]])('a day with no matching credit (%p) shows nothing', async (...day) => {
+            pin(day as [number, number, number], [2026, 10, 23], true);
+            const { findByText, queryByText } = await renderScreen();
+            await findByText('Top spend');
+            expect(queryByText(NOT_LANDED)).toBeNull();
+            expect(queryByText(ITS_PAYDAY)).toBeNull();
         });
     });
 });

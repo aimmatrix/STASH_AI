@@ -82,7 +82,7 @@ const MISSING_COLUMN_CODES = new Set(['42703', 'PGRST204']);
 // The payday banner's profile read. The credited-payday marker is requested with
 // it (it says which payday was credited); a database without it (or one that has
 // not granted it) falls back to the run-day rule below.
-const PAYDAY_BANNER_COLUMNS = 'monthly_income, next_payday, last_income_processed_at, pay_day, income_pay_type, working_days_only';
+const PAYDAY_BANNER_COLUMNS = 'monthly_income, next_payday, last_income_processed_at, pay_day, income_pay_type';
 
 /** A headline that quotes the score would disagree with today's live score. */
 function headlineIsScoreFree(headline: string | null): string | null {
