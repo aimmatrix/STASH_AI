@@ -67,6 +67,7 @@ import { SUBSCRIPTION_POPUP_TRANSLATIONS } from './subscriptionPopupStrings';
 import { BUDGET_NOTES_TRANSLATIONS } from './budgetNotesStrings';
 import { PAYWALL_SIMPLE_TRANSLATIONS } from './paywallSimpleStrings';
 import { HOME_ACTIVATION_TRANSLATIONS } from './homeActivationStrings';
+import { TOUR_TRANSLATIONS } from './tourStrings';
 import { OPEN_BANKING_HIDE_TRANSLATIONS } from './openBankingHideStrings';
 import { WHISPER_TRANSLATIONS } from './whisperStrings';
 import { ATLAS_ACTION_TRANSLATIONS } from './atlasActionStrings';
@@ -310,6 +311,9 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // Payday modal, catch-up credit (2026-10-01): "Your {amount} from {date} has
     // been added" for pay from an earlier day, instead of announcing it as landed.
     Object.assign(table, PAYDAY_CATCH_UP_TRANSLATIONS[code]);
+    // Animated swipe tour (2026-10-01): the new deck copy and the example
+    // scenes drawn above each slide.
+    Object.assign(table, TOUR_TRANSLATIONS[code]);
     return table;
 }
 
