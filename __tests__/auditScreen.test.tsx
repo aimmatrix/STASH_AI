@@ -32,6 +32,8 @@ let mockProfile: any = { monthly_income: 2000, next_payday: null, last_income_pr
 // the error code a read that includes the credited-payday marker fails with.
 let mockProfileSelects: string[] = [];
 let mockMarkerReadError: string | null = null;
+// How many profile reads fail first with an error that names no column (a network blip).
+let mockProfileTransientFailures = 0;
 
 jest.mock('expo-router', () => ({ useLocalSearchParams: () => ({}) }));
 jest.mock('@react-navigation/native', () => {
@@ -96,6 +98,10 @@ jest.mock('../lib/supabase', () => {
         b.single = () => {
             if (table !== 'profiles') return Promise.resolve({ data: null, error: null });
             const withMarker = String(b.cols).includes('last_credited_payday');
+            if (mockProfileTransientFailures > 0) {
+                mockProfileTransientFailures -= 1;
+                return Promise.resolve({ data: null, error: { code: '08006', message: 'network connection lost' } });
+            }
             if (withMarker && mockMarkerReadError) {
                 return Promise.resolve({ data: null, error: { code: mockMarkerReadError, message: 'column profiles.last_credited_payday does not exist' } });
             }
@@ -181,6 +187,7 @@ beforeEach(async () => {
     mockProfile = { monthly_income: 2000, next_payday: null, last_income_processed_at: null };
     mockProfileSelects = [];
     mockMarkerReadError = null;
+    mockProfileTransientFailures = 0;
     loadInputs.mockResolvedValue({ profile: { monthly_income: 2000 }, homeCurrency: 'GBP', subscriptions: [], goals: [], liquidCash: 500, transactions: [] });
     compute.mockImplementation(() => stsStub());
     loadRunway.mockResolvedValue(null);
@@ -1209,11 +1216,52 @@ describe('the payday banner says "landed" only when the credited payday is today
         });
     });
 
-    it('an unrelated read failure is not retried as a missing column', async () => {
+    describe('a transient read failure retries the FULL projection', () => {
+        it('a blip on the first read, then a good one with the marker today: the "landed" banner shows', async () => {
+            mockProfileTransientFailures = 1;
+            mockProfile.last_credited_payday = ymd(0);
+            const { findByText } = await renderScreen();
+            expect(await findByText(NOT_LANDED)).toBeTruthy();
+            expect(mockProfileSelects).toHaveLength(2);
+            expect(mockProfileSelects.every((cols) => cols.includes('last_credited_payday'))).toBe(true);
+        });
+
+        it('and the same blip with a catch-up marker still shows no banner', async () => {
+            mockProfileTransientFailures = 1;
+            const { findByText, queryByText } = await renderScreen();
+            await findByText('Top spend');
+            expect(queryByText(NOT_LANDED)).toBeNull();
+            expect(mockProfileSelects).toHaveLength(2);
+        });
+
+        it('a blip, then a genuinely missing marker column: falls back after it, on the run-day rule', async () => {
+            mockProfileTransientFailures = 1;
+            mockMarkerReadError = '42703';
+            const { findByText } = await renderScreen();
+            expect(await findByText(NOT_LANDED)).toBeTruthy(); // processed today
+            expect(mockProfileSelects).toHaveLength(3);
+            expect(mockProfileSelects[0]).toContain('last_credited_payday');
+            expect(mockProfileSelects[1]).toContain('last_credited_payday');
+            expect(mockProfileSelects[2]).not.toContain('last_credited_payday');
+        });
+
+        it('a failure that persists shows no banner after exactly one more full read', async () => {
+            mockProfileTransientFailures = 5;
+            const { findByText, queryByText } = await renderScreen();
+            await findByText('Top spend');
+            expect(mockProfileSelects).toHaveLength(2);
+            expect(mockProfileSelects.every((cols) => cols.includes('last_credited_payday'))).toBe(true);
+            expect(queryByText(NOT_LANDED)).toBeNull();
+        });
+    });
+
+    it('an unrelated read failure is never mistaken for a missing marker column', async () => {
         mockMarkerReadError = 'PGRST301';
         const { findByText, queryByText } = await renderScreen();
         await findByText('Top spend');
-        expect(mockProfileSelects).toHaveLength(1);
+        // retried once as a transient failure, both times with the marker
+        expect(mockProfileSelects).toHaveLength(2);
+        expect(mockProfileSelects.every((cols) => cols.includes('last_credited_payday'))).toBe(true);
         expect(queryByText(NOT_LANDED)).toBeNull();
     });
 

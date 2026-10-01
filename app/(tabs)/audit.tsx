@@ -211,12 +211,21 @@ export default function AuditScreen() {
             // Payday banner fields (the safe-to-spend loader reads a different column set).
             const readBannerProfile = (cols: string): PromiseLike<{ data: any; error: any }> =>
                 supabase.from('profiles').select(cols).eq('id', uid).single();
-            let profileRes = await readBannerProfile(`${PAYDAY_BANNER_COLUMNS}, ${CREDITED_MARKER_COLUMN}`);
             // Only a marker column that is missing (42703 / PGRST204 naming it) or not
-            // granted yet (42501) reads without it; any other failure is not a reason
-            // to lose the marker (the banner just waits for the next load).
-            if (isMarkerColumnError(profileRes?.error)) {
-                profileRes = await readBannerProfile(PAYDAY_BANNER_COLUMNS);
+            // granted yet (42501) reads without it, like the income processor and
+            // fetchStoredPaydayState. After any other failure (network, timeout) the
+            // read is retried ONCE with the full projection: dropping the marker there
+            // would hide a genuine same-day "landed" banner for this load.
+            let withMarker = true;
+            let transientRetried = false;
+            let profileRes = await readBannerProfile(`${PAYDAY_BANNER_COLUMNS}, ${CREDITED_MARKER_COLUMN}`);
+            for (let retry = 0; profileRes?.error && retry < 2; retry++) {
+                if (withMarker && isMarkerColumnError(profileRes.error)) withMarker = false;
+                else if (!transientRetried) transientRetried = true;
+                else break;
+                profileRes = await readBannerProfile(
+                    withMarker ? `${PAYDAY_BANNER_COLUMNS}, ${CREDITED_MARKER_COLUMN}` : PAYDAY_BANNER_COLUMNS,
+                );
             }
             const profile = profileRes?.data;
 
