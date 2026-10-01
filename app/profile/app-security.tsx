@@ -25,6 +25,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Pressable } from '../../components/Pressable';
 import { Text } from '../../components/Text';
 import { FeatureTourModal } from '../../components/FeatureTourModal';
+import { useCurrency } from '../../context/CurrencyContext';
 import { SiriShortcutSetupSheet } from '../../components/SiriShortcutSetupSheet';
 import { useAuth } from '../../context/AuthContext';
 import { Analytics } from '../../lib/analytics';
@@ -58,6 +59,7 @@ const COLORS = {
 
 export default function AppSecurityScreen() {
     const { user, hasCompletedOnboarding } = useAuth();
+    const { currencySymbol } = useCurrency();
 
     const [shakeToLogEnabled, setShakeToLogEnabled] = useState(false);
     // The switch shows what the vault does (lib/vaultLockPolicy), not the raw
@@ -71,7 +73,9 @@ export default function AppSecurityScreen() {
     const [privateWidgets, setPrivateWidgetsState] = useState(false);
     const [siriSheetOpen, setSiriSheetOpen] = useState(false);
     const [stashDoesTourVisible, setStashDoesTourVisible] = useState(false);
-    const stashDoesSlides = useMemo(() => buildWhatsStashDoesDeck(), []);
+    // The deck's last slide opens the expense form, which only Home can do; a
+    // replay from Profile drops it rather than offering a button that only closes.
+    const stashDoesSlides = useMemo(() => buildWhatsStashDoesDeck().filter((slide) => slide.action !== 'log'), []);
 
     // Solon flagged-spending contact method — 'ask' = no stored preference
     // (the dashboard shows the call-or-text sheet each time).
@@ -417,6 +421,7 @@ export default function AppSecurityScreen() {
                 <FeatureTourModal
                     visible
                     slides={stashDoesSlides}
+                    currencySymbol={currencySymbol}
                     onClose={() => setStashDoesTourVisible(false)}
                 />
             )}

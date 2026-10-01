@@ -18,7 +18,7 @@
  * Challenges).
  */
 
-import { Flame, PhoneCall, Shield, ShoppingBag, Sparkles, Timer, Users } from 'lucide-react-native';
+import { Flame, PenLine, PhoneCall, Shield, ShoppingBag, Sparkles, Timer, Users } from 'lucide-react-native';
 import { isFeatureAvailable, isFeatureInNav } from './featureGates';
 import { isPromoWindowActive } from './promo';
 import type { WhatsNewSlide } from './whatsNew208Slides';
@@ -31,30 +31,50 @@ export function buildWhatsStashDoesSlides(opts?: { includeFreeCall?: boolean }):
             tint: '#F97316',
             kicker: 'Dare you',
             title: 'Get roasted',
-            body: 'Atlas reads your real spending back to you — brutally, hilariously, with your actual numbers.',
+            body: 'Atlas reads your real spending back to you, with your actual numbers. Brutally.',
             route: '/assistant/atlas?roast=1',
-            ctaLabel: 'Roast me',
+            ctaLabel: 'Roast me now',
+            art: 'roast',
+        },
+        {
+            id: 'wsd_solon',
+            Icon: PhoneCall,
+            tint: '#10B981',
+            kicker: 'Spend with intent',
+            title: 'Call before you buy',
+            body: opts?.includeFreeCall
+                ? "Call Solon before you spend — a voice coach with your real numbers. Tap Solon's name at the top of the call to choose a personality. Your first call is free."
+                : "Call Solon before you spend — a voice coach with your real numbers. Tap Solon's name at the top of the call to choose a personality.",
+            route: '/solon-call',
+            ctaLabel: 'Call Solon',
+            art: 'solon',
+            tag: opts?.includeFreeCall ? 'First call free' : undefined,
+            // solonCall is Pro (one free taster call aside) — same badge the
+            // built-in tour deck gives it.
+            pro: true,
         },
         {
             id: 'wsd_nearby',
             Icon: ShoppingBag,
             tint: '#10B981',
             kicker: 'Out tonight?',
-            title: 'Find places to eat that fit your budget',
-            body: 'Ask Atlas and get nearby spots with real prices, matched to what you have left to spend this month.',
+            title: 'Eat out, on budget',
+            body: 'Ask Atlas for places near you, with real prices matched to what you have left to spend.',
             pro: true,
             route: `/assistant/atlas?ask=${encodeURIComponent('Where should I eat tonight?')}`,
-            ctaLabel: 'Ask Atlas',
+            ctaLabel: 'Where should I eat?',
+            art: 'nearby',
         },
         {
             id: 'wsd_can_buy',
             Icon: ShoppingBag,
             tint: '#10B981',
             kicker: 'Spend smart',
-            title: 'Ask what you can buy with your budget',
-            body: 'Get real product picks with prices that fit what is left this month — not vague advice.',
+            title: 'Can I afford it?',
+            body: 'Ask Atlas before you buy. Get real picks with prices that fit what is left this month, not vague advice.',
             route: `/assistant/atlas?ask=${encodeURIComponent('What can I buy with my budget?')}`,
             ctaLabel: 'Ask Atlas',
+            art: 'afford',
         },
         {
             id: 'wsd_family_chores',
@@ -89,21 +109,6 @@ export function buildWhatsStashDoesSlides(opts?: { includeFreeCall?: boolean }):
             route: '/credit-health',
             ctaLabel: 'See my plan',
         },
-        {
-            id: 'wsd_solon',
-            Icon: PhoneCall,
-            tint: '#10B981',
-            kicker: 'Spend with intent',
-            title: 'Talk yourself out of an impulse buy',
-            body: opts?.includeFreeCall
-                ? "Call Solon before you spend — a voice coach with your real numbers. Tap Solon's name at the top of the call to choose a personality. Your first call is free."
-                : "Call Solon before you spend — a voice coach with your real numbers. Tap Solon's name at the top of the call to choose a personality.",
-            route: '/solon-call',
-            ctaLabel: 'Call Solon',
-            // solonCall is Pro (one free taster call aside) — same badge the
-            // built-in tour deck gives it.
-            pro: true,
-        },
     ];
 
     // Cut-to-the-spine gates: never advertise a feature the CTA can't reach.
@@ -126,6 +131,7 @@ export function buildWhatsStashDoesDeck(opts?: { includeFreeCall?: boolean }): W
             kicker: 'Limited time',
             title: 'Everything is free until the end of September!',
             body: 'Every Pro feature is unlocked for everyone until 30 September. Swipe through and tap in — each card takes you straight to trying it.',
+            art: 'hero',
         }
         : {
             id: 'wsd_intro',
@@ -134,6 +140,21 @@ export function buildWhatsStashDoesDeck(opts?: { includeFreeCall?: boolean }): W
             kicker: 'Welcome to Stash',
             title: 'What can Stash do?',
             body: 'Swipe through and tap in — each card takes you straight to trying the feature for yourself.',
+            art: 'hero',
         };
-    return [intro, ...buildWhatsStashDoesSlides(opts)];
+    // The deck ends on the one habit that keeps the daily number true. It has no
+    // route: the tour opens the expense form itself (FeatureTourModal onLogSpend),
+    // and without that handler the slide simply closes the tour.
+    const logIt: WhatsNewSlide = {
+        id: 'wsd_log',
+        Icon: PenLine,
+        tint: '#34D399',
+        kicker: 'The one habit',
+        title: 'Log it. Ten seconds.',
+        body: 'Every spend you log keeps your daily number true.',
+        ctaLabel: "Log today's spend",
+        art: 'log',
+        action: 'log',
+    };
+    return [intro, ...buildWhatsStashDoesSlides(opts), logIt];
 }

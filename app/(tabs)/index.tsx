@@ -2018,6 +2018,16 @@ export default function DashboardScreen() {
     [activeRunwayState, runwayUnavailable, safeToSpendPages, data?.safeToSpendDisplayTotal, data?.safeToSpend],
   );
 
+  // The tour's opening scene shows the viewer's own number once it has loaded,
+  // including a real zero or a negative, once the runway read has settled (that
+  // read can change the amount). Until then, or if it failed, it draws a labelled example.
+  const tourHero = useMemo(
+    () => (runwaySettled && (activeRunwayState || data) && !runwayUnavailable && Number.isFinite(heroSafeToSpend)
+      ? { amount: heroSafeToSpend, symbol: currencySymbol }
+      : undefined),
+    [runwaySettled, activeRunwayState, data, runwayUnavailable, heroSafeToSpend, currencySymbol],
+  );
+
   const dailyBudget = useMemo(() => {
     if (activeRunwayState) return activeRunwayState.dailyAllowance;
     if (runwayUnavailable) return 0;
@@ -3468,6 +3478,9 @@ export default function DashboardScreen() {
               mode={tourMode}
               slides={tourSlides ?? undefined}
               taxRoute={regionResolved && isUk ? '/uk-tax' : '/region-tax'}
+              currencySymbol={currencySymbol}
+              hero={tourHero}
+              onLogSpend={handleOpenBottomSheet}
               onClose={handleTourClose}
             />
           )}
@@ -3477,6 +3490,9 @@ export default function DashboardScreen() {
             <FeatureTourModal
               visible
               slides={whatsNewSlides}
+              currencySymbol={currencySymbol}
+              hero={tourHero}
+              onLogSpend={handleOpenBottomSheet}
               onClose={handleWhatsNewClose}
             />
           )}
