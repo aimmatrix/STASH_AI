@@ -114,7 +114,7 @@ function installFakeDb(profile: Row, opts: { markerColumn?: boolean } = {}) {
                     eq: () => ({
                         single: async () => {
                             if (!markerColumn && columns.includes('last_credited_payday')) {
-                                return { data: null, error: { message: 'column profiles.last_credited_payday does not exist' } };
+                                return { data: null, error: { code: '42703', message: 'column profiles.last_credited_payday does not exist' } };
                             }
                             const data: Row = { ...profile, currency_symbol: '£', currency_code: 'GBP' };
                             if (!markerColumn) delete data.last_credited_payday;

@@ -22,7 +22,7 @@ import { formatIsolatedAmount } from '../../lib/currencyBidi';
 import { ensureStashProSync } from '../../lib/subscription';
 import { supabase } from '../../lib/supabase';
 import { parseLocalDate } from '../../utils/paydayLogic';
-import { CREDITED_MARKER_COLUMN, creditedPaydayLandedToday } from '../../lib/paydayMarker';
+import { CREDITED_MARKER_COLUMN, creditedPaydayLandedToday, isMarkerColumnError } from '../../lib/paydayMarker';
 import { useMerchantNudge } from '../../hooks/useMerchantNudge';
 import { useIncomeMode } from '../../hooks/useIncomeMode';
 import { useFreeTries } from '../../lib/freeTries';
@@ -212,12 +212,11 @@ export default function AuditScreen() {
             const readBannerProfile = (cols: string): PromiseLike<{ data: any; error: any }> =>
                 supabase.from('profiles').select(cols).eq('id', uid).single();
             let profileRes = await readBannerProfile(`${PAYDAY_BANNER_COLUMNS}, ${CREDITED_MARKER_COLUMN}`);
-            if (profileRes?.error) {
-                // Column missing (42703 / PGRST204) or not granted yet (42501): read without it.
-                const code = String(profileRes.error.code ?? '');
-                if (MISSING_COLUMN_CODES.has(code) || code === '42501') {
-                    profileRes = await readBannerProfile(PAYDAY_BANNER_COLUMNS);
-                }
+            // Only a marker column that is missing (42703 / PGRST204 naming it) or not
+            // granted yet (42501) reads without it; any other failure is not a reason
+            // to lose the marker (the banner just waits for the next load).
+            if (isMarkerColumnError(profileRes?.error)) {
+                profileRes = await readBannerProfile(PAYDAY_BANNER_COLUMNS);
             }
             const profile = profileRes?.data;
 

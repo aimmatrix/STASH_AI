@@ -14,6 +14,22 @@ import { moveToPreviousWorkingDay, parseLastRunDay, parseStoredDate } from '../u
 export const CREDITED_MARKER_COLUMN = 'last_credited_payday';
 
 /**
+ * A failure that says the marker column is missing (42703 / PostgREST PGRST204,
+ * with the column named in the message) or not readable / writable by this role
+ * (42501, which does not name it). The ONLY errors that justify running without
+ * the marker. Anything else (a network failure, a timeout, a 5xx) is transient:
+ * retry the full projection, because dropping the marker on a transient error
+ * leaves the claim unable to write it, so a genuine same-day payday then shows
+ * no "landed" banner and the credited-payday skip goes stale.
+ */
+export function isMarkerColumnError(error: { code?: string | null; message?: string | null } | null | undefined): boolean {
+    if (!error) return false;
+    const code = String(error.code ?? '');
+    if (code === '42501') return true;
+    return (code === '42703' || code === 'PGRST204') && String(error.message ?? '').includes(CREDITED_MARKER_COLUMN);
+}
+
+/**
  * Did a credited payday LAND today?
  *
  * `true`/`false` when the profile row carries the marker column; `null` when the

@@ -14,7 +14,7 @@ import {
 import { isIrregularFrequency, toAppPayFrequency, toDateString } from '../utils/paydayLogic';
 import { calculateConfirmedHourlyPay, hoursPromptDate, isHourlyPayType } from './hourlyPay';
 import { suppressesPaydayFeatures } from './incomeMode';
-import { CREDITED_MARKER_COLUMN } from './paydayMarker';
+import { CREDITED_MARKER_COLUMN, isMarkerColumnError } from './paydayMarker';
 import {
     scheduleHourlyHoursNotification,
     schedulePaydayMidnightNotification,
@@ -78,11 +78,10 @@ function isMissingColumnError(error: { code?: string | null; message?: string | 
 }
 
 /** A write that failed because the credited-payday marker column is missing
- *  (42703 / PostgREST PGRST204) or not writable by this role (42501). */
+ *  (42703 / PostgREST PGRST204) or not writable by this role (42501). The same
+ *  classification as a read failure: see isMarkerColumnError. */
 export function isMarkerWriteError(error: { code?: string | null; message?: string | null }): boolean {
-    const code = String(error.code ?? '');
-    if (code === '42501') return true;
-    return (code === '42703' || code === 'PGRST204') && String(error.message ?? '').includes(CREDITED_MARKER_COLUMN);
+    return isMarkerColumnError(error);
 }
 
 /**
@@ -190,14 +189,18 @@ export interface FreshPaydayState {
 export async function fetchStoredPaydayState(userId: string): Promise<FreshPaydayState | null> {
     const base = 'next_payday, last_income_processed_at, pay_day, pay_frequency';
     try {
-        let { data, error } = await supabase
+        // Typed loosely: the column list is built at run time.
+        const read = (withMarker: boolean): PromiseLike<{ data: any; error: any }> => supabase
             .from('profiles')
-            .select(`${base}, ${CREDITED_MARKER_COLUMN}`)
+            .select(withMarker ? `${base}, ${CREDITED_MARKER_COLUMN}` : base)
             .eq('id', userId)
             .single();
+        let { data, error } = await read(true);
         if (error) {
-            // Column missing (42703) or not yet granted (42501): read without it.
-            ({ data, error } = await supabase.from('profiles').select(base).eq('id', userId).single());
+            // Only a missing (42703) or ungranted (42501) marker column reads without
+            // it. Any other failure is transient: ask for the full projection again,
+            // so a blip cannot hand the income screen a snapshot with no marker.
+            ({ data, error } = await read(!isMarkerColumnError(error)));
         }
         if (error || !data) return null;
         const row = data as Record<string, any>;
@@ -331,11 +334,15 @@ async function runPaydayPass(skipDayGate: boolean, allowHeal = true): Promise<Pa
         // requested with them; a database that predates its migration (42703
         // "column does not exist") or has not granted it yet (42501) fails this
         // read — retry without it and run on the last-run fallback (the marker is
-        // then neither read nor written).
+        // then neither read nor written). ONLY those errors drop it
+        // (isMarkerColumnError): after a transient failure (network, timeout) the
+        // retry asks for the full projection again, because a read that quietly
+        // lost the marker means the claim never writes it, a genuine same-day
+        // payday shows no "landed" banner, and the credited-payday skip goes stale.
         //
         // The income mode is read here too, and dropped ONLY when the error names
         // it as a missing column: it is the gate below, so a transient failure
-        // (network, timeout) must not lose it on the retry.
+        // must not lose it on the retry either.
         let markerSupported = true;
         let incomeModeReadable = true;
         // Typed loosely: the column list is built at run time, which the
@@ -346,9 +353,12 @@ async function runPaydayPass(skipDayGate: boolean, allowHeal = true): Promise<Pa
             .eq('id', user.id)
             .single();
         let { data: profile, error: profileError } = await readProfile();
-        for (let retry = 0; profileError && retry < 2; retry++) {
+        // At most: drop income_mode, drop the marker, and one transient retry.
+        let transientRetried = false;
+        for (let retry = 0; profileError && retry < 3; retry++) {
             if (incomeModeReadable && isMissingColumnError(profileError, INCOME_MODE_COLUMN)) incomeModeReadable = false;
-            else if (markerSupported) markerSupported = false;
+            else if (markerSupported && isMarkerColumnError(profileError)) markerSupported = false;
+            else if (!transientRetried) transientRetried = true;
             else break;
             ({ data: profile, error: profileError } = await readProfile());
         }
