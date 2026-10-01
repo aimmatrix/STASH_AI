@@ -61,6 +61,7 @@ import { BALANCE_CHECKIN_TRANSLATIONS } from './balanceCheckInStrings';
 import { LOGGING_PASS_TRANSLATIONS } from './loggingPassStrings';
 import { PAYWALL_SIMPLE_TRANSLATIONS } from './paywallSimpleStrings';
 import { HOME_ACTIVATION_TRANSLATIONS } from './homeActivationStrings';
+import { TOUR_TRANSLATIONS } from './tourStrings';
 import { OPEN_BANKING_HIDE_TRANSLATIONS } from './openBankingHideStrings';
 import { WHISPER_TRANSLATIONS } from './whisperStrings';
 import { ATLAS_ACTION_TRANSLATIONS } from './atlasActionStrings';
@@ -262,6 +263,9 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // the per-feature PRO_UPSELL_SHEETS title/body/fallback, and the
     // out-of-free-chats panel + "1 free chat left today" counter.
     Object.assign(table, PRO_UPSELL_TRANSLATIONS[code]);
+    // Animated swipe tour (2026-10-01): the new deck copy and the example
+    // scenes drawn above each slide.
+    Object.assign(table, TOUR_TRANSLATIONS[code]);
     return table;
 }
 
