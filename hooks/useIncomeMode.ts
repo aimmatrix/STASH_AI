@@ -57,19 +57,24 @@ export type IncomeModeSurface = 'onboarding' | 'profile' | 'catch_up_card';
 export const INCOME_MODE_LOADING_FALLBACK_MS = 5000;
 
 /**
- * Cancels the scheduled payday push and the hourly worker's hours reminder
- * (lib/notificationService.ts, ID.PAYDAY and ID.HOURLY_HOURS). Required on use,
- * like lib/loggingReminder.ts does for the same module: this hook is imported by
- * most of the app and must not pull the notification module in at startup.
- * Best effort: a failure here never blocks the save.
+ * Brings the scheduled payday alerts in line with a saved income mode
+ * (lib/notificationService.ts, ID.PAYDAY and ID.HOURLY_HOURS):
+ *   - a mode with no paydays CANCELS the midnight "Payday! ... has landed" push and
+ *     an hourly worker's hours reminder, which were queued for a payday the account
+ *     no longer has;
+ *   - a mode that has paydays REBUILDS them from the saved profile
+ *     (rescheduleSavedIncomeNotification, idempotent: it replaces, never stacks),
+ *     so switching back from 'none' to a salary brings the alert back.
+ * Required on use, like lib/loggingReminder.ts does for the same module: this hook
+ * is imported by most of the app and must not pull the notification module in at
+ * startup.
  */
-function cancelPaydayAlerts(): void {
-    try {
-        const { cancelHourlyHoursNotification, cancelPaydayNotification } =
-            require('../lib/notificationService') as typeof import('../lib/notificationService');
-        Promise.all([cancelPaydayNotification(), cancelHourlyHoursNotification()]).catch(() => {});
-    } catch {
-        // No notification module (or it failed to load): nothing is scheduled to cancel.
+async function syncPaydayAlerts(userId: string, suppressed: boolean): Promise<void> {
+    const notifications = require('../lib/notificationService') as typeof import('../lib/notificationService');
+    if (suppressed) {
+        await Promise.all([notifications.cancelPaydayNotification(), notifications.cancelHourlyHoursNotification()]);
+    } else {
+        await notifications.rescheduleSavedIncomeNotification(userId);
     }
 }
 
@@ -100,6 +105,10 @@ export const IncomeModeProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const readSeq = React.useRef(0);
     // The account whose mode is on screen; null until a read lands.
     const shownFor = React.useRef<string | null>(null);
+    // Payday-alert updates run one at a time, in save order. A cancel from an
+    // earlier save that is still in flight must not land after the reschedule a
+    // later save asked for (none -> salary in quick succession).
+    const paydayAlertQueue = React.useRef<Promise<void>>(Promise.resolve());
 
     const refresh = useCallback(async () => {
         const seq = ++readSeq.current;
@@ -243,11 +252,14 @@ export const IncomeModeProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             setIncomeModeState(mode);
             // The user's own answer is an answer.
             setLoading(false);
-            // A mode with no paydays must not keep an alert scheduled for one: the
-            // midnight "Payday! ... has landed" push (and an hourly worker's hours
-            // reminder) were queued for a payday this account no longer has. Only
-            // cancelled here: a salary's own alert is the bank credit really landing.
-            if (suppressesPaydayFeatures(mode)) cancelPaydayAlerts();
+            // Cancel the payday alerts for a mode with no paydays, rebuild them for one
+            // that has them. Queued behind any earlier update and best effort: a
+            // failure here never fails the save. A salary's own alert is the bank
+            // credit really landing, so its wording is untouched.
+            const suppressed = suppressesPaydayFeatures(mode);
+            paydayAlertQueue.current = paydayAlertQueue.current
+                .then(() => syncPaydayAlerts(user.id, suppressed))
+                .catch(() => {});
             return true;
         } catch (error) {
             console.error('Error saving income mode:', error);

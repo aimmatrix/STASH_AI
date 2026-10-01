@@ -417,7 +417,13 @@ export async function cancelHourlyHoursNotification(): Promise<void> {
     }
 }
 
-/** Rebuild the saved income reminder after notification permission is granted. */
+/**
+ * Rebuild the saved income reminder from the saved profile: after notification
+ * permission is granted, and after an income-mode save that permits paydays
+ * (hooks/useIncomeMode.ts). Idempotent: every scheduler below cancels and reuses
+ * its fixed identifier (ID.PAYDAY / ID.HOURLY_HOURS), so calling it again
+ * replaces the pending alert, never stacks a second one.
+ */
 export async function rescheduleSavedIncomeNotification(userId: string): Promise<void> {
     try {
         const columns = 'next_payday, income_pay_type, hours_prompt_enabled, hours_prompt_lead_days, income_amount, monthly_income, currency_symbol';
@@ -426,7 +432,11 @@ export async function rescheduleSavedIncomeNotification(userId: string): Promise
             supabase.from('profiles').select(cols).eq('id', userId).single();
         // income_mode is optional (a database without it reads without it).
         let { data: profile, error } = await readProfile(`${columns}, income_mode`);
-        if (error) ({ data: profile } = await readProfile(columns));
+        if (error) ({ data: profile, error } = await readProfile(columns));
+        // A read that failed says nothing about what is saved: leave the alerts as
+        // they are, rather than cancelling a good one on a network blip. (Reached
+        // after a permission grant and after every income-mode save.)
+        if (error || !profile) return;
 
         // An income mode with no paydays has no payday alert to restore: a permission
         // grant after the user chose it must not bring the "Payday! ... has landed"
