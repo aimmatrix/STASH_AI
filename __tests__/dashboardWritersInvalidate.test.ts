@@ -28,14 +28,17 @@ const MONEY_TABLES = new Set(['transactions', 'bank_accounts']);
  * Tables whose rows the safe-to-spend figure reads (2026-09-29 audit B8): a
  * goal's target/date/priority sets the goal hold, a subscription's amount and
  * billing date set the bill reserve. Adding, editing or deleting one moves
- * today's number, so the same rule applies as for a transaction.
+ * today's number, so the same rule applies as for a transaction. A planned day
+ * (spend_plans, 2026-10-01) moves it the same way: it re-spreads the cycle's days.
  */
-const FIGURE_TABLES = new Set(['goals', 'subscriptions', 'goal_member_prefs']);
+const FIGURE_TABLES = new Set(['goals', 'subscriptions', 'goal_member_prefs', 'spend_plans']);
 /**
  * RPCs that add or remove a goal for this user (joining a shared goal, accepting
- * an invite): they change the goal hold, so the same emit rule applies.
+ * an invite): they change the goal hold, so the same emit rule applies. So does
+ * starting a comeback (2026-10-01): it re-spreads the cycle's days, and it is an RPC
+ * (one transaction: close the older comeback, insert the new one), not a table write.
  */
-const FIGURE_RPCS = new Set(['join_shared_goal', 'respond_to_goal_invite']);
+const FIGURE_RPCS = new Set(['join_shared_goal', 'respond_to_goal_invite', 'start_spend_comeback']);
 const WRITE_METHODS = new Set(['insert', 'update', 'delete', 'upsert']);
 /** RPCs that move a wallet, account, pot or goal balance. */
 const BALANCE_RPCS = new Set([
@@ -222,6 +225,11 @@ describe('money writers and the home dashboard', () => {
             'hooks/useGoalInvites.ts:respondToGoalInvite',
             'components/JoinGoalSheet.tsx:JoinGoalSheet > handleJoin',
             'app/join-goal/[code].tsx:JoinGoalScreen > handleJoin',
+            // 2026-10-01: planned days and the comeback re-spread the cycle's days.
+            'lib/spendPlanStore.ts:planBigDay',
+            'lib/spendPlanStore.ts:startComeback',
+            'lib/spendPlanStore.ts:cancelPlan',
+            'lib/spendPlanStore.ts:markDone',
         ]));
     });
 

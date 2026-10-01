@@ -22,6 +22,20 @@
 // Each caller catches at its own call site and degrades the way it already did.
 // The goals read fails OPEN (loadGoalReserveInputs: empty = no reservation),
 // exactly as on the dashboard.
+//
+// PLANS (2026-10-01) follow the same policy, with one carve-out: a MISSING `spend_plans`
+// table (a database that predates the migration) reads as "no plans" — there truly are
+// none — but ANY OTHER read failure THROWS like the reads above. A plan is a bigger day
+// ahead that the other days pay for, so reading "no plans" on a day with a £60 plan
+// ahead would OVERSTATE an ordinary day. loadActiveSpendPlans (lib/spendPlansLoader.ts)
+// is the one read, and the dashboard calls the same function.
+//
+// PLAN HISTORY (2026-10-01): the plan state (the comeback's tally, yesterday's big-day
+// result) reads days that can fall BEFORE the window above (payday or the 1st is today).
+// fetchPlanHistoryTransactions fetches just those older rows, keeps them OUT of
+// `transactions` (the engine and every month sum never see them) and returns them as
+// `planHistory`. Like the dashboard it fails OPEN, but says so: `complete: false` makes
+// buildPlanState withhold the tally instead of computing it over days read as £0.
 
 import { getPayCycle } from '../utils/payCycle';
 import { fetchLastCreditedPayday, withLastCreditedPayday } from './lastCreditedPayday';
@@ -40,6 +54,15 @@ import {
 } from './safeToSpend';
 import { manualWalletFromProfile } from './walletMath';
 import { loadGoalReserveInputs, type GoalReserveInputsBundle } from './goalReserveLoader';
+import { loadActiveSpendPlans } from './spendPlansLoader';
+import {
+    latestActiveComeback,
+    planHistoryNeedFrom,
+    plannedDaysFromRows,
+    yesterdayBigDayRow,
+    type SpendPlanRow,
+} from './spendPlans';
+import { localDayNumber } from '../utils/calendarDays';
 
 /** How many manual ledger rows resolveWalletKnown reads to find one that is not auto-billed. */
 const WALLET_PROBE_ROWS = 50;
@@ -107,8 +130,29 @@ export interface SafeToSpendBankRow {
     is_hidden?: boolean | null;
 }
 
-/** Everything deriveSafeToSpend needs EXCEPT `now`. */
-export type LoadedSafeToSpendInputs = Omit<SafeToSpendInputs, 'now'>;
+/** Spend from days before a caller's transaction window, for the plan state only
+ *  (the comeback's earlier days, yesterday's big day). Never an engine input. */
+export interface PlanHistory {
+    /** Negative-amount rows from planHistoryNeedFrom up to the window's start. */
+    transactions: SafeToSpendTxnRow[];
+    /** false = the read FAILED: the plan state withholds the comeback's tally and yesterday's result. */
+    complete: boolean;
+}
+
+/** Everything deriveSafeToSpend needs EXCEPT `now`, plus the raw plan rows the loader
+ *  read (the engine ignores them; plannedDays is the part it consumes). */
+export type LoadedSafeToSpendInputs = Omit<SafeToSpendInputs, 'now'> & {
+    /** Every ACTIVE `spend_plans` row from the last 40 days (home or foreign currency). */
+    spendPlans?: SpendPlanRow[];
+    /** The plan state's older rows (see PlanHistory). Pass `planHistory?.transactions` as
+     *  buildPlanState's `olderTransactions` and `planHistory?.complete !== false` as its
+     *  `historyComplete`. */
+    planHistory?: PlanHistory;
+    /** The latest active comeback, which may already be finished (see comebackProgress). */
+    activeComeback?: SpendPlanRow | null;
+    /** The active big day dated yesterday, for the morning-after line. */
+    yesterdayBigDay?: SpendPlanRow | null;
+};
 
 /** The slice of the supabase client the loader uses (lets tests inject a mock). */
 export interface SupabaseLike {
@@ -145,6 +189,12 @@ export function buildSafeToSpendInputs(rows: {
     /** fetchWalletKnown(): the manual wallet has been used, so a £0 wallet is a
      *  real £0 (audit A4). The window's own rows also count as proof. */
     walletKnown?: boolean;
+    /** loadActiveSpendPlans(): the active plan rows. Omitted = no plans. */
+    spendPlans?: SpendPlanRow[] | null;
+    /** fetchPlanHistoryTransactions(): the plan state's older rows. Omitted = none needed. */
+    planHistory?: PlanHistory;
+    /** The instant "yesterday" is read at for `yesterdayBigDay`. Default: now. */
+    now?: Date;
 }): LoadedSafeToSpendInputs {
     const { profile } = rows;
     const homeCurrency: string | null = profile?.currency_code || null;
@@ -176,6 +226,13 @@ export function buildSafeToSpendInputs(rows: {
         // Live bank cash vs the manual wallet alone: decides whether the unlogged
         // days are also taken off the cash (lib/safeToSpend.ts, CASH note).
         hasLinkedCashAccount: hasLiveLinkedCash(visibleBanks, homeCurrency),
+        // Planned days (2026-10-01): active, home-currency big days. The engine
+        // applies the window and ignores them in stretch mode.
+        plannedDays: plannedDaysFromRows(rows.spendPlans, homeCurrency),
+        spendPlans: rows.spendPlans ?? [],
+        ...(rows.planHistory ? { planHistory: rows.planHistory } : {}),
+        activeComeback: latestActiveComeback(rows.spendPlans),
+        yesterdayBigDay: yesterdayBigDayRow(rows.spendPlans, rows.now ?? new Date()),
     };
 }
 
@@ -254,16 +311,21 @@ async function fetchTransactions(
     client: SupabaseLike,
     userId: string,
     sinceISO: string,
+    /** Exclusive upper bound: set only by the plan-history read (the rows BEFORE the window). */
+    untilISO?: string,
 ): Promise<SafeToSpendTxnRow[]> {
-    const run = (cols: string) =>
-        client
+    const run = (cols: string) => {
+        let query = client
             .from('transactions')
             .select(cols)
             .eq('user_id', userId)
-            .gte('created_at', sinceISO)
+            .gte('created_at', sinceISO);
+        if (untilISO) query = query.lt('created_at', untilISO);
+        return query
             // Positive rows never count (isCountableSpend) — don't ship them.
             .lt('amount', 0)
             .order('created_at', { ascending: false });
+    };
 
     let res = await run(STS_TXN_COLUMNS);
     if (res.error && MISSING_COLUMN_CODES.has(res.error.code ?? '')) {
@@ -271,6 +333,35 @@ async function fetchTransactions(
     }
     if (res.error) throw new Error(`safe-to-spend transactions read failed: ${res.error.message}`);
     return (res.data ?? []) as SafeToSpendTxnRow[];
+}
+
+/**
+ * The plan state's older rows (see PlanHistory): the transactions from planHistoryNeedFrom
+ * (the active comeback's first day, or yesterday when a big day was planned for it) up to
+ * `windowStart`, only when that day falls before the caller's own window — otherwise
+ * nothing is fetched. The dashboard and loadSafeToSpendInputs both call this, with their
+ * own window start, so every plan-state consumer sees the comeback's full range.
+ *
+ * FAILS OPEN (the dashboard's policy: the plan lines still show, only the replay is
+ * short of data) but reports it: `complete: false` tells buildPlanState to withhold the
+ * kept / missed tally rather than count the unread days as £0 and 'kept'. Never throws.
+ */
+export async function fetchPlanHistoryTransactions(
+    client: SupabaseLike,
+    userId: string,
+    args: { rows: readonly SpendPlanRow[] | null | undefined; now: Date; windowStart: Date },
+): Promise<PlanHistory> {
+    const needFrom = planHistoryNeedFrom(args.rows, args.now);
+    if (!needFrom || localDayNumber(needFrom) >= localDayNumber(args.windowStart)) {
+        return { transactions: [], complete: true };
+    }
+    try {
+        const transactions = await fetchTransactions(client, userId, needFrom.toISOString(), args.windowStart.toISOString());
+        return { transactions, complete: true };
+    } catch (err) {
+        console.warn('[spend-plans] older transactions read failed:', err instanceof Error ? err.message : err);
+        return { transactions: [], complete: false };
+    }
 }
 
 /**
@@ -304,12 +395,16 @@ export async function loadSafeToSpendInputs(
         .eq('user_id', userId)
         .eq('is_hidden', false);
     const goalsPromise = loadGoalReserveInputs(userId);
+    // A missing table = no plans; any other failure rejects (see the header). The
+    // dashboard makes this same call, so both read the same rows.
+    const plansPromise = loadActiveSpendPlans(client, userId, now);
 
-    const [profile, subsRes, bankRes, goalInputs] = await Promise.all([
+    const [profile, subsRes, bankRes, goalInputs, spendPlans] = await Promise.all([
         profilePromise,
         subsPromise,
         bankPromise,
         goalsPromise,
+        plansPromise,
     ]);
     if (subsRes.error) throw new Error(`safe-to-spend subscriptions read failed: ${subsRes.error.message}`);
     if (bankRes.error) throw new Error(`safe-to-spend bank_accounts read failed: ${bankRes.error.message}`);
@@ -321,6 +416,9 @@ export async function loadSafeToSpendInputs(
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
     const since = new Date(Math.min(startOfMonth.getTime(), payCycle.cycleStart.getTime()));
     const transactions = await fetchTransactions(client, userId, since.toISOString());
+    // Plan state only (never an engine input): the comeback's / yesterday's days that
+    // fall before `since`. Same helper the dashboard calls with its own window start.
+    const planHistory = await fetchPlanHistoryTransactions(client, userId, { rows: spendPlans, now, windowStart: since });
     const walletKnown = await resolveWalletKnown(client, userId, {
         walletBalance: manualWalletFromProfile(profile),
         transactions,
@@ -336,6 +434,9 @@ export async function loadSafeToSpendInputs(
         goalContributions: goalInputs.contributions,
         reserveForTargets: goalInputs.reserveForTargets,
         walletKnown,
+        spendPlans,
+        planHistory,
+        now,
     });
 }
 

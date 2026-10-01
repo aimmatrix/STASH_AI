@@ -189,6 +189,50 @@ describe('breakdown reconciles to dailyAllowance (within half a penny)', () => {
     });
 });
 
+// D4 (simulator QA 2026-10-01): on a planned-today day the engine projects tomorrow assuming
+// nothing more is spent today, so "From tomorrow: £14.00/day" sat next to other days at £11.69.
+// While the planned amount is NOT yet spent the breakdown carries no tomorrow figure; once it is
+// spent the figure is back. The engine itself (lib/safeToSpend.ts) is untouched.
+describe('"From tomorrow" on a planned-today day', () => {
+    const planToday = (amount: number, spent = 0): Partial<SafeToSpendInputs> => ({
+        plannedDays: [{ date: '2026-09-10', amount, label: 'Night out', id: 'p1' }],
+        transactions: spent > 0 ? [{ amount: -spent, category: 'Food', created_at: day(9, 11) }] : [],
+    });
+
+    it('planned today and nothing spent yet: no tomorrow figure (the engine still has one)', () => {
+        const r = derive(9, planToday(50));
+        expect(r.plannedToday?.amount).toBe(50);
+        expect(r.projectedTomorrowAllowance).not.toBeNull();     // the engine is unchanged...
+        expect(buildSafeToSpendBreakdown(r).tomorrow).toBeNull();  // ...the breakdown just does not hand it on
+    });
+
+    it('part of the planned amount spent is still "not spent yet"', () => {
+        const r = derive(9, planToday(50, 20));
+        expect(r.todaySpending).toBeCloseTo(20, 6);
+        expect(buildSafeToSpendBreakdown(r).tomorrow).toBeNull();
+    });
+
+    it('the planned amount spent (or passed): tomorrow is back, exactly the engine\'s figure', () => {
+        for (const spent of [50, 65]) {
+            const r = derive(9, planToday(50, spent));
+            expect(r.projectedTomorrowAllowance).not.toBeNull();
+            expect(buildSafeToSpendBreakdown(r).tomorrow).toBeCloseTo(r.projectedTomorrowAllowance as number, 8);
+        }
+    });
+
+    it('a plan AHEAD (today is an ordinary day) and no plan at all keep their tomorrow figure', () => {
+        const ahead = derive(9, { plannedDays: [{ date: '2026-09-15', amount: 60, label: 'Night out', id: 'p1' }] });
+        expect(ahead.plannedToday).toBeNull();
+        expect(buildSafeToSpendBreakdown(ahead).tomorrow).toBeCloseTo(ahead.projectedTomorrowAllowance as number, 8);
+        const none = derive(9);
+        expect(buildSafeToSpendBreakdown(none).tomorrow).toBeCloseTo(none.projectedTomorrowAllowance as number, 8);
+    });
+
+    it('the last day of the cycle stays null either way', () => {
+        expect(buildSafeToSpendBreakdown(derive(29)).tomorrow).toBeNull();
+    });
+});
+
 describe('"From tomorrow" is right under the cycle hold (projection = the next day\'s real derivation)', () => {
     const cases: [string, Partial<SafeToSpendInputs>][] = [
         ['budget-limited', {}],
@@ -466,5 +510,150 @@ describe('heroZeroState / breakdown polish (stress-4)', () => {
         const cash = { ...derive(9, { liquidCash: 0.001 }) };
         expect(cash.dailyAllowance).toBeLessThan(0.005);
         expect(heroZeroState(cash)).not.toBeNull();
+    });
+});
+
+
+// ── 2026-10-01: planned days — one per-DAY plan row, and every line still reconciles ──
+
+describe('planned days: the reconciling plan row', () => {
+    const plan = (k: number, amount: number, label: string | null = null) => ({
+        date: `2026-09-${String(1 + k).padStart(2, '0')}`, amount, label, id: `p${k}`,
+    });
+
+    /** pool ÷ days + plan row = dailyAllowance, to half a penny, in every branch. */
+    function reconcilesWithPlan(result: ReturnType<typeof derive>) {
+        const b = buildSafeToSpendBreakdown(result);
+        expect(breakdownPerDay(b)).toBeCloseTo(result.dailyAllowance, 2);
+        expect(b.perDay).toBeCloseTo(result.dailyAllowance, 8);
+        // The pool rows are untouched by the plan and still spread to the PLAN-LESS figure.
+        expect(b.rows.reduce((s, r) => s + r.amount, 0)).toBeCloseTo(b.pool, 4);
+        expect(Math.max(0, b.pool) / b.days).toBeCloseTo(result.allowanceWithoutPlans, 4);
+        expect(b.perDayBeforePlan).toBeCloseTo(result.allowanceWithoutPlans, 8);
+        // And the printed sheet adds up EXACTLY: before-plan + plan = daily amount.
+        const shown = displayBreakdown(b, 100);
+        expect((shown.perDayBeforePlan as number) + (shown.plan?.amount ?? 0)).toBeCloseTo(shown.perDay as number, 8);
+        expect(shown.perDay).toBeCloseTo(Math.round(result.dailyAllowance * 100) / 100, 8);
+        return b;
+    }
+
+    it('a plan TODAY: "{label} plan" +amount, per day, on top of the plan-less figure', () => {
+        const r = derive(17, { plannedDays: [plan(17, 60, 'Night out')] });
+        const b = reconcilesWithPlan(r);
+        expect(b.rows.map(x => x.key)).toEqual(['budgetLeft', 'assumed']);
+        expect(b.plan).toEqual({
+            key: 'plan', kind: 'planned_today', label: '{label} plan', amount: 30,
+            planLabel: 'Night out', planDate: '2026-09-18', planCount: 1,
+        });
+        expect(b.perDayBeforePlan).toBeCloseTo(30, 8);
+        expect(b.perDay).toBeCloseTo(60, 8);
+    });
+
+    it('no label: a generic row, never an empty "{label} plan"', () => {
+        const b = reconcilesWithPlan(derive(17, { plannedDays: [plan(17, 60)] }));
+        expect(b.plan?.label).toBe('Your plan for today');
+        expect(b.plan?.planLabel).toBeNull();
+        const blank = buildSafeToSpendBreakdown(derive(17, { plannedDays: [plan(17, 60, '   ')] }));
+        expect(blank.plan?.label).toBe('Your plan for today');
+    });
+
+    it('a plan AHEAD: "Saving for {day}: {label}" −amount on the days that pay for it', () => {
+        const b = reconcilesWithPlan(derive(17, { plannedDays: [plan(20, 60, 'Night out')] }));
+        expect(b.plan).toEqual({
+            key: 'plan', kind: 'saving_for', label: 'Saving for {day}: {label}', amount: -2.5,
+            planLabel: 'Night out', planDate: '2026-09-21', planCount: 1,
+        });
+        expect(b.perDayBeforePlan).toBeCloseTo(30, 8);
+        expect(b.perDay).toBeCloseTo(27.5, 8);
+        expect(Object.is(b.plan?.amount, -0)).toBe(false);
+    });
+
+    it('a plan ahead with no label drops the label half; several plans ahead say how many', () => {
+        expect(buildSafeToSpendBreakdown(derive(17, { plannedDays: [plan(20, 60)] })).plan?.label).toBe('Saving for {day}');
+        const many = reconcilesWithPlan(derive(17, { plannedDays: [plan(20, 60, 'A'), plan(22, 45, 'B')] }));
+        expect(many.plan).toMatchObject({ kind: 'saving_for', label: 'Saving for {count} planned days', planCount: 2, planLabel: null, planDate: '2026-09-21' });
+    });
+
+    it('plan today AND a plan ahead: only today\'s row (the plan ahead does not move today)', () => {
+        const b = reconcilesWithPlan(derive(17, { plannedDays: [plan(17, 60, 'Night out'), plan(22, 45)] }));
+        expect(b.plan?.kind).toBe('planned_today');
+        expect(b.perDay).toBeCloseTo(60, 8);
+    });
+
+    it('no plan moves the number: no row, and the plan-less figure is the day\'s figure', () => {
+        const none = buildSafeToSpendBreakdown(derive(17));
+        expect(none.plan).toBeNull();
+        expect(none.perDayBeforePlan).toBeCloseTo(none.perDay, 8);
+        // A plan EQUAL to the usual figure moves nothing either.
+        expect(buildSafeToSpendBreakdown(derive(17, { plannedDays: [plan(17, 30)] })).plan).toBeNull();
+        // Hand-built / cached results with no plan fields at all still build.
+        const { allowanceWithoutPlans, plannedToday, plansAhead, planAdjustment, ...old } = derive(17);
+        void allowanceWithoutPlans; void plannedToday; void plansAhead; void planAdjustment;
+        const legacy = buildSafeToSpendBreakdown(old);
+        expect(legacy.plan).toBeNull();
+        expect(legacy.perDayBeforePlan).toBeCloseTo(legacy.perDay, 8);
+        expect(breakdownPerDay(legacy)).toBeCloseTo(legacy.perDay, 4);
+    });
+
+    it('reconciles with a goal hold, bills and unlogged days in the pool', () => {
+        const txns = dailyLog(6, 25, 3);
+        const r = derive(9, {
+            transactions: txns, subscriptions: [netflix()], goals: [trip()], plannedDays: [plan(12, 80, 'Birthday')],
+        });
+        const b = reconcilesWithPlan(r);
+        expect(b.rows.map(x => x.key)).toEqual(['budgetLeft', 'assumed', 'bills', 'goals']);
+        expect(b.plan?.kind).toBe('saving_for');
+        const today = derive(12, {
+            transactions: txns, subscriptions: [netflix()], goals: [trip()], plannedDays: [plan(12, 80, 'Birthday')],
+        });
+        expect(reconcilesWithPlan(today).plan?.kind).toBe('planned_today');
+    });
+
+    it('cash-limited: the cash pool spreads the same way and reconciles', () => {
+        const r = derive(9, { liquidCash: 210, subscriptions: [netflix()], goals: [trip()], plannedDays: [plan(12, 20, 'Cinema')] });
+        expect(r.limitingConstraint).toBe('cash');
+        const b = reconcilesWithPlan(r);
+        expect(b.basis).toBe('cash');
+        expect(b.plan?.kind).toBe('saving_for');
+    });
+
+    it('plans that overshoot the pool still reconcile (today capped at the pool, others at £0)', () => {
+        const capped = reconcilesWithPlan(derive(17, { plannedDays: [plan(17, 500)] }));
+        expect(capped.perDay).toBeCloseTo(390, 8);
+        const zeroed = reconcilesWithPlan(derive(17, { plannedDays: [plan(19, 500), plan(20, 100)] }));
+        expect(zeroed.perDay).toBe(0);
+        expect(zeroed.plan?.amount).toBeCloseTo(-30, 8);
+    });
+
+    it('stretch mode carries no plan row', () => {
+        const stretch = { pay_frequency: 'irregular', monthly_income: null, monthly_budget: 0, stretch_horizon_days: 20 } as SafeToSpendProfile;
+        const b = buildSafeToSpendBreakdown(derive(4, { profile: stretch, walletBalance: 500, liquidCash: 500, plannedDays: [plan(5, 100)] }));
+        expect(b.basis).toBe('stretch');
+        expect(b.plan).toBeNull();
+    });
+
+    it('displayBreakdown: the plan row is the DIFFERENCE of the two printed per-day figures, so the lines add up as printed', () => {
+        // Rounding each of 10.005, 19.995 and 30.000 separately would print 10.01 + 20.00 ≠ 30.00.
+        const shown = displayBreakdown({
+            rows: [],
+            perDayBeforePlan: 10.005,
+            perDay: 30,
+            plan: { key: 'plan', kind: 'planned_today', label: '{label} plan', amount: 19.995, planLabel: 'x', planDate: '2026-09-18', planCount: 1 },
+        }, 100);
+        expect(Math.round(((shown.perDayBeforePlan as number) + (shown.plan?.amount as number)) * 100)).toBe(Math.round((shown.perDay as number) * 100));
+        // Every combination of awkward fractions adds up exactly.
+        for (let i = 0; i < 200; i++) {
+            const base = 5 + ((i * 7919) % 5000) / 1000;
+            const perDay = base + ((i * 104729) % 40000) / 1000 - 5;
+            const row = displayBreakdown({
+                rows: [], perDayBeforePlan: base, perDay,
+                plan: { key: 'plan', kind: 'saving_for', label: 'x', amount: perDay - base, planLabel: null, planDate: null, planCount: 1 },
+            }, 100);
+            expect(Math.round(((row.perDayBeforePlan as number) + (row.plan?.amount as number)) * 100)).toBe(Math.round((row.perDay as number) * 100));
+        }
+        // Whole-unit currencies (JPY) too, and no plan = no plan row.
+        const yen = displayBreakdown({ rows: [], perDayBeforePlan: 1000.4, perDay: 3000.4, plan: { key: 'plan', kind: 'planned_today', label: 'x', amount: 2000, planLabel: null, planDate: null, planCount: 1 } }, 1);
+        expect(yen.plan?.amount).toBe(2000);
+        expect(displayBreakdown({ rows: [] }, 100).plan).toBeNull();
     });
 });

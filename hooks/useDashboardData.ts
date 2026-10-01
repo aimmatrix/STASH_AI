@@ -29,10 +29,17 @@ import { getPayCycle } from '../utils/payCycle';
 import { fetchLastCreditedPayday, withLastCreditedPayday } from '../lib/lastCreditedPayday';
 import { deriveLiquidCash, deriveSafeToSpend, engineSubscriptionsFilter, hasLiveLinkedCash, type SafeToSpendInputs } from '../lib/safeToSpend';
 import { buildSafeToSpendBreakdown, heroZeroState, type HeroZeroState, type SafeToSpendBreakdown } from '../lib/safeToSpendBreakdown';
-import { deriveYesterdayAllowance } from '../lib/safeToSpendTrend';
+import { deriveYesterdayAllowance, ordinaryDayAllowance } from '../lib/safeToSpendTrend';
 import { isSameLocalDay, msUntilNextLocalMidnight } from '../lib/localDay';
 import { loadGoalReserveInputs } from '../lib/goalReserveLoader';
-import { resolveWalletKnown } from '../lib/safeToSpendInputs';
+import { fetchPlanHistoryTransactions, resolveWalletKnown } from '../lib/safeToSpendInputs';
+import { loadActiveSpendPlans } from '../lib/spendPlansLoader';
+import {
+    buildPlanState,
+    plannedDaysFromRows,
+    type PlanState,
+    type SpendPlanRow,
+} from '../lib/spendPlans';
 import { withoutGoalReserve, type GoalReserveResult } from '../lib/goalReserve';
 import { summarizeOverdrafts, type OverdraftCostSummary } from '../lib/overdraftCost';
 import { manualWalletFromProfile } from '../lib/wallet';
@@ -93,6 +100,12 @@ export interface DashboardData {
     /** Yesterday's daily allowance derived like-for-like (lib/safeToSpendTrend.ts);
      *  undefined = no honest comparison (stretch mode, new pay cycle). */
     yesterdayAllowance?: number;
+    /** TODAY's side of that comparison: what an ordinary (unplanned) day reads, with
+     *  planned days taken out of the picture (lib/safeToSpendTrend.ts
+     *  ordinaryDayAllowance). `yesterdayAllowance` is plan-neutral the same way, so a
+     *  plan never fakes a trend. Absent on cached snapshots predating plans (the hero
+     *  then compares its own daily figure, as it always did). */
+    trendAllowance?: number;
     /** Lines behind today's allowance + why the hero reads zero (audit B6).
      *  Absent on cached snapshots predating it and on demo data. */
     allowanceDetail?: AllowanceDetail;
@@ -126,7 +139,23 @@ export interface DashboardData {
     /** Per-goal daily reservation detail from deriveSafeToSpend. Optional:
      *  absent on cached snapshots predating this field. */
     goalReserve?: GoalReserveResult;
+    /** Every ACTIVE `spend_plans` row from the last 40 days (raw, any currency).
+     *  Absent on cached snapshots predating plans and on demo data; [] = none (or the
+     *  table does not exist yet). Any other failed read fails CLOSED: the fetch throws. */
+    spendPlans?: SpendPlanRow[];
+    /** The latest active comeback (the tracker), or null. May already be finished:
+     *  read `planDetail.comebackProgress.finished`. */
+    activeComeback?: SpendPlanRow | null;
+    /** The active big day dated YESTERDAY, or null (the morning-after line). */
+    yesterdayBigDay?: SpendPlanRow | null;
+    /** What the plan UI needs, derived once from the engine result (lib/spendPlans.ts
+     *  buildPlanState): today's / the coming plans, the plan-less number, the comeback
+     *  offer (with its tip), the comeback's replay and yesterday's outcome. */
+    planDetail?: PlanDetail;
 }
+
+/** buildPlanState minus the raw rows, which ride on DashboardData itself. */
+export type PlanDetail = Omit<PlanState, 'rows' | 'activeComeback' | 'yesterdayBigDay'>;
 
 export interface AllowanceDetail {
     breakdown: SafeToSpendBreakdown;
@@ -617,6 +646,12 @@ export function useDashboardData() {
                     .select('amount, created_at')
                     .eq('user_id', user.id)
                     .eq('category', 'Debt Payment'),
+                // Planned days + the comeback (2026-10-01). Same function lib/
+                // safeToSpendInputs.ts calls, so both read the same rows. A missing
+                // table = no plans; any other failure REJECTS here, like the strict
+                // reads around it (a plan ahead that read as "none" would overstate an
+                // ordinary day), and lands in the catch below (last good snapshot).
+                loadActiveSpendPlans(supabase, user.id, now),
             ] as const);
 
             const [profile, independentResults] = await Promise.all([profilePromise, independentPromise]);
@@ -665,6 +700,7 @@ export function useDashboardData() {
                 { data: activeSubsRaw, error: subsError },
                 goalReserveInputs,
                 { data: debtPaymentTxRaw },
+                spendPlanRows,
             ] = independentResults;
 
             const { data: transactions, error: txError } = await supabase
@@ -818,6 +854,19 @@ export function useDashboardData() {
             const allTransactions = transactions || [];
             const monthTransactions = allTransactions.filter(t => new Date(t.created_at) >= startOfMonth);
 
+            // Plans (2026-10-01): a comeback's tally and the morning-after line read
+            // days that can sit BEFORE the transaction window above (payday or the 1st
+            // is today, so yesterday and most of the comeback belong to the last
+            // cycle/month). Fetch just those older rows, for the plan state only — the
+            // engine never sees them. The SAME helper lib/safeToSpendInputs.ts calls, so
+            // every plan-state consumer (hero, comeback sheet, toast, Atlas) sees the same
+            // range. Fails open, but says so: a failed read withholds the tally.
+            const planHistory = await fetchPlanHistoryTransactions(supabase, user.id, {
+                rows: spendPlanRows,
+                now,
+                windowStart: new Date(transactionStart),
+            });
+
             // THE single source of truth for daily safe-to-spend
             // (lib/safeToSpend.ts) — the same function powers Atlas
             // (useChatContext + app/assistant/[id].tsx), so the dashboard and
@@ -870,6 +919,9 @@ export function useDashboardData() {
                 // days the user didn't log are also taken off the cash figure
                 // (lib/safeToSpend.ts, CASH note). bankRows is the visible set.
                 hasLinkedCashAccount: hasLiveLinkedCash(bankRows, homeCurrency),
+                // Planned days (2026-10-01): active home-currency big days; the engine
+                // applies the window and ignores them in stretch mode.
+                plannedDays: plannedDaysFromRows(spendPlanRows, homeCurrency),
             };
             const stsEngine = deriveSafeToSpend(stsInputs);
             // An opted-out user (sts_reserve_basis = false) had NOTHING held back: the
@@ -1105,6 +1157,8 @@ export function useDashboardData() {
             // the SAME engine with the SAME inputs, clock set to the end of
             // yesterday — see lib/safeToSpendTrend.ts for what is approximated.
             const yesterdayAllowance = deriveYesterdayAllowance(stsInputs, sts, now);
+            // Today's side of the arrow, plan-neutral like yesterday's (2026-10-01).
+            const trendAllowance = ordinaryDayAllowance(sts, now);
 
             // What the hero's "why this number" sheet and zero states read —
             // plain JSON, derived once from the engine result (audit B6).
@@ -1112,6 +1166,21 @@ export function useDashboardData() {
                 breakdown: buildSafeToSpendBreakdown(sts),
                 zero: heroZeroState(sts, currencyMinorUnitFactor(currencyCode)),
             };
+
+            // Planned days + the comeback, derived once from the SAME engine result
+            // the hero shows (lib/spendPlans.ts buildPlanState; Atlas builds the same).
+            const { rows: spendPlans, activeComeback, yesterdayBigDay, ...planDetail } = buildPlanState({
+                result: sts,
+                rows: spendPlanRows,
+                transactions: allTransactions,
+                olderTransactions: planHistory.transactions,
+                historyComplete: planHistory.complete,
+                subscriptions: activeSubsRaw ?? [],
+                homeCurrency,
+                hasLinkedCash: hasLiveLinkedCash(bankRows, homeCurrency),
+                now,
+                minorUnitFactor: currencyMinorUnitFactor(currencyCode),
+            });
 
             // Net worth = wallet + linked liquid accounts + savings pots
             //             + debit cards − tracked debts − credit-card debt
@@ -1336,6 +1405,7 @@ export function useDashboardData() {
                 upcomingSubsTotal,
                 primaryIntent,
                 yesterdayAllowance,
+                trendAllowance,
                 allowanceDetail,
                 payCycleDaysRemaining: daysRemaining,
                 projectedTomorrowAllowance: sts.projectedTomorrowAllowance,
@@ -1356,6 +1426,10 @@ export function useDashboardData() {
                 // Opted out of reserving (sts_reserve_basis = false): nothing was
                 // held back, so the "held back per day" pill must not show.
                 goalReserve: goalReserveInputs.reserveForTargets === false ? undefined : sts.goalReserve,
+                spendPlans,
+                activeComeback,
+                yesterdayBigDay,
+                planDetail,
             };
 
             // Cache the server snapshot WITHOUT offline overlay so a later

@@ -182,6 +182,35 @@
 //      that their spending drains to zero, exactly like budget mode, instead
 //      of a figure that barely moved when they spent (spend £50 → old figure
 //      dropped £50/horizon ≈ £1.67).
+//
+// 2026-10-01: PLANNED DAYS ("tell Atlas I'm going out tonight"). A user can say a
+// given day will cost more than usual (a big day: tonight £30 instead of £10) and
+// the other days quietly pay for it — never by more than the planner allows (the
+// ½-floor lives in lib/spendPlans.ts previewPlannedDay). The rule is applied AFTER
+// the whole pipeline above, on its output, so every constraint (cash cap, goal
+// hold, unlogged-day pace, bills) has already decided how much money there is:
+//
+//     n         = payCycle.daysRemaining (counts today); the window is today … today+n−1
+//     base      = dailyAllowance from the plan-less pipeline
+//     pool      = base × n
+//     F         = planned days inside the window (one per date), k = |F|, S = Σ amount
+//     shared    = k < n ? max(0, (pool − S) ÷ (n − k)) : 0
+//     dailyAllowance = today ∈ F ? min(amount_today, pool) : shared
+//     planShortfall  = max(0, S − pool)        (the plans ask for more than exists: said, never hidden)
+//
+// BUDGET mode only (`!isStretchMode`): a stretch user has no payday to spread over,
+// so plans are ignored there. Past planned days need nothing — their real spend is
+// already inside the cycle maths, which is what hands an unspent £4 back to the
+// other days. `allowanceBeforeGoalHold` is run through the same transform with its
+// OWN pool (so `goalHoldToday` is still the honest difference of two like figures,
+// and reads 0 on a planned day, which the goal hold genuinely does not touch), and
+// `projectedTomorrowAllowance` through it with tomorrow's pool (base_t × (n−1),
+// plans from tomorrow on), so "From tomorrow" is still what tomorrow will really
+// show. `allowanceWithoutPlans` / `projectedTomorrowWithoutPlans` keep the plan-less
+// figures for the "why this number" row and the comeback offer. Dates compare as
+// LOCAL calendar days (utils/calendarDays), never ms arithmetic: the UK clock
+// changes on 25 Oct 2026 and a 25-hour day has broken this exact count before.
+// No plans = every number above is untouched (the same code path, no transform).
 
 import {
     getPayCycle,
@@ -195,7 +224,7 @@ import { isCountableSpend, isForeignLinkedTxn } from './transactionFilters';
 import { getNextCycleDate, type SubscriptionCycle } from './subscriptionCycle';
 import { billingDateMatches, merchantsMatchReconcile } from './subscriptionReconcile';
 import { currencyMinorUnitFactor } from '../constants/Currencies';
-import { calendarDaysBetween, localDayNumber } from '../utils/calendarDays';
+import { calendarDaysBetween, dayNumberFromKey, localDayNumber } from '../utils/calendarDays';
 import { AUTO_BILLED_MARKER, unloggedDayNumbers } from './unloggedDays';
 import { manualWalletFromProfile } from './walletMath';
 import {
@@ -358,6 +387,25 @@ export interface SafeToSpendInputs {
      * compares like-for-like (a 3rd quiet day must not move it by itself).
      */
     forceUnloggedDays?: number[] | null;
+    /**
+     * Days the user planned to spend MORE (or less) than usual — home-currency,
+     * ACTIVE big days only (the loaders filter; lib/spendPlans.ts plannedDaysFromRows).
+     * Applied after the whole pipeline in BUDGET mode only; stretch mode ignores
+     * them. Omitted / empty = identical output (see the 2026-10-01 header section).
+     */
+    plannedDays?: PlannedDay[] | null;
+}
+
+/** A day the user planned to spend a given amount on (a `spend_plans` big day). */
+export interface PlannedDay {
+    /** Local calendar day, 'YYYY-MM-DD'. */
+    date: string;
+    /** What they can spend that day, in the home currency. */
+    amount: number;
+    /** What it is for ("Night out"); null/absent when they did not say. */
+    label?: string | null;
+    /** The `spend_plans` row id, when it came from one. */
+    id?: string;
 }
 
 export interface SafeToSpendResult {
@@ -472,6 +520,25 @@ export interface SafeToSpendResult {
      *  This is what "how much would I have without my goals" means, and what the
      *  create-a-target flow adds back instead of hand-reconstructing it. */
     allowanceBeforeGoalHold: number;
+    /** The day's allowance with NO planned days applied — the plan-less pipeline
+     *  output (`dailyAllowance` when `plannedDays` is empty, stretch mode, or no plan
+     *  falls in the window). The "why this number" breakdown reconciles to THIS, with
+     *  the plan as one more row. */
+    allowanceWithoutPlans: number;
+    /** Today's planned day (budget mode), or null. */
+    plannedToday: PlannedDay | null;
+    /** Planned days AFTER today and before payday, ascending (budget mode). */
+    plansAhead: PlannedDay[];
+    /** dailyAllowance − allowanceWithoutPlans: what the plans move today's number by
+     *  (+ on a planned day that costs more than usual, − on the days that pay for it). */
+    planAdjustment: number;
+    /** How far the planned days in the window exceed the whole pool (max(0, S − pool)).
+     *  > 0 means the plans ask for more money than is left; the other days read 0. */
+    planShortfall: number;
+    /** Tomorrow's allowance BEFORE the plan transform (`projectedTomorrowAllowance`
+     *  when no plan applies; null on the last day of the cycle). The comeback uses it:
+     *  its deal is the plan-less pace, so a later big day inside it subtracts cleanly. */
+    projectedTomorrowWithoutPlans: number | null;
 }
 
 function startOfLocalDay(value: Date): Date {
@@ -500,7 +567,7 @@ function parseBillingDay(value: string | Date | null | undefined): Date | null {
 
 /** Half a minor unit of the home currency: below this a day's user-logged spend
  *  is float noise, not logging (0.005 for 2-dp currencies, 0.0005 for OMR). */
-function halfMinorUnit(homeCurrency?: string | null): number {
+export function halfMinorUnit(homeCurrency?: string | null): number {
     return 0.5 / (homeCurrency ? currencyMinorUnitFactor(homeCurrency) : 100);
 }
 
@@ -802,7 +869,7 @@ export function sumTrackedSubscriptionCharges(
  * absorbs one charge PER DAY and a finished BNPL plan absorbs a charge that landed
  * within its grace of ITS due date, not of today.
  */
-function userLoggedByDay(
+export function userLoggedByDay(
     rows: SafeToSpendTxn[],
     subscriptions: SafeToSpendSubscription[] | null | undefined,
     homeCurrency: string | null | undefined,
@@ -839,7 +906,7 @@ function userLoggedByDay(
  * applies to bank_account_id rows: manual entries are home-currency by
  * construction even though their currency_code column carries a default.
  */
-function countsTowardHomeSpend(t: SafeToSpendTxn, homeCurrency?: string | null): boolean {
+export function countsTowardHomeSpend(t: SafeToSpendTxn, homeCurrency?: string | null): boolean {
     if (!isCountableSpend(t)) return false;
     // Shared with the dashboard's spend/income tiles so the hero and the tiles
     // can never disagree about which foreign rows are excluded.
@@ -863,6 +930,88 @@ export function trackedChargeTxnsForDay(
     const rows = (txns ?? []).filter(t =>
         countsTowardHomeSpend(t, homeCurrency) && new Date(t.created_at) >= dayStart);
     return sumTrackedSubscriptionCharges(rows, subscriptions, homeCurrency, dayStart).matched;
+}
+
+/** A planned day that has been validated and placed on the local day line. */
+export interface PlannedDayInWindow extends PlannedDay {
+    /** utils/calendarDays day number of `date`. */
+    dayNum: number;
+}
+
+/**
+ * The planned days that apply to a window of `days` days starting at local day
+ * number `firstDayNum` (today), as ONE entry per date, ascending. Rows with an
+ * unreadable date, a negative / non-finite amount, or a date outside the window
+ * are dropped (a past plan has already happened — its spend is in the cycle maths;
+ * a plan on/after payday belongs to the next cycle). When two entries name the same
+ * date the LATER one wins (the database allows one active big day per date, so this
+ * only matters for hand-built inputs).
+ */
+export function plannedDaysInWindow(
+    plans: readonly PlannedDay[] | null | undefined,
+    firstDayNum: number,
+    days: number,
+): PlannedDayInWindow[] {
+    const lastDayNum = firstDayNum + Math.max(1, days) - 1;
+    const byDay = new Map<number, PlannedDayInWindow>();
+    for (const plan of plans ?? []) {
+        const dayNum = dayNumberFromKey(plan?.date);
+        const amount = Number(plan?.amount);
+        if (dayNum == null || !Number.isFinite(amount) || amount < 0) continue;
+        if (dayNum < firstDayNum || dayNum > lastDayNum) continue;
+        byDay.set(dayNum, { ...plan, amount, dayNum });
+    }
+    return [...byDay.values()].sort((a, b) => a.dayNum - b.dayNum);
+}
+
+/** The strict PlannedDay shape (no window bookkeeping) for results and the UI. */
+function toPlannedDay(p: PlannedDayInWindow): PlannedDay {
+    const out: PlannedDay = { date: p.date, amount: p.amount, label: p.label ?? null };
+    if (p.id !== undefined) out.id = p.id;
+    return out;
+}
+
+export interface PlanSpread {
+    /** The first day's number: its planned amount, or the shared figure. */
+    first: number;
+    /** What every UNPLANNED day reads: (pool − S) ÷ (days − k), 0 when none are left. */
+    shared: number;
+    /** Σ planned amounts. */
+    sum: number;
+    /** How many days are planned. */
+    count: number;
+    /** max(0, S − pool): the plans ask for more than the pool holds. */
+    shortfall: number;
+}
+
+/**
+ * THE spread rule (see the 2026-10-01 header section): `pool` is shared across
+ * `days` days, the planned days take their amounts, and the unplanned days split
+ * what is left. `plans` must already be windowed (plannedDaysInWindow) and unique
+ * per date; `firstDayNum` is the first day of the window (today, or tomorrow for
+ * tomorrow's projection). A planned first day reads min(amount, pool) — it can
+ * never be offered more than the pool holds — while `shortfall` says out loud when
+ * the plans together overshoot it. Exported so lib/spendPlans.ts previews with the
+ * very same arithmetic instead of a copy.
+ */
+export function spreadPlannedPool(
+    pool: number,
+    days: number,
+    plans: ReadonlyArray<{ dayNum: number; amount: number }>,
+    firstDayNum: number,
+): PlanSpread {
+    const n = Math.max(1, days);
+    const k = plans.length;
+    const sum = plans.reduce((total, p) => total + p.amount, 0);
+    const shared = k < n ? Math.max(0, (pool - sum) / (n - k)) : 0;
+    const firstPlan = plans.find(p => p.dayNum === firstDayNum);
+    return {
+        first: firstPlan ? Math.min(firstPlan.amount, Math.max(0, pool)) : shared,
+        shared,
+        sum,
+        count: k,
+        shortfall: Math.max(0, sum - pool),
+    };
 }
 
 /**
@@ -1252,6 +1401,44 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
         }
     }
 
+    // ── Planned days (2026-10-01): applied AFTER the pipeline, budget mode only ──
+    // See the header. `base` is whatever the pipeline decided (cash cap, goal hold,
+    // unlogged-day pace and bills included): plans only move money BETWEEN days.
+    const allowanceWithoutPlans = dailyAllowance;
+    const projectedWithoutPlans = projectedBase;
+    let plannedTodayOut: PlannedDay | null = null;
+    let plansAheadOut: PlannedDay[] = [];
+    let planShortfallOut = 0;
+    if (!isStretchMode && inputs.plannedDays && inputs.plannedDays.length > 0) {
+        const n = Math.max(1, payCycle.daysRemaining);
+        const todayNum = localDayNumber(todayStart);
+        const inWindow = plannedDaysInWindow(inputs.plannedDays, todayNum, n);
+        if (inWindow.length > 0) {
+            const spread = spreadPlannedPool(allowanceWithoutPlans * n, n, inWindow, todayNum);
+            dailyAllowance = spread.first;
+            // Its own pool: the figure "without my goals" would have had, planned the
+            // same way, so goalHoldToday (their difference) stays an honest like-for-like.
+            allowanceBeforeGoalHold = spreadPlannedPool(allowanceBeforeGoalHold * n, n, inWindow, todayNum).first;
+            safeToSpend = dailyAllowance <= 0 ? 0 : Math.max(0, dailyAllowance - todaySpending);
+            planShortfallOut = spread.shortfall;
+            const todaysPlan = inWindow.find(p => p.dayNum === todayNum);
+            plannedTodayOut = todaysPlan ? toPlannedDay(todaysPlan) : null;
+            plansAheadOut = inWindow.filter(p => p.dayNum > todayNum).map(toPlannedDay);
+            // Tomorrow's projection takes tomorrow's own pool and only the plans from
+            // tomorrow on (today's has happened: its real spend is already folded in).
+            // projectedBase is null on the last day of the cycle — nothing to move.
+            if (projectedBase != null) {
+                const daysTomorrow = Math.max(1, n - 1);
+                projectedBase = spreadPlannedPool(
+                    projectedBase * daysTomorrow,
+                    daysTomorrow,
+                    inWindow.filter(p => p.dayNum > todayNum),
+                    todayNum + 1,
+                ).first;
+            }
+        }
+    }
+
     return {
         safeToSpend,
         dailyAllowance,
@@ -1279,6 +1466,12 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
         startOfDayLiquid: startOfDayLiquidOut,
         cashGoalHold: cashGoalHoldOut,
         allowanceBeforeGoalHold,
+        allowanceWithoutPlans,
+        plannedToday: plannedTodayOut,
+        plansAhead: plansAheadOut,
+        planAdjustment: dailyAllowance - allowanceWithoutPlans,
+        planShortfall: planShortfallOut,
+        projectedTomorrowWithoutPlans: projectedWithoutPlans,
     };
 }
 
