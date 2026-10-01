@@ -314,16 +314,11 @@ export async function checkAndProcessPayday(): Promise<PaydayResult> {
         if (!capped) break;
     }
     if (credited <= 0) return firstOutcome ?? { status: 'not_payday' };
-    // One confirmation toast for everything credited in this open.
-    schedulePaydayNotification(credited, currencySymbol).catch(() => {});
-    return {
-        status: 'success',
-        amount: credited,
-        currencySymbol,
-        paidOn,
-        catchUp: anyCatchUp || cycles > 1,
-        cycles,
-    };
+    const catchUp = anyCatchUp || cycles > 1;
+    // One confirmation toast for everything credited in this open. A catch-up says
+    // which pay was added, not "has landed" (see schedulePaydayNotification).
+    schedulePaydayNotification(credited, currencySymbol, { paidOn, catchUp, cycles }).catch(() => {});
+    return { status: 'success', amount: credited, currencySymbol, paidOn, catchUp, cycles };
 }
 
 async function runPaydayPass(skipDayGate: boolean, allowHeal = true): Promise<PaydayPassOutcome> {

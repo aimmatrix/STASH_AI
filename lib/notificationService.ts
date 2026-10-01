@@ -5,6 +5,7 @@ import { formatMoney } from '../constants/Currencies';
 import { supabase } from './supabase';
 import { ACTIVATED_FLAG_KEY } from './activationFlag';
 import { translateUiString } from './i18n/translationStore';
+import { paydayCatchUpLine } from './paydayCatchUp';
 import { shouldScheduleRatingPush } from './reviewPrompt';
 import { WeeklyPushSummary, computeWeeklyPushSummary } from './weeklyRecap';
 import { track } from './analytics';
@@ -307,19 +308,34 @@ export async function schedulePaydayMidnightNotification(
 /**
  * @deprecated Use schedulePaydayMidnightNotification. Kept for backward
  * compatibility — fires an immediate notification.
+ *
+ * This is the in-app "your pay was just credited" toast, sent by
+ * checkAndProcessPayday. Pay that is due today keeps "has landed". A catch-up
+ * (the app was closed on payday and opened later: `credit.catchUp`) must not
+ * say that: it says which pay was added, in the same words as the payday modal
+ * (lib/paydayCatchUp.ts). `credit` is the paidOn / catchUp / cycles of the
+ * payday result; without it the notification reads as same-day pay.
+ *
+ * (schedulePaydayMidnightNotification above is never a catch-up: it is handed to
+ * the OS for a FUTURE payday's 00:00:05, when the money really does land.)
  */
 export async function schedulePaydayNotification(
     amount: number,
     currencySymbol: string,
+    credit?: { paidOn?: string; catchUp?: boolean; cycles?: number },
 ): Promise<void> {
     try {
         if (!(await hasFullPermission())) return;
+
+        const catchUpText = paydayCatchUpLine({ amount, currencySymbol, ...credit });
 
         await Notifications.scheduleNotificationAsync({
             identifier: ID.PAYDAY,
             content: {
                 title: 'Stash AI',
-                body: `💰 Your ${currencySymbol}${amount.toLocaleString()} has landed. Time to stash it smart.`,
+                body: catchUpText
+                    ? `💰 ${catchUpText}`
+                    : `💰 Your ${currencySymbol}${amount.toLocaleString()} has landed. Time to stash it smart.`,
                 sound: 'default',
                 ...(Platform.OS === 'android' ? { color: '#10B981' } : {}),
             },

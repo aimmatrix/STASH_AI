@@ -222,7 +222,10 @@ describe('2: a long absence credits EVERY missed payday (no 12-cycle drop)', () 
         });
         // One confirmation toast for the whole catch-up (two claims), not one per claim.
         expect(notifications.schedulePaydayNotification).toHaveBeenCalledTimes(1);
-        expect(notifications.schedulePaydayNotification).toHaveBeenCalledWith(400 * 21, '£');
+        // The toast is told it is a catch-up of 21 paydays ending 22 Jan, so it does not say "landed".
+        expect(notifications.schedulePaydayNotification).toHaveBeenCalledWith(400 * 21, '£', {
+            paidOn: '2027-01-22', catchUp: true, cycles: 21,
+        });
         for (let day = d(2027, 1, 23); day <= d(2027, 2, 5); day = addDays(day, 1)) await openOn(day);
         const want: string[] = [];
         for (let day = d(2026, 9, 4); day <= d(2027, 2, 5); day = addDays(day, 7)) want.push(iso(day));

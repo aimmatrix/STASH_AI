@@ -36,6 +36,9 @@ import { CREDITED_MARKER_COLUMN as MARKER_FROM_HELPER } from '../lib/paydayMarke
 const { supabase } = require('../lib/supabase') as {
   supabase: { from: jest.Mock; rpc: jest.Mock; auth: { getUser: jest.Mock } };
 };
+const { schedulePaydayNotification } = require('../lib/notificationService') as {
+  schedulePaydayNotification: jest.Mock;
+};
 
 const MARKER = 'last_credited_payday';
 const MODE = 'income_mode';
@@ -220,10 +223,27 @@ describe('which payday was credited', () => {
     expect(db.days()).toEqual(['2026-09-25']);
   });
 
+  it('the one payday toast is told which payday it was (a catch-up must not say "landed")', async () => {
+    new FakeDb(monthly('2026-09-25', 25));
+    setNow(at(2026, 10, 1, 0, 36));
+    await checkAndProcessPayday();
+    expect(schedulePaydayNotification).toHaveBeenCalledTimes(1);
+    expect(schedulePaydayNotification).toHaveBeenCalledWith(800, '£', { paidOn: '2026-09-25', catchUp: true, cycles: 1 });
+  });
+
+  it('a payday due today tells its toast it is not a catch-up', async () => {
+    new FakeDb(monthly('2026-09-25', 25));
+    setNow(at(2026, 9, 25, 9));
+    await checkAndProcessPayday();
+    expect(schedulePaydayNotification).toHaveBeenCalledTimes(1);
+    expect(schedulePaydayNotification).toHaveBeenCalledWith(800, '£', { paidOn: '2026-09-25', catchUp: false, cycles: 1 });
+  });
+
   it('a run that credits nothing carries no payday', async () => {
     new FakeDb(monthly('2026-10-25', 25));
     setNow(at(2026, 10, 1, 9));
     const res = await checkAndProcessPayday();
     expect(res).toEqual({ status: 'not_payday' });
+    expect(schedulePaydayNotification).not.toHaveBeenCalled();
   });
 });
