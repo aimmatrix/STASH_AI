@@ -46,6 +46,8 @@ import { markFullSplashSeen, readSplashMode } from '../lib/splashPrefs';
 import { ExpenseLoggedToast } from '../components/ExpenseLoggedToast';
 import { BiometricVault, useVaultUnlocked } from '../components/BiometricVault';
 import { QuickExpenseModal } from '../components/QuickExpenseModal';
+import { PlanDaySheet } from '../components/PlanDaySheet';
+import { ComebackSheet } from '../components/ComebackSheet';
 import { BalanceCheckInModal } from '../components/BalanceCheckInModal';
 import { QuickSubscriptionModal } from '../components/QuickSubscriptionModal';
 import { RoundupToast } from '../components/RoundupToast';
@@ -598,6 +600,11 @@ export function VaultGatedEntryModals({
         onClose={onCloseBalanceCheckIn ?? (() => {})}
       />
       <QuickSubscriptionModal visible={quickSubscriptionVisible} suspended={!unlocked} onClose={onCloseQuickSubscription} />
+      {/* "Plan a bigger day" and the comeback (2026-10-01): each subscribes to its own
+          open request (lib/planDaySheetEvents.ts, lib/comebackSheetEvents.ts), so they
+          open from the Why-this-number sheet, the hero, Atlas and the toast alike. */}
+      <PlanDaySheet suspended={!unlocked} />
+      <ComebackSheet suspended={!unlocked} />
     </>
   );
 }

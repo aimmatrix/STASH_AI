@@ -84,7 +84,7 @@ import HomeWidgetNudge, { HomeWidgetHowToSheet } from '../../components/HomeWidg
 import { isFeatureInNav } from '../../lib/featureGates';
 import { FirstWinsCard } from '../../components/FirstWinsCard';
 import { PmfSurveyModal, type PmfSurveyResult } from '../../components/PmfSurveyModal';
-import { translateUiString } from '../../lib/i18n/translationStore';
+import { getActiveTranslationLanguage, translateUiString } from '../../lib/i18n/translationStore';
 import { useTranslation } from '../../context/LanguageContext';
 import { useIncomeMode } from '../../hooks/useIncomeMode';
 import { effectiveIncomeMode } from '../../lib/incomeMode';
@@ -105,6 +105,11 @@ import { DebtPaidCelebration } from '../../components/DebtPaidCelebration';
 import { SplitBillCard } from '../../components/SplitBillCard';
 import { SolonImpulseModal } from '../../components/SolonImpulseModal';
 import { requestQuickExpenseOpen } from '../../lib/quickExpenseEvents';
+import { setQuickExpensePrefill } from '../../lib/quickExpensePrefill';
+import { heroPlanLine, type HeroPlanLine } from '../../lib/heroPlanLine';
+import { requestPlanDaySheet } from '../../lib/planDaySheetEvents';
+import { requestComebackSheet } from '../../lib/comebackSheetEvents';
+import { markDone as markSpendPlanDone } from '../../lib/spendPlanStore';
 import { DASHBOARD_INVALIDATE_EVENT } from '../../lib/offlineEvents';
 import type { LogSheetEntry } from '../../lib/analytics';
 import { RoastMeModal } from '../../components/RoastMeModal';
@@ -2080,6 +2085,61 @@ export default function DashboardScreen() {
     );
   }, [user?.id, heroFigure.source, heroFigure.safeToSpend, heroFigure.dailyAllowance, heroFigure.projectedTomorrowAllowance]);
 
+  // Plans (2026-10-01): the ONE plan / comeback line under the hero number, built by
+  // the pure lib/heroPlanLine.ts from what useDashboardData derived (planDetail). Not
+  // under a runway hero (plans are not part of it). The language is a dep because the
+  // line is finished, translated copy.
+  const planLineLang = getActiveTranslationLanguage();
+  const planLine = useMemo(
+    () => (!data || activeRunwayState || runwayUnavailable
+      ? null
+      : heroPlanLine({
+          planDetail: data.planDetail,
+          activeComeback: data.activeComeback,
+          yesterdayBigDay: data.yesterdayBigDay,
+          currencyCode,
+          now: new Date(),
+        })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data, activeRunwayState, runwayUnavailable, currencyCode, planLineLang],
+  );
+  const handlePlanLinePress = useCallback((line: HeroPlanLine) => {
+    Haptics.selectionAsync().catch(() => {});
+    if (line.target === 'comeback') {
+      requestComebackSheet({ source: 'hero', view: line.view });
+    } else if (line.target === 'plan') {
+      requestPlanDaySheet({ source: 'hero', planId: line.planId });
+    } else if (line.target === 'checkin') {
+      // "How much did the night out cost?": Quick Expense for YESTERDAY, the plan's
+      // own words as the note, no amount guessed.
+      try { Analytics.planDayCheckinOpened(); } catch { /* best-effort */ }
+      setQuickExpensePrefill({ yesterday: true, ...(line.label ? { description: line.label } : {}) });
+      requestQuickExpenseOpen({ entry: 'plan_checkin' });
+    }
+  }, []);
+
+  // Close a finished comeback — but only AFTER its "Comeback done: 11 of 13 days kept."
+  // morning has been shown: the loader reads ACTIVE rows only, so closing it earlier
+  // would take that line away. Once per comeback per session; a failed close is simply
+  // tried again on the next launch. Never from a snapshot cached on a previous day.
+  const closedComebacksRef = useRef<Set<string>>(new Set());
+  const finishedComeback = data?.activeComeback ?? null;
+  const finishedProgress = data?.planDetail?.comebackProgress ?? null;
+  const comebackReadyToClose = !!finishedComeback && !!finishedProgress && finishedProgress.finished
+    && !finishedProgress.finishedYesterday && !data?.heroStale;
+  useEffect(() => {
+    if (!comebackReadyToClose || !finishedComeback || !finishedProgress) return;
+    if (closedComebacksRef.current.has(finishedComeback.id)) return;
+    closedComebacksRef.current.add(finishedComeback.id);
+    // The tally only rides along when it was really counted: a replay that lacked the comeback's
+    // earlier days withholds it (tallyKnown false), and a made-up "0 of 13" must not reach analytics.
+    void markSpendPlanDone(
+      finishedComeback.id,
+      finishedProgress.tallyKnown === false ? undefined : { kept: finishedProgress.kept, total: finishedProgress.totalDays },
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [comebackReadyToClose, finishedComeback?.id]);
+
   // "Why this number" sheet — its lines come from the same engine result as the
   // ring; never opened over a runway hero (the runway figure is not sts).
   const [whySheetOpen, setWhySheetOpen] = useState(false);
@@ -2831,6 +2891,10 @@ export default function DashboardScreen() {
                 totalDebt={data.totalDebt}
                 lockedInPots={data.totalLocked}
                 yesterdayAllowance={activeRunwayState ? undefined : data.yesterdayAllowance}
+                /* Both sides of the trend arrow are plan-neutral (a plan never fakes a trend). */
+                trendAllowance={activeRunwayState ? undefined : data.trendAllowance}
+                planLine={planLine}
+                onPlanLinePress={handlePlanLinePress}
                 isStretchMode={data.isStretchMode}
                 stretchHorizonDays={data.stretchHorizonDays}
                 safeToSpendPages={safeToSpendPages}
@@ -3583,6 +3647,8 @@ export default function DashboardScreen() {
             onClose={() => setWhySheetOpen(false)}
             breakdown={data?.allowanceDetail?.breakdown ?? null}
             currencyCode={currencyCode}
+            plansSupported={!!data?.planDetail?.supported && !activeRunwayState && !runwayUnavailable
+              && (data.planDetail.allowanceWithoutPlans > 0)}
           />
 
           {/* One-time "name your bank" sheet — the chosen name replaces "Wallet" */}

@@ -560,6 +560,27 @@ describe('QuickExpenseModal prefill', () => {
         expect(amountInput().props.value).toBe('');
         expect(nameInput().props.value).toBe('');
     });
+
+    // The morning after a planned day: "How much did the night out cost?" opens the form
+    // for YESTERDAY with the plan's own words as the note and no amount guessed.
+    it('a plan check-in opens on Yesterday with the plan label as the note and the amount pad up', async () => {
+        setQuickExpensePrefill({ description: 'Night out', yesterday: true });
+        await openPrefilled();
+        expect(nameInput().props.value).toBe('Night out');
+        expect(amountInput().props.value).toBe('');
+        expect(screen.getByText('Yesterday')).toBeTruthy();
+        expect(screen.queryByText('Today')).toBeNull();
+    });
+
+    it('yesterday alone (a plan with no label) still opens on Yesterday, and the next open is back to Today', async () => {
+        setQuickExpensePrefill({ yesterday: true });
+        const view = render(<QuickExpenseModal visible onClose={jest.fn()} />);
+        await act(async () => {});
+        expect(screen.getByText('Yesterday')).toBeTruthy();
+        view.unmount();
+        await open();
+        expect(screen.getByText('Today')).toBeTruthy();
+    });
 });
 
 /**

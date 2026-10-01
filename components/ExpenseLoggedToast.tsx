@@ -10,29 +10,44 @@
 //  - At the TOP, under the status bar. At the bottom it covered Home's
 //    "Add expense", so the next log's tap could land on Undo and delete the
 //    one just saved.
-//  - A tap on the card (not Undo) dismisses it. Undo is claimed synchronously
-//    and stays spent, so a double tap can't reverse the balance twice.
+//  - A tap on the card (not Undo, not the comeback line) dismisses it: a quiet layer
+//    behind the content, never a Pressable wrapped around the other two. Undo is claimed
+//    synchronously and stays spent, so a double tap can't reverse the balance twice.
 //  - Hidden while the Face ID vault is locked, and gone the moment the app
 //    leaves the foreground, so neither the lock screen nor the app-switcher
 //    snapshot shows an amount, and Undo can't run behind the lock.
 // Undo goes through lib/transactionEdit's deleteTransaction (reverses the
 // wallet or manual-card balance, then deletes the row), the path the voice
 // logger's Undo uses. It first dismisses any impulse flag the row raised.
+//
+// Over today (2026-10-01): when the spend just logged takes today past its number,
+// the second line becomes "£15 over today. Tap for your comeback plan." and a tap on
+// THAT line opens the comeback sheet (Undo and the dismiss tap are unchanged). While a
+// comeback is already RUNNING it never offers a second one: the line is "£15 over today.
+// Tap to see your comeback." and it opens the tracker, where today reads 'over'. The
+// post-log state is read once, fresh, through the shared guarded loader
+// (lib/planSheetState.ts) — the same engine result the hero will show a moment later —
+// and the line is simply left out if that read fails or lands after the toast is gone:
+// a number is never guessed.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Alert, Animated, AppState, DeviceEventEmitter, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Check } from 'lucide-react-native';
+import { Check, ChevronRight } from 'lucide-react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { useVaultUnlocked } from './BiometricVault';
 import { accent, border, surface, text } from '../constants/designTokens';
 import { usePlanWeek } from '../hooks/usePlanWeek';
 import { Analytics } from '../lib/analytics';
+import { requestComebackSheet } from '../lib/comebackSheetEvents';
 import { EXPENSE_LOGGED_EVENT, type ExpenseLoggedEvent } from '../lib/expenseLoggedEvents';
+import { comebackOverState } from '../lib/heroPlanLine';
 import { clearSolonFlagNotification } from '../lib/notificationService';
 import { emitDashboardInvalidate } from '../lib/offlineEvents';
 import { formatDayMonth } from '../lib/plan/planMath';
+import { formatPlanMoney, planTf } from '../lib/planCopy';
+import { loadPlanSheetSnapshot } from '../lib/planSheetState';
 import { supabase } from '../lib/supabase';
 import { deleteTransaction } from '../lib/transactionEdit';
 import { formatMoney, t, tf } from './onboarding/plan/ui/format';
@@ -67,6 +82,10 @@ export function ExpenseLoggedToast() {
     const undoClaimed = useRef(false);
     // The plan number after this spend. Keyed on the event, so each log re-reads.
     const plan = usePlanWeek(logged?.userId ?? null, logged?.key);
+    // "£15 over today. Tap for your comeback plan." (or, while a comeback is running, "…Tap to
+    // see your comeback." → the tracker) — set only when the fresh post-log state says today is
+    // over, and cleared with every new event.
+    const [over, setOver] = useState<{ line: string; view: 'offer' | 'tracker' } | null>(null);
 
     const hide = useCallback((immediately = false) => {
         if (timer.current) clearTimeout(timer.current);
@@ -109,6 +128,38 @@ export function ExpenseLoggedToast() {
         };
     }, [opacity, hide]);
 
+    // Is today over now? One fresh read per logged expense, keyed on the event so a late
+    // answer for an earlier log can never land on a newer toast. A failed read or a day
+    // that is not over leaves the line out.
+    const loggedKey = logged?.key ?? 0;
+    const loggedUserId = logged?.userId ?? null;
+    useEffect(() => {
+        setOver(null);
+        if (!loggedKey || !loggedUserId) return;
+        let alive = true;
+        loadPlanSheetSnapshot(loggedUserId)
+            .then((snap) => {
+                if (!alive) return;
+                const offer = snap.state.comebackOffer;
+                // The rule the hero's line and the comeback sheet share: over today and worth
+                // a comeback, no plan on today, plans not the problem, none started today.
+                // 'running' = a comeback is already under way: no second offer, show the tracker.
+                const state = comebackOverState(snap);
+                if (!offer || !state) return;
+                const amount = formatPlanMoney(offer.over, snap.currencyCode);
+                setOver(state === 'running'
+                    ? { view: 'tracker', line: planTf('{amount} over today. Tap to see your comeback.', { '{amount}': amount }) }
+                    : { view: 'offer', line: planTf('{amount} over today. Tap for your comeback plan.', { '{amount}': amount }) });
+            })
+            .catch(() => { /* no line rather than a guess */ });
+        return () => { alive = false; };
+    }, [loggedKey, loggedUserId]);
+
+    const openComeback = () => {
+        requestComebackSheet({ source: 'toast', view: over?.view ?? 'offer' });
+        hide(true);
+    };
+
     const undo = async () => {
         if (!logged || undoClaimed.current) return;
         undoClaimed.current = true;
@@ -144,29 +195,51 @@ export function ExpenseLoggedToast() {
                 : ''
         : '';
 
+    // No Pressable sits inside another: a Pressable inside a Pressable makes the OUTER one race
+    // the inner for the touch (the comeback line would sometimes just dismiss the toast). The
+    // dismiss target is a quiet layer BEHIND the content; the words and the icon let touches
+    // fall through to it (pointerEvents), and the comeback line and Undo are siblings above it,
+    // so a tap on either is theirs alone.
     return (
         <Animated.View
             style={[styles.wrap, { top: insets.top + 8, opacity }]}
             pointerEvents="box-none"
             testID="expense-logged-toast"
         >
-            <Pressable
-                style={styles.toast}
-                onPress={() => hide()}
-                accessibilityRole="summary"
-                testID="expense-logged-card"
-            >
-                <View style={styles.icon}>
+            <View style={styles.toast}>
+                <Pressable
+                    style={StyleSheet.absoluteFill}
+                    onPress={() => hide()}
+                    accessible={false}
+                    testID="expense-logged-card"
+                />
+                <View style={styles.icon} pointerEvents="none">
                     <Check size={16} color={accent.light} strokeWidth={2.6} />
                 </View>
-                <View style={styles.body}>
-                    <Text style={styles.title} translate={false} numberOfLines={1}>
-                        {tf('{amount} logged', { '{amount}': amountText })}
-                    </Text>
-                    {planLine ? (
-                        <Text style={styles.line} translate={false} numberOfLines={2} testID="expense-logged-plan-line">
-                            {planLine}
+                <View style={styles.body} pointerEvents="box-none">
+                    <View pointerEvents="none">
+                        <Text style={styles.title} translate={false} numberOfLines={1}>
+                            {tf('{amount} logged', { '{amount}': amountText })}
                         </Text>
+                    </View>
+                    {over ? (
+                        // Its own tap target (ends in a chevron): opens the comeback sheet.
+                        <Pressable
+                            onPress={openComeback}
+                            style={styles.overRow}
+                            hitSlop={6}
+                            accessibilityRole="button"
+                            testID="expense-logged-comeback-line"
+                        >
+                            <Text style={styles.overLine} translate={false} numberOfLines={2}>{over.line}</Text>
+                            <ChevronRight size={14} color={accent.light} />
+                        </Pressable>
+                    ) : planLine ? (
+                        <View pointerEvents="none">
+                            <Text style={styles.line} translate={false} numberOfLines={2} testID="expense-logged-plan-line">
+                                {planLine}
+                            </Text>
+                        </View>
                     ) : null}
                 </View>
                 <Pressable
@@ -180,7 +253,7 @@ export function ExpenseLoggedToast() {
                 >
                     <Text style={styles.undoText}>Undo</Text>
                 </Pressable>
-            </Pressable>
+            </View>
         </Animated.View>
     );
 }
@@ -221,6 +294,8 @@ const styles = StyleSheet.create({
     body: { flex: 1, gap: 2 },
     title: { color: text.primary, fontSize: 15, fontWeight: '600' },
     line: { color: text.secondary, fontSize: 13, lineHeight: 18 },
+    overRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+    overLine: { flexShrink: 1, color: accent.light, fontSize: 13, lineHeight: 18 },
     undo: { minHeight: 44, minWidth: 64, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center' },
     undoText: { color: accent.light, fontSize: 15, fontWeight: '600' },
 });

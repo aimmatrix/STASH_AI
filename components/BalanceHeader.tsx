@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ChevronDown, ChevronRight, Eye, EyeOff, Info, Minus, Pencil, TrendingDown, TrendingUp } from 'lucide-react-native';
 import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { accountPagerPages, disambiguateAccountLabels, MAIN_ACCOUNT_PAGE_ID } from '../lib/accountPagerPages';
-import { AccessibilityInfo, Animated, Easing, NativeScrollEvent, NativeSyntheticEvent, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, Animated, Easing, NativeScrollEvent, NativeSyntheticEvent, Platform, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Pressable } from './Pressable';
 import Svg, { Circle, Defs, LinearGradient as SvgLinearGradient, Stop } from 'react-native-svg';
 import { Text } from './Text';
@@ -16,6 +16,7 @@ import { HiddenAmount } from './HiddenAmount';
 import type { GoalReserveLine } from '../lib/goalReserve';
 import { allowanceTrend } from '../lib/allowanceTrend';
 import type { HeroZeroState } from '../lib/safeToSpendBreakdown';
+import type { HeroPlanLine } from '../lib/heroPlanLine';
 import { C, MONO } from './chat/chatTokens';
 
 // Re-exported for tests + widget parity (the source of truth is the lib).
@@ -253,6 +254,19 @@ interface BalanceHeaderProps {
     /** Rendered between the ring block and the wallet card — the dashboard's
      *  edit-mode colour swatches live here so they sit under the ring. */
     belowRing?: React.ReactNode;
+    /** The one plan / comeback line (lib/heroPlanLine.ts, built from the dashboard's
+     *  planDetail). It takes the slot the "From tomorrow" note and the zero reasons use
+     *  and WINS over both: heroZeroState is plan-unaware. Envelope page only, hidden
+     *  with the balance. A line with a target ends in a chevron and calls
+     *  `onPlanLinePress`; a plain statement is not pressable. */
+    planLine?: HeroPlanLine | null;
+    onPlanLinePress?: (line: HeroPlanLine) => void;
+    /** TODAY's plan-neutral daily allowance (what an ordinary, unplanned day reads), for
+     *  the trend arrow only. `dailyBudget` is plan-aware (it jumps on a planned day), so
+     *  comparing it with yesterday's would fake a trend; yesterdayAllowance is
+     *  plan-neutral too (lib/safeToSpendTrend.ts). Omit to compare `dailyBudget` (no
+     *  plans, or an older cached snapshot). */
+    trendAllowance?: number;
 }
 
 const MAX_OTHER_ACCOUNT_ROWS = 3;
@@ -328,8 +342,18 @@ const BalanceHeaderImpl = ({
     onExplainAllowance,
     onSetBudget,
     belowRing,
+    planLine,
+    onPlanLinePress,
+    trendAllowance,
 }: BalanceHeaderProps) => {
     const [isBalanceHidden, setIsBalanceHidden] = useState(false);
+    // The plan / zero-reason line (styles.zeroReason) has a fixed 18pt line height. From the larger
+    // accessibility text sizes up, iOS measures such a wrapping line one way and paints it another
+    // (simulator QA 2026-10-01 at the largest size: "comeback pla|n", the last word cut mid-word, a
+    // blank line below it). Past the first steps let the font set its own line height; at ordinary
+    // sizes the line looks exactly as before.
+    const { fontScale } = useWindowDimensions();
+    const reasonLineHeight = fontScale > 1.3 ? { lineHeight: undefined } : null;
     const [pageIdx, setPageIdx] = useState(0);
     const scrollRef = useRef<ScrollView | null>(null);
 
@@ -371,7 +395,7 @@ const BalanceHeaderImpl = ({
     // for anyone with a goal or a cash cap. Wallet-only users only (the pager
     // hides it), never stretch, never while a figure is unavailable.
     const trend = !pagerActive && !isStretchMode && !allowanceUnavailable
-        ? allowanceTrend(dailyBudget ?? 0, yesterdayAllowance)
+        ? allowanceTrend(trendAllowance ?? dailyBudget ?? 0, yesterdayAllowance)
         : null;
     const TrendIcon = trend === 'up' ? TrendingUp : trend === 'down' ? TrendingDown : Minus;
     const trendColor = trend === 'up' ? '#10B981' : trend === 'down' ? '#EF4444' : '#888888';
@@ -552,7 +576,12 @@ const BalanceHeaderImpl = ({
     // would silently drop the whole cohort's replacement. Account pages keep
     // it hidden: their per-day spread is a different envelope.
     const onEnvelopePage = !pagerActive || current?.kind === 'total';
+    // A plan / comeback line (lib/heroPlanLine.ts) outranks the notes below: they share
+    // its slot, and the zero reasons are plan-unaware ("Budget used up" on a day the
+    // plans took everything).
+    const showPlanLine = !!planLine && !allowanceUnavailable && !isBalanceHidden && onEnvelopePage;
     const showAdjustedNote =
+        !showPlanLine &&
         !allowanceUnavailable &&
         !isBalanceHidden &&
         onEnvelopePage &&
@@ -590,8 +619,9 @@ const BalanceHeaderImpl = ({
     // today note (allowance > 0, spent out) stays above; this covers the three
     // other reasons a bare £0.00 used to hide.
     const staticZero = zeroState && zeroState.kind !== 'spent_today' ? zeroState : null;
-    const showZeroReason = !!staticZero && !allowanceUnavailable && !isBalanceHidden && onEnvelopePage
+    const zeroReasonApplies = !!staticZero && !allowanceUnavailable && !isBalanceHidden && onEnvelopePage
         && (dailyBudget ?? 0) <= 0;
+    const showZeroReason = zeroReasonApplies && !showPlanLine;
     let zeroReasonText: string | null = null;
     let zeroReasonPress: (() => void) | undefined;
     if (showZeroReason && staticZero) {
@@ -643,7 +673,9 @@ const BalanceHeaderImpl = ({
     }
     // A zero with a stated reason is a state, not a warning: the amount reads
     // neutral grey (matching the empty ring) rather than the amber/red ramp.
-    const zeroNeutral = showZeroReason && (current?.amount ?? safeToSpend) === 0;
+    // (Judged on the reason itself, not on whether a plan line took its slot: a £0 with
+    // a stated reason stays neutral grey either way.)
+    const zeroNeutral = zeroReasonApplies && (current?.amount ?? safeToSpend) === 0;
     const amountColorFor = (amount: number): string =>
         zeroNeutral ? RING_TONE_COLORS.zero.text : totalTextColor(amount, dailyBudget ?? 0, okTone.text);
 
@@ -903,6 +935,25 @@ const BalanceHeaderImpl = ({
                 </Animated.Text>
             ) : null}
 
+            {showPlanLine && planLine ? (
+                planLine.target && onPlanLinePress ? (
+                    <Pressable
+                        onPress={() => onPlanLinePress(planLine)}
+                        hitSlop={8}
+                        style={styles.zeroReasonRow}
+                        accessibilityRole="button"
+                        testID="sts-plan-line"
+                    >
+                        <Text translate={false} style={[styles.zeroReason, styles.zeroReasonTap, reasonLineHeight]}>{planLine.text}</Text>
+                        <ChevronRight size={14} color="#34D399" />
+                    </Pressable>
+                ) : (
+                    <View style={styles.zeroReasonRow}>
+                        <Text translate={false} style={[styles.zeroReason, reasonLineHeight]} testID="sts-plan-line">{planLine.text}</Text>
+                    </View>
+                )
+            ) : null}
+
             {zeroReasonText ? (
                 zeroReasonPress ? (
                     <Pressable
@@ -912,12 +963,12 @@ const BalanceHeaderImpl = ({
                         accessibilityRole="button"
                         testID="sts-zero-reason"
                     >
-                        <Text translate={false} style={[styles.zeroReason, styles.zeroReasonTap]}>{zeroReasonText}</Text>
+                        <Text translate={false} style={[styles.zeroReason, styles.zeroReasonTap, reasonLineHeight]}>{zeroReasonText}</Text>
                         <ChevronRight size={14} color="#34D399" />
                     </Pressable>
                 ) : (
                     <View style={styles.zeroReasonRow}>
-                        <Text translate={false} style={styles.zeroReason} testID="sts-zero-reason">{zeroReasonText}</Text>
+                        <Text translate={false} style={[styles.zeroReason, reasonLineHeight]} testID="sts-zero-reason">{zeroReasonText}</Text>
                     </View>
                 )
             ) : null}

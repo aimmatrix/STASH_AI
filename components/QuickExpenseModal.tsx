@@ -252,6 +252,8 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                 setCategory(prefillCategory);
                 setCategoryTouched(true);
             }
+            // The morning-after check-in for a planned day: it happened yesterday.
+            if (prefill?.yesterday === true) setDay('yesterday');
             prefilledRef.current = !!prefillName && !!prefillAmount;
         }
     }, [visible]);
