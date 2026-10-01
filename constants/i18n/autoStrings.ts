@@ -72,6 +72,7 @@ import { AUDIT_TRANSLATIONS } from './auditStrings';
 import { ATLAS_WAIT_TRANSLATIONS } from './atlasWaitStrings';
 import { GOAL_OPTIONS_TRANSLATIONS } from './goalOptionsStrings';
 import { WEB_AUDIT_TRANSLATIONS } from './webAuditStrings';
+import { PAYDAY_CATCH_UP_TRANSLATIONS } from './paydayCatchUpStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -294,6 +295,9 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // check on stashai.co.uk" line, the save screen's code helper, and the
     // /web-audit/<code> landing route's states.
     Object.assign(table, WEB_AUDIT_TRANSLATIONS[code]);
+    // Payday modal, catch-up credit (2026-10-01): "Your {amount} from {date} has
+    // been added" for pay from an earlier day, instead of announcing it as landed.
+    Object.assign(table, PAYDAY_CATCH_UP_TRANSLATIONS[code]);
     return table;
 }
 

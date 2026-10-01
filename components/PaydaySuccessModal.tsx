@@ -13,6 +13,9 @@ interface PaydaySuccessModalProps {
     amount: number;
     currencySymbol: string;
     aiMessage?: string;
+    /** A catch-up credit (pay from an earlier day) says so here instead of the
+     *  default "added to your Safe-to-Spend" line. See lib/paydayCatchUp.ts. */
+    catchUpLine?: string | null;
     onDismiss: () => void;
 }
 
@@ -21,6 +24,7 @@ export function PaydaySuccessModal({
     amount,
     currencySymbol,
     aiMessage,
+    catchUpLine,
     onDismiss,
 }: PaydaySuccessModalProps) {
     const fadeAnim = useRef(new Animated.Value(0)).current;
@@ -104,9 +108,13 @@ export function PaydaySuccessModal({
                         {visible && <PaydayReveal amount={amount} currencySymbol={currencySymbol} />}
                     </View>
 
-                    <Text style={styles.amountSubtext}>
-                        {currencySymbol}{formattedAmount} added to your Safe-to-Spend
-                    </Text>
+                    {catchUpLine ? (
+                        <Text style={styles.amountSubtext}>{catchUpLine}</Text>
+                    ) : (
+                        <Text style={styles.amountSubtext}>
+                            {currencySymbol}{formattedAmount} added to your Safe-to-Spend
+                        </Text>
+                    )}
 
                     {/* Divider */}
                     <View style={styles.divider} />

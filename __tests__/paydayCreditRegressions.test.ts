@@ -216,7 +216,10 @@ describe('2: a long absence credits EVERY missed payday (no 12-cycle drop)', () 
         const profile = baseProfile({ pay_frequency: 'weekly', income_amount: 400, monthly_income: 1733, pay_day: 4, next_payday: '2026-09-04' });
         const db = installFakeDb(profile);
         const first = await openOn(d(2027, 1, 22));
-        expect(first).toEqual({ status: 'success', amount: 400 * 21, currencySymbol: '£' });
+        // The result also says which payday was the latest (the last Friday) and that this is a catch-up.
+        expect(first).toEqual({
+            status: 'success', amount: 400 * 21, currencySymbol: '£', paidOn: '2027-01-22', catchUp: true, cycles: 21,
+        });
         // One confirmation toast for the whole catch-up (two claims), not one per claim.
         expect(notifications.schedulePaydayNotification).toHaveBeenCalledTimes(1);
         expect(notifications.schedulePaydayNotification).toHaveBeenCalledWith(400 * 21, '£');

@@ -28,6 +28,10 @@ const mockMarkSpent = jest.fn();
 const mockRefreshTries = jest.fn().mockResolvedValue(null);
 let mockRows: any[] = [];
 let mockProfile: any = { monthly_income: 2000, next_payday: null, last_income_processed_at: null };
+// The payday banner's profile read: every column list it asked for, and (when set)
+// the error code a read that includes the credited-payday marker fails with.
+let mockProfileSelects: string[] = [];
+let mockMarkerReadError: string | null = null;
 
 jest.mock('expo-router', () => ({ useLocalSearchParams: () => ({}) }));
 jest.mock('@react-navigation/native', () => {
@@ -81,11 +85,25 @@ jest.mock('../lib/safeToSpendInputs', () => ({
 jest.mock('../lib/supabase', () => {
     const builder = (table: string) => {
         const b: any = {};
-        b.select = () => b;
+        b.select = (cols: string) => {
+            if (table === 'profiles') mockProfileSelects.push(String(cols));
+            b.cols = String(cols);
+            return b;
+        };
         b.eq = () => b;
         b.gte = () => b;
         b.order = () => Promise.resolve({ data: mockRows, error: null });
-        b.single = () => Promise.resolve({ data: table === 'profiles' ? mockProfile : null, error: null });
+        b.single = () => {
+            if (table !== 'profiles') return Promise.resolve({ data: null, error: null });
+            const withMarker = String(b.cols).includes('last_credited_payday');
+            if (withMarker && mockMarkerReadError) {
+                return Promise.resolve({ data: null, error: { code: mockMarkerReadError, message: 'column profiles.last_credited_payday does not exist' } });
+            }
+            // A read without the marker column never has the key (like the real table).
+            const data = { ...mockProfile };
+            if (!withMarker) delete data.last_credited_payday;
+            return Promise.resolve({ data, error: null });
+        };
         return b;
     };
     return { supabase: { from: jest.fn((t: string) => builder(t)) } };
@@ -161,6 +179,8 @@ beforeEach(async () => {
     mockTriesState.loading = false;
     mockRows = enoughRows();
     mockProfile = { monthly_income: 2000, next_payday: null, last_income_processed_at: null };
+    mockProfileSelects = [];
+    mockMarkerReadError = null;
     loadInputs.mockResolvedValue({ profile: { monthly_income: 2000 }, homeCurrency: 'GBP', subscriptions: [], goals: [], liquidCash: 500, transactions: [] });
     compute.mockImplementation(() => stsStub());
     loadRunway.mockResolvedValue(null);
@@ -1102,5 +1122,127 @@ describe('the payday banner amount uses the app\'s money formatter, isolated', (
         expect(text).not.toContain('£');
         expect(text.indexOf(LRI)).toBeLessThan(text.indexOf('2,400'));
         expect(text.indexOf('2,400')).toBeLessThan(text.indexOf(PDI));
+    });
+});
+
+
+// ── Payday banner: "landed" means the credited payday IS today ───────────────
+// Live, 1 Oct 2026 at 00:36: opening the app credited the missed 25 Sep payday
+// (dated 25 Sep) and this screen said "It's your payday! £800 has landed" because
+// last_income_processed_at (the day the processor RAN) was today. The marker
+// column (last_credited_payday) says which payday was credited.
+describe('the payday banner says "landed" only when the credited payday is today', () => {
+    const ymd = (offsetDays: number) => toLocalYmd(new Date(new Date().getFullYear(), new Date().getMonth(), new Date().getDate() + offsetDays));
+    const noon = () => { const d = new Date(); d.setHours(12, 0, 0, 0); return d.toISOString(); };
+    const NOT_LANDED = /has landed in your account/;
+    const ITS_PAYDAY = /It's your payday/;
+
+    beforeEach(() => {
+        mockProfile = {
+            monthly_income: 800, income_pay_type: 'salary', working_days_only: false,
+            next_payday: ymd(24), last_income_processed_at: new Date().toISOString(), last_credited_payday: ymd(-6),
+        };
+    });
+
+    it('a CATCH-UP (processor ran today, credited payday was 6 days ago) shows no payday banner', async () => {
+        const { findByText, queryByText } = await renderScreen();
+        await findByText('Top spend'); // the screen has finished loading
+        expect(queryByText(NOT_LANDED)).toBeNull();
+        expect(queryByText(ITS_PAYDAY)).toBeNull();
+    });
+
+    it("a payday credited TODAY shows \"landed\"", async () => {
+        mockProfile.last_credited_payday = ymd(0);
+        const { findByText } = await renderScreen();
+        expect(await findByText(NOT_LANDED)).toBeTruthy();
+        expect(await findByText(ITS_PAYDAY)).toBeTruthy();
+    });
+
+    it('yesterday\'s credited payday is not landed today either', async () => {
+        mockProfile.last_credited_payday = ymd(-1);
+        const { findByText, queryByText } = await renderScreen();
+        await findByText('Top spend');
+        expect(queryByText(NOT_LANDED)).toBeNull();
+    });
+
+    it('a payday due today but not yet credited still says it is on the way (next_payday today)', async () => {
+        mockProfile.next_payday = noon();
+        mockProfile.last_income_processed_at = null;
+        const { findByText, queryByText } = await renderScreen();
+        expect(await findByText(/is on the way today/)).toBeTruthy();
+        expect(queryByText(NOT_LANDED)).toBeNull();
+    });
+
+    it('an hourly payday is not celebrated on the calendar date alone (hourly exclusion kept)', async () => {
+        mockProfile.income_pay_type = 'hourly';
+        mockProfile.next_payday = noon();
+        mockProfile.last_income_processed_at = null;
+        const { findByText, queryByText } = await renderScreen();
+        await findByText('Top spend');
+        expect(queryByText(ITS_PAYDAY)).toBeNull();
+    });
+
+    it('a profile that has never had a payday credited since the column existed shows none', async () => {
+        mockProfile.last_credited_payday = null;
+        const { findByText, queryByText } = await renderScreen();
+        await findByText('Top spend');
+        expect(queryByText(NOT_LANDED)).toBeNull();
+    });
+
+    describe.each(['42703', 'PGRST204', '42501'])('a database without the marker column (read fails with %s)', (code) => {
+        it('reads again without it and falls back to the run-day rule', async () => {
+            mockMarkerReadError = code;
+            const { findByText } = await renderScreen();
+            // processed today -> "landed", exactly as before the marker existed
+            expect(await findByText(NOT_LANDED)).toBeTruthy();
+            expect(mockProfileSelects).toHaveLength(2);
+            expect(mockProfileSelects[0]).toContain('last_credited_payday');
+            expect(mockProfileSelects[1]).not.toContain('last_credited_payday');
+        });
+
+        it('and an old run day shows nothing', async () => {
+            mockMarkerReadError = code;
+            mockProfile.last_income_processed_at = new Date(Date.now() - 5 * 86400000).toISOString();
+            const { findByText, queryByText } = await renderScreen();
+            await findByText('Top spend');
+            expect(queryByText(NOT_LANDED)).toBeNull();
+        });
+    });
+
+    it('an unrelated read failure is not retried as a missing column', async () => {
+        mockMarkerReadError = 'PGRST301';
+        const { findByText, queryByText } = await renderScreen();
+        await findByText('Top spend');
+        expect(mockProfileSelects).toHaveLength(1);
+        expect(queryByText(NOT_LANDED)).toBeNull();
+    });
+
+    describe('working days only: a weekend payday is PAID on the Friday', () => {
+        const FAKE_ALL_BUT_DATE = ['hrtime', 'nextTick', 'performance', 'queueMicrotask', 'requestAnimationFrame', 'cancelAnimationFrame',
+            'requestIdleCallback', 'cancelIdleCallback', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval',
+            'setTimeout', 'clearTimeout'] as any;
+        // Sat 24 Oct 2026 is the nominal payday (what the marker stores); paid Fri 23 Oct.
+        const pinTo = (y: number, m: number, d: number) => {
+            jest.useFakeTimers({ doNotFake: FAKE_ALL_BUT_DATE, now: new Date(y, m - 1, d, 10, 0, 0) });
+            mockRows = enoughRows();
+            mockProfile = {
+                monthly_income: 800, income_pay_type: 'salary', working_days_only: true, next_payday: '2026-11-24',
+                last_income_processed_at: new Date(y, m - 1, d, 9, 0, 0).toISOString(), last_credited_payday: '2026-10-24',
+            };
+        };
+        afterEach(() => jest.useRealTimers());
+
+        it('on the Friday it was paid (marker is the Saturday): landed', async () => {
+            pinTo(2026, 10, 23);
+            const { findByText } = await renderScreen();
+            expect(await findByText(NOT_LANDED)).toBeTruthy();
+        });
+
+        it('on the Saturday it was nominally due: not landed (it was paid the day before)', async () => {
+            pinTo(2026, 10, 24);
+            const { findByText, queryByText } = await renderScreen();
+            await findByText('Top spend');
+            expect(queryByText(NOT_LANDED)).toBeNull();
+        });
     });
 });

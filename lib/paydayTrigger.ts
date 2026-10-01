@@ -1,3 +1,4 @@
+import { localDayNumber } from '../utils/calendarDays';
 import {
     addMonths,
     anchorPaidDate,
@@ -13,6 +14,7 @@ import {
 import { isIrregularFrequency, toAppPayFrequency, toDateString } from '../utils/paydayLogic';
 import { calculateConfirmedHourlyPay, hoursPromptDate, isHourlyPayType } from './hourlyPay';
 import { suppressesPaydayFeatures } from './incomeMode';
+import { CREDITED_MARKER_COLUMN } from './paydayMarker';
 import {
     scheduleHourlyHoursNotification,
     schedulePaydayMidnightNotification,
@@ -23,7 +25,20 @@ import { supabase } from './supabase';
 import { currencyCodeField } from './walletCurrency';
 
 export type PaydayResult =
-    | { status: 'success'; amount: number; currencySymbol: string }
+    | {
+        status: 'success';
+        amount: number;
+        currencySymbol: string;
+        /** The local calendar day (YYYY-MM-DD) the LATEST credited payday was PAID
+         *  (its transaction row is dated this day) — not the day this ran. */
+        paidOn?: string;
+        /** True when the credit is not "today's pay": the paid day is before today,
+         *  or more than one payday was credited. Callers must not announce it as
+         *  landing today (live: 1 Oct, the missed 25 Sep payday). */
+        catchUp?: boolean;
+        /** How many paydays this open credited (all passes). */
+        cycles?: number;
+    }
     | {
         status: 'hours_required';
         paydayDate: string;
@@ -49,8 +64,9 @@ const MAX_CATCH_UP_CYCLES = 12;
  *  separate atomic claim) until every owed payday is credited — bounded, so a
  *  corrupt far-past next_payday cannot loop forever. */
 const MAX_CATCH_UP_PASSES = 10;
-/** Column added by supabase/migrations/20260929180000_profiles_last_credited_payday.sql. */
-export const CREDITED_MARKER_COLUMN = 'last_credited_payday';
+// The marker column name lives with the pure "did a credit land today" helper
+// (lib/paydayMarker.ts), which the Audit tab imports without this file's graph.
+export { CREDITED_MARKER_COLUMN };
 
 /** Column added by supabase/migrations/20260728120000_income_mode.sql. */
 const INCOME_MODE_COLUMN = 'income_mode';
@@ -278,6 +294,9 @@ function profilePaydaySelect(withMarker: boolean, withIncomeMode: boolean): stri
  */
 export async function checkAndProcessPayday(): Promise<PaydayResult> {
     let credited = 0;
+    let cycles = 0;
+    let anyCatchUp = false;
+    let paidOn: string | undefined;
     let currencySymbol = '$';
     let firstOutcome: PaydayResult | null = null;
     for (let pass = 0; pass < MAX_CATCH_UP_PASSES; pass++) {
@@ -287,13 +306,24 @@ export async function checkAndProcessPayday(): Promise<PaydayResult> {
         // credit an earlier pass already made.
         if (result.status !== 'success') break;
         credited += result.amount;
+        cycles += result.cycles ?? 1;
+        anyCatchUp = anyCatchUp || result.catchUp === true;
+        // Passes run in date order, so the last pass holds the latest payday.
+        paidOn = result.paidOn ?? paidOn;
         currencySymbol = result.currencySymbol;
         if (!capped) break;
     }
     if (credited <= 0) return firstOutcome ?? { status: 'not_payday' };
     // One confirmation toast for everything credited in this open.
     schedulePaydayNotification(credited, currencySymbol).catch(() => {});
-    return { status: 'success', amount: credited, currencySymbol };
+    return {
+        status: 'success',
+        amount: credited,
+        currencySymbol,
+        paidOn,
+        catchUp: anyCatchUp || cycles > 1,
+        cycles,
+    };
 }
 
 async function runPaydayPass(skipDayGate: boolean, allowHeal = true): Promise<PaydayPassOutcome> {
@@ -769,7 +799,18 @@ async function runPaydayPass(skipDayGate: boolean, allowHeal = true): Promise<Pa
             schedulePaydayMidnightNotification(newNextPayday, amount, currencySymbol).catch(() => {});
         }
 
-        return outcome({ status: 'success', amount: totalAmount, currencySymbol }, computedCycles.capped);
+        // The latest credited payday's PAID day (its ledger row is dated this day).
+        // A payday paid before today, or several at once, is a catch-up: this run
+        // is not the day the money was due (live, 1 Oct: the missed 25 Sep).
+        const latestPaid = missed[missed.length - 1];
+        return outcome({
+            status: 'success',
+            amount: totalAmount,
+            currencySymbol,
+            paidOn: toDateString(latestPaid),
+            catchUp: missed.length > 1 || localDayNumber(latestPaid) < localDayNumber(today),
+            cycles: missed.length,
+        }, computedCycles.capped);
     } catch (err: any) {
         if (__DEV__) console.error('[PaydayTrigger] Unexpected error:', err);
         return outcome({ status: 'error', message: err?.message || 'Unknown error' });
