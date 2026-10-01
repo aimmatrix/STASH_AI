@@ -37,6 +37,32 @@ until its join screen has handled it. Ship it (OTA) before the site step.
 (1 Oct: the site goes live first with codes switched off, because the
 `web_audits` migration is held. This fix therefore gates the migration, not the site;
 see the go-live plan in `docs/deploy/web-audit-2026-09-30.md`.)
+
+**Fix written 1 Oct (not shipped):** branch `fix/dashboard-handoff-race` (66529ec6, on top of
+`site/web-audit-live`). JS-only, so it ships by OTA to runtime 2.3.1 once build 143 is live:
+- Home hands off one destination per run: split invite, challenge invite, then the web
+  audit; it runs on every Home focus, not just mount.
+- The dashboard never erases an invite key; the join screens do, when the invite is
+  accepted, declined, already joined or unknown to the server.
+- Each stored invite is offered once per session per account (a back-out is offered
+  again on the next cold start), and the audit then proceeds.
+- Audit claim attempts back off per account (30/60/120/240/480/600 s), at most 10 an
+  hour against the server's 20; a claim that lands after Home lost focus is refused and
+  the pending code kept.
+- The challenge invite now also waits for an onboarded real account.
+- Gates: tsc 0, eslint 0 errors, full jest 692/692, `package.json`/`app.json` untouched.
+  Codex reviewed three passes and every finding but one is fixed.
+
+**Known residual (Codex pass 3, left as is):** if an audit claim finishes while Home is out
+of focus, the audit backs off 30 s; if the user returns to Home inside that window and
+stays there, it opens on the next Home focus or app launch instead of at once. Nothing is
+lost (the code stays pending for its 7 days). A one-shot retry timer at backoff expiry
+would close it.
+
+**Before this OTA is published** (docs/deploy/ota-safety.md): `npm run test:release`,
+`npm run ota:prepare` from the SAME checkout that will publish, a test on a device running
+build 143, then `npm run ota:publish`, then the served-manifest check. Check
+`df -h /System/Volumes/Data` first: jest hit ENOSPC once at 99% disk.
 Also open: `lib/webAudit` `consumeInFlight` stays latched for the session
 during a truly stalled claim (next cold start recovers).
 
