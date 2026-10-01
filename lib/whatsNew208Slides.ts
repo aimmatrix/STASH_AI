@@ -20,4 +20,10 @@ export interface WhatsNewSlide {
     pro?: boolean;
     route?: string;
     ctaLabel?: string;
+    /** Animated artwork the tour draws for this slide (components/tour/TourArt.tsx). */
+    art?: 'hero' | 'roast' | 'solon' | 'nearby' | 'afford' | 'log';
+    /** Small amber pill beside the kicker, e.g. "First call free". */
+    tag?: string;
+    /** 'log' = the slide's action is logging a spend (the tour opens the expense form). */
+    action?: 'log';
 }

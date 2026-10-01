@@ -80,8 +80,23 @@ describe('buildWhatsStashDoesDeck', () => {
         const slides = buildWhatsStashDoesSlides();
 
         expect(deck[0]?.id).toMatch(/^wsd_intro/);
-        expect(deck.length).toBe(slides.length + 1);
-        expect(deck.slice(1).map((s) => s.id)).toEqual(slides.map((s) => s.id));
+        expect(deck.length).toBe(slides.length + 2);
+        expect(deck.slice(1, -1).map((s) => s.id)).toEqual(slides.map((s) => s.id));
+    });
+
+    it('ends on the log-a-spend slide, whose action is the form rather than a route', () => {
+        const last = buildWhatsStashDoesDeck().at(-1);
+        expect(last?.id).toBe('wsd_log');
+        expect(last?.action).toBe('log');
+        expect(last?.route).toBeUndefined();
+        expect(last?.ctaLabel).toBe("Log today's spend");
+    });
+
+    it('draws artwork for the lead slides and tags the free Solon call', () => {
+        const deck = buildWhatsStashDoesDeck({ includeFreeCall: true });
+        expect(deck.map((s) => s.art).slice(0, 5)).toEqual(['hero', 'roast', 'solon', 'nearby', 'afford']);
+        expect(deck.find((s) => s.id === 'wsd_solon')?.tag).toBe('First call free');
+        expect(buildWhatsStashDoesDeck().find((s) => s.id === 'wsd_solon')?.tag).toBeUndefined();
     });
 
     it('opens on the all-Pro promo slide while the promo window is active', () => {

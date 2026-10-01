@@ -20,6 +20,8 @@ let mockAuth: { user: { id: string } | null; hasCompletedOnboarding: boolean | n
 };
 const mockFirstDays = { value: false };
 
+jest.mock('../context/CurrencyContext', () => ({ useCurrency: () => ({ currencySymbol: '$' }) }));
+
 jest.mock('expo-router', () => ({ Stack: { Screen: () => null } }));
 jest.mock('expo-haptics', () => ({ selectionAsync: jest.fn(async () => undefined) }));
 jest.mock('lucide-react-native', () => new Proxy({}, { get: () => () => null }));

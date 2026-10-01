@@ -2064,6 +2064,19 @@ export default function DashboardScreen() {
   const heroSafeToSpend = heroFigure.safeToSpend;
   const dailyBudget = heroFigure.dailyAllowance;
 
+  // The tour's opening scene shows the viewer's own number once it has loaded,
+  // including a real zero or a negative, once the runway read has settled (that
+  // read can change the amount). Until then, or if it failed, it draws a labelled example.
+  // The hero's own resolver decides what "unavailable" is (a failed runway read, a plan
+  // still loading or in error): its 0 there is a placeholder, never the viewer's number.
+  const tourHero = useMemo(
+    () => (runwaySettled && (activeRunwayState || data) && !runwayUnavailable && !allowanceUnavailable
+      && Number.isFinite(heroSafeToSpend)
+      ? { amount: heroSafeToSpend, symbol: currencySymbol }
+      : undefined),
+    [runwaySettled, activeRunwayState, data, runwayUnavailable, allowanceUnavailable, heroSafeToSpend, currencySymbol],
+  );
+
   // Mirror the resolved runway / weekly-plan figure onto the widget. Budget
   // figures keep the dashboard engine's existing write path.
   useEffect(() => {
@@ -3568,6 +3581,9 @@ export default function DashboardScreen() {
               mode={tourMode}
               slides={tourSlides ?? undefined}
               taxRoute={regionResolved && isUk ? '/uk-tax' : '/region-tax'}
+              currencySymbol={currencySymbol}
+              hero={tourHero}
+              onLogSpend={handleOpenBottomSheet}
               onClose={handleTourClose}
             />
           )}
@@ -3577,6 +3593,9 @@ export default function DashboardScreen() {
             <FeatureTourModal
               visible
               slides={whatsNewSlides}
+              currencySymbol={currencySymbol}
+              hero={tourHero}
+              onLogSpend={handleOpenBottomSheet}
               onClose={handleWhatsNewClose}
             />
           )}
