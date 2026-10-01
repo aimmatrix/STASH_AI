@@ -19,6 +19,10 @@ jest.mock('@react-navigation/native', () => ({
     useIsFocused: () => mockIsFocused,
 }));
 
+jest.mock('expo-haptics', () => ({
+    selectionAsync: jest.fn(() => Promise.resolve()),
+}));
+
 jest.mock('expo-router', () => ({
     useRouter: () => ({ push: mockPush }),
 }));
@@ -87,6 +91,34 @@ describe('FeatureTourModal dashboard freeze regression', () => {
         expect(mockPush).toHaveBeenCalledWith('/cashflow');
     });
 
+    it('turns the last slide into the one green button when its action is logging a spend', () => {
+        const onClose = jest.fn();
+        const onLogSpend = jest.fn();
+        const LOG: TourSlide = { ...SLIDE, id: 'wsd_log', route: undefined, ctaLabel: "Log today's spend", action: 'log', art: 'log' };
+        const { getByText, queryByText } = render(
+            <FeatureTourModal visible slides={[LOG]} onLogSpend={onLogSpend} onClose={onClose} />,
+        );
+
+        // One button, no quiet link repeating it.
+        expect(queryByText("Let's go")).toBeNull();
+        fireEvent.press(getByText("Log today's spend"));
+
+        expect(onClose).toHaveBeenCalledWith('cta', { slideId: 'wsd_log', route: 'quick-expense' });
+        expect(onLogSpend).not.toHaveBeenCalled();
+        act(() => jest.runOnlyPendingTimers());
+        expect(onLogSpend).toHaveBeenCalledTimes(1);
+        expect(mockPush).not.toHaveBeenCalled();
+    });
+
+    it('just finishes when a log slide has no handler to open the form', () => {
+        const onClose = jest.fn();
+        const LOG: TourSlide = { ...SLIDE, id: 'wsd_log', route: undefined, ctaLabel: "Log today's spend", action: 'log', art: 'log' };
+        const { getByText } = render(<FeatureTourModal visible slides={[LOG]} onClose={onClose} />);
+
+        fireEvent.press(getByText("Let's go"));
+        expect(onClose).toHaveBeenCalledWith('completed', undefined);
+    });
+
     it('clears on focus loss without consuming a tour hidden under launch UI', () => {
         const onClose = jest.fn();
         const { rerender } = render(
@@ -109,6 +141,15 @@ describe('FeatureTourModal dashboard freeze regression', () => {
 
         expect(handled).toBe(true);
         expect(onClose).toHaveBeenCalledWith('skipped', undefined);
+    });
+
+    it('draws the profile replay in the viewer\'s own currency and without the Home-only log slide', () => {
+        const profile = fs.readFileSync(
+            path.join(__dirname, '..', 'app', 'profile', 'app-security.tsx'),
+            'utf8',
+        );
+        expect(profile).toContain('currencySymbol={currencySymbol}');
+        expect(profile).toContain("slide.action !== 'log'");
     });
 
     it('uses an in-tree overlay and only schedules it on an active, focused dashboard', () => {
