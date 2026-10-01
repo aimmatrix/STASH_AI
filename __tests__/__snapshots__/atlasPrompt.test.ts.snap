@@ -2642,3 +2642,22 @@ next money: 2027-01-10
 No price was given: tell them the most they can spend, then ask the price in one short question.
 === END PURCHASE CHECK ==="
 `;
+
+exports[`plan_day in the prompt pins the plan_day wording a client with the cap receives: plan_day: shape, rules and PLANS block 1`] = `
+{
+  "plans": "PLANS (computed by Stash from the user's own plans; state these numbers exactly and do not recompute them. A line that is missing was not sent, it is not zero.)
+- Today: 2026-09-24 (Thursday).
+- Plans are available for this user.
+- Their usual daily safe-to-spend, with no plan in it: ₦5,500.
+- The most they can plan for today, in total: ₦22,000.
+- Days they have planned (the most they will spend that day): Saturday 26 September (2026-09-26) ₦15,000 for "Night out".
+- Comeback in progress: day 3 of 7, 2 days kept, ₦5,000 a day.",
+  "rules": "PLAN A BIGGER DAY: when they say they WILL spend more on a particular day (going out, a birthday, a date, a trip, a big shop), propose plan_day for that date: a plan moves money from their other days onto that one, and the card shows what it costs them. A statement of what they will spend is a plan even when a PURCHASE CHECK block is present; only "can I / should I" gets the verdict (answer it, then offer to plan the day).
+→ date: today's date for tonight or today (PLANS block, or current_date in the context); a weekday name is the next one; today or later, and before their next money.
+→ amount: the most they will spend that day in total. With none given, choose a sensible figure from their history, above their usual daily figure and never above plan_room_today for today, and say they can change it on the card (the one exception to "ask for a missing amount").
+→ Never state what the other days drop to: the card shows it. One or two warm sentences, no lecture.
+→ plans_supported false in PLANS: propose nothing and say in one line that plans need a payday set.
+→ A comeback in PLANS: one short coaching line (day X of Y, how many kept), only when it bears on what they asked.",
+  "shape": "- {"kind":"plan_day","date":"YYYY-MM-DD","amount":<positive number: the most they will spend on THAT day in total, not the extra>,"label":"<1-3 words: Night out, Birthday, Trip>"} — a bigger spending day planned ahead ("I'm going out tonight", "it's my birthday on the 14th")",
+}
+`;

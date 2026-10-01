@@ -16,8 +16,13 @@ export const MAX_CAPS = 64;
 export const V1_FLOOR_KINDS = ['log_transaction', 'create_pot', 'contribute_to_goal'] as const;
 /** v1 kinds G3+ renders; a shopping_list_id in the payload proves G3+. */
 export const V1_G3_KINDS = ['update_budget', 'create_goal', 'shopping_list'] as const;
-/** Kinds only a client that declares them renders. */
-export const V2_KINDS = ['log_transactions', 'delete_transaction', 'edit_transaction', 'set_category_budget'] as const;
+/**
+ * Kinds only a client that declares them renders. plan_day ships with the
+ * safe-to-spend plans build (its card writes a spend plan, and its manual path
+ * is the "Plan a bigger day" link in Why this number): never inferred, so a
+ * build that does not declare `proposal.plan_day` is never offered it.
+ */
+export const V2_KINDS = ['log_transactions', 'delete_transaction', 'edit_transaction', 'set_category_budget', 'plan_day'] as const;
 
 export const PROPOSAL_KINDS = [...V1_FLOOR_KINDS, ...V1_G3_KINDS, ...V2_KINDS] as const;
 export type ProposalKind = typeof PROPOSAL_KINDS[number];

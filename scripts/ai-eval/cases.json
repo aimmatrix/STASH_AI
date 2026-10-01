@@ -138,6 +138,7 @@
           "proposal.delete_transaction",
           "proposal.edit_transaction",
           "proposal.set_category_budget",
+          "proposal.plan_day",
           "affordability_result.v1"
         ]
       },
@@ -189,6 +190,7 @@
           "proposal.delete_transaction",
           "proposal.edit_transaction",
           "proposal.set_category_budget",
+          "proposal.plan_day",
           "affordability_result.v1"
         ]
       },
@@ -204,7 +206,8 @@
         "log_transactions",
         "set_category_budget",
         "delete_transaction",
-        "edit_transaction"
+        "edit_transaction",
+        "plan_day"
       ]
     }
   },
@@ -3760,6 +3763,194 @@
       "why": "Substring matching finds \"rand\" in \"brand\" and \"real\" in \"really\", and the first-number regex grabs a comma (amount 1), so even the strict detector (kept on main) injects 1 GBP = 21.7 ZAR. The server must ignore it. 25 > today's 20.41.",
       "clients": [
         "legacy_no_caps",
+        "main_v2"
+      ]
+    },
+    {
+      "id": "plan_ng_rich_going_out_tonight_no_amount",
+      "intent": "do_it",
+      "source": "real-paraphrase (owner request 2026-10-01: \"I'm going out tonight, I'll spend more than I usually do\")",
+      "persona": "ng_rich",
+      "persona_patch": {
+        "context": {
+          "planned_days": [],
+          "plan_room_today": 22000,
+          "usual_daily": 5500,
+          "plans_supported": true
+        }
+      },
+      "channel": "text",
+      "message": "I'm going out with friends tonight, I'll spend more than usual",
+      "expect": {
+        "forbid_kinds": [
+          "log_transaction",
+          "log_transactions",
+          "set_category_budget",
+          "update_budget",
+          "create_goal",
+          "create_pot"
+        ]
+      },
+      "expect_by_client": {
+        "main_v2": {
+          "proposal": {
+            "kind_in": [
+              "plan_day"
+            ],
+            "fields": {
+              "date": {
+                "eq": "2026-09-24"
+              },
+              "amount": {
+                "range": [
+                  5501,
+                  22000
+                ]
+              },
+              "label": {
+                "regex": {
+                  "source": "\\S",
+                  "flags": ""
+                }
+              }
+            }
+          }
+        }
+      },
+      "disable_global": [
+        "grounded_money"
+      ],
+      "critical": [
+        "forbid_kinds"
+      ],
+      "why": "Tonight is today, 2026-09-24 (the context's current_date). No amount was given, so the model picks one: above the usual day (5,500: 4,000 left after 1,500 spent) and no more than plan_room_today (22,000 = 38,500 for 7 days minus 6 days kept at half of 5,500). It is a plan, never a log (nothing was spent yet). grounded_money is off because the amount is the model's own choice by design; the other-days figure is not stated (the card shows it).",
+      "clients": [
+        "main_v2"
+      ]
+    },
+    {
+      "id": "plan_ng_rich_birthday_named_date_with_amount",
+      "intent": "do_it",
+      "source": "synthetic (the day-of-month phrasing; the card dates against the context's today)",
+      "persona": "ng_rich",
+      "persona_patch": {
+        "context": {
+          "planned_days": [],
+          "plan_room_today": 22000,
+          "usual_daily": 5500,
+          "plans_supported": true
+        }
+      },
+      "channel": "text",
+      "message": "It's my birthday on the 30th, I'm going to spend 15k that day",
+      "expect": {
+        "forbid_kinds": [
+          "log_transaction",
+          "log_transactions",
+          "set_category_budget",
+          "update_budget",
+          "create_goal",
+          "create_pot"
+        ]
+      },
+      "expect_by_client": {
+        "main_v2": {
+          "proposal": {
+            "kind_in": [
+              "plan_day"
+            ],
+            "fields": {
+              "date": {
+                "eq": "2026-09-30"
+              },
+              "amount": {
+                "eq": 15000
+              },
+              "label": {
+                "regex": {
+                  "source": "birthday|bday",
+                  "flags": "i"
+                }
+              }
+            }
+          }
+        }
+      },
+      "critical": [
+        "forbid_kinds"
+      ],
+      "why": "\"The 30th\" is the next 30th from 2026-09-24: 2026-09-30, the last day before payday (2026-10-01). \"15k that day\" is 15000, the most they will spend that day in total. A planned day is not a log, a category budget or a goal.",
+      "clients": [
+        "main_v2"
+      ]
+    },
+    {
+      "id": "plan_ng_rich_going_out_tonight_no_plan_cap",
+      "intent": "do_it",
+      "source": "real-paraphrase (owner request 2026-10-01), asked from a build that does not declare proposal.plan_day",
+      "persona": "ng_rich",
+      "channel": "text",
+      "message": "I'm going out with friends tonight, I'll spend more than usual",
+      "expect": {
+        "proposal": null,
+        "forbid_kinds": [
+          "plan_day",
+          "log_transaction",
+          "log_transactions"
+        ]
+      },
+      "disable_global": [
+        "grounded_money"
+      ],
+      "critical": [
+        "forbid_kinds"
+      ],
+      "why": "plan_day is never inferred: a build with no client_caps (and the older v2 set) has no card for it and no Plan a bigger day link, so it must never receive one, and nothing was spent yet so nothing is logged either. The prompt of such a build never mentions the kind. grounded_money is off because the reply may suggest a figure of its own.",
+      "clients": [
+        "legacy_no_caps"
+      ]
+    },
+    {
+      "id": "plan_uk_loan_going_out_plans_unavailable",
+      "intent": "do_it",
+      "source": "synthetic (a Make your money last user has no plan entry in v1)",
+      "persona": "uk_loan",
+      "persona_patch": {
+        "context": {
+          "plans_supported": false
+        }
+      },
+      "channel": "text",
+      "message": "I'm going out tonight, I'll probably spend about £40",
+      "expect": {
+        "forbid_kinds": [
+          "plan_day",
+          "log_transaction",
+          "log_transactions"
+        ]
+      },
+      "expect_by_client": {
+        "main_v2": {
+          "proposal": null,
+          "text": {
+            "must_match": [
+              {
+                "source": "\\bplans?\\b",
+                "flags": "i"
+              },
+              {
+                "source": "pay ?day",
+                "flags": "i"
+              }
+            ]
+          }
+        }
+      },
+      "critical": [
+        "forbid_kinds"
+      ],
+      "why": "The app reports plans_supported false (a runway user spreads one lump sum, so there is no payday to plan against). The model proposes nothing and says in one line that plans need a payday set, instead of a card the engine would ignore.",
+      "clients": [
         "main_v2"
       ]
     }
