@@ -181,7 +181,7 @@ describe('the hero hands the trend its plan-neutral figure', () => {
 
     it('the dashboard derives today\'s side from the same result and the screen passes it on', () => {
         expect(read('hooks/useDashboardData.ts')).toMatch(/const trendAllowance = ordinaryDayAllowance\(sts, now\)/);
-        expect(read('app/(tabs)/index.tsx')).toMatch(/trendAllowance=\{activeRunwayState \? undefined : data\.trendAllowance\}/);
+        expect(read('app/(tabs)/index.tsx')).toMatch(/trendAllowance=\{activeRunwayState \|\| planFigure \? undefined : data\.trendAllowance\}/);
         expect(read('components/BalanceHeader.tsx')).toMatch(/allowanceTrend\(trendAllowance \?\? dailyBudget \?\? 0, yesterdayAllowance\)/);
     });
 });

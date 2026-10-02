@@ -112,3 +112,11 @@ describe('notification pre-prompt priority (notifPromptPending)', () => {
     expect(shouldDeferNotifPrePrompt(idle)).toBe(false);
   });
 });
+
+
+test('the plan end-date sheet blocks other automatic prompts', () => {
+    const state = { ...idle, planDateSheetVisible: true };
+    expect(hasBlockingDashboardModal(state)).toBe(true);
+    expect(shouldDeferNotifPrePrompt(state)).toBe(true);
+    expect(shouldDeferSecondaryPrompts(state)).toBe(true);
+});

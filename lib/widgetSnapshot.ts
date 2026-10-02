@@ -9,6 +9,7 @@
 // Called from useDashboardData after each successful derivation. Writes are
 // debounced: UserDefaults is cheap but WidgetKit reloads are budgeted by iOS.
 
+import type { HeroFigure } from './heroFigure';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import { ExtensionStorage } from '@bacons/apple-targets';
@@ -56,11 +57,13 @@ let reloadedThisLaunch = false;
 
 /**
  * The figure the HERO shows when it is not the budget-derived one (an active
- * Runway overrides it — lib/heroFigure.ts). Set from the dashboard screen, which
+ * Runway or weekly plan overrides it — lib/heroFigure.ts). Set from the dashboard screen, which
  * is the only place that knows the runway; applied on top of the inputs
  * useDashboardData writes, so the widget mirrors the hero, not the engine.
  */
 export interface WidgetHeroOverride {
+    /** Weekly plans with no allowance use the circle's empty ring. */
+    emptyRing?: boolean;
     safeToSpend: number;
     dailyAllowance: number;
     projectedTomorrowAllowance: number | null;
@@ -69,6 +72,15 @@ export interface WidgetHeroOverride {
  *  belongs to a previous local day): the widget must say "Open Stash" too, not
  *  show the fresh engine figure the hero is withholding. */
 export interface WidgetHeroUnavailable { unavailable: true }
+/** Transport the resolved hero figure, without deriving another amount. */
+export function widgetHeroOverrideFor(figure: HeroFigure): WidgetHeroOverride | WidgetHeroUnavailable | null {
+    if (figure.source === 'unavailable') return { unavailable: true };
+    if (figure.source !== 'runway' && figure.source !== 'plan') return null;
+    return { safeToSpend: figure.safeToSpend, dailyAllowance: figure.dailyAllowance,
+        projectedTomorrowAllowance: figure.projectedTomorrowAllowance,
+        ...(figure.source === 'plan' && figure.safeToSpend === 0 ? { emptyRing: true } : {}) };
+}
+
 let heroOverride: { userId: string; figure: WidgetHeroOverride | WidgetHeroUnavailable } | null = null;
 
 /** dayKey that can never equal a real local day: Swift's `isStaleForDay` then
@@ -119,6 +131,8 @@ export interface WidgetSnapshotInputs {
     accounts?: WidgetAccountInput[];
     /** Set by applyHeroOverride when the hero withholds today's figure. */
     heroUnavailable?: boolean;
+    /** JS-only override; the shipped widget still reads its existing ringFraction. */
+    emptyRing?: boolean;
 }
 
 /** Soonest upcoming tracked bill, or null. Exported for tests. Merchant and
@@ -289,7 +303,7 @@ export async function buildWidgetSnapshot(
         // No daily budget → full ring, matching the hero (audit R2), not the
         // grey at-the-line state. The grey state stays reserved for a real
         // spent-out day.
-        ringFraction: dailyAllowance > 0
+        ringFraction: inputs.emptyRing ? 0 : dailyAllowance > 0
             ? Math.min(1, Math.max(0, safeToSpend / dailyAllowance))
             : 1,
         scoreValue,

@@ -19,7 +19,7 @@ describe('Home opens Quick Expense for every "log a spend"', () => {
     it('opens through requestQuickExpenseOpen with an entry', () => {
         expect(HOME).toMatch(/requestQuickExpenseOpen\(\{\s*entry,/);
         expect(HOME).toMatch(/useCallback\(\(\) => openLogSheet\('home'\)/);
-        expect(HOME).toMatch(/useCallback\(\(\) => openLogSheet\('plan_card'\)/);
+        expect(HOME).not.toContain('handlePlanAddSpend');
         expect(HOME).toMatch(/useCallback\(\(\) => openLogSheet\('weekly_recap'\)/);
         expect(HOME).toMatch(/openLogSheet\('offline'\)/);
         expect(HOME).toMatch(/openLogSheet\('first_wins'\)/);
@@ -35,9 +35,9 @@ describe('Home opens Quick Expense for every "log a spend"', () => {
         expect(HOME).toMatch(/onAddMoney: entry === 'offline' \? undefined : \(\) => setAddCashVisible\(true\)/);
     });
 
-    it('keeps the retention S4 wiring: the FAB waits while a plan check-in is due', () => {
-        expect(HOME).toMatch(/\{!editMode && !planCheckInDue && \(/);
-        expect(HOME).toMatch(/onAddSpend=\{handlePlanAddSpend\}/);
+    it('keeps Add expense available before and after a plan check-in', () => {
+        expect(HOME).not.toContain('planCheckInDue');
+        expect(HOME).toMatch(/\{!editMode && \(/);
     });
 
     it('refreshes the feed after a Quick Expense save or Undo', () => {

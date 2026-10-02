@@ -12,6 +12,7 @@
 
 import type { HeroZeroState } from './safeToSpendBreakdown';
 import type { RunwayState } from './runway';
+import { accountPagerPages } from './accountPagerPages';
 
 export interface HeroFigure {
     safeToSpend: number;
@@ -19,7 +20,9 @@ export interface HeroFigure {
     /** Tomorrow's allowance, or null when tomorrow starts a new pay cycle. */
     projectedTomorrowAllowance: number | null;
     /** Where the figure came from. */
-    source: 'runway' | 'unavailable' | 'budget';
+    source: 'runway' | 'unavailable' | 'budget' | 'plan';
+    /** Only a weekly-plan figure supplies its own zero reason. */
+    zeroState?: HeroZeroState | null;
 }
 
 export interface HeroFigureData {
@@ -32,6 +35,17 @@ export interface HeroFigureData {
     projectedTomorrowAllowance?: number | null;
 }
 
+/** The server-derived weekly plan; no component recomputes its daily number. */
+export interface HeroFigurePlan {
+    status: 'loading' | 'none' | 'ready' | 'expired' | 'error';
+    isPlanAccount?: boolean;
+    daily: number | null;
+    kind: 'estimate' | 'shortfall' | 'missing';
+    shortBy: number;
+    /** Counted bills contribute to the gap, or only protected money does. */
+    shortfallCause?: 'bills' | 'protected_money' | null;
+}
+
 export function resolveHeroFigure(opts: {
     runway: Pick<RunwayState, 'todaySafeToSpend' | 'dailyAllowance' | 'tomorrowAllowance'> | null | undefined;
     /** The runway read failed: the hero says "Allowance unavailable". */
@@ -42,6 +56,8 @@ export function resolveHeroFigure(opts: {
     data: HeroFigureData | null | undefined;
     /** True when the hero renders the pager's TOTAL page. */
     pagerShowsTotal?: boolean;
+    /** Fallback only: an active runway or a positive monthly budget wins. */
+    plan?: HeroFigurePlan | null;
     now?: Date;
 }): HeroFigure {
     const { runway, data } = opts;
@@ -56,6 +72,31 @@ export function resolveHeroFigure(opts: {
     if (opts.runwayUnavailable || opts.stale) {
         return { safeToSpend: 0, dailyAllowance: 0, projectedTomorrowAllowance: null, source: 'unavailable' };
     }
+    // A cash/stretch figure with no monthly budget is not a budget envelope.
+    // Keep runway > real budget > weekly plan, including a budget spent to zero.
+    if (opts.plan && opts.plan.isPlanAccount !== false && !(Number(data?.monthlyBudget) > 0)) {
+        const plan = opts.plan;
+        if (plan.status === 'error' || plan.status === 'loading') {
+            return { safeToSpend: 0, dailyAllowance: 0, projectedTomorrowAllowance: null, source: 'unavailable' };
+        }
+        if (plan.status === 'expired') {
+            // No allowance beyond the chosen end date. The quiet date row explains it.
+            return { safeToSpend: 0, dailyAllowance: 0, projectedTomorrowAllowance: null, source: 'plan', zeroState: null };
+        }
+        if (plan.status === 'ready') {
+            if (plan.kind === 'shortfall') {
+                return { safeToSpend: 0, dailyAllowance: 0, projectedTomorrowAllowance: null,
+                    source: 'plan', zeroState: plan.shortfallCause === 'protected_money'
+                        ? { kind: 'no_cash' }
+                        : { kind: 'covering_bills', shortfall: plan.shortBy } };
+            }
+            if (plan.kind !== 'estimate' || plan.daily === null || !Number.isFinite(plan.daily) || plan.daily < 0) {
+                return { safeToSpend: 0, dailyAllowance: 0, projectedTomorrowAllowance: null, source: 'unavailable' };
+            }
+            return { safeToSpend: plan.daily, dailyAllowance: plan.daily,
+                projectedTomorrowAllowance: null, source: 'plan', zeroState: null };
+        }
+    }
     if (!data) {
         return { safeToSpend: 0, dailyAllowance: 0, projectedTomorrowAllowance: null, source: 'budget' };
     }
@@ -68,6 +109,46 @@ export function resolveHeroFigure(opts: {
         projectedTomorrowAllowance: data.projectedTomorrowAllowance ?? null,
         source: 'budget',
     };
+}
+
+/**
+ * The pager pages the hero may show under a resolved figure. Only a weekly-plan
+ * figure changes them: the pager's TOTAL page then carries the plan's amount and
+ * every account page is left alone.
+ *
+ * A pager with no total page (one linked current account and a zero manual
+ * wallet, so the dashboard builds just that account's page) would show the
+ * account's own balance and days instead of the plan's figure, while the widget
+ * shows the plan's. There the pager is dropped (undefined), and the header shows
+ * the plain hero from the resolved figure, the same as a main account alone.
+ *
+ * The check runs on the pages BalanceHeader actually renders: it drops the
+ * total page next to a lone current account (cached data from before that rule),
+ * so a stale [total, account] payload must not slip through either.
+ *
+ * The total page also loses its cash-engine explanation (basis / spreadDays):
+ * the plan's daily figure is not "cash after bills ÷ N days", so the pager
+ * footnote shows nothing under a plan figure rather than a false divisor.
+ *
+ * Non-plan figures get the pages back untouched (same reference).
+ */
+export function planPagerPages<T extends { kind?: string; accountType?: string; amount: number; basis?: string; spreadDays?: number }>(
+    pages: T[] | undefined,
+    figure: Pick<HeroFigure, 'source' | 'safeToSpend'>,
+): T[] | undefined {
+    if (figure.source !== 'plan') return pages;
+    if (!accountPagerPages(pages)?.some(page => page.kind === 'total')) return undefined;
+    return pages?.map(page => {
+        if (page.kind !== 'total') return page;
+        // basis / spreadDays describe how the CASH ENGINE made the old amount
+        // ("Cash after bills ÷ N days" under the pager dots). The plan's figure is
+        // made differently, so the keys go with the amount they explained and the
+        // footnote has nothing false to say.
+        const next = { ...page, amount: figure.safeToSpend };
+        delete next.basis;
+        delete next.spreadDays;
+        return next;
+    });
 }
 
 /**

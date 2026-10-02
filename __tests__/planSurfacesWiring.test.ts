@@ -32,7 +32,7 @@ describe('the hero line on the dashboard', () => {
     it('is built by heroPlanLine from the dashboard data, and never under a runway hero', () => {
         expect(index).toMatch(/heroPlanLine\(\{[\s\S]*?planDetail: data\.planDetail,[\s\S]*?activeComeback: data\.activeComeback,[\s\S]*?yesterdayBigDay: data\.yesterdayBigDay,/);
         expect(index).toMatch(/!data \|\| activeRunwayState \|\| runwayUnavailable\s*\?\s*null/);
-        expect(index).toMatch(/planLine=\{planLine\}/);
+        expect(index).toMatch(/planLine=\{planFigure \|\| allowanceUnavailable \? null : planLine\}/);
         expect(index).toMatch(/onPlanLinePress=\{handlePlanLinePress\}/);
     });
 

@@ -91,9 +91,9 @@ import { effectiveIncomeMode } from '../../lib/incomeMode';
 import { FeatureTourModal, type FeatureTourCloseReason, type TourSlide } from '../../components/FeatureTourModal';
 import { BankNameSheet } from '../../components/BankNameSheet';
 import { SafeToSpendWhySheet } from '../../components/SafeToSpendWhySheet';
-import { resolveHeroFigure, runwayZeroState } from '../../lib/heroFigure';
+import { planPagerPages, resolveHeroFigure, runwayZeroState } from '../../lib/heroFigure';
 import { resolveGoalHoldTotal } from '../../lib/heroGoalHold';
-import { setWidgetHeroOverride } from '../../lib/widgetSnapshot';
+import { setWidgetHeroOverride, widgetHeroOverrideFor } from '../../lib/widgetSnapshot';
 import { buildWhatsStashDoesDeck, buildWhatsStashDoesSlides } from '../../lib/whatsStashDoesSlides';
 import { CreditCardDashboardCard } from '../../components/CreditCardDashboardCard';
 import HomeSkeleton from '../../components/skeletons/HomeSkeleton';
@@ -115,6 +115,8 @@ import type { LogSheetEntry } from '../../lib/analytics';
 import { RoastMeModal } from '../../components/RoastMeModal';
 import { CoachStylePrompt } from '../../components/CoachStylePrompt';
 import { PlanHomeSection } from '../../components/plan/PlanHomeSection';
+import { PlanHomeRow, PlanHomeDateSheet } from '../../components/plan/PlanHomeRow';
+import { usePlanWeek } from '../../hooks/usePlanWeek';
 import { readPlanHome } from '../../lib/plan/planHome';
 import { coachStylePromptSeenKey, type CoachIntensityChoice } from '../../lib/coachIntensity';
 import { loadCoachIntensity, useCoachIntensity } from '../../hooks/useCoachIntensity';
@@ -370,12 +372,6 @@ export default function DashboardScreen() {
   const { isOnline } = useNetwork();
   const debtSheetRef = useRef<BottomSheet>(null);
   const [runwaySnapshot, setRunwaySnapshot] = useState<{ userId: string; state: RunwayState | null; error: string | null; loading: boolean } | null>(null);
-  // True once PlanHomeSection is drawing its own headline number, so the
-  // runway hero can stand down instead of showing a second one.
-  const [planHomeReady, setPlanHomeReady] = useState(false);
-  // A plan student who has not checked in today: "Update balance" on the week
-  // card is the one primary action, so the Add expense button waits (plan S4).
-  const [planCheckInDue, setPlanCheckInDue] = useState(false);
   const [solonImpulseVisible, setSolonImpulseVisible] = useState(false);
   const aiWhisperRef = useRef<AIWhisperRef>(null);
   const router = useRouter();
@@ -442,6 +438,14 @@ export default function DashboardScreen() {
   const [pmfVisible, setPmfVisible] = useState(false);
   const pmfVisibleRef = useRef(false);
   const { user, hasCompletedOnboarding } = useAuth();
+  // The plan reloads when the dashboard data OR the income mode changes: a student
+  // who later adds a salary flips income_mode off 'irregular' without `data` moving.
+  // Memoised, because the hook treats the token as an effect dependency.
+  const planRefreshToken = useMemo(() => ({ data, incomeMode }), [data, incomeMode]);
+  const plan = usePlanWeek(user?.id, planRefreshToken);
+  const [planDateOpen, setPlanDateOpen] = useState(false);
+  const planDateOpenRef = useRef(false);
+  useEffect(() => { planDateOpenRef.current = false; setPlanDateOpen(false); }, [user?.id]);
   const { level: coachLevel, saving: coachSaving, setLevel: setCoachLevel } = useCoachIntensity(user?.id);
   // Quiet first days (D5): accounts under 72h get no tours, roast, coach-style,
   // auto weekly recap, bank-name sheet, shake prompt, giveaway or dashboard
@@ -857,7 +861,9 @@ export default function DashboardScreen() {
     giveawayCardVisible,
     coachPromptVisible,
     notifPromptPending,
+    planDateSheetVisible: planDateOpen,
   }), [
+    planDateOpen,
     paywallVisible,
     notifPromptVisible,
     notifPromptPending,
@@ -877,6 +883,7 @@ export default function DashboardScreen() {
   const getCurrentDashboardModalState = useCallback(
     (): DashboardModalBlockingState => ({
       ...dashboardModalState,
+      planDateSheetVisible: planDateOpenRef.current,
       tourVisible: tourVisibleRef.current,
       whatsNewVisible: whatsNewVisibleRef.current,
       recapVisible: recapVisibleRef.current,
@@ -1946,7 +1953,6 @@ export default function DashboardScreen() {
     });
   }, []);
   const handleOpenBottomSheet = useCallback(() => openLogSheet('home'), [openLogSheet]);
-  const handlePlanAddSpend = useCallback(() => openLogSheet('plan_card'), [openLogSheet]);
 
   // Quick Expense commits after it closes and tells the dashboard (its data
   // hook listens for the same event). The feed and the subscription card
@@ -2050,7 +2056,6 @@ export default function DashboardScreen() {
   // The runway card draws nothing until its first read settles; the widget tip
   // stacked under it waits for that too (see HomeWidgetNudge `ready`).
   const runwaySettled = runwaySnapshot?.userId === user?.id && runwaySnapshot?.loading === false;
-  const safeToSpendPages = useMemo(() => activeRunwayState || runwayUnavailable ? undefined : data?.safeToSpendPages, [activeRunwayState, runwayUnavailable, data?.safeToSpendPages]);
   // THE hero figure — one resolver shared with the home-screen widget so the two
   // can never disagree (audit B5, lib/heroFigure.ts).
   const heroFigure = useMemo(
@@ -2058,32 +2063,26 @@ export default function DashboardScreen() {
       runway: activeRunwayState,
       runwayUnavailable,
       data,
-      pagerShowsTotal: !!safeToSpendPages?.length,
+      pagerShowsTotal: !!data?.safeToSpendPages?.length,
+      plan,
     }),
-    [activeRunwayState, runwayUnavailable, data, safeToSpendPages],
+    [activeRunwayState, runwayUnavailable, data, plan],
   );
+  const planFigure = heroFigure.source === 'plan';
+  const allowanceUnavailable = heroFigure.source === 'unavailable';
+  const safeToSpendPages = useMemo(() => activeRunwayState || allowanceUnavailable
+    ? undefined
+    : planPagerPages(data?.safeToSpendPages, { source: heroFigure.source, safeToSpend: heroFigure.safeToSpend }),
+    [activeRunwayState, allowanceUnavailable, data?.safeToSpendPages, heroFigure.source, heroFigure.safeToSpend]);
   const heroSafeToSpend = heroFigure.safeToSpend;
   const dailyBudget = heroFigure.dailyAllowance;
 
-  // Mirror an active runway's figure onto the widget (the budget figure is
-  // written by useDashboardData; this overrides it only while a runway shows).
+  // Mirror the resolved runway / weekly-plan figure onto the widget. Budget
+  // figures keep the dashboard engine's existing write path.
   useEffect(() => {
     if (!user?.id) return;
-    setWidgetHeroOverride(
-      user.id,
-      heroFigure.source === 'runway'
-        ? {
-            safeToSpend: heroFigure.safeToSpend,
-            dailyAllowance: heroFigure.dailyAllowance,
-            projectedTomorrowAllowance: heroFigure.projectedTomorrowAllowance,
-          }
-        // The hero says "Allowance unavailable": the widget says "Open Stash"
-        // rather than show the fresh engine figure the hero is withholding.
-        : heroFigure.source === 'unavailable'
-          ? { unavailable: true }
-          : null,
-    );
-  }, [user?.id, heroFigure.source, heroFigure.safeToSpend, heroFigure.dailyAllowance, heroFigure.projectedTomorrowAllowance]);
+    setWidgetHeroOverride(user.id, widgetHeroOverrideFor(heroFigure));
+  }, [user?.id, heroFigure]);
 
   // Plans (2026-10-01): the ONE plan / comeback line under the hero number, built by
   // the pure lib/heroPlanLine.ts from what useDashboardData derived (planDetail). Not
@@ -2650,7 +2649,7 @@ export default function DashboardScreen() {
         return (
           <HabitChangeCard
             onOpenDetail={handleOpenHabitDetail}
-            availablePerDay={runwayUnavailable ? undefined : heroSafeToSpend}
+            availablePerDay={allowanceUnavailable ? undefined : heroSafeToSpend}
             daysRemaining={activeRunwayState?.daysLeft ?? d.payCycleDaysRemaining ?? 30}
             currencyCode={currencyCode}
           />
@@ -2818,6 +2817,7 @@ export default function DashboardScreen() {
                   // when new rows arrive, so we don't need to await.
                   void syncAllBankProviders().catch(() => {});
                   refetch();
+                  void plan.refresh();
                   // These two are single-flighted (see their definitions), so a
                   // burst of pulls can't stack duplicate edge-function calls.
                   void fetchCashflowSummary(true).catch(() => {});
@@ -2838,26 +2838,7 @@ export default function DashboardScreen() {
             <UpdateAvailableBanner />
             <PromoBanner />
             {user ? <RemindersOffBanner userId={user.id} hidden={notifPromptVisible || inFirstDays} /> : null}
-            {/* A plan student's week card replaces the hero, and the sliders button
-                lives on the hero, so give it a small row of its own above the card. */}
-            {planHomeReady && !editMode ? (
-              <View style={styles.planCustomizeRow}>
-                <StashPressable
-                  style={styles.heroSideButton}
-                  onPress={() => {
-                    try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); } catch {}
-                    setEditMode(true);
-                  }}
-                  accessible
-                  accessibilityRole="button"
-                  accessibilityLabel={translateUiString('Customize dashboard')}
-                  testID="dashboard-customize-plan"
-                >
-                  <SlidersHorizontal size={18} color="#9CA3AF" strokeWidth={2} />
-                </StashPressable>
-              </View>
-            ) : null}
-            {user ? <PlanHomeSection userId={user.id} onAddSpend={handlePlanAddSpend} refreshToken={data} onReadyChange={setPlanHomeReady} onCheckInDueChange={setPlanCheckInDue} /> : null}
+            {user ? <PlanHomeSection key={user.id} planStatus={plan.status} /> : null}
             {cardAlertsFetchFailed && cardAlerts.length === 0 ? (
               <CardAlertsErrorBanner onRetry={retryCardAlerts} />
             ) : null}
@@ -2873,14 +2854,12 @@ export default function DashboardScreen() {
             ) : null}
 
             {/* Hero Section — Wallet Balance + Safe-to-Spend */}
-            {/* A plan student sees their week card instead of a second money headline. */}
-            {planHomeReady ? null : (
-            <View style={styles.hero}>
+            <View style={[styles.hero, (plan.status === 'ready' || plan.status === 'expired') && styles.planHero]}>
               {/* New Balance Header implementation */}
               <BalanceHeader
-                allowanceUnavailable={runwayUnavailable}
+                allowanceUnavailable={allowanceUnavailable}
                 /* Edit mode: colour swatches right under the ring they recolour. */
-                belowRing={editMode ? <HeroColorRow /> : null}
+                belowRing={editMode ? <HeroColorRow /> : <PlanHomeRow key={user?.id} plan={plan} onSetDate={() => { planDateOpenRef.current = true; setPlanDateOpen(true); }} />}
                 safeToSpend={heroSafeToSpend}
                 walletBalance={data.walletBalance}
                 walletName={walletDisplayName}
@@ -2890,25 +2869,25 @@ export default function DashboardScreen() {
                 onOpenAccount={handleOpenAccount}
                 totalDebt={data.totalDebt}
                 lockedInPots={data.totalLocked}
-                yesterdayAllowance={activeRunwayState ? undefined : data.yesterdayAllowance}
+                yesterdayAllowance={activeRunwayState || planFigure ? undefined : data.yesterdayAllowance}
                 /* Both sides of the trend arrow are plan-neutral (a plan never fakes a trend). */
-                trendAllowance={activeRunwayState ? undefined : data.trendAllowance}
-                planLine={planLine}
+                trendAllowance={activeRunwayState || planFigure ? undefined : data.trendAllowance}
+                planLine={planFigure || allowanceUnavailable ? null : planLine}
                 onPlanLinePress={handlePlanLinePress}
-                isStretchMode={data.isStretchMode}
+                isStretchMode={!planFigure && data.isStretchMode}
                 stretchHorizonDays={data.stretchHorizonDays}
                 safeToSpendPages={safeToSpendPages}
                 loggingStreak={loggingStreak}
                 projectedTomorrowAllowance={heroFigure.projectedTomorrowAllowance}
                 payCycleDaysRemaining={data.payCycleDaysRemaining}
-                goalReserveLines={data.goalReserve?.lines}
-                goalHoldTotal={resolveGoalHoldTotal({
+                goalReserveLines={planFigure ? undefined : data.goalReserve?.lines}
+                goalHoldTotal={planFigure ? null : resolveGoalHoldTotal({
                   breakdown: data.allowanceDetail?.breakdown,
                   goalReserve: data.goalReserve,
                   isStretchMode: data.isStretchMode,
                 })}
-                zeroState={runwayUnavailable ? null : activeRunwayState ? runwayZeroState(activeRunwayState) : data.allowanceDetail?.zero ?? null}
-                onExplainAllowance={activeRunwayState || runwayUnavailable || !data.allowanceDetail ? undefined : handleExplainAllowance}
+                zeroState={allowanceUnavailable ? null : planFigure ? heroFigure.zeroState : activeRunwayState ? runwayZeroState(activeRunwayState) : data.allowanceDetail?.zero ?? null}
+                onExplainAllowance={activeRunwayState || planFigure || allowanceUnavailable || !data.allowanceDetail ? undefined : handleExplainAllowance}
                 onSetBudget={handleOpenBudgetModal}
                 leftAction={
                   !editMode ? (
@@ -2946,7 +2925,7 @@ export default function DashboardScreen() {
 
               {/* The ring's "of £X/day" caption now covers the daily-budget
                   line, so only the windfall / stretch hints remain here. */}
-              {data.todayWindfall > 0 ? (
+              {planFigure || allowanceUnavailable ? null : data.todayWindfall > 0 ? (
                 <Text style={styles.heroSubtext}>
                   Includes <Text style={{ color: '#FBBF24', fontWeight: '700' }}>{formatMoney(data.todayWindfall, currencyCode)}</Text> windfall
                 </Text>
@@ -2965,7 +2944,6 @@ export default function DashboardScreen() {
                 </View>
               )}
             </View>
-            )}
 
             {/* FLAGSHIP: runway — "days of money left". Fixed directly under the
                 balance hero for EVERY income mode, above the customisable
@@ -3378,10 +3356,16 @@ export default function DashboardScreen() {
 
           </ScrollView>
 
-          {/* One persistent, labelled action for daily logging. Hidden while a
-              plan student's check-in is due: the week card's "Update balance"
-              is then the one primary action, with "Add a spend" right under it. */}
-          {!editMode && !planCheckInDue && (
+          <PlanHomeDateSheet
+            key={user?.id}
+            plan={plan}
+            visible={planDateOpen}
+            onClose={() => { planDateOpenRef.current = false; setPlanDateOpen(false); }}
+            onDateSaved={refetch}
+          />
+
+          {/* One persistent, labelled action for daily logging. */}
+          {!editMode && (
             <Pressable
               ph-label="home.add-expense"
               style={styles.fab}
@@ -4123,6 +4107,7 @@ const styles = StyleSheet.create({
     paddingVertical: 28,
     marginBottom: 20,
   },
+  planHero: { paddingVertical: 0, marginBottom: 0 },
   heroSideButton: {
     width: 40,
     height: 40,
@@ -4135,11 +4120,6 @@ const styles = StyleSheet.create({
   },
   dashboardEditHintWrap: {
     marginBottom: 16,
-  },
-  // Sliders button row above a plan student's week card (no hero to hold it).
-  planCustomizeRow: {
-    alignItems: 'flex-start',
-    marginBottom: 12,
   },
   // Relative container for the edit-mode draggable widget stack — anchors the
   // onLayout coordinate space the drag hit-testing measures against.

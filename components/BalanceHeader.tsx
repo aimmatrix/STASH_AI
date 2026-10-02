@@ -907,7 +907,7 @@ const BalanceHeaderImpl = ({
                     ) : (
                         <RollingMoney
                             text={formatMoney(displayedAmount, currencyCode as CurrencyCode)}
-                            lineHeight={40}
+                            lineHeight={40 * fontScale}
                             style={[
                                 styles.safeToSpendAmount,
                                 { color: amountColorFor(displayedAmount) },

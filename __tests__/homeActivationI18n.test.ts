@@ -19,6 +19,8 @@
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { getAutoTranslations } from '../constants/i18n/autoStrings';
+import { setActiveTranslationLanguage, translateUiString } from '../lib/i18n/translationStore';
 import { FEEDBACK_TRANSLATIONS } from '../constants/i18n/feedbackStrings';
 import {
     HOME_ACTIVATION_TRANSLATIONS,
@@ -73,30 +75,19 @@ test('the reused strings are not redeclared in this module', () => {
 });
 
 describe('source strings match what the UI renders', () => {
-    it('the plan card shows the daily number with these exact labels', () => {
-        const card = source('components/plan/PlanWeekCard.tsx');
-        for (const literal of ['Your plan, at a glance.', 'You can spend', 'Short by', 'a day']) {
-            expect({ literal, rendered: card.includes(`'${literal}'`) || card.includes(`>${literal}<`) })
-                .toEqual({ literal, rendered: true });
-        }
-        expect(card).toContain('plan.daily');
+    it('the expired row uses its exact translated template', () => {
+        const row = source('components/plan/PlanHomeRow.tsx');
+        expect(row).toContain("tf('Your plan ended {date} · Set a new date'");
+        expect(source('app/(tabs)/index.tsx')).not.toContain('PlanWeekCard');
     });
 
-    it('the plan card says each thing once', () => {
-        const card = source('components/plan/PlanWeekCard.tsx');
-        // "Each day ... £X a day" and "Short this period ... £X short by" read twice.
-        for (const retired of ["'Each day'", "'Short this period'", "'short by'"]) {
-            expect({ retired, present: card.includes(retired) }).toEqual({ retired, present: false });
+    it('the Pro and plan rows have source translations in every language', () => {
+        for (const key of ['Keep your plan current with Pro', 'Improve your plan', 'Could not save the new date. Please try again.',
+            'Everything is free until 30 September', '7 days free · ends {date}', '7 days free', 'See plans', 'PRO TRIAL']) {
+            const ui = source('components/plan/PlanProCard.tsx') + source('components/plan/PlanHomeRow.tsx');
+            expect(ui).toContain(key);
+            for (const lang of NON_ENGLISH) expect(HOME_ACTIVATION_TRANSLATIONS[lang]?.[key]).toBeTruthy();
         }
-        // The unit only follows the daily number, never the shortfall amount.
-        expect(card).toMatch(/shortfall \? null : <Text[^>]*>a day<\/Text>/);
-    });
-
-    it('the plan card no longer shows the weekly wording', () => {
-        const card = source('components/plan/PlanWeekCard.tsx');
-        expect(card).not.toContain('>Your week, at a glance.<');
-        expect(card).not.toContain("'/ week'");
-        expect(card).not.toContain('formatMoney(plan.weekly');
     });
 
     it('the plan period comes from fixed templates, never a template literal', () => {
@@ -124,4 +115,21 @@ describe('source strings match what the UI renders', () => {
                 .toEqual({ literal, rendered: true });
         }
     });
+});
+
+test.each(SUPPORTED_LANGUAGE_CODES)('the before-bills sentence reaches the UI through the homeActivation merge (%s)', language => {
+    const sentence = 'Before rent and bills — add upcoming payments to complete your plan.';
+    expect(HOME_ACTIVATION_UI_STRINGS).toContain(sentence);
+    expect(source('components/plan/PlanHomeRow.tsx')).toContain(sentence);
+    setActiveTranslationLanguage(language);
+    try {
+        if (language === 'en') expect(translateUiString(sentence)).toBe(sentence);
+        else {
+            const translated = HOME_ACTIVATION_TRANSLATIONS[language]?.[sentence];
+            expect(translated?.trim()).toBeTruthy();
+            expect(translated).not.toBe(sentence);
+            expect(getAutoTranslations(language)[sentence]).toBe(translated);
+            expect(translateUiString(sentence)).toBe(translated);
+        }
+    } finally { setActiveTranslationLanguage('en'); }
 });
