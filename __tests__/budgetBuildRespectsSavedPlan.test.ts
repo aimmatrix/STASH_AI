@@ -22,6 +22,7 @@ import {
   committedMonthlyByCategory,
   type AuditTransaction,
 } from '../lib/spendingAudit';
+import { calendarDaysBetween } from '../lib/runway';
 
 const line = (b: ReturnType<typeof buildBudgetFromAudit>, category: string) =>
   [...b.needs.breakdown, ...b.wants.breakdown, ...b.savings.breakdown]
@@ -555,5 +556,149 @@ describe('a refund reverses the purchase of the same amount, not the latest one'
       currencySymbol: '£', currencyCode: 'GBP', currentBudgets: { Food: 310 }, keepSavedLimits: true,
     });
     expect(line(budget, 'Food')).toBe(310);
+  });
+});
+
+// ── Edge cases: empty account, a partial plan, the October clock change ─────
+
+const GBP = { currencySymbol: '£', currencyCode: 'GBP' };
+
+/** Civil days between two UTC dates. UTC midnights are exactly 24h apart, so a
+ *  23h or 25h local day cannot change the count. Math.ceil of elapsed ms can. */
+const civilDaysBetween = (from: Date, to: Date): number => Math.round(
+  (Date.UTC(to.getUTCFullYear(), to.getUTCMonth(), to.getUTCDate())
+    - Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate())) / 86_400_000,
+);
+
+describe('a brand-new user with no plan and no data', () => {
+  const audit = auditSpending([], {
+    analysisStart: '2026-05-01T00:00:00Z',
+    analysisEnd: '2026-10-02T12:00:00Z',
+  });
+
+  it('has nothing to observe and does not invent a budget', () => {
+    expect(audit.hasData).toBe(false);
+    expect(audit.byCategory).toEqual([]);
+    expect(audit.totalMonthlySpend).toBe(0);
+    const budget = buildBudgetFromAudit(audit, GBP);
+    expect(budget.needs.breakdown).toEqual([]);
+    expect(budget.wants.breakdown).toEqual([]);
+    expect(budget.savings.breakdown).toEqual([]);
+    expect(budget.needs.amount + budget.wants.amount + budget.savings.amount).toBe(0);
+  });
+
+  it('still keeps a saved plan when every month is empty', () => {
+    const budget = buildBudgetFromAudit(audit, {
+      ...GBP,
+      currentBudgets: { Food: 120, Housing: 800, Entertainment: 30, Savings: 100 },
+      keepSavedLimits: true,
+    });
+    expect(line(budget, 'Food')).toBe(120);
+    expect(line(budget, 'Housing')).toBe(800);
+    expect(line(budget, 'Entertainment')).toBe(30);
+    expect(budget.savings.amount).toBeGreaterThanOrEqual(100);
+    for (const category of ['Food', 'Housing', 'Entertainment']) {
+      expect(line(budget, category)).not.toBe(0);
+    }
+  });
+});
+
+describe('a saved plan with only some months logged', () => {
+  // January starts on the 16th (16 of 31 days). February is a full month.
+  // Food is logged only in January, Transport only in February, Housing and
+  // Entertainment never. Empty months must not wipe a saved line.
+  const rows = [
+    spend('2026-01-16', 'Food', 80),
+    spend('2026-02-10', 'Transport', 40),
+  ];
+  const saved = { Food: 100, Transport: 50, Housing: 800, Entertainment: 25, Savings: 200 };
+  const audit = auditSpending(rows, {
+    monthlyIncome: 4000,
+    ...GBP,
+    analysisStart: '2026-01-01T00:00:00Z',
+    analysisEnd: '2026-03-10T12:00:00Z',
+  });
+  const budget = buildBudgetFromAudit(audit, {
+    ...GBP,
+    currentBudgets: saved,
+    keepSavedLimits: true,
+  });
+
+  it('prorates the first month and keeps later empty months as real samples', () => {
+    // Jan Food 80 * 31/16 = 155, Feb Food 0 → 77.5. Transport is 0 then 40 → 20.
+    expect(audit.monthsCovered).toBe(2);
+    expect(audit.byCategory.find((c) => c.category === 'Food')?.monthlyAvg).toBeCloseTo(77.5, 5);
+    expect(audit.byCategory.find((c) => c.category === 'Transport')?.monthlyAvg).toBeCloseTo(20, 5);
+    expect(audit.byCategory.find((c) => c.category === 'Housing')).toBeUndefined();
+    expect(audit.byCategory.find((c) => c.category === 'Entertainment')).toBeUndefined();
+  });
+
+  it('never replaces a saved line with zero', () => {
+    expect(line(budget, 'Food')).toBe(100);
+    expect(line(budget, 'Transport')).toBe(50);
+    expect(line(budget, 'Housing')).toBe(800);
+    expect(line(budget, 'Entertainment')).toBe(25);
+    expect(budget.savings.amount).toBeGreaterThanOrEqual(200);
+  });
+});
+
+describe('October 2026 clock change does not change the month length', () => {
+  // UK clocks go back on Sunday 25 October 2026: that civil day is 25 hours.
+  // Ceil of elapsed milliseconds counts October as 32 days. The calendar does not.
+  const londonMonthStart = new Date('2026-10-01T00:00:00+01:00');
+  const londonMonthEnd = new Date('2026-11-01T00:00:00+00:00');
+
+  it('civil October is 31 days even though the millisecond span ceils to 32', () => {
+    // Offsets are in the timestamps, so this does not depend on the host zone.
+    // There is no utils/calendarDays.ts; calendar days come from UTC date parts
+    // and from calendarDaysBetween, which snaps to local midnights first.
+    const elapsedDays = (londonMonthEnd.getTime() - londonMonthStart.getTime()) / 86_400_000;
+    expect(elapsedDays).toBeCloseTo(31 + 1 / 24, 5);
+    expect(Math.ceil(elapsedDays)).toBe(32);
+    expect(civilDaysBetween(
+      new Date('2026-10-01T00:00:00Z'),
+      new Date('2026-11-01T00:00:00Z'),
+    )).toBe(31);
+    expect(calendarDaysBetween(new Date(2026, 9, 1), new Date(2026, 10, 1))).toBe(31);
+  });
+
+  it('prorates from the 16th using 31 calendar days, including both hours of the change', () => {
+    // 16 Oct noon London, then both occurrences of 01:30 on the changeover morning
+    // (00:30Z is still BST, 01:30Z is GMT). Both stay in October.
+    const rows = [
+      spend('2026-10-16', 'Food', 160),
+      { ...spend('2026-10-25', 'Food', 10), created_at: '2026-10-25T00:30:00.000Z' },
+      { ...spend('2026-10-25', 'Food', 10), created_at: '2026-10-25T01:30:00.000Z' },
+      spend('2026-11-10', 'Food', 310),
+    ];
+    const observedDays = civilDaysBetween(
+      new Date('2026-10-16T00:00:00Z'),
+      new Date('2026-11-01T00:00:00Z'),
+    );
+    expect(observedDays).toBe(16);
+    const october = (160 + 10 + 10) * (31 / observedDays);
+    expect(october).toBeCloseTo(348.75, 5);
+
+    const audit = auditSpending(rows, {
+      monthlyIncome: 5000,
+      ...GBP,
+      analysisStart: '2026-09-01T00:00:00Z',
+      analysisEnd: '2026-12-02T12:00:00Z',
+    });
+    // Sep is before logging. Oct prorated + Nov full. Dec is too thin to project.
+    expect(audit.monthsCovered).toBe(2);
+    expect(audit.usedPartialMonth).toBe(false);
+    expect(audit.byCategory.find((c) => c.category === 'Food')?.monthlyAvg).toBeCloseTo((october + 310) / 2, 5);
+
+    const budget = buildBudgetFromAudit(audit, {
+      ...GBP,
+      currentBudgets: { Food: 100, Housing: 900, Entertainment: 40, Savings: 150 },
+      keepSavedLimits: true,
+    });
+    expect(line(budget, 'Food')).toBeGreaterThanOrEqual(100);
+    expect(line(budget, 'Housing')).toBe(900);
+    expect(line(budget, 'Entertainment')).toBe(40);
+    expect(line(budget, 'Housing')).not.toBe(0);
+    expect(line(budget, 'Entertainment')).not.toBe(0);
   });
 });
