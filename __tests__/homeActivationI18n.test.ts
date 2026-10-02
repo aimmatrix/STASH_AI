@@ -117,19 +117,18 @@ describe('source strings match what the UI renders', () => {
     });
 });
 
-test.each(SUPPORTED_LANGUAGE_CODES)('the before-bills sentence reaches the UI through the homeActivation merge (%s)', language => {
-    const sentence = 'Before rent and bills — add upcoming payments to complete your plan.';
-    expect(HOME_ACTIVATION_UI_STRINGS).toContain(sentence);
-    expect(source('components/plan/PlanHomeRow.tsx')).toContain(sentence);
+test.each(SUPPORTED_LANGUAGE_CODES)('the ring caption Before rent and bills is translated (%s)', language => {
+    const caption = 'Before rent and bills';
+    expect(source('components/BalanceHeader.tsx')).toContain(`translateUiString('${caption}')`);
+    expect(source('app/(tabs)/index.tsx')).toContain("beforeBills={!!planFigure && plan.status === 'ready' && plan.beforeBills}");
     setActiveTranslationLanguage(language);
     try {
-        if (language === 'en') expect(translateUiString(sentence)).toBe(sentence);
+        if (language === 'en') expect(translateUiString(caption)).toBe(caption);
         else {
-            const translated = HOME_ACTIVATION_TRANSLATIONS[language]?.[sentence];
+            const translated = getAutoTranslations(language)[caption];
             expect(translated?.trim()).toBeTruthy();
-            expect(translated).not.toBe(sentence);
-            expect(getAutoTranslations(language)[sentence]).toBe(translated);
-            expect(translateUiString(sentence)).toBe(translated);
+            expect(translated).not.toBe(caption);
+            expect(translateUiString(caption)).toBe(translated);
         }
     } finally { setActiveTranslationLanguage('en'); }
 });

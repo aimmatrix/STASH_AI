@@ -12,14 +12,16 @@ jest.mock('../lib/loggingStreak', () => ({ getLoggingStreak: jest.fn(async () =>
 
 const HOME = fs.readFileSync(path.join(__dirname, '../app/(tabs)/index.tsx'), 'utf8');
 const cashData = { monthlyBudget: 0, safeToSpend: 5.21, dailyAllowance: 6, safeToSpendDisplayTotal: 5.21 };
-const plan: HeroFigurePlan = { status: 'ready', daily: 27.85, kind: 'estimate', shortBy: 0, shortfallCause: null };
+const plan: HeroFigurePlan = { status: 'ready', daily: 27.85, kind: 'estimate', shortBy: 0, shortfallCause: null, endDate: '2026-10-30' };
 const props = { walletBalance: 980, currencyCode: 'GBP', onEditWallet: jest.fn() };
+/** Amounts embedded in prose carry LRI/PDI bidi isolates. */
+const iso = (text: string) => text.replace(/(-?£[\d,]+(?:\.\d+)?)/g, '\u2066$1\u2069');
 
-function circle(p: HeroFigurePlan) {
+function circle(p: HeroFigurePlan, extra: { beforeBills?: boolean } = {}) {
     const figure = resolveHeroFigure({ runway: null, data: cashData, plan: p });
     const ui = render(<BalanceHeader {...props} safeToSpend={figure.safeToSpend}
         dailyBudget={figure.dailyAllowance} allowanceUnavailable={figure.source === 'unavailable'}
-        zeroState={figure.zeroState} />);
+        zeroState={figure.zeroState} beforeBills={extra.beforeBills} />);
     return { figure, ui };
 }
 
@@ -39,6 +41,7 @@ describe('the weekly plan uses the permanent Home circle', () => {
         expect(HOME).toContain('void plan.refresh()');
         expect(HOME).toMatch(/<\/ScrollView>\s*<PlanHomeDateSheet/);
         expect(HOME).toContain('planDateSheetVisible: planDateOpenRef.current');
+        expect(HOME).toContain('beforeBills={!!planFigure && plan.status === \'ready\' && plan.beforeBills}');
     });
 
     it('renders the circle and its exact server-derived daily number instead of the cash-engine number', () => {
@@ -46,14 +49,24 @@ describe('the weekly plan uses the permanent Home circle', () => {
         expect(figure).toMatchObject({ source: 'plan', safeToSpend: plan.daily, dailyAllowance: plan.daily });
         expect(ui.getByText('£27.85')).toBeTruthy();
         expect(ui.getByText('Daily Safe to Spend')).toBeTruthy();
+        expect(ui.getByText(iso('of £27.85/day'), { hidden: true })).toBeTruthy();
         expect(ui.queryByText('Your plan, at a glance.')).toBeNull();
+        expect(ui.queryByText('Before rent and bills', { hidden: true })).toBeNull();
     });
 
-    it('maps shortfall to the existing zero reason', () => {
+    it('qualifies the circle when bills were skipped', () => {
+        const { ui } = circle(plan, { beforeBills: true });
+        expect(ui.getByText('£27.85')).toBeTruthy();
+        expect(ui.getByText('Before rent and bills', { hidden: true })).toBeTruthy();
+        expect(ui.queryByText(iso('of £27.85/day'), { hidden: true })).toBeNull();
+    });
+
+    it('names a plan shortfall as the period gap, not a bills-vs-cash miss', () => {
         const { figure, ui } = circle({ ...plan, daily: null, kind: 'shortfall', shortBy: 82.4, shortfallCause: 'bills' });
-        expect(figure).toMatchObject({ source: 'plan', safeToSpend: 0, zeroState: { kind: 'covering_bills', shortfall: 82.4 } });
+        expect(figure).toMatchObject({ source: 'plan', safeToSpend: 0, zeroState: { kind: 'plan_shortfall', shortBy: 82.4, until: '2026-10-30' } });
         expect(ui.getByText('£0.00')).toBeTruthy();
-        expect(ui.getByText(/short of upcoming bills/)).toBeTruthy();
+        expect(ui.getByText(iso('Short by £82.40 until 30 October.'))).toBeTruthy();
+        expect(ui.queryByText(/short of upcoming bills/)).toBeNull();
     });
 
     it('keeps an expired plan circle at zero without inventing a budget reason or a retry error', () => {

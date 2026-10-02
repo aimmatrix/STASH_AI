@@ -18,7 +18,6 @@ import type { LanguageCode } from './languages';
 export const HOME_ACTIVATION_UI_STRINGS = [
     "Keep your plan current with Pro",
     "Improve your plan",
-    'Before rent and bills — add upcoming payments to complete your plan.',
     "Could not save the new date. Please try again.",
     "Everything is free until 30 September",
     "7 days free · ends {date}",
@@ -34,7 +33,6 @@ export const HOME_ACTIVATION_UI_STRINGS = [
 
 export const HOME_ACTIVATION_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
     ar: {
-        'Before rent and bills — add upcoming payments to complete your plan.': 'قبل الإيجار والفواتير — أضف المدفوعات القادمة لإكمال خطتك.',
         "Keep your plan current with Pro": "حافظ على تحديث خطتك مع Pro",
         "Improve your plan": "حسّن خطتك",
         "Could not save the new date. Please try again.": "تعذّر حفظ التاريخ الجديد. حاول مرة أخرى.",
@@ -51,7 +49,6 @@ export const HOME_ACTIVATION_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
         'Turns on by itself after your first 3 days.': 'يعمل تلقائيًا بعد أيامك الثلاثة الأولى.',
     },
     de: {
-        'Before rent and bills — add upcoming payments to complete your plan.': 'Vor Miete und Rechnungen — füge anstehende Zahlungen hinzu, um deinen Plan zu vervollständigen.',
         "Keep your plan current with Pro": "Halte deinen Plan mit Pro aktuell",
         "Improve your plan": "Verbessere deinen Plan",
         "Could not save the new date. Please try again.": "Das neue Datum konnte nicht gespeichert werden. Versuche es erneut.",
@@ -68,7 +65,6 @@ export const HOME_ACTIVATION_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
         'Turns on by itself after your first 3 days.': 'Schaltet sich nach deinen ersten 3 Tagen von selbst ein.',
     },
     es: {
-        'Before rent and bills — add upcoming payments to complete your plan.': 'Antes del alquiler y las facturas — añade los próximos pagos para completar tu plan.',
         "Keep your plan current with Pro": "Mantén tu plan al día con Pro",
         "Improve your plan": "Mejora tu plan",
         "Could not save the new date. Please try again.": "No se pudo guardar la nueva fecha. Inténtalo de nuevo.",
@@ -85,7 +81,6 @@ export const HOME_ACTIVATION_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
         'Turns on by itself after your first 3 days.': 'Se activa solo después de tus primeros 3 días.',
     },
     fr: {
-        'Before rent and bills — add upcoming payments to complete your plan.': 'Avant le loyer et les factures — ajoute les paiements à venir pour compléter ton plan.',
         "Keep your plan current with Pro": "Garde ton plan à jour avec Pro",
         "Improve your plan": "Améliore ton plan",
         "Could not save the new date. Please try again.": "Impossible d’enregistrer la nouvelle date. Réessaie.",
@@ -102,7 +97,6 @@ export const HOME_ACTIVATION_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
         'Turns on by itself after your first 3 days.': "S'active tout seul après tes 3 premiers jours.",
     },
     it: {
-        'Before rent and bills — add upcoming payments to complete your plan.': 'Prima di affitto e bollette — aggiungi i prossimi pagamenti per completare il tuo piano.',
         "Keep your plan current with Pro": "Mantieni il tuo piano aggiornato con Pro",
         "Improve your plan": "Migliora il tuo piano",
         "Could not save the new date. Please try again.": "Impossibile salvare la nuova data. Riprova.",
@@ -119,7 +113,6 @@ export const HOME_ACTIVATION_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
         'Turns on by itself after your first 3 days.': 'Si attiva da solo dopo i tuoi primi 3 giorni.',
     },
     nl: {
-        'Before rent and bills — add upcoming payments to complete your plan.': 'Vóór huur en rekeningen — voeg komende betalingen toe om je plan compleet te maken.',
         "Keep your plan current with Pro": "Houd je plan actueel met Pro",
         "Improve your plan": "Verbeter je plan",
         "Could not save the new date. Please try again.": "De nieuwe datum kon niet worden opgeslagen. Probeer het opnieuw.",
@@ -136,7 +129,6 @@ export const HOME_ACTIVATION_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
         'Turns on by itself after your first 3 days.': 'Gaat vanzelf aan na je eerste 3 dagen.',
     },
     tr: {
-        'Before rent and bills — add upcoming payments to complete your plan.': 'Kira ve faturalar öncesi — planını tamamlamak için yaklaşan ödemeleri ekle.',
         "Keep your plan current with Pro": "Pro ile planını güncel tut",
         "Improve your plan": "Planını iyileştir",
         "Could not save the new date. Please try again.": "Yeni tarih kaydedilemedi. Tekrar dene.",

@@ -350,6 +350,9 @@ export type HeroZeroState =
     | { kind: 'covering_bills'; shortfall?: number }
     /** Cash-limited to £0 with no bills to blame: the wallet is empty. */
     | { kind: 'no_cash' }
+    /** A weekly plan whose (protected money + counted bills) exceeds the
+     *  balance. `shortBy` is that gap, `until` the plan end date (ISO). */
+    | { kind: 'plan_shortfall'; shortBy: number; until: string }
     /** Allowance > 0 but today's spending has used it — the "From tomorrow" note. */
     | { kind: 'spent_today'; tomorrow: number }
     /** An active runway with nothing left to spread (lib/heroFigure.ts

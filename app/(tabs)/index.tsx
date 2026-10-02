@@ -2887,6 +2887,7 @@ export default function DashboardScreen() {
                   isStretchMode: data.isStretchMode,
                 })}
                 zeroState={allowanceUnavailable ? null : planFigure ? heroFigure.zeroState : activeRunwayState ? runwayZeroState(activeRunwayState) : data.allowanceDetail?.zero ?? null}
+                beforeBills={!!planFigure && plan.status === 'ready' && plan.beforeBills}
                 onExplainAllowance={activeRunwayState || planFigure || allowanceUnavailable || !data.allowanceDetail ? undefined : handleExplainAllowance}
                 onSetBudget={handleOpenBudgetModal}
                 leftAction={

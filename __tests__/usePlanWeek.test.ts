@@ -102,7 +102,7 @@ describe('usePlanWeek', () => {
         // The card's number: floor(£1,200 ÷ 28 days) to the penny, as the reveal showed it.
         expect(r.current.daily).toBe(42.85);
         expect(r.current.nextPayment).toBeNull();
-        expect(r.current.supportLine.template).toContain('nothing needs paying');
+        expect(r.current.beforeBills).toBe(false);
         expect(r.current.currencySymbol).toBe('£');
     });
 
@@ -129,7 +129,7 @@ describe('usePlanWeek', () => {
         expect(r.current.weekly).toBe(145); // (1200 − 620) ÷ 4
         expect(r.current.daily).toBe(20.71); // floor(580 ÷ 28) to the penny
         expect(r.current.nextPayment).toEqual({ name: 'Rent', amount: 600, due });
-        expect(r.current.supportLine.template).toContain('payments you added');
+        expect(r.current.beforeBills).toBe(false);
         expect(r.current.ticks).toHaveLength(2);
     });
 
@@ -245,7 +245,7 @@ test('skipped bills stay labelled before bills on home', async () => {
     mockMarker.value = { ...MARKER, paymentsMode: 'later' };
     const r = await load();
     expect(r.current.weekly).toBe(300);
-    expect(r.current.supportLine.template).toContain('Before rent and bills');
+    expect(r.current.beforeBills).toBe(true);
 });
 
 test('dated commitments reserve overdue rent but release matched payments', async () => {
@@ -388,7 +388,7 @@ test.each([
     expect(r.current.kind).toBe('shortfall');
     expect(r.current.shortfallCause).toBe(cause);
     const figure = resolveHeroFigure({ runway: null, data: { monthlyBudget: 0, safeToSpend: 3 }, plan: r.current });
-    expect(figure.zeroState?.kind).toBe(cause === 'bills' ? 'covering_bills' : 'no_cash');
+    expect(figure.zeroState?.kind).toBe(cause === 'bills' ? 'plan_shortfall' : 'no_cash');
 });
 
 test('payments beyond the plan end do not turn a protected-money shortfall into a bills warning', async () => {

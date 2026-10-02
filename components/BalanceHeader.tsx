@@ -9,7 +9,8 @@ import { Text } from './Text';
 import { RollingMoney } from './RollingMoney';
 import { formatMoney, formatMoneyAnyCurrency, type CurrencyCode } from '../constants/Currencies';
 import { formatIsolatedAmount, isolateName, stripIsolates } from '../lib/currencyBidi';
-import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
+import { fillTokens, getActiveTranslationLanguage, translateUiString } from '../lib/i18n/translationStore';
+import { formatDayMonth } from '../lib/plan/planMath';
 import { refreshWidgetSnapshot } from '../lib/widgetSnapshot';
 import { RING_OVERDRAWN, heroRingColor, safeToSpendTone, useSafeToSpendColor } from '../lib/safeToSpendColor';
 import { HiddenAmount } from './HiddenAmount';
@@ -245,6 +246,8 @@ interface BalanceHeaderProps {
      *  static kinds only; the spent-today note is derived live from the props
      *  above so an offline-queued expense moves it. */
     zeroState?: HeroZeroState | null;
+    /** Weekly-plan bills were skipped: the ring number is not after rent/bills. */
+    beforeBills?: boolean;
     /** Opens the "why this number" sheet. Omit when the hero shows a runway
      *  figure (the sts breakdown would contradict it) — the caption is then
      *  plain text, no info glyph. */
@@ -339,6 +342,7 @@ const BalanceHeaderImpl = ({
     goalReserveLines,
     goalHoldTotal,
     zeroState,
+    beforeBills = false,
     onExplainAllowance,
     onSetBudget,
     belowRing,
@@ -658,6 +662,16 @@ const BalanceHeaderImpl = ({
                     : translateUiString('Your balance is covering upcoming bills');
                 zeroReasonPress = onExplainAllowance;
                 break;
+            case 'plan_shortfall': {
+                // shortBy is how much the period is over (protected + counted bills −
+                // balance), not "bills − cash". Name the gap and the date it has to last.
+                const amount = formatIsolatedAmount('', formatMoney(staticZero.shortBy, currencyCode as CurrencyCode));
+                zeroReasonText = fillTokens(translateUiString('Short by {amount} until {date}.'), {
+                    '{amount}': amount,
+                    '{date}': formatDayMonth(staticZero.until, getActiveTranslationLanguage()),
+                });
+                break;
+            }
             case 'no_cash':
                 zeroReasonText = translateUiString('No cash left to spend. Update your balance');
                 zeroReasonPress = onEditWallet;
@@ -679,11 +693,14 @@ const BalanceHeaderImpl = ({
     const amountColorFor = (amount: number): string =>
         zeroNeutral ? RING_TONE_COLORS.zero.text : totalTextColor(amount, dailyBudget ?? 0, okTone.text);
 
-    // The "of £X/day" caption. Tappable (with an info glyph, so it LOOKS
-    // tappable) when a breakdown exists; plain text otherwise (runway hero).
+    // The caption under the amount. A skipped-bills plan replaces "of £X/day"
+    // (which restates the same number) with "Before rent and bills". Tappable
+    // (with an info glyph) when a breakdown exists; plain text otherwise.
     // Pre-translated as one template: the old split {'of '}{money}{'/day'}
     // could never match a translation key (audit B12).
-    const allowanceCaption = (dailyBudget ?? 0) > 0 && !isBalanceHidden
+    const allowanceCaption = beforeBills && !isBalanceHidden && onEnvelopePage
+        ? translateUiString('Before rent and bills')
+        : (dailyBudget ?? 0) > 0 && !isBalanceHidden
         ? translateUiString('of {amount}/day').replace(
             '{amount}', formatIsolatedAmount('', formatMoney(dailyBudget as number, currencyCode as CurrencyCode)))
         : null;

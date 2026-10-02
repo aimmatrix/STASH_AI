@@ -25,10 +25,9 @@ import {
     addDaysIso,
     computePlan,
     daysBetweenIso,
-    formatDayMonth,
     todayIso,
 } from '../lib/plan/planMath';
-import { formatMoney, tf } from '../components/onboarding/plan/ui/format';
+import { tf } from '../components/onboarding/plan/ui/format';
 import { fetchCheckInDaysThisWeek, fetchLastCheckInAt, isToday } from '../lib/balanceCheckIn';
 import type { PlanPayment, PlanResult } from '../components/onboarding/plan/types';
 
@@ -62,9 +61,7 @@ export interface UsePlanWeek {
     beforeBills: boolean;
     /** Whether counted bills contribute to a shortfall, or only protected money does. */
     shortfallCause: 'bills' | 'protected_money' | null;
-    /** The one sentence under the number, as a template + vars for tf(). */
-    supportLine: { template: string; vars: Record<string, string> };
-    /** 'estimate' | 'shortfall' | 'missing' — the card renders "Short by" on shortfall. */
+    /** 'estimate' | 'shortfall' | 'missing' — Home shows "Short by" on shortfall. */
     kind: PlanResult['kind'];
     /** How much the period is short, when `kind` is 'shortfall'. */
     shortBy: number;
@@ -91,7 +88,6 @@ const IDLE: Omit<UsePlanWeek, 'refresh'> = {
     nextPayment: null,
     beforeBills: false,
     shortfallCause: null,
-    supportLine: { template: '', vars: {} },
     kind: 'missing',
     shortBy: 0,
     ticks: EMPTY_TICKS,
@@ -251,9 +247,8 @@ export function usePlanWeek(
             });
 
             const symbol = row.currency_symbol ?? '£';
-            const endShort = formatDayMonth(endDate);
             // Fixed templates, never a template literal: source-keyed i18n
-            // matches the exact English, and the card drops this into a
+            // matches the exact English, and Home drops this into a
             // translate={false} line. Same templates as the onboarding reveal.
             const period =
                 result.days > 0 && result.days % 7 === 0
@@ -276,18 +271,6 @@ export function usePlanWeek(
                 shortfallCause: result.kind === 'shortfall'
                     ? result.dueCounted > 0 ? 'bills' : 'protected_money'
                     : null,
-                supportLine:
-                    result.beforeBills
-                        ? { template: 'Before rent and bills — add upcoming payments to complete your plan.', vars: {} }
-                        : payments.length === 0
-                        ? {
-                            template: 'You said nothing needs paying before {date}.',
-                            vars: { '{date}': endShort },
-                        }
-                        : {
-                            template: 'After the {amount} in payments you added.',
-                            vars: { '{amount}': formatMoney(result.dueCounted, symbol) },
-                        },
                 kind: result.kind,
                 shortBy: result.shortBy,
                 ticks: result.days > 0

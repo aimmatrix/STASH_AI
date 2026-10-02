@@ -2,9 +2,6 @@ import React from 'react';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { PlanHomeRow, PlanHomeDateSheet } from '../components/plan/PlanHomeRow';
 import type { UsePlanWeek } from '../hooks/usePlanWeek';
-import { StyleSheet } from 'react-native';
-import { setActiveTranslationLanguage } from '../lib/i18n/translationStore';
-import { HOME_ACTIVATION_TRANSLATIONS } from '../constants/i18n/homeActivationStrings';
 import { addDaysIso, todayIso } from '../lib/plan/planMath';
 const mockLanguage = { isRtl: false, language: 'en' };
 jest.mock('../context/LanguageContext', () => ({ useTranslation: () => mockLanguage }));
@@ -16,7 +13,7 @@ jest.mock('../components/onboarding/plan/sheets/DateSheet', () => ({ DateSheet: 
 const plan = (over: Partial<UsePlanWeek> = {}): UsePlanWeek => ({
     status: 'ready', daily: 20, weekly: 140, kind: 'estimate', shortBy: 0, beforeBills: false, shortfallCause: null,
     endDate: '2026-09-30', periodLabel: '4 weeks', nextPayment: null,
-    supportLine: { template: '', vars: {} }, ticks: [], currencySymbol: '£',
+    ticks: [], currencySymbol: '£',
     checkedInToday: false, checkInDaysThisWeek: 0, refresh: jest.fn(), setEndDate: jest.fn(async () => {}), ...over,
 });
 function HomePlanControls({ plan, onDateSaved }: { plan: UsePlanWeek; onDateSaved?: () => void }) {
@@ -137,43 +134,18 @@ describe('a plan refresh that moves off "expired" while the date sheet is open',
     });
 });
 
-const beforeBillsLabel = 'Before rent and bills — add upcoming payments to complete your plan.';
-test.each(['en', 'ar'] as const)('before-bills ready plans qualify the circle with an untruncated, accessible money-plan row (%s)', language => {
-    mockLanguage.language = language;
-    mockLanguage.isRtl = language === 'ar';
-    setActiveTranslationLanguage(language);
-    try {
-        // The flag, not the support template, decides which qualification to show.
-        const ui = render(<HomePlanControls plan={plan({ beforeBills: true })} />);
-        const label = language === 'en' ? beforeBillsLabel : HOME_ACTIVATION_TRANSLATIONS.ar![beforeBillsLabel];
-        const row = ui.getByRole('button', { name: label });
-        const text = ui.getByText(label);
-        expect(row.props.accessibilityLabel).toBe(label);
-        expect(StyleSheet.flatten(row.props.style)).toMatchObject({ minHeight: 44, flexDirection: language === 'ar' ? 'row-reverse' : 'row' });
-        expect(StyleSheet.flatten(text.props.style)).toMatchObject({ flex: 1 });
-        expect(text.props.numberOfLines).toBeUndefined();
-        expect(text.props.allowFontScaling).not.toBe(false);
-        expect(ui.queryByText('Improve your plan')).toBeNull();
-        fireEvent.press(row);
-        expect(mockPush).toHaveBeenCalledWith('/money-plan');
-    } finally {
-        mockLanguage.language = 'en'; mockLanguage.isRtl = false;
-        setActiveTranslationLanguage('en');
-    }
-});
-
-test('a ready plan without skipped bills keeps Improve and does not render its other support line', () => {
-    const supportLine = { template: 'You said nothing needs paying before {date}.', vars: { '{date}': '30 September' } };
-    const ui = render(<HomePlanControls plan={plan({ beforeBills: false, supportLine })} />);
+test('a before-bills ready plan still uses Improve — the ring qualifies the number', () => {
+    const ui = render(<HomePlanControls plan={plan({ beforeBills: true })} />);
     expect(ui.getByRole('button', { name: 'Improve your plan' })).toBeTruthy();
-    expect(ui.queryByText(/nothing needs paying/)).toBeNull();
-    expect(ui.queryByText(beforeBillsLabel)).toBeNull();
+    expect(ui.queryByText(/Before rent and bills/)).toBeNull();
+    fireEvent.press(ui.getByTestId('plan-home-row'));
+    expect(mockPush).toHaveBeenCalledWith('/money-plan');
 });
 
 test('expiry takes priority over the before-bills flag and still opens the date sheet', () => {
     const ui = render(<HomePlanControls plan={plan({ status: 'expired', beforeBills: true })} />);
     expect(ui.getByRole('button', { name: /Your plan ended.*Set a new date/ })).toBeTruthy();
-    expect(ui.queryByText(beforeBillsLabel)).toBeNull();
+    expect(ui.queryByText('Improve your plan')).toBeNull();
     fireEvent.press(ui.getByTestId('plan-home-row'));
     expect(sheet().visible).toBe(true);
     expect(mockPush).not.toHaveBeenCalled();

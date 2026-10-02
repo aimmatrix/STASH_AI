@@ -42,6 +42,8 @@ export interface HeroFigurePlan {
     daily: number | null;
     kind: 'estimate' | 'shortfall' | 'missing';
     shortBy: number;
+    /** ISO YYYY-MM-DD the money has to reach. Used to word a plan shortfall. */
+    endDate?: string;
     /** Counted bills contribute to the gap, or only protected money does. */
     shortfallCause?: 'bills' | 'protected_money' | null;
 }
@@ -85,10 +87,13 @@ export function resolveHeroFigure(opts: {
         }
         if (plan.status === 'ready') {
             if (plan.kind === 'shortfall') {
+                // shortBy is (protected + counted bills) − balance, not "bills − cash".
+                // Reusing covering_bills would claim the wallet is short of upcoming
+                // bills even when it covers them and reserved money is the rest of the gap.
                 return { safeToSpend: 0, dailyAllowance: 0, projectedTomorrowAllowance: null,
                     source: 'plan', zeroState: plan.shortfallCause === 'protected_money'
                         ? { kind: 'no_cash' }
-                        : { kind: 'covering_bills', shortfall: plan.shortBy } };
+                        : { kind: 'plan_shortfall', shortBy: plan.shortBy, until: plan.endDate ?? '' } };
             }
             if (plan.kind !== 'estimate' || plan.daily === null || !Number.isFinite(plan.daily) || plan.daily < 0) {
                 return { safeToSpend: 0, dailyAllowance: 0, projectedTomorrowAllowance: null, source: 'unavailable' };

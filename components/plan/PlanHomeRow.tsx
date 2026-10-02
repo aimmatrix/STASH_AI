@@ -20,9 +20,7 @@ export function PlanHomeRow({ plan, onSetDate }: { plan: UsePlanWeek; onSetDate:
     if (!expired && plan.status !== 'ready') return null;
     const label = expired
         ? tf('Your plan ended {date} · Set a new date', { '{date}': formatDayMonth(plan.endDate, language) })
-        : plan.beforeBills
-            ? t('Before rent and bills — add upcoming payments to complete your plan.')
-            : t('Improve your plan');
+        : t('Improve your plan');
     return (
         <View style={styles.wrap}>
             <Pressable
