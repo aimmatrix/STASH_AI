@@ -1,130 +1,119 @@
-# Overnight report — 2026-09-04 (MacBook Neo giveaway launch)
+# Overnight report — RUN 20261001-0131
 
-Handoff: audit the giveaway for cheating, fix everything, deploy + migrate (pre-authorised),
-commit, EAS build + submit. Window changed to **00:00 UK 5 Sept → 00:00 UK 1 Oct**.
+BASE = origin/main @ 9e5f427640973544667e23e81a0aee101c8091e6
+(release/2.3.1-all e36add18 is 36 commits ahead and ships next; see the conflict check in step 3 below.)
 
-## Tasks
+## 1. Swipe onboarding variant — ⚠️ built, gate green, last 2 review findings fixed but not re-reviewed
 
-| # | Task | Status |
-|---|------|--------|
-| 1 | Cheat/scam audit of the whole giveaway | ✅ done — 3 real holes found and closed, 2 hardened, rest documented below |
-| 2 | Fix what was broken / could be better | ✅ done — commit `08133e62` |
-| 3 | Window 5 Sept → 1 Oct accounted for everywhere | ✅ done — DB config, fn defaults, copy on all 4 surfaces, tests |
-| 4 | Deploy fn + apply migrations | ✅ LIVE — migrations `20260904110000` + `20260904120000` applied, `giveaway` fn v5 deployed (CLI), test rows wiped, `active=true` |
-| 5 | Commit everything | ✅ tree clean: `08133e62` giveaway · `bd2d3b29` AppsFlyer · `41f4f961` AI batch · `d086c3da` hero/home-card fix · `6139f30c` leaderboard/pitch fix · build bumps 115/116/117. **NOT pushed** (push is user-owned per doctrine) |
-| 6 | EAS build + submit | ✅ build **117** = EAS `5be67e7c` (2.1.10) started ~02:12 UK; a background script submits it to TestFlight the moment it finishes — see `BUILD_SUBMIT_STATUS` at the bottom. Builds 115 (`7ebe57a0`) and 116 (`3ce9d13d`) were cancelled by me before upload so the on-device layout fixes below shipped in the launch build |
+**Review:** Codex ran the 3 passes the workflow allows; none returned `approve`. Every finding was checked against the code, found genuine, and fixed:
+- **Pass 1:**
+  - One statement row wiped every estimate of its kind.
+  - A chosen due date was scheduled backwards.
+  - Dates were saved that the user never saw.
+- **Pass 2:**
+  - One statement bill lowered every month's estimate.
+  - Undated rent could be counted once when due twice → we now ask the due date.
+- **Pass 3** (fixed after the last pass, so **not re-reviewed by Codex**):
+  - A resumed draft re-anchored rent on today and dropped a payment → the confirmed date is now a permanent anchor; overdue occurrences are kept.
+  - Statement rent was projected monthly regardless of its frequency → rent now reconciles per month like bills; nothing is projected.
 
-## What the audit found (and what I did)
+**Gate** (in the worktree):
+- tsc: 0 errors.
+- lint: 0 errors. 1 warning, which is pre-existing in `app/goal-chat/[id].tsx`.
+- Full jest: 605/607 suites, 14314 tests pass. The 5 failures are pre-existing on base.
+- I re-ran tsc and the 9 onboarding suites myself: 477/477 pass.
+- `package.json` and the lockfile are unchanged.
 
-**Closed (were real):**
-1. **Self-referral / entitlement forgery via delete + re-insert of your own `profiles` row.** `authenticated` holds
-   table-level DELETE and INSERT on `profiles`; the UPDATE path has had a column guard since referrals shipped,
-   INSERT had none. A user could re-insert with `referred_by = self` (+1/day for 5 days), a forged
-   `referral_reward_granted_at`, or `is_pro=true` / any `*_pro_until` (free Pro once the promo ends 1 Oct).
-   → `trg_a_guard_profile_insert` resets all 17 guarded columns for `authenticated`/`anon`; verified in a
-   BEGIN/ROLLBACK dry run on live (promo grant still applies afterwards). Trigger also refuses referee = referrer.
-2. **"Import a statement or link a bank" quest (+5) was unreachable** for anyone without a bank link: live had
-   ZERO `source='statement_import'` rows across 267 profiles because the scanner (the main import path and all of
-   statement-first onboarding) wrote untagged rows. → scanner rows are now `source='statement_scan'` and the
-   quest counts them. Balance/points triggers treat that source like a manual row (unchanged behaviour).
-3. **Stale test state on prod:** `active` was already `true` on live with `starts_at` = 3 Sept 14:11 (a
-   flip→verify that was never restored) and the demo account holding 15 pre-window points. → dates set by
-   migration, all 4 giveaway tables wiped, then re-verified from the sim (demo account re-entered: +2, no
-   pre-window quest points — correct).
+**Size:** 16 tracked files changed (+699/−53) and 11 new files (lib/plan/swipeCards.ts, 4 UI files, strings, 4 test files). Flag off = the live flow is unchanged, and tests pin this.
 
-**Hardened:**
-4. `status` is a writing call (device/IP observation, quest sync, risk refresh) with no rate limit → 240/h per
-   user via `rate_limit_hit` (verified rows appear in `edge_rate_limits`).
-5. IP fingerprint header: probed live with a throwaway echo fn — Cloudflare **rejects** a client-supplied
-   `cf-connecting-ip` (error 1000) and the gateway **rewrites** `x-forwarded-for`, so neither is spoofable.
-   `clientIp` now prefers `cf-connecting-ip`. Echo fn deleted.
-6. No T&Cs existed (runbook step 5) → `app/giveaway/terms.tsx`, linked from both consent lines; the "Full
-   terms" link goes to `stashai.co.uk/terms`.
-7. Copy said "Starts 5th September" forever → `components/giveaway/scheduleLine.ts`: before the window
-   "Starts 5th September · Ends 1st October at 12am UK time", inside "{n} days left · Ends …", after
-   "Entries closed". Hub hides picker/Change after close (the RPC would only answer `closed`) and says
-   "Daily tickets start 5th September" before the start instead of inviting a log that earns nothing.
-   Entered home card, hero card and leaderboard meta row use the compact form (the full line truncated
-   beside the invite pill, ran under the lid photo, and overflowed the centred row on device); the pitch
-   card foot wraps. Every one of these was found on the sim, not in tests — RNTL cannot see layout.
+- Worktree: `/Users/ammad/Downloads/Projects/STASH_AI-overnight-20261001-0131-1`
+- Branch: `overnight/20261001-0131-1` (nothing committed)
+- Off by default. Nothing changes for users until you switch it on.
 
-**Reviewed and left as designed (bounded or already covered):** daily point uses `now()` not the row date
-(no back-dating); dedupe keys on every ledger source; timezone pinned at entry; age `NULL/0` = unknown → dossier
-at claim; all quests one-time; referral cap 50; simulator/emulator/disposable-email/plus-address/IP/device
-overlap scoring; shadow exclusion; weighted draw deterministic on a published seed; `giveaway_config`,
-`giveaway_scores`, risk columns unreadable by clients; `enter` rate-limited per user; entry refused after
-`ends_at`; main ticket space frozen at `ends_at` by `phase`.
+### What it is
+It is a port of the swipe game from the onboarding lab (stash-onboarding-lab), cut from 12 cards to **5**. It lives inside the existing plan onboarding as a branch, so sign-up, the offer ("the sale"), the reminder and `savePlan` are all reused unchanged.
 
-**Determined farmer with a modified client** can still send a random `install_id` per account; IP, email,
-behaviour and ring signals remain, and the review queue + winner dossier is the backstop. App Attest was
-already listed as the next step if that ever shows up.
+Flow:
+1. Welcome
+2. Money in the bank (1 of 3)
+3. Payday (2 of 3)
+4. **5 swipe cards** (3 of 3)
+5. **Anything else?**
+6. Your number
+7. Sign up → offer → reminder
 
-## Verified
+The 5 cards each change the saved plan:
 
-- tsc clean · `expo lint` 0 errors · jest **281 suites / 5521 tests** green (full run).
-- Live: `giveaway_phase()` = null now, `main` at 2026-09-04T23:00Z, `main` at 23:59:59 on 30 Sept, null at
-  2026-09-30T23:00Z. Guard trigger present and first in BEFORE INSERT order. Fn v5 answers OPTIONS + 401.
-- Sim (iPhone 17 Pro dev client, demo account): entry card with the new schedule line + terms link → terms
-  screen → back → pick Indigo → entered → home card "2 points · Starts 5th September" → hub (hero, "Daily
-  tickets start 5th September", quests, invite, leaderboard preview) → full leaderboard → Change colour
-  (pitch card + picker) → Cancel. Live DB after entry: 1 entry (Europe/London, risk ok), ledger = entry +2
-  only (no pre-window quest points — correct), device row with install_id, 1 IP row, status rate-limit
-  bucket populated.
+| Card | Kind | Saved as |
+|---|---|---|
+| 🏠 Rent (£529/mo default) | payment | planned payments. A YES asks **"When is it next due?"**, then repeats monthly up to payday |
+| 💡 Bills & phone (£84/mo) | payment | same as Rent |
+| 🛒 Food shopping (£146/mo) | spending | Food budget line, scaled to the plan length |
+| 🚌 Getting around (£67/mo) | spending | Transport budget line |
+| 🎉 Eating out & nights out (£110/mo) | spending | Entertainment budget line |
 
-- **Referral + points, dry-run on live (BEGIN/ROLLBACK, window forced open inside the txn):** a real
-  <25-day-old account redeemed the demo account's code through `redeem_referral` as itself → `granted`;
-  entered; logged two spends from its own session → exactly one `daily_log` row (second spend deduped);
-  referrer got exactly one `referral_day` row keyed `ref:<friend>:<day>`; `giveaway_scores` showed the
-  referrer +1 referral / 1 friend credited and the friend at 3 points (entry 2 + daily 1); excluding the
-  friend voided the referrer's credit at read time (`referral_points` 0, `voided_referral_points` 1) and made
-  the friend ineligible; a forged self-referral on a fresh day key minted the daily point but **zero**
-  referral rows. Rolled back: entries 1, ledger 1, no dry-run transactions, `starts_at` restored.
-- Sim: "Share invite" opens the iOS share sheet with the stashai.co.uk invite link (message carries the
-  referral code; username present on the demo account).
+- Subscriptions are deliberately **not** a card, because the statement scan finds them. The goal question isn't a card either; it's never saved.
+- **Swiping:** right = yes, left = no, or tap the ✕ / ✓ buttons under the card. There's a quiet Undo, haptics, and Reduce Motion is respected.
+- **Hints:** "Students spend about £X" shows only in GBP. In other currencies, each YES asks for the amount on the next screen.
+- **"Anything else?"** lists the YES lines, each tappable to edit. Payment lines show their due date and "estimate".
+  - Two quiet rows: **Upload a bank statement** ("Finds subscriptions and checks your numbers"), which uses the existing scan unchanged, and **Add something else**.
+  - One button: **See my number**.
+- **Statement as a check:** subscriptions found are added.
+  - A rent or bill found on the statement replaces our estimate **for that month only**. There's no double counting, and the screen says so in one line, e.g. "Your statement found £30 of bills due 12 Oct, so our estimate for that month is now £54."
+  - A rescan restores the estimates.
+- **Analytics:** events are stamped `flow_version = v7_swipe`. No new event names.
 
-## ⛔ Blocked / ⏸ needs you (in order of urgency)
+### How to switch it on
+- **Simulator:** a `__DEV__`-only link **"Try swipe setup (dev)"** on the Welcome screen.
+- **Any build:** set `STASH_SWIPE_ONBOARDING=1` at bundle time. This turns on flag `swipeOnboarding` in `app.config.js` / `lib/featureFlags.ts`.
 
-1. **`git push`** — 15 commits ahead of origin/main. Doctrine says the push is yours.
-2. **App Store Connect privacy answers** — the AppsFlyer commit flips `NSPrivacyTracking` to true. Before the
-   other session submits build 115 for review, set the privacy answers to declare tracking (Device ID →
-   third-party advertising). Attribution itself ships **inert** in this build (see 3) so no ATT prompt shows,
-   but the manifest already declares it.
-3. **AppsFlyer EAS values** — the classifier blocked me creating them (and blocked writing the key into
-   `eas.json`). I exempted `APPSFLYER_APP_ID` / `APPSFLYER_DEV_KEY` in `scripts/check-env.js` (dated TODO) so
-   the build could go; `initAppsFlyer()` returns early without them. Run the two `eas env:create` lines in
-   that comment, delete the exemption, rebuild → attribution live.
-4. **`GIVEAWAY_IP_SALT`** — `supabase secrets set` was blocked by the classifier. The fn falls back to a
-   sha256 of the service-role key (still secret, still peppered). If you want a dedicated salt, set it
-   **before** real entrants arrive (changing it later breaks IP matching for earlier rows):
-   `supabase secrets set GIVEAWAY_IP_SALT=$(openssl rand -hex 32) --project-ref inilmwnucqhxdnznlidt`
-5. **Demo account is entered** (Alex Carter, Indigo, +2). It's your marketing account, so either leave it and
-   exclude it before the draw (`review_resolve` → exclude, or `DELETE FROM giveaway_entries WHERE user_id =
-   '73d332d3-…'`), or wipe now. I left it so the home card / hub screenshots keep working.
-6. **Dev clients red-box once at boot** ("new NativeEventEmitter() requires a non-null argument") — the
-   AppsFlyer native module isn't in binaries built before today and local `.env` carries the keys. Dismiss
-   works; a dev-client rebuild fixes it.
+### Not done tonight (needs you)
+- **Simulator run.** Copying `.env` (Supabase keys) into the worktree was blocked by the permission classifier, so I couldn't start Metro for this worktree. Nothing was run on a simulator: layout and swipe feel are checked by tests only. To try it:
+  1. `cp /Users/ammad/Downloads/Projects/STASH_AI-main/.env /Users/ammad/Downloads/Projects/STASH_AI-overnight-20261001-0131-1/.env`
+  2. `cd /Users/ammad/Downloads/Projects/STASH_AI-overnight-20261001-0131-1 && npx expo start --dev-client --port 8100`
+     Add `STASH_SWIPE_ONBOARDING=1` in front to skip the dev link.
+  3. Use a **fresh** simulator so the app opens on onboarding. Don't sign out of the demo sim: sign-out is global. Run Metro from **this worktree only**, and don't press `r` in another Metro.
+     - `xcrun simctl create "Swipe onboarding" "iPhone 17 Pro"` (prints a new UDID)
+     - `xcrun simctl boot <UDID> && open -a Simulator`
+     - `xcrun simctl install <UDID> /Users/ammad/Library/Developer/CoreSimulator/Devices/C18070D5-A4AF-4BA3-B34C-C85DC33DB43F/data/Containers/Bundle/Application/3E446A70-CBF4-45E7-839D-61C7347FB4DF/StashAI.app`
+       That is the dev client from the iPhone 17 Pro sim, b111.
+     - `xcrun simctl openurl <UDID> "stashai://expo-development-client/?url=http://localhost:8100"`
+     - If b111 red-boxes on a native mismatch, build a fresh dev client from the worktree (Xcode / xcodebuild, with Sentry upload disabled).
+  4. Stop at the sign-up screen unless you want a real account. The statement scan uses the one free scan on a prod anonymous user.
 
-## Follow-ups noticed (not done — out of scope)
+### Checked tonight beyond tests
+- **iOS bundle:** `npx expo export --platform ios --dev` with the flag on builds cleanly. The swipe strings are in the bundle, so Reanimated and the gesture code compile.
+- **What `monthly_budget` does after a swipe sign-up:**
+  - savePlan writes a non-zero `monthly_budget` (budget lines + payments, e.g. £852), where today's plan users get 0.
+  - **The dashboard's safe-to-spend hero is unaffected.** Plan users are `pay_frequency: irregular`, so they run in stretch mode, which ignores `monthly_budget` (`lib/safeToSpend.ts:532-580`).
+  - What **does** change, the same as the dormant budget-builder path would: the forecast card's basis becomes "budget" (`lib/forecastCard.ts:339`), the dashboard's page naming switches (`hooks/useDashboardData.ts:981`), and category budgets exist. Worth a look on the sim after a test sign-up.
 
-- `is_physical` is **null** for the simulator dev client (`Constants.platform.ios.platform` came back empty),
-  so the +40 simulator signal did not fire. Worth a second source (e.g. `Platform.constants.systemName`
-  / `interfaceIdiom`) before the review queue matters.
-- `EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY` on EAS production is a **`pk_test_`** key.
-- `POSTHOG_PROJECT_TOKEN` on EAS production differs from `EXPO_PUBLIC_POSTHOG_KEY` (the latter is read by
-  nothing — dead var).
-- `anon`/`authenticated` hold TRUNCATE/TRIGGER/REFERENCES on `profiles` (Supabase default grants; unreachable
-  via PostgREST, but worth a revoke sweep).
-- Giveaway `giveaway_signals` amount-shape check filters on client-writable `created_at` (a farmer could
-  back-date rows to dodge the tiny/token-amount signals). Cosmetic given the other signals.
-- The marketing site has no giveaway section yet; the in-app terms link to `/terms`.
+### Decisions I made (say if you want them changed)
+- "Five important ones" = 5 swipe cards. Balance and payday stay as the two typed questions, because the plan can't work without them.
+- The due-date question on Rent and Bills was added after review. Guessing the date either missed a second rent payment or, played safe, doubled rent for most monthly paydays. It costs one extra tap per YES on Rent or Bills.
+- Spending lines are budget tracking limits; they don't change "your number". The hero number is still the app's own `computePlan`.
+- The variant has no "what did you spend today" step, so first-transaction activation and the logging streak don't fire at onboarding. This is a trade-off against the activation hook.
+- `savePlan` skips the "category lines must add up to what's left" check **for the swipe variant only**.
 
-## BUILD_SUBMIT_STATUS
+### Morning commands (in order)
+1. Review:
+   `git -C /Users/ammad/Downloads/Projects/STASH_AI-overnight-20261001-0131-1 status --short`
+   then `git -C /Users/ammad/Downloads/Projects/STASH_AI-overnight-20261001-0131-1 diff 9e5f427640973544667e23e81a0aee101c8091e6`
+   (11 new files are untracked; status shows them.)
+2. Optional: run one more `~/.claude/bin/codex-adversarial-review --model gpt-6-sol --base 9e5f4276` from the worktree, to cover the pass-3 fixes.
+3. Commit:
+   `git -C /Users/ammad/Downloads/Projects/STASH_AI-overnight-20261001-0131-1 add -A && git -C /Users/ammad/Downloads/Projects/STASH_AI-overnight-20261001-0131-1 commit -m "feat(onboarding): dormant swipe variant: 5 cards + anything-else/statement step"`
+   Do **not** commit `.env` if you copied it in for the sim. It is gitignored, but check `status` first.
+4. Integrate: from the checkout it should land in, run `git merge overnight/20261001-0131-1`, then run the gate there.
+   **On release/2.3.1-all (or a branch built on it), `PlanOnboardingFlow.tsx` WILL conflict.** I trial-applied it. `autoStrings.ts` and `analytics.ts` apply cleanly. Merging into main is clean.
+5. Clean up, only after the merge succeeded:
+   `git worktree remove /Users/ammad/Downloads/Projects/STASH_AI-overnight-20261001-0131-1 && git branch -d overnight/20261001-0131-1`
 
-✅ **Build 117 (2.1.10) finished and was submitted to App Store Connect at ~02:45 UK.** Apple is
-processing it for TestFlight (5–10 min typical).
-- Build: https://expo.dev/accounts/astraiai/projects/stash-ai/builds/5be67e7c-c401-4582-b663-5d7d00ea21fa
-- Submission: https://expo.dev/accounts/astraiai/projects/stash-ai/submissions/b5e1b1d4-8401-4e15-864c-ff13459b61fe
-- TestFlight: https://appstoreconnect.apple.com/apps/6760971684/testflight/ios
+Nothing was committed, pushed, deployed or OTA'd. No database was touched.
 
-For the session that pushes it to App Store review: **update the privacy answers first** (item 2 in the
-blocked list) — the manifest in this binary declares tracking.
+### Follow-ups
+- Statement `observed_spending` (food, transport etc. monthly averages) could also check the 3 spending cards. It isn't wired; the scan only feeds payments today.
+- The default amounts are UK student averages (GBP). Other currencies type their own.
+- Real-thumb swipe feel and small-screen (SE) fit are unchecked.
+- 5 jest failures are pre-existing on base (`giveawayHubScreen` ×4, `onboardingOfferStep` ×1). They fail the same way at 9e5f4276.
+- The Codex reviewer needs `--model gpt-6-sol`; the default `gpt-6.1-sol` errors on a ChatGPT account.

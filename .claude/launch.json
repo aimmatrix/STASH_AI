@@ -187,6 +187,24 @@
         "cd /Users/ammad/Downloads/Projects/STASH_AI-dash-sliders && npx expo start --dev-client --clear --port 8093"
       ],
       "port": 8093
+    },
+    {
+      "name": "Onboarding lab",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "cd /Users/ammad/Downloads/Projects/stash-onboarding-lab && npx vite --port 4320 --strictPort"
+      ],
+      "port": 4320
+    },
+    {
+      "name": "Site live preview (web audit)",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "/private/tmp/claude-501/-Users-ammad-Downloads-Projects-STASH-AI-main/919345d0-302d-4b04-86a3-7af77b5147d3/scratchpad/site-server.js",
+        "/Users/ammad/Downloads/Projects/STASH_AI-site-live/marketing-site"
+      ],
+      "port": 8766
     }
   ]
 }
