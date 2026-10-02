@@ -493,9 +493,9 @@ function categorizeMerchant(merchant: string, amount: number): string {
     const m = merchant.toLowerCase();
     if (amount > 0 && /\b(salary|payroll|wage|wages|income|pay|hmrc|benefit|universal credit|pension)\b/.test(m)) return 'Income';
     if (/\b(rent|mortgage|letting|landlord|estate agent)\b/.test(m)) return 'Housing';
-    if (/\b(electric|electricity|gas|water|utility|utilities|council tax|broadband|internet|phone|mobile|o2|vodafone|ee|three|insurance|tv licence)\b/.test(m)) return 'Bills';
+    if (/\b(electric|electricity|gas|water|utility|utilities|council tax|broadband|internet|phone|mobile|o2|vodafone|ee|three|insurance|energy|tv licence)\b/.test(m)) return 'Bills';
     if (/\b(tesco|sainsbury|sainsburys|asda|aldi|lidl|morrisons|waitrose|coop|co-op|grocery|groceries|restaurant|cafe|coffee|starbucks|costa|pret|mcdonald|kfc|burger king|deliveroo|uber eats|just eat)\b/.test(m)) return 'Food';
-    if (/\b(train|rail|tube|tfl|uber|bolt|bus|fuel|petrol|shell|bp|esso|parking|transport)\b/.test(m)) return 'Transport';
+    if (/\b(train|trainline|rail|tube|tfl|uber|bolt|bus|fuel|petrol|shell|bp|esso|parking|transport)\b/.test(m)) return 'Transport';
     if (/\b(boots|pharmacy|doctor|dentist|hospital|health|medical|optical|gym)\b/.test(m)) return 'Health';
     if (/\b(netflix|spotify|disney|prime video|amazon prime|apple\.com\/bill|icloud|youtube|now tv|sky|adobe|canva|microsoft|google storage|patreon|subscription)\b/.test(m)) return 'Subscriptions';
     if (/\b(amazon|ebay|etsy|argos|primark|zara|hm|h&m|asos|next|shop|shopping|store)\b/.test(m)) return 'Shopping';
@@ -1113,9 +1113,11 @@ function buildDeterministicAnalysis(transactions: ParsedTransaction[], currencyS
             const avg = rows.reduce((sum, tx) => sum + Math.abs(tx.amount), 0) / rows.length;
             // Strict shared classifier: fixed price + regular cadence (with a
             // keyword tier for known brands and a membership-only rule for
-            // discretionary merchants like Deliveroo). Repeated takeaway
-            // orders no longer read as a subscription.
-            const classification = classifyRecurringMerchant(name, rows);
+            // discretionary merchants like Deliveroo). The statement category
+            // gates housing, groceries/takeaway, transport, shopping and
+            // savings (rent repeats to the penny every month), and a
+            // discretionary brand only counts as its membership product.
+            const classification = classifyRecurringMerchant(name, rows, rows[0]?.category ?? null);
             if (!classification.isSubscription) return null;
             const frequency = classification.frequency;
             // Compute the next due date by rolling the LATEST observed
