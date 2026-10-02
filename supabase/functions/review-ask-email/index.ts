@@ -41,7 +41,7 @@ const IOS_REVIEW_URL = 'https://apps.apple.com/app/id6760971684?action=write-rev
 // jitter or overlap with the tail of the previous batch. Sequential sends
 // with a fixed delay make the request rate a hard ceiling by construction
 // instead of a probabilistic one.
-const SEND_DELAY_MS = 150; // ≈6.7 req/s, comfortably under the 10/s cap
+const SEND_DELAY_MS = 550; // ≈1.8 req/s, under Resend's live 2/s cap
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function buildCopy(firstName: string | null) {

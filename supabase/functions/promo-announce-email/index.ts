@@ -42,7 +42,9 @@ const BROADCAST_LOG_ID = 'email_promo_sep2026_giveaway_teaser';
 const STASH_INSTAGRAM_URL = 'https://www.instagram.com/stashai.app/';
 const FOUNDER_INSTAGRAM_URL = 'https://www.instagram.com/ammad.mt/';
 
-const BATCH_SIZE = 10; // stay well under Resend's per-second rate limit
+const BATCH_SIZE = 2; // Resend's live cap is 2 req/s, account-wide
+const BATCH_PAUSE_MS = 1100; // gap between batches keeps us under 2/s
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function buildCopy() {
     return {
@@ -147,6 +149,7 @@ Deno.serve(async (req) => {
     const tally = (r: SendResult) => { results[r] = (results[r] ?? 0) + 1; };
 
     for (let i = 0; i < recipients.length; i += BATCH_SIZE) {
+        if (i > 0) await sleep(BATCH_PAUSE_MS);
         const batch = recipients.slice(i, i + BATCH_SIZE);
         const outcomes = await Promise.all(batch.map((r): Promise<SendResult> => {
             if (!r.email) return Promise.resolve('unsendable');

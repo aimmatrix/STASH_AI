@@ -32,7 +32,7 @@ const BROADCAST_LOG_ID = 'email_tips_sep2026_three_things';
 
 const APP_URL = 'https://stashai.co.uk';
 
-const BATCH_SIZE = 10; // stay well under Resend's per-second rate limit
+const BATCH_SIZE = 2; // Resend's live cap is 2 req/s, account-wide
 
 function buildCopy() {
     return {
@@ -133,13 +133,13 @@ Deno.serve(async (req) => {
     }
 
     // ── Send, in small concurrent batches ───────────────────────────────────
-    // Resend's 10 req/s cap is ACCOUNT-wide, not per-function — lifecycle-push
+    // Resend's 2 req/s cap is ACCOUNT-wide, not per-function — lifecycle-push
     // is cron'd '0 * * * *' and this one-shot lands on the same top-of-hour
     // tick, so back-to-back batches with no gap can stack with that job's own
-    // traffic and clear 10/s even though each batch alone is sized to BATCH_SIZE.
+    // traffic and clear 2/s even though each batch alone is sized to BATCH_SIZE.
     // 2026-09-09's real run took 9 of 256 sends down this way. A ~1.1s pause
     // between batches (never after the last) keeps this job's own ceiling at
-    // under 10/s with headroom for jitter from whatever else is running.
+    // 2 per 1.1s (under 2/s) with headroom for jitter from whatever else is running.
     const BATCH_GAP_MS = 1100;
     const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
