@@ -109,6 +109,9 @@ module.exports = {
       // feature stays in the tree, dark. Bringing it back = this flag true AND
       // giveaway_config.active true (both halves), plus fresh starts_at/ends_at.
       giveaway: false,
+      // Default new-user flow. Set STASH_SWIPE_ONBOARDING=0 to roll back
+      // fresh starts to Questions; existing drafts keep their recorded variant.
+      swipeOnboarding: process.env['STASH_SWIPE_ONBOARDING'] !== '0',
     },
   },
 };
