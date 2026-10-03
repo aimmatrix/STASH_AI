@@ -31,6 +31,14 @@ export interface DateSheetProps {
     onSave: (iso: string) => void;
     saving?: boolean;
     error?: string | null;
+    /** Heading. Defaults to the plan's end-date question; the swipe variant asks "When is it next due?". */
+    title?: string;
+    /** The one button's label. Defaults to "Save". */
+    saveLabel?: string;
+    /** Latest day that can be picked (the swipe variant's due dates stop at the end date). */
+    max?: string;
+    /** Today itself is a valid pick (a payment can be due today; the plan's end date cannot). */
+    allowToday?: boolean;
 }
 
 export function DateSheet({
@@ -43,6 +51,10 @@ export function DateSheet({
     onSave,
     saving = false,
     error = null,
+    title = 'When does it need to last until?',
+    saveLabel = 'Save',
+    max,
+    allowToday = false,
 }: DateSheetProps) {
     const [picked, setPicked] = useState<string | null>(endDate);
     const [cursor, setCursor] = useState(() => monthOf(endDate));
@@ -55,11 +67,13 @@ export function DateSheet({
         setCursor(monthOf(endDate));
     }, [visible, endDate]);
 
+    const minDays = allowToday ? 0 : 1;
+
     return (
         <PlanSheet
             visible={visible}
             onClose={onClose}
-            title="When does it need to last until?"
+            title={title}
             footer={<>
                 <View style={[p.panel, styles.summary]}>
                     <Text style={p.labelPrimary} translate={false}>
@@ -76,9 +90,9 @@ export function DateSheet({
                 {error ? <Text translate={false} style={p.labelDanger} accessibilityRole="alert">{error}</Text> : null}
                 <View style={p.stack8}>
                     <PlanButton
-                        title={saving ? "Saving…" : "Save"}
-                        onPress={() => { if (picked && daysFromToday(picked) > 0) onSave(picked); }}
-                        disabled={saving || !picked || daysFromToday(picked) <= 0}
+                        title={saving ? "Saving…" : saveLabel}
+                        onPress={() => { if (picked && daysFromToday(picked) >= minDays) onSave(picked); }}
+                        disabled={saving || !picked || daysFromToday(picked) < minDays}
                     />
                     <PlanButton title="Cancel" onPress={onClose} variant="quiet" disabled={saving} />
                 </View>
@@ -92,6 +106,7 @@ export function DateSheet({
                 selected={picked}
                 today={today}
                 onPick={setPicked}
+                max={max}
             />
         </PlanSheet>
     );

@@ -24,6 +24,14 @@ type JsonProps = { [key: string]: JsonValue };
  * the "what did you spend today?" step (2026-09-23); v5 was deferred auth.
  */
 export const ONBOARDING_FLOW_VERSION = 'v6_uk_spend';
+/** The dormant swipe variant of the same onboarding (lib/plan/swipeCards.ts). */
+export const ONBOARDING_SWIPE_FLOW_VERSION = 'v8_swipe3';
+
+let onboardingVariant: 'swipe' | null = null;
+/** The flow_version every onboarding_* / signup_* event carries right now. */
+function flowVersion(): string {
+  return onboardingVariant === 'swipe' ? ONBOARDING_SWIPE_FLOW_VERSION : ONBOARDING_FLOW_VERSION;
+}
 
 /** How an onboarding spend scan ended, for `onboarding_spend_scan_finished`. */
 export type SpendScanOutcomeKind =
@@ -223,53 +231,57 @@ export const Analytics = {
   emailChangeRequested: () => track('email_change_requested'),
 
   // Onboarding
+  // The swipe variant stamps v7_swipe instead of v6_uk_spend (flow start / draft resume).
+  setOnboardingFlowVariant: (variant: 'swipe' | null) => { onboardingVariant = variant; },
   // Every onboarding_* event carries flow_version: an OTA keeps $app_version
   // at 2.2.6, so it is the only way to read the v6 flow's completion alone.
-  onboardingStarted: () => track('onboarding_started', { flow_version: ONBOARDING_FLOW_VERSION }),
+  onboardingStarted: () => track('onboarding_started', { flow_variant: onboardingVariant === 'swipe' ? 'swipe' : 'questions', flow_version: flowVersion() }),
   onboardingCompleted: (props?: { living_situation: string; primary_goal: string }) =>
-    track('onboarding_completed', { ...props, flow_version: ONBOARDING_FLOW_VERSION }),
+    track('onboarding_completed', { ...props, flow_variant: onboardingVariant === 'swipe' ? 'swipe' : 'questions', flow_version: flowVersion() }),
   onboardingStepCompleted: (step: string) =>
-    track('onboarding_step_completed', { step, flow_version: ONBOARDING_FLOW_VERSION }),
+    track('onboarding_step_completed', { step, flow_variant: onboardingVariant === 'swipe' ? 'swipe' : 'questions', flow_version: flowVersion() }),
+  onboardingDropOff: (props: { step: string }) => track('onboarding_drop_off', { ...props, flow_variant: onboardingVariant === 'swipe' ? 'swipe' : 'questions', flow_version: flowVersion() }),
+  onboardingSwipeAnswered: (props: { card: string; index: number; answer: 'yes' | 'no'; method: 'swipe' | 'button' }) => track('onboarding_swipe_answered', { ...props, flow_variant: 'swipe', flow_version: flowVersion() }),
   onboardingMoneySourcesSelected: (props: { sources: string[]; derived_mode: string }) =>
     track('onboarding_money_sources_selected', {
       sources: props.sources,
       derived_mode: props.derived_mode,
-      flow_version: ONBOARDING_FLOW_VERSION,
+      flow_variant: onboardingVariant === 'swipe' ? 'swipe' : 'questions', flow_version: flowVersion(),
     }),
   // ── v5 deferred-auth funnel (2026-08-26) ──────────────────────────────────
   // Signup moved to the END of onboarding; these fill in the pre-wall funnel.
   // flow_version distinguishes the cohorts in PostHog — read install→sign_up
   // as the primary metric and sign_up→activated as the quality guard-rail.
   onboardingStepViewed: (props: { step: string; index: number; pre_auth: boolean }) =>
-    track('onboarding_step_viewed', { ...props, flow_version: ONBOARDING_FLOW_VERSION }),
+    track('onboarding_step_viewed', { ...props, flow_variant: onboardingVariant === 'swipe' ? 'swipe' : 'questions', flow_version: flowVersion() }),
   // The payoff screen: their number, computed on-device before any account.
   // `has_spends` = the spend step recorded at least one expense.
   onboardingRevealViewed: (props: { framing: string; has_rent: boolean; has_overdraft: boolean; has_spends?: boolean }) =>
-    track('onboarding_reveal_viewed', { ...props, flow_version: ONBOARDING_FLOW_VERSION }),
+    track('onboarding_reveal_viewed', { ...props, flow_variant: onboardingVariant === 'swipe' ? 'swipe' : 'questions', flow_version: flowVersion() }),
   // The wall itself.
-  signupPromptViewed: () => track('signup_prompt_viewed', { flow_version: ONBOARDING_FLOW_VERSION }),
+  signupPromptViewed: () => track('signup_prompt_viewed', { flow_variant: onboardingVariant === 'swipe' ? 'swipe' : 'questions', flow_version: flowVersion() }),
   signupMethodSelected: (props: { method: 'email' | 'apple' | 'google' }) =>
-    track('signup_method_selected', { ...props, flow_version: ONBOARDING_FLOW_VERSION }),
+    track('signup_method_selected', { ...props, flow_variant: onboardingVariant === 'swipe' ? 'swipe' : 'questions', flow_version: flowVersion() }),
   // Returning user bailed out of the anonymous flow via the header "Log in"
   // pill (2026-09-01) — distinct from the signup step's own login link.
   onboardingLoginExit: (props: { step_id: string }) =>
-    track('onboarding_login_exit', { ...props, flow_version: ONBOARDING_FLOW_VERSION }),
+    track('onboarding_login_exit', { ...props, flow_variant: onboardingVariant === 'swipe' ? 'swipe' : 'questions', flow_version: flowVersion() }),
   // ── v6 spend step (2026-09-23): "What did you spend today?" ───────────────
   // Counts and outcomes only: never an amount or a merchant.
   onboardingSpendScanStarted: (props: { screenshots: number }) =>
-    track('onboarding_spend_scan_started', { ...props, flow_version: ONBOARDING_FLOW_VERSION }),
+    track('onboarding_spend_scan_started', { ...props, flow_variant: onboardingVariant === 'swipe' ? 'swipe' : 'questions', flow_version: flowVersion() }),
   onboardingSpendScanFinished: (props: { outcome: SpendScanOutcomeKind; rows: number; seconds: number }) =>
-    track('onboarding_spend_scan_finished', { ...props, flow_version: ONBOARDING_FLOW_VERSION }),
+    track('onboarding_spend_scan_finished', { ...props, flow_variant: onboardingVariant === 'swipe' ? 'swipe' : 'questions', flow_version: flowVersion() }),
   onboardingSpendTyped: () =>
-    track('onboarding_spend_typed', { flow_version: ONBOARDING_FLOW_VERSION }),
+    track('onboarding_spend_typed', { flow_variant: onboardingVariant === 'swipe' ? 'swipe' : 'questions', flow_version: flowVersion() }),
   onboardingSpendSkipped: () =>
-    track('onboarding_spend_skipped', { flow_version: ONBOARDING_FLOW_VERSION }),
+    track('onboarding_spend_skipped', { flow_variant: onboardingVariant === 'swipe' ? 'swipe' : 'questions', flow_version: flowVersion() }),
   onboardingSpendsSaved: (props: { count: number; scanned: number; typed: number }) =>
-    track('onboarding_spends_saved', { ...props, flow_version: ONBOARDING_FLOW_VERSION }),
+    track('onboarding_spends_saved', { ...props, flow_variant: onboardingVariant === 'swipe' ? 'swipe' : 'questions', flow_version: flowVersion() }),
   // The sign-up reminder step: quiet permission first, then one "Allow
   // notifications" ask. `state` = the permission state after the action.
   onboardingReminderStep: (props: { action: 'allow' | 'not_now' | 'skipped'; state: NotificationPermissionState }) =>
-    track('onboarding_reminder_step', { ...props, flow_version: ONBOARDING_FLOW_VERSION }),
+    track('onboarding_reminder_step', { ...props, flow_variant: onboardingVariant === 'swipe' ? 'swipe' : 'questions', flow_version: flowVersion() }),
 
   // The one-plan Pro offer between saving the plan and the reminder step.
   // `kind` = student (£3.99) or regular monthly; `skipped` carries `reason`.
@@ -278,7 +290,7 @@ export const Analytics = {
     kind?: 'student' | 'regular';
     trial_days?: number | null;
     reason?: string;
-  }) => track('onboarding_offer', { ...props, flow_version: ONBOARDING_FLOW_VERSION }),
+  }) => track('onboarding_offer', { ...props, flow_variant: onboardingVariant === 'swipe' ? 'swipe' : 'questions', flow_version: flowVersion() }),
 
   // Income mode — `surface` is where the change was made ('onboarding' | 'profile' | 'catch_up_card').
   incomeModeChanged: (props: { from: string; to: string; surface: string }) =>

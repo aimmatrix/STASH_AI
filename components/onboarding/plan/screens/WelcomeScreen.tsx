@@ -20,6 +20,7 @@ import { Text } from '../../../Text';
 import { PlanButton, PlanFooter } from '../ui/PlanFooter';
 import type { PlanGoal } from '../types';
 import { planStyles as p } from '../ui/planStyles';
+import { DevSwipeLink } from '../ui/DevSwipeLink';
 import { Rise, riseDelay } from '../ui/Rise';
 import { useReducedMotion } from '../ui/useReducedMotion';
 
@@ -45,6 +46,8 @@ export interface WelcomeScreenProps {
     onOpenLocale: () => void;
     onStart: (goal: PlanGoal) => void;
     onLogIn: () => void;
+    /** Development builds only: start the swipe variant for this run (ui/DevSwipeLink). */
+    onTrySwipe?: () => void;
 }
 
 export function WelcomeScreen({
@@ -52,6 +55,7 @@ export function WelcomeScreen({
     onOpenLocale,
     onStart,
     onLogIn,
+    onTrySwipe,
 }: WelcomeScreenProps) {
     const insets = useSafeAreaInsets();
     const reduceMotion = useReducedMotion();
@@ -121,6 +125,7 @@ export function WelcomeScreen({
             </ScrollView>
 
             <PlanFooter>
+                {onTrySwipe ? <DevSwipeLink onPress={onTrySwipe} /> : null}
                 <Pressable
                     ph-label="onboarding.welcome-login"
                     style={styles.loginRow}

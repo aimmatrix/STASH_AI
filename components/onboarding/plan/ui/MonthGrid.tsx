@@ -37,6 +37,8 @@ export interface MonthGridProps {
     /** YYYY-MM-DD. Highlighted, and the earliest selectable day. */
     today: string;
     onPick: (iso: string) => void;
+    /** YYYY-MM-DD. When given, later days are inert too (a date that must fall inside a period). */
+    max?: string;
     /** The payment sheet's grid is a touch shorter to fit beside its fields. */
     compact?: boolean;
 }
@@ -49,6 +51,7 @@ export function MonthGrid({
     selected,
     today,
     onPick,
+    max,
     compact = false,
 }: MonthGridProps) {
     const language = useSyncExternalStore(subscribeActiveLanguage, getActiveTranslationLanguage, getActiveTranslationLanguage);
@@ -97,7 +100,7 @@ export function MonthGrid({
                 ))}
                 {cells.map((cell, i) => {
                     if (!cell) return <View key={`pad-${String(i)}`} style={cellBox(compact)} />;
-                    const past = cell.iso < today;
+                    const past = cell.iso < today || (max !== undefined && cell.iso > max);
                     const isSelected = cell.iso === selected;
                     const isToday = cell.iso === today;
                     return (

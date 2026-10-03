@@ -1,0 +1,106 @@
+import type { PlanDraft, PlanPayment, SwipeAnswer } from '../../components/onboarding/plan/types';
+import { calendarDaysBetweenKeys } from '../../utils/calendarDays';
+import { translateUiString } from '../i18n/translationStore';
+import { addDaysIso } from './planMath';
+import { SWIPE_CARDS, paymentCount, withoutSwipeRows, type SwipeCard } from './swipeCards';
+import { STARTER_CATEGORIES, type StarterAmounts, type StarterCategory } from './planBudgetBuilder';
+
+export interface HabitCard extends Omit<SwipeCard, 'paymentKind'> { question: string; paymentKind?: PlanPayment['kind'] }
+const original = (id: string) => SWIPE_CARDS.find(card => card.id === id)!;
+export const HABIT_CARDS: readonly HabitCard[] = [
+    { ...original('going_out'), question: 'Do you eat out or order in?', line: 'Takeaways, cafés, nights out' },
+    { ...original('groceries'), question: 'Do you buy your own food?' },
+    { ...original('transport'), question: 'Do you pay to get around?', line: 'Bus, train or fuel' },
+    { id: 'subscriptions', emoji: '🎧', title: 'Subscriptions', line: 'Music, TV, the gym', question: 'Do you pay for apps or streaming?', pence: 1300, kind: 'payment', paymentKind: 'other' },
+    { ...original('bills'), question: 'Do you pay bills?', line: 'Energy, wifi, your phone' },
+    { ...original('rent'), question: 'Do you pay rent?', line: 'Your home or shared place' },
+];
+export const HABIT_SCREEN_ORDER = ['welcome', 'swipe', 'currency', 'money', 'date', 'reveal', 'save'] as const;
+export const HABIT_MAX_DAYS = 26 * 7;
+export const habitCount = (answers?: Record<string, SwipeAnswer>) => {
+    let index = 0;
+    while (index < HABIT_CARDS.length && answers?.[HABIT_CARDS[index].id]) index++;
+    return index;
+};
+export const isHabitDraft = (draft: Pick<PlanDraft, 'variant' | 'swipeVersion'>) => draft.variant === 'swipe' && draft.swipeVersion === 3;
+
+/** Spending is in whole currency units, matching the v3 sliders. */
+export function habitSpendDefault(monthlyPence: number, days: number): number {
+    return Math.round(monthlyPence * days / 3044);
+}
+export interface HabitRow {
+    card: HabitCard;
+    unit: number | null;
+    total: number;
+    count: number;
+    typical: number | null;
+}
+export function habitRows(draft: PlanDraft, today: string): HabitRow[] {
+    const days = Math.max(1, calendarDaysBetweenKeys(draft.swipeStartDate ?? today, draft.endDate));
+    const rows = HABIT_CARDS.filter(card => draft.swipeAnswers?.[card.id]?.yes).map(card => {
+        const typical = draft.currencyCode === 'GBP'
+            ? card.kind === 'payment' ? card.pence / 100 : habitSpendDefault(card.pence, days)
+            : null;
+        const unit = draft.swipeAnswers?.[card.id]?.amount ?? typical;
+        const count = card.kind === 'payment' ? paymentCount(days) : 1;
+        return { card, unit, count, typical, total: Math.round((unit ?? 0) * 100) * count / 100 };
+    });
+    const order = ['rent', 'bills', 'subscriptions', 'groceries', 'transport', 'going_out'];
+    return rows.sort((a, b) => order.indexOf(a.card.id) - order.indexOf(b.card.id));
+}
+
+/** No due dates are invented as user-confirmed dates. These are labelled estimates,
+ * reserved once per counted month. Statement evidence reduces only its calendar month;
+ * it is never used to project another payment. Legacy anchored drafts use the port. */
+export function syncHabitPayments(draft: PlanDraft, today: string): PlanPayment[] {
+    const start = draft.swipeStartDate ?? today;
+    const base = withoutSwipeRows(draft.payments);
+    const rows = [...base];
+    for (const row of habitRows(draft, today)) {
+        if (row.card.kind !== 'payment' || row.unit === null) continue;
+        for (let i = 0; i < row.count; i++) {
+            const [year, month] = start.split('-').map(Number);
+            const monthEnd = new Date(Date.UTC(year, month + i, 0)).toISOString().slice(0, 10);
+            const until = monthEnd < draft.endDate ? monthEnd : draft.endDate;
+            const found = base.filter(p => p.source === 'statement' && p.kind === row.card.paymentKind && p.due >= start && p.due <= draft.endDate && p.due.slice(0, 7) === until.slice(0, 7))
+                .reduce((sum, p) => sum + Math.round(p.amount * 100), 0);
+            const minor = Math.max(0, Math.round(row.unit * 100) - found);
+            if (!minor) continue;
+            rows.push({ id: `swipe-${row.card.id}-${i}`, name: `${translateUiString(row.card.title)} (${translateUiString('Estimate')})`,
+                amount: minor / 100, due: until, kind: row.card.paymentKind ?? 'other', source: 'manual' });
+        }
+    }
+    return rows.sort((a, b) => a.due.localeCompare(b.due));
+}
+export function habitCategoryBudget(draft: PlanDraft, today: string): StarterAmounts {
+    const amounts = Object.fromEntries(STARTER_CATEGORIES.map(({ category }) => [category, 0])) as StarterAmounts;
+    for (const row of habitRows(draft, today)) if (row.card.category && row.unit !== null) amounts[row.card.category as StarterCategory] += row.unit;
+    return amounts;
+}
+export function habitSliderMax(row: HabitRow): number {
+    if (row.card.kind === 'payment' && row.typical !== null) return row.card.pence / 100 * 3;
+    return Math.min(10_000_000, Math.max(50, (row.typical ?? row.unit ?? 1000) * 3));
+}
+
+/** Keep yes/no answers when changing date/currency. Only amounts tied to the old
+ * period/currency are cleared; an explicit monthly amount survives a date edit. */
+export function retuneHabits(draft: PlanDraft, changes: Partial<PlanDraft>): Partial<PlanDraft> {
+    const currencyChanged = changes.currencyCode !== undefined && changes.currencyCode !== draft.currencyCode;
+    const dateChanged = changes.endDate !== undefined && changes.endDate !== draft.endDate;
+    if (!currencyChanged && !dateChanged) return changes;
+    const answers = { ...draft.swipeAnswers };
+    for (const card of HABIT_CARDS) {
+        const answer = answers[card.id];
+        if (answer && (currencyChanged || card.kind === 'spending')) answers[card.id] = { yes: answer.yes };
+    }
+    return { ...changes, swipeAnswers: answers, ...(currencyChanged ? { currencyConfirmed: false } : {}) };
+}
+
+/** Six weeks at first; expands all the way to today + 182 days, not 26 weeks
+ * from this week's Monday (which would silently lose up to six valid dates). */
+export function habitCalendar(today: string, weeks: number): string[] {
+    const date = new Date(`${today}T12:00:00`);
+    const sinceMonday = (date.getDay() + 6) % 7;
+    const start = addDaysIso(today, -sinceMonday);
+    return Array.from({ length: Math.min(26, weeks) * 7 + sinceMonday + 1 }, (_, i) => addDaysIso(start, i));
+}

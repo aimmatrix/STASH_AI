@@ -76,7 +76,8 @@ export function PaymentSheet({
         if (!visible) return;
         setKind(editing?.kind ?? 'rent');
         setName(editing?.name ?? '');
-        setAmount(editing ? String(editing.amount) : '');
+        // A swipe-variant line that still needs its amount arrives as 0.
+        setAmount(editing && editing.amount > 0 ? String(editing.amount) : '');
         setDue(editing?.due ?? null);
         setTried(false);
         setCursor(monthOf(editing?.due ?? today));

@@ -18,7 +18,7 @@ import {
     type PlanResult,
 } from '../../components/onboarding/plan/types';
 
-const MS_PER_DAY = 86400000;
+import { calendarDaysBetweenKeys } from '../../utils/calendarDays';
 
 function parseLocalDate(iso: string): Date {
     return new Date(`${iso}T00:00:00`);
@@ -45,9 +45,7 @@ export function addDaysIso(iso: string, n: number): string {
 
 /** Whole calendar days from `a` to `b` (negative when b is before a). */
 export function daysBetweenIso(a: string, b: string): number {
-    const from = parseLocalDate(a);
-    const to = parseLocalDate(b);
-    return Math.round((to.getTime() - from.getTime()) / MS_PER_DAY);
+    return calendarDaysBetweenKeys(a, b);
 }
 
 /** "5 October" — day and month, no year, no leading zero. */

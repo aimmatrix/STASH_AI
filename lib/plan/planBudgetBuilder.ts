@@ -53,7 +53,12 @@ export function categoryTrackingLimits(amounts: StarterAmounts, payments: PlanPa
     if (!isStarterAmounts(amounts) || !Number.isFinite(days) || days <= 0) throw new Error('Invalid category budget');
     const periodAmounts: Record<string, number> = { ...amounts };
     for (const payment of payments) {
-        const canonical = payment.kind === 'rent' ? 'Housing' : canonicalizeBudgetCategory(payment.name);
+        // Generated estimate labels are localized. Stable card IDs, never
+        // translated display text, determine their persisted budget category.
+        const swipeCard = /^swipe-(rent|bills|subscriptions)-/.exec(payment.id)?.[1];
+        const swipeCategories: Record<string, string> = { rent: 'Housing', bills: 'Bills', subscriptions: 'Subscriptions' };
+        const canonical = swipeCard ? swipeCategories[swipeCard]
+            : payment.kind === 'rent' ? 'Housing' : canonicalizeBudgetCategory(payment.name);
         const category = canonical === 'Savings' ? 'Other' : canonical;
         periodAmounts[category] = (periodAmounts[category] ?? 0) + payment.amount;
     }

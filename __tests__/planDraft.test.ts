@@ -14,7 +14,7 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
 }));
 
 import { clearPlanDraft, emptyDraft, readPlanDraft, writePlanDraft } from '../lib/plan/planDraft';
-import { PLAN_DRAFT_KEY, type PlanSpend } from '../components/onboarding/plan/types';
+import { PLAN_DRAFT_KEY, PLAN_SCREEN_ORDER, type PlanSpend } from '../components/onboarding/plan/types';
 
 const defaults = {
     currencyCode: 'GBP',
@@ -278,5 +278,93 @@ describe('scanned rows still under review', () => {
         expect((await readPlanDraft())?.pendingSpendRows).toBeUndefined();
         mockMemoryStore.set(PLAN_DRAFT_KEY, JSON.stringify({ ...emptyDraft(defaults), pendingSpendRows: { evil: true } }));
         expect((await readPlanDraft())?.pendingSpendRows).toBeUndefined();
+    });
+});
+
+describe('swipe variant fields', () => {
+    const swipeDraft = () => ({
+        ...emptyDraft(defaults),
+        variant: 'swipe' as const,
+        screen: 'extras' as const,
+        swipeAnswers: { rent: { yes: true, amount: 529 }, groceries: { yes: false } },
+        swipeFor: { endDate: '2026-10-05', currencyCode: 'GBP' },
+    });
+
+    it('a swipe draft survives storage on both of its own screens', async () => {
+        for (const screen of ['swipe', 'extras', 'currency'] as const) {
+            await writePlanDraft({ ...swipeDraft(), screen });
+            expect(await readPlanDraft()).toMatchObject({
+                variant: 'swipe', screen,
+                swipeAnswers: { rent: { yes: true, amount: 529 }, groceries: { yes: false } },
+                swipeFor: { endDate: '2026-10-05', currencyCode: 'GBP' },
+            });
+        }
+    });
+
+    it('a chosen first due date and a given name survive storage; bad ones are dropped', async () => {
+        await writePlanDraft({
+            ...swipeDraft(),
+            swipeAnswers: { rent: { yes: true, amount: 529, first: '2026-09-20', name: 'Halls fee' }, bills: { yes: true, amount: 84, first: '2026-02-31' } },
+        });
+        expect((await readPlanDraft())?.swipeAnswers).toEqual({
+            rent: { yes: true, amount: 529, first: '2026-09-20', name: 'Halls fee' },
+            bills: { yes: true, amount: 84 },
+        });
+    });
+
+    it('a live draft has none of it', async () => {
+        await writePlanDraft(emptyDraft(defaults));
+        const read = await readPlanDraft();
+        expect(read?.variant).toBeUndefined();
+        expect(read?.swipeAnswers).toBeUndefined();
+        expect(read?.swipeFor).toBeUndefined();
+    });
+
+    it('the variant screens come after every live screen in the analytics order', () => {
+        expect(PLAN_SCREEN_ORDER.slice(0, 8)).toEqual(['welcome', 'money', 'date', 'spend', 'reveal', 'payments', 'budget', 'save']);
+        expect(PLAN_SCREEN_ORDER.slice(8)).toEqual(['swipe', 'extras', 'currency']);
+    });
+
+    it('resumes at the date step when the variant is not (or no longer) on', async () => {
+        await writePlanDraft({ ...swipeDraft(), variant: undefined });
+        const read = await readPlanDraft();
+        expect(read?.screen).toBe('date');
+        expect(read?.variant).toBeUndefined();
+    });
+
+    it('a bad answer or variant is dropped on its own, never a reason to lose the draft', async () => {
+        const dirty = {
+            ...swipeDraft(),
+            variant: 'other',
+            swipeAnswers: { rent: { yes: true, amount: -5 }, nope: { yes: true }, bills: 'x', transport: { yes: false } },
+            swipeFor: { endDate: 'not a date', currencyCode: 'GBP' },
+            balanceText: '800',
+        };
+        mockMemoryStore.set(PLAN_DRAFT_KEY, JSON.stringify(dirty));
+        const read = await readPlanDraft();
+        expect(read).not.toBeNull();
+        expect(read?.balanceText).toBe('800');
+        expect(read?.variant).toBeUndefined();
+        expect(read?.swipeAnswers).toEqual({ rent: { yes: true }, transport: { yes: false } });
+        expect(read?.swipeFor).toBeUndefined();
+        expect(read?.screen).toBe('date');
+    });
+});
+
+
+describe('v3 durable draft', () => {
+    const answers = Object.fromEntries(['going_out', 'groceries', 'transport', 'subscriptions', 'bills', 'rent'].map(id => [id, { yes: true, amount: 0 }]));
+    it('preserves all six answers, explicit zero, currency confirmation and start date', async () => {
+        await writePlanDraft({ ...emptyDraft(defaults), variant: 'swipe', swipeVersion: 3, screen: 'reveal', swipeAnswers: answers, currencyConfirmed: true, swipeStartDate: defaults.today });
+        expect(await readPlanDraft()).toMatchObject({ swipeVersion: 3, screen: 'reveal', swipeAnswers: answers, currencyConfirmed: true, swipeStartDate: defaults.today });
+    });
+    it('incomplete cards resume at the first unanswered card, never the save screen', async () => {
+        await writePlanDraft({ ...emptyDraft(defaults), variant: 'swipe', swipeVersion: 3, screen: 'save', swipeAnswers: { going_out: { yes: false }, subscriptions: { yes: true } } });
+        expect(await readPlanDraft()).toMatchObject({ screen: 'swipe', swipeAnswers: { going_out: { yes: false } } });
+        expect((await readPlanDraft())?.swipeAnswers?.subscriptions).toBeUndefined();
+    });
+    it('requires currency confirmation on resuming a downstream draft', async () => {
+        await writePlanDraft({ ...emptyDraft(defaults), variant: 'swipe', swipeVersion: 3, screen: 'save', swipeAnswers: answers });
+        expect((await readPlanDraft())?.screen).toBe('currency');
     });
 });
