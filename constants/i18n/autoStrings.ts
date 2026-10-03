@@ -55,6 +55,8 @@ import { SPLIT_PROOF_TRANSLATIONS } from './splitProofStrings';
 import { CREATOR_PROMO_TRANSLATIONS } from './creatorPromoStrings';
 import { REFERRAL_TRANSLATIONS } from './referralStrings';
 import { ONBOARDING_SPEND_TRANSLATIONS } from './onboardingSpendStrings';
+import { SWIPE_V3_TRANSLATIONS } from './onboardingSwipeV3Strings';
+import { ONBOARDING_SWIPE_TRANSLATIONS } from './onboardingSwipeStrings';
 import { SCAN_ACCESS_TRANSLATIONS } from './scanAccessStrings';
 import { REMINDER_TRANSLATIONS } from './reminderStrings';
 import { ONBOARDING_OFFER_TRANSLATIONS } from './onboardingOfferStrings';
@@ -248,6 +250,9 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // item.
     // Onboarding spend step, daily-number reveal and save copy (W2).
     Object.assign(table, ONBOARDING_SPEND_TRANSLATIONS[code]);
+    // Swipe variant of the plan onboarding (dormant behind the swipeOnboarding flag).
+    Object.assign(table, ONBOARDING_SWIPE_TRANSLATIONS[code]);
+    Object.assign(table, SWIPE_V3_TRANSLATIONS[code]);
     // Free screenshot scan line and the Pro screenshot link (W3).
     Object.assign(table, SCAN_ACCESS_TRANSLATIONS[code]);
     // Sign-up reminder step, reminder notification and settings screen (W4).

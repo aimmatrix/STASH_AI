@@ -49,3 +49,16 @@ export function dayNumberFromKey(key: string | null | undefined): number | null 
 export function dayKeyFromNumber(dayNum: number): string {
     return new Date(dayNum * MS_PER_DAY).toISOString().slice(0, 10);
 }
+
+/**
+ * Whole calendar days from one 'YYYY-MM-DD' key to another (negative if `to` is
+ * earlier). Exact in every time zone and across every clock change: both keys
+ * become UTC day numbers, so no local midnight, hour or ms is involved. NaN when
+ * either key is not a real calendar date, so a comparison against it is false
+ * rather than a guess. For plan/onboarding dates, which are stored as keys.
+ */
+export function calendarDaysBetweenKeys(from: string, to: string): number {
+    const a = dayNumberFromKey(from);
+    const b = dayNumberFromKey(to);
+    return a === null || b === null ? NaN : b - a;
+}

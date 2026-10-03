@@ -16,6 +16,8 @@ import { planDate } from '../plannedCashflows';
 import { isStarterAmounts } from './planBudgetBuilder';
 import { targetEndDate } from './planMath';
 import { MAX_PLAN_SPENDS, isValidPlanSpend } from './planSpend';
+import { sanitizeSwipeAnswers } from './swipeCards';
+import { HABIT_CARDS, habitCount } from './swipeV3';
 import { TXN_EXTERNAL_ID_PREFIX } from '../txnIdempotency';
 import type { ScannedTransaction } from '../scanParsing';
 
@@ -156,6 +158,38 @@ export async function readPlanDraft(): Promise<PlanDraft | null> {
                 typeof x === 'string' && x.startsWith(TXN_EXTERNAL_ID_PREFIX)))).slice(-MAX_SPEND_IDS_SENT)
             : [];
         parsed.autoSaveOnSignIn = parsed.autoSaveOnSignIn === true;
+        // Swipe variant. Anything unreadable falls back to the live flow's
+        // shape rather than nulling the draft, like the spend fields above.
+        parsed.variant = parsed.variant === 'swipe' ? 'swipe' : undefined;
+        parsed.swipeVersion = parsed.variant === 'swipe' && parsed.swipeVersion === 3 ? 3 : undefined;
+        parsed.currencyConfirmed = parsed.currencyConfirmed === true;
+        parsed.swipeStartDate = parsed.swipeStartDate && planDate(parsed.swipeStartDate) ? parsed.swipeStartDate : undefined;
+        const subscriptions = parsed.swipeAnswers?.subscriptions;
+        parsed.swipeAnswers = sanitizeSwipeAnswers(parsed.swipeAnswers);
+        if (parsed.swipeVersion === 3) {
+            if (subscriptions && typeof subscriptions.yes === 'boolean') {
+                parsed.swipeAnswers = { ...parsed.swipeAnswers, subscriptions: { yes: subscriptions.yes,
+                    ...(typeof subscriptions.amount === 'number' && Number.isFinite(subscriptions.amount) && subscriptions.amount >= 0 && subscriptions.amount <= 10_000_000 ? { amount: subscriptions.amount } : {}) } };
+            }
+            // Keep explicit zero edits: a free bill/category is valid.
+            const rawAnswers = (JSON.parse(raw) as PlanDraft).swipeAnswers;
+            for (const card of HABIT_CARDS) if (rawAnswers?.[card.id]?.amount === 0 && parsed.swipeAnswers?.[card.id]?.yes) parsed.swipeAnswers[card.id].amount = 0;
+            // Truncate noncontiguous answers so undo and resume always agree on the top card.
+            const count = habitCount(parsed.swipeAnswers);
+            parsed.swipeAnswers = Object.fromEntries(HABIT_CARDS.slice(0, count).map(card => [card.id, parsed.swipeAnswers![card.id]]));
+            if (['currency', 'money', 'date', 'reveal', 'save'].includes(parsed.screen) && count < HABIT_CARDS.length) parsed.screen = 'swipe';
+            if (['extras', 'budget', 'spend', 'payments'].includes(parsed.screen)) parsed.screen = count < HABIT_CARDS.length ? 'swipe' : 'reveal';
+            if (['money', 'date', 'reveal', 'save'].includes(parsed.screen) && !parsed.currencyConfirmed) parsed.screen = 'currency';
+        }
+        const swipeFor: unknown = parsed.swipeFor;
+        const forShape = swipeFor && typeof swipeFor === 'object' ? swipeFor as Record<string, unknown> : null;
+        parsed.swipeFor = parsed.swipeAnswers && forShape && typeof forShape.endDate === 'string' &&
+            planDate(forShape.endDate) && typeof forShape.currencyCode === 'string'
+            ? { endDate: forShape.endDate, currencyCode: forShape.currencyCode }
+            : undefined;
+        // The variant's screens mean nothing to the live flow (the flag was
+        // switched off, or the draft is damaged): resume at the date step.
+        if (parsed.variant !== 'swipe' && (parsed.screen === 'swipe' || parsed.screen === 'extras' || parsed.screen === 'currency')) parsed.screen = 'date';
         return parsed;
     } catch {
         return null;

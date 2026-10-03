@@ -21,6 +21,7 @@ import {
 } from '../../../../constants/designTokens';
 import { Pressable } from '../../../Pressable';
 import { Text } from '../../../Text';
+import { translateUiString } from '../../../../lib/i18n/translationStore';
 import { KeyboardDone } from './KeyboardDone';
 import { FIELD_GAP, FIELD_INSET } from './planStyles';
 
@@ -95,7 +96,7 @@ export function PlanButton({
             onPress={onPress}
             disabled={disabled}
             accessibilityRole="button"
-            accessibilityLabel={accessibilityLabel ?? title}
+            accessibilityLabel={accessibilityLabel ?? (rawTitle ? title : translateUiString(title))}
             accessibilityState={{ disabled }}
         >
             {spread ? (
@@ -131,7 +132,9 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
         gap: 8,
         width: '100%',
-        height: control.height,
+        minHeight: control.height,
+        paddingVertical: 12,
+        paddingHorizontal: 16,
         borderRadius: radius.control,
         borderWidth: 1,
         borderColor: 'transparent',
@@ -140,14 +143,14 @@ const styles = StyleSheet.create({
     buttonSpread: { justifyContent: 'space-between', paddingHorizontal: FIELD_INSET - 1 },
     spreadLead: { flexDirection: 'row', alignItems: 'center', gap: FIELD_GAP },
     buttonOff: { opacity: 0.45 },
-    label: { ...typeToken.button },
+    label: { ...typeToken.button, flexShrink: 1, textAlign: 'center' },
 });
 
 const variantStyles = StyleSheet.create({
     primary: { backgroundColor: accent.base },
     secondary: { backgroundColor: accent.wash, borderColor: border.accentStrong },
     grey: { backgroundColor: surface.subtle, borderColor: border.hairline },
-    quiet: { backgroundColor: 'transparent', height: 44 },
+    quiet: { backgroundColor: 'transparent', minHeight: 44 },
 });
 
 const labelStyles = StyleSheet.create({

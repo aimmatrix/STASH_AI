@@ -58,6 +58,18 @@ jest.mock('../lib/plan/statementScan', () => ({
     pickStatementFiles: jest.fn(async () => null),
     scanStatements: jest.fn(),
 }));
+// The swipe variant's deck: haptics and gestures only run natively.
+jest.mock('expo-haptics', () => ({
+    impactAsync: jest.fn(() => Promise.resolve()),
+    ImpactFeedbackStyle: { Light: 'light' },
+}));
+jest.mock('react-native-gesture-handler', () => {
+    const builder: object = new Proxy({}, { get: () => () => builder });
+    return { Gesture: { Pan: () => builder }, GestureDetector: ({ children }: { children: React.ReactNode }) => children };
+});
+// The swipe variant's flag (lib/featureFlags needs expo-constants, which this harness cannot load).
+let mockSwipeFlag = false;
+jest.mock('../lib/featureFlags', () => ({ isSwipeOnboardingEnabled: () => mockSwipeFlag }));
 const mockSavePlan = jest.fn();
 jest.mock('../lib/plan/planPersist', () => ({ savePlan: (...args: unknown[]) => mockSavePlan(...args) }));
 let mockSession: unknown = null;
@@ -104,8 +116,8 @@ function block(name: string): string {
 describe('PlanOnboardingFlow wiring', () => {
     it('counts screens from one effect keyed on the draft screen, never from goTo', () => {
         expect(block('goTo')).not.toMatch(/Analytics\./);
-        expect(source).toMatch(/Analytics\.onboardingStepViewed\(\{\s*step: s,\s*index: PLAN_SCREEN_ORDER\.indexOf\(s\)/);
-        expect(source).toMatch(/\}, \[draft\?\.screen\]\);/);
+        expect(source).toMatch(/Analytics\.onboardingStepViewed\(\{\s*step: s,\s*index: swipeV3 \? \(HABIT_SCREEN_ORDER/);
+        expect(source).toMatch(/\}, \[draft\?\.screen, swipeV3\]\);/);
         // Only the one call site: a second one would double-count.
         expect(source.match(/Analytics\.onboardingStepViewed\(/g)).toHaveLength(1);
     });
@@ -195,6 +207,7 @@ const PICKED = { kind: 'picked', images: [{ uri: 'file:///cache/a.jpg' }] };
 beforeEach(() => {
     jest.clearAllMocks();
     __resetPlanScreenTracking();
+    mockSwipeFlag = false;
     mockSession = null;
     mockPrepare.mockResolvedValue(true);
     mockPick.mockResolvedValue(PICKED);

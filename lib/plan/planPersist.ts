@@ -26,6 +26,8 @@ import { categoryBudgetTotal, categoryTrackingLimits, isStarterAmounts, suggestC
 import { computePlan, daysBetweenIso } from './planMath';
 import { planDate } from '../plannedCashflows';
 import { savePlanHomeToServer } from './planRecovery';
+import { swipeCategoryBudget } from './swipeCards';
+import { habitCategoryBudget, habitCount, habitRows, isHabitDraft, syncHabitPayments } from './swipeV3';
 import { MAX_PLAN_SPENDS, isValidPlanSpend, spendsTotal } from './planSpend';
 import { STATEMENT_SCAN_SOURCE } from '../transactionSource';
 import { TXN_EXTERNAL_ID_PREFIX, isDuplicateTxnInsertError } from '../txnIdempotency';
@@ -49,6 +51,12 @@ export async function savePlan(
 ): Promise<boolean> {
     try {
         const { today } = opts;
+        if (isHabitDraft(draft)) {
+            if (habitCount(draft.swipeAnswers) !== 6 || !draft.currencyConfirmed ||
+                habitRows(draft, today).some(row => row.unit === null || !Number.isFinite(row.unit) || row.unit < 0 || row.unit > 10_000_000) ||
+                daysBetweenIso(today, draft.endDate) > 182 || parseMoneyInput(draft.balanceText) < 0 || parseMoneyInput(draft.balanceText) > 10_000_000) throw new Error('plan_save_failed');
+            draft = { ...draft, payments: syncHabitPayments(draft, today), paymentsMode: 'added' };
+        }
         // Locale-aware: "1.234,56" is 1234.56, not 1. An unparseable non-empty
         // balance means the draft is corrupt — never flush a guessed wallet.
         const balance = parseMoneyInput(draft.balanceText);
@@ -82,13 +90,23 @@ export async function savePlan(
 
         const plan = computePlan({ today, balance, protectedAmount, endDate: draft.endDate,
             dateMode: draft.dateMode, payments: draft.payments, paymentsMode: draft.paymentsMode });
-        if (draft.buildBudget && plan.kind === 'estimate' && !draft.categoryBudget) throw new Error('budget_review_required');
-        if (draft.categoryBudget && (!isStarterAmounts(draft.categoryBudget) || plan.kind !== 'estimate' ||
-            Math.round(categoryBudgetTotal(draft.categoryBudget) * 100) !== Math.round((plan.left ?? 0) * 100))) {
+        // The swipe variant (lib/plan/swipeCards.ts) never builds a budget on
+        // screen: its category lines are whatever the user said yes to, so
+        // they are derived here, at the one place that writes them, and they
+        // do not have to add up to what is left (they are what the user
+        // plans to spend OUT of it; the hero is untouched). A shortfall has no
+        // per-category plan, as in the live flow.
+        const swipe = draft.variant === 'swipe';
+        const categoryBudget = swipe
+            ? (plan.kind === 'estimate' ? isHabitDraft(draft) ? habitCategoryBudget(draft, today) : swipeCategoryBudget(draft) : undefined)
+            : draft.categoryBudget;
+        if (draft.buildBudget && plan.kind === 'estimate' && !categoryBudget) throw new Error('budget_review_required');
+        if (categoryBudget && (!isStarterAmounts(categoryBudget) || plan.kind !== 'estimate' ||
+            (!swipe && Math.round(categoryBudgetTotal(categoryBudget) * 100) !== Math.round((plan.left ?? 0) * 100)))) {
             throw new Error('budget_review_required');
         }
-        const categoryLimits = categoryTrackingLimits(draft.categoryBudget ?? suggestCategoryBudget(0),
-            draft.categoryBudget && draft.paymentsMode === 'added' ? plan.paymentsInPeriod : [], days);
+        const categoryLimits = categoryTrackingLimits(categoryBudget ?? suggestCategoryBudget(0),
+            categoryBudget && draft.paymentsMode === 'added' ? plan.paymentsInPeriod : [], days);
         const monthlyBudget = Object.values(categoryLimits).reduce((sum, amount) => sum + Math.round(amount * 100), 0) / 100;
 
         // ── Double-flush guard ────────────────────────────────────────────
@@ -106,12 +124,10 @@ export async function savePlan(
             return false;
         }
 
-        // transactions.user_id FKs profiles(id); the auto-create trigger may
-        // not have fired yet. ON CONFLICT DO NOTHING.
-        const { error: ensureProfileError } = await supabase
-            .from('profiles')
-            .upsert({ id: userId }, { onConflict: 'id', ignoreDuplicates: true });
-        if (ensureProfileError) throw ensureProfileError;
+        // Auth owns profile creation. Never client-upsert profiles: that would
+        // re-run profile insert logic. If creation has not settled, preserve the
+        // draft and let the existing save error offer a retry.
+        if (!existing) throw new Error('plan_save_failed');
 
         // ── Starting balance ──────────────────────────────────────────────
         // MUST run before the profile update (the insert trigger sets the

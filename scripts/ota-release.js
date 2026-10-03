@@ -10,6 +10,8 @@ const { deriveRequiredPublicNames, findMissingInlinedVars, OPTIONAL_NAMES } = re
 const ROOT = path.resolve(__dirname, '..');
 const RECEIPT = 'ota-verified.json';
 const CONFIG_NAMES = ['POSTHOG_PROJECT_TOKEN', 'POSTHOG_HOST', 'APPSFLYER_DEV_KEY', 'APPSFLYER_APP_ID'];
+// Optional config values still affect the resolved manifest and must be sealed.
+const OPTIONAL_CONFIG_NAMES = ['STASH_SWIPE_ONBOARDING'];
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 const quote = (value) => `'${String(value).replace(/'/g, "'\\''")}'`;
 const envCommand = (args) => ['node', 'scripts/ota-release.js', ...args]
@@ -82,7 +84,7 @@ function configurationHash(env) {
   }
   plugins('plugins');
   const config = files.sort().map(f => [f, hash(fs.readFileSync(path.join(ROOT, f)))]);
-  const names = [...new Set([...deriveRequiredPublicNames(), ...CONFIG_NAMES])].sort();
+  const names = [...new Set([...deriveRequiredPublicNames(), ...CONFIG_NAMES, ...OPTIONAL_CONFIG_NAMES])].sort();
   return hash(JSON.stringify({ config, env: names.map(n => [n, env[n] || '']) }));
 }
 
@@ -121,7 +123,7 @@ function main(args = process.argv.slice(2)) {
     // Do not let a local .env or inherited shell hide missing EAS client values.
     const env = { ...process.env, EXPO_NO_DOTENV: '1' };
     for (const name of Object.keys(env)) {
-      if (name.startsWith('EXPO_PUBLIC_') || CONFIG_NAMES.includes(name)) delete env[name];
+      if (name.startsWith('EXPO_PUBLIC_') || CONFIG_NAMES.includes(name) || OPTIONAL_CONFIG_NAMES.includes(name)) delete env[name];
     }
     run('eas', ['env:exec', 'production',
       envCommand([`_${action}`, ...rest]), '--non-interactive'], env);

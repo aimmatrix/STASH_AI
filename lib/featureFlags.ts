@@ -85,6 +85,10 @@ interface FeatureFlags {
      *  keep what they set up. Deletion waits for ≥300 MAU / 8 weeks of
      *  feature-stamped events. */
     unprovenNav: boolean;
+    /** Six-habit swipe onboarding for fresh drafts. Default on; bake
+     * STASH_SWIPE_ONBOARDING=0 for a Questions rollback. Existing drafts
+     * always resume their recorded variant. */
+    swipeOnboarding: boolean;
 }
 
 const DEFAULT_FLAGS: FeatureFlags = {
@@ -98,6 +102,7 @@ const DEFAULT_FLAGS: FeatureFlags = {
     giveaway: false,
     offThesisFeatures: false,
     unprovenNav: false,
+    swipeOnboarding: true,
 };
 
 function readRaw(): Partial<FeatureFlags> {
@@ -123,6 +128,8 @@ function resolve(): FeatureFlags {
         offThesisFeatures:
             typeof raw.offThesisFeatures === 'boolean' ? raw.offThesisFeatures : DEFAULT_FLAGS.offThesisFeatures,
         unprovenNav: typeof raw.unprovenNav === 'boolean' ? raw.unprovenNav : DEFAULT_FLAGS.unprovenNav,
+        swipeOnboarding:
+            typeof raw.swipeOnboarding === 'boolean' ? raw.swipeOnboarding : DEFAULT_FLAGS.swipeOnboarding,
     };
 }
 
@@ -193,4 +200,11 @@ export function areOffThesisFeaturesEnabled(): boolean {
 }
 export function isUnprovenNavEnabled(): boolean {
     return FLAGS.unprovenNav;
+}
+
+// Swipe is the default. STASH_SWIPE_ONBOARDING=0 restores Questions for fresh drafts.
+// Compatible with bundles configured with
+// STASH_SWIPE_ONBOARDING=1; no __DEV__ force-on (see the flag's comment).
+export function isSwipeOnboardingEnabled(): boolean {
+    return FLAGS.swipeOnboarding;
 }
