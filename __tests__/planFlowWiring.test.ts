@@ -35,6 +35,8 @@ import type { ScannedTransaction } from '../lib/scanParsing';
 
 const mockRead = jest.fn();
 const mockWrite = jest.fn(async (_draft: unknown) => {});
+// The Welcome (imported by the flow) paints a gradient; expo-linear-gradient cannot load in this harness.
+jest.mock('expo-linear-gradient', () => ({ LinearGradient: jest.requireActual('react-native').View }));
 jest.mock('../lib/plan/planDraft', () => ({
     ...jest.requireActual('../lib/plan/planDraft'),
     readPlanDraft: () => mockRead(),

@@ -63,6 +63,8 @@ jest.mock('../lib/supabase', () => ({
 }));
 jest.mock('../lib/referral', () => ({ getPendingReferralCode: async () => null, capturePendingReferralCode: jest.fn() }));
 jest.mock('../components/CreatorPromoCard', () => ({ CreatorPromoCard: () => null }));
+// The Welcome (imported by the flow) paints a gradient; expo-linear-gradient cannot load in this harness.
+jest.mock('expo-linear-gradient', () => ({ LinearGradient: jest.requireActual('react-native').View }));
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 jest.mock('expo-apple-authentication', () => ({
     AppleAuthenticationButton: () => null,
