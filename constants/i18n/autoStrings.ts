@@ -57,6 +57,7 @@ import { REFERRAL_TRANSLATIONS } from './referralStrings';
 import { ONBOARDING_SPEND_TRANSLATIONS } from './onboardingSpendStrings';
 import { SWIPE_V3_TRANSLATIONS } from './onboardingSwipeV3Strings';
 import { ONBOARDING_SWIPE_TRANSLATIONS } from './onboardingSwipeStrings';
+import { ONBOARDING_WELCOME_TRANSLATIONS } from './onboardingWelcomeStrings';
 import { SCAN_ACCESS_TRANSLATIONS } from './scanAccessStrings';
 import { REMINDER_TRANSLATIONS } from './reminderStrings';
 import { ONBOARDING_OFFER_TRANSLATIONS } from './onboardingOfferStrings';
@@ -252,6 +253,8 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // Swipe variant of the plan onboarding (dormant behind the swipeOnboarding flag).
     Object.assign(table, ONBOARDING_SWIPE_TRANSLATIONS[code]);
     Object.assign(table, SWIPE_V3_TRANSLATIONS[code]);
+    // The polished plan-onboarding Welcome (goal pager).
+    Object.assign(table, ONBOARDING_WELCOME_TRANSLATIONS[code]);
     // Free screenshot scan line and the Pro screenshot link (W3).
     Object.assign(table, SCAN_ACCESS_TRANSLATIONS[code]);
     // Sign-up reminder step, reminder notification and settings screen (W4).
