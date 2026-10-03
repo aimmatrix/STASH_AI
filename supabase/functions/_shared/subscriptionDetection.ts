@@ -140,12 +140,20 @@ export interface RecurringClassification {
     frequency: Cadence;
 }
 
+/** Shared spending-category gate for deterministic and model-claimed subscriptions. */
+function isExcludedSubscriptionCategory(name: string, category?: string | null): boolean {
+    // Known products and a discretionary brand's named membership skip the gate.
+    if (category == null || isMembershipProduct(name) || SUBSCRIPTION_KEYWORDS.test(name)) return false;
+    if (NON_SUBSCRIPTION_CATEGORIES.has(category)) return true;
+    // Brands missed by the categoriser still need an explicit membership name.
+    return category === 'Other' && isDiscretionaryMerchant(name);
+}
+
 /**
  * Classify one merchant's charges as subscription / not.
  *
- * `category` is the statement category the row was already filed under. Only the
- * deterministic CSV path passes it; the Gemini backstop (shouldKeepAiSubscription)
- * passes none, so its behaviour is unchanged.
+ * `category` is the statement category the row was already filed under. Both the
+ * deterministic CSV path and Gemini backstop pass it to the shared category gate.
  *
  * Four tiers, in order:
  * - Category gate (when a category is given): housing, groceries/coffee/takeaway,
@@ -172,19 +180,7 @@ export function classifyRecurringMerchant(
     const amounts = rows.map((row) => Math.abs(row.amount));
     const frequency = detectFrequency(dates);
 
-    // The category is only passed by the deterministic statement path. A
-    // discretionary brand's own membership product skips the gate and is judged
-    // on price and cadence below; so is a name that names a known subscription
-    // product (Audible, Netflix, "membership") - it is never gated.
-    if (category != null && !isMembershipProduct(name) && !SUBSCRIPTION_KEYWORDS.test(name)) {
-        if (NON_SUBSCRIPTION_CATEGORIES.has(category)) return { isSubscription: false, frequency };
-        // Discretionary brands the categoriser had no Food/Shopping rule for
-        // (Papa John's, Vinted, kebab shops) land in Other. With no membership
-        // word in the name, two matching prices are a habit, not a membership.
-        // A discretionary brand filed as a bill (Tesco Mobile, Tesco Insurance
-        // → Bills) still goes on to the membership-signature tier unchanged.
-        if (category === 'Other' && isDiscretionaryMerchant(name)) return { isSubscription: false, frequency };
-    }
+    if (isExcludedSubscriptionCategory(name, category)) return { isSubscription: false, frequency };
 
     if (isDiscretionaryMerchant(name)) {
         const isSubscription = rows.length >= 2 &&
@@ -216,15 +212,21 @@ export function classifyRecurringMerchant(
  * `matchedRows` are the statement rows we matched to the claimed name (null
  * when the run had no parsed rows to match against, i.e. PDF-only).
  *
- * Deliberately narrow: only discretionary-named claims are second-guessed —
+ * Apply the same spending-category gate as the CSV classifier first. After that,
+ * only discretionary-named claims are second-guessed —
  * for those, either the real rows prove a membership signature, or the claim
  * is dropped (including the no-rows case: a bare "Deliveroo" from a PDF run is
  * far more likely repeated orders than an unlabelled membership). Everything
  * else passes through, so a legitimate "Netflix" is never lost to a fuzzy
  * row-match pulling in unrelated charges.
  */
-export function shouldKeepAiSubscription(name: string, matchedRows: ChargeRow[] | null): boolean {
+export function shouldKeepAiSubscription(
+    name: string,
+    matchedRows: ChargeRow[] | null,
+    category?: string | null,
+): boolean {
+    if (isExcludedSubscriptionCategory(name, category)) return false;
     if (!isDiscretionaryMerchant(name)) return true;
     if (!matchedRows || matchedRows.length === 0) return false;
-    return classifyRecurringMerchant(name, matchedRows).isSubscription;
+    return classifyRecurringMerchant(name, matchedRows, category).isSubscription;
 }

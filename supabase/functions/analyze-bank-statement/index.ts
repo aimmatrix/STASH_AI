@@ -2127,7 +2127,9 @@ ${readableText ? `\nTRANSACTION DATA:\n${readableText.slice(0, 4000)}` : ''}`;
         };
 
         // ── 6b0. Drop model-claimed "subscriptions" that are really repeated
-        // one-off spending (Deliveroo orders, Uber rides, supermarket shops).
+        // spending (rent, travel, groceries, retail, savings and repeat orders).
+        // Reuse the CSV category gate, inferring missing categories with the
+        // same merchant categoriser used when parsing CSV rows.
         // The prompt already forbids these; this is the server-side backstop.
         // A discretionary-named claim survives only when the parsed statement
         // rows show a genuine membership signature (fixed price, clean cycle) —
@@ -2136,10 +2138,14 @@ ${readableText ? `\nTRANSACTION DATA:\n${readableText.slice(0, 4000)}` : ''}`;
             const before = analysis.subscriptions.length;
             analysis.subscriptions = analysis.subscriptions.filter((sub: Record<string, unknown>) => {
                 const name = String(sub?.name ?? '');
+                const merchantRows = findMerchantRows(name);
                 const matchedRows: ChargeRow[] | null = parsedTransactions.length > 0
-                    ? (findMerchantRows(name) ?? [])
+                    ? (merchantRows ?? [])
                     : null;
-                return shouldKeepAiSubscription(name, matchedRows);
+                const category = merchantRows?.[0]?.category?.trim()
+                    || String(sub?.category ?? '').trim()
+                    || categorizeMerchant(name, -Math.abs(Number(sub?.amount) || 0));
+                return shouldKeepAiSubscription(name, matchedRows, category);
             });
             if (analysis.subscriptions.length < before) {
                 console.log('[analyze-bank-statement] dropped repeated-spending claims from subscriptions', {
