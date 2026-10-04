@@ -850,10 +850,11 @@ html.js img.is-loaded { opacity: 1; }
             Download on the App Store
             <span class="btn-orb" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 14 14" fill="none"><path d="M3 11L11 3M11 3H4.5M11 3V9.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
           </a>
+          <a href="https://play.google.com/store/apps/details?id=com.ammadd04.stashai" rel="noopener" class="btn btn-ghost" id="hero-play-btn">Get it on Google Play</a>
           <a href="#demo" class="btn btn-ghost">How long will yours last?</a>
         </div>
         <div class="hero-meta" data-reveal style="--d:320ms">
-          <span><i aria-hidden="true"></i>Free on the App Store</span>
+          <span><i aria-hidden="true"></i>Free on iPhone and Android</span>
           <span><i aria-hidden="true"></i>UK-built</span>
           <span><i aria-hidden="true"></i>EU-hosted</span>
         </div>
@@ -1590,7 +1591,7 @@ html.js img.is-loaded { opacity: 1; }
   // every generic App-Store CTA's href, and reword its own text (never the
   // SVG icon) from "on the App Store" to "on Google Play". The About section
   // also has its own always-visible Play ghost button, so on Android that one
-  // becomes a duplicate of the (now Play-pointing) primary CTA and is hidden.
+  // (and the hero's) becomes a duplicate of the (now Play-pointing) primary CTA and is hidden.
   var APP_STORE_URL = 'https://apps.apple.com/app/id6760971684';
   var PLAY_URL = 'https://play.google.com/store/apps/details?id=com.ammadd04.stashai';
   if (!/Android/i.test(navigator.userAgent || '')) return;
@@ -1605,8 +1606,10 @@ html.js img.is-loaded { opacity: 1; }
       }
     }
   }
-  var aboutPlayBtn = document.getElementById('about-play-btn');
-  if (aboutPlayBtn) aboutPlayBtn.style.display = 'none';
+  ['about-play-btn', 'hero-play-btn'].forEach(function (id) {
+    var el = document.getElementById(id);
+    if (el) el.style.display = 'none';
+  });
 })();
 </script>
 </body>
