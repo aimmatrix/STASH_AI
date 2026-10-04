@@ -81,6 +81,24 @@ describe('loadOnboardingOffer', () => {
         expect(loaded?.regular).toMatchObject({ kind: 'regular', price: '£6.99', trialDays: 7 });
     });
 
+    it('carries the store paid first month for an eligible regular monthly only', async () => {
+        const { freeTrialDays } = jest.requireMock('../lib/trialEligibility') as { freeTrialDays: jest.Mock };
+        freeTrialDays.mockReturnValue(null);
+        const paidMonthly = {
+            identifier: '$rc_m', packageType: 'MONTHLY',
+            product: {
+                identifier: 'stash_ai_pro_monthly', price: 6.99, priceString: '£6.99', subscriptionPeriod: 'P1M',
+                introPrice: { price: 3.99, priceString: '£3.99', cycles: 1, periodUnit: 'MONTH', periodNumberOfUnits: 1 },
+            },
+        } as unknown as PurchasesPackage;
+        (getOfferingWithStudentPackages as jest.Mock).mockResolvedValue({ availablePackages: [paidMonthly, STUDENT_MONTHLY] });
+        (getStudentStatus as jest.Mock).mockResolvedValue(status());
+        const loaded = await loadOnboardingOffer();
+        expect(loaded?.regular?.paidIntro).toEqual({ introPriceString: '£3.99', regularPriceString: '£6.99' });
+        expect(loaded?.student?.paidIntro ?? null).toBeNull();
+        freeTrialDays.mockReturnValue(7);
+    });
+
     it('treats a failed status read as student pricing off', async () => {
         (getOfferingWithStudentPackages as jest.Mock).mockResolvedValue({ availablePackages: CATALOGUE });
         (getStudentStatus as jest.Mock).mockRejectedValue(new Error('offline'));

@@ -21,8 +21,8 @@ import { accent, surface } from '../../constants/designTokens';
 import { useAuth } from '../../context/AuthContext';
 import { useProStatus } from '../../context/ProStatusContext';
 import { Analytics } from '../../lib/analytics';
-import { formatIsolatedAmount } from '../../lib/currencyBidi';
-import { translateUiString } from '../../lib/i18n/translationStore';
+import { formatIsolatedAmount, isolateName } from '../../lib/currencyBidi';
+import { fillTokens, translateUiString } from '../../lib/i18n/translationStore';
 import { scheduleTrialEndingReminder } from '../../lib/notificationService';
 import {
     loadOnboardingOffer,
@@ -235,11 +235,21 @@ export function OfferStep({ planSaved, onFinish }: OfferStepProps) {
     const price = formatIsolatedAmount('', offer.price);
     const days = offer.trialDays;
     const trial = days !== null && days > 0;
+    // Paid first month on the regular monthly plan: say what is charged today
+    // and what renews, as the paywall does (lib/introOffer.ts).
+    const intro = !trial && offer.kind === 'regular' ? offer.paidIntro ?? null : null;
     const startLabel = trial
         ? (days === 7 ? translateUiString('Start my free week') : tf('Start {days}-day free trial', { '{days}': String(days) }))
-        : tf('Subscribe for {price} a month', { '{price}': price });
+        : intro
+            ? fillTokens(translateUiString('Start for {price}'), { '{price}': isolateName(intro.introPriceString) })
+            : tf('Subscribe for {price} a month', { '{price}': price });
     const cancelLine = Platform.OS === 'android' ? 'Cancel any time in Google Play.' : 'Cancel any time in App Store settings.';
-    const priceLine = !trial
+    const priceLine = intro
+        ? fillTokens(translateUiString('{first} for the first month, then {price} a month.'), {
+            '{first}': isolateName(intro.introPriceString),
+            '{price}': isolateName(intro.regularPriceString),
+        })
+        : !trial
         ? tf('{price} per month', { '{price}': price })
         : offer.kind === 'student'
             ? tf('Then {price} a month. That’s the student price.', { '{price}': price })
