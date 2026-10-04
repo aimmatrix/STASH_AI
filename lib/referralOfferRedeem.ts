@@ -3,6 +3,7 @@
 // What happens after the user returns from the App Store offer-code sheet.
 // Kept apart from lib/referralOffer.ts so lib/referral.ts stays light.
 
+import Purchases from 'react-native-purchases';
 import { Analytics } from './analytics';
 import { scheduleTrialEndingReminder } from './notificationService';
 import { emitProWelcome } from './proWelcome';
@@ -19,6 +20,8 @@ const ENTITLEMENT_ID = 'stash_ai_pro';
  */
 export async function finishOfferCodeRedemption(): Promise<boolean> {
     try {
+        // forceSync only syncs the profile; drop RevenueCat's cached customer info so an externally redeemed code is seen.
+        try { await Purchases.invalidateCustomerInfoCache(); } catch { /* best-effort */ }
         const status = await getSubscriptionStatus({ forceSync: true });
         if (!status.isPro) return false;
         const ent = (status.customerInfo?.entitlements?.active as Record<string, { periodType?: string; expirationDate?: string | null }> | undefined)
