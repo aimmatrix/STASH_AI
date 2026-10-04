@@ -11,7 +11,7 @@ import {
 } from '../../lib/referral';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { ReferralGrantedModal } from './ReferralGrantedModal';
-import { finishOfferCodeRedemption } from '../../lib/referralOfferRedeem';
+import { watchOfferCodeRedemption } from '../../lib/referralOfferRedeem';
 import { useProStatus } from '../../context/ProStatusContext';
 
 function failureMessage(reason: ReferralFailureReason): string {
@@ -51,12 +51,17 @@ export function ReferralGrantedHost() {
     }, [dismissGrant, openPaywall]);
 
     // iOS: the free week is redeemed in Apple's sheet outside the app. When the
-    // user comes back, re-read the subscription and run the same follow-ups a
-    // paywall purchase does (trial reminder, Pro welcome). A user who was
-    // already Pro is not celebrated.
+    // user comes back, re-check the subscription on a bounded schedule and run
+    // the same follow-ups a paywall purchase does (trial reminder, Pro welcome).
+    // A user who was already Pro is not celebrated.
     const awaitingRedeem = useRef(false);
     const wasProAtOpen = useRef(false);
+    const cancelWatch = useRef<(() => void) | null>(null);
+    const refreshRef = useRef(refreshProStatus);
+    refreshRef.current = refreshProStatus;
     const offerCodeOpened = useCallback(() => {
+        cancelWatch.current?.();
+        cancelWatch.current = null;
         awaitingRedeem.current = true;
         wasProAtOpen.current = viewerIsPro;
         dismissGrant();
@@ -65,17 +70,17 @@ export function ReferralGrantedHost() {
     useEffect(() => {
         const sub = AppState.addEventListener('change', (state) => {
             if (state !== 'active' || !awaitingRedeem.current) return;
-            const check = async () => {
-                refreshProStatus();
-                if (wasProAtOpen.current) { awaitingRedeem.current = false; return; }
-                if (await finishOfferCodeRedemption()) awaitingRedeem.current = false;
-            };
-            void check();
-            // Apple can take a few seconds to hand the new receipt to RevenueCat.
-            setTimeout(() => { if (awaitingRedeem.current) void check(); }, 4000);
+            awaitingRedeem.current = false;
+            if (wasProAtOpen.current) { refreshRef.current(); return; }
+            cancelWatch.current?.();
+            cancelWatch.current = watchOfferCodeRedemption(() => refreshRef.current());
         });
-        return () => sub.remove();
-    }, [refreshProStatus]);
+        return () => {
+            sub.remove();
+            cancelWatch.current?.();
+            cancelWatch.current = null;
+        };
+    }, []);
 
     useEffect(() => {
         let alive = true;

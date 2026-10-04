@@ -2,12 +2,6 @@ jest.mock('expo-router', () => ({ router: { push: jest.fn() }, usePathname: () =
 jest.mock('../lib/studentVerification', () => ({
     getStudentStatus: jest.fn().mockResolvedValue({ eligible: false, pricingEnabled: false }),
 }));
-jest.mock('../lib/supabase', () => ({ supabase: {} }));
-let mockReferred = false;
-jest.mock('../lib/referralOffer', () => ({
-    ...jest.requireActual('../lib/referralOffer'),
-    isReferredUser: () => Promise.resolve(mockReferred),
-}));
 import React from 'react';
 import { Platform } from 'react-native';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
@@ -146,7 +140,6 @@ afterAll(() => setPlatform(realOS as 'ios' | 'android'));
 
 beforeEach(() => {
     jest.clearAllMocks();
-    mockReferred = false;
     mockEligibilityStatus = 2;
     mockPlayStudentOption = () => null;
     mockStudentStatus.mockResolvedValue({ eligible: false, pricingEnabled: false });
@@ -370,22 +363,10 @@ describe('ProPaywallModal — paid monthly intro', () => {
         expect(screen.queryByText(/for the first month/)).toBeNull();
     });
 
-    it('suppresses the paid first month for a referred iOS user, keeping the regular price disclosure', async () => {
+    it('shows the paid first month to a referred iOS user too: displayed terms match what Apple charges', async () => {
         setPlatform('ios');
-        mockReferred = true;
         mockGetCurrentOffering.mockResolvedValue({ identifier: 'default', availablePackages: [paidMonthly], metadata: {} });
-        const screen = render(<ProPaywallModal visible onClose={() => {}} trigger="upgrade" />);
-        expect(await screen.findByText('Subscribe for £6.99 a month')).toBeTruthy();
-        expect(screen.getByText('£6.99 per month')).toBeTruthy();
-        expect(screen.queryByText(/Start for/)).toBeNull();
-        expect(screen.queryByText(/for the first month/)).toBeNull();
-    });
-
-    it('still offers the paid first month to a non-referred iOS user', async () => {
-        setPlatform('ios');
-        mockReferred = false;
-        mockGetCurrentOffering.mockResolvedValue({ identifier: 'default', availablePackages: [paidMonthly], metadata: {} });
-        const screen = render(<ProPaywallModal visible onClose={() => {}} trigger="upgrade" />);
+        const screen = render(<ProPaywallModal visible onClose={() => {}} trigger="referral" />);
         expect(await screen.findByText(translateUiString('Start for {price}').replace('{price}', isolateName('£3.99')))).toBeTruthy();
     });
 
