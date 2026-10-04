@@ -1,6 +1,7 @@
 jest.mock('../lib/analytics', () => ({ Analytics: { freeTrialStarted: jest.fn() } }));
 jest.mock('../lib/notificationService', () => ({ scheduleTrialEndingReminder: jest.fn() }));
 jest.mock('../lib/proWelcome', () => ({ emitProWelcome: jest.fn() }));
+jest.mock('react-native-purchases', () => ({ __esModule: true, default: { invalidateCustomerInfoCache: jest.fn().mockResolvedValue(undefined) } }));
 jest.mock('../lib/subscription', () => ({ getSubscriptionStatus: jest.fn() }));
 
 import { Analytics } from '../lib/analytics';
