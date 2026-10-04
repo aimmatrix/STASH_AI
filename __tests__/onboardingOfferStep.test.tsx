@@ -37,6 +37,13 @@ jest.mock('../lib/studentVerification', () => ({
     studentVerificationAction: jest.fn(),
 }));
 
+jest.mock('../lib/supabase', () => ({ supabase: {} }));
+let mockReferred = false;
+jest.mock('../lib/referralOffer', () => ({
+    ...jest.requireActual('../lib/referralOffer'),
+    isReferredUser: () => Promise.resolve(mockReferred),
+}));
+
 import { OfferStep } from '../components/onboarding/OfferStep';
 import { stripIsolates } from '../lib/currencyBidi';
 import { Analytics } from '../lib/analytics';
@@ -86,6 +93,7 @@ beforeEach(() => {
         doNotFake: [...KEEP_REAL],
     });
     jest.clearAllMocks();
+    mockReferred = false;
     mockAuth.user = { id: 'u1', is_anonymous: false, email: 'sam@gmail.com' };
     (getSubscriptionStatus as jest.Mock).mockResolvedValue({ isPro: false });
     load.mockResolvedValue(catalogue());
@@ -210,6 +218,15 @@ describe('OfferStep, paid first month on the regular monthly', () => {
         expect(await findAllByText('£3.99 for the first month, then £6.99 a month.', N)).toHaveLength(2);
         expect(queryByText('Subscribe for £6.99 a month', N)).toBeNull();
         expect(queryByText('Everything in Pro, free')).toBeNull();
+    });
+
+    it('drops the paid first month for a referred iOS user and shows the regular price', async () => {
+        withIntro();
+        mockReferred = true;
+        const { findByText, queryByText } = await renderStep();
+        await findByText('Subscribe for £6.99 a month', N);
+        expect(queryByText('Start for £3.99', N)).toBeNull();
+        expect(queryByText('£3.99 for the first month, then £6.99 a month.', N)).toBeNull();
     });
 
     it('buys the monthly package from that button', async () => {

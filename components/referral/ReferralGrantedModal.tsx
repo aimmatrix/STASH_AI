@@ -1,17 +1,20 @@
 import { Gift, X } from 'lucide-react-native';
-import { StyleSheet, View } from 'react-native';
+import { Linking, Platform, StyleSheet, View } from 'react-native';
 import { ScreenOverlay } from '../ScreenOverlay';
 import { Pressable } from '../Pressable';
 import { Text } from '../Text';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import type { ReferralGrantedPayload } from '../../lib/referral';
+import { buildOfferCodeRedeemUrl, referralOfferEnabled } from '../../lib/referralOffer';
 
 interface Props {
     visible: boolean;
     payload: ReferralGrantedPayload | null;
     onDismiss: () => void;
-    /** Trial invitation only: open the paywall on the store free trial. */
+    /** Trial invitation only: open the paywall on the store free trial (Android, or iOS with no offer code). */
     onStartTrial?: () => void;
+    /** iOS trial invitation: the App Store redemption sheet was opened. */
+    onOfferCodeOpened?: () => void;
 }
 
 function formatProUntil(iso: string): string {
@@ -26,7 +29,7 @@ function formatProUntil(iso: string): string {
     }
 }
 
-export function ReferralGrantedModal({ visible, payload, onDismiss, onStartTrial }: Props) {
+export function ReferralGrantedModal({ visible, payload, onDismiss, onStartTrial, onOfferCodeOpened }: Props) {
     if (!payload) return null;
 
     // Since 2026-09-28 the referee's reward is the store free trial (card up
@@ -42,7 +45,15 @@ export function ReferralGrantedModal({ visible, payload, onDismiss, onStartTrial
             .replace('{days}', String(payload.trialDays))
         : translateUiString('Your friend gets their Pro days once you log your first expense.');
     const primaryLabel = isTrial ? translateUiString('Start my free week') : translateUiString('Awesome');
-    const onPrimary = isTrial && onStartTrial ? onStartTrial : onDismiss;
+    // iOS: the free week is an App Store offer code, redeemed in Apple's own
+    // sheet. Everywhere else (Android, or no code configured) it is the paywall.
+    const redeemUrl = isTrial && referralOfferEnabled(Platform.OS) ? buildOfferCodeRedeemUrl() : null;
+    const onPrimary = redeemUrl
+        ? () => {
+            onOfferCodeOpened?.();
+            Linking.openURL(redeemUrl).catch(() => { onStartTrial?.(); });
+        }
+        : isTrial && onStartTrial ? onStartTrial : onDismiss;
 
     return (
         <ScreenOverlay visible={visible} animationType="fade" onRequestClose={onDismiss}>

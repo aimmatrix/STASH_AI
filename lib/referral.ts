@@ -35,6 +35,7 @@ import { buildAddFriendLinks } from './shareProfile';
 import { notifySubscriptionsChanged } from './subscriptionEvents';
 import { translateUiString } from './i18n/translationStore';
 import { promptForUsername } from './usernamePrompt';
+import { markReferredUser } from './referralOffer';
 
 export const REFERRAL_REWARD_DAYS = 14;
 
@@ -328,6 +329,7 @@ export async function redeemPendingReferral(): Promise<void> {
       const trialDays = Number(row?.trial_days ?? REFERRAL_TRIAL_DAYS) || REFERRAL_TRIAL_DAYS;
       Analytics.referralRedeemed({ reward_days: 0, referrer_rewarded: false, source });
       setPersonProps({}, { acquisition_source: 'referral' });
+      await markReferredUser();
       await emitReferralGranted({ kind: 'trial', trialDays });
       return;
     }

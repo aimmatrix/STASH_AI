@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState, StyleSheet, View } from 'react-native';
 import { Text } from '../Text';
 import {
     consumeUnseenReferralFailure,
@@ -11,6 +11,7 @@ import {
 } from '../../lib/referral';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { ReferralGrantedModal } from './ReferralGrantedModal';
+import { finishOfferCodeRedemption } from '../../lib/referralOfferRedeem';
 import { useProStatus } from '../../context/ProStatusContext';
 
 function failureMessage(reason: ReferralFailureReason): string {
@@ -43,11 +44,38 @@ export function ReferralGrantedHost() {
         setGrantPayload(null);
     }, []);
 
-    const { openPaywall } = useProStatus();
+    const { openPaywall, refreshProStatus, viewerIsPro } = useProStatus();
     const startTrial = useCallback(() => {
         dismissGrant();
         openPaywall('referral');
     }, [dismissGrant, openPaywall]);
+
+    // iOS: the free week is redeemed in Apple's sheet outside the app. When the
+    // user comes back, re-read the subscription and run the same follow-ups a
+    // paywall purchase does (trial reminder, Pro welcome). A user who was
+    // already Pro is not celebrated.
+    const awaitingRedeem = useRef(false);
+    const wasProAtOpen = useRef(false);
+    const offerCodeOpened = useCallback(() => {
+        awaitingRedeem.current = true;
+        wasProAtOpen.current = viewerIsPro;
+        dismissGrant();
+    }, [dismissGrant, viewerIsPro]);
+
+    useEffect(() => {
+        const sub = AppState.addEventListener('change', (state) => {
+            if (state !== 'active' || !awaitingRedeem.current) return;
+            const check = async () => {
+                refreshProStatus();
+                if (wasProAtOpen.current) { awaitingRedeem.current = false; return; }
+                if (await finishOfferCodeRedemption()) awaitingRedeem.current = false;
+            };
+            void check();
+            // Apple can take a few seconds to hand the new receipt to RevenueCat.
+            setTimeout(() => { if (awaitingRedeem.current) void check(); }, 4000);
+        });
+        return () => sub.remove();
+    }, [refreshProStatus]);
 
     useEffect(() => {
         let alive = true;
@@ -90,6 +118,7 @@ export function ReferralGrantedHost() {
                 payload={grantPayload}
                 onDismiss={dismissGrant}
                 onStartTrial={startTrial}
+                onOfferCodeOpened={offerCodeOpened}
             />
             {failureBanner ? (
                 <View style={styles.failureBanner} pointerEvents="none">

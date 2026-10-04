@@ -64,6 +64,11 @@ jest.mock('../lib/notificationService', () => ({
 }));
 
 jest.mock('../lib/proWelcome', () => ({ emitProWelcome: jest.fn() }));
+jest.mock('../lib/supabase', () => ({ supabase: {} }));
+jest.mock('../lib/referralOffer', () => ({
+    ...jest.requireActual('../lib/referralOffer'),
+    isReferredUser: () => Promise.resolve(false),
+}));
 // The promo-end offer row has its own suite (promoOfferRow.test.tsx).
 jest.mock('../components/PromoOfferRow', () => ({ PromoOfferRow: () => null }));
 
