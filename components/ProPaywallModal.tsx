@@ -16,6 +16,7 @@ import { translateUiString } from '../lib/i18n/translationStore';
 import { accent, border, surface } from '../constants/designTokens';
 import { emitProWelcome } from '../lib/proWelcome';
 import { eligibleTrialProducts, freeTrialDays } from '../lib/trialEligibility';
+import { paidFirstMonthIntro } from '../lib/introOffer';
 
 // ─── Student plan detection ──────────────────────────────────────────────────
 // The student annual is an OPTIONAL extra product on the same offering, added
@@ -421,6 +422,10 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
 
     const isMonthly = !!selectedPkg && !isAnnualPeriod(selectedPkg) && !isLifetimeSelected;
     const trialDays = isLifetimeSelected ? null : freeTrialDays(selectedPkg, trialEligible);
+    // Paid first month (monthly only), read from the store product. Never on
+    // Family/Student/Lifetime, and only for a confirmed-eligible user.
+    const paidIntro = isMonthly && !isFamilySelected && !isStudentSelected
+        ? paidFirstMonthIntro(selectedPkg, trialEligible) : null;
     const ctaLabel = isLifetimeSelected
         ? translateUiString('Get Lifetime — Pay Once')
         : isFamilySelected
@@ -428,7 +433,9 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
         : isStudentSelected
         ? (trialDays ? `Start ${trialDays}-Day Free Trial` : translateUiString('Get the Student Plan'))
         : isMonthly
-            ? (trialDays ? `Start ${trialDays}-Day Free Trial` : 'Subscribe Monthly')
+            ? (paidIntro
+                ? translateUiString('Start for {price}').replace('{price}', paidIntro.introPriceString)
+                : trialDays ? `Start ${trialDays}-Day Free Trial` : 'Subscribe Monthly')
             : 'Get Annual — Best Value';
 
     return (
@@ -516,6 +523,8 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                                     const isLifetime = isLifetimePackage(p);
                                     const isSelected = selectedPkg?.product.identifier === p.product.identifier;
                                     const pkgTrialDays = isLifetime ? null : freeTrialDays(p, trialEligible);
+                                    const pkgPaidIntro = isLifetime || isAnnual || isStudent || isFamilyPackage(p)
+                                        ? null : paidFirstMonthIntro(p, trialEligible);
                                     return (
                                         <Pressable
                                             key={p.product.identifier}
@@ -572,6 +581,11 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                                             )}
                                             {!isLifetime && pkgTrialDays && (
                                                 <Text style={styles.planTrial}>{pkgTrialDays}-day free trial</Text>
+                                            )}
+                                            {pkgPaidIntro && (
+                                                <Text style={styles.planTrial}>
+                                                    {translateUiString('{price} for your first month').replace('{price}', pkgPaidIntro.introPriceString)}
+                                                </Text>
                                             )}
                                         </Pressable>
                                     );
@@ -657,8 +671,11 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                                 </Text>
                                 {selectedPkg ? (
                                     <Text style={styles.disclosurePrice}>
-                                        {`${selectedPkg.product.priceString} per ${isMonthly ? 'month' : 'year'}`}
-                                        {trialDays ? ` after ${trialDays}-day free trial` : ''}
+                                        {paidIntro
+                                            ? translateUiString('{intro} for the first month, then {price} per month')
+                                                .replace('{intro}', paidIntro.introPriceString)
+                                                .replace('{price}', paidIntro.regularPriceString)
+                                            : `${selectedPkg.product.priceString} per ${isMonthly ? 'month' : 'year'}${trialDays ? ` after ${trialDays}-day free trial` : ''}`}
                                     </Text>
                                 ) : null}
                                 <Text style={styles.disclosureBody}>
