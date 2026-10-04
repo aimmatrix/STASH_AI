@@ -17,6 +17,7 @@ import { accent, border, surface } from '../constants/designTokens';
 import { emitProWelcome } from '../lib/proWelcome';
 import { eligibleTrialProducts, freeTrialDays } from '../lib/trialEligibility';
 import { paidFirstMonthIntro } from '../lib/introOffer';
+import { isolateName } from '../lib/currencyBidi';
 
 // ─── Student plan detection ──────────────────────────────────────────────────
 // The student annual is an OPTIONAL extra product on the same offering, added
@@ -434,7 +435,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
         ? (trialDays ? `Start ${trialDays}-Day Free Trial` : translateUiString('Get the Student Plan'))
         : isMonthly
             ? (paidIntro
-                ? translateUiString('Start for {price}').replace('{price}', paidIntro.introPriceString)
+                ? translateUiString('Start for {price}').replace('{price}', isolateName(paidIntro.introPriceString))
                 : trialDays ? `Start ${trialDays}-Day Free Trial` : 'Subscribe Monthly')
             : 'Get Annual — Best Value';
 
@@ -584,7 +585,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                                             )}
                                             {pkgPaidIntro && (
                                                 <Text style={styles.planTrial}>
-                                                    {translateUiString('{price} for your first month').replace('{price}', pkgPaidIntro.introPriceString)}
+                                                    {translateUiString('{price} for your first month').replace('{price}', isolateName(pkgPaidIntro.introPriceString))}
                                                 </Text>
                                             )}
                                         </Pressable>
@@ -673,8 +674,8 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                                     <Text style={styles.disclosurePrice}>
                                         {paidIntro
                                             ? translateUiString('{intro} for the first month, then {price} per month')
-                                                .replace('{intro}', paidIntro.introPriceString)
-                                                .replace('{price}', paidIntro.regularPriceString)
+                                                .replace('{intro}', isolateName(paidIntro.introPriceString))
+                                                .replace('{price}', isolateName(paidIntro.regularPriceString))
                                             : `${selectedPkg.product.priceString} per ${isMonthly ? 'month' : 'year'}${trialDays ? ` after ${trialDays}-day free trial` : ''}`}
                                     </Text>
                                 ) : null}

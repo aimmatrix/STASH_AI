@@ -4,7 +4,7 @@ jest.mock('../lib/studentVerification', () => ({
 }));
 import React from 'react';
 import { Platform } from 'react-native';
-import { render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 
 // ProPaywallModal is the ONLY paywall (the RevenueCat-hosted one was removed on
 // 2026-09-07), and until 2026-09-19 it imported no Platform at all — so Android
@@ -31,11 +31,12 @@ jest.mock('react-native-safe-area-context', () => ({
     useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
 
+let mockEligibilityStatus = 2;
 jest.mock('react-native-purchases', () => ({
     __esModule: true,
     default: {
         checkTrialOrIntroductoryPriceEligibility: async (ids: string[]) =>
-            Object.fromEntries(ids.map(id => [id, { status: 2 }])),
+            Object.fromEntries(ids.map(id => [id, { status: mockEligibilityStatus }])),
     },
     INTRO_ELIGIBILITY_STATUS: { INTRO_ELIGIBILITY_STATUS_ELIGIBLE: 2 },
     PACKAGE_TYPE: { MONTHLY: 'MONTHLY', ANNUAL: 'ANNUAL', LIFETIME: 'LIFETIME', CUSTOM: 'CUSTOM' },
@@ -64,6 +65,9 @@ jest.mock('../lib/notificationService', () => ({ scheduleTrialEndingReminder: je
 jest.mock('../lib/proWelcome', () => ({ emitProWelcome: jest.fn() }));
 
 import { ProPaywallModal } from '../components/ProPaywallModal';
+import { isolateName } from '../lib/currencyBidi';
+import { setActiveTranslationLanguage, translateUiString } from '../lib/i18n/translationStore';
+import { purchasePackage } from '../lib/subscription';
 
 const monthly = {
     identifier: '$rc_monthly',
@@ -100,6 +104,8 @@ afterAll(() => setPlatform(realOS as 'ios' | 'android'));
 
 beforeEach(() => {
     jest.clearAllMocks();
+    mockEligibilityStatus = 2;
+    setActiveTranslationLanguage('en');
     mockGetCurrentOffering.mockResolvedValue({
         identifier: 'default',
         metadata: {},
@@ -146,5 +152,72 @@ describe('ProPaywallModal — annual trial badge', () => {
         // Both monthly and annual carry the 7-day trial, so both cards show it.
         const badges = await findAllByText('7-day free trial');
         expect(badges.length).toBeGreaterThanOrEqual(2);
+    });
+});
+
+
+const paidMonthly = {
+    ...monthly,
+    product: { ...monthly.product,
+        introPrice: { price: 3.99, priceString: '£3.99', cycles: 1, periodUnit: 'MONTH', periodNumberOfUnits: 1 },
+    },
+};
+
+describe('ProPaywallModal — paid monthly intro', () => {
+    afterEach(() => { act(() => setActiveTranslationLanguage('en')); });
+
+    it.each(['en', 'ar'] as const)('shows the store prices and renewal terms in %s', async (language) => {
+        setPlatform('ios');
+        setActiveTranslationLanguage(language);
+        mockGetCurrentOffering.mockResolvedValue({ identifier: 'default', availablePackages: [paidMonthly], metadata: {} });
+        const screen = render(<ProPaywallModal visible onClose={() => {}} trigger="upgrade" />);
+        const price = isolateName('£3.99');
+        const renewal = isolateName('£6.99');
+        expect(await screen.findByText(translateUiString('{price} for your first month').replace('{price}', price))).toBeTruthy();
+        expect(screen.getByText(translateUiString('Start for {price}').replace('{price}', price))).toBeTruthy();
+        expect(screen.getByText(translateUiString('{intro} for the first month, then {price} per month')
+            .replace('{intro}', price).replace('{price}', renewal))).toBeTruthy();
+        expect(screen.queryByText('7-day free trial')).toBeNull();
+        // Isolates protect both price tokens from surrounding Arabic prose.
+        expect([...price].map(c => c.codePointAt(0))).toEqual([0x2068, 0xa3, 0x33, 0x2e, 0x39, 0x39, 0x2069]);
+    });
+
+    it.each([0, 1, 3])('does not offer an intro to an ineligible or unknown purchaser (%s)', async (status) => {
+        setPlatform('ios');
+        mockEligibilityStatus = status;
+        mockGetCurrentOffering.mockResolvedValue({ identifier: 'default', availablePackages: [paidMonthly], metadata: {} });
+        const screen = render(<ProPaywallModal visible onClose={() => {}} trigger="upgrade" />);
+        expect(await screen.findByText('Subscribe Monthly')).toBeTruthy();
+        expect(screen.getByText('£6.99 per month')).toBeTruthy();
+        expect(screen.queryByText(/for your first month/)).toBeNull();
+    });
+
+    it('shows regular local pricing when that storefront has no intro', async () => {
+        setPlatform('ios');
+        mockGetCurrentOffering.mockResolvedValue({ identifier: 'default', metadata: {}, availablePackages: [
+            { ...monthly, product: { ...monthly.product, priceString: '€7.99', introPrice: null } },
+        ] });
+        const screen = render(<ProPaywallModal visible onClose={() => {}} trigger="upgrade" />);
+        expect(await screen.findByText('€7.99 per month')).toBeTruthy();
+        expect(screen.queryByText(/for your first month/)).toBeNull();
+    });
+
+    it('buys the Android package whose default option supplies the advertised price', async () => {
+        setPlatform('android');
+        const phase = (amount: number, formatted: string, recurrenceMode: number) => ({
+            billingPeriod: { unit: 'MONTH', value: 1 }, recurrenceMode, billingCycleCount: null,
+            price: { amountMicros: amount, formatted, currencyCode: 'GBP' },
+        });
+        const selected = { id: 'monthly:monthly-paid-intro-399', isBasePlan: false, tags: ['monthly-paid-intro'],
+            pricingPhases: [phase(3990000, '£3.99', 3), phase(6990000, '£6.99', 1)],
+        };
+        const pkg = { ...monthly, product: { ...monthly.product, introPrice: null, defaultOption: selected,
+            subscriptionOptions: [selected, { ...selected, id: 'developer-promo', tags: ['rc-ignore-offer'] }],
+        } };
+        mockGetCurrentOffering.mockResolvedValue({ identifier: 'default', availablePackages: [pkg], metadata: {} });
+        (purchasePackage as jest.Mock).mockResolvedValue({ success: false });
+        const screen = render(<ProPaywallModal visible onClose={() => {}} trigger="upgrade" />);
+        fireEvent.press(await screen.findByText(`Start for ${isolateName('£3.99')}`));
+        await waitFor(() => expect(purchasePackage).toHaveBeenCalledWith(pkg, null));
     });
 });
