@@ -179,6 +179,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Unlimited Atlas: ask anything about your money": "Atlas بلا حدود: اسأل أي شيء عن أموالك",
     "Runway history and where the money went": "سجل الـ Runway وأين ذهب المال",
     "Pay once. Yours for good.": "ادفع مرة واحدة. لك للأبد.",
+    // Paid first month intro — 2026-10-04
+    "Start for {price}": "ابدأ بـ {price}",
+    "{price} for your first month": "{price} لشهرك الأول",
+    "{intro} for the first month, then {price} per month": "{intro} للشهر الأول، ثم {price} شهريًا",
     "One payment. Nothing renews.": "دفعة واحدة. لا شيء يتجدد.",
     // Lifetime plan — 2026-09-07
     "Lifetime": "مدى الحياة",
@@ -3471,6 +3475,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Unlimited Atlas: ask anything about your money": "Atlas unbegrenzt: frag alles über dein Geld",
     "Runway history and where the money went": "Runway-Verlauf und wohin das Geld ging",
     "Pay once. Yours for good.": "Einmal zahlen. Für immer deins.",
+    // Paid first month intro — 2026-10-04
+    "Start for {price}": "Starten für {price}",
+    "{price} for your first month": "{price} für deinen ersten Monat",
+    "{intro} for the first month, then {price} per month": "{intro} für den ersten Monat, danach {price} pro Monat",
     "One payment. Nothing renews.": "Eine Zahlung. Nichts verlängert sich.",
     // Lifetime plan — 2026-09-07
     "Lifetime": "Lebenslang",
@@ -6768,6 +6776,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Unlimited Atlas: ask anything about your money": "Atlas en illimité : pose toutes tes questions d’argent",
     "Runway history and where the money went": "Historique de runway et où l’argent est passé",
     "Pay once. Yours for good.": "Paie une fois. À toi pour de bon.",
+    // Paid first month intro — 2026-10-04
+    "Start for {price}": "Commencer pour {price}",
+    "{price} for your first month": "{price} pour ton premier mois",
+    "{intro} for the first month, then {price} per month": "{intro} le premier mois, puis {price} par mois",
     "One payment. Nothing renews.": "Un seul paiement. Rien ne se renouvelle.",
     // Lifetime plan — 2026-09-07
     "Lifetime": "À vie",
@@ -10066,6 +10078,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Unlimited Atlas: ask anything about your money": "Atlas sin límites: pregunta lo que quieras sobre tu dinero",
     "Runway history and where the money went": "Historial de runway y adónde se fue el dinero",
     "Pay once. Yours for good.": "Paga una vez. Tuyo para siempre.",
+    // Paid first month intro — 2026-10-04
+    "Start for {price}": "Empezar por {price}",
+    "{price} for your first month": "{price} el primer mes",
+    "{intro} for the first month, then {price} per month": "{intro} el primer mes, luego {price} al mes",
     "One payment. Nothing renews.": "Un solo pago. Nada se renueva.",
     // Lifetime plan — 2026-09-07
     "Lifetime": "De por vida",
@@ -13364,6 +13380,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Unlimited Atlas: ask anything about your money": "Atlas illimitato: chiedi qualsiasi cosa sui tuoi soldi",
     "Runway history and where the money went": "Storico della runway e dove sono finiti i soldi",
     "Pay once. Yours for good.": "Paghi una volta. Tuo per sempre.",
+    // Paid first month intro — 2026-10-04
+    "Start for {price}": "Inizia a {price}",
+    "{price} for your first month": "{price} il primo mese",
+    "{intro} for the first month, then {price} per month": "{intro} il primo mese, poi {price} al mese",
     "One payment. Nothing renews.": "Un solo pagamento. Niente si rinnova.",
     // Lifetime plan — 2026-09-07
     "Lifetime": "A vita",
@@ -16661,6 +16681,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Unlimited Atlas: ask anything about your money": "Onbeperkt Atlas: vraag alles over je geld",
     "Runway history and where the money went": "Runway-geschiedenis en waar het geld heen ging",
     "Pay once. Yours for good.": "Eén keer betalen. Voorgoed van jou.",
+    // Paid first month intro — 2026-10-04
+    "Start for {price}": "Begin voor {price}",
+    "{price} for your first month": "{price} voor je eerste maand",
+    "{intro} for the first month, then {price} per month": "{intro} voor de eerste maand, daarna {price} per maand",
     "One payment. Nothing renews.": "Eén betaling. Niets wordt verlengd.",
     // Lifetime plan — 2026-09-07
     "Lifetime": "Levenslang",
@@ -19959,6 +19983,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Unlimited Atlas: ask anything about your money": "Sınırsız Atlas: paranla ilgili her şeyi sor",
     "Runway history and where the money went": "Runway geçmişi ve paranın nereye gittiği",
     "Pay once. Yours for good.": "Bir kez öde. Sonsuza dek senin.",
+    // Paid first month intro — 2026-10-04
+    "Start for {price}": "{price} ile başla",
+    "{price} for your first month": "İlk ay için {price}",
+    "{intro} for the first month, then {price} per month": "İlk ay {intro}, sonra ayda {price}",
     "One payment. Nothing renews.": "Tek ödeme. Hiçbir şey yenilenmez.",
     // Lifetime plan — 2026-09-07
     "Lifetime": "Ömür boyu",

@@ -1,0 +1,79 @@
+import { Platform } from 'react-native';
+import type { PurchasesPackage, SubscriptionOption } from 'react-native-purchases';
+
+/**
+ * Paid introductory offer on the monthly plan ("£3.99 for your first month").
+ *
+ * The price is NEVER hardcoded: it is read from the store product, so the app is
+ * right both before the store change (free trial or nothing) and after it. We only
+ * advertise the one shape we have configured: a single paid month, cheaper than the
+ * regular price, that this user is confirmed eligible for. Anything else falls back
+ * to the regular price (and the free-trial path in lib/trialEligibility.ts).
+ */
+export interface PaidMonthIntro {
+    /** Store-formatted intro price, e.g. "£3.99". */
+    introPriceString: string;
+    /** Store-formatted regular price, e.g. "£6.99". */
+    regularPriceString: string;
+}
+
+type IntroLike = {
+    price?: number;
+    priceString?: string;
+    cycles?: number;
+    periodUnit?: string;
+    periodNumberOfUnits?: number;
+};
+
+export type IntroPackageLike = {
+    product: {
+        identifier: string;
+        price: number;
+        priceString: string;
+        introPrice?: IntroLike | null;
+        defaultOption?: SubscriptionOption | null;
+    };
+};
+
+/** Tag on the Play new-customer acquisition offer, never on developer offers. */
+export const PLAY_PAID_MONTH_INTRO_TAG = 'monthly-paid-intro';
+
+/** Google filters acquisition offers by eligibility; purchasePackage buys defaultOption. */
+export function playPaidFirstMonthIntro(pkg: IntroPackageLike | null | undefined): PaidMonthIntro | null {
+    const option = pkg?.product.defaultOption;
+    if (!option || option.isBasePlan || !option.tags?.includes(PLAY_PAID_MONTH_INTRO_TAG)) return null;
+    const phases = option.pricingPhases;
+    if (phases?.length !== 2) return null; // no preceding trial or additional discounted phases
+    const [intro, regular] = phases;
+    // Play requires Single payment for one discounted month (recurring
+    // discounts require at least two periods). NON_RECURRING counts are 0/null.
+    const singlePayment = intro.recurrenceMode === 3
+        && (intro.billingCycleCount === 0 || intro.billingCycleCount === null);
+    const oneCycle = intro.recurrenceMode === 2 && intro.billingCycleCount === 1;
+    if ((!singlePayment && !oneCycle) || regular.recurrenceMode !== 1) return null;
+    if (intro.billingPeriod.unit !== 'MONTH' || intro.billingPeriod.value !== 1
+        || regular.billingPeriod.unit !== 'MONTH' || regular.billingPeriod.value !== 1) return null;
+    const price = intro.price.amountMicros;
+    const regularPrice = regular.price.amountMicros;
+    if (!Number.isFinite(price) || !Number.isFinite(regularPrice) || price <= 0 || price >= regularPrice) return null;
+    if (!intro.price.formatted || !regular.price.formatted || intro.price.currencyCode !== regular.price.currencyCode) return null;
+    return { introPriceString: intro.price.formatted, regularPriceString: regular.price.formatted };
+}
+
+export function paidFirstMonthIntro(
+    pkg: IntroPackageLike | PurchasesPackage | null | undefined,
+    eligible: Set<string>,
+): PaidMonthIntro | null {
+    if (!pkg) return null;
+    const product = (pkg as IntroPackageLike).product;
+    if (!product || !eligible.has(product.identifier)) return null;
+    if (Platform.OS === 'android') return playPaidFirstMonthIntro(pkg);
+    const intro = product.introPrice;
+    if (!intro || typeof intro.priceString !== 'string' || !intro.priceString) return null;
+    if (!Number.isFinite(intro.price) || !(typeof intro.price === 'number' && intro.price > 0)) return null;
+    if (!Number.isFinite(product.price) || !(product.price > 0) || intro.price >= product.price) return null;
+    if (intro.periodUnit !== 'MONTH' || intro.periodNumberOfUnits !== 1) return null;
+    if (intro.cycles !== 1) return null;
+    if (!product.priceString) return null;
+    return { introPriceString: intro.priceString, regularPriceString: product.priceString };
+}

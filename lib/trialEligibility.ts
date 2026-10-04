@@ -1,6 +1,7 @@
 import { Platform } from 'react-native';
 import Purchases, { INTRO_ELIGIBILITY_STATUS, type PurchasesPackage, type SubscriptionOption } from 'react-native-purchases';
 import { withDeadline } from './withDeadline';
+import { playPaidFirstMonthIntro } from './introOffer';
 
 /**
  * Free days in a Google Play subscription option, or null when it has none.
@@ -29,9 +30,14 @@ export async function eligibleTrialProducts(packages: PurchasesPackage[]): Promi
     // hid the Play trial from every Android buyer. Play has already filtered
     // the offers, so the default option (what purchasePackage buys) answers it.
     if (Platform.OS === 'android') {
-        return new Set(packages.filter(p => playFreeTrialDays(p.product?.defaultOption) !== null).map(p => p.product.identifier));
+        // The tagged paid-first-month offer is authorised the same way: only
+        // the offer Play selected for this account counts.
+        return new Set(packages
+            .filter(p => playFreeTrialDays(p.product?.defaultOption) !== null || !!playPaidFirstMonthIntro(p))
+            .map(p => p.product.identifier));
     }
-    const ids = packages.filter(p => p.product.introPrice?.price === 0).map(p => p.product.identifier);
+    // Free trials AND paid introductory offers both need a confirmed-eligible user.
+    const ids = packages.filter(p => !!p.product.introPrice).map(p => p.product.identifier);
     if (!ids.length) return new Set();
     try {
         const eligibility = await withDeadline(Purchases.checkTrialOrIntroductoryPriceEligibility(ids), 4000);
