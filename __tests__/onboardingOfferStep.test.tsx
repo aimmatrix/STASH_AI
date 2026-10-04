@@ -202,11 +202,12 @@ describe('OfferStep, paid first month on the regular monthly', () => {
         regular: { ...offer('regular', '£6.99', null), paidIntro: paid },
     }));
 
-    it('shows what is charged today and what renews, on the button and under the title', async () => {
+    it('shows what is charged today and what renews, on the button, under the title and beside the button', async () => {
         withIntro();
-        const { findByText, queryByText } = await renderStep();
+        const { findByText, findAllByText, queryByText } = await renderStep();
         await findByText('Start for £3.99', N);
-        await findByText('£3.99 for the first month, then £6.99 a month.', N);
+        // Under the title and again beside the fixed button, so the renewal price never scrolls away from it.
+        expect(await findAllByText('£3.99 for the first month, then £6.99 a month.', N)).toHaveLength(2);
         expect(queryByText('Subscribe for £6.99 a month', N)).toBeNull();
         expect(queryByText('Everything in Pro, free')).toBeNull();
     });
