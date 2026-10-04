@@ -195,6 +195,47 @@ describe('OfferStep, student pricing off', () => {
     });
 });
 
+describe('OfferStep, paid first month on the regular monthly', () => {
+    const paid = { introPriceString: '£3.99', regularPriceString: '£6.99' };
+    const withIntro = () => load.mockResolvedValue(catalogue({
+        student: null,
+        regular: { ...offer('regular', '£6.99', null), paidIntro: paid },
+    }));
+
+    it('shows what is charged today and what renews, on the button and under the title', async () => {
+        withIntro();
+        const { findByText, queryByText } = await renderStep();
+        await findByText('Start for £3.99', N);
+        await findByText('£3.99 for the first month, then £6.99 a month.', N);
+        expect(queryByText('Subscribe for £6.99 a month', N)).toBeNull();
+        expect(queryByText('Everything in Pro, free')).toBeNull();
+    });
+
+    it('buys the monthly package from that button', async () => {
+        withIntro();
+        buy.mockResolvedValue({ success: true, isPro: true, isTrial: false });
+        const { findByText, onFinish } = await renderStep();
+        const start = await findByText('Start for £3.99', N);
+        await act(async () => { fireEvent.press(start); });
+        expect(buy.mock.calls[0][0].product.identifier).toBe('stash_ai_pro_monthly');
+        await waitFor(() => expect(onFinish).toHaveBeenCalledWith({ trialDays: null, endsAt: null }));
+    });
+
+    it('shows the regular price while the catalogue is still loading, never the intro', async () => {
+        load.mockReturnValue(new Promise(() => {}));
+        const { queryByText } = await renderStep();
+        expect(queryByText('Start for £3.99', N)).toBeNull();
+        expect(queryByText('Subscribe for £6.99 a month', N)).toBeNull();
+    });
+
+    it('never applies to the student plan', async () => {
+        load.mockResolvedValue(catalogue({ student: { ...offer('student', '£3.99', null), paidIntro: paid } }));
+        const { findByText, queryByText } = await renderStep();
+        await findByText('Subscribe for £3.99 a month', N);
+        expect(queryByText('Start for £3.99', N)).toBeNull();
+    });
+});
+
 describe('OfferStep outcomes', () => {
     it('Not now finishes with nothing bought', async () => {
         const { findByText, onFinish } = await renderStep();
