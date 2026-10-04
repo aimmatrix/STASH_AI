@@ -15,7 +15,6 @@ import { LEGAL_URLS } from '../constants/Legal';
 import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 import { isolateName } from '../lib/currencyBidi';
 import { paidFirstMonthIntro } from '../lib/introOffer';
-import { isReferredUser, referralOfferEnabled } from '../lib/referralOffer';
 import { accent, border, control, radius, surface, text } from '../constants/designTokens';
 import { emitProWelcome } from '../lib/proWelcome';
 import { eligibleTrialProducts, freeTrialDays } from '../lib/trialEligibility';
@@ -62,10 +61,7 @@ function discountedFirstPeriod(option: SubscriptionOption | null): { first: stri
  * Same shape as discountedFirstPeriod so the plan row, button and terms line
  * treat both alike. Prices are bidi-isolated for right-to-left languages.
  */
-function paidIntroDiscount(pkg: PurchasesPackage, eligible: Set<string>, suppress = false): { first: string; renewal: string } | null {
-    // A referred iOS user gets the free week through an offer code; never nudge
-    // them into the £3.99 purchase instead. The regular price shows as usual.
-    if (suppress) return null;
+function paidIntroDiscount(pkg: PurchasesPackage, eligible: Set<string>): { first: string; renewal: string } | null {
     const intro = paidFirstMonthIntro(pkg, eligible);
     return intro ? { first: isolateName(intro.introPriceString), renewal: isolateName(intro.regularPriceString) } : null;
 }
@@ -142,15 +138,6 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
     const [selectedPkg, setSelectedPkg] = useState<PurchasesPackage | null>(null);
     const [offeringsError, setOfferingsError] = useState(false);
     const [trialEligible, setTrialEligible] = useState<Set<string>>(new Set());
-    // Referred iOS user: their free week is an App Store offer code, so the paid
-    // first month is not offered here.
-    const [referredOffer, setReferredOffer] = useState(false);
-    useEffect(() => {
-        if (!visible || !referralOfferEnabled()) { setReferredOffer(false); return; }
-        let alive = true;
-        void isReferredUser().then(v => { if (alive) setReferredOffer(v); });
-        return () => { alive = false; };
-    }, [visible]);
     // Verified student AND pricing switched on server-side. Gates the Play
     // student offer, which unlike the iOS student product is not a package and
     // so is never removed by the offering filter.
@@ -503,7 +490,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
     // and only for a confirmed-eligible user. Never Student or Lifetime, never
     // yearly, and never when a Play student offer is what the button buys.
     const selectedPaidIntro = selectedPkg && isMonthly && !selectedStudentOption && !isStudentPackage(selectedPkg)
-        ? paidIntroDiscount(selectedPkg, trialEligible, referredOffer) : null;
+        ? paidIntroDiscount(selectedPkg, trialEligible) : null;
     const selectedDiscount = discountedFirstPeriod(selectedStudentOption) ?? selectedPaidIntro;
     // The price that renews. The disclosure and the deal line quote it, never
     // a one-off first-period discount.
@@ -658,7 +645,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                                     const studentOption = studentPricing ? playStudentOption(p) : null;
                                     const isStudent = isStudentPackage(p) || !!studentOption;
                                     const discount = discountedFirstPeriod(studentOption)
-                                        ?? (!isStudent && !isAnnual && !isLifetimePackage(p) ? paidIntroDiscount(p, trialEligible, referredOffer) : null);
+                                        ?? (!isStudent && !isAnnual && !isLifetimePackage(p) ? paidIntroDiscount(p, trialEligible) : null);
                                     const isLifetime = isLifetimePackage(p);
                                     const isSelected = selectedPkg?.product.identifier === p.product.identifier;
                                     const badge = isLifetime

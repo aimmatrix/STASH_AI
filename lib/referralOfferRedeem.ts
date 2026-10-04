@@ -36,3 +36,39 @@ export async function finishOfferCodeRedemption(): Promise<boolean> {
         return false;
     }
 }
+
+/** Milliseconds after the user returns from the sheet at which to re-check. */
+export const REDEEM_CHECK_SCHEDULE_MS = [0, 3000, 8000, 15000, 30000, 60000];
+
+/**
+ * Apple can take a while to hand the new receipt to RevenueCat, so one or two
+ * checks are not enough. Re-check on a bounded schedule until a running trial
+ * is seen (follow-ups run exactly once, inside finishOfferCodeRedemption) or
+ * the schedule ends. Returns a cancel function; call it on unmount or before
+ * starting a new watch.
+ */
+export function watchOfferCodeRedemption(onFound?: () => void): () => void {
+    let stopped = false;
+    let inFlight = false;
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    const stop = () => {
+        stopped = true;
+        timers.forEach(clearTimeout);
+        timers.length = 0;
+    };
+    const attempt = async () => {
+        if (stopped || inFlight) return;
+        inFlight = true;
+        try {
+            const found = await finishOfferCodeRedemption();
+            if (found && !stopped) {
+                stop();
+                onFound?.();
+            }
+        } finally {
+            inFlight = false;
+        }
+    };
+    for (const ms of REDEEM_CHECK_SCHEDULE_MS) timers.push(setTimeout(() => { void attempt(); }, ms));
+    return stop;
+}
