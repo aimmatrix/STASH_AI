@@ -24,6 +24,7 @@ import { Analytics } from '../../lib/analytics';
 import { formatIsolatedAmount, isolateName } from '../../lib/currencyBidi';
 import { fillTokens, translateUiString } from '../../lib/i18n/translationStore';
 import { scheduleTrialEndingReminder } from '../../lib/notificationService';
+import { isReferredUser, referralOfferEnabled } from '../../lib/referralOffer';
 import {
     loadOnboardingOffer,
     needsStudentCheck,
@@ -100,6 +101,15 @@ export function OfferStep({ planSaved, onFinish }: OfferStepProps) {
     const [regularOnly, setRegularOnly] = useState(false);
     const [sheetOpen, setSheetOpen] = useState(false);
     const [busy, setBusy] = useState(false);
+    // Referred iOS user: the free week comes from an App Store offer code, so
+    // the paid first month is not offered.
+    const [referredOffer, setReferredOffer] = useState(false);
+    useEffect(() => {
+        if (!referralOfferEnabled()) return;
+        let alive = true;
+        void isReferredUser().then(v => { if (alive) setReferredOffer(v); });
+        return () => { alive = false; };
+    }, []);
     // State lags a same-frame double tap; the ref does not.
     const buying = useRef(false);
 
@@ -237,7 +247,7 @@ export function OfferStep({ planSaved, onFinish }: OfferStepProps) {
     const trial = days !== null && days > 0;
     // Paid first month on the regular monthly plan: say what is charged today
     // and what renews, as the paywall does (lib/introOffer.ts).
-    const intro = !trial && offer.kind === 'regular' ? offer.paidIntro ?? null : null;
+    const intro = !trial && offer.kind === 'regular' && !referredOffer ? offer.paidIntro ?? null : null;
     const startLabel = trial
         ? (days === 7 ? translateUiString('Start my free week') : tf('Start {days}-day free trial', { '{days}': String(days) }))
         : intro
