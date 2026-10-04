@@ -301,6 +301,7 @@ export function OfferStep({ planSaved, onFinish }: OfferStepProps) {
             </ScrollView>
             <PlanFooter>
                 <PlanButton ph-label="onboarding.offer-start" title={startLabel} rawTitle onPress={start} disabled={busy} />
+                {intro ? <Text style={[p.meta, p.center]} translate={false}>{priceLine}</Text> : null}
                 <Text style={[p.meta, p.center]}>{cancelLine}</Text>
                 <View style={styles.legal}>
                     <Pressable ph-label="onboarding.offer-terms" onPress={() => void Linking.openURL(LEGAL_URLS.terms)} hitSlop={8} accessibilityRole="link">
