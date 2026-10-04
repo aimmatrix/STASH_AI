@@ -1,0 +1,64 @@
+{
+  "base": "00398130",
+  "original_offer_commit": "3a1e5f58",
+  "branch": "feat/monthly-paid-intro-399",
+  "checks": {
+    "full_jest_initial": {
+      "exit": 1,
+      "suites_passed": 457,
+      "suites_failed": 3,
+      "tests_passed": 8990,
+      "tests_failed": 5
+    },
+    "full_jest_final": {
+      "exit": 1,
+      "suites_passed": 457,
+      "suites_failed": 3,
+      "tests_passed": 8997,
+      "tests_failed": 5
+    },
+    "base_affected_suites": {
+      "exit": 1,
+      "suites_failed": 3,
+      "tests_passed": 42,
+      "tests_failed": 5,
+      "method": "git archive 00398130 in /tmp/stash-monthly-base-00398130, same node_modules and untracked Finexer route copies; run from archive cwd; no shared-checkout stash"
+    },
+    "focused": {
+      "exit": 0,
+      "suites_passed": 4,
+      "tests_passed": 66
+    },
+    "release": {
+      "exit": 0,
+      "suites_passed": 3,
+      "tests_passed": 20
+    },
+    "tsc": {
+      "exit": 0
+    },
+    "eslint": {
+      "exit": 0,
+      "errors": 0,
+      "warnings": 13,
+      "method": "xargs -0 npx --no-install eslint < /tmp/stash-monthly-lint-files"
+    },
+    "dependency_diff": {
+      "exit": 0,
+      "command": "git diff --exit-code 00398130 -- package.json package-lock.json"
+    },
+    "ota_prepare": {
+      "exit": 1,
+      "reason": "EAS api.expo.dev DNS ENOTFOUND fetching production environment",
+      "dist": null,
+      "published": false
+    },
+    "adversarial": {
+      "exit": 0,
+      "verdict": "approve",
+      "passes": 1,
+      "findings": 0,
+      "limitation": "Reviewer Jest cache writes blocked; root full/focused runs completed."
+    }
+  }
+}

@@ -394,13 +394,13 @@ const EMAIL_COPY_EN: Record<string, EmailCopy> = {
     // a Strategic Audit (it sees an upgrade card), and Solon is frozen.
     // English only until the translations are redone for this copy.
     email_d3_trial: {
-        subject: 'Your Stash Pro trial — here\'s what you\'d unlock',
+        subject: 'Stash Pro — here\'s what you\'d unlock',
         heading: '{name}, here\'s what Pro adds',
         body: [
             "You're logging what you spend, and Stash keeps your daily number up to date. Pro adds more: scan your banking app whenever you like, ask Atlas anything about your money, and get a Strategic Audit of where it goes.",
-            'Start your free trial and see what it adds.',
+            'See plans in the app for your first-month offer, eligibility and renewal price.',
         ],
-        cta: 'Start free trial',
+        cta: 'See Pro plans',
     },
     email_d7_invite: {
         subject: 'One week in — keep the momentum (and bring a friend)',
