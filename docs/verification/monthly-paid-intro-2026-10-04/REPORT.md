@@ -11,7 +11,7 @@ The correct existing Chrome session was already open at `/console/u/2/developers
 - Base plan `monthly`: monthly, auto-renewing, Active, 175 countries/regions.
 - Offer `monthly-paid-intro-399`: **Active**, last updated 4 October, available in 175/175 regions.
 - Eligibility: **New customer acquisition → Never had this subscription** (`stash_ai_pro_monthly`), not “never had any subscription”.
-- Tag: `monthly-paid-intro`.
+- Tag: `monthly-paid-intro`; this exactly matches `PLAY_PAID_MONTH_INTRO_TAG` in `lib/introOffer.ts`, and the helper requires that exact tag. The planned OTA target is **iOS only**; Android is outside its scope.
 - Exactly one phase: **Single payment**, duration **1 month**, price override **Fixed amount**. Google represents this as a non-recurring month, not a recurring discount with one cycle.
 - UK: **GBP 3.99**, followed by base **GBP 6.99/month**. Persisted regional samples: US USD 4.39 (base 6.99), Spain EUR 4.69 (base 7.99), Australia AUD 6.99 (base 9.99), UAE AED 16.99 (base 24.99). Existing regional prices were inspected; conversion was not rerun.
 - Monthly `free-trial-7d`: **Inactive**. No change was needed.
@@ -77,7 +77,7 @@ Compared with shipped-source ref `097f23a2`, this tree differs in `app.json`, `a
 - `npm run ota:prepare`: exit **1** before export while fetching EAS production environment: `getaddrinfo ENOTFOUND api.expo.dev`.
 - **Dist path: none. Update ID: none. No verified receipt/candidate. No publication.** No `.env` fallback, bare `eas update`, second export, or gate bypass.
 
-Owner next release steps: port only the offer commits to the verified release source for the intended shipped runtime, preserve its native config, resolve EAS connectivity, run `npm run test:release` then `npm run ota:prepare -- --platform ios` (Android separately against its verified shipped runtime, or `all` only when both are compatible). Test that exact candidate on a compatible release device, including cold launch, foreground, sign-in/onboarding, eligible/returning monthly purchase sheet, yearly trial, Arabic and large text. Then, only when publishing is authorized, run the exact `npm run ota:publish -- '<verified directory printed by preparation>' 'Monthly paid introductory offer'` command from that preparation checkout. There is no valid concrete publish command for this blocked attempt.
+Owner next release steps: port only the offer commits to the verified release source for the intended shipped runtime, preserve its native config, resolve EAS connectivity, run `npm run test:release` then `npm run ota:prepare -- --platform ios`. This OTA is iOS-only; do not include Android in this candidate. Test that exact candidate on a compatible release device, including cold launch, foreground, sign-in/onboarding, eligible/returning monthly purchase sheet, yearly trial, Arabic and large text. Then, only when publishing is authorized, run the exact `npm run ota:publish -- '<verified directory printed by preparation>' 'Monthly paid introductory offer'` command from that preparation checkout. There is no valid concrete publish command for this blocked attempt.
 
 ## F — Housekeeping
 
