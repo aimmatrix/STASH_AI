@@ -105,3 +105,31 @@ export function confirmedPaidIntroPriceString(
     }
     return best?.priceString ?? null;
 }
+
+/**
+ * What the FIRST charge of a purchase actually was, for revenue reporting
+ * (AppsFlyer af_revenue). `startedOnPaidIntro` must come from the store's own
+ * answer about what was bought (the entitlement's period type, see
+ * lib/subscription.purchasePackage `isPaidIntro`), never from what the paywall
+ * advertised: only then is the first charge the intro price ("£3.99") instead of
+ * the regular one ("£6.99"). Anything unproven or of an unexpected shape reports
+ * the regular price, as before. A free trial is not handled here (it was always
+ * reported at the regular price and still is).
+ */
+export function firstChargePrice(
+    pkg: IntroPackageLike | PurchasesPackage,
+    startedOnPaidIntro: boolean,
+): number {
+    const product = (pkg as IntroPackageLike).product;
+    const regular = product.price;
+    if (!startedOnPaidIntro) return regular;
+    // The shape check the paywall used to advertise it; eligibility is the store's
+    // problem and is already settled, so treat this package as eligible.
+    if (!paidFirstMonthIntro(pkg, new Set([product.identifier]))) return regular;
+    if (Platform.OS === 'android') {
+        const micros = product.defaultOption?.pricingPhases?.[0]?.price?.amountMicros;
+        return typeof micros === 'number' && Number.isFinite(micros) && micros > 0 ? micros / 1_000_000 : regular;
+    }
+    const intro = product.introPrice?.price;
+    return typeof intro === 'number' && Number.isFinite(intro) && intro > 0 && intro < regular ? intro : regular;
+}
