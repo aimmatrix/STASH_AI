@@ -39,7 +39,7 @@ export function ReferralGrantedHost() {
     const [failureBanner, setFailureBanner] = useState<string | null>(null);
 
     const showGrant = useCallback((payload: ReferralGrantedPayload) => {
-        if (isLoading || !user?.id || (payload.kind === 'trial' && payload.userId !== user.id)) return false;
+        if (isLoading || !user?.id || payload.userId !== user.id) return false;
         setRedemptionEnded(false);
         setGrantPayload(payload);
         setGrantVisible(true);
@@ -159,7 +159,7 @@ export function ReferralGrantedHost() {
         <>
             <ReferralGrantedModal
                 visible={grantVisible}
-                payload={grantPayload?.kind === 'trial' && grantPayload.userId !== user?.id ? null : grantPayload}
+                payload={grantPayload && grantPayload.userId !== user?.id ? null : grantPayload}
                 onDismiss={dismissGrant}
                 onStartTrial={startTrial}
                 onOfferCodeOpened={offerCodeOpened}

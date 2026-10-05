@@ -161,7 +161,7 @@ describe('redeemPendingReferral', () => {
     expect((require('../lib/analytics') as { setPersonProps: jest.Mock }).setPersonProps)
       .toHaveBeenCalledWith({}, { acquisition_source: 'referral' });
     // The modal shows the expiry the SERVER wrote, not one the client invented.
-    expect(grants).toEqual([{ kind: 'pro', proUntil: '2026-07-16T12:00:00.000Z', rewardDays: 14 }]);
+    expect(grants).toEqual([{ kind: 'pro', proUntil: '2026-07-16T12:00:00.000Z', rewardDays: 14, userId: 'u1' }]);
     expect(await AsyncStorage.getItem(PENDING_KEY)).toBeNull();
   });
 
@@ -200,10 +200,11 @@ describe('redeemPendingReferral', () => {
     await expect(consumeUnseenReferralGrant()).resolves.toBeNull();
   });
 
-  it('replays a legacy persisted grant (no kind) as a Pro grant', async () => {
+  it('retires an unscoped legacy persisted Pro grant', async () => {
     await AsyncStorage.setItem('unseen:referral_granted', JSON.stringify({ proUntil: '2026-10-01T00:00:00.000Z', rewardDays: 14 }));
     const { consumeUnseenReferralGrant } = require('../lib/referral');
-    await expect(consumeUnseenReferralGrant()).resolves.toEqual({ kind: 'pro', proUntil: '2026-10-01T00:00:00.000Z', rewardDays: 14 });
+    await expect(consumeUnseenReferralGrant()).resolves.toBeNull();
+    expect(await AsyncStorage.getItem('unseen:referral_granted')).toBeNull();
   });
 
   it('clears the pending code on a terminal "already_redeemed" result', async () => {
@@ -562,4 +563,14 @@ it('retains the linked invitation through transient auth failure and retries onc
   expect(await AsyncStorage.getItem('unseen:referral_granted')).not.toBeNull();
   expect(await consumeUnseenReferralGrant('u1')).toMatchObject({ kind: 'trial', userId: 'u1' });
   expect(await AsyncStorage.getItem('unseen:referral_granted')).toBeNull();
+});
+
+it('scopes a legacy server Pro reward to the account that earned it', async () => {
+  const { consumeUnseenReferralGrant } = jest.requireActual('../lib/referral');
+  const payload = { kind: 'pro', userId: 'u1', proUntil: '2026-10-12T00:00:00.000Z', rewardDays: 7 };
+  await AsyncStorage.setItem('unseen:referral_granted', JSON.stringify(payload));
+  supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'u2' } } });
+  expect(await consumeUnseenReferralGrant('u2')).toBeNull();
+  supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'u1' } } });
+  expect(await consumeUnseenReferralGrant('u1')).toEqual(payload);
 });

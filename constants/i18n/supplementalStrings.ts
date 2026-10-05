@@ -9,6 +9,7 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    "Save towards a goal together. See referral rewards and eligibility in the app.": "ادّخروا معًا لتحقيق هدف. اطّلع على مكافآت الدعوة وشروط الأهلية في التطبيق.",
     "Create an account to keep your plan.": "أنشئ حسابًا للاحتفاظ بخطتك.",
     "Pro trial active": "تجربة Pro نشطة",
     "Pro trial · ends {date}": "تجربة Pro · تنتهي في {date}",
@@ -3313,6 +3314,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "أنت مدين بمبلغ {amount}",
   },
   "de": {
+    "Save towards a goal together. See referral rewards and eligibility in the app.": "Spart gemeinsam auf ein Ziel. Prämien und Teilnahmebedingungen für Einladungen findest du in der App.",
     "Create an account to keep your plan.": "Erstelle ein Konto, um deinen Plan zu speichern.",
     "Pro trial active": "Pro-Testphase aktiv",
     "Pro trial · ends {date}": "Pro-Testphase · endet am {date}",
@@ -6622,6 +6624,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Du schuldest {amount}",
   },
   "fr": {
+    "Save towards a goal together. See referral rewards and eligibility in the app.": "Épargne avec un ami pour un objectif commun. Consulte les récompenses de parrainage et les conditions dans l’app.",
     "Create an account to keep your plan.": "Crée un compte pour conserver ton plan.",
     "Pro trial active": "Essai Pro actif",
     "Pro trial · ends {date}": "Essai Pro · se termine le {date}",
@@ -9932,6 +9935,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Tu dois {amount}",
   },
   "es": {
+    "Save towards a goal together. See referral rewards and eligibility in the app.": "Ahorra con un amigo para una meta. Consulta las recompensas por invitación y los requisitos en la app.",
     "Create an account to keep your plan.": "Crea una cuenta para guardar tu plan.",
     "Pro trial active": "Prueba de Pro activa",
     "Pro trial · ends {date}": "Prueba de Pro · termina el {date}",
@@ -13242,6 +13246,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Debes {amount}",
   },
   "it": {
+    "Save towards a goal together. See referral rewards and eligibility in the app.": "Risparmia con un amico per un obiettivo. Consulta premi e requisiti degli inviti nell’app.",
     "Create an account to keep your plan.": "Crea un account per salvare il tuo piano.",
     "Pro trial active": "Prova Pro attiva",
     "Pro trial · ends {date}": "Prova Pro · termina il {date}",
@@ -16551,6 +16556,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Devi {amount}",
   },
   "nl": {
+    "Save towards a goal together. See referral rewards and eligibility in the app.": "Spaar samen voor een doel. Bekijk de beloningen en voorwaarden voor uitnodigingen in de app.",
     "Create an account to keep your plan.": "Maak een account om je plan te bewaren.",
     "Pro trial active": "Pro-proefperiode actief",
     "Pro trial · ends {date}": "Pro-proefperiode · eindigt op {date}",
@@ -19861,6 +19867,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Je moet {amount} betalen",
   },
   "tr": {
+    "Save towards a goal together. See referral rewards and eligibility in the app.": "Bir hedef için birlikte biriktir. Davet ödüllerini ve uygunluk koşullarını uygulamada gör.",
     "Create an account to keep your plan.": "Planını kaydetmek için bir hesap oluştur.",
     "Pro trial active": "Pro denemesi etkin",
     "Pro trial · ends {date}": "Pro denemesi · {date} tarihinde biter",
