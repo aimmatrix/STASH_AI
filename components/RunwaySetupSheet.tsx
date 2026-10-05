@@ -135,7 +135,7 @@ export default function RunwaySetupSheet({ visible, onClose, onSubmit }: Props) 
         return () => { cancelled = true; };
     }, [visible, user, currencyCode]);
 
-    const amount = useMemo(() => parseMoneyInput(amountText), [amountText]);
+    const amount = useMemo(() => parseMoneyInput(amountText, currencyCode), [amountText, currencyCode]);
 
     const handleChip = useCallback((next: RunwayQuickChip) => {
         editedDate.current = true;

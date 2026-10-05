@@ -454,6 +454,7 @@ export function ActivityModal({
                 visible={!!editTarget}
                 transaction={editTarget}
                 currencySymbol={currencySymbol}
+                currencyCode={currencyCode}
                 onClose={() => setEditTarget(null)}
                 onChanged={() => onTransactionChanged?.()}
             />

@@ -158,7 +158,7 @@ export const GoalWithdrawModal = forwardRef<GoalWithdrawModalRef, GoalWithdrawMo
         };
 
         const handleFreeSubmit = async () => {
-            const value = parseMoneyInput(amount);
+            const value = parseMoneyInput(amount, currencyCode);
             if (isNaN(value) || value <= 0) {
                 Alert.alert('Invalid Amount', 'Please enter an amount greater than zero.');
                 return;

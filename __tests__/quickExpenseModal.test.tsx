@@ -81,6 +81,7 @@ jest.mock('react-native-safe-area-context', () => ({
 }));
 jest.mock('../lib/loggingStreak', () => ({ bumpLoggingStreak: jest.fn(async () => {}) }));
 jest.mock('../lib/referral', () => ({ claimReferrerRewardOnce: jest.fn(async () => {}) }));
+jest.mock('../lib/reviewMoments', () => ({ noteExpenseLoggedForReview: jest.fn() }));
 jest.mock('../lib/roundupSweep', () => ({ maybeSweepRoundup: jest.fn(async () => {}) }));
 jest.mock('../lib/singleFlight', () => ({ useSingleFlight: () => (fn: () => unknown) => fn() }));
 jest.mock('../lib/txnIdempotency', () => ({ isDuplicateTxnInsertError: () => false, txnExternalIdForLocalId: (id: string) => `ext-${id}` }));
@@ -345,6 +346,55 @@ describe('QuickExpenseModal', () => {
             delete supabase.rpc;
             rememberWalletCurrency('someone-else', 'USD');
         }
+    });
+
+    // A bank account's balance_minor is in ITS currency's minor units. The RPC
+    // amount was a hardcoded x100, so 12.5 on an OMR account took 1250 baisa
+    // (1.25 rial) instead of 12500. Pay-from accounts carry their currency.
+    describe('debiting a bank account', () => {
+        const account = (currency?: string) => ({ id: 'acct-1', name: 'Bank Muscat', account_type: 'TRANSACTION', card_name: null, ...(currency ? { currency } : {}) });
+
+        async function saveOn(options: unknown[]) {
+            const { supabase } = jest.requireMock('../lib/supabase');
+            const { fetchBankAccountOptions } = jest.requireMock('../lib/accountOptions');
+            const insert = jest.fn(() => ({ select: () => ({ single: async () => ({ data: { id: 'row-1' }, error: null }) }) }));
+            supabase.from = jest.fn(() => ({ insert }));
+            supabase.rpc = jest.fn(async () => ({ error: null }));
+            fetchBankAccountOptions.mockResolvedValue(options);
+            try {
+                await open();
+                fireEvent.changeText(amountInput(), '12.5');
+                fireEvent.changeText(nameInput(), 'Lulu');
+                fireEvent.press(screen.getByLabelText('Change account'));
+                fireEvent.press(screen.getByText('Bank Muscat'));
+                await act(async () => { fireEvent.press(screen.getByRole('button', { name: 'Save expense' })); });
+                await act(async () => { jest.advanceTimersByTime(5000); });
+                await waitFor(() => expect(supabase.rpc).toHaveBeenCalled());
+                return (supabase.rpc as jest.Mock).mock.calls;
+            } finally {
+                fetchBankAccountOptions.mockResolvedValue([]);
+                delete supabase.from;
+                delete supabase.rpc;
+            }
+        }
+
+        it('sends baisa for an OMR account: 12.5 rial is 12500, not 1250', async () => {
+            expect(await saveOn([account('OMR')])).toEqual([
+                ['apply_transaction_to_account', { p_account_id: 'acct-1', p_amount_minor: 12500 }],
+            ]);
+        });
+
+        it('keeps pence for a 2-decimal account', async () => {
+            expect(await saveOn([account('GBP')])).toEqual([
+                ['apply_transaction_to_account', { p_account_id: 'acct-1', p_amount_minor: 1250 }],
+            ]);
+        });
+
+        it('falls back to x100 when the account has no currency', async () => {
+            expect(await saveOn([account()])).toEqual([
+                ['apply_transaction_to_account', { p_account_id: 'acct-1', p_amount_minor: 1250 }],
+            ]);
+        });
     });
 
     // 2026-09-24: the home ring never moved after a quick expense. The sheet
@@ -854,3 +904,56 @@ describe('QuickExpenseModal: the one form (launch review 2026-09-27)', () => {
 });
 
 jest.mock('../modules/expense-dictation', () => ({ ExpenseDictation: null }));
+
+// The review ask counts COMMITTED expenses only (lib/reviewMoments): a row that is merely queued
+// offline has not landed, so it must not count towards the 10th.
+describe('QuickExpenseModal and the review counter', () => {
+    const { noteExpenseLoggedForReview } = jest.requireMock('../lib/reviewMoments') as { noteExpenseLoggedForReview: jest.Mock };
+    const cleanup = () => {
+        const { supabase } = jest.requireMock('../lib/supabase');
+        delete supabase.from;
+        delete supabase.rpc;
+    };
+    const save = async (label: string) => {
+        await act(async () => { fireEvent.press(screen.getByRole('button', { name: label })); await Promise.resolve(); });
+        await act(async () => { jest.advanceTimersByTime(5000); });
+    };
+
+    afterEach(() => cleanup());
+
+    it('counts an expense that was committed (the online path)', async () => {
+        const { supabase } = jest.requireMock('../lib/supabase');
+        const insert = jest.fn(() => ({ select: () => ({ single: async () => ({ data: { id: 'row-1' }, error: null }) }) }));
+        supabase.from = jest.fn(() => ({ insert }));
+        supabase.rpc = jest.fn(async () => ({ error: null }));
+        await open();
+        fireEvent.changeText(amountInput(), '5');
+        fireEvent.changeText(nameInput(), 'Coffee');
+        await save('Save expense');
+        await waitFor(() => expect(insert).toHaveBeenCalled());
+        await waitFor(() => expect(noteExpenseLoggedForReview).toHaveBeenCalledWith('u1', expect.anything()));
+    });
+
+    it('does not count an expense that was only queued offline', async () => {
+        mockIsOnline = false;
+        await open();
+        fireEvent.changeText(amountInput(), '5');
+        fireEvent.changeText(nameInput(), 'Coffee');
+        await save('Save expense offline');
+        await waitFor(() => expect(enqueue).toHaveBeenCalled());
+        expect(noteExpenseLoggedForReview).not.toHaveBeenCalled();
+    });
+
+    it('does not count an expense the network-failure fallback queued either', async () => {
+        const { supabase } = jest.requireMock('../lib/supabase');
+        const insert = jest.fn(() => ({ select: () => ({ single: async () => ({ data: null, error: { message: 'Network request failed' } }) }) }));
+        supabase.from = jest.fn(() => ({ insert }));
+        supabase.rpc = jest.fn(async () => ({ error: null }));
+        await open();
+        fireEvent.changeText(amountInput(), '5');
+        fireEvent.changeText(nameInput(), 'Coffee');
+        await save('Save expense');
+        await waitFor(() => expect(enqueue).toHaveBeenCalled());
+        expect(noteExpenseLoggedForReview).not.toHaveBeenCalled();
+    });
+});

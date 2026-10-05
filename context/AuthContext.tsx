@@ -15,6 +15,9 @@ import { initRevenueCat, logOutRevenueCat, resetProSyncState } from '../lib/subs
 import { refreshPushTokenIfGranted, registerPushToken } from '../lib/notificationService';
 import { touchLastActive } from '../lib/lastActive';
 import { recordActiveDay } from '../lib/firstDaysGate';
+import { cancelAllPendingReviewAsks } from '../lib/reviewMoments';
+import { clearPlanChangedMarkers } from '../lib/planChangedMarker';
+import { clearDashboardCache } from '../lib/dashboardCache';
 import { syncNotificationStateToProfile } from '../lib/notificationPermission';
 import { posthog } from '../lib/posthog';
 import { registerDeviceMarket } from '../lib/analyticsTraits';
@@ -499,6 +502,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                     // Same for the saved Money Scan (its itemised transactions
                     // and counted-scan ids): never inherited by the next account.
                     void clearAllStatementScanData();
+                    // The "this device changed the plans at …" markers are per user and
+                    // must not outlive the sign-out (lib/planChangedMarker).
+                    void clearPlanChangedMarkers();
+                    void clearDashboardCache(); // the offline Home snapshot is the previous account's money
+                    try {
+                        // A review ask scheduled for the account that just left
+                        // (10th expense, split paid back) must not show its sheet
+                        // to a signed-out screen or the next account.
+                        cancelAllPendingReviewAsks();
+                    } catch {
+                        // Never block auth cleanup.
+                    }
                 }
 
                 // New Google/Apple users sign in through the shared OAuth methods,

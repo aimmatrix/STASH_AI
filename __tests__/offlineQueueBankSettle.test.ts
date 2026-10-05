@@ -39,7 +39,11 @@ function makeSupabase() {
         rpc,
         insert,
         auth: { getUser: jest.fn().mockResolvedValue({ data: { user: { id: USER } } }) },
-        from: jest.fn(() => ({ insert })),
+        // Rows queued without `account_currency` ask their account for it (bank_accounts.currency):
+        // these are 2-decimal (GBP) accounts, so the x100 amounts below are unchanged.
+        from: jest.fn((table: string) => table === 'bank_accounts'
+            ? { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { currency: 'GBP' }, error: null }) }) }) }
+            : { insert }),
     };
 }
 

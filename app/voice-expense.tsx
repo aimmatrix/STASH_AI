@@ -12,6 +12,7 @@ import { useAuth } from '../context/AuthContext';
 import { useCurrency } from '../context/CurrencyContext';
 import { performSiriAction, SiriSaveUnconfirmedError, type SavedVoiceExpense } from '../lib/siriActions';
 import { previewSpokenExpense, SiriInputError, type SpokenExpense } from '../lib/siriExpense';
+import { cancelPendingExpenseAskForReview, undoExpenseLoggedForReview } from '../lib/reviewMoments';
 import { deleteTransaction } from '../lib/transactionEdit';
 import { consumeVoiceExpenseLaunch } from '../lib/voiceExpenseLaunch';
 import { ExpenseDictation } from '../modules/expense-dictation';
@@ -188,7 +189,9 @@ function VoiceExpense({ requestId }: { requestId?: string }) {
         const userId = live.current.userId;
         if (!expense || !userId || undoing) return;
         setUndoing(true);
+        cancelPendingExpenseAskForReview(userId);
         const { error } = await deleteTransaction({ userId, id: expense.id }).catch((e: unknown) => ({ error: e }));
+        if (!error) undoExpenseLoggedForReview(userId);
         if (!live.current.mounted) return;
         setUndoing(false);
         if (error) {

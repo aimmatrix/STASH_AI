@@ -60,6 +60,7 @@ import { OverlayKeyboardAvoidingView, ScreenOverlay } from './ScreenOverlay';
 import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
+import { toAccountMinor } from '../constants/Currencies';
 import { border, surface, text } from '../constants/designTokens';
 import { isKnownCategory, suggestCategory } from '../lib/categorySuggest';
 import { takeQuickExpensePrefill } from '../lib/quickExpensePrefill';
@@ -85,6 +86,7 @@ import { invalidate, buildKey } from '../lib/cache/persistentCache';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { Analytics, markActivatedOnce, type LogSheetEntry } from '../lib/analytics';
 import { bumpLoggingStreak } from '../lib/loggingStreak';
+import { noteExpenseLoggedForReview } from '../lib/reviewMoments';
 import { claimReferrerRewardOnce } from '../lib/referral';
 import {
     fetchRecentMerchants,
@@ -119,6 +121,8 @@ interface OnlineExpense {
     amount: string;
     category: string;
     bankAccountId: string | null;
+    /** That account's own currency: its balance_minor scale (OMR is x1000, not x100). */
+    bankAccountCurrency: string | null;
     /** ISO timestamp the row is filed at (yesterday, same time, when backdated). */
     createdAt: string;
     named: boolean;
@@ -372,7 +376,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
     const saveExpense = async () => {
         // "3.5k bolt" typed into the name with no amount: the line is both.
         const line = amount.trim() ? null : previewTypedExpense(merchant, currencyCode);
-        const amountValue = line ? line.amount : parseMoneyInput(amount);
+        const amountValue = line ? line.amount : parseMoneyInput(amount, currencyCode);
         if (!Number.isFinite(amountValue) || amountValue <= 0) {
             Alert.alert('Invalid Amount', 'Please enter an amount greater than zero.');
             return;
@@ -435,6 +439,8 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                 void cancelTodaysLoggingReminder(user.id).catch(() => {});
                 markActivatedOnce('transaction_logged').catch(() => {});
                 void bumpLoggingStreak(user?.id ?? '').catch(() => {});
+                // Queued, not committed: the review counter only counts rows that landed (the
+                // online path below), so a queued expense is never counted.
                 void claimReferrerRewardOnce();
                 // Round-up needs the network (moves money into a pot), so it's
                 // skipped here — it's applied later when the offline queue syncs
@@ -457,6 +463,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
             amount: formatRecentAmount(amountValue) || amount,
             category: saveCategory,
             bankAccountId: selectedBankAccountId,
+            bankAccountCurrency: bankAccounts.find((a) => a.id === selectedBankAccountId)?.currency ?? null,
             createdAt: loggedAtIso,
             named,
             backdated,
@@ -543,6 +550,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                 void cancelTodaysLoggingReminder(user.id).catch(() => {});
                 markActivatedOnce('transaction_logged').catch(() => {});
                 void bumpLoggingStreak(user?.id ?? '').catch(() => {});
+                // Queued by the network-failure fallback: not committed, so not counted for the review ask.
                 void claimReferrerRewardOnce();
                 openSplit();
                 return true;
@@ -585,7 +593,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
             if (expenseSnapshot.bankAccountId) {
                 const { error: accountError } = await supabase.rpc('apply_transaction_to_account', {
                     p_account_id: expenseSnapshot.bankAccountId,
-                    p_amount_minor: Math.round(Math.abs(amountValue) * 100),
+                    p_amount_minor: toAccountMinor(Math.abs(amountValue), expenseSnapshot.bankAccountCurrency),
                 });
                 if (accountError) {
                     await supabase.from('transactions').delete().eq('id', inserted.id).eq('user_id', user.id);
@@ -630,6 +638,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
             });
             markActivatedOnce('transaction_logged').catch(() => {});
             void bumpLoggingStreak(user?.id ?? '').catch(() => {});
+            noteExpenseLoggedForReview(user?.id, { suppressAsk: expenseSnapshot.splitAfterSave });
             void claimReferrerRewardOnce();
             // ── Round-up sweep — shared across all expense surfaces, best-effort ──
             void maybeSweepRoundup(user.id, amountValue, expenseSnapshot.category);
@@ -688,7 +697,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
     // insert; the single-flight claim happens synchronously with the tap.
     const guardSave = useSingleFlight();
     const handleSave = () => guardSave(saveExpense);
-    const canSave = parseMoneyInput(amount) > 0 || !!typedLine;
+    const canSave = parseMoneyInput(amount, currencyCode) > 0 || !!typedLine;
 
     return (
         <ScreenOverlay

@@ -276,20 +276,20 @@ export default function IncomeScreen() {
     }, [isShortCycle, anchorPayday, payFrequency, payDay, workingDaysOnly, storedPayday, incomePayType]);
 
     // Compute normalized monthly for display
-    const hourlyRate = parseMoneyInput(incomeAmount) || 0;
+    const hourlyRate = parseMoneyInput(incomeAmount, currencyCode) || 0;
     const averageHours = parseMoneyInput(averageWeeklyHours) || 0;
     const normalizedMonthly = incomePayType === 'hourly'
         ? estimateHourlyMonthlyIncome(hourlyRate, averageHours)
         : incomeAmount
-            ? getNormalizedMonthly(parseMoneyInput(incomeAmount) || 0, payFrequency)
+            ? getNormalizedMonthly(parseMoneyInput(incomeAmount, currencyCode) || 0, payFrequency)
             : 0;
     const estimatedPaycheck = incomePayType === 'hourly'
         ? estimateHourlyPaycheck(hourlyRate, averageHours, payFrequency)
-        : parseMoneyInput(incomeAmount) || 0;
+        : parseMoneyInput(incomeAmount, currencyCode) || 0;
 
     const handleUpdateIncome = async () => {
         const isIrregular = isIrregularFrequency(payFrequency);
-        const rawAmount = parseMoneyInput(incomeAmount) || 0;
+        const rawAmount = parseMoneyInput(incomeAmount, currencyCode) || 0;
 
         if (incomePayType === 'hourly' && (rawAmount <= 0 || averageHours <= 0 || averageHours > 168)) {
             Alert.alert(
@@ -678,7 +678,7 @@ export default function IncomeScreen() {
     }
 
     // Stretch Horizon — only when irregular AND amount blank/zero
-    if (isIrregular && (parseMoneyInput(incomeAmount) || 0) <= 0) {
+    if (isIrregular && (parseMoneyInput(incomeAmount, currencyCode) || 0) <= 0) {
         rows.push(
             <View key="stretch" style={styles.rowColumn}>
                 <View style={styles.rowInline}>
@@ -1002,6 +1002,7 @@ export default function IncomeScreen() {
                 visible={addCashModalVisible}
                 onClose={() => setAddCashModalVisible(false)}
                 currencySymbol={currencySymbol}
+                currencyCode={currencyCode}
                 onSuccess={() => {
                     // Dashboard data lives in another tab and refreshes on focus.
                 }}

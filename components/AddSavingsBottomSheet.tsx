@@ -47,7 +47,7 @@ export const AddSavingsBottomSheet = forwardRef<AddSavingsBottomSheetRef, AddSav
         }));
 
         const handleSubmit = async () => {
-            const amountValue = parseMoneyInput(amount);
+            const amountValue = parseMoneyInput(amount, currencyCode);
             if (isNaN(amountValue) || amountValue <= 0) {
                 Alert.alert('Error', 'Please enter a valid amount');
                 return;

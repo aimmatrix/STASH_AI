@@ -19,6 +19,7 @@ import { StyleSheet, View } from 'react-native';
 import { moneyFont, text as textToken } from '../../../../constants/designTokens';
 import { STARTER_CATEGORIES, type StarterCategory } from '../../../../lib/plan/planBudgetBuilder';
 import { parseMoneyInput } from '../../../../lib/parseMoneyInput';
+import { spendMinorFactor } from '../../../../lib/plan/planSpend';
 import { Text } from '../../../Text';
 import { TextInput } from '../../../TextInput';
 import { Chip } from '../ui/Chip';
@@ -31,27 +32,31 @@ import { planStyles as p } from '../ui/planStyles';
 export const MAX_TYPED_SPEND = 10_000_000;
 
 /**
- * A typed amount the plan will accept, rounded to the penny the way typedSpend
- * stores it: at least 0.01 and at most 10,000,000 AFTER rounding. "0.004"
- * would otherwise pass as above 0 and be stored as a 0 spend that
- * isValidPlanSpend (and so the save) drops.
+ * A typed amount the plan will accept, rounded to the currency's minor unit the way
+ * typedSpend stores it (the penny; the baisa for OMR): at least one minor unit and at most
+ * 10,000,000 AFTER rounding. "0.004" would otherwise pass as above 0 and be stored as a 0
+ * spend that isValidPlanSpend (and so the save) drops. With no currency, or a 2-decimal
+ * one, this is exactly the penny rule it always was.
  */
-export function typedSpendAmount(raw: string): number | null {
-    const amount = parseMoneyInput(raw);
+export function typedSpendAmount(raw: string, currency?: string): number | null {
+    const amount = parseMoneyInput(raw, currency);
     if (!Number.isFinite(amount)) return null;
-    const minor = Math.round(amount * 100);
-    return minor >= 1 && minor <= MAX_TYPED_SPEND * 100 ? minor / 100 : null;
+    const factor = spendMinorFactor(currency);
+    const minor = Math.round(amount * factor);
+    return minor >= 1 && minor <= MAX_TYPED_SPEND * factor ? minor / factor : null;
 }
 
 export interface TypeSpendSheetProps {
     visible: boolean;
     onClose: () => void;
     currencySymbol: string;
+    /** ISO code of `currencySymbol`; lets a 3-decimal currency (OMR) parse "1,234" correctly. */
+    currencyCode?: string;
     /** `label` is the chip's English label, stored as the spend's merchant. */
     onAdd: (entry: { amount: number; category: StarterCategory; label: string }) => void;
 }
 
-export function TypeSpendSheet({ visible, onClose, currencySymbol, onAdd }: TypeSpendSheetProps) {
+export function TypeSpendSheet({ visible, onClose, currencySymbol, currencyCode, onAdd }: TypeSpendSheetProps) {
     const [amountText, setAmountText] = useState('');
     const [category, setCategory] = useState<StarterCategory>('Food');
     const [focused, setFocused] = useState(false);
@@ -66,7 +71,7 @@ export function TypeSpendSheet({ visible, onClose, currencySymbol, onAdd }: Type
         setRefused(false);
     }, [visible]);
 
-    const amount = typedSpendAmount(amountText);
+    const amount = typedSpendAmount(amountText, currencyCode);
     const bad = amount === null && refused;
     const chosen = STARTER_CATEGORIES.find((c) => c.category === category) ?? STARTER_CATEGORIES[0];
 

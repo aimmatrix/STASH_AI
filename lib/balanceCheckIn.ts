@@ -66,8 +66,8 @@ export function isValidCheckInBalance(value: number): boolean {
  * sub-penny adjustment: a balance has at most two decimal places, and 0 or
  * more (the RPC refuses a negative one). Rounded to the penny.
  */
-export function parseCheckInBalance(raw: string): number {
-    const n = parseMoneyInput(raw);
+export function parseCheckInBalance(raw: string, currency?: string): number {
+    const n = parseMoneyInput(raw, currency);
     if (!isValidCheckInBalance(n)) return Number.NaN;
     const pennies = n * 100;
     if (Math.abs(pennies - Math.round(pennies)) > 1e-6) return Number.NaN;

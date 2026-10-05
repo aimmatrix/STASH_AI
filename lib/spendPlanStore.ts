@@ -34,9 +34,11 @@
 //   • planning a NEW date never overwrites a plan another device made for it first: when the
 //     insert loses that race (23505) the call returns 'stale' and the caller redraws from
 //     fresh state, so the user sees the winner's numbers before choosing to replace them;
-//   • after a successful write the dashboard is told to refetch
-//     (emitDashboardInvalidate, the same signal logging an expense uses), so the
-//     number on the hero moves straight away.
+//   • after a successful write this device notes WHEN the plans changed
+//     (lib/planChangedMarker: a failed Home refresh must not restore an older cached
+//     snapshot as current) and the dashboard is told to refetch (emitDashboardInvalidate,
+//     the same signal logging an expense uses), so the number on the hero moves
+//     straight away.
 //
 // NO upsert. PostgREST's onConflict sends `ON CONFLICT (user_id, day)` without the
 // partial index's WHERE clause, so Postgres cannot infer the index and errors. A
@@ -56,6 +58,7 @@ import { Analytics } from './analytics';
 import { proposalAmountCap } from './api/geminiWrapper';
 import { localDayKey } from './localDay';
 import { emitDashboardInvalidate } from './offlineEvents';
+import { recordPlanChanged } from './planChangedMarker';
 import {
     PLAN_WRITE_PAST,
     PLAN_WRITE_STALE,
@@ -76,6 +79,23 @@ const UNIQUE_VIOLATION = '23505';
 const NO_ROW = 'PGRST116';
 
 const fail = (error: string): SpendPlanWriteResult => ({ ok: false, error });
+
+/**
+ * After EVERY successful write, BEFORE the dashboard is told to refetch (each writer
+ * calls this and then emitDashboardInvalidate itself, which __tests__/
+ * dashboardWritersInvalidate.test.ts pins per function): remember on this device that
+ * the plans just changed (lib/planChangedMarker), so a failed Home refresh never
+ * restores an older cached snapshot as current. The marker goes first so it is already
+ * there if that refetch fails. Never throws; costs two local reads.
+ */
+async function notePlanChanged(): Promise<void> {
+    try {
+        const { data } = await supabase.auth.getSession();
+        await recordPlanChanged(data?.session?.user?.id);
+    } catch {
+        // best effort
+    }
+}
 
 /**
  * Amount as the column stores it: finite, MORE than zero, within the currency's cap
@@ -202,6 +222,7 @@ export async function planBigDay(input: PlanBigDayInput): Promise<SpendPlanWrite
         const row = normalizeSpendPlanRow(inserted.data);
         if (!row) return fail('the saved plan could not be read back');
         Analytics.planDayCreated({ source: input.source });
+        await notePlanChanged();
         emitDashboardInvalidate('plan-created');
         return { ok: true, row };
     } catch (err) {
@@ -288,6 +309,7 @@ export async function cancelPlan(id: string, expectedUpdatedAt?: string | null):
         const row = normalizeSpendPlanRow(res.data);
         if (!row) return fail('the cancelled plan could not be read back');
         if (row.kind === 'big_day') Analytics.planDayCancelled();
+        await notePlanChanged();
         emitDashboardInvalidate('plan-cancelled');
         return { ok: true, row };
     } catch (err) {
@@ -355,6 +377,7 @@ export async function startComeback(input: StartComebackInput): Promise<StartCom
             if (started.error.code === UNIQUE_VIOLATION) {
                 const active = await findActiveComeback();
                 if (active.row) {
+                    await notePlanChanged();
                     emitDashboardInvalidate('comeback-started');
                     return active.row.day === input.startDay
                         ? { ok: true, row: active.row }
@@ -371,11 +394,13 @@ export async function startComeback(input: StartComebackInput): Promise<StartCom
         // and started nothing. No `comeback_started`; the dashboard still refetches (the
         // caller's view of the comeback was behind).
         if (row.day !== input.startDay) {
+            await notePlanChanged();
             emitDashboardInvalidate('comeback-started');
             return { ok: true, row, alreadyRunning: true };
         }
 
         Analytics.comebackStarted();
+        await notePlanChanged();
         emitDashboardInvalidate('comeback-started');
         return { ok: true, row };
     } catch (err) {
@@ -406,6 +431,7 @@ export async function markDone(id: string, outcome?: { kept: number; total: numb
         if (row.kind === 'comeback' && outcome) {
             Analytics.comebackFinished({ kept: Math.max(0, Math.floor(outcome.kept)), total: Math.max(0, Math.floor(outcome.total)) });
         }
+        await notePlanChanged();
         emitDashboardInvalidate('plan-done');
         return { ok: true, row };
     } catch (err) {
@@ -483,6 +509,7 @@ async function changeRow(
     }
     const row = normalizeSpendPlanRow(res.data);
     if (!row) return fail('the changed plan could not be read back');
+    await notePlanChanged();
     emitDashboardInvalidate(reason);
     return { ok: true, row };
 }

@@ -47,8 +47,10 @@ import { clearSolonFlagNotification } from '../lib/notificationService';
 import { emitDashboardInvalidate } from '../lib/offlineEvents';
 import { formatDayMonth } from '../lib/plan/planMath';
 import { formatPlanMoney, planTf } from '../lib/planCopy';
+import { loggedExpenseMayTakeTodayOver } from '../lib/homeAllowanceMemo';
 import { loadPlanSheetSnapshot } from '../lib/planSheetState';
 import { supabase } from '../lib/supabase';
+import { cancelPendingExpenseAskForReview, undoExpenseLoggedForReview } from '../lib/reviewMoments';
 import { deleteTransaction } from '../lib/transactionEdit';
 import { formatMoney, t, tf } from './onboarding/plan/ui/format';
 
@@ -133,9 +135,15 @@ export function ExpenseLoggedToast() {
     // that is not over leaves the line out.
     const loggedKey = logged?.key ?? 0;
     const loggedUserId = logged?.userId ?? null;
+    const loggedAmount = logged?.amount ?? 0;
+    const loggedSymbol = logged?.currencySymbol ?? '';
     useEffect(() => {
         setOver(null);
         if (!loggedKey || !loggedUserId) return;
+        // The snapshot is ~10 queries and is only ever used when this spend takes today over its
+        // number. When Home's own figures prove it cannot, skip it (lib/homeAllowanceMemo: any
+        // doubt reads as "may", so the over-today case is unchanged).
+        if (!loggedExpenseMayTakeTodayOver({ userId: loggedUserId, amount: loggedAmount, currencySymbol: loggedSymbol })) return;
         let alive = true;
         loadPlanSheetSnapshot(loggedUserId)
             .then((snap) => {
@@ -153,7 +161,7 @@ export function ExpenseLoggedToast() {
             })
             .catch(() => { /* no line rather than a guess */ });
         return () => { alive = false; };
-    }, [loggedKey, loggedUserId]);
+    }, [loggedKey, loggedUserId, loggedAmount, loggedSymbol]);
 
     const openComeback = () => {
         requestComebackSheet({ source: 'toast', view: over?.view ?? 'offer' });
@@ -166,6 +174,8 @@ export function ExpenseLoggedToast() {
         setUndoing(true);
         if (timer.current) clearTimeout(timer.current);
         const { userId, id, entry } = logged;
+        // A pending review ask must not land mid-Undo; the count only drops once the delete succeeds.
+        cancelPendingExpenseAskForReview(userId);
         await dismissSolonFlags(userId, id);
         const { error } = await deleteTransaction({ userId, id })
             .catch((e: unknown) => ({ error: e }));
@@ -174,6 +184,7 @@ export function ExpenseLoggedToast() {
             Alert.alert(t(UNDO_FAILED));
             return;
         }
+        undoExpenseLoggedForReview(userId);
         try { Analytics.transactionLogUndone({ entry }); } catch { /* best-effort */ }
         emitDashboardInvalidate('quick-expense-undo');
     };

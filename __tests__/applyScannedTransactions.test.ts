@@ -235,6 +235,99 @@ describe('applyScannedTransactions — money lands where the user said', () => {
     });
 });
 
+// The balance RPC amount is in the ACCOUNT's minor units (OMR: 1000 baisa per
+// rial), not the wallet's. The screen hands over each account's currency; an
+// account it cannot name scales x100, exactly as every row did before.
+describe('applyScannedTransactions — the account currency scales the balance RPC', () => {
+    const OMR = { 'acct-omr': 'OMR' };
+
+    it('debits an OMR account 1234 baisa for a 1.234 rial expense', async () => {
+        insertResolves({ data: { id: 'tx-1' }, error: null });
+
+        const result = await applyScannedTransactions(
+            USER,
+            [row({ amount: 1.234, bankAccountId: 'acct-omr' })],
+            'OMR',
+            'OMR',
+            { accountCurrencies: OMR },
+        );
+
+        expect(result).toMatchObject({ inserted: 1, queued: 0 });
+        expect(mockRpc).toHaveBeenCalledWith('apply_transaction_to_account', { p_account_id: 'acct-omr', p_amount_minor: 1234 });
+    });
+
+    it('credits an OMR account 1234 baisa for 1.234 rial of income', async () => {
+        insertResolves({ data: { id: 'tx-1' }, error: null });
+
+        await applyScannedTransactions(
+            USER,
+            [row({ direction: 'income', amount: 1.234, bankAccountId: 'acct-omr' })],
+            'OMR',
+            'OMR',
+            { accountCurrencies: OMR },
+        );
+
+        expect(mockRpc).toHaveBeenCalledWith('add_income_to_account', { p_account_id: 'acct-omr', p_amount_minor: 1234 });
+    });
+
+    it('scales each row by ITS account: one batch across an OMR and a GBP account', async () => {
+        insertResolves({ data: { id: 'tx-1' }, error: null });
+
+        await applyScannedTransactions(
+            USER,
+            [
+                row({ id: 'a', amount: 12.5, bankAccountId: 'acct-omr' }),
+                row({ id: 'b', amount: 12.5, bankAccountId: 'acct-gbp' }),
+            ],
+            '£',
+            'GBP',
+            { accountCurrencies: { 'acct-omr': 'OMR', 'acct-gbp': 'GBP' } },
+        );
+
+        expect(mockRpc).toHaveBeenCalledWith('apply_transaction_to_account', { p_account_id: 'acct-omr', p_amount_minor: 12500 });
+        expect(mockRpc).toHaveBeenCalledWith('apply_transaction_to_account', { p_account_id: 'acct-gbp', p_amount_minor: 1250 });
+    });
+
+    it('falls back to x100 when no currency map is given, or the account is not in it, or has none', async () => {
+        insertResolves({ data: { id: 'tx-1' }, error: null });
+
+        await applyScannedTransactions(USER, [row({ amount: 1.234, bankAccountId: 'acct-omr' })], '£');
+        await applyScannedTransactions(USER, [row({ amount: 1.234, bankAccountId: 'acct-omr' })], '£', 'GBP', { accountCurrencies: { other: 'OMR' } });
+        await applyScannedTransactions(USER, [row({ amount: 1.234, bankAccountId: 'acct-omr' })], '£', 'GBP', { accountCurrencies: { 'acct-omr': null } });
+
+        expect(mockRpc.mock.calls.map((c) => c[1].p_amount_minor)).toEqual([123, 123, 123]);
+    });
+
+    it('a row the account RPC rejects is queued WITH the account currency, so the flush settles it in baisa', async () => {
+        insertResolves({ data: { id: 'tx-9' }, error: null });
+        mockRpc.mockResolvedValue({ error: { code: 'PGRST301', message: 'JWT expired' } });
+
+        await applyScannedTransactions(
+            USER,
+            [row({ amount: 1.234, bankAccountId: 'acct-omr' })],
+            'OMR',
+            'OMR',
+            { accountCurrencies: OMR },
+        );
+
+        expect(mockEnqueue.mock.calls[0][0]).toMatchObject({ bank_account_id: 'acct-omr', account_currency: 'OMR', amount: -1.234 });
+    });
+
+    it('offline: the queued row carries the account currency; a wallet row carries none', async () => {
+        await applyScannedTransactions(
+            USER,
+            [row({ id: 'a', amount: 1.234, bankAccountId: 'acct-omr' }), row({ id: 'b', amount: 1.234 })],
+            'OMR',
+            'OMR',
+            { offline: true, accountCurrencies: OMR },
+        );
+
+        expect(mockEnqueue.mock.calls[0][0]).toMatchObject({ bank_account_id: 'acct-omr', account_currency: 'OMR' });
+        expect(mockEnqueue.mock.calls[1][0]).not.toHaveProperty('account_currency');
+        expect(mockEnqueue.mock.calls[1][0]).not.toHaveProperty('bank_account_id');
+    });
+});
+
 describe('applyScannedTransactions — the home dashboard hears about the save', () => {
     let invalidated: jest.Mock;
     let sub: { remove: () => void };

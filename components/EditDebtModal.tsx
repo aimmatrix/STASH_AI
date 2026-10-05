@@ -23,7 +23,7 @@ interface EditDebtModalProps {
 }
 
 export function EditDebtModal({ visible, debt, onClose, onSaved, onDeleted }: EditDebtModalProps) {
-    const { currencySymbol } = useCurrency();
+    const { currencySymbol, currencyCode } = useCurrency();
     const [name, setName] = useState('');
     const [balance, setBalance] = useState('');
     const [rate, setRate] = useState('');
@@ -50,7 +50,7 @@ export function EditDebtModal({ visible, debt, onClose, onSaved, onDeleted }: Ed
             Alert.alert('Missing name', 'Give this debt a name.');
             return;
         }
-        const balanceValue = parseMoneyInput(balance);
+        const balanceValue = parseMoneyInput(balance, currencyCode);
         if (!Number.isFinite(balanceValue) || balanceValue < 0) {
             Alert.alert('Invalid balance', 'Balance must be zero or greater.');
             return;
@@ -60,7 +60,7 @@ export function EditDebtModal({ visible, debt, onClose, onSaved, onDeleted }: Ed
             Alert.alert('Invalid rate', 'APR must be between 0 and 200.');
             return;
         }
-        const minValue = parseMoneyInput(minPayment);
+        const minValue = parseMoneyInput(minPayment, currencyCode);
         if (!Number.isFinite(minValue) || minValue < 0) {
             Alert.alert('Invalid minimum payment', 'Minimum payment must be zero or greater.');
             return;

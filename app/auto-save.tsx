@@ -136,7 +136,7 @@ export default function AutoSaveScreen() {
     };
 
     const handleConfirmCustomRoundTo = () => {
-        const parsed = parseMoneyInput(customAmountInput);
+        const parsed = parseMoneyInput(customAmountInput, currencyCode);
         const step = sanitizeRoundTo(parsed, currencyCode);
         if (step == null) {
             Alert.alert(
@@ -182,7 +182,7 @@ export default function AutoSaveScreen() {
             );
             return;
         }
-        const sweepAmount = parseMoneyInput(sweepAmountStr);
+        const sweepAmount = parseMoneyInput(sweepAmountStr, currencyCode);
         if (sweepEnabled && (isNaN(sweepAmount) || sweepAmount <= 0)) {
             Alert.alert(
                 translateUiString('Invalid amount'),
@@ -203,7 +203,7 @@ export default function AutoSaveScreen() {
                 enabled: roundupEnabled,
                 destinationPotId: roundupPotId,
                 roundTo,
-                minExpense: parseMoneyInput(minExpense) || 0,
+                minExpense: parseMoneyInput(minExpense, currencyCode) || 0,
             };
             const paydayRule: PaydaySweepRule = {
                 enabled: sweepEnabled,

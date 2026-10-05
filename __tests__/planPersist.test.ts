@@ -108,6 +108,7 @@ jest.mock('../lib/supabase', () => {
 
 import { suggestCategoryBudget } from '../lib/plan/planBudgetBuilder';
 import { savePlan } from '../lib/plan/planPersist';
+import { typedSpend } from '../lib/plan/planSpend';
 import { subscribeToProfileChanges } from '../lib/profileEvents';
 import type { PlanDraft } from '../components/onboarding/plan/types';
 
@@ -485,4 +486,24 @@ test('tells the root providers to re-read once the profile write has landed, nev
     } finally {
         unsubscribe();
     }
+});
+
+describe('savePlan in the plan currency\'s minor unit', () => {
+    const spendDraft = (currencyCode: string, spendAmount: number): PlanDraft => ({
+        ...draftWith('5.5'),
+        currencyCode,
+        spends: [typedSpend({ amount: spendAmount, category: 'Food', label: 'Food & groceries', today: TODAY, currency: currencyCode })],
+    });
+
+    it('OMR: the Starting Balance and the spend keep the baisa (5.5 + 1.234 = 6.734)', async () => {
+        await savePlan('user-1', spendDraft('OMR', 1.234), { today: TODAY });
+        expect(inserted[0]).toMatchObject({ category: 'Initial Setup', amount: 6.734 });
+        expect(inserted.find(r => r.category === 'Food')).toMatchObject({ amount: -1.234 });
+    });
+
+    it('a 2-decimal currency is unchanged: the spend was pennied to 1.23, so 5.5 + 1.23 = 6.73', async () => {
+        await savePlan('user-1', spendDraft('EUR', 1.234), { today: TODAY });
+        expect(inserted[0]).toMatchObject({ category: 'Initial Setup', amount: 6.73 });
+        expect(inserted.find(r => r.category === 'Food')).toMatchObject({ amount: -1.23 });
+    });
 });

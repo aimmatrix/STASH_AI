@@ -54,7 +54,7 @@ export function parseMajorToMinor(value: string, currency: CurrencyCode = 'GBP')
     const trimmed = value.trim();
     if (!trimmed) return null;
     // Locale-aware: "12,50" (EU) must parse as 12.50, not 1250. See parseMoneyInput.
-    const parsed = parseMoneyInput(trimmed);
+    const parsed = parseMoneyInput(trimmed, currency);
     if (!Number.isFinite(parsed)) return null;
     // Currency-aware scale: x100 for 2-decimal currencies, x1000 for OMR (baisa).
     return Math.round(parsed * currencyMinorUnitFactor(currency));

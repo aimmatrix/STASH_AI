@@ -54,7 +54,7 @@ export default function IouQuickAddScreen() {
 
     // parseMoneyInput, never parseFloat — a comma-decimal keyboard would
     // otherwise turn "12,50" into 12 (cents dropped) or 1250 (100x).
-    const amount = useMemo(() => parseMoneyInput(amountText), [amountText]);
+    const amount = useMemo(() => parseMoneyInput(amountText, currencyCode), [amountText, currencyCode]);
     const amountValid = Number.isFinite(amount) && amount > 0;
     const canSubmit = amountValid && name.trim().length > 0 && !submitting;
 

@@ -50,9 +50,9 @@ const STUDENT_LOAN_OPTIONS: { label: string; value: StudentLoanPlan }[] = [
   { label: 'Postgrad', value: 'postgraduate' },
 ];
 
-function parsePositiveNumber(value: string): number {
+function parsePositiveNumber(value: string, currency?: string): number {
   // Locale-aware: "1.234,56" / "12,50" parse correctly. See parseMoneyInput.
-  const parsed = parseMoneyInput(value);
+  const parsed = parseMoneyInput(value, currency);
   return Number.isFinite(parsed) ? Math.max(0, parsed) : 0;
 }
 
@@ -75,13 +75,13 @@ function UkTaxScreenInner() {
   const result = useMemo(
     () =>
       calculateUkTax({
-        grossPence: poundsToPence(parsePositiveNumber(grossInput)),
+        grossPence: poundsToPence(parsePositiveNumber(grossInput, 'GBP')),
         employmentType,
         taxRegion,
         pensionContributionPercent: parsePositiveNumber(pensionInput),
         studentLoanPlan,
         marriageAllowance,
-        selfEmploymentExpensesPence: poundsToPence(parsePositiveNumber(expensesInput)),
+        selfEmploymentExpensesPence: poundsToPence(parsePositiveNumber(expensesInput, 'GBP')),
         useTradingAllowance,
       }),
     [

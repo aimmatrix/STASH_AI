@@ -611,6 +611,8 @@ export async function purchasePackage(
   error?: string;
   userCancelled?: boolean;
   isTrial?: boolean;
+  /** The store started this purchase on a PAID introductory period (e.g. £3.99 first month), not a free trial. */
+  isPaidIntro?: boolean;
   trialEndsAt?: string | null;
 }> {
   if (isExpoGo) return { success: false, isPro: false, error: 'Purchases not available in Expo Go' };
@@ -636,7 +638,13 @@ export async function purchasePackage(
     // purchasing spinner wait on a network round-trip that could stall.
     void syncToSupabase(customerInfo);
     const entitlement = customerInfo.entitlements.active[ENTITLEMENT_ID];
-    return { success: true, isPro, isTrial: entitlement?.periodType === 'TRIAL', trialEndsAt: entitlement?.expirationDate ?? null };
+    return {
+      success: true,
+      isPro,
+      isTrial: entitlement?.periodType === 'TRIAL',
+      isPaidIntro: entitlement?.periodType === 'INTRO',
+      trialEndsAt: entitlement?.expirationDate ?? null,
+    };
   } catch (e: any) {
     if (e.userCancelled) {
       return { success: false, isPro: false, userCancelled: true };

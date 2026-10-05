@@ -115,33 +115,6 @@ export function promoLossLines(signals: PromoLossSignals): { template: string; v
   return lines;
 }
 
-/** The minimal slice of a RevenueCat package the offer label needs. */
-export interface OfferPackageLike {
-  product: {
-    price: number;
-    introPrice?: { price: number; priceString: string } | null;
-  };
-}
-
-/**
- * The App Store introductory price to advertise, if one is configured on a
- * package passed in (ASC-side; the client only reads it). The caller passes
- * only the packages the paywall actually opens on — the individual monthly /
- * annual ones, never Family (lib/promoExpiryData.ts) — so the advertised
- * price is always one the user can tap through to. Returns the cheapest paid
- * intro price string, or null when there is none; free trials
- * (introPrice.price === 0) are not a "price to start" and are not returned.
- */
-export function promoIntroPriceString(packages: OfferPackageLike[] | null | undefined): string | null {
-  let best: { price: number; priceString: string } | null = null;
-  for (const p of packages ?? []) {
-    const ip = p.product?.introPrice;
-    if (!ip || !(ip.price > 0) || !(p.product.price > 0) || ip.price >= p.product.price) continue;
-    if (!best || ip.price < best.price) best = { price: ip.price, priceString: ip.priceString };
-  }
-  return best?.priceString ?? null;
-}
-
 /**
  * Whether the banner should show at all in a given phase. Real RevenueCat
  * subscribers never see it (they are not losing anything), and neither do

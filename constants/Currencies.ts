@@ -171,6 +171,19 @@ export const currencyFractionDigits = (code: string): number => (code === 'OMR' 
 // hardcoding 100 — the bug that silently mis-scaled OMR by 10x.
 export const currencyMinorUnitFactor = (code: string): number => 10 ** currencyFractionDigits(code);
 
+// Major → minor units for a bank_accounts row: the p_amount_minor the account
+// balance RPCs (apply_transaction_to_account / add_income_to_account) expect.
+// balance_minor is held in the ACCOUNT's own currency, so pass the account's
+// currency, not the user's display currency. An unknown or blank code scales
+// by x100, the factor every call site hardcoded before OMR was handled, so
+// 2-decimal currencies are unchanged. Case-insensitive (the DB column is not
+// guaranteed upper-case; pay_debt_from_source upper()s it too). The caller
+// keeps its own sign handling: both RPCs reject non-positive amounts.
+export const toAccountMinor = (major: number, accountCurrency?: string | null): number => {
+    const code = typeof accountCurrency === 'string' ? accountCurrency.trim().toUpperCase() : '';
+    return Math.round(major * currencyMinorUnitFactor(code));
+};
+
 // Round to a currency's minor unit, guarding against float noise (same rationale
 // as lib/tax/regions/engine.ts roundToScale): every supported currency uses 2dp
 // except OMR (3dp / baisa), so for 2dp currencies this is identical to the old

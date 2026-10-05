@@ -44,6 +44,7 @@ import {
     type SplitBillParticipant,
 } from '../../../lib/splitBill';
 import { supabase } from '../../../lib/supabase';
+import { noteSplitPaidBackForReview } from '../../../lib/reviewMoments';
 import { confirmAction } from '../../../lib/webConfirm';
 
 const C = {
@@ -115,6 +116,7 @@ export default function SplitProofScreen() {
                 idempotencyKey: `proof-confirm:${participant.id}:${participant.amount_paid ?? 0}:${participant.pending_amount ?? 'remaining'}`,
             });
             Analytics.settleConfirmed();
+            if (bill?.direction === 'owed_to_me') noteSplitPaidBackForReview(viewerId);
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
             close();
         } catch (err) {
@@ -124,7 +126,7 @@ export default function SplitProofScreen() {
                 err instanceof Error ? err.message : translateUiString('Try again.'),
             );
         }
-    }, [participant, close]);
+    }, [participant, bill?.direction, viewerId, close]);
 
     // Saying no sends the payer a push, so it takes one extra, deliberate tap.
     const handleReject = useCallback(() => {
