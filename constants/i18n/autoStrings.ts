@@ -72,6 +72,7 @@ import { AUDIT_TRANSLATIONS } from './auditStrings';
 import { ATLAS_WAIT_TRANSLATIONS } from './atlasWaitStrings';
 import { GOAL_OPTIONS_TRANSLATIONS } from './goalOptionsStrings';
 import { WEB_AUDIT_TRANSLATIONS } from './webAuditStrings';
+import { STATEMENT_SCAN_TRANSLATIONS } from './statementScanStrings';
 import { SPEND_PLAN_TRANSLATIONS } from './spendPlanStrings';
 import { PAYDAY_CATCH_UP_TRANSLATIONS } from './paydayCatchUpStrings';
 
@@ -302,6 +303,10 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // Payday modal, catch-up credit (2026-10-01): "Your {amount} from {date} has
     // been added" for pay from an earlier day, instead of announcing it as landed.
     Object.assign(table, PAYDAY_CATCH_UP_TRANSLATIONS[code]);
+    // Money Scan result that survives leaving the screen (2026-10-05): the "Your
+    // last scan" line, the coverage / estimate lines under the score, and the
+    // statement-took-too-long advice.
+    Object.assign(table, STATEMENT_SCAN_TRANSLATIONS[code]);
     return table;
 }
 

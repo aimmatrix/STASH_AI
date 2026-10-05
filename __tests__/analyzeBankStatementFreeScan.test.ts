@@ -282,20 +282,22 @@ describe('analyze-bank-statement saves the web audit itself (website money check
         expect(INDEX.match(/^\s+web_audit: /gm)).toHaveLength(1);
     });
 
-    it('saves at every success site: the CSV path, the Gemini-failure fallback and the Gemini success', () => {
-        expect(successReturns).toHaveLength(3);
-        expect(INDEX.match(/success: true/g)).toHaveLength(3);
+    it('saves at every success site: the CSV path, the extraction rescue, the CSV fallback and the Gemini success', () => {
+        expect(successReturns).toHaveLength(4);
+        expect(INDEX.match(/success: true/g)).toHaveLength(4);
         for (const site of successReturns) {
             expect(site).toMatch(/\.\.\.\(await webAuditField\(\w+\)\),\s+\}, 200, req\);$/);
         }
         // The deterministic sites save the very analysis they return.
         expect(successReturns[0]).toContain('analysis: csvAnalysis,');
         expect(successReturns[0]).toContain('...(await webAuditField(csvAnalysis)),');
-        expect(successReturns[1]).toContain('analysis: fallbackAnalysis,');
-        expect(successReturns[1]).toContain('...(await webAuditField(fallbackAnalysis)),');
-        expect(successReturns[2]).toContain('analysis,\n');
-        expect(successReturns[2]).toContain('...(await webAuditField(analysis)),');
-        expect(INDEX.match(/webAuditField\(/g)).toHaveLength(3);
+        expect(successReturns[1]).toContain('analysis: rescued,');
+        expect(successReturns[1]).toContain('...(await webAuditField(rescued)),');
+        expect(successReturns[2]).toContain('analysis: fallbackAnalysis,');
+        expect(successReturns[2]).toContain('...(await webAuditField(fallbackAnalysis)),');
+        expect(successReturns[3]).toContain('analysis,\n');
+        expect(successReturns[3]).toContain('...(await webAuditField(analysis)),');
+        expect(INDEX.match(/webAuditField\(/g)).toHaveLength(4);
     });
 
     it('saves only after the usable-analysis check, never an audit the refund path disowns', () => {

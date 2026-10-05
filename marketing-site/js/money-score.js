@@ -1336,6 +1336,7 @@ exports.subscriptionsMonthlyTotal = subscriptionsMonthlyTotal;
 exports.statementDuplicateGroupCount = statementDuplicateGroupCount;
 exports.observedSpendingFromAnalysis = observedSpendingFromAnalysis;
 exports.scoringIncomeForAnalysis = scoringIncomeForAnalysis;
+exports.monthsCoveredFromAnalysis = monthsCoveredFromAnalysis;
 exports.auditFromAnalysis = auditFromAnalysis;
 exports.statementScoreFromAnalysis = statementScoreFromAnalysis;
 const Currencies_1 = require("../constants/Currencies");
@@ -1407,12 +1408,16 @@ function scoringIncomeForAnalysis(analysis, userIncome) {
         return own;
     return Math.max(0, Number(analysis === null || analysis === void 0 ? void 0 : analysis.monthly_income_estimate) || 0);
 }
+function monthsCoveredFromAnalysis(analysis) {
+    const months = Number(analysis === null || analysis === void 0 ? void 0 : analysis.months_covered);
+    return Number.isFinite(months) && months > 1 ? months : 1;
+}
 function auditFromAnalysis(analysis, opts) {
     var _a;
     const currencyCode = (_a = opts.currencyCode) !== null && _a !== void 0 ? _a : 'GBP';
     return (0, spendingAudit_1.auditFromCategoryAverages)(observedSpendingFromAnalysis(analysis, currencyCode), {
         income: scoringIncomeForAnalysis(analysis, opts.income),
-        monthsCovered: Math.max(1, Math.round(Number(analysis === null || analysis === void 0 ? void 0 : analysis.months_covered) || 1)),
+        monthsCovered: monthsCoveredFromAnalysis(analysis),
         currencySymbol: opts.currencySymbol,
     });
 }

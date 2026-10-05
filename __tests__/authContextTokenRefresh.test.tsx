@@ -609,3 +609,31 @@ describe('AuthContext and the offline Home snapshot', () => {
         expect(clearDashboardCache).not.toHaveBeenCalled();
     });
 });
+
+describe('AuthContext and the saved Money Scan on the device', () => {
+    const scanKeys = ['@stashai:last_statement_scan:user-a', '@stashai:statement_scans_counted:user-a'];
+
+    it('wipes every saved scan when the session ends (the SIGNED_OUT event, however it arrived)', async () => {
+        mockOnboarded['user-a'] = true;
+        await renderSignedIn('user-a');
+        await AsyncStorage.multiSet([...scanKeys.map((k) => [k, '{}'] as [string, string]), ['@stashai:first_statement_score', '61']]);
+
+        await emit('SIGNED_OUT', null);
+        await waitFor(async () => {
+            expect(await AsyncStorage.getItem(scanKeys[0])).toBeNull();
+            expect(await AsyncStorage.getItem(scanKeys[1])).toBeNull();
+        });
+        // the pre-existing baseline key is out of scope and survives
+        expect(await AsyncStorage.getItem('@stashai:first_statement_score')).toBe('61');
+    });
+
+    it('keeps the saved scan through token refreshes and repeat sign-in events', async () => {
+        mockOnboarded['user-a'] = true;
+        await renderSignedIn('user-a');
+        await AsyncStorage.setItem(scanKeys[0], '{}');
+
+        await emit('TOKEN_REFRESHED', sessionFor('user-a', 'token-2'));
+        await emit('SIGNED_IN', sessionFor('user-a', 'token-3'));
+        expect(await AsyncStorage.getItem(scanKeys[0])).toBe('{}');
+    });
+});

@@ -59,6 +59,12 @@ describe('analyze-bank-statement categorizeMerchant', () => {
         expect(categorizeMerchant('TFL TRAVEL CHARGE', -2.8)).toBe('Transport');
         expect(categorizeMerchant('ACME LTD SALARY', 2100)).toBe('Income');
         expect(categorizeMerchant('VANGUARD ISA', -100)).toBe('Savings');
+        // "trainline" has no word boundary after "train", and "ticket" would
+        // otherwise file the season ticket under Entertainment.
+        expect(categorizeMerchant('TRAINLINE SEASON TICKET', -186.2)).toBe('Transport');
+        // A supplier, not a petrol station - but the fuel rule must still work.
+        expect(categorizeMerchant('SHELL ENERGY', -54)).toBe('Bills');
+        expect(categorizeMerchant('SHELL PETROL STATION', -62.4)).toBe('Transport');
     });
 
     it('still falls back to Other when nothing knows the merchant', () => {

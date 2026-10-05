@@ -1,0 +1,18 @@
+{
+  "candidate": "dist/ota-vQVdqc",
+  "commit": "0fdc007b",
+  "platform": "ios simulator",
+  "nativeConfiguration": "Release",
+  "nativeHost": "clone of 2.3.0/140 Release host (9e5f4276) with version plists patched to 2.3.1/143",
+  "nativeVersion": "2.3.1",
+  "nativeBuild": "143",
+  "runtimeVersion": "2.3.1",
+  "embeddedBundleSHA256": "272e862b416c3c82f3d4e16409cbdd7bc6b43d680a7131c051275ce99781ff92",
+  "copiedAssets": 75,
+  "manifestId": "82075370-b553-4a84-ad37-288a4350f98d",
+  "limitations": [
+    "Local simulator host, not the shipped App Store binary",
+    "Exact OTA launch bundle embedded; OTA fetch/apply path not exercised",
+    "Automatic update checks disabled and a local channel set in this test host only"
+  ]
+}
