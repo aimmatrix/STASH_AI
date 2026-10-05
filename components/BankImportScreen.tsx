@@ -4,7 +4,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import LottieView from 'lottie-react-native';
 import { AlertTriangle, Camera, Check, ChevronDown, ChevronRight, FileText, FolderOpen, Lightbulb, Lock, Plus, Smartphone, Sparkles, UploadCloud, X } from 'lucide-react-native';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Image, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
@@ -19,7 +19,7 @@ import { notifySubscriptionsChanged } from '../lib/subscriptionEvents';
 import { scheduleAllSubscriptionReminders } from '../lib/subscriptionNotifications';
 import { shortAccountName } from '../lib/accountOptions';
 import { getWalletDisplayName, useWalletDisplayName } from '../lib/walletName';
-import { MAIN_ACCOUNT_ID, statementAccountSourcePatch, uniformImportAccountId } from '../lib/statementAccountSelection';
+import { MAIN_ACCOUNT_ID, canPickAccountForFile, createdPickDecision, effectiveFileAccounts, nextLastPickedAfterRemoval, statementAccountSourcePatch, uniformImportAccountId } from '../lib/statementAccountSelection';
 import { supabase } from '../lib/supabase';
 import { emitDashboardInvalidate } from '../lib/offlineEvents';
 import { currencyCodeField, resolveWalletCurrency } from '../lib/walletCurrency';
@@ -200,14 +200,26 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
 
     // Account picker state — one account per uploaded statement. We use file
     // name as the map key (uploadedFiles dedupes on name) so we don't have to
-    // track separate file ids. NULL means "not yet picked".
+    // track separate file ids. Only picks the user made are stored per file;
+    // files without one follow the batch's most recent pick, so correcting the
+    // account on one file carries to every file that never chose its own
+    // (see effectiveFileAccounts). Absent means "not yet picked".
     const [bankAccounts, setAccounts] = useState<ImportableBankAccount[]>([]);
     const mainAccountName = useWalletDisplayName(user?.id);
     const accounts: ImportableBankAccount[] = [
         { id: MAIN_ACCOUNT_ID, account_name: getWalletDisplayName(mainAccountName), account_type: 'TRANSACTION', is_manual: true },
         ...bankAccounts,
     ];
-    const [fileAccountMap, setFileAccountMap] = useState<Record<string, string>>({});
+    const [explicitAccountMap, setExplicitAccountMap] = useState<Record<string, string>>({});
+    const [lastPickedAccountId, setLastPickedAccountId] = useState<string | null>(null);
+    const fileAccountMap = useMemo(
+        () => effectiveFileAccounts(uploadedFiles, explicitAccountMap, lastPickedAccountId),
+        [uploadedFiles, explicitAccountMap, lastPickedAccountId],
+    );
+    // Latest file list for handlers that run after an await or from a sheet
+    // callback, where the closed-over `uploadedFiles` may be stale.
+    const uploadedFilesRef = useRef(uploadedFiles);
+    uploadedFilesRef.current = uploadedFiles;
     // Which uploaded file asked to name the main account, or null when the sheet
     // is closed. The sheet itself is a ScreenOverlay mounted once at the screen
     // root (it fills its parent, so it cannot live inside a picker), but there is
@@ -480,31 +492,57 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
     };
 
     const handleRemoveFile = (index: number) => {
-        setUploadedFiles(prev => {
-            const next = prev.filter((_, i) => i !== index);
-            const removed = prev[index];
-            if (removed) {
-                // A sheet opened for a file that no longer exists has nowhere to
-                // route its save, so close it rather than let it land elsewhere.
-                setNamingForFile(curr => (curr === removed.name ? null : curr));
-                setFileAccountMap(curr => {
-                    if (!(removed.name in curr)) return curr;
-                    const copy = { ...curr };
-                    delete copy[removed.name];
-                    return copy;
-                });
-            }
-            return next;
-        });
+        const current = uploadedFilesRef.current;
+        const removed = current[index];
+        if (removed) {
+            // A sheet opened for a file that no longer exists has nowhere to
+            // route its save, so close it rather than let it land elsewhere.
+            setNamingForFile(curr => (curr === removed.name ? null : curr));
+            setExplicitAccountMap(curr => {
+                if (!(removed.name in curr)) return curr;
+                const copy = { ...curr };
+                delete copy[removed.name];
+                return copy;
+            });
+            // A re-added file of the same name starts with no pick history.
+            delete filePickSeqRef.current[removed.name];
+            // Removing the last file ends the batch, so its account must not
+            // leak into the next one. While files remain, they keep showing it.
+            setLastPickedAccountId(curr => nextLastPickedAfterRemoval(current.length - 1, curr));
+        }
+        setUploadedFiles(prev => prev.filter((_, i) => i !== index));
     };
 
-    const handlePickAccountForFile = (fileName: string, accountId: string) => {
-        setFileAccountMap(curr => ({ ...curr, [fileName]: accountId }));
+    // Bumped on every applied pick (globally and per file) so a slow account
+    // creation can tell whether the user picked something newer while it awaited.
+    const pickSeqRef = useRef(0);
+    const filePickSeqRef = useRef<Record<string, number>>({});
+
+    const handlePickAccountForFile = (
+        fileName: string,
+        accountId: string,
+        { setAsBatchDefault = true }: { setAsBatchDefault?: boolean } = {},
+    ) => {
+        // Ignore a late pick (account created / sheet saved after an await) for a
+        // file the user has since removed, so it can't leak into the other files.
+        if (!canPickAccountForFile(uploadedFilesRef.current, fileName)) return;
+        pickSeqRef.current += 1;
+        filePickSeqRef.current[fileName] = (filePickSeqRef.current[fileName] ?? 0) + 1;
+        setExplicitAccountMap(curr => ({ ...curr, [fileName]: accountId }));
+        if (setAsBatchDefault) setLastPickedAccountId(accountId);
     };
 
     const handleAccountCreatedForFile = async (fileName: string, accountId: string) => {
+        const fileSeq = filePickSeqRef.current[fileName] ?? 0;
+        const seq = pickSeqRef.current;
         await refreshAccounts();
-        handlePickAccountForFile(fileName, accountId);
+        // Skip entirely if this file was re-picked while we awaited; otherwise the
+        // new account always lands on its own file but only becomes the batch
+        // default if nothing else was picked meanwhile.
+        const { applyToFile, setAsBatchDefault } = createdPickDecision(
+            fileSeq, filePickSeqRef.current[fileName] ?? 0, seq, pickSeqRef.current,
+        );
+        if (applyToFile) handlePickAccountForFile(fileName, accountId, { setAsBatchDefault });
     };
 
     /**
@@ -1539,7 +1577,8 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
             setRestoredScanAt(null);
             void clearLastScan(user.id);
             // Clear file → account linkage now that it's persisted.
-            setFileAccountMap({});
+            setExplicitAccountMap({});
+            setLastPickedAccountId(null);
 
             // Importing a statement that found ≥3 subscriptions is a strong
             // "this app is useful" moment — ask for an App Store review.

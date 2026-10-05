@@ -20,6 +20,41 @@ export function uniformImportAccountId(
     return new Set(ids).size === 1 ? ids[0] : null;
 }
 
+/** Each file shows its own explicit pick, else the batch's most recent pick; files with neither are omitted. */
+export function effectiveFileAccounts(
+    uploadedFiles: { name: string }[],
+    explicitAccountMap: Record<string, string>,
+    lastPickedAccountId: string | null,
+): Record<string, string> {
+    const out: Record<string, string> = {};
+    for (const f of uploadedFiles) {
+        const id = explicitAccountMap[f.name] ?? lastPickedAccountId;
+        if (id) out[f.name] = id;
+    }
+    return out;
+}
+
+/** A late pick (e.g. after an async account create) must be ignored once its file was removed. */
+export function canPickAccountForFile(uploadedFiles: { name: string }[], fileName: string): boolean {
+    return uploadedFiles.some((f) => f.name === fileName);
+}
+
+/** The batch default only outlives a removal while files remain; an empty list starts a fresh batch. */
+export function nextLastPickedAfterRemoval(remainingCount: number, lastPickedAccountId: string | null): string | null {
+    return remainingCount === 0 ? null : lastPickedAccountId;
+}
+
+/** A delayed account creation is stale for its file once that file was re-picked, and for the batch once anything was. */
+export function createdPickDecision(
+    fileSeqAtStart: number,
+    fileSeqNow: number,
+    globalSeqAtStart: number,
+    globalSeqNow: number,
+): { applyToFile: boolean; setAsBatchDefault: boolean } {
+    const applyToFile = fileSeqNow === fileSeqAtStart;
+    return { applyToFile, setAsBatchDefault: applyToFile && globalSeqNow === globalSeqAtStart };
+}
+
 /** Unassigned imports preserve existing attribution; main explicitly clears it. */
 export function statementAccountSourcePatch(
     selectedId: string | null | undefined,
