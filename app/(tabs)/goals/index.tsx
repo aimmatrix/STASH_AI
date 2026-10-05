@@ -1,4 +1,4 @@
-import { isGoalPastDue } from '../../../lib/goalDeadlines';
+import { filterGoalsForList, isGoalCompleted, isGoalPastDue } from '../../../lib/goalDeadlines';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import { useFocusEffect } from '@react-navigation/native';
@@ -223,6 +223,9 @@ export default function GoalsScreen() {
 
     const [showPastGoals, setShowPastGoals] = useState(false);
     const pastGoalCount = goals.filter(g => isGoalPastDue(g)).length;
+    const [showCompletedGoals, setShowCompletedGoals] = useState(false);
+    const completedGoalCount = goals.filter(g => isGoalCompleted(g)).length;
+    const allGoalsReached = goals.length > 0 && completedGoalCount === goals.length;
     const soloGoals = goals.filter((g) => !g.is_shared);
     const sharedGoals = goals.filter((g) => g.is_shared);
 
@@ -240,19 +243,16 @@ export default function GoalsScreen() {
     // "goals" and "events" would restore exactly the two-things-to-choose-between
     // model this change removes.
     const orderedGoals = useMemo(
-        () => goals.filter(g => showPastGoals || !isGoalPastDue(g)).sort((a, b) => {
+        () => filterGoalsForList(goals, { showPast: showPastGoals, showCompleted: showCompletedGoals }).sort((a, b) => {
+            // Revealed completed goals sit below every active one.
+            const completedOrder = Number(isGoalCompleted(a)) - Number(isGoalCompleted(b));
+            if (completedOrder) return completedOrder;
             const pastOrder = Number(isGoalPastDue(a)) - Number(isGoalPastDue(b));
             return pastOrder || compareGoalsForDisplay(a, b);
         }),
-        [goals, showPastGoals]
+        [goals, showPastGoals, showCompletedGoals]
     );
 
-    // Drives the celebratory banner above the list. Uses the same
-    // saved >= target rule the completed card variant uses.
-    const fundedGoal = useMemo(
-        () => orderedGoals.find((g) => g.target_amount > 0 && g.current_amount >= g.target_amount) ?? null,
-        [orderedGoals]
-    );
     const shareNudge = useFeatureNudge(NUDGE_KEYS.shareGoalsWithFriends, {
         enabled: !loading && soloGoals.length > 0 && sharedGoals.length === 0,
         surface: 'goals_tab',
@@ -332,16 +332,6 @@ export default function GoalsScreen() {
                                     </View>
                                 </View>
 
-                                {/* Celebratory banner — a goal has hit its target. */}
-                                {fundedGoal && (
-                                    <View style={styles.fundedBanner}>
-                                        <Text style={styles.fundedEmoji} translate={false}>🎉</Text>
-                                        <Text style={styles.fundedText} translate={false}>
-                                            {fundedGoal.name} {translateUiString('is fully funded!')}
-                                        </Text>
-                                    </View>
-                                )}
-
                                 {/* An event whose day has passed — recap,
                                     archive, and route whatever is left to the
                                     top-priority goal. Renders nothing when no
@@ -383,15 +373,44 @@ export default function GoalsScreen() {
                                 )}
                             </>
                         }
+                        ListFooterComponent={
+                            completedGoalCount > 0 ? (
+                                <Pressable
+                                    accessibilityRole="button"
+                                    onPress={() => setShowCompletedGoals(value => !value)}
+                                    style={{ padding: 16 }}
+                                >
+                                    <Text style={{ color: '#34D399' }} translate={false}>
+                                        {showCompletedGoals
+                                            ? translateUiString('Hide completed')
+                                            : `${translateUiString('Completed')} (${completedGoalCount})`}
+                                    </Text>
+                                    {showCompletedGoals && (
+                                        <Text style={{ color: '#94A3B8', marginTop: 6 }}>
+                                            Reached goals are kept until their auto-archive date. Tap one to change that.
+                                        </Text>
+                                    )}
+                                </Pressable>
+                            ) : null
+                        }
                         ListEmptyComponent={
                             <View style={styles.emptyState}>
                                 <View style={styles.emptyOrb}>
                                     <Text style={styles.emptyEmoji} translate={false}>🎯</Text>
                                 </View>
-                                <Text style={styles.emptyTitle}>No goals yet</Text>
-                                <Text style={styles.emptySubtitle}>
-                                    Set your first savings goal and watch every top-up move the needle.
-                                </Text>
+                                {allGoalsReached ? (
+                                    <>
+                                        <Text style={styles.emptyTitle}>Every goal reached</Text>
+                                        <Text style={styles.emptySubtitle}>Set your next one.</Text>
+                                    </>
+                                ) : (
+                                    <>
+                                        <Text style={styles.emptyTitle}>No goals yet</Text>
+                                        <Text style={styles.emptySubtitle}>
+                                            Set your first savings goal and watch every top-up move the needle.
+                                        </Text>
+                                    </>
+                                )}
                                 <Pressable
                                     ph-label="goals.create"
                                     style={({ pressed }) => [styles.createButton, pressed && styles.createButtonPressed]}
@@ -505,29 +524,6 @@ const styles = StyleSheet.create({
         fontSize: 13,
         color: C.mintDim,
         fontFamily: 'Inter_600SemiBold',
-    },
-
-    fundedBanner: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 10,
-        paddingHorizontal: 14,
-        paddingVertical: 12,
-        borderRadius: 14,
-        backgroundColor: 'rgba(16,185,129,0.1)',
-        borderWidth: 1,
-        borderColor: 'rgba(16,185,129,0.3)',
-        marginBottom: 14,
-    },
-    fundedEmoji: {
-        fontSize: 20,
-        lineHeight: 24,
-    },
-    fundedText: {
-        flex: 1,
-        fontSize: 13.5,
-        color: C.mintDim,
-        fontFamily: 'Inter_700Bold',
     },
 
     emptyState: {
