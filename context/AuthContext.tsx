@@ -15,6 +15,7 @@ import { initRevenueCat, logOutRevenueCat, resetProSyncState } from '../lib/subs
 import { refreshPushTokenIfGranted, registerPushToken } from '../lib/notificationService';
 import { touchLastActive } from '../lib/lastActive';
 import { recordActiveDay } from '../lib/firstDaysGate';
+import { cancelAllPendingReviewAsks } from '../lib/reviewMoments';
 import { syncNotificationStateToProfile } from '../lib/notificationPermission';
 import { posthog } from '../lib/posthog';
 import { registerDeviceMarket } from '../lib/analyticsTraits';
@@ -495,6 +496,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                     // Audit, its free audit and its last health score must not
                     // outlive it on a shared device.
                     void clearStrategicAuditStorage();
+                    try {
+                        // A review ask scheduled for the account that just left
+                        // (10th expense, split paid back) must not show its sheet
+                        // to a signed-out screen or the next account.
+                        cancelAllPendingReviewAsks();
+                    } catch {
+                        // Never block auth cleanup.
+                    }
                 }
 
                 // New Google/Apple users sign in through the shared OAuth methods,

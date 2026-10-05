@@ -51,6 +51,7 @@ import { buildParticipantLines } from '../../../lib/splitBreakdown';
 import { computeSplit } from '../../../lib/splitMath';
 import { supabase } from '../../../lib/supabase';
 import { resolveDisplayName } from '../../../lib/userDisplay';
+import { noteSplitPaidBackForReview } from '../../../lib/reviewMoments';
 import { confirmAction } from '../../../lib/webConfirm';
 
 const C = {
@@ -180,6 +181,7 @@ export default function SplitBillPersonScreen() {
                 idempotencyKey: `proof-confirm:${participant.id}:${participant.amount_paid ?? 0}:${participant.pending_amount ?? 'remaining'}`,
             });
             Analytics.settleConfirmed();
+            if (bill?.direction === 'owed_to_me') noteSplitPaidBackForReview(viewerId);
             await refresh();
         } catch (err) {
             Alert.alert(
@@ -189,7 +191,7 @@ export default function SplitBillPersonScreen() {
         } finally {
             setActing(false);
         }
-    }, [participant, refresh]);
+    }, [participant, bill?.direction, viewerId, refresh]);
 
     // Saying no sends the payer a push, so it takes one extra, deliberate tap.
     const handleRejectProof = useCallback(() => {

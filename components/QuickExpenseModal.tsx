@@ -85,6 +85,7 @@ import { invalidate, buildKey } from '../lib/cache/persistentCache';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { Analytics, markActivatedOnce, type LogSheetEntry } from '../lib/analytics';
 import { bumpLoggingStreak } from '../lib/loggingStreak';
+import { noteExpenseLoggedForReview } from '../lib/reviewMoments';
 import { claimReferrerRewardOnce } from '../lib/referral';
 import {
     fetchRecentMerchants,
@@ -435,6 +436,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                 void cancelTodaysLoggingReminder(user.id).catch(() => {});
                 markActivatedOnce('transaction_logged').catch(() => {});
                 void bumpLoggingStreak(user?.id ?? '').catch(() => {});
+                noteExpenseLoggedForReview(user?.id, { suppressAsk: splitAfterSave });
                 void claimReferrerRewardOnce();
                 // Round-up needs the network (moves money into a pot), so it's
                 // skipped here — it's applied later when the offline queue syncs
@@ -543,6 +545,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                 void cancelTodaysLoggingReminder(user.id).catch(() => {});
                 markActivatedOnce('transaction_logged').catch(() => {});
                 void bumpLoggingStreak(user?.id ?? '').catch(() => {});
+                noteExpenseLoggedForReview(user?.id, { suppressAsk: expenseSnapshot.splitAfterSave });
                 void claimReferrerRewardOnce();
                 openSplit();
                 return true;
@@ -630,6 +633,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
             });
             markActivatedOnce('transaction_logged').catch(() => {});
             void bumpLoggingStreak(user?.id ?? '').catch(() => {});
+            noteExpenseLoggedForReview(user?.id, { suppressAsk: expenseSnapshot.splitAfterSave });
             void claimReferrerRewardOnce();
             // ── Round-up sweep — shared across all expense surfaces, best-effort ──
             void maybeSweepRoundup(user.id, amountValue, expenseSnapshot.category);

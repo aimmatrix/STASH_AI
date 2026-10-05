@@ -2,13 +2,18 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as StoreReview from 'expo-store-review';
 import { Linking, Platform } from 'react-native';
 import { track } from './analytics';
-import { hasEnoughActiveDays } from './firstDaysGate';
+import { getActiveAccountId, hasEnoughActiveDays } from './firstDaysGate';
 
 export type ReviewTrigger =
     | 'goal_completed'
     | 'first_payday'
     | 'first_bank_import'
     | 'streak_7d'
+    // The organiser's money came back: they marked a participant paid, or
+    // confirmed a payer's proof, on a bill they are owed.
+    | 'first_split_paid_back'
+    // The 10th expense logged (lib/reviewMoments counts them).
+    | 'expenses_logged_10'
     // Fired when the user taps the one-time "leave a rating" push notification
     // (scheduled by notificationService.scheduleAppRatingNotification). Unlike
     // the others, this is an explicit user action, so openReviewFlow() opens the
@@ -30,10 +35,26 @@ const ACTED_KEY = '@stashai:review_acted';
 const SEEN_TRIGGERS_KEY = '@stashai:review_seen_triggers';
 const RECENT_ERROR_KEY = '@stashai:review_recent_error_at';
 
+// A WIN trigger that was skipped only because the user was too new, as JSON
+// {trigger, userId}: it is replayed for that account only. Retried from
+// app/_layout.tsx on a later launch; every other skip is an intentional no.
+const PENDING_KEY = '@stashai:review_pending_trigger';
+
+// Win moments only need 2 distinct active days: the user just got something
+// good out of the app. streak_7d is a passive ask, so it keeps the default.
+const WIN_MIN_ACTIVE_DAYS = 2;
+const WIN_TRIGGERS: ReadonlySet<ReviewTrigger> = new Set<ReviewTrigger>([
+    'goal_completed',
+    'first_payday',
+    'first_bank_import',
+    'first_split_paid_back',
+    'expenses_logged_10',
+]);
+
 const NINETY_DAYS_MS = 90 * 24 * 60 * 60 * 1000;
 const RECENT_ERROR_WINDOW_MS = 5 * 60 * 1000;
 
-type SkipReason =
+export type SkipReason =
     | 'os_unavailable'
     // Fewer than MIN_ACTIVE_DAYS_FOR_ASKS distinct days opened (lib/firstDaysGate):
     // a rating ask in someone's first days reads as a nag, not a reward.
@@ -42,6 +63,8 @@ type SkipReason =
     | 'within_90d'
     | 'recent_error'
     | 'trigger_already_used'
+    // Another maybeRequestReview call is mid-flight; never two sheets at once.
+    | 'in_flight'
     | 'storage_error';
 
 async function getSeenTriggers(): Promise<Set<ReviewTrigger>> {
@@ -86,7 +109,61 @@ export async function noteRecentError(): Promise<void> {
     }
 }
 
-export async function maybeRequestReview(trigger: ReviewTrigger): Promise<void> {
+/**
+ * The win trigger waiting for THIS account to be settled, if any. A pending
+ * trigger stored for another account (or a malformed value) is cleared.
+ * Never throws.
+ */
+export async function getPendingReviewTrigger(userId: string | null | undefined): Promise<ReviewTrigger | null> {
+    try {
+        const raw = await AsyncStorage.getItem(PENDING_KEY);
+        if (!raw) return null;
+        let parsed: { trigger?: unknown; userId?: unknown } | null = null;
+        try { parsed = JSON.parse(raw); } catch { parsed = null; }
+        const trigger = parsed?.trigger as ReviewTrigger | undefined;
+        if (trigger && WIN_TRIGGERS.has(trigger) && !!userId && parsed?.userId === userId) return trigger;
+        await AsyncStorage.removeItem(PENDING_KEY);
+        return null;
+    } catch {
+        return null;
+    }
+}
+
+// Single-flight: two concurrent asks (any triggers) must not both reach
+// StoreReview.requestReview().
+let inFlight = false;
+
+/** Resolves with what happened, so a caller can tell a spent moment from a transient skip. */
+export async function maybeRequestReview(trigger: ReviewTrigger): Promise<'asked' | SkipReason> {
+    if (inFlight) {
+        fireSkipped(trigger, 'in_flight');
+        return 'in_flight';
+    }
+    inFlight = true;
+    let outcome: 'asked' | SkipReason = 'storage_error';
+    try {
+        outcome = await attemptReview(trigger);
+        // too_new on a win is the only skip worth retrying; any other outcome
+        // (asked or an intentional no) settles the pending slot for this trigger.
+        try {
+            if (outcome === 'too_new' && WIN_TRIGGERS.has(trigger)) {
+                await AsyncStorage.setItem(PENDING_KEY, JSON.stringify({ trigger, userId: await getActiveAccountId() }));
+            } else {
+                const raw = await AsyncStorage.getItem(PENDING_KEY);
+                let pendingTrigger: unknown = null;
+                try { pendingTrigger = raw ? JSON.parse(raw)?.trigger : null; } catch { /* malformed */ }
+                if (raw && pendingTrigger === trigger) await AsyncStorage.removeItem(PENDING_KEY);
+            }
+        } catch {
+            // best effort
+        }
+    } finally {
+        inFlight = false;
+    }
+    return outcome;
+}
+
+async function attemptReview(trigger: ReviewTrigger): Promise<'asked' | SkipReason> {
     let available = false;
     try {
         available = await StoreReview.isAvailableAsync();
@@ -95,12 +172,12 @@ export async function maybeRequestReview(trigger: ReviewTrigger): Promise<void> 
     }
     if (!available) {
         fireSkipped(trigger, 'os_unavailable');
-        return;
+        return 'os_unavailable';
     }
 
-    if (!(await hasEnoughActiveDays())) {
+    if (!(await hasEnoughActiveDays(WIN_TRIGGERS.has(trigger) ? WIN_MIN_ACTIVE_DAYS : undefined))) {
         fireSkipped(trigger, 'too_new');
-        return;
+        return 'too_new';
     }
 
     let acted: string | null = null;
@@ -114,19 +191,19 @@ export async function maybeRequestReview(trigger: ReviewTrigger): Promise<void> 
         ]);
     } catch {
         fireSkipped(trigger, 'storage_error');
-        return;
+        return 'storage_error';
     }
 
     if (acted === '1') {
         fireSkipped(trigger, 'already_acted');
-        return;
+        return 'already_acted';
     }
 
     if (lastPrompt) {
         const last = Number(lastPrompt);
         if (!Number.isNaN(last) && Date.now() - last < NINETY_DAYS_MS) {
             fireSkipped(trigger, 'within_90d');
-            return;
+            return 'within_90d';
         }
     }
 
@@ -134,27 +211,27 @@ export async function maybeRequestReview(trigger: ReviewTrigger): Promise<void> 
         const ts = Number(recentError);
         if (!Number.isNaN(ts) && Date.now() - ts < RECENT_ERROR_WINDOW_MS) {
             fireSkipped(trigger, 'recent_error');
-            return;
+            return 'recent_error';
         }
     }
 
     const seen = await getSeenTriggers();
     if (seen.has(trigger)) {
         fireSkipped(trigger, 'trigger_already_used');
-        return;
+        return 'trigger_already_used';
     }
     // streak_7d only fires if no other trigger has already fired (one ask per
     // 90-day window — let positive moments do the asking when possible).
     if (trigger === 'streak_7d' && seen.size > 0) {
         fireSkipped(trigger, 'trigger_already_used');
-        return;
+        return 'trigger_already_used';
     }
 
     try {
         await StoreReview.requestReview();
     } catch {
         fireSkipped(trigger, 'os_unavailable');
-        return;
+        return 'os_unavailable';
     }
 
     try {
@@ -171,6 +248,7 @@ export async function maybeRequestReview(trigger: ReviewTrigger): Promise<void> 
     } catch {
         // analytics never crashes
     }
+    return 'asked';
 }
 
 function storeReviewUrl(): string {
@@ -249,6 +327,7 @@ export async function resetReviewState(): Promise<void> {
             AsyncStorage.removeItem(ACTED_KEY),
             AsyncStorage.removeItem(SEEN_TRIGGERS_KEY),
             AsyncStorage.removeItem(RECENT_ERROR_KEY),
+            AsyncStorage.removeItem(PENDING_KEY),
         ]);
     } catch {
         // best effort

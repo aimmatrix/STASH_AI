@@ -75,7 +75,7 @@ import { startShakeDetector, stopShakeDetector, onShake } from '../lib/shakeDete
 import { getShakeEnabled, onShakeEnabledChange } from '../lib/shakePrefs';
 import { restoreDeadLetterOnNewBuild, startAutoSync } from '../lib/offlineQueue';
 import { currentAppVersion } from '../lib/whatsNew';
-import { maybeRequestReview, openReviewFlow } from '../lib/reviewPrompt';
+import { getPendingReviewTrigger, maybeRequestReview, openReviewFlow } from '../lib/reviewPrompt';
 import { redeemPendingReferral, captureReferralFromDeepLink } from '../lib/referral';
 import { syncProfileTimezone } from '../lib/timezoneSync';
 import { supabase } from '../lib/supabase';
@@ -768,10 +768,20 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
 
     const installedAt = user.created_at ? new Date(user.created_at).getTime() : 0;
     const ageDays = installedAt ? (Date.now() - installedAt) / (24 * 60 * 60 * 1000) : 0;
-    if (ageDays < 7) return;
 
     (async () => {
       try {
+        // A win moment (goal, payday, ...) that was skipped only because the
+        // user was too new. Retried here, once per launch, ahead of the 7-day
+        // check (a pending user is young by definition). maybeRequestReview
+        // re-applies every gate and clears the pending slot unless it is still
+        // too_new. One review call per pass, so streak_7d waits.
+        const pending = await getPendingReviewTrigger(user.id);
+        if (pending) {
+          await maybeRequestReview(pending);
+          return;
+        }
+        if (ageDays < 7) return;
         const { count } = await supabase
           .from('transactions')
           .select('id', { count: 'exact', head: true })

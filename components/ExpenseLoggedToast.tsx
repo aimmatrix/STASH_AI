@@ -49,6 +49,7 @@ import { formatDayMonth } from '../lib/plan/planMath';
 import { formatPlanMoney, planTf } from '../lib/planCopy';
 import { loadPlanSheetSnapshot } from '../lib/planSheetState';
 import { supabase } from '../lib/supabase';
+import { cancelPendingExpenseAskForReview, undoExpenseLoggedForReview } from '../lib/reviewMoments';
 import { deleteTransaction } from '../lib/transactionEdit';
 import { formatMoney, t, tf } from './onboarding/plan/ui/format';
 
@@ -166,6 +167,8 @@ export function ExpenseLoggedToast() {
         setUndoing(true);
         if (timer.current) clearTimeout(timer.current);
         const { userId, id, entry } = logged;
+        // A pending review ask must not land mid-Undo; the count only drops once the delete succeeds.
+        cancelPendingExpenseAskForReview(userId);
         await dismissSolonFlags(userId, id);
         const { error } = await deleteTransaction({ userId, id })
             .catch((e: unknown) => ({ error: e }));
@@ -174,6 +177,7 @@ export function ExpenseLoggedToast() {
             Alert.alert(t(UNDO_FAILED));
             return;
         }
+        undoExpenseLoggedForReview(userId);
         try { Analytics.transactionLogUndone({ entry }); } catch { /* best-effort */ }
         emitDashboardInvalidate('quick-expense-undo');
     };

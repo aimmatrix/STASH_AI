@@ -44,6 +44,7 @@ import { resetWebAuditSessionState } from '../lib/webAudit';
 import { clearUnseenReferralGrant } from '../lib/referral';
 import { posthog } from '../lib/posthog';
 import { isPasswordRecoveryInProgress } from '../lib/recoveryFlow';
+import { cancelAllPendingReviewAsks } from '../lib/reviewMoments';
 
 type TestSession = {
     access_token: string;
@@ -157,6 +158,7 @@ jest.mock('../lib/onboardingDraft', () => ({
 jest.mock('../lib/plan/planDraft', () => ({ clearPlanDraft: jest.fn(async () => undefined) }));
 jest.mock('../lib/plan/planHome', () => ({ clearPlanHome: jest.fn(async () => undefined) }));
 jest.mock('../lib/firstDaysGate', () => ({ recordActiveDay: jest.fn(async () => undefined) }));
+jest.mock('../lib/reviewMoments', () => ({ cancelAllPendingReviewAsks: jest.fn() }));
 jest.mock('../lib/notificationPermission', () => ({
     syncNotificationStateToProfile: jest.fn(async () => undefined),
 }));
@@ -529,5 +531,35 @@ describe('AuthContext and an unseen referral invitation in storage', () => {
         await emit('TOKEN_REFRESHED', sessionFor('user-a', 'token-2'));
         await emit('SIGNED_IN', sessionFor('user-a', 'token-3'));
         expect(clearUnseenReferralGrant).not.toHaveBeenCalled();
+    });
+});
+
+describe('AuthContext and a pending App Store review ask', () => {
+    it('cancels every scheduled ask when the account signs out', async () => {
+        mockOnboarded['user-a'] = true;
+        await renderSignedIn('user-a');
+        jest.mocked(cancelAllPendingReviewAsks).mockClear();
+
+        await emit('SIGNED_OUT', null);
+        expect(cancelAllPendingReviewAsks).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps them through token refreshes and repeat sign-in events', async () => {
+        mockOnboarded['user-a'] = true;
+        await renderSignedIn('user-a');
+        jest.mocked(cancelAllPendingReviewAsks).mockClear();
+
+        await emit('TOKEN_REFRESHED', sessionFor('user-a', 'token-2'));
+        await emit('SIGNED_IN', sessionFor('user-a', 'token-3'));
+        expect(cancelAllPendingReviewAsks).not.toHaveBeenCalled();
+    });
+
+    it('does not let a throwing cancel block the rest of the sign-out', async () => {
+        mockOnboarded['user-a'] = true;
+        const { result } = await renderSignedIn('user-a');
+        jest.mocked(cancelAllPendingReviewAsks).mockImplementationOnce(() => { throw new Error('boom'); });
+
+        await emit('SIGNED_OUT', null);
+        await waitFor(() => expect(result.current.user).toBeNull());
     });
 });

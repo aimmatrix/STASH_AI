@@ -98,6 +98,15 @@ export async function recordActiveDay(
     }
 }
 
+/** The account the gate answers for (the last one recorded), or null. Never throws. */
+export async function getActiveAccountId(): Promise<string | null> {
+    try {
+        return (await readActiveAccount())?.userId ?? null;
+    } catch {
+        return null;
+    }
+}
+
 /** Distinct active days recorded for this user (default: the last recorded account); 0 on any error. */
 export async function getActiveDayCount(userId?: string): Promise<number> {
     try {
