@@ -20,7 +20,10 @@ import { useRouter } from 'expo-router';
  * amounts now), the done banner with its two buttons, and the "Shared /
  * Make shared" footer.
  *
- * Three card variants, in ascending priority: base → top goal → completed.
+ * Four card variants, in ascending priority: base → top goal → date passed →
+ * completed. A goal whose date has passed (Goals tab › Date passed) swaps the
+ * percentage for the amber date it ended on, greys its bar (paused, not failed)
+ * and swaps `+` for its one action, "New date".
  *
  * Top goal is a single star beside the name: filled when this is the top goal,
  * outlined (and tappable) when it isn't. The star is the whole affordance.
@@ -28,16 +31,17 @@ import { useRouter } from 'expo-router';
 import { useEffect, useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
-import { CalendarClock, Check, ChevronRight, Plus, Star, Users } from 'lucide-react-native';
+import { CalendarClock, CalendarDays, Check, ChevronRight, Plus, Star, Users } from 'lucide-react-native';
 import { Pressable } from './Pressable';
 // Shared dark-surface palette — see the note in PotBottomSheet.
 import { C } from './chat/chatTokens';
 import { Text } from './Text';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import { Goal } from '../hooks/useGoals';
-import { computeEventPace } from '../lib/goalDeadlines';
+import { computeEventPace, isGoalPastDue } from '../lib/goalDeadlines';
 import { goalPlanRoute } from '../lib/goalPlanRoute';
-import { eventCountdownParts, isDatedGoal } from '../lib/goalEvents';
+import { eventCountdownParts, isDatedGoal, goalDayForSave, parseGoalDay } from '../lib/goalEvents';
+import { shortDayMonth } from '../lib/planCopy';
 import { translateUiString } from '../lib/i18n/translationStore';
 
 export interface GoalProgressCardProps {
@@ -49,6 +53,8 @@ export interface GoalProgressCardProps {
     /** The `+` button — opens the add-savings sheet for this goal. */
     onAdd?: () => void;
     onSetTopGoal?: () => void;
+    /** "New date" on a goal whose date has passed. Owners only. */
+    onNewDate?: () => void;
     accessibilityLabel?: string;
 }
 
@@ -65,11 +71,18 @@ export function GoalProgressCard({
     onPress,
     onAdd,
     onSetTopGoal,
+    onNewDate,
     accessibilityLabel,
 }: GoalProgressCardProps) {
     const pct = Math.max(0, Math.min(100, Math.round(goal.percentage)));
     const completed = goal.target_amount > 0 && goal.current_amount >= goal.target_amount;
-    const isTop = !!goal.is_top_goal;
+    const passed = !completed && isGoalPastDue(goal);
+    const endedOn = useMemo(() => {
+        if (!passed) return null;
+        const key = goalDayForSave(parseGoalDay(goal.target_date));
+        return key ? shortDayMonth(key) : null;
+    }, [passed, goal.target_date]);
+    const isTop = !!goal.is_top_goal && !passed;
 
     // Money is always formatted in the goal's OWN currency — a goal can be
     // denominated differently from the user's display currency.
@@ -101,7 +114,8 @@ export function GoalProgressCard({
      * of, and a finished one needs no plan.
      */
     const atlasLine = useMemo(() => {
-        if (completed || !eventPace) return null;
+        // A passed goal's one move is "New date", on the card itself.
+        if (completed || passed || !eventPace) return null;
         if (eventPace.passed) return translateUiString("Date passed — let's set a new plan");
         if (!eventPace.showWeekly) {
             // Inside the last week a per-week figure is theatre — it's just the
@@ -113,7 +127,7 @@ export function GoalProgressCard({
             // telling them off — the tap is there to renegotiate it.
             ? `${formatMoney(eventPace.perWeek, goalCurrency)}/${translateUiString('week now to make it')}`
             : `${formatMoney(eventPace.perWeek, goalCurrency)}/${translateUiString('week keeps you on track')}`;
-    }, [completed, eventPace, goalCurrency]);
+    }, [completed, passed, eventPace, goalCurrency]);
 
     // A shared goal's plan is posted into the group chat for every member;
     // a personal goal opens the 1:1 chat. lib/goalPlanRoute.ts decides.
@@ -129,10 +143,10 @@ export function GoalProgressCard({
         }) as never);
     };
 
-    const countdown = !completed && isDated && eventPace && goal.target_date
+    const countdown = !completed && !passed && isDated && eventPace && goal.target_date
         ? formatCountdown(eventPace.daysLeft)
         : null;
-    const canAdd = !completed && !eventPace?.passed;
+    const canAdd = !completed && !passed && !eventPace?.passed;
 
     const barWidth = useSharedValue(pct);
     useEffect(() => {
@@ -160,7 +174,7 @@ export function GoalProgressCard({
                     {/* Priority is a bare flame, and only for HIGH — the list
                         already sorts by priority, so badging every card would
                         make the signal worthless. Medium and low say nothing. */}
-                    {!completed && goal.priority === 'high' && (
+                    {!completed && !passed && goal.priority === 'high' && (
                         <Text
                             style={styles.priorityFlame}
                             translate={false}
@@ -183,7 +197,7 @@ export function GoalProgressCard({
                         >
                             <Star color="#34D399" size={17} fill="#34D399" strokeWidth={1.8} />
                         </View>
-                    ) : (isOwner && !completed) ? (
+                    ) : (isOwner && !completed && !passed) ? (
                         <Pressable
                             style={({ pressed }) => [styles.starHit, pressed && styles.starHitPressed]}
                             onPress={(event) => {
@@ -206,6 +220,13 @@ export function GoalProgressCard({
                     <View style={styles.doneTick} accessible={true} accessibilityLabel={translateUiString('Completed')}>
                         <Check color="#34D399" size={14} strokeWidth={2.6} />
                     </View>
+                ) : passed ? (
+                    endedOn ? (
+                        <View style={styles.endedChip}>
+                            <CalendarClock color={PASSED_AMBER} size={13} strokeWidth={2.1} />
+                            <Text style={styles.endedChipText} translate={false}>{endedOn}</Text>
+                        </View>
+                    ) : null
                 ) : (
                     <Text style={styles.pct} translate={false}>{pct}%</Text>
                 )}
@@ -213,13 +234,13 @@ export function GoalProgressCard({
 
             {/* ---- Progress ---- */}
             <View style={styles.barTrack}>
-                <Animated.View style={[styles.barFill, completed && styles.barFillCompleted, barAnimatedStyle]} />
+                <Animated.View style={[styles.barFill, completed && styles.barFillCompleted, passed && styles.barFillPassed, barAnimatedStyle]} />
             </View>
 
             {/* ---- Money · state · add ---- */}
             <View style={styles.amountsRow}>
                 <Text style={styles.amounts} numberOfLines={1} translate={false}>
-                    <Text style={styles.amountSaved} translate={false}>{formatMoney(goal.current_amount, goalCurrency)}</Text>
+                    <Text style={[styles.amountSaved, passed && styles.amountSavedPassed]} translate={false}>{formatMoney(goal.current_amount, goalCurrency)}</Text>
                     <Text style={styles.amountTarget} translate={false}> {translateUiString('of')} {formatMoney(goal.target_amount, goalCurrency)}</Text>
                 </Text>
 
@@ -237,6 +258,21 @@ export function GoalProgressCard({
                             <Users color="#94A3B8" size={13} strokeWidth={2} />
                             <Text style={styles.metaShared}>Shared</Text>
                         </View>
+                    )}
+                    {passed && isOwner && onNewDate && (
+                        <Pressable
+                            style={({ pressed }) => [styles.newDateBtn, pressed && styles.newDateBtnPressed]}
+                            onPress={(event) => {
+                                event.stopPropagation();
+                                onNewDate();
+                            }}
+                            accessible={true}
+                            accessibilityRole="button"
+                            accessibilityLabel={`${translateUiString('New date')}: ${goal.name}`}
+                        >
+                            <CalendarDays color={PASSED_AMBER} size={16} strokeWidth={2.2} />
+                            <Text style={styles.newDateText}>New date</Text>
+                        </Pressable>
                     )}
                     {canAdd && (
                         <Pressable
@@ -283,6 +319,10 @@ export const GOAL_CARD_TOKENS = {
     radius: 20,
     padding: 16,
 } as const;
+
+/** Date passed: amber says "needs a look" without the red of "failed". */
+const PASSED_AMBER = '#FCD34D';
+const PASSED_TINT = 'rgba(251,191,36,0.12)';
 
 const styles = StyleSheet.create({
     card: {
@@ -394,6 +434,9 @@ const styles = StyleSheet.create({
         backgroundColor: C.userBubble,
         borderRadius: 999,
     },
+    barFillPassed: {
+        backgroundColor: C.mutedDim,
+    },
     barFillCompleted: {
         shadowColor: '#10B981',
         shadowOffset: { width: 0, height: 0 },
@@ -414,6 +457,9 @@ const styles = StyleSheet.create({
         fontSize: 15,
         color: C.onSurface,
         fontFamily: 'JetBrainsMono_700Bold',
+    },
+    amountSavedPassed: {
+        color: C.muted,
     },
     amountTarget: {
         fontSize: 13,
@@ -441,6 +487,39 @@ const styles = StyleSheet.create({
         fontSize: 12.5,
         color: C.muted,
         fontFamily: 'Inter_600SemiBold',
+    },
+    endedChip: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 5,
+        height: 26,
+        paddingHorizontal: 10,
+        borderRadius: 13,
+        backgroundColor: PASSED_TINT,
+    },
+    endedChipText: {
+        fontSize: 12.5,
+        color: PASSED_AMBER,
+        fontFamily: 'Inter_700Bold',
+    },
+    newDateBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 7,
+        height: 44,
+        paddingHorizontal: 14,
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: 'rgba(251,191,36,0.4)',
+        backgroundColor: PASSED_TINT,
+    },
+    newDateBtnPressed: {
+        backgroundColor: 'rgba(251,191,36,0.2)',
+    },
+    newDateText: {
+        fontSize: 14,
+        color: PASSED_AMBER,
+        fontFamily: 'Inter_700Bold',
     },
     addBtn: {
         width: 44,

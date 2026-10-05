@@ -1,4 +1,4 @@
-import { filterGoalsForList, isGoalCompleted, isGoalPastDue } from '../../../lib/goalDeadlines';
+import { goalListTab, reachedGoalsTotal, type GoalListTab } from '../../../lib/goalDeadlines';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import { useFocusEffect } from '@react-navigation/native';
@@ -10,6 +10,9 @@ import { supabase } from '../../../lib/supabase';
 import { Alert, FlatList, InteractionManager, RefreshControl, StyleSheet, View } from 'react-native';
 import { Pressable } from '../../../components/Pressable';
 import { Text } from '../../../components/Text';
+import { GoalListTabs } from '../../../components/GoalListTabs';
+import { GoalNewDateSheet } from '../../../components/GoalNewDateSheet';
+import { ReachedGoalRow } from '../../../components/ReachedGoalRow';
 // NOTE (bug-244): no nested GestureHandlerRootView — see app/(tabs)/index.tsx.
 import { AddSavingsBottomSheet, AddSavingsBottomSheetRef } from '../../../components/AddSavingsBottomSheet';
 import { C } from '../../../components/chat/chatTokens';
@@ -24,6 +27,7 @@ import { compareGoalsForDisplay } from '../../../lib/goalPriority';
 import { promptConvertToShared } from '../../../lib/goalSharing';
 import { getManualWalletBalance } from '../../../lib/wallet';
 import { canCreateGoal, FREE_LIMITS } from '../../../lib/subscription';
+import { formatMoney, type CurrencyCode } from '../../../constants/Currencies';
 import { useAuth } from '../../../context/AuthContext';
 import { translateUiString } from '../../../lib/i18n/translationStore';
 import { FeatureNudgeCard } from '../../../components/FeatureNudgeCard';
@@ -37,6 +41,7 @@ type GoalRowProps = {
     onPress: (goal: Goal) => void;
     onAdd: (goal: Goal) => void;
     onSetTopGoal: (goal: Goal) => void;
+    onNewDate: (goal: Goal) => void;
 };
 
 // Memoized goal card. Extracted so the goals FlatList virtualizes off-screen
@@ -53,6 +58,7 @@ const GoalRow = memo(function GoalRow({
     onPress,
     onAdd,
     onSetTopGoal,
+    onNewDate,
 }: GoalRowProps) {
     return (
         <GoalProgressCard
@@ -62,12 +68,15 @@ const GoalRow = memo(function GoalRow({
             onPress={() => onPress(goal)}
             onAdd={() => onAdd(goal)}
             onSetTopGoal={() => onSetTopGoal(goal)}
+            onNewDate={() => onNewDate(goal)}
             accessibilityLabel={`${goal.name}. ${goal.is_shared ? translateUiString('Tap to view group') : translateUiString('Tap to view goal details')}`}
         />
     );
 });
 
 const GoalSeparator = () => <View style={{ height: 14 }} />;
+// Reached rows join into one grouped card: their own hairlines do the separating.
+const NoSeparator = () => null;
 
 /**
  * How long the goals list stays "fresh enough" to skip the on-focus refetch.
@@ -221,53 +230,83 @@ export default function GoalsScreen() {
         });
     }, [refetch, router, user?.id]);
 
-    const [showPastGoals, setShowPastGoals] = useState(false);
-    const pastGoalCount = goals.filter(g => isGoalPastDue(g)).length;
-    const [showCompletedGoals, setShowCompletedGoals] = useState(false);
-    const completedGoalCount = goals.filter(g => isGoalCompleted(g)).length;
+    // Three tabs, one list each (components/GoalListTabs): Active, Date passed
+    // (goals whose day went by unfunded: each offers "New date") and Reached.
+    // A tab only shows while it has goals, so a list of current goals never
+    // sees the switcher.
+    const [tab, setTab] = useState<GoalListTab>('active');
+    const [newDateGoal, setNewDateGoal] = useState<Goal | null>(null);
+    const goalsByTab = useMemo(() => {
+        const out: Record<GoalListTab, Goal[]> = { active: [], passed: [], reached: [] };
+        for (const g of goals) out[goalListTab(g)].push(g);
+        return out;
+    }, [goals]);
+    const passedCount = goalsByTab.passed.length;
+    const completedGoalCount = goalsByTab.reached.length;
     const allGoalsReached = goals.length > 0 && completedGoalCount === goals.length;
+    // Rescheduling the last passed goal (or a reached goal being archived)
+    // empties a tab: fall back to Active rather than show an empty one.
+    const currentTab: GoalListTab = goalsByTab[tab].length > 0 ? tab : 'active';
+    useEffect(() => {
+        if (currentTab !== tab) setTab(currentTab);
+    }, [currentTab, tab]);
+    const reachedTotal = useMemo(
+        () => reachedGoalsTotal(goalsByTab.reached, currencyCode),
+        [goalsByTab.reached, currencyCode],
+    );
     const soloGoals = goals.filter((g) => !g.is_shared);
     const sharedGoals = goals.filter((g) => g.is_shared);
 
-    // ONE list, both kinds — dated goals and open-ended ones share one order,
-    // compareGoalsForDisplay: priority band (High → Medium → Low), then the
-    // nearest date, then the star. Band first is the only rule under which
-    // "High" is visible on a list of dated goals; goals dated within 8 weeks
-    // default to High, so near-dated goals still land on top. The dashboard's
-    // top-goal tile and Atlas use the same comparator, so they always agree.
-    //
-    // Goals whose day has passed (only present when "past goals" is toggled on)
-    // sit below everything current.
-    //
-    // Deliberately NOT a segmented control: splitting the list back into
-    // "goals" and "events" would restore exactly the two-things-to-choose-between
-    // model this change removes.
-    const orderedGoals = useMemo(
-        () => filterGoalsForList(goals, { showPast: showPastGoals, showCompleted: showCompletedGoals }).sort((a, b) => {
-            // Revealed completed goals sit below every active one.
-            const completedOrder = Number(isGoalCompleted(a)) - Number(isGoalCompleted(b));
-            if (completedOrder) return completedOrder;
-            const pastOrder = Number(isGoalPastDue(a)) - Number(isGoalPastDue(b));
-            return pastOrder || compareGoalsForDisplay(a, b);
-        }),
-        [goals, showPastGoals, showCompletedGoals]
-    );
+    // Inside each tab, ONE list of both kinds — dated goals and open-ended ones
+    // share one order, compareGoalsForDisplay: priority band (High → Medium →
+    // Low), then the nearest date, then the star. Band first is the only rule
+    // under which "High" is visible on a list of dated goals; goals dated within
+    // 8 weeks default to High, so near-dated goals still land on top. The
+    // dashboard's top-goal tile and Atlas use the same comparator, so they
+    // always agree. (The tabs split by state, never into "goals" and "events":
+    // that two-things-to-choose-between model stays gone.) Reached goals read
+    // newest first.
+    const orderedGoals = useMemo(() => {
+        const list = [...goalsByTab[currentTab]];
+        if (currentTab === 'reached') {
+            return list.sort((a, b) => (b.completed_at ?? '').localeCompare(a.completed_at ?? ''));
+        }
+        return list.sort(compareGoalsForDisplay);
+    }, [goalsByTab, currentTab]);
+
+    const handleNewDate = useCallback((goal: Goal) => setNewDateGoal(goal), []);
+    const closeNewDate = useCallback(() => {
+        setNewDateGoal(null);
+        refetch();
+    }, [refetch]);
 
     const shareNudge = useFeatureNudge(NUDGE_KEYS.shareGoalsWithFriends, {
         enabled: !loading && soloGoals.length > 0 && sharedGoals.length === 0,
         surface: 'goals_tab',
     });
 
-    const renderGoal = useCallback(({ item: goal }: { item: Goal }) => (
-        <GoalRow
-            goal={goal}
-            currencyCode={currencyCode}
-            isOwner={goal.user_id === user?.id}
-            onPress={handleGoalPress}
-            onAdd={handleAdd}
-            onSetTopGoal={handleSetTopGoal}
-        />
-    ), [currencyCode, user?.id, handleGoalPress, handleAdd, handleSetTopGoal]);
+    const reachedLastIndex = orderedGoals.length - 1;
+    const renderGoal = useCallback(({ item: goal, index }: { item: Goal; index: number }) => (
+        currentTab === 'reached' ? (
+            <ReachedGoalRow
+                goal={goal}
+                currencyCode={currencyCode}
+                first={index === 0}
+                last={index === reachedLastIndex}
+                onPress={handleGoalPress}
+            />
+        ) : (
+            <GoalRow
+                goal={goal}
+                currencyCode={currencyCode}
+                isOwner={goal.user_id === user?.id}
+                onPress={handleGoalPress}
+                onAdd={handleAdd}
+                onSetTopGoal={handleSetTopGoal}
+                onNewDate={handleNewDate}
+            />
+        )
+    ), [currentTab, reachedLastIndex, currencyCode, user?.id, handleGoalPress, handleAdd, handleSetTopGoal, handleNewDate]);
 
     if (loading) {
         return <GoalsListSkeleton />;
@@ -282,7 +321,7 @@ export default function GoalsScreen() {
                         renderItem={renderGoal}
                         style={styles.scrollView}
                         contentContainerStyle={styles.content}
-                        ItemSeparatorComponent={GoalSeparator}
+                        ItemSeparatorComponent={currentTab === 'reached' ? NoSeparator : GoalSeparator}
                         removeClippedSubviews
                         initialNumToRender={6}
                         maxToRenderPerBatch={6}
@@ -343,11 +382,27 @@ export default function GoalsScreen() {
                                     onArchived={refetch}
                                 />
 
-                                {pastGoalCount > 0 && <Pressable accessibilityRole="button" onPress={() => setShowPastGoals(value => !value)} style={{ padding: 16 }}>
-                                    <Text style={{ color: '#34D399' }}>{showPastGoals ? 'Hide past dates' : `Past dates (${pastGoalCount}) · review or reschedule`}</Text>
-                                    <Text style={{ color: '#94A3B8', marginTop: 6 }}>These goals are out of active planning. Your savings and history are still here.</Text>
-                                </Pressable>}
+                                <GoalListTabs
+                                    selected={currentTab}
+                                    passedCount={passedCount}
+                                    reachedCount={completedGoalCount}
+                                    onSelect={setTab}
+                                />
 
+                                {currentTab === 'passed' && (
+                                    <Text style={styles.tabIntro}>Pick a new date to keep saving.</Text>
+                                )}
+
+                                {currentTab === 'reached' && reachedTotal && (
+                                    <View style={styles.reachedHero}>
+                                        <Text style={styles.reachedTotal} translate={false}>
+                                            {formatMoney(reachedTotal.amount, reachedTotal.currency as CurrencyCode)}
+                                        </Text>
+                                        <Text style={styles.reachedCaption}>saved in goals you reached</Text>
+                                    </View>
+                                )}
+
+                                {currentTab === 'active' && (<>
                                 {/* Deadline risk — a HIGH-priority goal that won't
                                     land on time at its current pace. Renders
                                     nothing unless one qualifies AND its priority
@@ -371,27 +426,8 @@ export default function GoalsScreen() {
                                         variant="card"
                                     />
                                 )}
+                                </>)}
                             </>
-                        }
-                        ListFooterComponent={
-                            completedGoalCount > 0 ? (
-                                <Pressable
-                                    accessibilityRole="button"
-                                    onPress={() => setShowCompletedGoals(value => !value)}
-                                    style={{ padding: 16 }}
-                                >
-                                    <Text style={{ color: '#34D399' }} translate={false}>
-                                        {showCompletedGoals
-                                            ? translateUiString('Hide completed')
-                                            : `${translateUiString('Completed')} (${completedGoalCount})`}
-                                    </Text>
-                                    {showCompletedGoals && (
-                                        <Text style={{ color: '#94A3B8', marginTop: 6 }}>
-                                            Reached goals are kept until their auto-archive date. Tap one to change that.
-                                        </Text>
-                                    )}
-                                </Pressable>
-                            ) : null
                         }
                         ListEmptyComponent={
                             <View style={styles.emptyState}>
@@ -401,6 +437,11 @@ export default function GoalsScreen() {
                                 {allGoalsReached ? (
                                     <>
                                         <Text style={styles.emptyTitle}>Every goal reached</Text>
+                                        <Text style={styles.emptySubtitle}>Set your next one.</Text>
+                                    </>
+                                ) : goals.length > 0 ? (
+                                    <>
+                                        <Text style={styles.emptyTitle}>Nothing in progress</Text>
                                         <Text style={styles.emptySubtitle}>Set your next one.</Text>
                                     </>
                                 ) : (
@@ -456,6 +497,9 @@ export default function GoalsScreen() {
                         onSavingsAdded={handleSavingsAdded}
                         walletBalance={walletBalance}
                     />
+
+                    {/* "New date" for a goal whose date has passed */}
+                    <GoalNewDateSheet goal={newDateGoal} onClose={closeNewDate} />
 
                     {/* Join Shared Goal Sheet */}
                     <JoinGoalSheet
@@ -545,6 +589,32 @@ const styles = StyleSheet.create({
     emptyEmoji: {
         fontSize: 42,
         lineHeight: 50,
+    },
+    tabIntro: {
+        fontSize: 14,
+        lineHeight: 20,
+        color: C.muted,
+        fontFamily: 'Inter_500Medium',
+        marginHorizontal: 4,
+        marginBottom: 14,
+    },
+    reachedHero: {
+        alignItems: 'center',
+        gap: 4,
+        paddingTop: 6,
+        paddingBottom: 22,
+    },
+    reachedTotal: {
+        fontSize: 34,
+        letterSpacing: -0.5,
+        color: C.mintDim,
+        fontFamily: 'JetBrainsMono_700Bold',
+        fontVariant: ['tabular-nums'],
+    },
+    reachedCaption: {
+        fontSize: 14,
+        color: C.muted,
+        fontFamily: 'Inter_500Medium',
     },
     emptyTitle: {
         fontSize: 21,

@@ -225,20 +225,42 @@ export function isGoalCompleted(goal: { target_amount: number; current_amount: n
     return goal.target_amount > 0 && goal.current_amount >= goal.target_amount;
 }
 
-/**
- * Which goals the Goals tab lists. Reached goals are hidden unless asked for
- * (the server auto-archives them later); past-dated ones likewise.
- */
-export function filterGoalsForList<G extends { target_date?: string | null; target_amount: number; current_amount: number }>(
-    goals: readonly G[],
-    opts: { showPast: boolean; showCompleted: boolean },
-): G[] {
-    return goals.filter(g => (opts.showCompleted || !isGoalCompleted(g)) && (opts.showPast || !isGoalPastDue(g)));
-}
-
 /** Past targets leave active planning, but their money/history remain recoverable. */
 export function isGoalPastDue(goal: { target_date?: string | null; target_amount: number; current_amount: number }, now = new Date()): boolean {
     if (!goal.target_date || goal.current_amount >= goal.target_amount) return false;
     const due = parseLocalDate(goal.target_date);
     return Number.isFinite(due.getTime()) && due < new Date(now.getFullYear(), now.getMonth(), now.getDate());
+}
+
+/**
+ * The three tabs of the Goals screen. Every goal sits in exactly one: reached
+ * wins over a passed date (a goal funded late is still reached), and anything
+ * else is active.
+ */
+export type GoalListTab = 'active' | 'passed' | 'reached';
+
+export function goalListTab(
+    goal: { target_date?: string | null; target_amount: number; current_amount: number },
+    now = new Date(),
+): GoalListTab {
+    if (isGoalCompleted(goal)) return 'reached';
+    if (isGoalPastDue(goal, now)) return 'passed';
+    return 'active';
+}
+
+/**
+ * The money saved across reached goals, for the Reached tab's one big number.
+ * Null when there is nothing to add up, or when the goals are in different
+ * currencies: a total of pounds and euros is not a number anyone can use.
+ */
+export function reachedGoalsTotal(
+    goals: readonly { current_amount: number; currency_code?: string | null }[],
+    fallbackCurrency: string,
+): { amount: number; currency: string } | null {
+    if (goals.length === 0) return null;
+    const currencies = new Set(goals.map(g => g.currency_code || fallbackCurrency));
+    if (currencies.size !== 1) return null;
+    const currency = [...currencies][0];
+    const amount = goals.reduce((sum, g) => sum + (Number(g.current_amount) || 0), 0);
+    return { amount: roundMoney(amount, currency), currency };
 }
