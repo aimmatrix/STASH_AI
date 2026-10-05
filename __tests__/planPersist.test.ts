@@ -799,3 +799,26 @@ describe('the six-habit plan reads money in the plan\'s own currency (OMR)', () 
         await expect(savePlan('user-omr2', v3Omr('10000001'), { today: TODAY })).rejects.toThrow('plan_save_failed');
     });
 });
+
+describe('the six-habit plan saves an amount typed above the slider range', () => {
+    const v3Rent = (rent: number): PlanDraft => ({
+        ...draftWith('9000'), variant: 'swipe', swipeVersion: 3, currencyCode: 'GBP', currencySymbol: '£', currencyConfirmed: true,
+        swipeStartDate: TODAY, endDate: '2026-10-05', paymentsMode: 'added',
+        swipeAnswers: Object.fromEntries(['going_out', 'groceries', 'transport', 'subscriptions', 'bills', 'rent']
+            .map(id => [id, id === 'rent' ? { yes: true, amount: rent } : { yes: false }])),
+    });
+
+    it('£2,400 rent (above 3x the typical £529) is saved as the plan row and the Housing limit', async () => {
+        expect(await savePlan('user-big-rent', v3Rent(2400), { today: TODAY })).toBe(true);
+        expect(mockState.savedPayments.map(row => row.amount)).toEqual([2400]);
+        expect(mockState.savedCategories.find(row => row.category_name === 'Housing')?.monthly_limit).toBe(2400);
+    });
+
+    it('the plan ceiling is 10,000,000: that saves, one more is refused before anything is written', async () => {
+        expect(await savePlan('user-top', { ...v3Rent(10_000_000), balanceText: '10000000' }, { today: TODAY })).toBe(true);
+        inserted.length = 0; updated.length = 0;
+        await expect(savePlan('user-over', v3Rent(10_000_001), { today: TODAY })).rejects.toThrow('plan_save_failed');
+        expect(inserted).toEqual([]);
+        expect(updated).toEqual([]);
+    });
+});

@@ -178,6 +178,9 @@ export function habitCategoryBudget(draft: PlanDraft, today: string): StarterAmo
     for (const row of habitRows(draft, today)) if (row.card.category && row.unit !== null) amounts[row.card.category as StarterCategory] += row.unit;
     return amounts;
 }
+/** The most a typed amount may be: the ceiling savePlan and the saved draft enforce for every amount, in every currency. */
+export const HABIT_MAX_AMOUNT = 10_000_000;
+/** The slider's range only (about three times the typical cost). A typed amount may go past it, up to HABIT_MAX_AMOUNT. */
 export function habitSliderMax(row: HabitRow): number {
     if (row.card.kind === 'payment' && row.typical !== null) return row.card.pence / 100 * 3;
     return Math.min(10_000_000, Math.max(50, (row.typical ?? row.unit ?? 1000) * 3));

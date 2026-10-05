@@ -9,7 +9,7 @@ import { accent, border, surface, text as textToken } from '../../../../constant
 import { translateUiString } from '../../../../lib/i18n/translationStore';
 import { parseMoneyInput } from '../../../../lib/parseMoneyInput';
 import { addDaysIso, formatWeekdayDayMonth } from '../../../../lib/plan/planMath';
-import { HABIT_MAX_DAYS, habitCalendar, habitRows, habitSliderMax, type HabitCard, type HabitRow } from '../../../../lib/plan/swipeV3';
+import { HABIT_MAX_AMOUNT, HABIT_MAX_DAYS, habitCalendar, habitRows, habitSliderMax, type HabitCard, type HabitRow } from '../../../../lib/plan/swipeV3';
 import { calendarDaysBetweenKeys } from '../../../../utils/calendarDays';
 import { Pressable } from '../../../Pressable';
 import { Text } from '../../../Text';
@@ -182,7 +182,9 @@ function HabitPlanRow({ row, symbol, currencyCode, open, onToggle, onTune, onVal
     // input. Its accepted amount establishes a stable baseline for the slider.
     const [sliderBase, setSliderBase] = React.useState(row.unit ?? 1000);
     const max = habitSliderMax(row.typical === null ? { ...row, unit: sliderBase } : row);
-    const inputMax = row.typical === null ? 10_000_000 : max;
+    // The slider keeps its three-times-typical range; what is TYPED is limited only by the plan's
+    // own ceiling, so a real rent above the slider's end can be entered (and is never clamped).
+    const inputMax = HABIT_MAX_AMOUNT;
     const label = tf(bill ? '{name} each month' : '{name} until payday', { '{name}': translateUiString(row.card.title) });
     return <View style={s.planRow}>
         <Disclosure title={translateUiString(row.card.title)} expanded={open} onExpandedChange={onToggle}
@@ -198,7 +200,7 @@ function HabitPlanRow({ row, symbol, currencyCode, open, onToggle, onTune, onVal
                 if (valid) { setSliderBase(n); onTune(n); }
             }} /></View>
             {typed.trim() !== '' && (!Number.isFinite(parseMoneyInput(typed, currencyCode)) || parseMoneyInput(typed, currencyCode) < 0 || parseMoneyInput(typed, currencyCode) > inputMax) && <Text style={p.labelDanger} translate={false}>{tf('Enter an amount from {min} to {max}.', { '{min}': formatMoney(0, symbol), '{max}': formatMoney(inputMax, symbol) })}</Text>}
-            <Slider minimumValue={0} maximumValue={max} step={bill && max >= 300 ? 5 : 1} value={row.unit ?? 0} onValueChange={value => { setTyped(String(value)); }} onSlidingComplete={value => { setTyped(String(value)); onValid(true); onTune(value); }} minimumTrackTintColor={accent.base} maximumTrackTintColor={surface.track} thumbTintColor={textToken.primary} accessibilityLabel={label} accessibilityValue={{ min: 0, max, now: row.unit ?? 0, text: formatMoney(row.unit, symbol) }} style={s.slider} />
+            <Slider minimumValue={0} maximumValue={max} step={bill && max >= 300 ? 5 : 1} value={Math.min(row.unit ?? 0, max)} onValueChange={value => { setTyped(String(value)); }} onSlidingComplete={value => { setTyped(String(value)); onValid(true); onTune(value); }} minimumTrackTintColor={accent.base} maximumTrackTintColor={surface.track} thumbTintColor={textToken.primary} accessibilityLabel={label} accessibilityValue={{ min: 0, max, now: row.unit ?? 0, text: formatMoney(row.unit, symbol) }} style={s.slider} />
         </Disclosure>
     </View>;
 }
