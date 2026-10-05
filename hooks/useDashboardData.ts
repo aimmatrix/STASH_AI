@@ -22,6 +22,7 @@ import {
 } from '../lib/offlineOverlay';
 import { cacheDashboardData, getCachedDashboardData, getQueue } from '../lib/offlineQueue';
 import { rememberHomeAllowance } from '../lib/homeAllowanceMemo';
+import { snapshotPredatesPlanChange } from '../lib/planChangedMarker';
 import { getUpcomingSubscriptionTotal } from '../lib/subscriptionDetector';
 import { supabase } from '../lib/supabase';
 import { orderByTransactionDate } from '../lib/activityFilter';
@@ -114,6 +115,10 @@ export interface DashboardData {
      *  PREVIOUS local day: its safe-to-spend belongs to yesterday, so the hero
      *  must not present it as today's figure (audit B8c). */
     heroStale?: boolean;
+    /** When the fetch behind this snapshot STARTED (ms). Rides into the offline cache so a
+     *  restored snapshot can be compared with the last plan change on this device
+     *  (lib/planChangedMarker); absent on snapshots cached before it existed. */
+    computedAt?: number;
     payCycleDaysRemaining?: number;
     /** Tomorrow's per-day allowance if nothing else moves today (null when
      *  tomorrow starts a new pay cycle) — the overspent-day hero note reads
@@ -157,6 +162,18 @@ export interface DashboardData {
 
 /** buildPlanState minus the raw rows, which ride on DashboardData itself. */
 export type PlanDetail = Omit<PlanState, 'rows' | 'activeComeback' | 'yesterdayBigDay'>;
+
+/**
+ * A cached snapshot restored after a failed refresh is only "current" if this device
+ * has not changed a plan since it was computed. Otherwise it is applied heroStale
+ * ("Allowance unavailable"; a pull to refresh or the next refetch recovers): showing an
+ * allowance that ignores the plan the user just saved, as if it were current, is worse
+ * than showing none. No plan change on this device (no marker) returns it untouched.
+ */
+async function flagIfPlansChangedSince(cached: DashboardData, userId: string | null | undefined): Promise<DashboardData> {
+    if (cached.heroStale) return cached;
+    return (await snapshotPredatesPlanChange(userId, cached.computedAt)) ? { ...cached, heroStale: true } : cached;
+}
 
 export interface AllowanceDetail {
     breakdown: SafeToSpendBreakdown;
@@ -510,7 +527,9 @@ export function useDashboardData() {
             void getCachedDashboardData().then(async (cached) => {
                 if (fetchSettled || !isCurrent()) return;
                 if (cached && currentUserIdRef.current) {
-                    replaceBaseSnapshot(cached);
+                    const restored = await flagIfPlansChangedSince(cached, currentUserIdRef.current);
+                    if (fetchSettled || !isCurrent() || !currentUserIdRef.current) return;
+                    replaceBaseSnapshot(restored);
                     await applyLatestBaseOverlay();
                     if (!fetchSettled && isCurrent()) setError(null);
                 } else {
@@ -1431,6 +1450,7 @@ export function useDashboardData() {
                 activeComeback,
                 yesterdayBigDay,
                 planDetail,
+                computedAt: now.getTime(),
             };
 
             // Cache the server snapshot WITHOUT offline overlay so a later
@@ -1487,7 +1507,11 @@ export function useDashboardData() {
             const cached = await getCachedDashboardData();
             if (!isCurrent()) return;
             if (cached && currentUserIdRef.current) {
-                replaceBaseSnapshot(cached);
+                // A plan saved on this device after the cache was computed makes it stale for the
+                // allowance: apply it heroStale instead of as current (see flagIfPlansChangedSince).
+                const restored = await flagIfPlansChangedSince(cached, currentUserIdRef.current);
+                if (!isCurrent() || !currentUserIdRef.current) return;
+                replaceBaseSnapshot(restored);
                 await applyLatestBaseOverlay();
                 setError(null);
             } else {

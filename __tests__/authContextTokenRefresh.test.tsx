@@ -45,6 +45,7 @@ import { clearUnseenReferralGrant } from '../lib/referral';
 import { posthog } from '../lib/posthog';
 import { isPasswordRecoveryInProgress } from '../lib/recoveryFlow';
 import { cancelAllPendingReviewAsks } from '../lib/reviewMoments';
+import { clearPlanChangedMarkers } from '../lib/planChangedMarker';
 
 type TestSession = {
     access_token: string;
@@ -159,6 +160,7 @@ jest.mock('../lib/plan/planDraft', () => ({ clearPlanDraft: jest.fn(async () => 
 jest.mock('../lib/plan/planHome', () => ({ clearPlanHome: jest.fn(async () => undefined) }));
 jest.mock('../lib/firstDaysGate', () => ({ recordActiveDay: jest.fn(async () => undefined) }));
 jest.mock('../lib/reviewMoments', () => ({ cancelAllPendingReviewAsks: jest.fn() }));
+jest.mock('../lib/planChangedMarker', () => ({ clearPlanChangedMarkers: jest.fn(async () => undefined) }));
 jest.mock('../lib/notificationPermission', () => ({
     syncNotificationStateToProfile: jest.fn(async () => undefined),
 }));
@@ -561,5 +563,26 @@ describe('AuthContext and a pending App Store review ask', () => {
 
         await emit('SIGNED_OUT', null);
         await waitFor(() => expect(result.current.user).toBeNull());
+    });
+});
+
+describe('AuthContext and the "this device changed the plans at …" markers', () => {
+    it('clears them when the account signs out (they are per user and must not outlive it)', async () => {
+        mockOnboarded['user-a'] = true;
+        await renderSignedIn('user-a');
+        jest.mocked(clearPlanChangedMarkers).mockClear();
+
+        await emit('SIGNED_OUT', null);
+        expect(clearPlanChangedMarkers).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps them through token refreshes and repeat sign-in events', async () => {
+        mockOnboarded['user-a'] = true;
+        await renderSignedIn('user-a');
+        jest.mocked(clearPlanChangedMarkers).mockClear();
+
+        await emit('TOKEN_REFRESHED', sessionFor('user-a', 'token-2'));
+        await emit('SIGNED_IN', sessionFor('user-a', 'token-3'));
+        expect(clearPlanChangedMarkers).not.toHaveBeenCalled();
     });
 });
