@@ -1,10 +1,14 @@
 // components/onboarding/plan/PlanOnboardingFlow.tsx
 //
-// The whole student plan onboarding: welcome → money (1 of 3) → date (2 of 3)
-// → spend (3 of 3) → reveal → save. Payments and budget are optional detours
-// from the reveal. The dormant swipe variant (draft.variant === 'swipe',
-// lib/plan/swipeCards.ts) swaps the spend step for five swipe cards and an
-// "Anything else?" step; everything before and after is the same code.
+// The whole plan onboarding, in two variants that share one draft, one save
+// screen and one route:
+//  · swipe (the default for fresh drafts, flag swipeOnboarding): intro → six
+//    habit cards → currency → money → payday → plan → save (lib/plan/swipeV3.ts).
+//    Older swipe drafts (swipeVersion absent) resume the five-card v2 steps.
+//  · Questions (draft.variant absent; the rollback, and existing drafts):
+//    welcome → money (1 of 3) → date (2 of 3) → spend (3 of 3) → reveal → save.
+//    Payments and budget are optional detours from the reveal.
+// Everything after the plan (account, offer, reminder) is the same code.
 // One component owns the draft; the screens under ./screens are presentational
 // and the sheets under ./sheets write nothing they were not handed a callback
 // for.

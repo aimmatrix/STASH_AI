@@ -7,7 +7,7 @@
  * onboardingSwipeI18n.test.ts does for the swipe flow:
  *   - every source string has a non-empty, different translation in all 7;
  *   - the module holds no stray keys and no duplicates;
- *   - every source is really rendered by the Welcome files, newlines included;
+ *   - every source is really rendered by the Welcome files;
  *   - every user-facing literal in those files is translatable;
  *   - nothing registered later overrides these translations.
  */
@@ -47,8 +47,8 @@ describe.each(NON_ENGLISH)('welcome copy is translated in %s', lang => {
         expect(typeof translated).toBe('string');
         expect(translated.trim().length).toBeGreaterThan(0);
         expect(translated).not.toBe(src);
-        // A two-line description stays two lines.
-        expect(translated.split('\n').length).toBe(src.split('\n').length);
+        // No forced line breaks: long translations wrap by themselves.
+        expect(translated).not.toContain('\n');
         expect(AUTO_TRANSLATIONS[lang]?.[src]).toBe(translated);
     });
 

@@ -251,7 +251,7 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // item.
     // Onboarding spend step, daily-number reveal and save copy (W2).
     Object.assign(table, ONBOARDING_SPEND_TRANSLATIONS[code]);
-    // Swipe variant of the plan onboarding (dormant behind the swipeOnboarding flag).
+    // Swipe variant of the plan onboarding (the default; the swipeOnboarding flag rolls it back).
     Object.assign(table, ONBOARDING_SWIPE_TRANSLATIONS[code]);
     Object.assign(table, SWIPE_V3_TRANSLATIONS[code]);
     // The polished plan-onboarding Welcome (goal pager).

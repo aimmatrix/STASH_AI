@@ -83,8 +83,6 @@ export const ONBOARDING_SPEND_UI_STRINGS = [
     "Your daily number covers anything you don't add here, such as food.",
     'Show my daily number',
     // Welcome
-    'What would you like help with?',
-    "Pick one. In a minute you'll know what you can spend each day.",
     'Make my money last',
     'Keep some money aside',
     'Feel in control',
@@ -184,8 +182,6 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
             'العودة إلى رقمي',
         "We can't work out your daily number without today's balance.":
             'لا يمكننا حساب رقمك اليومي دون رصيد اليوم.',
-        'What would you like help with?': 'بماذا تحتاج إلى مساعدة؟',
-        "Pick one. In a minute you'll know what you can spend each day.": 'اختر واحدًا. خلال دقيقة ستعرف كم يمكنك أن تنفق كل يوم.',
         'Make my money last': 'جعل مالي يدوم',
         'Keep some money aside': 'ادخار بعض المال جانبًا',
         'Feel in control': 'الشعور بالسيطرة',
@@ -283,8 +279,6 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
             'Zurück zu meinem Betrag',
         "We can't work out your daily number without today's balance.":
             'Ohne deinen heutigen Kontostand können wir deinen Tagesbetrag nicht berechnen.',
-        'What would you like help with?': 'Wobei können wir dir helfen?',
-        "Pick one. In a minute you'll know what you can spend each day.": 'Wähle eins aus. In einer Minute weißt du, wie viel du jeden Tag ausgeben kannst.',
         'Make my money last': 'Mein Geld reichen lassen',
         'Keep some money aside': 'Etwas Geld zurücklegen',
         'Feel in control': 'Alles im Griff haben',
@@ -384,8 +378,6 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
             'Volver a mi cifra',
         "We can't work out your daily number without today's balance.":
             'No podemos calcular tu cifra diaria sin el saldo de hoy.',
-        'What would you like help with?': '¿Con qué quieres ayuda?',
-        "Pick one. In a minute you'll know what you can spend each day.": 'Elige una. En un minuto sabrás cuánto puedes gastar cada día.',
         'Make my money last': 'Hacer que mi dinero dure',
         'Keep some money aside': 'Ahorrar algo de dinero',
         'Feel in control': 'Sentir que tengo el control',
@@ -483,8 +475,6 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
             'Retour à mon montant',
         "We can't work out your daily number without today's balance.":
             "On ne peut pas calculer ton montant quotidien sans le solde d'aujourd'hui.",
-        'What would you like help with?': "Avec quoi veux-tu de l'aide ?",
-        "Pick one. In a minute you'll know what you can spend each day.": 'Choisis-en un. Dans une minute, tu sauras combien tu peux dépenser chaque jour.',
         'Make my money last': 'Faire durer mon argent',
         'Keep some money aside': "Mettre un peu d'argent de côté",
         'Feel in control': 'Garder le contrôle',
@@ -582,8 +572,6 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
             'Torna alla mia cifra',
         "We can't work out your daily number without today's balance.":
             'Non possiamo calcolare la tua cifra giornaliera senza il saldo di oggi.',
-        'What would you like help with?': 'Con cosa possiamo aiutarti?',
-        "Pick one. In a minute you'll know what you can spend each day.": 'Scegline uno. Tra un minuto saprai quanto puoi spendere ogni giorno.',
         'Make my money last': 'Far durare i miei soldi',
         'Keep some money aside': 'Mettere via un po\' di soldi',
         'Feel in control': 'Avere tutto sotto controllo',
@@ -681,8 +669,6 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
             'Terug naar mijn bedrag',
         "We can't work out your daily number without today's balance.":
             'We kunnen je dagbedrag niet berekenen zonder het saldo van vandaag.',
-        'What would you like help with?': 'Waarmee kunnen we je helpen?',
-        "Pick one. In a minute you'll know what you can spend each day.": 'Kies er een. Over een minuut weet je hoeveel je elke dag kunt uitgeven.',
         'Make my money last': 'Mijn geld laten strekken',
         'Keep some money aside': 'Wat geld opzij zetten',
         'Feel in control': 'Alles onder controle hebben',
@@ -779,8 +765,6 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
             'Tutarıma dön',
         "We can't work out your daily number without today's balance.":
             'Bugünkü bakiyen olmadan günlük tutarını hesaplayamayız.',
-        'What would you like help with?': 'Ne konuda yardım istersin?',
-        "Pick one. In a minute you'll know what you can spend each day.": 'Birini seç. Bir dakika içinde her gün ne kadar harcayabileceğini öğreneceksin.',
         'Make my money last': 'Paramın yetmesini sağlamak',
         'Keep some money aside': 'Biraz para biriktirmek',
         'Feel in control': 'Kontrolü elimde hissetmek',

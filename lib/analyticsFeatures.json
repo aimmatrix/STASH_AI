@@ -65,6 +65,8 @@
     "onboarding_completed": "onboarding",
     "onboarding_step_completed": "onboarding",
     "onboarding_step_viewed": "onboarding",
+    "onboarding_drop_off": "onboarding",
+    "onboarding_swipe_answered": "onboarding",
     "onboarding_money_sources_selected": "onboarding",
     "onboarding_reveal_viewed": "onboarding",
     "onboarding_login_exit": "onboarding",
