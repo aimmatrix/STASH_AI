@@ -130,7 +130,7 @@ import { act, renderHook, waitFor } from '@testing-library/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getCachedDashboardData } from '../lib/offlineQueue';
 import { clearPlanChangedMarkers, getPlanChangedAt, recordPlanChanged } from '../lib/planChangedMarker';
-import { useDashboardData } from '../hooks/useDashboardData';
+import { DASHBOARD_FETCH_TIMEOUT_MS, useDashboardData } from '../hooks/useDashboardData';
 
 const SESSION = { data: { session: { user: { id: 'user-1' } } } };
 const NOON = new Date(2026, 9, 5, 12, 0, 0).getTime();
@@ -259,6 +259,108 @@ describe('a failed Home refresh restores the offline cache', () => {
         // The marker stays (it is only ever compared with a snapshot's computedAt): the fresh
         // snapshot started after it, so it is not flagged.
         expect(result.current.data?.computedAt).toBeGreaterThan(NOON - 1 * MIN);
+    });
+});
+
+/**
+ * Codex pass 2 (HIGH): the 20 s HARD TIMEOUT (and every other path that keeps the retained
+ * in-memory snapshot after a failed or hung refetch) only checked whether that snapshot was
+ * from a previous day. After a successful plan write on THIS device, a refetch that hangs left
+ * the hero showing an allowance that ignored the saved plan: same day, no error.
+ */
+describe('a failed or hung refetch keeps the retained snapshot', () => {
+    /** A good first snapshot (no cache anywhere), then the next refetch hangs or fails. */
+    async function mountGood() {
+        jest.useFakeTimers({ now: NOON });
+        const hook = renderHook(() => useDashboardData());
+        await waitFor(() => expect(hook.result.current.data).not.toBeNull());
+        const good = hook.result.current.data!;
+        expect(good.heroStale).toBeUndefined();
+        expect(typeof good.computedAt).toBe('number');
+        return { hook, computedAt: good.computedAt as number };
+    }
+    const hangOnce = async (hook: Awaited<ReturnType<typeof mountGood>>['hook']) => {
+        mockGetSession.mockReturnValue(new Promise(() => {}));
+        await act(async () => { void hook.result.current.refetch(); });
+        await act(async () => { jest.advanceTimersByTime(DASHBOARD_FETCH_TIMEOUT_MS + 100); });
+    };
+
+    it('hard timeout after a plan was saved since the snapshot: heroStale', async () => {
+        const { hook, computedAt } = await mountGood();
+        await recordPlanChanged('user-1', computedAt + 1000); // a successful plan write, after the snapshot
+        await hangOnce(hook);
+        await waitFor(() => expect(hook.result.current.data?.heroStale).toBe(true));
+        expect(hook.result.current.data?.walletBalance).toBeDefined(); // the rest of the snapshot is still there
+        expect(hook.result.current.error).toBeNull();
+    });
+
+    it('hard timeout with the marker OLDER than the snapshot: unchanged', async () => {
+        const { hook, computedAt } = await mountGood();
+        await recordPlanChanged('user-1', computedAt - 1000);
+        await hangOnce(hook);
+        await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+        expect(hook.result.current.data?.heroStale).toBeUndefined();
+    });
+
+    it('hard timeout with no marker at all (no plan ever changed here): unchanged', async () => {
+        const { hook } = await mountGood();
+        await hangOnce(hook);
+        await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+        expect(hook.result.current.data?.heroStale).toBeUndefined();
+    });
+
+    it("hard timeout ignores another account's marker", async () => {
+        const { hook, computedAt } = await mountGood();
+        await recordPlanChanged('user-2', computedAt + 1000);
+        await hangOnce(hook);
+        await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+        expect(hook.result.current.data?.heroStale).toBeUndefined();
+    });
+
+    it('an unreadable marker never claims staleness it cannot prove', async () => {
+        const { hook, computedAt } = await mountGood();
+        await recordPlanChanged('user-1', computedAt + 1000);
+        const original = jest.mocked(AsyncStorage.getItem).getMockImplementation();
+        jest.mocked(AsyncStorage.getItem).mockImplementation(async (key: string) => {
+            if (key.startsWith('@stashai:spend_plan_changed_at_v1:')) throw new Error('disk');
+            return null;
+        });
+        try {
+            await hangOnce(hook);
+            await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+            expect(hook.result.current.data?.heroStale).toBeUndefined();
+        } finally {
+            jest.mocked(AsyncStorage.getItem).mockImplementation(original as never);
+        }
+    });
+
+    it('a refetch that FAILS (no cache to restore) after a plan was saved: heroStale too', async () => {
+        const { hook, computedAt } = await mountGood();
+        await recordPlanChanged('user-1', computedAt + 1000);
+        mockSpendPlansError = { message: 'connection reset', code: '08006' };
+        await act(async () => { await hook.result.current.refetch(); });
+        await waitFor(() => expect(hook.result.current.data?.heroStale).toBe(true));
+    });
+
+    it('the 15 s guard with no cache after a plan was saved: heroStale', async () => {
+        const { hook, computedAt } = await mountGood();
+        await recordPlanChanged('user-1', computedAt + 1000);
+        mockGetSession.mockReturnValue(new Promise(() => {}));
+        await act(async () => { void hook.result.current.refetch(); });
+        await act(async () => { jest.advanceTimersByTime(15_000 + 50); });
+        await waitFor(() => expect(hook.result.current.data?.heroStale).toBe(true));
+    });
+
+    it('a successful refetch afterwards replaces the flagged snapshot with a current one', async () => {
+        const { hook, computedAt } = await mountGood();
+        await recordPlanChanged('user-1', computedAt + 1000);
+        await hangOnce(hook);
+        await waitFor(() => expect(hook.result.current.data?.heroStale).toBe(true));
+
+        mockGetSession.mockResolvedValue(SESSION);
+        await act(async () => { await hook.result.current.refetch(); });
+        await waitFor(() => expect(hook.result.current.data?.heroStale).toBeUndefined());
+        expect(hook.result.current.data?.computedAt).toBeGreaterThan(computedAt + 1000);
     });
 });
 
