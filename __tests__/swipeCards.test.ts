@@ -6,9 +6,9 @@
  * are derived (syncSwipePayments) from the answers and the current statement
  * rows, so a rescan that finds less puts an estimate back.
  */
-// jest runs in UTC, where the clock change never happens. The day counts and
-// month steps below must hold across the UK's 25 October 2026 change too.
-process.env.TZ = 'Europe/London';
+// These run in whatever zone the machine (or `TZ=... npx jest`) has: the counts and
+// month steps must hold in every zone. The 25 October 2026 UK clock change itself is
+// proven in __tests__/swipeDstLondon.test.ts, which pins Europe/London.
 
 import type { PlanDraft, PlanPayment } from '../components/onboarding/plan/types';
 import {
@@ -139,8 +139,6 @@ describe('month stepping', () => {
 
 describe('periodDays across the October clock change', () => {
     it('counts calendar days, not milliseconds', () => {
-        expect(new Date(2026, 9, 26).getTimezoneOffset()).toBe(0);
-        expect(new Date(2026, 9, 20).getTimezoneOffset()).toBe(-60);
         expect(periodDays('2026-10-20', '2026-11-03')).toBe(14);
         expect(periodDays('2026-10-25', '2026-10-26')).toBe(1);
         expect(periodDays('2026-09-07', '2026-09-07')).toBe(1);

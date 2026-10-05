@@ -29,7 +29,7 @@ function Frame({ children, footer, onBack, trailing }: { children: React.ReactNo
     const insets = useSafeAreaInsets();
     const { fontScale } = useWindowDimensions();
     // Re-measure native text when Dynamic Type changes while the app is open.
-    return <KeyboardAvoidingView key={fontScale} style={[p.screen, s.frame]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    return <KeyboardAvoidingView key={fontScale} style={[p.screen, s.frame]} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
         <View pointerEvents="none" style={s.ambient} />
         <View style={{ height: Math.max(insets.top, 20) }} />
         {onBack ? <StepHeader onBack={onBack} trailing={<StashBrand />} /> : <View style={s.introHeader}><StashBrand />{trailing}</View>}

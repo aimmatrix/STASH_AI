@@ -32,6 +32,15 @@ jest.mock('../lib/referral', () => ({ getPendingReferralCode: jest.fn(async () =
 jest.mock('../lib/plan/spendScan', () => ({ pickSpendScreenshots: jest.fn(), prepareSpendScan: jest.fn(), scanSpendScreenshots: jest.fn() }));
 jest.mock('../lib/scanTransactions', () => ({ deletePickerCacheCopies: jest.fn() }));
 jest.mock('../lib/regionDetector', () => ({ detectDefaultCurrency: () => ({ code: 'GBP', symbol: '£' }) }));
+// The flag only decides a FRESH draft's variant; these tests seed Questions drafts. Mocked because
+// lib/featureFlags pulls expo-constants, which this harness cannot load.
+jest.mock('../lib/featureFlags', () => ({ isSwipeOnboardingEnabled: () => false }));
+// SwipeDeck (the swipe variant's screens, imported by the flow) needs these two native modules.
+jest.mock('expo-haptics', () => ({ impactAsync: jest.fn(() => Promise.resolve()), ImpactFeedbackStyle: { Light: 'light' } }));
+jest.mock('react-native-gesture-handler', () => {
+    const builder: object = new Proxy({}, { get: () => () => builder });
+    return { Gesture: { Pan: () => builder }, GestureDetector: ({ children }: { children: React.ReactNode }) => children };
+});
 
 const mockAudit = jest.fn();
 jest.mock('../lib/webAudit', () => ({
