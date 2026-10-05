@@ -552,6 +552,49 @@ describe('referral invitation account gate', () => {
   });
 });
 
+describe('an unseen invitation that belongs to another account', () => {
+  const KEY = 'unseen:referral_granted';
+  const stored = { kind: 'trial', trialDays: 7, userId: 'u1' };
+  it('is dropped when read while a different account is signed in', async () => {
+    const { consumeUnseenReferralGrant } = jest.requireActual('../lib/referral');
+    await AsyncStorage.setItem(KEY, JSON.stringify(stored));
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'another-user' } } });
+    expect(await consumeUnseenReferralGrant('another-user')).toBeNull();
+    expect(await AsyncStorage.getItem(KEY)).toBeNull();
+    // Nothing left to rediscover: the next foreground costs no auth round trip.
+    supabase.auth.getUser.mockClear();
+    expect(await consumeUnseenReferralGrant('another-user')).toBeNull();
+    expect(supabase.auth.getUser).not.toHaveBeenCalled();
+  });
+  it('is dropped for a legacy Pro grant of another account too', async () => {
+    const { consumeUnseenReferralGrant } = jest.requireActual('../lib/referral');
+    await AsyncStorage.setItem(KEY, JSON.stringify({ proUntil: '2026-12-01T00:00:00.000Z', rewardDays: 14, userId: 'u1' }));
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'another-user' } } });
+    expect(await consumeUnseenReferralGrant()).toBeNull();
+    expect(await AsyncStorage.getItem(KEY)).toBeNull();
+  });
+  it('is kept while auth has no answer yet (no user, or the caller is ahead of auth)', async () => {
+    const { consumeUnseenReferralGrant } = jest.requireActual('../lib/referral');
+    await AsyncStorage.setItem(KEY, JSON.stringify(stored));
+    supabase.auth.getUser.mockResolvedValue({ data: { user: null } });
+    expect(await consumeUnseenReferralGrant('u1')).toBeNull();
+    expect(await AsyncStorage.getItem(KEY)).not.toBeNull();
+    // The grant IS this signed-in account's; only the caller's expectation disagrees.
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'u1' } } });
+    expect(await consumeUnseenReferralGrant('u2')).toBeNull();
+    expect(await AsyncStorage.getItem(KEY)).not.toBeNull();
+    expect(await consumeUnseenReferralGrant('u1')).toEqual({ kind: 'trial', trialDays: 7, userId: 'u1' });
+    expect(await AsyncStorage.getItem(KEY)).toBeNull();
+  });
+  it('clearUnseenReferralGrant forgets the stored invitation (sign-out cleanup)', async () => {
+    const { clearUnseenReferralGrant } = jest.requireActual('../lib/referral');
+    await AsyncStorage.setItem(KEY, JSON.stringify(stored));
+    await clearUnseenReferralGrant();
+    expect(await AsyncStorage.getItem(KEY)).toBeNull();
+    await expect(clearUnseenReferralGrant()).resolves.toBeUndefined();
+  });
+});
+
 it('retains the linked invitation through transient auth failure and retries once identity is ready', async () => {
   const { consumeUnseenReferralGrant } = jest.requireActual('../lib/referral');
   await AsyncStorage.setItem('unseen:referral_granted', JSON.stringify({ kind: 'trial', trialDays: 7, userId: 'u1' }));
@@ -568,9 +611,14 @@ it('retains the linked invitation through transient auth failure and retries onc
 it('scopes a legacy server Pro reward to the account that earned it', async () => {
   const { consumeUnseenReferralGrant } = jest.requireActual('../lib/referral');
   const payload = { kind: 'pro', userId: 'u1', proUntil: '2026-10-12T00:00:00.000Z', rewardDays: 7 };
+  // The account that earned it reads it back.
+  await AsyncStorage.setItem('unseen:referral_granted', JSON.stringify(payload));
+  supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'u1' } } });
+  expect(await consumeUnseenReferralGrant('u1')).toEqual(payload);
+  // Another account never receives it; reading it there retires it rather than
+  // leaving it to cost a network call on every foreground (the key is not per-account).
   await AsyncStorage.setItem('unseen:referral_granted', JSON.stringify(payload));
   supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'u2' } } });
   expect(await consumeUnseenReferralGrant('u2')).toBeNull();
-  supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'u1' } } });
-  expect(await consumeUnseenReferralGrant('u1')).toEqual(payload);
+  expect(await AsyncStorage.getItem('unseen:referral_granted')).toBeNull();
 });

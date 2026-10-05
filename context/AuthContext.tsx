@@ -9,7 +9,7 @@ import { Session, User } from '@supabase/supabase-js';
 import { useRootNavigationState, useRouter, useSegments } from 'expo-router';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
-import { resetReferralSessionState } from '../lib/referral';
+import { clearUnseenReferralGrant, resetReferralSessionState } from '../lib/referral';
 import { isPasswordRecoveryInProgress, consumeRecoveryPendingMarker } from '../lib/recoveryFlow';
 import { initRevenueCat, logOutRevenueCat, resetProSyncState } from '../lib/subscription';
 import { refreshPushTokenIfGranted, registerPushToken } from '../lib/notificationService';
@@ -453,6 +453,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
                 if (_event === 'SIGNED_OUT') {
                     void clearAllPendingRedemptions();
+                    void clearUnseenReferralGrant(); // not account-scoped in storage
                     // Leaving an anonymous session is the hand-off to sign-up,
                     // not a person leaving: keep the device's distinct id so the
                     // pre-sign-up onboarding events merge into the real user on

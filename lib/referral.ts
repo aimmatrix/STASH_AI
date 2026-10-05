@@ -120,6 +120,16 @@ async function emitReferralFailed(reason: ReferralFailureReason): Promise<void> 
   try { first({ reason }); } catch { /* listener must not break the redeem path */ }
 }
 
+/**
+ * Forget a stored, unseen grant. Called on sign-out (context/AuthContext.tsx):
+ * the key is not scoped to an account, so without this another account's
+ * invitation would sit in storage and every foreground would spend an
+ * auth.getUser() round trip to rediscover that it is not ours.
+ */
+export async function clearUnseenReferralGrant(): Promise<void> {
+  try { await AsyncStorage.removeItem(UNSEEN_REFERRAL_GRANTED_KEY); } catch { /* best effort sign-out cleanup */ }
+}
+
 /** Read + clear the unseen grant payload (for ReferralGrantedHost on mount). */
 export async function consumeUnseenReferralGrant(
   expectedUserId?: string,
@@ -129,23 +139,39 @@ export async function consumeUnseenReferralGrant(
     const raw = await AsyncStorage.getItem(UNSEEN_REFERRAL_GRANTED_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Record<string, unknown> | null;
+    // The signed-in account this stored grant belongs to, or null when it cannot be
+    // used right now. A grant for a DIFFERENT account is dropped: it is not coming
+    // back for this one, and keeping it costs a network call on every foreground.
+    // No answer from auth (offline, not ready) keeps the grant for the next attempt.
+    const ownerIsSignedIn = async (grantUserId: string): Promise<string | null> => {
+      const { data: { user } } = await withDeadline(supabase.auth.getUser(), 4000);
+      if (!user) return null;
+      if (grantUserId !== user.id) {
+        await AsyncStorage.removeItem(UNSEEN_REFERRAL_GRANTED_KEY);
+        return null;
+      }
+      // The caller's own view of the account is stale or ahead of auth: the grant
+      // is still this account's, so keep it for the attempt that agrees.
+      if (expectedUserId && expectedUserId !== user.id) return null;
+      return user.id;
+    };
     let payload: ReferralGrantedPayload | null = null;
     if (parsed?.kind === 'trial' && typeof parsed.trialDays === 'number') {
       if (typeof parsed.userId !== 'string') {
         await AsyncStorage.removeItem(UNSEEN_REFERRAL_GRANTED_KEY);
         return null; // unscoped legacy invitations cannot be assigned safely
       }
-      const { data: { user } } = await withDeadline(supabase.auth.getUser(), 4000);
-      if (!user || parsed.userId !== user.id || (expectedUserId && expectedUserId !== user.id)) return null;
-      payload = { kind: 'trial', trialDays: parsed.trialDays, userId: user.id };
+      const owner = await ownerIsSignedIn(parsed.userId);
+      if (!owner) return null;
+      payload = { kind: 'trial', trialDays: parsed.trialDays, userId: owner };
     } else if (typeof parsed?.proUntil === 'string' && typeof parsed.rewardDays === 'number') {
       if (typeof parsed.userId !== 'string') {
         await AsyncStorage.removeItem(UNSEEN_REFERRAL_GRANTED_KEY);
         return null;
       }
-      const { data: { user } } = await withDeadline(supabase.auth.getUser(), 4000);
-      if (!user || parsed.userId !== user.id || (expectedUserId && expectedUserId !== user.id)) return null;
-      payload = { kind: 'pro', proUntil: parsed.proUntil, rewardDays: parsed.rewardDays, userId: user.id };
+      const owner = await ownerIsSignedIn(parsed.userId);
+      if (!owner) return null;
+      payload = { kind: 'pro', proUntil: parsed.proUntil, rewardDays: parsed.rewardDays, userId: owner };
     }
     if (!canConsume()) return null;
     await AsyncStorage.removeItem(UNSEEN_REFERRAL_GRANTED_KEY);

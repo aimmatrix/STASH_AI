@@ -41,6 +41,7 @@ import { claimDraft } from '../lib/onboardingDraft';
 import { resetCoachIntensityStore } from '../hooks/useCoachIntensity';
 import { resetSolonCharacterStore } from '../hooks/useSolonCharacter';
 import { resetWebAuditSessionState } from '../lib/webAudit';
+import { clearUnseenReferralGrant } from '../lib/referral';
 import { posthog } from '../lib/posthog';
 import { isPasswordRecoveryInProgress } from '../lib/recoveryFlow';
 
@@ -120,7 +121,7 @@ jest.mock('expo-apple-authentication', () => ({
 jest.mock('expo-notifications', () => ({
     cancelAllScheduledNotificationsAsync: jest.fn(async () => undefined),
 }));
-jest.mock('../lib/referral', () => ({ resetReferralSessionState: jest.fn() }));
+jest.mock('../lib/referral', () => ({ resetReferralSessionState: jest.fn(), clearUnseenReferralGrant: jest.fn(async () => undefined) }));
 jest.mock('../lib/recoveryFlow', () => ({
     isPasswordRecoveryInProgress: jest.fn(() => false),
     consumeRecoveryPendingMarker: jest.fn(async () => false),
@@ -507,5 +508,26 @@ describe('AuthContext and a claimed website money check waiting in memory', () =
 
         await emit('SIGNED_IN', sessionFor('user-b', 'token-b'));
         expect(result.current.user?.id).toBe('user-b');
+    });
+});
+
+describe('AuthContext and an unseen referral invitation in storage', () => {
+    it('forgets it when the account signs out (the key is not scoped to an account)', async () => {
+        mockOnboarded['user-a'] = true;
+        await renderSignedIn('user-a');
+        jest.mocked(clearUnseenReferralGrant).mockClear();
+
+        await emit('SIGNED_OUT', null);
+        expect(clearUnseenReferralGrant).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps it through token refreshes and repeat sign-in events for the same account', async () => {
+        mockOnboarded['user-a'] = true;
+        await renderSignedIn('user-a');
+        jest.mocked(clearUnseenReferralGrant).mockClear();
+
+        await emit('TOKEN_REFRESHED', sessionFor('user-a', 'token-2'));
+        await emit('SIGNED_IN', sessionFor('user-a', 'token-3'));
+        expect(clearUnseenReferralGrant).not.toHaveBeenCalled();
     });
 });
