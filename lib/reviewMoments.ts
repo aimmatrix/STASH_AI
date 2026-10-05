@@ -138,7 +138,21 @@ function askLater(
                     await holdPendingReviewTrigger(resolved, userId);
                     return;
                 }
-                const outcome = await maybeRequestReview(resolved);
+                const outcome = await maybeRequestReview(resolved, {
+                    userId,
+                    // The final say, IMMEDIATELY before the native sheet and after every await of the
+                    // gates (availability, active days, storage): the async reads first, the synchronous
+                    // state checks last, so nothing can change between the last check and the request.
+                    // The user may have navigated, backgrounded the app, signed out or Undone the expense
+                    // while those awaited. If so the win is kept pending (holdPendingReviewTrigger).
+                    stillValid: async () => {
+                        if ((await getActiveAccountId()) !== userId) return false;
+                        if ((await liveSessionUserId()) !== userId) return false;
+                        if (AppState.currentState !== 'active') return false;
+                        if (signOutEpoch !== epoch || hooks.cancelled?.()) return false;
+                        return getCurrentRoute() === routeAtWin;
+                    },
+                });
                 await hooks.onOutcome?.(outcome, resolved);
             } catch {
                 // best effort
