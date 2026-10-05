@@ -22,6 +22,7 @@ import { formatIsolatedAmount } from '../../lib/currencyBidi';
 import { ensureStashProSync } from '../../lib/subscription';
 import { supabase } from '../../lib/supabase';
 import { parseLocalDate } from '../../utils/paydayLogic';
+import { CREDITED_MARKER_COLUMN, creditedPaydayLandedToday, isMarkerColumnError } from '../../lib/paydayMarker';
 import { useMerchantNudge } from '../../hooks/useMerchantNudge';
 import { useIncomeMode } from '../../hooks/useIncomeMode';
 import { useFreeTries } from '../../lib/freeTries';
@@ -78,6 +79,10 @@ interface AuditWords {
 const TXN_COLUMNS = 'id, amount, description, created_at, category, merchant, is_one_off, currency_code, bank_account_id, exclude_from_budget, is_sample';
 const TXN_COLUMNS_LEGACY = 'id, amount, description, created_at, category, merchant, is_one_off, currency_code, bank_account_id, is_sample';
 const MISSING_COLUMN_CODES = new Set(['42703', 'PGRST204']);
+// The payday banner's profile read. The credited-payday marker is requested with
+// it (it says which payday was credited); a database without it (or one that has
+// not granted it) falls back to the run-day rule below.
+const PAYDAY_BANNER_COLUMNS = 'monthly_income, next_payday, last_income_processed_at, pay_day, income_pay_type';
 
 /** A headline that quotes the score would disagree with today's live score. */
 function headlineIsScoreFree(headline: string | null): string | null {
@@ -204,20 +209,37 @@ export default function AuditScreen() {
         if (!uid) return;
         try {
             // Payday banner fields (the safe-to-spend loader reads a different column set).
-            const { data: profile } = await supabase
-                .from('profiles')
-                .select('monthly_income, next_payday, last_income_processed_at, pay_day, income_pay_type')
-                .eq('id', uid)
-                .single();
+            const readBannerProfile = (cols: string): PromiseLike<{ data: any; error: any }> =>
+                supabase.from('profiles').select(cols).eq('id', uid).single();
+            // Only a marker column that is missing (42703 / PGRST204 naming it) or not
+            // granted yet (42501) reads without it, like the income processor and
+            // fetchStoredPaydayState. After any other failure (network, timeout) the
+            // read is retried ONCE with the full projection: dropping the marker there
+            // would hide a genuine same-day "landed" banner for this load.
+            let withMarker = true;
+            let transientRetried = false;
+            let profileRes = await readBannerProfile(`${PAYDAY_BANNER_COLUMNS}, ${CREDITED_MARKER_COLUMN}`);
+            for (let retry = 0; profileRes?.error && retry < 2; retry++) {
+                if (withMarker && isMarkerColumnError(profileRes.error)) withMarker = false;
+                else if (!transientRetried) transientRetried = true;
+                else break;
+                profileRes = await readBannerProfile(
+                    withMarker ? `${PAYDAY_BANNER_COLUMNS}, ${CREDITED_MARKER_COLUMN}` : PAYDAY_BANNER_COLUMNS,
+                );
+            }
+            const profile = profileRes?.data;
 
             // ── Payday detection ─────────────────────────────────────────
             // Show the celebratory banner if EITHER:
             //   (a) next_payday is today (pay is landing right now), OR
-            //   (b) last_income_processed_at is today (pay already landed).
+            //   (b) a payday was credited whose PAID day is today (pay already landed).
             //
             // After checkAndProcessPayday runs, next_payday has rolled forward
-            // to next month — so we rely on last_income_processed_at to still
-            // recognise today as "the day the money came in".
+            // to next month, so (b) reads the credited-payday marker. The day the
+            // income processor RAN (last_income_processed_at) is not the day the
+            // money was due: opening the app on 1 Oct credits the 25 Sep payday
+            // it missed, and that is not "landed today". Only a profile without
+            // the marker column falls back to the run day.
             try {
                 const today = new Date();
                 today.setHours(0, 0, 0, 0);
@@ -233,7 +255,8 @@ export default function AuditScreen() {
                 };
 
                 const paydayToday = isSameDay(profile?.next_payday);
-                const alreadyProcessedToday = isSameDay(profile?.last_income_processed_at);
+                const alreadyProcessedToday =
+                    creditedPaydayLandedToday(profile) ?? isSameDay(profile?.last_income_processed_at);
                 const isHourlyPay = (profile as any)?.income_pay_type === 'hourly';
 
                 // An hourly payday is not income until actual hours have been

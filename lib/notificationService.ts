@@ -5,6 +5,8 @@ import { formatMoney } from '../constants/Currencies';
 import { supabase } from './supabase';
 import { ACTIVATED_FLAG_KEY } from './activationFlag';
 import { translateUiString } from './i18n/translationStore';
+import { suppressesPaydayFeatures } from './incomeMode';
+import { paydayCatchUpLine } from './paydayCatchUp';
 import { shouldScheduleRatingPush } from './reviewPrompt';
 import { WeeklyPushSummary, computeWeeklyPushSummary } from './weeklyRecap';
 import { track } from './analytics';
@@ -307,19 +309,34 @@ export async function schedulePaydayMidnightNotification(
 /**
  * @deprecated Use schedulePaydayMidnightNotification. Kept for backward
  * compatibility — fires an immediate notification.
+ *
+ * This is the in-app "your pay was just credited" toast, sent by
+ * checkAndProcessPayday. Pay that is due today keeps "has landed". A catch-up
+ * (the app was closed on payday and opened later: `credit.catchUp`) must not
+ * say that: it says which pay was added, in the same words as the payday modal
+ * (lib/paydayCatchUp.ts). `credit` is the paidOn / catchUp / cycles of the
+ * payday result; without it the notification reads as same-day pay.
+ *
+ * (schedulePaydayMidnightNotification above is never a catch-up: it is handed to
+ * the OS for a FUTURE payday's 00:00:05, when the money really does land.)
  */
 export async function schedulePaydayNotification(
     amount: number,
     currencySymbol: string,
+    credit?: { paidOn?: string; catchUp?: boolean; cycles?: number },
 ): Promise<void> {
     try {
         if (!(await hasFullPermission())) return;
+
+        const catchUpText = paydayCatchUpLine({ amount, currencySymbol, ...credit });
 
         await Notifications.scheduleNotificationAsync({
             identifier: ID.PAYDAY,
             content: {
                 title: 'Stash AI',
-                body: `💰 Your ${currencySymbol}${amount.toLocaleString()} has landed. Time to stash it smart.`,
+                body: catchUpText
+                    ? `💰 ${catchUpText}`
+                    : `💰 Your ${currencySymbol}${amount.toLocaleString()} has landed. Time to stash it smart.`,
                 sound: 'default',
                 ...(Platform.OS === 'android' ? { color: '#10B981' } : {}),
             },
@@ -400,14 +417,34 @@ export async function cancelHourlyHoursNotification(): Promise<void> {
     }
 }
 
-/** Rebuild the saved income reminder after notification permission is granted. */
+/**
+ * Rebuild the saved income reminder from the saved profile: after notification
+ * permission is granted, and after an income-mode save that permits paydays
+ * (hooks/useIncomeMode.ts). Idempotent: every scheduler below cancels and reuses
+ * its fixed identifier (ID.PAYDAY / ID.HOURLY_HOURS), so calling it again
+ * replaces the pending alert, never stacks a second one.
+ */
 export async function rescheduleSavedIncomeNotification(userId: string): Promise<void> {
     try {
-        const { data: profile } = await supabase
-            .from('profiles')
-            .select('next_payday, income_pay_type, hours_prompt_enabled, hours_prompt_lead_days, income_amount, monthly_income, currency_symbol')
-            .eq('id', userId)
-            .single();
+        const columns = 'next_payday, income_pay_type, hours_prompt_enabled, hours_prompt_lead_days, income_amount, monthly_income, currency_symbol';
+        // Typed loosely: the column list is built at run time.
+        const readProfile = (cols: string): PromiseLike<{ data: any; error: any }> =>
+            supabase.from('profiles').select(cols).eq('id', userId).single();
+        // income_mode is optional (a database without it reads without it).
+        let { data: profile, error } = await readProfile(`${columns}, income_mode`);
+        if (error) ({ data: profile, error } = await readProfile(columns));
+        // A read that failed says nothing about what is saved: leave the alerts as
+        // they are, rather than cancelling a good one on a network blip. (Reached
+        // after a permission grant and after every income-mode save.)
+        if (error || !profile) return;
+
+        // An income mode with no paydays has no payday alert to restore: a permission
+        // grant after the user chose it must not bring the "Payday! ... has landed"
+        // push back (hooks/useIncomeMode.ts cancelled it when they chose).
+        if (suppressesPaydayFeatures(profile?.income_mode)) {
+            await Promise.all([cancelPaydayNotification(), cancelHourlyHoursNotification()]);
+            return;
+        }
 
         if (!profile?.next_payday) {
             await Promise.all([cancelPaydayNotification(), cancelHourlyHoursNotification()]);

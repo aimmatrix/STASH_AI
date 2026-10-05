@@ -114,7 +114,7 @@ function installFakeDb(profile: Row, opts: { markerColumn?: boolean } = {}) {
                     eq: () => ({
                         single: async () => {
                             if (!markerColumn && columns.includes('last_credited_payday')) {
-                                return { data: null, error: { message: 'column profiles.last_credited_payday does not exist' } };
+                                return { data: null, error: { code: '42703', message: 'column profiles.last_credited_payday does not exist' } };
                             }
                             const data: Row = { ...profile, currency_symbol: '£', currency_code: 'GBP' };
                             if (!markerColumn) delete data.last_credited_payday;
@@ -216,10 +216,16 @@ describe('2: a long absence credits EVERY missed payday (no 12-cycle drop)', () 
         const profile = baseProfile({ pay_frequency: 'weekly', income_amount: 400, monthly_income: 1733, pay_day: 4, next_payday: '2026-09-04' });
         const db = installFakeDb(profile);
         const first = await openOn(d(2027, 1, 22));
-        expect(first).toEqual({ status: 'success', amount: 400 * 21, currencySymbol: '£' });
+        // The result also says which payday was the latest (the last Friday) and that this is a catch-up.
+        expect(first).toEqual({
+            status: 'success', amount: 400 * 21, currencySymbol: '£', paidOn: '2027-01-22', catchUp: true, cycles: 21,
+        });
         // One confirmation toast for the whole catch-up (two claims), not one per claim.
         expect(notifications.schedulePaydayNotification).toHaveBeenCalledTimes(1);
-        expect(notifications.schedulePaydayNotification).toHaveBeenCalledWith(400 * 21, '£');
+        // The toast is told it is a catch-up of 21 paydays ending 22 Jan, so it does not say "landed".
+        expect(notifications.schedulePaydayNotification).toHaveBeenCalledWith(400 * 21, '£', {
+            paidOn: '2027-01-22', catchUp: true, cycles: 21,
+        });
         for (let day = d(2027, 1, 23); day <= d(2027, 2, 5); day = addDays(day, 1)) await openOn(day);
         const want: string[] = [];
         for (let day = d(2026, 9, 4); day <= d(2027, 2, 5); day = addDays(day, 7)) want.push(iso(day));

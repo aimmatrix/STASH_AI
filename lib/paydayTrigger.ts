@@ -1,3 +1,4 @@
+import { localDayNumber } from '../utils/calendarDays';
 import {
     addMonths,
     anchorPaidDate,
@@ -12,6 +13,8 @@ import {
 } from '../utils/payCycle';
 import { isIrregularFrequency, toAppPayFrequency, toDateString } from '../utils/paydayLogic';
 import { calculateConfirmedHourlyPay, hoursPromptDate, isHourlyPayType } from './hourlyPay';
+import { suppressesPaydayFeatures } from './incomeMode';
+import { CREDITED_MARKER_COLUMN, isMarkerColumnError } from './paydayMarker';
 import {
     scheduleHourlyHoursNotification,
     schedulePaydayMidnightNotification,
@@ -22,7 +25,20 @@ import { supabase } from './supabase';
 import { currencyCodeField } from './walletCurrency';
 
 export type PaydayResult =
-    | { status: 'success'; amount: number; currencySymbol: string }
+    | {
+        status: 'success';
+        amount: number;
+        currencySymbol: string;
+        /** The local calendar day (YYYY-MM-DD) the LATEST credited payday was PAID
+         *  (its transaction row is dated this day) — not the day this ran. */
+        paidOn?: string;
+        /** True when the credit is not "today's pay": the paid day is before today,
+         *  or more than one payday was credited. Callers must not announce it as
+         *  landing today (live: 1 Oct, the missed 25 Sep payday). */
+        catchUp?: boolean;
+        /** How many paydays this open credited (all passes). */
+        cycles?: number;
+    }
     | {
         status: 'hours_required';
         paydayDate: string;
@@ -48,15 +64,24 @@ const MAX_CATCH_UP_CYCLES = 12;
  *  separate atomic claim) until every owed payday is credited — bounded, so a
  *  corrupt far-past next_payday cannot loop forever. */
 const MAX_CATCH_UP_PASSES = 10;
-/** Column added by supabase/migrations/20260929180000_profiles_last_credited_payday.sql. */
-export const CREDITED_MARKER_COLUMN = 'last_credited_payday';
+// The marker column name lives with the pure "did a credit land today" helper
+// (lib/paydayMarker.ts), which the Audit tab imports without this file's graph.
+export { CREDITED_MARKER_COLUMN };
+
+/** Column added by supabase/migrations/20260728120000_income_mode.sql. */
+const INCOME_MODE_COLUMN = 'income_mode';
+
+/** A read that failed because `column` does not exist (42703 / PostgREST PGRST204). */
+function isMissingColumnError(error: { code?: string | null; message?: string | null }, column: string): boolean {
+    const code = String(error.code ?? '');
+    return (code === '42703' || code === 'PGRST204') && String(error.message ?? '').includes(column);
+}
 
 /** A write that failed because the credited-payday marker column is missing
- *  (42703 / PostgREST PGRST204) or not writable by this role (42501). */
+ *  (42703 / PostgREST PGRST204) or not writable by this role (42501). The same
+ *  classification as a read failure: see isMarkerColumnError. */
 export function isMarkerWriteError(error: { code?: string | null; message?: string | null }): boolean {
-    const code = String(error.code ?? '');
-    if (code === '42501') return true;
-    return (code === '42703' || code === 'PGRST204') && String(error.message ?? '').includes(CREDITED_MARKER_COLUMN);
+    return isMarkerColumnError(error);
 }
 
 /**
@@ -164,14 +189,18 @@ export interface FreshPaydayState {
 export async function fetchStoredPaydayState(userId: string): Promise<FreshPaydayState | null> {
     const base = 'next_payday, last_income_processed_at, pay_day, pay_frequency';
     try {
-        let { data, error } = await supabase
+        // Typed loosely: the column list is built at run time.
+        const read = (withMarker: boolean): PromiseLike<{ data: any; error: any }> => supabase
             .from('profiles')
-            .select(`${base}, ${CREDITED_MARKER_COLUMN}`)
+            .select(withMarker ? `${base}, ${CREDITED_MARKER_COLUMN}` : base)
             .eq('id', userId)
             .single();
+        let { data, error } = await read(true);
         if (error) {
-            // Column missing (42703) or not yet granted (42501): read without it.
-            ({ data, error } = await supabase.from('profiles').select(base).eq('id', userId).single());
+            // Only a missing (42703) or ungranted (42501) marker column reads without
+            // it. Any other failure is transient: ask for the full projection again,
+            // so a blip cannot hand the income screen a snapshot with no marker.
+            ({ data, error } = await read(!isMarkerColumnError(error)));
         }
         if (error || !data) return null;
         const row = data as Record<string, any>;
@@ -247,6 +276,16 @@ interface PaydayPassOutcome {
 const PROFILE_PAYDAY_COLUMNS =
     'next_payday, monthly_income, income_amount, currency_code, currency_symbol, last_income_processed_at, pay_day, working_days_only, pay_frequency, income_pay_type, hourly_rate, average_weekly_hours, hours_prompt_enabled, hours_prompt_lead_days, pending_payday_hours, pending_payday_date';
 
+/** The profile read, with the two optional columns this processor can live
+ *  without: the credited-payday marker and the income mode. */
+function profilePaydaySelect(withMarker: boolean, withIncomeMode: boolean): string {
+    return [
+        PROFILE_PAYDAY_COLUMNS,
+        withIncomeMode ? INCOME_MODE_COLUMN : null,
+        withMarker ? CREDITED_MARKER_COLUMN : null,
+    ].filter(Boolean).join(', ');
+}
+
 /**
  * Checks if today is the user's payday and processes income if so.
  * Returns 'success' with amount details, or a reason why it didn't trigger.
@@ -258,6 +297,9 @@ const PROFILE_PAYDAY_COLUMNS =
  */
 export async function checkAndProcessPayday(): Promise<PaydayResult> {
     let credited = 0;
+    let cycles = 0;
+    let anyCatchUp = false;
+    let paidOn: string | undefined;
     let currencySymbol = '$';
     let firstOutcome: PaydayResult | null = null;
     for (let pass = 0; pass < MAX_CATCH_UP_PASSES; pass++) {
@@ -267,13 +309,19 @@ export async function checkAndProcessPayday(): Promise<PaydayResult> {
         // credit an earlier pass already made.
         if (result.status !== 'success') break;
         credited += result.amount;
+        cycles += result.cycles ?? 1;
+        anyCatchUp = anyCatchUp || result.catchUp === true;
+        // Passes run in date order, so the last pass holds the latest payday.
+        paidOn = result.paidOn ?? paidOn;
         currencySymbol = result.currencySymbol;
         if (!capped) break;
     }
     if (credited <= 0) return firstOutcome ?? { status: 'not_payday' };
-    // One confirmation toast for everything credited in this open.
-    schedulePaydayNotification(credited, currencySymbol).catch(() => {});
-    return { status: 'success', amount: credited, currencySymbol };
+    const catchUp = anyCatchUp || cycles > 1;
+    // One confirmation toast for everything credited in this open. A catch-up says
+    // which pay was added, not "has landed" (see schedulePaydayNotification).
+    schedulePaydayNotification(credited, currencySymbol, { paidOn, catchUp, cycles }).catch(() => {});
+    return { status: 'success', amount: credited, currencySymbol, paidOn, catchUp, cycles };
 }
 
 async function runPaydayPass(skipDayGate: boolean, allowHeal = true): Promise<PaydayPassOutcome> {
@@ -286,25 +334,61 @@ async function runPaydayPass(skipDayGate: boolean, allowHeal = true): Promise<Pa
         // requested with them; a database that predates its migration (42703
         // "column does not exist") or has not granted it yet (42501) fails this
         // read — retry without it and run on the last-run fallback (the marker is
-        // then neither read nor written).
+        // then neither read nor written). ONLY those errors drop it
+        // (isMarkerColumnError): after a transient failure (network, timeout) the
+        // retry asks for the full projection again, because a read that quietly
+        // lost the marker means the claim never writes it, a genuine same-day
+        // payday shows no "landed" banner, and the credited-payday skip goes stale.
+        //
+        // The income mode is read here too, and dropped ONLY when the error names
+        // it as a missing column: it is the gate below, so a transient failure
+        // must not lose it on the retry either.
         let markerSupported = true;
-        let { data: profile, error: profileError } = await supabase
+        let incomeModeReadable = true;
+        // Typed loosely: the column list is built at run time, which the
+        // client's select-string parser cannot type.
+        const readProfile = (): PromiseLike<{ data: any; error: any }> => supabase
             .from('profiles')
-            .select(`${PROFILE_PAYDAY_COLUMNS}, ${CREDITED_MARKER_COLUMN}`)
+            .select(profilePaydaySelect(markerSupported, incomeModeReadable))
             .eq('id', user.id)
             .single();
-        if (profileError) {
-            markerSupported = false;
-            ({ data: profile, error: profileError } = await supabase
-                .from('profiles')
-                .select(PROFILE_PAYDAY_COLUMNS)
-                .eq('id', user.id)
-                .single());
+        let { data: profile, error: profileError } = await readProfile();
+        // At most: drop income_mode, drop the marker, and one transient retry.
+        let transientRetried = false;
+        for (let retry = 0; profileError && retry < 3; retry++) {
+            if (incomeModeReadable && isMissingColumnError(profileError, INCOME_MODE_COLUMN)) incomeModeReadable = false;
+            else if (markerSupported && isMarkerColumnError(profileError)) markerSupported = false;
+            else if (!transientRetried) transientRetried = true;
+            else break;
+            ({ data: profile, error: profileError } = await readProfile());
         }
 
         if (profileError || !profile) {
             return outcome({ status: 'error', message: profileError?.message || 'Profile not found' });
         }
+
+        // An income mode with no paydays ('none': no regular income; 'irregular':
+        // gigs, gifts, support) is never credited one, whatever stale pay_day /
+        // pay_frequency it still carries. This row is the source of truth: the UI
+        // gate (BiometricVault waiting on useIncomeMode) can race the mode read and
+        // see the default 'unset', which behaves as a salary — live, 1 Oct 2026, a
+        // 'none' account was credited £800 that way. Before ANY write below.
+        if (suppressesPaydayFeatures((profile as any).income_mode)) {
+            return outcome({ status: 'not_payday' });
+        }
+
+        // The mode this run judged is part of every write's compare-and-swap (heal,
+        // roll-forward, claim), exactly like next_payday and last_income_processed_at:
+        // if setIncomeSources moves the account to 'none' / 'irregular' between the
+        // read above and a write, that write matches 0 rows and is "someone else
+        // changed it" (nothing credited, nothing notified), instead of paying an
+        // account that just said it has no payday. Skipped when the row carries no
+        // income_mode (a database without the column, read without it).
+        const modeGuard = <Q extends { eq: (c: string, v: any) => Q; is: (c: string, v: null) => Q }>(query: Q): Q => {
+            if (!incomeModeReadable || !('income_mode' in (profile as object))) return query;
+            const mode = (profile as any).income_mode;
+            return mode === null ? query.is(INCOME_MODE_COLUMN, null) : query.eq(INCOME_MODE_COLUMN, mode);
+        };
 
         // Irregular-income users (freelancers, students) never receive auto
         // payday top-ups — their income arrives ad-hoc via the Add Cash flow.
@@ -410,7 +494,7 @@ async function runPaydayPass(skipDayGate: boolean, allowHeal = true): Promise<Pa
             healQuery = profile.last_income_processed_at
                 ? healQuery.eq('last_income_processed_at', profile.last_income_processed_at)
                 : healQuery.is('last_income_processed_at', null);
-            const { data: healedRows, error: healError } = await healQuery.select('id');
+            const { data: healedRows, error: healError } = await modeGuard(healQuery).select('id');
             if (healError) {
                 if (__DEV__) console.error('[PaydayTrigger] Stale payday heal failed:', healError);
                 return outcome({ status: 'error', message: healError.message });
@@ -540,11 +624,14 @@ async function runPaydayPass(skipDayGate: boolean, allowHeal = true): Promise<Pa
             rollQuery = profile.last_income_processed_at
                 ? rollQuery.eq('last_income_processed_at', profile.last_income_processed_at)
                 : rollQuery.is('last_income_processed_at', null);
-            const { error: rollError } = await rollQuery.select('id');
+            const { data: rolledRows, error: rollError } = await modeGuard(rollQuery).select('id');
             if (rollError) {
                 if (__DEV__) console.error('[PaydayTrigger] Roll-forward failed:', rollError);
                 return outcome({ status: 'error', message: rollError.message });
             }
+            // Someone else moved the row (or its mode changed) first: nothing was
+            // rolled, so schedule nothing either.
+            if (!rolledRows || rolledRows.length === 0) return outcome({ status: 'already_processed' });
             emitDashboardInvalidate('payday');
             if (isHourly) {
                 if ((profile as any).hours_prompt_enabled !== false) {
@@ -627,7 +714,7 @@ async function runPaydayPass(skipDayGate: boolean, allowHeal = true): Promise<Pa
                     .eq('pending_payday_hours', (profile as any).pending_payday_hours)
                     .eq('pending_payday_date', String((profile as any).pending_payday_date));
             }
-            return claimQuery.select('id');
+            return modeGuard(claimQuery).select('id');
         };
 
         let { data: claimedRows, error: claimError } = await buildClaim(claimPayload);
@@ -733,7 +820,18 @@ async function runPaydayPass(skipDayGate: boolean, allowHeal = true): Promise<Pa
             schedulePaydayMidnightNotification(newNextPayday, amount, currencySymbol).catch(() => {});
         }
 
-        return outcome({ status: 'success', amount: totalAmount, currencySymbol }, computedCycles.capped);
+        // The latest credited payday's PAID day (its ledger row is dated this day).
+        // A payday paid before today, or several at once, is a catch-up: this run
+        // is not the day the money was due (live, 1 Oct: the missed 25 Sep).
+        const latestPaid = missed[missed.length - 1];
+        return outcome({
+            status: 'success',
+            amount: totalAmount,
+            currencySymbol,
+            paidOn: toDateString(latestPaid),
+            catchUp: missed.length > 1 || localDayNumber(latestPaid) < localDayNumber(today),
+            cycles: missed.length,
+        }, computedCycles.capped);
     } catch (err: any) {
         if (__DEV__) console.error('[PaydayTrigger] Unexpected error:', err);
         return outcome({ status: 'error', message: err?.message || 'Unknown error' });
@@ -754,14 +852,21 @@ export async function submitHourlyHours(actualHours: number): Promise<HourlyHour
         const { data: { user } } = await supabase.auth.getUser();
         if (!user) return { status: 'error', message: 'Not authenticated' };
 
-        const { data: profile, error } = await supabase
+        const hourlyColumns = 'next_payday, income_pay_type, hourly_rate, currency_symbol';
+        const readProfile = (withIncomeMode: boolean): PromiseLike<{ data: any; error: any }> => supabase
             .from('profiles')
-            .select('next_payday, income_pay_type, hourly_rate, currency_symbol')
+            .select(withIncomeMode ? `${hourlyColumns}, ${INCOME_MODE_COLUMN}` : hourlyColumns)
             .eq('id', user.id)
             .single();
+        let { data: profile, error } = await readProfile(true);
+        // Only a database that lacks the column reads without it (see runPaydayPass).
+        if (error && isMissingColumnError(error, INCOME_MODE_COLUMN)) ({ data: profile, error } = await readProfile(false));
 
         if (error || !profile) return { status: 'error', message: error?.message || 'Profile not found' };
-        if (!isHourlyPayType((profile as any).income_pay_type) || !profile.next_payday) {
+        // No paydays for this income mode: hours saved now would only be credited
+        // by the processor, which refuses — so do not store them either.
+        if (!isHourlyPayType((profile as any).income_pay_type) || !profile.next_payday
+            || suppressesPaydayFeatures((profile as any).income_mode)) {
             return { status: 'error', message: 'Hourly pay is not configured' };
         }
 

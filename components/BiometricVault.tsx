@@ -6,6 +6,7 @@ import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { invokeAuthedFunction } from '../lib/functionAuth';
 import { checkAndProcessPayday, PaydayResult, submitHourlyHours } from '../lib/paydayTrigger';
+import { paydayCatchUpLine } from '../lib/paydayCatchUp';
 import { PaydaySuccessModal } from './PaydaySuccessModal';
 import { HourlyHoursModal } from './HourlyHoursModal';
 import { getBiometricLockSetting, onBiometricLockChange, type BiometricLockSetting } from '../lib/biometricPrefs';
@@ -72,6 +73,9 @@ export function BiometricVault({ children, splashFinished, onUnlock, quietStart 
     const [paydayAmount, setPaydayAmount] = useState(0);
     const [paydayCurrency, setPaydayCurrency] = useState('$');
     const [aiWhisperMessage, setAiWhisperMessage] = useState('');
+    // Set only for a catch-up credit (pay from an earlier day): the modal then says
+    // which pay was added instead of announcing it as landing today.
+    const [paydayCatchUpText, setPaydayCatchUpText] = useState<string | null>(null);
     const [hoursPrompt, setHoursPrompt] = useState<Extract<PaydayResult, { status: 'hours_required' }> | null>(null);
     const [hoursSubmitting, setHoursSubmitting] = useState(false);
     const [hoursError, setHoursError] = useState('');
@@ -92,6 +96,29 @@ export function BiometricVault({ children, splashFinished, onUnlock, quietStart 
         }
     }, []);
 
+    // The modal for a credit that just landed. Shared by the payday check and the
+    // hourly-hours submit, which both end in a successful credit.
+    const showPaydaySuccess = useCallback(async (result: Extract<PaydayResult, { status: 'success' }>) => {
+        setPaydayAmount(result.amount);
+        setPaydayCurrency(result.currencySymbol);
+
+        // A catch-up (the app was closed on payday and opened later) is pay from an
+        // earlier day: say which, and skip the "Fresh Start" whisper, whose prompt
+        // tells the model the user just received their payday.
+        const catchUpText = paydayCatchUpLine(result);
+        setPaydayCatchUpText(catchUpText);
+        if (catchUpText) {
+            setAiWhisperMessage('');
+        } else {
+            // Generate AI whisper in parallel
+            const whisper = await generateFreshStartWhisper(result.amount, result.currencySymbol);
+            setAiWhisperMessage(whisper);
+        }
+
+        // Show the modal
+        setPaydayModalVisible(true);
+    }, [generateFreshStartWhisper]);
+
     // Run payday check after vault unlocks
     const runPaydayCheck = useCallback(async () => {
         if (paydayChecked.current) return;
@@ -102,16 +129,8 @@ export function BiometricVault({ children, splashFinished, onUnlock, quietStart 
             const result: PaydayResult = await checkAndProcessPayday();
 
             if (result.status === 'success') {
-                if (__DEV__) console.log(`[PaydayTrigger] 🎉 Payday detected: ${result.currencySymbol}${result.amount}`);
-                setPaydayAmount(result.amount);
-                setPaydayCurrency(result.currencySymbol);
-
-                // Generate AI whisper in parallel
-                const whisper = await generateFreshStartWhisper(result.amount, result.currencySymbol);
-                setAiWhisperMessage(whisper);
-
-                // Show the modal
-                setPaydayModalVisible(true);
+                if (__DEV__) console.log(`[PaydayTrigger] 🎉 Payday detected: ${result.currencySymbol}${result.amount}${result.catchUp ? ` (catch-up, paid ${result.paidOn})` : ''}`);
+                await showPaydaySuccess(result);
             } else if (result.status === 'hours_required') {
                 setHoursError('');
                 setHoursPrompt(result);
@@ -121,7 +140,7 @@ export function BiometricVault({ children, splashFinished, onUnlock, quietStart 
         } catch (err) {
             console.error('[PaydayTrigger] Check failed:', err);
         }
-    }, [generateFreshStartWhisper]);
+    }, [showPaydaySuccess]);
 
     const handleHoursSubmit = useCallback(async (hours: number) => {
         setHoursSubmitting(true);
@@ -143,16 +162,12 @@ export function BiometricVault({ children, splashFinished, onUnlock, quietStart 
             }
 
             if (result.status === 'success') {
-                setPaydayAmount(result.amount);
-                setPaydayCurrency(result.currencySymbol);
-                const whisper = await generateFreshStartWhisper(result.amount, result.currencySymbol);
-                setAiWhisperMessage(whisper);
-                setPaydayModalVisible(true);
+                await showPaydaySuccess(result);
             }
         } finally {
             setHoursSubmitting(false);
         }
-    }, [generateFreshStartWhisper]);
+    }, [showPaydaySuccess]);
 
     // Load the user's biometric-lock preference and subscribe to changes.
     // When the user toggles it off from Preferences, the vault unlocks
@@ -374,6 +389,7 @@ export function BiometricVault({ children, splashFinished, onUnlock, quietStart 
                 amount={paydayAmount}
                 currencySymbol={paydayCurrency}
                 aiMessage={aiWhisperMessage}
+                catchUpLine={paydayCatchUpText}
                 onDismiss={() => setPaydayModalVisible(false)}
             />
             <HourlyHoursModal

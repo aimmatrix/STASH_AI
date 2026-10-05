@@ -210,4 +210,80 @@ describe('rescheduleSavedIncomeNotification (permission granted after setup)', (
         expect(mockCancelNotification).toHaveBeenCalledWith('hourly_hours_prompt');
         expect(mockScheduleNotification).not.toHaveBeenCalled();
     });
+
+    describe('an income mode with no paydays has no payday alert to restore', () => {
+        const saved = (income_mode: string | null) => ({
+            data: {
+                next_payday: '2026-08-21', income_pay_type: 'fixed', income_amount: 3000, monthly_income: 3000,
+                currency_symbol: '£', income_mode,
+            },
+        });
+
+        it.each(['none', 'irregular'])("income_mode '%s': cancels both reminder kinds and schedules nothing", async (mode) => {
+            jest.useFakeTimers();
+            jest.setSystemTime(new Date(2026, 7, 1));
+            mockSingle.mockResolvedValue(saved(mode));
+
+            await rescheduleSavedIncomeNotification('user-1');
+
+            expect(mockCancelNotification).toHaveBeenCalledWith('payday_notification');
+            expect(mockCancelNotification).toHaveBeenCalledWith('hourly_hours_prompt');
+            expect(mockScheduleNotification).not.toHaveBeenCalled();
+        });
+
+        it.each(['salary', 'student', 'allowance', 'unset', null])("income_mode %p still gets its midnight payday push", async (mode) => {
+            jest.useFakeTimers();
+            jest.setSystemTime(new Date(2026, 7, 1));
+            mockSingle.mockResolvedValue(saved(mode));
+
+            await rescheduleSavedIncomeNotification('user-1');
+
+            expect(mockScheduleNotification).toHaveBeenCalledTimes(1);
+            expect((mockScheduleNotification.mock.calls[0][0] as any).identifier).toBe('payday_notification');
+        });
+
+        it('a database without income_mode reads again without it and still restores the push', async () => {
+            jest.useFakeTimers();
+            jest.setSystemTime(new Date(2026, 7, 1));
+            mockSingle
+                .mockResolvedValueOnce({ data: null, error: { code: '42703', message: 'column profiles.income_mode does not exist' } })
+                .mockResolvedValueOnce({ data: saved(null).data });
+
+            await rescheduleSavedIncomeNotification('user-1');
+
+            expect(mockSelect).toHaveBeenCalledTimes(2);
+            expect((mockSelect.mock.calls[0] as unknown[])[0]).toContain('income_mode');
+            expect((mockSelect.mock.calls[1] as unknown[])[0]).not.toContain('income_mode');
+            expect(mockScheduleNotification).toHaveBeenCalledTimes(1);
+        });
+    });
+
+    describe('idempotent, and it never acts on a failed read', () => {
+        it('calling it twice replaces the alert: each call cancels then schedules the SAME identifier', async () => {
+            jest.useFakeTimers();
+            jest.setSystemTime(new Date(2026, 7, 1));
+            mockSingle.mockResolvedValue({
+                data: { next_payday: '2026-08-21', income_pay_type: 'fixed', income_amount: 3000, monthly_income: 3000, currency_symbol: '£', income_mode: 'salary' },
+            });
+
+            await rescheduleSavedIncomeNotification('user-1');
+            await rescheduleSavedIncomeNotification('user-1');
+
+            const scheduled = mockScheduleNotification.mock.calls.map((c) => (c[0] as any).identifier);
+            expect(scheduled).toEqual(['payday_notification', 'payday_notification']);
+            // The scheduler cancels its own identifier first, so the second call replaces the first.
+            const paydayCancels = mockCancelNotification.mock.calls.filter((c) => c[0] === 'payday_notification').length;
+            expect(paydayCancels).toBe(2);
+        });
+
+        it('a profile read that fails (twice) leaves every alert as it is', async () => {
+            mockSingle.mockResolvedValue({ data: null, error: { code: '08006', message: 'network connection lost' } });
+
+            await rescheduleSavedIncomeNotification('user-1');
+
+            expect(mockSelect).toHaveBeenCalledTimes(2);
+            expect(mockCancelNotification).not.toHaveBeenCalled();
+            expect(mockScheduleNotification).not.toHaveBeenCalled();
+        });
+    });
 });
