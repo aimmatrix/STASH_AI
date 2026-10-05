@@ -82,6 +82,7 @@ import {
     resetFriendRequestCardShownForTests,
 } from '../components/dashboard/FriendRequestHomeCard';
 import * as friendsModule from '../hooks/useFriends';
+import * as sharedOverview from '../hooks/useSharedFriendsOverview';
 
 const HOUR = 3_600_000;
 const request = (id: string, name: string, hoursAgo: number) => ({
@@ -100,10 +101,11 @@ beforeEach(() => {
     resetFriendRequestCardShownForTests();
     mockCount = 0;
     mockIncoming = [];
-    jest.spyOn(friendsModule, 'useFriends').mockImplementation(() => ({
+    jest.spyOn(sharedOverview, 'useSharedFriendsOverview').mockImplementation(() => ({
         data: { friends: [], incoming_pending: mockIncoming, outgoing_pending: [] },
         loading: false,
         error: null,
+        loaded: true,
         refresh: mockRefreshFriends,
     }));
     jest.spyOn(friendsModule, 'respondToFriendRequest').mockImplementation(
