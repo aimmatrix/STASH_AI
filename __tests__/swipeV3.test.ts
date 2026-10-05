@@ -1,11 +1,9 @@
-import { execFileSync } from 'node:child_process';
 import { emptyDraft } from '../lib/plan/planDraft';
 import { addDaysIso, computePlan } from '../lib/plan/planMath';
 import { HABIT_CARDS, habitCalendar, habitCategoryBudget, habitCount, habitRows, habitSliderMax, retuneHabits, syncHabitPayments } from '../lib/plan/swipeV3';
 import { calendarDaysBetweenKeys } from '../utils/calendarDays';
 import type { PlanDraft } from '../components/onboarding/plan/types';
 
-process.env.TZ = 'Europe/London';
 const TODAY = '2026-10-03';
 const draft = (days = 32, changes: Partial<PlanDraft> = {}): PlanDraft => ({
     ...emptyDraft({ currencyCode: 'GBP', currencySymbol: '£', languageCode: 'en', today: TODAY }),
@@ -39,12 +37,8 @@ test('calendar expands to exactly 182 days even when today is not Monday', () =>
 });
 
 test('October clock change is one calendar day despite 25 elapsed hours', () => {
-    // Jest fixes its timezone at startup; launch a process with the in-file TZ
-    // to assert we really crossed DST, rather than accidentally testing UTC.
-    const offsets = JSON.parse(execFileSync(process.execPath, ['-e',
-        "console.log(JSON.stringify(['2026-10-24','2026-10-26'].map(d=>new Date(d+'T12:00:00').getTimezoneOffset())))"],
-        { env: { ...process.env, TZ: process.env.TZ }, encoding: 'utf8' }));
-    expect(offsets[0]).not.toBe(offsets[1]);
+    // Holds in every zone; that the clock really changes is proven by the Europe/London
+    // pinned __tests__/swipeDstLondon.test.ts.
     expect(calendarDaysBetweenKeys('2026-10-25', '2026-10-26')).toBe(1);
     expect(calendarDaysBetweenKeys('2026-10-03', '2027-04-03')).toBe(182);
 });
