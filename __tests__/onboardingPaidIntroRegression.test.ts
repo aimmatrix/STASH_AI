@@ -37,3 +37,12 @@ it('the welcome celebration makes no free-day promise for a monthly purchase', (
         expect(readFileSync(join(__dirname, '..', file), 'utf8')).not.toMatch(/free week|7 days|free trial|Try Pro free/i);
     }
 });
+it('the Strategic Audit screen makes no free-trial promise on its Pro buttons', () => {
+    const source = readFileSync(join(__dirname, '../app/(tabs)/audit.tsx'), 'utf8');
+    expect(source).not.toMatch(/Try Pro free|free trial|free week/i);
+    expect(source).toContain("translateUiString('Go Pro')");
+});
+it.each(SUPPORTED_LANGUAGE_CODES.filter(l => l !== 'en'))('the audit Pro button label is translated in %s', lang => {
+    expect(AUTO_TRANSLATIONS[lang]?.['Go Pro']).toBeTruthy();
+    expect(AUTO_TRANSLATIONS[lang]?.['Go Pro']).not.toBe('Go Pro');
+});

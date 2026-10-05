@@ -607,7 +607,7 @@ export default function AuditScreen() {
                 />
                 <NoticeCard
                     title={fillTokens(translateUiString('Your free audit from {date}'), { '{date}': formatSavedDate(freeWords.savedAt) })}
-                    buttonLabel={translateUiString('Try Pro free')}
+                    buttonLabel={translateUiString('Go Pro')}
                     onPress={onTryPro}
                 />
             </>
@@ -656,7 +656,7 @@ export default function AuditScreen() {
                 {!viewerIsPro && freeWords ? (
                     <NoticeCard
                         title={fillTokens(translateUiString('Your free audit from {date}'), { '{date}': formatSavedDate(freeWords.savedAt) })}
-                        buttonLabel={translateUiString('Try Pro free')}
+                        buttonLabel={translateUiString('Go Pro')}
                         onPress={onTryPro}
                     />
                 ) : null}
@@ -664,7 +664,7 @@ export default function AuditScreen() {
                     <NoticeCard
                         title={translateUiString('Full audit with Stash Pro')}
                         subtitle={translateUiString('Your score is free. Pro explains it and tells you what to do next.')}
-                        buttonLabel={translateUiString('Try Pro free')}
+                        buttonLabel={translateUiString('Go Pro')}
                         onPress={onTryPro}
                     />
                 ) : null}

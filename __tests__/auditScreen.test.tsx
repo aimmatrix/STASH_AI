@@ -322,7 +322,7 @@ describe('Pro', () => {
         const { findByText, queryByText } = await renderScreen();
         await findByText('Top spend');
         expect(queryByText('Get your free Strategic Audit')).toBeNull();
-        expect(queryByText('Try Pro free')).toBeNull();
+        expect(queryByText('Go Pro')).toBeNull();
     });
 
     it('waits while entitlement is unresolved: no upgrade card, no call', async () => {
@@ -330,7 +330,7 @@ describe('Pro', () => {
         mockPro.proStatusLoading = true;
         const { queryByText } = await renderScreen();
         await act(async () => { await Promise.resolve(); });
-        expect(queryByText('Try Pro free')).toBeNull();
+        expect(queryByText('Go Pro')).toBeNull();
         expect(queryByText('Get your free Strategic Audit')).toBeNull();
         expect(generate).not.toHaveBeenCalled();
     });
@@ -536,7 +536,7 @@ describe('free, audit already used', () => {
         mockTriesState.tries = { nearby: 1, statementScan: 1, audit: 0 };
     });
 
-    it('with a saved audit: shows it with its date and one Try Pro free button; calls nothing', async () => {
+    it('with a saved audit: shows it with its date and one Go Pro button; calls nothing', async () => {
         await AsyncStorage.setItem(freeAuditKey('u1'), JSON.stringify({ ...WORDS, savedAt: new Date(2026, 8, 20).toISOString() }));
         const { findByText, getByText, queryByText } = await renderScreen();
 
@@ -544,7 +544,7 @@ describe('free, audit already used', () => {
         expect(getByText(/^Your free audit from /)).toBeTruthy();
         expect(queryByText('Get your free Strategic Audit')).toBeNull();
         expect(queryByText('Full audit with Stash Pro')).toBeNull();
-        fireEvent.press(getByText('Try Pro free'));
+        fireEvent.press(getByText('Go Pro'));
         expect(mockPro.openPaywall).toHaveBeenCalledTimes(1);
         expect(generate).not.toHaveBeenCalled();
     });
@@ -726,8 +726,8 @@ describe('free, audit already used', () => {
         await findByText('Full audit with Stash Pro');
         expect(queryByText(/monthly/i)).toBeNull();
         expect(queryByText('Get your free Strategic Audit')).toBeNull();
-        expect(getAllByText('Try Pro free')).toHaveLength(1);
-        fireEvent.press(getByText('Try Pro free'));
+        expect(getAllByText('Go Pro')).toHaveLength(1);
+        fireEvent.press(getByText('Go Pro'));
         expect(mockPro.openPaywall).toHaveBeenCalledWith('insights');
         expect(generate).not.toHaveBeenCalled();
     });
@@ -772,7 +772,7 @@ describe('not enough data', () => {
         expect(requestQuickExpenseOpen).toHaveBeenCalledWith({ entry: 'audit' });
     });
 
-    it('free with a SAVED audit but now too little data: still shows the saved audit, dated, with one Try Pro free', async () => {
+    it('free with a SAVED audit but now too little data: still shows the saved audit, dated, with one Go Pro', async () => {
         mockPro.viewerIsPro = false;
         mockTriesState.tries = { nearby: 1, statementScan: 1, audit: 0 };
         mockRows = enoughRows(9);
@@ -780,11 +780,11 @@ describe('not enough data', () => {
         const { findByText, getByText, queryByText, queryByTestId, getAllByText } = await renderScreen();
         await findByText('Top spend');
         expect(getByText(/^Your free audit from /)).toBeTruthy();
-        expect(getAllByText('Try Pro free')).toHaveLength(1);
+        expect(getAllByText('Go Pro')).toHaveLength(1);
         // No "log more days" empty state, no live score (it needs the data).
         expect(queryByText('Log a few more days of spending and your audit will be ready')).toBeNull();
         expect(queryByTestId('score-ring')).toBeNull();
-        fireEvent.press(getByText('Try Pro free'));
+        fireEvent.press(getByText('Go Pro'));
         expect(mockPro.openPaywall).toHaveBeenCalledWith('insights');
         expect(generate).not.toHaveBeenCalled();
     });
