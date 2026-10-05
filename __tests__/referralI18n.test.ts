@@ -19,3 +19,15 @@ it.each(SUPPORTED_LANGUAGE_CODES.filter(c => c !== 'en'))('translates referral i
         for (const token of key.match(/\{[a-z]+\}/g) ?? []) expect(table[key]).toContain(token);
     }
 });
+
+it('live referral banners never promise both users fourteen days', () => {
+    for (const file of ['app/add-friend/[username].tsx', 'app/(tabs)/goals/[id].tsx']) {
+        const bannerSource = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+        expect(bannerSource).not.toMatch(/both get 14 days/);
+    }
+});
+it.each(SUPPORTED_LANGUAGE_CODES.filter(c => c !== 'en'))('translates the honest referral banner in %s', lang => {
+    const key = 'Save towards a goal together. See referral rewards and eligibility in the app.';
+    expect(getAutoTranslations(lang)?.[key]).toBeTruthy();
+    expect(getAutoTranslations(lang)?.[key]).not.toBe(key);
+});

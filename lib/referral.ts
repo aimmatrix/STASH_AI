@@ -50,12 +50,12 @@ export type ReferralCaptureSource = 'deeplink' | 'typed';
 /**
  * What the referee's redemption earned. 'trial' = the free-week invitation
  * (no Pro granted; the paywall's store trial is the reward). 'pro' = the
- * legacy server grant. Payloads persisted by older builds have no `kind` and
- * read as 'pro'.
+ * legacy server grant. Unscoped payloads from older builds are retired rather
+ * than showing another account's reward.
  */
 export type ReferralGrantedPayload =
   | { kind: 'trial'; trialDays: number; userId: string }
-  | { kind: 'pro'; proUntil: string; rewardDays: number };
+  | { kind: 'pro'; proUntil: string; rewardDays: number; userId: string };
 
 /** Length of the store free trial the referee is invited to (ASC + Play). */
 export const REFERRAL_TRIAL_DAYS = 7;
@@ -139,7 +139,13 @@ export async function consumeUnseenReferralGrant(
       if (!user || parsed.userId !== user.id || (expectedUserId && expectedUserId !== user.id)) return null;
       payload = { kind: 'trial', trialDays: parsed.trialDays, userId: user.id };
     } else if (typeof parsed?.proUntil === 'string' && typeof parsed.rewardDays === 'number') {
-      payload = { kind: 'pro', proUntil: parsed.proUntil, rewardDays: parsed.rewardDays };
+      if (typeof parsed.userId !== 'string') {
+        await AsyncStorage.removeItem(UNSEEN_REFERRAL_GRANTED_KEY);
+        return null;
+      }
+      const { data: { user } } = await withDeadline(supabase.auth.getUser(), 4000);
+      if (!user || parsed.userId !== user.id || (expectedUserId && expectedUserId !== user.id)) return null;
+      payload = { kind: 'pro', proUntil: parsed.proUntil, rewardDays: parsed.rewardDays, userId: user.id };
     }
     if (!canConsume()) return null;
     await AsyncStorage.removeItem(UNSEEN_REFERRAL_GRANTED_KEY);
@@ -348,7 +354,7 @@ export async function redeemPendingReferral(): Promise<void> {
       // sets 'creator' outright) wins, as in scripts/metrics/uk_activation_week1.sql.
       // No acquisition_source at all reads as organic.
       setPersonProps({}, { acquisition_source: 'referral' });
-      await emitReferralGranted({ kind: 'pro', proUntil, rewardDays });
+      await emitReferralGranted({ kind: 'pro', proUntil, rewardDays, userId });
     }
   } finally {
     _redeemInFlight = false;
