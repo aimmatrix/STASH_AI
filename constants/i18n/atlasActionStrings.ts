@@ -10,6 +10,13 @@
 // the merge order). Placeholder tokens ({amount}, {count}, {date}, {done},
 // {total}) stay verbatim in every language and are filled at the call site.
 // "Atlas" is a name and is never translated.
+//
+// Plans (2026-10-01): the plan_day card's lines (Plan a day … There's no room for a
+// bigger day) sit at the end of each language. The day count in "(13 days)" reuses
+// the generic "{count} days" / "{count} day"; "Today", "Tomorrow", "Try again" and
+// "Not now" are generic too (the card names today's plan "Today", even in the
+// morning — it once said "Tonight"), and a feature module may not re-translate a
+// generic source (__tests__/i18nFeatureModuleGenericKeys.test.ts).
 
 import type { LanguageCode } from './languages';
 
@@ -49,7 +56,20 @@ export const ATLAS_ACTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Update monthly budget": "تحديث الميزانية الشهرية",
     "Monthly budget updated.": "تم تحديث الميزانية الشهرية.",
     "Create goal": "إنشاء هدف",
-    "Goal created.": "تم إنشاء الهدف."
+    "Goal created.": "تم إنشاء الهدف.",
+    "Plan a day": "خطّط ليوم",
+    "Plan it": "خطّط له",
+    "Plan {max}": "خطّط لـ {max}",
+    "Change amount": "غيّر المبلغ",
+    "Planned.": "تم التخطيط.",
+    "{day}: {amount} (usually {normal})": "{day}: {amount} (عادةً {normal})",
+    "Every other day until payday: {amount} ({days})": "كل يوم آخر حتى يوم الراتب: {amount} ({days})",
+    "The most you can plan is {max}": "أقصى مبلغ يمكنك تخطيطه هو {max}",
+    "Plans need a payday set.": "تحتاج الخطط إلى تحديد يوم الراتب.",
+    "Plans aren't available while you're making your money last.": "الخطط غير متاحة أثناء جعل أموالك تدوم.",
+    "Plans only cover the days until payday.": "الخطط تغطي الأيام حتى يوم الراتب فقط.",
+    "There's no room for a bigger day right now.": "لا يوجد مجال ليوم أكبر الآن.",
+    "Your numbers just changed. Check the card and tap again.": "تغيّرت أرقامك للتو. راجع البطاقة واضغط مرة أخرى."
   },
   "de": {
     "I couldn't find that transaction.": "Ich konnte diese Transaktion nicht finden.",
@@ -86,7 +106,20 @@ export const ATLAS_ACTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Update monthly budget": "Monatsbudget aktualisieren",
     "Monthly budget updated.": "Monatsbudget aktualisiert.",
     "Create goal": "Ziel erstellen",
-    "Goal created.": "Ziel erstellt."
+    "Goal created.": "Ziel erstellt.",
+    "Plan a day": "Einen Tag planen",
+    "Plan it": "Einplanen",
+    "Plan {max}": "{max} einplanen",
+    "Change amount": "Betrag ändern",
+    "Planned.": "Eingeplant.",
+    "{day}: {amount} (usually {normal})": "{day}: {amount} (normalerweise {normal})",
+    "Every other day until payday: {amount} ({days})": "Jeder andere Tag bis zum Zahltag: {amount} ({days})",
+    "The most you can plan is {max}": "Mehr als {max} kannst du nicht einplanen",
+    "Plans need a payday set.": "Pläne brauchen einen festgelegten Zahltag.",
+    "Plans aren't available while you're making your money last.": "Pläne sind nicht verfügbar, solange du dein Geld reichen lässt.",
+    "Plans only cover the days until payday.": "Pläne gelten nur für die Tage bis zum Zahltag.",
+    "There's no room for a bigger day right now.": "Für einen größeren Tag ist gerade kein Spielraum.",
+    "Your numbers just changed. Check the card and tap again.": "Deine Zahlen haben sich gerade geändert. Prüf die Karte und tippe noch einmal."
   },
   "fr": {
     "I couldn't find that transaction.": "Je n'ai pas trouvé cette transaction.",
@@ -123,7 +156,20 @@ export const ATLAS_ACTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Update monthly budget": "Mettre à jour le budget mensuel",
     "Monthly budget updated.": "Budget mensuel mis à jour.",
     "Create goal": "Créer un objectif",
-    "Goal created.": "Objectif créé."
+    "Goal created.": "Objectif créé.",
+    "Plan a day": "Planifier un jour",
+    "Plan it": "Planifier",
+    "Plan {max}": "Planifier {max}",
+    "Change amount": "Changer le montant",
+    "Planned.": "Planifié.",
+    "{day}: {amount} (usually {normal})": "{day} : {amount} (d'habitude {normal})",
+    "Every other day until payday: {amount} ({days})": "Chaque autre jour jusqu'à la paie : {amount} ({days})",
+    "The most you can plan is {max}": "Tu peux planifier {max} au maximum",
+    "Plans need a payday set.": "Les plans nécessitent une date de paie.",
+    "Plans aren't available while you're making your money last.": "Les plans ne sont pas disponibles pendant que tu fais durer ton argent.",
+    "Plans only cover the days until payday.": "Les plans ne couvrent que les jours jusqu'à la paie.",
+    "There's no room for a bigger day right now.": "Il n'y a pas de marge pour un jour plus gros pour l'instant.",
+    "Your numbers just changed. Check the card and tap again.": "Tes chiffres viennent de changer. Vérifie la carte et appuie à nouveau."
   },
   "es": {
     "I couldn't find that transaction.": "No encontré esa transacción.",
@@ -160,7 +206,20 @@ export const ATLAS_ACTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Update monthly budget": "Actualizar presupuesto mensual",
     "Monthly budget updated.": "Presupuesto mensual actualizado.",
     "Create goal": "Crear objetivo",
-    "Goal created.": "Objetivo creado."
+    "Goal created.": "Objetivo creado.",
+    "Plan a day": "Planificar un día",
+    "Plan it": "Planificarlo",
+    "Plan {max}": "Planificar {max}",
+    "Change amount": "Cambiar importe",
+    "Planned.": "Planificado.",
+    "{day}: {amount} (usually {normal})": "{day}: {amount} (normalmente {normal})",
+    "Every other day until payday: {amount} ({days})": "Cada otro día hasta el día de pago: {amount} ({days})",
+    "The most you can plan is {max}": "Lo máximo que puedes planificar es {max}",
+    "Plans need a payday set.": "Los planes necesitan un día de pago configurado.",
+    "Plans aren't available while you're making your money last.": "Los planes no están disponibles mientras haces que tu dinero dure.",
+    "Plans only cover the days until payday.": "Los planes solo cubren los días hasta el día de pago.",
+    "There's no room for a bigger day right now.": "No hay margen para un día más grande ahora mismo.",
+    "Your numbers just changed. Check the card and tap again.": "Tus números acaban de cambiar. Revisa la tarjeta y toca de nuevo."
   },
   "it": {
     "I couldn't find that transaction.": "Non ho trovato quella transazione.",
@@ -197,7 +256,20 @@ export const ATLAS_ACTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Update monthly budget": "Aggiorna budget mensile",
     "Monthly budget updated.": "Budget mensile aggiornato.",
     "Create goal": "Crea obiettivo",
-    "Goal created.": "Obiettivo creato."
+    "Goal created.": "Obiettivo creato.",
+    "Plan a day": "Pianifica un giorno",
+    "Plan it": "Pianificalo",
+    "Plan {max}": "Pianifica {max}",
+    "Change amount": "Cambia importo",
+    "Planned.": "Pianificato.",
+    "{day}: {amount} (usually {normal})": "{day}: {amount} (di solito {normal})",
+    "Every other day until payday: {amount} ({days})": "Ogni altro giorno fino al giorno di paga: {amount} ({days})",
+    "The most you can plan is {max}": "Il massimo che puoi pianificare è {max}",
+    "Plans need a payday set.": "I piani richiedono un giorno di paga impostato.",
+    "Plans aren't available while you're making your money last.": "I piani non sono disponibili mentre fai durare i tuoi soldi.",
+    "Plans only cover the days until payday.": "I piani coprono solo i giorni fino al giorno di paga.",
+    "There's no room for a bigger day right now.": "Per ora non c'è margine per un giorno più grande.",
+    "Your numbers just changed. Check the card and tap again.": "I tuoi numeri sono appena cambiati. Controlla la carta e tocca di nuovo."
   },
   "nl": {
     "I couldn't find that transaction.": "Ik kon die transactie niet vinden.",
@@ -234,7 +306,20 @@ export const ATLAS_ACTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Update monthly budget": "Maandbudget bijwerken",
     "Monthly budget updated.": "Maandbudget bijgewerkt.",
     "Create goal": "Doel aanmaken",
-    "Goal created.": "Doel aangemaakt."
+    "Goal created.": "Doel aangemaakt.",
+    "Plan a day": "Plan een dag",
+    "Plan it": "Plan het in",
+    "Plan {max}": "Plan {max} in",
+    "Change amount": "Bedrag wijzigen",
+    "Planned.": "Gepland.",
+    "{day}: {amount} (usually {normal})": "{day}: {amount} (normaal {normal})",
+    "Every other day until payday: {amount} ({days})": "Elke andere dag tot salarisdag: {amount} ({days})",
+    "The most you can plan is {max}": "Het maximum dat je kunt plannen is {max}",
+    "Plans need a payday set.": "Voor plannen moet een salarisdag zijn ingesteld.",
+    "Plans aren't available while you're making your money last.": "Plannen zijn niet beschikbaar zolang je je geld langer laat meegaan.",
+    "Plans only cover the days until payday.": "Plannen gelden alleen voor de dagen tot salarisdag.",
+    "There's no room for a bigger day right now.": "Er is nu geen ruimte voor een duurdere dag.",
+    "Your numbers just changed. Check the card and tap again.": "Je cijfers zijn net veranderd. Check de kaart en tik opnieuw."
   },
   "tr": {
     "I couldn't find that transaction.": "O işlemi bulamadım.",
@@ -271,6 +356,19 @@ export const ATLAS_ACTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Update monthly budget": "Aylık bütçeyi güncelle",
     "Monthly budget updated.": "Aylık bütçe güncellendi.",
     "Create goal": "Hedef oluştur",
-    "Goal created.": "Hedef oluşturuldu."
+    "Goal created.": "Hedef oluşturuldu.",
+    "Plan a day": "Bir gün planla",
+    "Plan it": "Planla",
+    "Plan {max}": "{max} planla",
+    "Change amount": "Tutarı değiştir",
+    "Planned.": "Planlandı.",
+    "{day}: {amount} (usually {normal})": "{day}: {amount} (genelde {normal})",
+    "Every other day until payday: {amount} ({days})": "Maaş gününe kadar diğer her gün: {amount} ({days})",
+    "The most you can plan is {max}": "Planlayabileceğin en yüksek tutar {max}",
+    "Plans need a payday set.": "Planlar için bir maaş günü ayarlanmış olmalı.",
+    "Plans aren't available while you're making your money last.": "Paranın yetmesini sağlarken planlar kullanılamıyor.",
+    "Plans only cover the days until payday.": "Planlar yalnızca maaş gününe kadar olan günleri kapsar.",
+    "There's no room for a bigger day right now.": "Şu an daha büyük bir gün için yer yok.",
+    "Your numbers just changed. Check the card and tap again.": "Rakamların az önce değişti. Kartı kontrol et ve tekrar dokun."
   }
 };

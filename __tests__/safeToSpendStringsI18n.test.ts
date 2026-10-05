@@ -18,7 +18,7 @@ const LANGS = SUPPORTED_LANGUAGE_CODES.filter(code => code !== 'en');
 const placeholders = (s: string) => (s.match(/\{\w+\}/g) ?? []).sort().join(',');
 
 /** Sources the screens pass through translateUiString / <Text> that already existed. */
-const EXISTING = ['of {amount}/day', 'Upcoming bills', 'Close', 'Tomorrow', 'From tomorrow: {amount}/day', '÷ {days} days'];
+const EXISTING = ['of {amount}/day', 'Upcoming bills', 'Close', 'Tomorrow', 'From tomorrow: {amount}/day', '÷ {days} days', 'Before rent and bills', 'Short by {amount} until {date}.'];
 
 describe('safe-to-spend strings', () => {
     it.each(LANGS)('every new source resolves, translated, with its placeholders (%s)', code => {

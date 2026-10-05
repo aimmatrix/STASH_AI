@@ -2,6 +2,7 @@ import { parseShoppingProposal, type ShoppingProposal } from '../../supabase/fun
 import { parseSolonVerdict, type SolonVerdictSignal } from '../solon/verdictSignal';
 import { canonicalizeBudgetCategory, isSavingsCategory } from '../budgetCategories';
 import { parseAffordabilityResult, type AffordabilityResultV1 } from '../affordabilityResult';
+import { currencyFractionDigits } from '../../constants/Currencies';
 
 /** One row of a log_transactions proposal (and the shape of a single log). */
 export interface ProposedLogItem {
@@ -22,7 +23,7 @@ export interface ProposedLogItem {
  * write paths.
  *
  * The v2 kinds (log_transactions, set_category_budget, delete_transaction,
- * edit_transaction) reach only clients that declare them in client_caps. An
+ * edit_transaction, plan_day) reach only clients that declare them in client_caps. An
  * older build never sees them, and this parser still drops any kind it does
  * not know.
  */
@@ -66,7 +67,37 @@ export type ActionProposal =
         amount: number;
         /** At least one field, each different from the current value. */
         changes: { amount?: number; category?: string; description?: string };
+    }
+    | {
+        kind: 'plan_day';
+        /** The day to plan, a real local calendar day 'YYYY-MM-DD'. The card applies the window. */
+        date: string;
+        /** The most they will spend that day IN TOTAL (not the extra), already > 0. The card clamps it to the plan room. */
+        amount: number;
+        /** One line, at most 60 characters ('Bigger day' when Atlas gave none). */
+        label: string;
     };
+
+/** A plan label is at most this many UTF-16 units (the spend_plans CHECK; the server's PLAN_LABEL_MAX). */
+export const PLAN_LABEL_MAX = 60;
+/** The label a plan_day carries when Atlas gave none (the server's default). */
+export const PLAN_LABEL_DEFAULT = 'Bigger day';
+
+/**
+ * One line, no control characters, at most PLAN_LABEL_MAX UTF-16 units (never
+ * splitting a surrogate pair), a generic label when nothing is left. Mirrors
+ * supabase/functions/_shared/atlasResponse.ts planLabel so a card reads exactly
+ * what the server sanitised.
+ */
+function asPlanLabel(v: unknown): string {
+    const text = typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim() : '';
+    let out = '';
+    for (const ch of text) {
+        if (out.length + ch.length > PLAN_LABEL_MAX) break;
+        out += ch;
+    }
+    return out.trim() || PLAN_LABEL_DEFAULT;
+}
 
 /**
  * The ceiling on any proposed amount. A model that emits a runaway figure must
@@ -202,6 +233,23 @@ export function parseActionProposal(raw: unknown, currencyCode?: string | null):
             const limit = toNumber(p.monthly_limit);
             if (!Number.isFinite(limit) || limit < 0 || limit > cap) return null;
             return { kind: 'set_category_budget', category, monthly_limit: limit };
+        }
+        case 'plan_day': {
+            // A bigger spending day. The date must be a real calendar day; whether it
+            // sits inside today … the day before payday, and whether the amount fits
+            // the user's other days, is the CARD's job (it holds a fresh engine result
+            // and shows "The most you can plan is …"). Never the flat plan-RPC cap:
+            // plan_day writes through lib/spendPlanStore, not atlas_apply_plan_action.
+            const date = asIsoDate(typeof p.date === 'string' ? p.date.trim() : p.date);
+            const raw = asPositiveNumber(p.amount, cap);
+            if (!date || raw === null) return null;
+            // Rounded to the currency the way the server does (whole naira, OMR to the baisa,
+            // pennies elsewhere); a figure that rounds to nothing is no plan.
+            const code = typeof currencyCode === 'string' ? currencyCode.trim().toUpperCase() : '';
+            const scale = 10 ** (code === 'NGN' ? 0 : currencyFractionDigits(code));
+            const amount = Math.round(raw * scale) / scale;
+            if (!(amount > 0)) return null;
+            return { kind: 'plan_day', date, amount, label: asPlanLabel(p.label) };
         }
         case 'delete_transaction': {
             const transaction_id = asTransactionId(p.transaction_id);

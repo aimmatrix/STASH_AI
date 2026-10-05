@@ -139,6 +139,11 @@ describe('dashboard auto-presented prompts never use a transparent native Modal'
         // Converted 2026-09-30: the root-mounted username gate collided with the
         // native Pro welcome at launch and left an empty window eating taps.
         'components/UsernameGateHost.tsx',
+        // Added 2026-10-01: root-mounted in the vault gate and opened from the Why-this-
+        // number sheet, the hero, Atlas and a toast — i.e. from other overlays and from
+        // outside the screen that owns them.
+        'components/PlanDaySheet.tsx',
+        'components/ComebackSheet.tsx',
     ];
 
     it.each(AUTO_PRESENTED)('%s renders through ScreenOverlay, not <Modal>', (rel) => {

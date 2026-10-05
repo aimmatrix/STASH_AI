@@ -22,6 +22,18 @@
 // pool is their sum, and the per-day figure is pool ÷ days remaining. A user who
 // logged nothing at all sees the same row (assumed = steady × days so far) plus the
 // note that we are assuming their usual pace (`pacing: 'no_logging'`).
+//
+// PLANNED DAYS (2026-10-01): a big day moves money between days AFTER the pool has
+// been spread, so it is a PER-DAY adjustment, not another pool row: `rows` still sum
+// to `pool`, pool ÷ days is `perDayBeforePlan` (= allowanceWithoutPlans), and ONE
+// extra `plan` row carries `planAdjustment` (+£20.00 "Night out plan" on the planned
+// day, −£1.54 "Saving for Fri: Night out" on the days that pay for it):
+//
+//     max(0, pool) ÷ days + plan.amount = dailyAllowance      (breakdownPerDay)
+//
+// so the sheet reads: lines → Available to spread → ÷ days → plan row → Your daily
+// amount, and every printed line adds up (displayBreakdown rounds the plan row as
+// the difference of the two printed per-day figures).
 
 import type { SafeToSpendResult } from './safeToSpend';
 
@@ -32,7 +44,8 @@ export type BreakdownInput = Pick<SafeToSpendResult,
     | 'goalReserve' | 'limitingConstraint' | 'projectedTomorrowAllowance'
     | 'startOfDayLiquid' | 'cashGoalHold'>
     & Partial<Pick<SafeToSpendResult,
-        'pacingMode' | 'cycleDaysTotal' | 'assumedUnloggedSpend' | 'cashAssumedUnlogged' | 'billsThisCycle'>>;
+        'pacingMode' | 'cycleDaysTotal' | 'assumedUnloggedSpend' | 'cashAssumedUnlogged' | 'billsThisCycle'
+        | 'allowanceWithoutPlans' | 'plannedToday' | 'plansAhead' | 'planAdjustment'>>;
 
 export type BreakdownRowKey = 'budgetLeft' | 'assumed' | 'cash' | 'bills' | 'goals';
 
@@ -44,6 +57,28 @@ export interface BreakdownRow {
     amount: number;
     /** `goals` row only: the single goal's name, when exactly one goal is held. */
     goalName?: string | null;
+}
+
+/**
+ * The one reconciling plan row (budget / cash basis). `amount` is PER DAY and signed:
+ * perDayBeforePlan + amount = perDay. The labels are English SOURCE templates the
+ * sheet runs through translateUiString and fills: `{label}` = `planLabel`,
+ * `{day}` = the weekday of `planDate` (formatted by the caller, in the user's
+ * language), `{count}` = `planCount`.
+ */
+export interface BreakdownPlanRow {
+    key: 'plan';
+    /** 'planned_today': today IS the planned day. 'saving_for': today is an ordinary
+     *  day paying for the plan(s) ahead. */
+    kind: 'planned_today' | 'saving_for';
+    label: string;
+    amount: number;
+    /** The user's own words ("Night out"), or null (a generic label is used). */
+    planLabel: string | null;
+    /** The planned day this row is about ('YYYY-MM-DD'): today, or the NEXT plan ahead. */
+    planDate: string | null;
+    /** How many planned days are ahead (`saving_for`); 1 for `planned_today`. */
+    planCount: number;
 }
 
 export interface SafeToSpendBreakdown {
@@ -69,8 +104,17 @@ export interface SafeToSpendBreakdown {
     perDayHold: number;
     /** = result.dailyAllowance. */
     perDay: number;
-    /** Tomorrow's allowance, or null when tomorrow starts a new pay cycle. */
+    /** Tomorrow's allowance, or null when tomorrow starts a new pay cycle, or when today is a
+     *  planned day that has not been spent yet (the engine projects tomorrow as if nothing more
+     *  is spent today, so it would read as a different pace from the other days listed beside
+     *  it: "£14.00/day" next to "other days £11.69"). Once the planned amount is spent it shows. */
     tomorrow: number | null;
+    /** The plan-less per-day figure the rows spread to (= allowanceWithoutPlans =
+     *  max(0, pool) ÷ days). Equals `perDay` when no plan applies. Absent on
+     *  snapshots cached before plans existed. */
+    perDayBeforePlan?: number;
+    /** The reconciling plan row, or null when no plan moves today's number. */
+    plan?: BreakdownPlanRow | null;
 }
 
 /** The row label for the unlogged-day assumption (a source string; translated). */
@@ -96,12 +140,62 @@ const roundMinor = (n: number, factor: number): number => {
  * their sum rounds to 0.01.) `factor` = currencyMinorUnitFactor(currency).
  */
 export function displayBreakdown(
-    b: Pick<SafeToSpendBreakdown, 'rows'>,
+    b: Pick<SafeToSpendBreakdown, 'rows'> & Partial<Pick<SafeToSpendBreakdown, 'plan' | 'perDay' | 'perDayBeforePlan'>>,
     factor = 100,
-): { rows: BreakdownRow[]; pool: number } {
+): {
+    rows: BreakdownRow[];
+    pool: number;
+    /** The plan row with its amount as the DIFFERENCE of the two printed per-day
+     *  figures below, so "before plan + plan = your daily amount" adds up exactly
+     *  as printed (rounding each of three numbers separately can leave them 1p apart). */
+    plan: BreakdownPlanRow | null;
+    /** The printed plan-less per-day figure (null when the breakdown carries none). */
+    perDayBeforePlan: number | null;
+    /** The printed daily amount (null when the breakdown carries none). */
+    perDay: number | null;
+} {
     const f = factor > 0 ? factor : 100;
     const rows = b.rows.map(r => ({ ...r, amount: roundMinor(r.amount, f) }));
-    return { rows, pool: roundMinor(rows.reduce((sum, r) => sum + r.amount, 0), f) };
+    const perDay = b.perDay == null ? null : roundMinor(b.perDay, f);
+    const perDayBeforePlan = b.perDayBeforePlan == null ? null : roundMinor(b.perDayBeforePlan, f);
+    const plan = b.plan && perDay != null && perDayBeforePlan != null
+        ? { ...b.plan, amount: roundMinor(perDay - perDayBeforePlan, f) }
+        : (b.plan ? { ...b.plan, amount: roundMinor(b.plan.amount, f) } : null);
+    return { rows, pool: roundMinor(rows.reduce((sum, r) => sum + r.amount, 0), f), plan, perDayBeforePlan, perDay };
+}
+
+/** The reconciling plan row for a result, or null when no plan moves today's number. */
+function planRowFor(result: BreakdownInput): BreakdownPlanRow | null {
+    const adjustment = result.planAdjustment ?? 0;
+    if (!(Math.abs(adjustment) > 1e-6)) return null;
+    const today = result.plannedToday ?? null;
+    if (today) {
+        const planLabel = today.label?.trim() || null;
+        return {
+            key: 'plan',
+            kind: 'planned_today',
+            label: planLabel ? '{label} plan' : 'Your plan for today',
+            amount: clean(adjustment),
+            planLabel,
+            planDate: today.date,
+            planCount: 1,
+        };
+    }
+    const ahead = result.plansAhead ?? [];
+    if (ahead.length === 0) return null;
+    const next = ahead[0];
+    const planLabel = ahead.length === 1 ? (next.label?.trim() || null) : null;
+    return {
+        key: 'plan',
+        kind: 'saving_for',
+        label: ahead.length > 1
+            ? 'Saving for {count} planned days'
+            : planLabel ? 'Saving for {day}: {label}' : 'Saving for {day}',
+        amount: clean(adjustment),
+        planLabel,
+        planDate: next.date,
+        planCount: ahead.length,
+    };
 }
 
 /** The single held goal's name, when exactly one target holds money. */
@@ -146,7 +240,13 @@ function goalRow(amountHeld: number, result: BreakdownInput): BreakdownRow | nul
  */
 export function buildSafeToSpendBreakdown(result: BreakdownInput): SafeToSpendBreakdown {
     const bills = Math.max(0, result.upcomingBillsReserve ?? 0);
-    const tomorrow = result.projectedTomorrowAllowance ?? null;
+    // On a planned day that is not spent yet, the "From tomorrow" figure is left out: the engine's
+    // projection assumes nothing more is spent today, which on this day is not the pace the plan
+    // set up (see SafeToSpendBreakdown.tomorrow). lib/safeToSpend.ts is unchanged; this is only
+    // what the sheet is handed.
+    const plannedTodayUnspent = !!result.plannedToday
+        && result.todaySpending < result.plannedToday.amount - 1e-6;
+    const tomorrow = plannedTodayUnspent ? null : (result.projectedTomorrowAllowance ?? null);
     const rows: BreakdownRow[] = [];
 
     const finish = (
@@ -164,6 +264,8 @@ export function buildSafeToSpendBreakdown(result: BreakdownInput): SafeToSpendBr
             perDayHold: 0,
             perDay: result.dailyAllowance,
             tomorrow,
+            perDayBeforePlan: result.allowanceWithoutPlans ?? result.dailyAllowance - (result.planAdjustment ?? 0),
+            plan: null,
             ...extra,
         };
     };
@@ -200,6 +302,7 @@ export function buildSafeToSpendBreakdown(result: BreakdownInput): SafeToSpendBr
         if (hold) rows.push(hold);
         return finish('cash', rows.reduce((sum, r) => sum + r.amount, 0), daysRemaining, {
             pacing: noLogging ? 'no_logging' : 'normal',
+            plan: planRowFor(result),
         });
     }
 
@@ -218,6 +321,7 @@ export function buildSafeToSpendBreakdown(result: BreakdownInput): SafeToSpendBr
         {
             pacing: noLogging ? 'no_logging' : 'normal',
             overBudget: budgetLeft < 0 ? clean(-budgetLeft) : 0,
+            plan: planRowFor(result),
         },
     );
 }
@@ -225,7 +329,8 @@ export function buildSafeToSpendBreakdown(result: BreakdownInput): SafeToSpendBr
 /** Recompute the per-day figure a breakdown implies, for reconciliation. */
 export function breakdownPerDay(b: SafeToSpendBreakdown): number {
     const spread = Math.max(0, b.pool) / b.days;
-    return b.basis === 'stretch' ? Math.max(0, spread - b.perDayHold) : spread;
+    // A plan moves money BETWEEN days after the spread: its row is per-day, added on.
+    return b.basis === 'stretch' ? Math.max(0, spread - b.perDayHold) : spread + (b.plan?.amount ?? 0);
 }
 
 // ── Hero zero states ─────────────────────────────────────────────────────────
@@ -245,6 +350,9 @@ export type HeroZeroState =
     | { kind: 'covering_bills'; shortfall?: number }
     /** Cash-limited to £0 with no bills to blame: the wallet is empty. */
     | { kind: 'no_cash' }
+    /** A weekly plan whose (protected money + counted bills) exceeds the
+     *  balance. `shortBy` is that gap, `until` the plan end date (ISO). */
+    | { kind: 'plan_shortfall'; shortBy: number; until: string }
     /** Allowance > 0 but today's spending has used it — the "From tomorrow" note. */
     | { kind: 'spent_today'; tomorrow: number }
     /** An active runway with nothing left to spread (lib/heroFigure.ts

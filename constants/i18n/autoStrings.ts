@@ -72,6 +72,7 @@ import { AUDIT_TRANSLATIONS } from './auditStrings';
 import { ATLAS_WAIT_TRANSLATIONS } from './atlasWaitStrings';
 import { GOAL_OPTIONS_TRANSLATIONS } from './goalOptionsStrings';
 import { WEB_AUDIT_TRANSLATIONS } from './webAuditStrings';
+import { SPEND_PLAN_TRANSLATIONS } from './spendPlanStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -294,6 +295,9 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // check on stashai.co.uk" line, the save screen's code helper, and the
     // /web-audit/<code> landing route's states.
     Object.assign(table, WEB_AUDIT_TRANSLATIONS[code]);
+    // Safe-to-spend plans (2026-10-01): "plan a bigger day", the comeback offer and
+    // tracker, the one hero line, the Why-this-number plan row, the over-today toast.
+    Object.assign(table, SPEND_PLAN_TRANSLATIONS[code]);
     return table;
 }
 

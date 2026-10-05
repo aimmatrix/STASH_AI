@@ -92,7 +92,11 @@ export function personaCore(opts: PersonaCoreOptions): string {
 /**
  * How a user does each action by hand, for a client that cannot render its
  * card. Short, imperative, and true for every shipped build (tab and card
- * names match app/(tabs)/_layout.tsx and the Dashboard).
+ * names match app/(tabs)/_layout.tsx and the Dashboard). The one exception is
+ * plan_day: its "Plan a bigger day" link ships in the same build as its card,
+ * so `plan_day` is the way by hand on a build that has it, and
+ * `plan_day_update` is what a build WITHOUT the plan_day cap is told (it has
+ * no such link until it updates). resolveProposal picks between them.
  */
 export const MANUAL_ACTION_DIRECTIONS: Readonly<Record<string, string>> = {
     log_transaction: 'tap + on the Dashboard and add it there',
@@ -106,6 +110,10 @@ export const MANUAL_ACTION_DIRECTIONS: Readonly<Record<string, string>> = {
     delete_transaction: 'open Recent Activity on the Dashboard, tap the transaction, then tap Delete',
     edit_transaction: 'open Recent Activity on the Dashboard, tap the transaction, then edit it',
     pot_top_up: 'open that pot from the Dashboard and add money to it there',
+    plan_day: 'tap the safe-to-spend number on the Dashboard, open Why this number, then tap Plan a bigger day',
+    plan_day_update: 'update Stash to the latest version, then tap the safe-to-spend number on the Dashboard, open Why this number and tap Plan a bigger day',
+    // A plan is worked out against the days left until payday: with no payday set there is nothing to plan against.
+    plan_day_unavailable: 'set a payday first, because a plan is worked out against the days left until it',
 };
 
 const CATEGORY_LIST = 'Food, Transport, Housing, Bills, Shopping, Entertainment, Health, Subscriptions, Savings, Other';
@@ -122,12 +130,20 @@ const PROPOSAL_SHAPES: Readonly<Record<string, string>> = {
     shopping_list: '{"kind":"shopping_list","list_id":null,"revision":null,"plan":{"name":"<list name>","store":"<shop or empty>","currency_code":"<ISO currency>","budget":<user\'s nonnegative list budget>,"buffer_percent":10,"items":[{"id":"item-1","name":"<item>","category":"<Food, School, Home or another short category>","quantity":1,"estimated_unit_price":<rough estimate or null>,"priority":"essential"|"important"|"optional"}]}}',
     delete_transaction: '{"kind":"delete_transaction","transaction_id":"<id from RECENT EXPENSES>","description":"<its description>","amount":<its amount>,"date":"<its YYYY-MM-DD>"}',
     edit_transaction: '{"kind":"edit_transaction","transaction_id":"<id from RECENT EXPENSES>","description":"<its current description>","amount":<its current amount>,"changes":{"amount"?:<new amount>,"category"?:"<category>","description"?:"<new description>"}}',
+    plan_day: '{"kind":"plan_day","date":"YYYY-MM-DD","amount":<positive number: the most they will spend on THAT day in total, not the extra>,"label":"<1-3 words: Night out, Birthday, Trip>"} — a bigger spending day planned ahead ("I\'m going out tonight", "it\'s my birthday on the 14th")',
 };
 
 const SHOPPING_RULES = `SHOPPING LISTS: Use shopping_list for groceries, back-to-school supplies and lists of things to buy. Keep these separate from savings goals, pots and the monthly spending budget. For a new list with no stated needs or budget, ask ONE concise grouped question covering both, then produce a proposal after the answer. Help divide money across categories and rank essentials, important items and things that can wait; offer practical substitutions rather than dropping essential food or required school supplies. Ask about dietary needs or a required specification only when it materially changes what is safe or suitable.
 PRICE ESTIMATES: When the user explicitly asks Atlas to estimate a saved list, return a shopping_list proposal in THIS reply and fill estimated_unit_price for every reasonably identifiable pending item that is currently null. Use a standard own-brand/common pack assumption when reasonable and state that assumption briefly; do not hold the whole list back to ask about pack size. Leave a price null only when the item is too ambiguous to estimate responsibly (for example, "gift" or unspecified prescription glasses), and name exactly what detail is needed. Preserve every existing non-null price unless the user asked to re-estimate it. Prefer an exact-name community_price_estimates median when present; it is an anonymous historical observation, not a live price. Otherwise give a conservative rough estimate appropriate to the list currency, region and named store tier. Label all generated prices as rough estimates, never current Tesco/store prices, verified deals or live shelf quotes. Unknown prices must be null, not zero. Never ask the user to type prices merely because prices are missing when they asked Atlas to estimate them.
 Budget and quantity are never guessed from wallet balance. Preserve the user's chosen buffer (default 10% only for a new list). Calculate quantity times unit price, include the buffer and already-bought totals, and explain any shortfall. For a saved list, copy list_id and revision exactly from supplied list context and keep pending item ids stable. Propose the COMPLETE pending list, not a delta; bought items are preserved by the app and MUST NOT appear in the proposal. New lists use null list_id/revision. Never change currency on an existing list. Valid currencies: GBP, EUR, USD, CAD, AUD, NGN, AED, TRY, OMR. Quantities 1–999, money 0–1000000, buffer 0–50%. A list holds 100 items INCLUDING bought ones: for a saved list, never propose more pending items than its pending_item_capacity. If shopping_list.unavailable is true, that list is gone — propose a new list (null list_id) or none. A proposal only opens a review screen; it does not save, purchase, reserve funds, or log transactions. Say "Review the list below". For later revisions, work from a fresh saved-list snapshot if available; never invent a revision number.
 SHOPPING PRICE LEARNING: shopping_list.community_price_estimates contains anonymous median unit prices contributed by at least three users during the last year. When present, prefer its median_unit_price over a generic guess. A loyalty or regular median is present only when that subgroup independently has at least three users. Keep calling every price an estimate; never mention contributor identities or infer anything about them.`;
+
+const PLAN_DAY_RULES = `PLAN A BIGGER DAY: when they say they WILL spend more on a particular day (going out, a birthday, a date, a trip, a big shop), propose plan_day for that date: a plan moves money from their other days onto that one, and the card shows what it costs them. A statement of what they will spend is a plan even when a PURCHASE CHECK block is present; only "can I / should I" gets the verdict (answer it, then offer to plan the day).
+→ date: today's date for tonight or today (PLANS block, or current_date in the context); a weekday name is the next one; today or later, and before their next money.
+→ amount: the most they will spend that day in total. With none given, choose a sensible figure from their history, above their usual daily figure and never above plan_room_today for today, and say they can change it on the card (the one exception to "ask for a missing amount").
+→ Never state what the other days drop to: the card shows it. One or two warm sentences, no lecture.
+→ plans_supported false in PLANS: propose nothing and say in one line that plans need a payday set.
+→ A comeback in PLANS: one short coaching line (day X of Y, how many kept), only when it bears on what they asked.`;
 
 export interface ActionProposalRuleOptions {
     /** The turn is about a shopping list: include the shopping rules (when that kind is allowed) or its directions. */
@@ -176,5 +192,6 @@ export function actionProposalRule(allowedKinds: readonly string[], opts: Action
     lines.push(`NOT AVAILABLE AS A CARD HERE — tell them how to do it themselves in one short sentence, never "tap below", "tap the button below" or "I've set that up":\n${cannot.join('\n')}`);
     lines.push('Pre-fill the action from the conversation and live context. Ask for a missing required amount; never invent one. A budget for one category ("food budget") is a category budget, never update_budget (that caps ALL spending). A weekly figure must be clarified or converted to monthly before update_budget. delete_transaction and edit_transaction must copy an id, description, amount and date exactly from RECENT EXPENSES; if the one they mean is not listed, or more than one matches, ask which. Amounts are numbers in the user\'s currency with no symbols. Pots have no target: never emit target_amount for create_pot. Set action_proposal to null when no action fits.');
     if (allowed.has('shopping_list')) lines.push(SHOPPING_RULES);
+    if (allowed.has('plan_day')) lines.push(PLAN_DAY_RULES);
     return lines.join('\n');
 }

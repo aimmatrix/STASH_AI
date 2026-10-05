@@ -205,6 +205,7 @@ export type LogSheetEntry =
   | 'siri_widget'
   | 'whisper'
   | 'check_in'
+  | 'plan_checkin'
   | 'scanner'
   | 'first_wins'
   | 'audit'
@@ -430,6 +431,22 @@ export const Analytics = {
   runwayWidgetViewed: (props: { pace: string; days_left: number }) =>
     track('runway_widget_viewed', props),
   subscriptionDetected: () => track('subscription_detected'),
+
+  // Safe-to-spend plans (lib/spendPlanStore.ts, 2026-10-01): a bigger day the
+  // user plans ("going out tonight") and the comeback after an overspend. Sources
+  // and counts only — no amount, banded or otherwise, and never the user's label.
+  // `source` is where the plan came from: 'manual' (the Why-this-number sheet),
+  // 'atlas' (the Atlas card), 'toast' (the over-today toast), 'hero' (the home line).
+  // The store fires created / cancelled / comeback_started / comeback_finished on a
+  // successful write; the screens fire the two "opened/offered" events themselves.
+  planDayCreated: (props: { source: string }) => track('plan_day_created', props),
+  planDayCancelled: () => track('plan_day_cancelled'),
+  /** The morning-after prompt ("How much did the night out cost?") was opened. */
+  planDayCheckinOpened: () => track('plan_day_checkin_opened'),
+  /** The comeback sheet showed an offer (before the user chose anything). */
+  comebackOffered: (props: { source: string }) => track('comeback_offered', props),
+  comebackStarted: () => track('comeback_started'),
+  comebackFinished: (props: { kept: number; total: number }) => track('comeback_finished', props),
 
   // Group challenges (lib/challenges.ts) — the engagement engine.
   //

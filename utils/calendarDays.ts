@@ -20,3 +20,32 @@ export function localDayNumber(d: Date): number {
 export function calendarDaysBetween(from: Date, to: Date): number {
     return localDayNumber(to) - localDayNumber(from);
 }
+
+/**
+ * A 'YYYY-MM-DD' calendar day as the SAME days-since-epoch integer `localDayNumber`
+ * gives for that day, so a stored date and a local `Date` compare exactly with no
+ * ms maths and no time zone in the way. null for anything that is not a real
+ * calendar date ('2026-02-30', '', null) — callers drop those rather than guess.
+ *
+ * For `date` COLUMNS and keys built from a local Date only. A trailing time part is
+ * ignored, which is WRONG for a timestamptz string (a BST local midnight stored as
+ * '2026-07-19T23:00:00+00:00' is the 20th, not the 19th — see parseStoredDate in
+ * utils/payCycle.ts): parse those to a Date first and use localDayNumber.
+ */
+export function dayNumberFromKey(key: string | null | undefined): number | null {
+    if (typeof key !== 'string') return null;
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(key);
+    if (!m) return null;
+    const year = Number(m[1]);
+    const month = Number(m[2]) - 1;
+    const day = Number(m[3]);
+    const utc = Date.UTC(year, month, day);
+    const check = new Date(utc);
+    if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month || check.getUTCDate() !== day) return null;
+    return Math.floor(utc / MS_PER_DAY);
+}
+
+/** Inverse of dayNumberFromKey: a days-since-epoch integer as 'YYYY-MM-DD'. */
+export function dayKeyFromNumber(dayNum: number): string {
+    return new Date(dayNum * MS_PER_DAY).toISOString().slice(0, 10);
+}

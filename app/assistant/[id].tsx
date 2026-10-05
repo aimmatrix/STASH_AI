@@ -63,6 +63,7 @@ import { fetchGoalsForAiContext } from '../../lib/aiGoalsFetch';
 import { computeSafeToSpend, loadSafeToSpendInputs, type LoadedSafeToSpendInputs } from '../../lib/safeToSpendInputs';
 import { resolveGoalPriority } from '../../lib/goalPriority';
 import { goalHoldPerDayForAtlas } from '../../lib/goalReserve';
+import { buildAtlasPlansContext, type AtlasPlansContextFields } from '../../lib/atlasPlansContext';
 import { atlasComposerState } from '../../lib/atlasComposerState';
 import { effectiveIncomeMode, incomeModeAiContextLine, type IncomeMode } from '../../lib/incomeMode';
 import { buildCategorySpendingHistory, type CategorySpendingHistory } from '../../lib/categorySpendingHistory';
@@ -376,6 +377,10 @@ interface FinancialContext {
      *  goalHoldPerDayForAtlas). Undefined when
      *  there is no engine result (runway / inputs failed) or the user opted out. */
     goalHoldPerDay?: Record<string, number>;
+    /** The safe-to-spend plan fields (planned days, the room to plan today, the comeback,
+     *  whether plans exist for this user), built by lib/atlasPlansContext.ts: the same
+     *  builder voice Solon uses. {} when unknown. */
+    plansContext?: AtlasPlansContextFields;
     obligations: { name: string; total_amount: number; next_due_date: string; frequency: string }[];
     upcomingObligations: { name: string; total_amount: number; next_due_date: string }[];
     subscriptions: { merchant: string; amount: number; cycle: string }[];
@@ -1345,6 +1350,16 @@ export default function Chat() {
                     // (lib/atlasContext.ts). Without it gemini_v2 falls back to each
                     // goal's uncapped legacy line.
                     const goalHoldPerDay = goalHoldPerDayForAtlas(derivedSafe, reserveForTargets);
+                    // Planned days, the room to plan today, the comeback and whether plans
+                    // exist for this user, from the same engine result: one builder shared
+                    // with voice (lib/atlasPlansContext.ts), so text and voice agree.
+                    const plansContext = buildAtlasPlansContext({
+                        result: derivedSafe,
+                        inputs: stsInputs,
+                        activeRunway: !!activeRunway,
+                        now,
+                        currencyCode: homeCurrencyCode,
+                    });
 
                     // Upcoming obligations (due within 30 days)
                     const todayMidnight = new Date(); todayMidnight.setHours(0, 0, 0, 0);
@@ -1635,6 +1650,7 @@ export default function Chat() {
                         })),
                         reserveForTargets,
                         goalHoldPerDay,
+                        plansContext,
                         obligations: obligationsList,
                         upcomingObligations: upcomingObs,
                         subscriptions: subscriptions.map(s => ({
@@ -2480,6 +2496,9 @@ export default function Chat() {
                         goals: context!.goals,
                         reserve_for_targets: context!.reserveForTargets,
                         ...(context!.goalHoldPerDay ? { goal_hold_per_day: context!.goalHoldPerDay } : {}),
+                        // Safe-to-spend plans: planned_days, plan_room_today, usual_daily,
+                        // comeback, plans_supported. Unknown fields are absent, never 0.
+                        ...(context!.plansContext ?? {}),
                         upcoming_obligations: context!.upcomingObligations,
                         all_obligations: context!.obligations,
                         subscriptions: context!.subscriptions,

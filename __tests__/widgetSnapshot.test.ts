@@ -25,7 +25,7 @@ jest.mock('@bacons/apple-targets', () => ({
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { stripIsolates } from '../lib/currencyBidi';
-import { buildWidgetSnapshot, pickNextBill, writeWidgetSnapshot, clearWidgetSnapshot, refreshWidgetSnapshot, setWidgetHeroOverride, WIDGET_DAY_UNAVAILABLE } from '../lib/widgetSnapshot';
+import { buildWidgetSnapshot, pickNextBill, writeWidgetSnapshot, clearWidgetSnapshot, refreshWidgetSnapshot, setWidgetHeroOverride, widgetHeroOverrideFor, WIDGET_DAY_UNAVAILABLE } from '../lib/widgetSnapshot';
 import { localDayKey } from '../lib/localDay';
 import { resolveHeroFigure } from '../lib/heroFigure';
 
@@ -595,7 +595,8 @@ describe('widget figure = hero figure (audit B5)', () => {
 
     it('index.tsx maps a resolver source of unavailable onto the widget', () => {
         const src = fs.readFileSync(path.join(__dirname, '..', 'app', '(tabs)', 'index.tsx'), 'utf8');
-        expect(src).toMatch(/heroFigure\.source === 'unavailable'\s*\?\s*\{ unavailable: true \}/);
+        expect(src).toContain('setWidgetHeroOverride(user.id, widgetHeroOverrideFor(heroFigure))');
+        expect(widgetHeroOverrideFor({ safeToSpend: 0, dailyAllowance: 0, projectedTomorrowAllowance: null, source: 'unavailable' })).toEqual({ unavailable: true });
     });
 
     it('an override for another account never reaches this account\'s widget', async () => {
@@ -603,5 +604,52 @@ describe('widget figure = hero figure (audit B5)', () => {
         await writeWidgetSnapshot({ ...baseInputs, safeToSpend: 38.2 });
         expect(stripIsolates(JSON.parse(setCalls[setCalls.length - 1].value as string).safeRemaining)).toContain('38.20');
         setWidgetHeroOverride('someone-else', null);
+    });
+});
+
+
+describe('weekly-plan widget / circle parity', () => {
+    const data = { safeToSpend: 3.3, dailyAllowance: 4, monthlyBudget: 0 };
+    const plan = { status: 'ready' as const, daily: 27.85, kind: 'estimate' as const, shortBy: 0 };
+    const last = () => JSON.parse(setCalls[setCalls.length - 1].value as string);
+    const flush = async () => { await new Promise(r => setTimeout(r, 0)); await new Promise(r => setTimeout(r, 0)); };
+
+    beforeEach(() => { setCalls.length = 0; clearWidgetSnapshot(); });
+
+    it('sends exactly plan.daily, including the Total account page, and stays in sync after a refresh', async () => {
+        await writeWidgetSnapshot({ ...baseInputs, ...data, isStretchMode: true,
+            accounts: [{ id: 'total', kind: 'total', label: 'All accounts', amount: 3.3, currency: 'GBP' }] });
+        const hero = resolveHeroFigure({ runway: null, data, plan });
+        setWidgetHeroOverride('user-1', widgetHeroOverrideFor(hero));
+        await flush();
+        expect(stripIsolates(last().safeRemaining)).toContain('27.85');
+        expect(last().accounts[0].safeRemaining).toBe(last().safeRemaining);
+        const fresh = resolveHeroFigure({ runway: null, data, plan: { ...plan, daily: 24.61 } });
+        setWidgetHeroOverride('user-1', widgetHeroOverrideFor(fresh));
+        await flush();
+        expect(stripIsolates(last().safeRemaining)).toContain('24.61');
+    });
+
+    it.each(['shortfall', 'expired', 'error'] as const)('matches the %s circle state', async status => {
+        await writeWidgetSnapshot({ ...baseInputs, ...data });
+        const p = status === 'shortfall' ? { ...plan, daily: null, kind: 'shortfall' as const, shortBy: 100 }
+            : { ...plan, status, daily: null };
+        const hero = resolveHeroFigure({ runway: null, data, plan: p });
+        setWidgetHeroOverride('user-1', widgetHeroOverrideFor(hero));
+        await flush();
+        if (status === 'error') {
+            expect(last().dayKey).toBe(WIDGET_DAY_UNAVAILABLE);
+            expect(last().safeRemaining).toBe('');
+        } else {
+            expect(stripIsolates(last().safeRemaining)).toContain('0.00');
+            expect(last().ringFraction).toBe(0);
+        }
+    });
+
+    it('a plan override cannot change another account\'s widget', async () => {
+        await writeWidgetSnapshot({ ...baseInputs, ...data });
+        setWidgetHeroOverride('other-user', widgetHeroOverrideFor(resolveHeroFigure({ runway: null, data, plan })));
+        await flush();
+        expect(stripIsolates(last().safeRemaining)).toContain('3.30');
     });
 });

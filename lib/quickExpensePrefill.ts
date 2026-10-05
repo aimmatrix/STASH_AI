@@ -13,6 +13,9 @@ export interface QuickExpensePrefill {
     amount?: number;
     description?: string;
     category?: string;
+    /** Open with "Yesterday" already chosen in the When row (the morning-after check-in
+     *  for a planned day: "How much did the night out cost?"). */
+    yesterday?: boolean;
 }
 
 const PREFILL_TTL_MS = 10_000;

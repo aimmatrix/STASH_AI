@@ -236,6 +236,87 @@ describe('the two engine loaders read the SAME subscriptions set (audit B5)', ()
     });
 });
 
+describe('both engine loaders read the SAME plans (spend_plans, 2026-10-01)', () => {
+    // The dashboard and the shared loader must select identical rows and hand the engine
+    // the same plannedDays, or the hero and Atlas / Solon / the export would quote
+    // different numbers on a planned day. One function does the read for both.
+    it.each(['hooks/useDashboardData.ts', 'lib/safeToSpendInputs.ts'])('%s reads plans through loadActiveSpendPlans and feeds plannedDays', (file) => {
+        const src = read(file);
+        expect(src).toMatch(/\bloadActiveSpendPlans\(/);
+        expect(src).toMatch(/plannedDays:\s*plannedDaysFromRows\(/);
+        expect(src).not.toMatch(/\.from\(\s*['"]spend_plans['"]\s*\)/);
+    });
+
+    it('nothing but the loader (reads) and the store (writes) touches the table', () => {
+        const allowed: Record<string, string> = {
+            'lib/spendPlansLoader.ts': 'the one read (fails open)',
+            'lib/spendPlanStore.ts': 'every write',
+        };
+        const offenders: string[] = [];
+        for (const file of SCAN_DIRS.flatMap(d => walk(path.join(ROOT, d)))) {
+            const r = rel(file);
+            if (r in allowed) continue;
+            if (/\.from\(\s*['"]spend_plans['"]\s*\)/.test(stripComments(fs.readFileSync(file, 'utf8')))) offenders.push(r);
+        }
+        expect(offenders).toEqual([]);
+        for (const entry of Object.keys(allowed)) expect(fs.existsSync(path.join(ROOT, entry))).toBe(true);
+    });
+
+    it('the loader selects active rows by the shared since-day; only a MISSING TABLE reads as no plans, every other failure throws (fail closed)', () => {
+        const src = stripComments(read('lib/spendPlansLoader.ts'));
+        expect(src).toMatch(/\.eq\(\s*'status',\s*'active'\s*\)/);
+        expect(src).toMatch(/\.gte\(\s*'day',\s*spendPlansSinceKey\(now\)\s*\)/);
+        // A missing table returns []; everything else throws. No blanket catch that turns a failure into "no plans".
+        expect(src).toMatch(/if \(isMissingTableError\(res\.error\)\) \{[^}]*return \[\];[^}]*\}\s*throw new Error\(/);
+        expect(src).not.toMatch(/catch\s*\(/);
+    });
+
+    // The plan state (the comeback's tally, yesterday's big-day result) reads days that can fall
+    // BEFORE a caller's transaction window. Every consumer outside the dashboard (comeback sheet,
+    // toast, Atlas) goes through the shared loader, so the loader fetches those older rows exactly
+    // like the dashboard: ONE helper (fetchPlanHistoryTransactions), the same filters, and every
+    // buildPlanState caller passes them in together with whether the read worked.
+    it('both engine loaders fetch the older plan-state rows through the SAME helper, and keep them out of the engine\'s transactions', () => {
+        for (const file of ['hooks/useDashboardData.ts', 'lib/safeToSpendInputs.ts']) {
+            expect(stripComments(read(file))).toMatch(/\bfetchPlanHistoryTransactions\(/);
+        }
+        // The dashboard has no hand-rolled copy any more.
+        const hook = stripComments(read('hooks/useDashboardData.ts'));
+        expect(hook).not.toMatch(/planExtraTxns/);
+        expect(hook).not.toMatch(/\.lt\(\s*'created_at'/);
+        // The loader's helper: from the shared need-from day, below the window, spend rows only, fail open.
+        const loader = stripComments(read('lib/safeToSpendInputs.ts'));
+        const helper = loader.slice(loader.indexOf('export async function fetchPlanHistoryTransactions'));
+        expect(helper).toMatch(/planHistoryNeedFrom\(args\.rows, args\.now\)/);
+        expect(helper).toMatch(/fetchTransactions\(client, userId, needFrom\.toISOString\(\), args\.windowStart\.toISOString\(\)\)/);
+        expect(helper).toMatch(/complete: false/);
+        expect(loader).toMatch(/\.lt\(\s*'created_at',\s*untilISO\s*\)/);
+        // The older rows ride beside `transactions` as `planHistory`, never inside it.
+        expect(loader).toMatch(/planHistory,\s*\n\s*now,/);
+    });
+
+    it('every plan-state builder is handed the older rows and whether they could be read', () => {
+        const builders = ['hooks/useDashboardData.ts', 'lib/planSheetState.ts', 'lib/atlasPlansContext.ts'];
+        const offenders: string[] = [];
+        for (const file of SCAN_DIRS.flatMap(d => walk(path.join(ROOT, d)))) {
+            const r = rel(file);
+            if (r === 'lib/spendPlans.ts') continue;
+            const src = stripComments(fs.readFileSync(file, 'utf8'));
+            if (!/\bbuildPlanState\(/.test(src)) continue;
+            if (!builders.includes(r)) offenders.push(`${r} (unlisted caller)`);
+            if (!/olderTransactions:/.test(src) || !/historyComplete:/.test(src)) offenders.push(`${r} (drops the plan history)`);
+        }
+        expect(offenders).toEqual([]);
+        for (const file of builders) expect(stripComments(read(file))).toMatch(/\bbuildPlanState\(/);
+    });
+
+    it('the plan modules never name the engine entry point (only the dashboard and the shared loader may)', () => {
+        for (const file of ['lib/spendPlans.ts', 'lib/spendPlansLoader.ts', 'lib/spendPlanStore.ts']) {
+            expect(read(file)).not.toMatch(/\bderiveSafeToSpend\b/);
+        }
+    });
+});
+
 describe('the why-sheet reads the whole engine result (so the assumed pre-logging row reaches the app)', () => {
     it('the dashboard builds its breakdown from the full result, not a hand-picked subset', () => {
         expect(read('hooks/useDashboardData.ts')).toMatch(/breakdown:\s*buildSafeToSpendBreakdown\(sts\)/);

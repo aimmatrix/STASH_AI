@@ -26,6 +26,7 @@ import { fetchGoalsForAiContext } from './aiGoalsFetch';
 import { fetchGoalPriorityPrefs } from './goals';
 import { resolveGoalPriority } from './goalPriority';
 import { goalHoldPerDayForAtlas } from './goalReserve';
+import { buildAtlasPlansContext } from './atlasPlansContext';
 import { coerceGoalKind } from './goalEvents';
 import { isCountableSpend, isForeignLinkedTxn } from './transactionFilters';
 import { buildCategorySpendingHistory } from './categorySpendingHistory';
@@ -498,6 +499,18 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
         // there is no held pace to quote. See goalHoldPerDayForAtlas.
         const reserveForTargets = stsInputs?.reserveForTargets !== false;
         const goalHoldPerDay = goalHoldPerDayForAtlas(derivedSafe, reserveForTargets);
+        // Planned days, the room to plan today, the comeback and whether plans exist for
+        // this user, from the SAME engine result: the builder text Atlas uses too
+        // (app/assistant/[id].tsx), so the two never describe different plans. {} when
+        // unknown (the runway read failed, or the spend inputs never loaded).
+        const plansContext = buildAtlasPlansContext({
+            result: derivedSafe,
+            inputs: stsInputs,
+            activeRunway: !!activeRunway,
+            runwayUnknown: runwayUnavailable,
+            now,
+            currencyCode: homeCurrency,
+        });
         // null = UNKNOWN (runway read failed, or the spend inputs never loaded so
         // no figure could be derived). Never a 0 placeholder: the model would
         // quote "£0 left today" as fact. The payload builder omits the key and
@@ -790,6 +803,7 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
             goals: goals ?? [],
             reserve_for_targets: reserveForTargets,
             ...(goalHoldPerDay ? { goal_hold_per_day: goalHoldPerDay } : {}),
+            ...plansContext,
             upcoming_obligations: upcomingObs,
             all_obligations: obligationsList,
             subscriptions: subscriptions.map(s => ({

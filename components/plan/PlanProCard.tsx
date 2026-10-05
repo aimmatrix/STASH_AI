@@ -1,28 +1,19 @@
 // components/plan/PlanProCard.tsx
 //
-// The Pro ask on Home, for students who just finished the weekly plan. Three
-// states, exactly as the prototype's pro.card / pro.promo / pro.trial blocks:
-//
-//   promo window open  → a strip: everything is free until 30 September.
-//   Pro / trial active → a strip while the trial runs, nothing once it is a
-//                        plain paid subscription (they already bought it).
-//   otherwise          → the card: "Never redo this by hand." + price + trial.
-//
-// Two rules this file exists to hold:
-//  1. THE ASK COMES AFTER THE VALUE. The parent renders this only once the week
-//     card is 'ready'; a price with no number above it is just a paywall.
-//  2. THE PRICE IS NEVER HARDCODED. It comes from the live RevenueCat offering
-//     (student annual if the offering has one, else the annual package). With
-//     no offering there is no price sentence, and no card.
+// Compact Pro ask above the circle for a ready weekly-plan account. Paid,
+// trial, promotion, offering availability and snooze eligibility are unchanged.
+// Opening See plans shows prices and renewal terms before any purchase.
 
+import { X } from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import type { PurchasesOffering, PurchasesPackage } from 'react-native-purchases';
+import { useTranslation } from '../../context/LanguageContext';
 import { Pressable } from '../Pressable';
 import { Text } from '../Text';
 import { planStyles as p } from '../onboarding/plan/ui/planStyles';
 import { t, tf } from '../onboarding/plan/ui/format';
-import { accent, control, moneyFont, radius, text as textToken, type as typeToken } from '../../constants/designTokens';
+import { accent, radius, text as textToken, type as typeToken } from '../../constants/designTokens';
 import { openGlobalPaywall } from '../../context/ProStatusContext';
 import { getCurrentOffering } from '../../lib/subscription';
 import { isPromoWindowActive, promoPhase } from '../../lib/promo';
@@ -66,6 +57,9 @@ export interface PlanProCardProps {
 }
 
 export function PlanProCard({ isPro, expiresAt = null, isTrial = false }: PlanProCardProps) {
+    const { isRtl, language } = useTranslation();
+    const { fontScale } = useWindowDimensions();
+    const largeText = fontScale > 1.3;
     const [offering, setOffering] = useState<PurchasesOffering | null>(null);
     const [snoozed, setSnoozed] = useState<boolean | null>(null);
 
@@ -93,17 +87,12 @@ export function PlanProCard({ isPro, expiresAt = null, isTrial = false }: PlanPr
     // ── Promo window: nothing to sell yet, just the honest end date ──────
     if (isPromoWindowActive() && promoPhase() !== 'over') {
         return (
-            <View style={[p.panel, styles.strip]}>
+            <View style={[p.panel, styles.strip, isRtl && styles.rowRTL]}>
                 <View style={[p.pill, p.pillGreen]}>
                     <Text style={[p.pillText, p.pillGreenText]}>PRO</Text>
                 </View>
                 <View style={p.rowFill}>
-                    <Text style={styles.stripTitle}>Everything is free until 30 September</Text>
-                    {price ? (
-                        <Text style={p.meta} translate={false}>
-                            {tf("Annual plans from {price}. See plans for eligibility and renewal terms.", { '{price}': price })}
-                        </Text>
-                    ) : null}
+                    <Text style={[styles.stripTitle, isRtl && styles.textRTL]}>Everything is free until 30 September</Text>
                 </View>
             </View>
         );
@@ -112,17 +101,16 @@ export function PlanProCard({ isPro, expiresAt = null, isTrial = false }: PlanPr
     // ── Trial running: say when it ends ──────────────────────────────────
     if (isPro) {
         return (
-            <View style={[p.panel, styles.strip]}>
+            <View style={[p.panel, styles.strip, isRtl && styles.rowRTL]}>
                 <View style={[p.pill, p.pillGreen]}>
                     <Text style={[p.pillText, p.pillGreenText]}>PRO TRIAL</Text>
                 </View>
                 <View style={p.rowFill}>
-                    <Text style={styles.stripTitle} translate={false}>
+                    <Text style={[styles.stripTitle, isRtl && styles.textRTL]} translate={false}>
                         {expiresAt
-                            ? tf('Pro trial · ends {date}', { '{date}': formatDayMonth(isoOf(expiresAt)) })
+                            ? tf('Pro trial · ends {date}', { '{date}': formatDayMonth(isoOf(expiresAt), language) })
                             : t('Pro trial active')}
                     </Text>
-                    <Text style={p.meta}>Cancel any time in Settings.</Text>
                 </View>
             </View>
         );
@@ -134,38 +122,22 @@ export function PlanProCard({ isPro, expiresAt = null, isTrial = false }: PlanPr
     if (snoozed === null || snoozed || !price) return null;
 
     return (
-        <View style={[p.panel, styles.card]}>
-            <View style={p.rowBetween}>
-                <View style={[p.pill, p.pillGreen]}>
-                    <Text style={[p.pillText, p.pillGreenText]}>STASH PRO</Text>
-                </View>
-                <Pressable
-                    onPress={() => { void snoozeProCard(); setSnoozed(true); }}
-                    accessibilityRole="button"
-                    accessibilityLabel={t('Not now')}
-                >
-                    <Text style={p.meta}>Not now</Text>
-                </Pressable>
-            </View>
-
-            <Text style={styles.title}>Never redo this by hand.</Text>
-            <Text style={p.label}>
-                A fresh statement each month keeps your payments current, Solon coaches you through the week, and you hear before rent lands.
-            </Text>
-
-            <View style={p.rowBaseline}>
-                <Text style={styles.price} translate={false}>{price}</Text>
-                <Text style={[p.label, styles.priceNote]}>a year · see plans for offer terms</Text>
-            </View>
-
+        <View style={[p.panel, styles.card, isRtl && styles.rowRTL, largeText && styles.cardLarge]}>
+            <Text style={[styles.title, isRtl && styles.textRTL, largeText && styles.titleLarge]}>Keep your plan current with Pro</Text>
             <Pressable
-                style={styles.secondary}
+                style={[styles.secondary, largeText && styles.secondaryLarge]}
                 onPress={() => { openGlobalPaywall('weeklyPlan'); }}
                 accessibilityRole="button"
                 accessibilityLabel={t('See plans')}
             >
                 <Text style={styles.secondaryText}>See plans</Text>
             </Pressable>
+            <Pressable
+                style={styles.dismiss}
+                onPress={() => { void snoozeProCard(); setSnoozed(true); }}
+                accessibilityRole="button"
+                accessibilityLabel={t('Not now')}
+            ><X size={16} color={textToken.muted} /></Pressable>
         </View>
     );
 }
@@ -179,14 +151,21 @@ function isoOf(d: Date): string {
 }
 
 const styles = StyleSheet.create({
-    strip: { padding: 14, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 16 },
+    rowRTL: { flexDirection: 'row-reverse' },
+    textRTL: { textAlign: 'right' },
+    strip: { padding: 10, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 },
     stripTitle: { ...typeToken.label, fontWeight: '600', color: textToken.primary },
-    card: { padding: 18, flexDirection: 'column', gap: 10, marginBottom: 16 },
-    title: { fontSize: 18, lineHeight: 24, fontWeight: '700', letterSpacing: -0.2, color: textToken.primary },
-    price: { fontFamily: moneyFont, fontSize: 20, lineHeight: 26, color: textToken.bright },
-    priceNote: { marginLeft: 6 },
+    card: { paddingVertical: 4, paddingStart: 12, flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 },
+    cardLarge: { flexWrap: 'wrap', paddingEnd: 12, paddingVertical: 12 },
+    titleLarge: { flexBasis: '100%', flexGrow: 0, flexShrink: 0 },
+    secondaryLarge: { flexGrow: 1 },
+    title: { flex: 1, fontSize: 14, lineHeight: 20, fontWeight: '600', color: textToken.primary },
+    dismiss: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
     secondary: {
-        height: control.socialHeight,
+        minHeight: 44,
+        paddingHorizontal: 12,
+        paddingVertical: 10,
+        flexShrink: 1,
         borderRadius: radius.control,
         alignItems: 'center',
         justifyContent: 'center',
@@ -194,7 +173,7 @@ const styles = StyleSheet.create({
         borderWidth: 1,
         borderColor: 'rgba(16,185,129,0.35)',
     },
-    secondaryText: { ...typeToken.button, color: accent.light },
+    secondaryText: { ...typeToken.label, fontWeight: '600', color: accent.light },
 });
 
 export default PlanProCard;

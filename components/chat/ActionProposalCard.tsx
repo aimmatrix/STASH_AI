@@ -34,6 +34,12 @@ import { ShoppingProposalCard } from '../shopping/ShoppingProposalCard';
  *                           .eq('id').eq('user_id'). The row is re-read first:
  *                           if it no longer matches what the card states, the
  *                           card refuses rather than change something else.
+ *   • plan_day            → lib/spendPlanStore.planBigDay (a plain write to
+ *                           spend_plans; the store refreshes the dashboard). The
+ *                           card prices the plan itself from a FRESH engine result
+ *                           (lib/planDayCard.ts, previewPlannedDay): the server does
+ *                           not clamp the amount to the plan room, so an amount over
+ *                           the limit offers "Plan {max}" and writes the max.
  *
  * A goal is matched by EXACT name against the list the chat screen already
  * loaded (which includes shared goals — never re-query with .eq('user_id')).
@@ -41,9 +47,9 @@ import { ShoppingProposalCard } from '../shopping/ShoppingProposalCard';
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, useWindowDimensions, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import { Check, Pencil, PiggyBank, Receipt, Target, Trash2, Wallet } from 'lucide-react-native';
+import { CalendarDays, Check, Pencil, PiggyBank, Receipt, Target, Trash2, Wallet } from 'lucide-react-native';
 import { Pressable } from '../Pressable';
 import { Text } from '../Text';
 import { C, RADIUS, MONO } from './chatTokens';
@@ -59,8 +65,13 @@ import { emitGoalsChanged } from '../../lib/goals';
 import { canonicalizeBudgetCategory, isSavingsCategory, splitBudgetBySpendable } from '../../lib/budgetCategories';
 import { deleteTransaction, editTransactionAmount, signedAmountForMagnitudeEdit } from '../../lib/transactionEdit';
 import { afterExpenseLogged, trackTransactionLogged, type ExpenseLogSurface } from '../../lib/afterExpenseLogged';
-import { sameProposalAmount, type ActionProposal, type ProposedLogItem } from '../../lib/api/geminiWrapper';
+import { PLAN_LABEL_DEFAULT, sameProposalAmount, type ActionProposal, type ProposedLogItem } from '../../lib/api/geminiWrapper';
 import { appliedProposalKey, hydrateAppliedProposals, isProposalApplied, markProposalApplied } from '../../lib/appliedProposals';
+import { loadPlanDayCheck, planDayView, samePlanDayView, type PlanDayCheck, type PlanDayReady, type PlanDayView } from '../../lib/planDayCard';
+import { requestPlanDaySheet } from '../../lib/planDaySheetEvents';
+import { pickedDateLabel } from '../../lib/planCopy';
+import { planBigDay } from '../../lib/spendPlanStore';
+import { PLAN_WRITE_STALE } from '../../lib/spendPlans';
 
 /** Minimal goal shape the card needs to resolve a name to a row. */
 export interface ProposalGoalRef {
@@ -98,6 +109,9 @@ type Status =
     | { state: 'error'; message: string };
 
 const failed = (): Status => ({ state: 'error', message: translateUiString("That didn't work. Try again.") });
+
+/** The text scale from which the action buttons stack, one to a row (same threshold as the dashboard's plan line). */
+const LARGE_TEXT_SCALE = 1.3;
 
 /** "Fri 26 Sep" for a YYYY-MM-DD day, in the user's language; the raw date if the runtime can't. */
 export function shortDate(ymd: string): string {
@@ -288,6 +302,12 @@ function MoneyActionProposalCard({
     // must not subscribe to (or fetch) any one goal's contribution list.
     const { saveToGoal } = useGoalWithdrawals(null);
 
+    // At the largest accessibility text sizes the buttons cannot share a row (the confirm label
+    // broke a letter per line while "Not now" grew into a circle), so each takes a row of its own.
+    // Ordinary sizes keep the row exactly as it was.
+    const { fontScale } = useWindowDimensions();
+    const largeText = fontScale > LARGE_TEXT_SCALE;
+
     const money = useCallback(
         (amount: number) => formatIsolatedAmount('', formatMoneyAnyCurrency(amount, currencyCode)),
         [currencyCode],
@@ -298,6 +318,31 @@ function MoneyActionProposalCard({
         const wanted = normalizeName(proposal.goal_name);
         return goals.find((g) => normalizeName(g.name) === wanted) ?? null;
     }, [proposal, goals]);
+
+    // plan_day: the card prices the plan itself from a FRESH engine result, loaded
+    // when the card shows and again at the tap. This row is rendered whenever the chat
+    // opens, which can be a day after Atlas wrote it, so nothing here is read from the
+    // message or from the screen's earlier context.
+    const isPlanDay = proposal.kind === 'plan_day';
+    const planIsDone = status.state === 'done';
+    const [planCheck, setPlanCheck] = useState<PlanDayCheck | null>(null);
+    const [planLoadFailed, setPlanLoadFailed] = useState(false);
+    const [planLoadNonce, setPlanLoadNonce] = useState(0);
+    useEffect(() => {
+        // An already-planned card opens as done and needs no numbers.
+        if (!isPlanDay || planIsDone) return;
+        let live = true;
+        setPlanLoadFailed(false);
+        loadPlanDayCheck(userId)
+            .then((check) => { if (live) setPlanCheck(check); })
+            .catch(() => { if (live) setPlanLoadFailed(true); });
+        return () => { live = false; };
+    }, [isPlanDay, planIsDone, userId, planLoadNonce]);
+    const planView = useMemo(
+        () => (proposal.kind === 'plan_day' && planCheck ? planDayView(planCheck, proposal) : null),
+        [proposal, planCheck],
+    );
+    const planReady: PlanDayReady | null = planView?.kind === 'ready' ? planView : null;
 
     const runLog = useCallback(async (): Promise<Status> => {
         if (proposal.kind !== 'log_transaction' && proposal.kind !== 'log_transactions') return { state: 'idle' };
@@ -394,6 +439,68 @@ function MoneyActionProposalCard({
         return { state: 'done' };
     }, [proposal, userId]);
 
+    const runPlanDay = useCallback(async (): Promise<Status> => {
+        if (proposal.kind !== 'plan_day') return { state: 'idle' };
+        // Only a card that showed its numbers can write them.
+        if (!planReady) return failed();
+        // The card promised these numbers; read them again at the tap. Midnight may have
+        // passed, or a log / another plan may have moved them since the card drew.
+        let fresh: PlanDayCheck;
+        try {
+            fresh = await loadPlanDayCheck(userId);
+        } catch {
+            return failed();
+        }
+        const now = planDayView(fresh, proposal);
+        if (now.kind !== 'ready') {
+            // The day went by, or plans stopped being possible: the card redraws as its one plain line.
+            setPlanCheck(fresh);
+            return { state: 'idle' };
+        }
+        if (!samePlanDayView(planReady, now, fresh.minorUnitFactor)) {
+            setPlanCheck(fresh);
+            return { state: 'error', message: translateUiString('Your numbers just changed. Check the card and tap again.') };
+        }
+        // One date, one plan: re-tapping (or a retry after a lost response) changes the
+        // same row, never adds a second. The store refreshes the dashboard itself.
+        const res = await planBigDay({
+            day: now.date,
+            amount: now.amount,
+            label: proposal.label,
+            currencyCode: fresh.homeCurrency || currencyCode,
+            dailyAmount: now.otherDaily,
+            normalDaily: now.normalDaily,
+            source: 'atlas',
+            expectedPlan: now.existingPlan,
+        });
+        if (res.ok) return { state: 'done' };
+        if (res.error === PLAN_WRITE_STALE) {
+            // Another device planned this date between our read and our write, so nothing was
+            // written. Load the numbers again (they now include that plan), redraw, and ask for
+            // another tap: never the generic failure, and never overwrite a plan the user has
+            // not seen.
+            try {
+                setPlanCheck(await loadPlanDayCheck(userId));
+            } catch {
+                setPlanLoadNonce((n) => n + 1);
+            }
+            return { state: 'error', message: translateUiString('Your numbers just changed. Check the card and tap again.') };
+        }
+        return failed();
+    }, [proposal, planReady, userId, currencyCode]);
+
+    const handleChangeAmount = useCallback(() => {
+        if (proposal.kind !== 'plan_day' || !planReady) return;
+        // Opens the plan sheet pre-filled with what the card would write; the sheet owns
+        // the limit and the save from here.
+        requestPlanDaySheet({
+            date: planReady.date,
+            amount: planReady.amount,
+            ...(proposal.label !== PLAN_LABEL_DEFAULT ? { label: proposal.label } : {}),
+            source: 'atlas',
+        });
+    }, [proposal, planReady]);
+
     const handleConfirm = useCallback(async () => {
         if (inFlightRef.current) return;
         if (status.state === 'working' || status.state === 'done') return;
@@ -413,6 +520,7 @@ function MoneyActionProposalCard({
                 case 'set_category_budget': next = await runSetCategoryBudget(); break;
                 case 'delete_transaction': next = await runDeleteTransaction(); break;
                 case 'edit_transaction': next = await runEditTransaction(); break;
+                case 'plan_day': next = await runPlanDay(); break;
                 default: next = await runPlanAction();
             }
         } catch {
@@ -428,7 +536,7 @@ function MoneyActionProposalCard({
             void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
             onCompleted?.();
         }
-    }, [status.state, appliedKey, proposal.kind, runLog, runPlanAction, runContributeToGoal, runSetCategoryBudget, runDeleteTransaction, runEditTransaction, onCompleted]);
+    }, [status.state, appliedKey, proposal.kind, runLog, runPlanAction, runContributeToGoal, runSetCategoryBudget, runDeleteTransaction, runEditTransaction, runPlanDay, onCompleted]);
 
     const handleDismiss = useCallback(() => {
         setDismissed(true);
@@ -437,7 +545,15 @@ function MoneyActionProposalCard({
 
     if (dismissed) return null;
 
-    const { title, Icon, doneLabel, confirmLabel } = describe(proposal);
+    // "Plan {max}" only exists once the numbers are loaded and the ask was over the room.
+    const planMoney = (amount: number) => formatIsolatedAmount('', formatMoneyAnyCurrency(amount, planCheck?.homeCurrency || currencyCode));
+    const planConfirmLabel = planReady?.capped
+        ? fillTokens(translateUiString('Plan {max}'), { '{max}': planMoney(planReady.amount) })
+        : undefined;
+    const { title, Icon, doneLabel, confirmLabel } = describe(proposal, planConfirmLabel);
+    // plan_day shows "Plan it" only for a plan it can price; every other state is one plain line.
+    const showConfirm = proposal.kind !== 'plan_day' || planReady !== null;
+    const planNote = planView && planView.kind !== 'ready' ? planViewLine(planView) : null;
 
     // Resolved BEFORE the tap, so a proposal naming a goal the user doesn't
     // have never shows a Confirm button it would only fail behind.
@@ -544,6 +660,42 @@ function MoneyActionProposalCard({
                 </>
             )}
 
+            {proposal.kind === 'plan_day' && (
+                planReady ? (
+                    <>
+                        {planReady.capped && (
+                            <Text style={styles.noticeText} translate={false}>
+                                {fillTokens(translateUiString('The most you can plan is {max}'), { '{max}': planMoney(planReady.maxAmount) })}
+                            </Text>
+                        )}
+                        <Text style={styles.primary} translate={false}>
+                            {fillTokens(translateUiString('{day}: {amount} (usually {normal})'), {
+                                '{day}': planDayName(planReady),
+                                '{amount}': planMoney(planReady.amount),
+                                '{normal}': planMoney(planReady.normalDaily),
+                            })}
+                        </Text>
+                        {planReady.otherDays > 0 && (
+                            <Text style={styles.detailValue} translate={false}>
+                                {fillTokens(translateUiString('Every other day until payday: {amount} ({days})'), {
+                                    '{amount}': planMoney(planReady.otherDaily),
+                                    '{days}': fillTokens(
+                                        planReady.otherDays === 1 ? translateUiString('{count} day') : translateUiString('{count} days'),
+                                        { '{count}': String(planReady.otherDays) },
+                                    ),
+                                })}
+                            </Text>
+                        )}
+                    </>
+                ) : planNote ? (
+                    <Text style={styles.detailValue}>{planNote}</Text>
+                ) : planLoadFailed ? (
+                    <Text style={styles.errorText}>{translateUiString("That didn't work. Try again.")}</Text>
+                ) : (
+                    <ActivityIndicator size="small" color={C.muted} style={styles.planLoading} />
+                )
+            )}
+
             {status.state === 'done' ? (
                 <View style={styles.doneRow}>
                     <Check size={14} color={C.mint} />
@@ -557,21 +709,33 @@ function MoneyActionProposalCard({
                         <Text style={styles.errorText}>{status.message}</Text>
                     )}
                     <View style={styles.actionRow}>
+                        {showConfirm && (
+                            <Pressable
+                                style={[styles.confirmButton, proposal.kind === 'delete_transaction' && styles.destructiveButton]}
+                                onPress={handleConfirm}
+                                disabled={status.state === 'working'}
+                                accessibilityRole="button"
+                                accessibilityLabel={confirmLabel}
+                            >
+                                {status.state === 'working' ? (
+                                    <ActivityIndicator size="small" color="#0B1220" />
+                                ) : (
+                                    <Text style={styles.confirmText}>{confirmLabel}</Text>
+                                )}
+                            </Pressable>
+                        )}
+                        {proposal.kind === 'plan_day' && planLoadFailed && !planView && (
+                            <Pressable
+                                style={[styles.dismissButton, largeText && styles.dismissButtonLarge]}
+                                onPress={() => setPlanLoadNonce((n) => n + 1)}
+                                accessibilityRole="button"
+                                accessibilityLabel={translateUiString('Try again')}
+                            >
+                                <Text style={styles.dismissText}>{translateUiString('Try again')}</Text>
+                            </Pressable>
+                        )}
                         <Pressable
-                            style={[styles.confirmButton, proposal.kind === 'delete_transaction' && styles.destructiveButton]}
-                            onPress={handleConfirm}
-                            disabled={status.state === 'working'}
-                            accessibilityRole="button"
-                            accessibilityLabel={confirmLabel}
-                        >
-                            {status.state === 'working' ? (
-                                <ActivityIndicator size="small" color="#0B1220" />
-                            ) : (
-                                <Text style={styles.confirmText}>{confirmLabel}</Text>
-                            )}
-                        </Pressable>
-                        <Pressable
-                            style={styles.dismissButton}
+                            style={[styles.dismissButton, largeText && styles.dismissButtonLarge]}
                             onPress={handleDismiss}
                             accessibilityRole="button"
                             accessibilityLabel={translateUiString('Dismiss suggestion')}
@@ -579,17 +743,51 @@ function MoneyActionProposalCard({
                             <Text style={styles.dismissText}>{translateUiString('Not now')}</Text>
                         </Pressable>
                     </View>
+                    {planReady && status.state !== 'working' && (
+                        <Pressable
+                            style={styles.changeLink}
+                            onPress={handleChangeAmount}
+                            accessibilityRole="button"
+                            accessibilityLabel={translateUiString('Change amount')}
+                        >
+                            <Text style={styles.dismissText}>{translateUiString('Change amount')}</Text>
+                        </Pressable>
+                    )}
                 </>
             )}
         </View>
     );
 }
 
+/** "Today", "Tomorrow", or "Fri 3 Oct": the day a plan is for, in the user's words. ("Today",
+ *  never "Tonight": the card is read in the morning too.) The date is the plan sheet's own
+ *  chip label (pickedDateLabel), so the card and the sheet name a day the same way, in the
+ *  user's language, never the US "Fri, Oct 3" that shortDate gave. */
+function planDayName(view: PlanDayReady): string {
+    if (view.dayLabel === 'today') return translateUiString('Today');
+    if (view.dayLabel === 'tomorrow') return translateUiString('Tomorrow');
+    return pickedDateLabel(view.date);
+}
+
+/** The one plain line for a plan the card cannot offer. */
+function planViewLine(view: Exclude<PlanDayView, { kind: 'ready' }>): string {
+    switch (view.kind) {
+        case 'unsupported':
+            return view.reason === 'runway'
+                ? translateUiString("Plans aren't available while you're making your money last.")
+                : translateUiString('Plans need a payday set.');
+        case 'outside':
+            return translateUiString('Plans only cover the days until payday.');
+        case 'no_room':
+            return translateUiString("There's no room for a bigger day right now.");
+    }
+}
+
 /**
  * Eyebrow, icon, done line and button label per kind. The v2 kinds name what
  * the button does ("Delete", not "Confirm"); the v1 kinds keep their label.
  */
-function describe(proposal: Exclude<ActionProposal, { kind: 'shopping_list' }>) {
+function describe(proposal: Exclude<ActionProposal, { kind: 'shopping_list' }>, planConfirmLabel?: string) {
     const confirm = translateUiString('Confirm');
     switch (proposal.kind) {
         case 'update_budget':
@@ -622,6 +820,14 @@ function describe(proposal: Exclude<ActionProposal, { kind: 'shopping_list' }>) 
             return { title: translateUiString('Delete transaction'), Icon: Trash2, doneLabel: translateUiString('Deleted.'), confirmLabel: translateUiString('Delete') };
         case 'edit_transaction':
             return { title: translateUiString('Edit transaction'), Icon: Pencil, doneLabel: translateUiString('Updated.'), confirmLabel: translateUiString('Save change') };
+        case 'plan_day':
+            return {
+                title: translateUiString('Plan a day'),
+                Icon: CalendarDays,
+                doneLabel: translateUiString('Planned.'),
+                // "Plan {max}" when the ask was over the room (built by the card, which holds the money formatter).
+                confirmLabel: planConfirmLabel ?? translateUiString('Plan it'),
+            };
     }
 }
 
@@ -655,15 +861,23 @@ const styles = StyleSheet.create({
     itemText: { flex: 1 },
     itemName: { color: C.onSurface, fontSize: 14, fontWeight: '600' },
     itemAmount: { color: C.mint, fontSize: 14, fontFamily: MONO },
-    actionRow: { flexDirection: 'row', gap: 8, marginTop: 6 },
+    // flexWrap: the buttons size to their labels and wrap onto a row of their own when the
+    // labels don't fit side by side (largest text sizes, long translations); the confirm
+    // button takes whatever room is left on its row. Never flex: 1 (a zero basis never wraps,
+    // so "Plan it" was squeezed to a letter a line instead).
+    actionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 6 },
+    // minHeight + vertical padding, not a fixed height: a bigger label grows the button.
     confirmButton: {
-        flex: 1,
+        flexGrow: 1,
+        flexShrink: 1,
+        flexBasis: 'auto',
         minHeight: 38,
         borderRadius: RADIUS.pill,
         backgroundColor: C.mint,
         alignItems: 'center',
         justifyContent: 'center',
         paddingHorizontal: 14,
+        paddingVertical: 8,
     },
     // A delete is the one confirm the card cannot take back, so it does not
     // wear the same green as "yes, log it".
@@ -677,11 +891,19 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
         paddingHorizontal: 16,
+        paddingVertical: 8,
     },
+    // Largest text sizes: each button is a full-width row of its own.
+    dismissButtonLarge: { flexGrow: 1 },
     dismissText: { color: C.muted, fontSize: 13, fontWeight: '600' },
     doneRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6 },
     doneText: { color: C.mint, fontSize: 13, fontWeight: '600' },
     errorText: { color: C.danger, fontSize: 12, marginTop: 4 },
+    // The plan limit is information, not a failure: amber, not the error red.
+    noticeText: { color: C.amber, fontSize: 12 },
+    planLoading: { alignSelf: 'flex-start', marginVertical: 6 },
+    // A quiet text link under the buttons (docs/design/PRINCIPLES.md rule 2).
+    changeLink: { alignSelf: 'center', minHeight: 36, justifyContent: 'center', paddingHorizontal: 12 },
 });
 
 function ActionProposalCard(props: ActionProposalCardProps) {

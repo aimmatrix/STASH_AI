@@ -30,6 +30,23 @@
 // spend, are recognised as tracked, and fold into spend-before-today — exactly
 // what the reserve held back.
 //
+// Plans (2026-10-01): a planned day moves money BETWEEN days, so the plan-aware
+// `dailyAllowance` jumps up on the planned day and sits a little lower on the days
+// that pay for it — an arrow that read "up" on the night out and "down" the morning
+// after, from the plan alone. Both sides of the arrow are therefore PLAN-NEUTRAL
+// (ordinaryDayAllowance below: what an ORDINARY, unplanned day reads), yesterday's
+// here and today's from the dashboard (`trendAllowance`), so a plan never fakes a
+// trend and a real movement still shows.
+//
+// Why not simply `allowanceWithoutPlans`? That is the pool BEFORE the plan is spread,
+// and the pool genuinely falls once the planned money is spent: a user who spends
+// exactly what they planned (£80 on a £30 day) would still see "down" the next
+// morning (27.83 against 30), the plan itself faking the trend. What an ordinary day
+// reads after the spread does not move when they spend as planned (27.83 against
+// 27.83), moves down only if they overspent the plan and up only if they underspent
+// it. With no plan in the window the two are identical, so a user without plans sees
+// exactly the arrow they always did.
+//
 // Unlogged days (2026-09-29): a quiet run only counts as "not logged" once it
 // reaches 3 days, so on the day it reaches 3 today's figure drops by the whole
 // run at once while a naive yesterday (which had not seen the 3rd day yet) had
@@ -37,8 +54,11 @@
 // was crossed. Yesterday is therefore derived with TODAY's unlogged days forced
 // in (forceUnloggedDays), so both sides assume the same days.
 
+import { localDayNumber } from '../utils/calendarDays';
 import {
     deriveSafeToSpend,
+    plannedDaysInWindow,
+    spreadPlannedPool,
     trackedChargeTxnsForDay,
     type SafeToSpendInputs,
     type SafeToSpendResult,
@@ -46,14 +66,54 @@ import {
 
 export { allowanceTrend } from './allowanceTrend';
 
+/**
+ * What an ORDINARY (unplanned) day reads in `result`, with every planned day in its
+ * window taken out of the picture: the plan-less pool spread over the unplanned days
+ * (the same arithmetic the engine and the comeback offer use). Equals
+ * `allowanceWithoutPlans` when no plan falls in the window. `now` is the instant the
+ * result was derived at.
+ */
+export function ordinaryDayAllowance(
+    result: Pick<SafeToSpendResult, 'allowanceWithoutPlans' | 'payCycle' | 'plannedToday' | 'plansAhead'>,
+    now: Date,
+): number {
+    const plans = [...(result.plannedToday ? [result.plannedToday] : []), ...(result.plansAhead ?? [])];
+    if (plans.length === 0) return result.allowanceWithoutPlans;
+    const days = Math.max(1, result.payCycle.daysRemaining);
+    const todayNum = localDayNumber(now);
+    const inWindow = plannedDaysInWindow(plans, todayNum, days);
+    if (inWindow.length === 0) return result.allowanceWithoutPlans;
+    return spreadPlannedPool(result.allowanceWithoutPlans * days, days, inWindow, todayNum).shared;
+}
+
+/**
+ * Is there an ORDINARY (unplanned) day left in `result`'s window? False when every remaining
+ * day is planned (the planned LAST day of the cycle is the usual case): ordinaryDayAllowance is
+ * then 0 only because no ordinary day exists, and an arrow comparing that 0 with yesterday's real
+ * figure would read a red "down" on the very day the user is on plan. There is nothing
+ * like-for-like to compare, so deriveYesterdayAllowance returns no figure and the hero shows no arrow.
+ */
+export function hasOrdinaryDay(
+    result: Pick<SafeToSpendResult, 'payCycle'> & Partial<Pick<SafeToSpendResult, 'plannedToday' | 'plansAhead'>>,
+    now: Date,
+): boolean {
+    const plans = [...(result.plannedToday ? [result.plannedToday] : []), ...(result.plansAhead ?? [])];
+    if (plans.length === 0) return true;
+    const days = Math.max(1, result.payCycle.daysRemaining);
+    return plannedDaysInWindow(plans, localDayNumber(now), days).length < days;
+}
+
 export function deriveYesterdayAllowance(
     inputs: SafeToSpendInputs,
     today: Pick<SafeToSpendResult, 'isStretchMode' | 'payCycle' | 'startOfDayLiquid'>
-        & Partial<Pick<SafeToSpendResult, 'unloggedDayNumbers'>>,
+        & Partial<Pick<SafeToSpendResult, 'unloggedDayNumbers' | 'plannedToday' | 'plansAhead'>>,
     now: Date,
 ): number | undefined {
     // Stretch mode has no cycle to compare across.
     if (today.isStretchMode) return undefined;
+    // Every remaining day today is planned: today has no ordinary day, so there is no like-for-like
+    // figure and no arrow (see hasOrdinaryDay).
+    if (!hasOrdinaryDay(today, now)) return undefined;
     const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const yesterdayEnd = new Date(todayStart.getTime() - 1);
     // Yesterday belonged to the previous pay cycle: no like-for-like figure.
@@ -70,5 +130,9 @@ export function deriveYesterdayAllowance(
         // Like-for-like: the days today assumes were unlogged, yesterday assumes too.
         forceUnloggedDays: [...(inputs.forceUnloggedDays ?? []), ...(today.unloggedDayNumbers ?? [])],
     });
-    return yesterday.dailyAllowance;
+    // Every day yesterday could have been was planned: no ordinary day to compare (hasOrdinaryDay).
+    if (!hasOrdinaryDay(yesterday, yesterdayEnd)) return undefined;
+    // Plan-neutral on both sides (see the Plans note above). Equal to dailyAllowance
+    // when no plan applies, so every no-plan user's arrow is exactly what it was.
+    return ordinaryDayAllowance(yesterday, yesterdayEnd);
 }

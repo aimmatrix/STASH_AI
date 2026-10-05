@@ -77,15 +77,11 @@ describe('the sliders button enters edit mode', () => {
         expect(block).toContain("accessibilityLabel={translateUiString('Customize dashboard')}");
     });
 
-    it('is still reachable behind a plan student\'s week card (no hero)', () => {
-        const at = HOME.indexOf('planHomeReady && !editMode');
-        expect(at).toBeGreaterThan(-1);
-        const block = HOME.slice(at, at + 900);
-        expect(block).toContain('setEditMode(true)');
-        expect(block).toContain('<SlidersHorizontal');
-        expect(block).toContain("translateUiString('Customize dashboard')");
-        // The row sits above the week card it stands in for.
-        expect(at).toBeLessThan(HOME.indexOf('<PlanHomeSection'));
+    it('keeps the hero sliders for a plan account, without a duplicate button', () => {
+        expect(HOME).not.toContain('planHomeReady');
+        expect(HOME).not.toContain('planCustomizeRow');
+        expect(HOME).not.toContain('dashboard-customize-plan');
+        expect(HOME.match(/testID="dashboard-customize"/g)).toHaveLength(1);
     });
 
     it('shows the Add widgets sheet button and a Done bar only while editing', () => {
@@ -104,13 +100,13 @@ describe('the sliders button enters edit mode', () => {
     });
 
     it('lets the ring colour be picked inside edit mode only', () => {
-        expect(HOME).toContain('belowRing={editMode ? <HeroColorRow /> : null}');
+        expect(HOME).toContain('belowRing={editMode ? <HeroColorRow /> : <PlanHomeRow');
     });
 
     it('hides the automatic cards, the friend-request card and the Add expense button while editing', () => {
         expect(HOME).toContain('{!editMode && AUTOMATIC_WIDGET_IDS.map(');
         expect(HOME).toMatch(/\{!editMode && \(\s*<FriendsHomeSection/);
-        expect(HOME).toContain('{!editMode && !planCheckInDue && (');
+        expect(HOME).toContain('{!editMode && (');
     });
 
     it('does not bring back the nudge cards', () => {

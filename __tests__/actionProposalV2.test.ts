@@ -11,6 +11,7 @@ import {
     chatHistoryContentFor,
     envelopeHasStructure,
     parseActionProposal,
+    PLAN_LABEL_MAX,
     proposalAmountCap,
     safeParseGeminiResponse,
 } from '../lib/api/geminiWrapper';
@@ -182,6 +183,73 @@ describe('edit_transaction', () => {
     it('caps a new amount by the wallet currency', () => {
         expect(parseActionProposal(edit({ amount: 2_000_000 }), 'GBP')).toBeNull();
         expect(parseActionProposal(edit({ amount: 2_000_000 }), 'NGN')).not.toBeNull();
+    });
+});
+
+describe('plan_day (a bigger day on the safe-to-spend number)', () => {
+    // Mirrors the server's sanitiser (__tests__/atlasResponse.test.ts "plan_day sanitising"):
+    // a card must read exactly what the server cleaned. The date WINDOW is the card's job
+    // (it holds a fresh engine result), so there is no "not before today" rule here.
+    const plan = (over: Record<string, unknown> = {}) => ({ kind: 'plan_day', date: '2026-09-24', amount: 15000, label: 'Night out', ...over });
+
+    it('keeps a real date, a positive amount and a trimmed label', () => {
+        expect(parseActionProposal(plan({ label: '  Night out  ' }), 'NGN'))
+            .toEqual({ kind: 'plan_day', date: '2026-09-24', amount: 15000, label: 'Night out' });
+        expect(parseActionProposal(plan({ amount: '15000', date: ' 2026-09-26 ' }), 'NGN'))
+            .toEqual({ kind: 'plan_day', date: '2026-09-26', amount: 15000, label: 'Night out' });
+    });
+
+    it('rounds the amount to the currency and refuses one that rounds to nothing', () => {
+        expect(parseActionProposal(plan({ amount: 30.456 }), 'GBP')).toMatchObject({ amount: 30.46 });
+        expect(parseActionProposal(plan({ amount: 15000.6 }), 'NGN')).toMatchObject({ amount: 15001 });
+        expect(parseActionProposal(plan({ amount: 12.3456 }), 'OMR')).toMatchObject({ amount: 12.346 });
+        expect(parseActionProposal(plan({ amount: 0.4 }), 'NGN')).toBeNull();
+        expect(parseActionProposal(plan({ amount: 0.004 }), 'GBP')).toBeNull();
+    });
+
+    it('drops a date that is not a real calendar day', () => {
+        for (const date of ['2026-02-31', '2026-13-01', '2026-00-10', '2026-09-31', '24/09/2026', '2026-9-24', 'tonight', '', null, 20260924, undefined]) {
+            expect(parseActionProposal(plan({ date }))).toBeNull();
+        }
+        expect(parseActionProposal(plan({ date: '2028-02-29' }))).not.toBeNull();
+        expect(parseActionProposal(plan({ date: '2027-02-29' }))).toBeNull();
+    });
+
+    it('refuses a missing, zero, negative, non-numeric or over-cap amount', () => {
+        for (const amount of [undefined, null, 0, -5, '', 'lots', Number.NaN, Infinity, {}, [30]]) {
+            expect(parseActionProposal(plan({ amount }))).toBeNull();
+        }
+        expect(parseActionProposal(plan({ amount: 1_000_001 }), 'GBP')).toBeNull();
+        expect(parseActionProposal(plan({ amount: 1_000_000 }), 'GBP')).not.toBeNull();
+        expect(parseActionProposal(plan({ amount: 5_000_000 }), 'NGN')).not.toBeNull();
+        expect(parseActionProposal(plan({ amount: 100_000_001 }), 'NGN')).toBeNull();
+        // No currency: the strict cap.
+        expect(parseActionProposal(plan({ amount: 5_000_000 }))).toBeNull();
+    });
+
+    it('uses the currency cap, not the 1,000,000 plan-RPC cap (it never goes through the RPC)', () => {
+        expect(parseActionProposal(plan({ amount: 60_000_000 }), 'NGN')).toMatchObject({ kind: 'plan_day', amount: 60_000_000 });
+    });
+
+    it('gives an empty or missing label the generic one and caps a long one', () => {
+        for (const label of [undefined, null, '', '   ', 42, '\n\t']) {
+            expect(parseActionProposal(plan({ label }))).toMatchObject({ label: 'Bigger day' });
+        }
+        const long = parseActionProposal(plan({ label: `${'a'.repeat(59)} bcdef` })) as { label: string };
+        expect(long.label.length).toBeLessThanOrEqual(PLAN_LABEL_MAX);
+        expect(long.label).toBe('a'.repeat(59));
+        expect(parseActionProposal(plan({ label: 'Night\nout\u0000  with   Sam' }))).toMatchObject({ label: 'Night out with Sam' });
+        // Never splits a surrogate pair and never goes over the cap in UTF-16 units.
+        const emoji = parseActionProposal(plan({ label: '🎉'.repeat(40) })) as { label: string };
+        expect(emoji.label.length).toBeLessThanOrEqual(PLAN_LABEL_MAX);
+        expect(emoji.label).toBe('🎉'.repeat(30));
+    });
+
+    it('survives the envelope that is stored for a reload', () => {
+        const envelope = { type: 'chat', text_reply: 'Go enjoy it.', action_proposal: plan() };
+        expect(envelopeHasStructure(envelope)).toBe(true);
+        expect(safeParseGeminiResponse(chatHistoryContentFor(envelope)).action_proposal)
+            .toEqual({ kind: 'plan_day', date: '2026-09-24', amount: 15000, label: 'Night out' });
     });
 });
 

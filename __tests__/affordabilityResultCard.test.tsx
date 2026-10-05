@@ -45,6 +45,15 @@ jest.mock('expo-haptics', () => ({
     notificationAsync: jest.fn().mockResolvedValue(undefined),
     NotificationFeedbackType: { Success: 'success' },
 }));
+// ActionProposalCard (imported for logProposedItems) now carries the plan_day card, which
+// reaches the engine's pay-cycle helpers (calendar module) and the plan store (analytics).
+jest.mock('expo-calendar', () => ({
+    requestCalendarPermissionsAsync: jest.fn(),
+    getCalendarsAsync: jest.fn(),
+    getEventsAsync: jest.fn(),
+    EntityTypes: { EVENT: 'event' },
+}));
+jest.mock('../lib/spendPlanStore', () => ({ planBigDay: jest.fn() }));
 
 import { AffordabilityResultCard } from '../components/chat/AffordabilityResultCard';
 import { parseAffordabilityResult, type AffordabilityResultV1 } from '../lib/affordabilityResult';
