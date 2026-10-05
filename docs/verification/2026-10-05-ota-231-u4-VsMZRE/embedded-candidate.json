@@ -1,0 +1,18 @@
+{
+  "candidate": "/Users/ammad/Downloads/Projects/STASH_AI-231-ota4/dist/ota-VsMZRE",
+  "commit": "27ac100d",
+  "platform": "ios simulator",
+  "nativeConfiguration": "Release",
+  "nativeHost": "clone of 2.3.0/140 Release host (9e5f4276) with version plists patched to 2.3.1/143",
+  "nativeVersion": "2.3.1",
+  "nativeBuild": "143",
+  "runtimeVersion": "2.3.1",
+  "embeddedBundleSHA256": "76929e145bd78f958c88a64fdf3866d7181897b71a0c6eaa4fefc11a947a45fe",
+  "copiedAssets": 75,
+  "manifestId": "44c8ae3c-fa3b-4164-9ff8-7052938eba8b",
+  "limitations": [
+    "Local simulator host, not the shipped App Store binary",
+    "Exact OTA launch bundle embedded; OTA fetch/apply path not exercised",
+    "Automatic update checks disabled and a local channel set in this test host only"
+  ]
+}
