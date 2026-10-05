@@ -140,7 +140,15 @@ export function SwipePaydayScreen({ today, draft, onPick, onBack, onMake }: { to
         {weeks < 26 && <Pressable onPress={() => setWeeks(n => Math.min(26, n + 6))} style={s.quiet} accessibilityRole="button" accessibilityLabel={translateUiString('Show later dates')}><Text style={p.labelAccent}>Show later dates</Text></Pressable>}
     </Frame>;
 }
-export function SwipePlanScreen({ draft, today, result, onTune, onBack, onSave }: { draft: PlanDraft; today: string; result: PlanResult; onTune: (id: string, value: number) => void; onBack: () => void; onSave: () => void }) {
+/**
+ * The website money check, offered where this variant has room for it (it has no
+ * payments step). `found` = regular payments in the check; `added` = how many the
+ * student has put in the plan (null = none yet). The only thing it does is open the
+ * ordinary statement review: nothing is added from here.
+ */
+export interface SwipeMoneyCheck { found: number; added: number | null; onReview: () => void }
+
+export function SwipePlanScreen({ draft, today, result, moneyCheck, onTune, onBack, onSave }: { draft: PlanDraft; today: string; result: PlanResult; moneyCheck?: SwipeMoneyCheck; onTune: (id: string, value: number) => void; onBack: () => void; onSave: () => void }) {
     const [open, setOpen] = React.useState<string | null>(null);
     const [invalid, setInvalid] = React.useState<Record<string, boolean>>({});
     const rows = habitRows(draft, today);
@@ -153,6 +161,13 @@ export function SwipePlanScreen({ draft, today, result, onTune, onBack, onSave }
             {!pending && <><View style={s.heroAmount}><Text style={s.daily} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.25} translate={false}>{money(result.daily ?? 0)}</Text><Text style={p.bodyStrong}>a day</Text></View><Text style={p.label} translate={false}>{tf('until {date}', { '{date}': formatWeekdayDayMonth(draft.endDate, draft.languageCode) })}</Text></>}
             {result.kind === 'shortfall' && !pending && <Text style={p.labelAmber}>Your bills are more than you have right now.</Text>}
         </View></Rise>
+        {moneyCheck && <View style={[p.panel, s.moneyCheck]}>
+            <Text style={p.bodyStrong} translate={false}>{moneyCheck.added === null
+                ? tf('We found {count} regular payments', { '{count}': String(moneyCheck.found) })
+                : tf('{count} regular payments added · {file}', { '{count}': String(moneyCheck.added), '{file}': 'stashai.co.uk' })}</Text>
+            <Text style={p.label}>From your money check on stashai.co.uk</Text>
+            <PlanButton title="Review" variant={moneyCheck.added === null ? 'secondary' : 'quiet'} onPress={moneyCheck.onReview} />
+        </View>}
         {rows.length === 0 && <Text style={s.lead}>Your balance is ready to plan.</Text>}
         {(['payment', 'spending'] as const).map(kind => {
             const group = rows.filter(row => row.card.kind === kind);
@@ -227,6 +242,7 @@ const s = StyleSheet.create({
     past: { color: '#4b5768' },
     month: { fontSize: 9, color: accent.light },
     hero: { padding: 22, gap: 8 },
+    moneyCheck: { padding: 16, gap: 8 },
     heroAmount: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', gap: 10 },
     daily: { fontSize: 52, lineHeight: 60, fontWeight: '700', color: accent.light, letterSpacing: -2, flexShrink: 1, maxWidth: '100%' },
     planRow: { paddingHorizontal: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: border.divider },
