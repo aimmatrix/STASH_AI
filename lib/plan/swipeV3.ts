@@ -2,6 +2,7 @@ import type { PlanDraft, PlanPayment, SwipeAnswer } from '../../components/onboa
 import { calendarDaysBetweenKeys } from '../../utils/calendarDays';
 import { translateUiString } from '../i18n/translationStore';
 import { addDaysIso } from './planMath';
+import { looksLikeSubscription } from '../scanParsing';
 import { SWIPE_CARDS, withoutSwipeRows, type SwipeCard } from './swipeCards';
 import { STARTER_CATEGORIES, type StarterAmounts, type StarterCategory } from './planBudgetBuilder';
 
@@ -102,6 +103,20 @@ export function habitPaymentCount(start: string, end: string): number {
 }
 
 /**
+ * A statement row that may lower a payment card's estimate: the same kind of payment
+ * (rent for rent, bills for bills). The subscriptions card shares kind 'other' with
+ * every regular payment the scan could not name (a loan repayment, a standing
+ * order), so only a row that really is a subscription counts for it: the analysis
+ * flags none, so this uses the same merchant list the Money Scan review uses
+ * (lib/scanParsing.looksLikeSubscription). Any other row stays its own commitment,
+ * on top of the estimate.
+ */
+export function offsetsHabitEstimate(card: Pick<HabitCard, 'id' | 'paymentKind'>, payment: PlanPayment): boolean {
+    if (payment.source !== 'statement' || payment.kind !== card.paymentKind) return false;
+    return card.id !== 'subscriptions' || looksLikeSubscription(payment.name, '');
+}
+
+/**
  * Which months carry the estimate rows: the months a statement already shows this
  * kind of payment in come first (the statement then lowers that month's estimate,
  * so the same rent is not counted twice), then the earliest remaining months.
@@ -130,10 +145,11 @@ export function habitRows(draft: PlanDraft, today: string): HabitRow[] {
 /** No due dates are invented as user-confirmed dates. These are labelled estimates:
  * habitPaymentCount of them per payment card, each dated at the end of a calendar
  * month a due date can fall in (capped at the selected payday). Statement evidence
- * of the same kind of payment lowers the estimate in its own
+ * of the same kind of payment (offsetsHabitEstimate) lowers the estimate in its own
  * calendar month, and the estimates sit in those months first so a payment the
  * statement shows is not counted again; it is never used to project another
- * payment. Legacy anchored drafts use the port. */
+ * payment. A statement row that is not that kind of payment stays a commitment of
+ * its own. Legacy anchored drafts use the port. */
 export function syncHabitPayments(draft: PlanDraft, today: string): PlanPayment[] {
     const start = draft.swipeStartDate ?? today;
     const base = withoutSwipeRows(draft.payments);
@@ -141,7 +157,7 @@ export function syncHabitPayments(draft: PlanDraft, today: string): PlanPayment[
     const months = habitDueMonths(start, draft.endDate);
     for (const row of habitRows(draft, today)) {
         if (row.card.kind !== 'payment' || row.unit === null) continue;
-        const evidence = base.filter(p => p.source === 'statement' && p.kind === row.card.paymentKind && p.due >= start && p.due <= draft.endDate);
+        const evidence = base.filter(p => offsetsHabitEstimate(row.card, p) && p.due >= start && p.due <= draft.endDate);
         const chosen = habitEstimateMonths(months, row.count, new Set(evidence.map(p => p.due.slice(0, 7))));
         chosen.forEach((month, i) => {
             const [year, monthNumber] = month.split('-').map(Number);

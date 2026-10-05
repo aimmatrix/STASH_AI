@@ -19,7 +19,7 @@ import type { PlanDraft, PlanPayment } from '../components/onboarding/plan/types
 import { emptyDraft } from '../lib/plan/planDraft';
 import { addDaysIso, computePlan } from '../lib/plan/planMath';
 import { datesForwardFrom } from '../lib/plan/swipeCards';
-import { HABIT_CARDS, habitDueMonths, habitPaymentCount, habitRows, habitWindowMonths, syncHabitPayments } from '../lib/plan/swipeV3';
+import { HABIT_CARDS, habitDueMonths, habitPaymentCount, habitRows, habitWindowMonths, offsetsHabitEstimate, syncHabitPayments } from '../lib/plan/swipeV3';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const lastDay = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).getUTCDate();
@@ -170,5 +170,72 @@ describe('a payment the statement already shows is not reserved twice, whichever
     it('with no statement the estimates start in the earliest months, as before', () => {
         const rows = syncHabitPayments(rentOnly('2026-01-30', '2026-03-01'), '2026-01-30').filter(p => p.kind === 'rent');
         expect(rows.map(p => p.due)).toEqual(['2026-01-31', '2026-02-28']);
+    });
+});
+
+describe('only the same kind of payment lowers an estimate', () => {
+    const START = '2026-10-05';
+    const END = '2026-11-02';
+    const statement = (name: string, kind: PlanPayment['kind'], amount: number, due: string): PlanPayment =>
+        ({ id: `stmt-${name}`, name, amount, due, kind, source: 'statement' });
+    const withAnswers = (answers: Record<string, { yes: boolean; amount?: number }>, payments: PlanPayment[]) =>
+        draft(START, END, { swipeAnswers: { ...draft(START, END).swipeAnswers, ...answers }, payments });
+    const rows = (d: PlanDraft) => syncHabitPayments(d, START);
+    const total = (list: PlanPayment[]) => Math.round(list.reduce((sum, p) => sum + p.amount * 100, 0)) / 100;
+
+    it('a loan repayment (the scan files every regular non-rent, non-bill payment as "other") does not erase the subscription reserve', () => {
+        const loan = statement('Funding Circle Loan', 'other', 200, '2026-10-20');
+        const d = withAnswers({ subscriptions: { yes: true, amount: 13 } }, [loan]);
+        const list = rows(d);
+        // The estimate stands in full AND the loan is its own commitment on top of it.
+        expect(list.filter(p => p.id.startsWith('swipe-subscriptions')).map(p => p.amount)).toEqual([13]);
+        expect(list.find(p => p.id === loan.id)).toMatchObject({ amount: 200, source: 'statement' });
+        expect(total(list)).toBe(213);
+    });
+
+    it('a real subscription on the statement lowers the estimate by its own amount', () => {
+        const d = withAnswers({ subscriptions: { yes: true, amount: 13 } }, [statement('Netflix', 'other', 10.99, '2026-10-20')]);
+        const list = rows(d);
+        expect(list.filter(p => p.id.startsWith('swipe-subscriptions')).map(p => p.amount)).toEqual([2.01]);
+        expect(total(list)).toBe(13);
+    });
+
+    it('a subscription bigger than the estimate replaces it', () => {
+        const d = withAnswers({ subscriptions: { yes: true, amount: 13 } }, [statement('Spotify', 'other', 20, '2026-10-20')]);
+        const list = rows(d);
+        expect(list.some(p => p.id.startsWith('swipe-subscriptions'))).toBe(false);
+        expect(total(list)).toBe(20);
+    });
+
+    it('a loan and a subscription together: the subscription lowers the estimate, the loan is added', () => {
+        const d = withAnswers({ subscriptions: { yes: true, amount: 13 } }, [
+            statement('Funding Circle Loan', 'other', 200, '2026-10-20'), statement('Netflix', 'other', 10.99, '2026-10-21'),
+        ]);
+        expect(total(rows(d))).toBe(213);
+    });
+
+    it('rent and bills follow the same rule: only a row of that kind lowers its estimate', () => {
+        const d = withAnswers({ rent: { yes: true, amount: 700 }, bills: { yes: true, amount: 84 } }, [
+            statement('Landlord', 'rent', 650, '2026-10-20'),
+            statement('Funding Circle Loan', 'other', 200, '2026-10-21'),
+            statement('O2', 'bill', 30, '2026-10-22'),
+        ]);
+        const list = rows(d);
+        expect(list.filter(p => p.id.startsWith('swipe-rent')).map(p => p.amount)).toEqual([50]);
+        expect(list.filter(p => p.id.startsWith('swipe-bills')).map(p => p.amount)).toEqual([54]);
+        // The loan lowers neither.
+        expect(total(list)).toBe(700 + 84 + 200);
+    });
+
+    it('offsetsHabitEstimate: kind first, and the subscriptions card also needs a real subscription', () => {
+        const cards = Object.fromEntries(HABIT_CARDS.map(card => [card.id, card]));
+        expect(offsetsHabitEstimate(cards.rent, statement('Landlord', 'rent', 1, START))).toBe(true);
+        expect(offsetsHabitEstimate(cards.rent, statement('Landlord', 'bill', 1, START))).toBe(false);
+        expect(offsetsHabitEstimate(cards.bills, statement('EE', 'bill', 1, START))).toBe(true);
+        expect(offsetsHabitEstimate(cards.subscriptions, statement('Netflix', 'other', 1, START))).toBe(true);
+        expect(offsetsHabitEstimate(cards.subscriptions, statement('Funding Circle Loan', 'other', 1, START))).toBe(false);
+        expect(offsetsHabitEstimate(cards.subscriptions, statement('Netflix', 'bill', 1, START))).toBe(false);
+        // A typed row never offsets anything.
+        expect(offsetsHabitEstimate(cards.rent, { ...statement('Landlord', 'rent', 1, START), source: 'manual' })).toBe(false);
     });
 });
