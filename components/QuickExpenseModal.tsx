@@ -439,7 +439,8 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                 void cancelTodaysLoggingReminder(user.id).catch(() => {});
                 markActivatedOnce('transaction_logged').catch(() => {});
                 void bumpLoggingStreak(user?.id ?? '').catch(() => {});
-                noteExpenseLoggedForReview(user?.id, { suppressAsk: splitAfterSave });
+                // Queued, not committed: the review counter only counts rows that landed (the
+                // online path below), so a queued expense is never counted.
                 void claimReferrerRewardOnce();
                 // Round-up needs the network (moves money into a pot), so it's
                 // skipped here — it's applied later when the offline queue syncs
@@ -549,7 +550,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                 void cancelTodaysLoggingReminder(user.id).catch(() => {});
                 markActivatedOnce('transaction_logged').catch(() => {});
                 void bumpLoggingStreak(user?.id ?? '').catch(() => {});
-                noteExpenseLoggedForReview(user?.id, { suppressAsk: expenseSnapshot.splitAfterSave });
+                // Queued by the network-failure fallback: not committed, so not counted for the review ask.
                 void claimReferrerRewardOnce();
                 openSplit();
                 return true;

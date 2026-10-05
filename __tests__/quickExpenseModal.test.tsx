@@ -81,6 +81,7 @@ jest.mock('react-native-safe-area-context', () => ({
 }));
 jest.mock('../lib/loggingStreak', () => ({ bumpLoggingStreak: jest.fn(async () => {}) }));
 jest.mock('../lib/referral', () => ({ claimReferrerRewardOnce: jest.fn(async () => {}) }));
+jest.mock('../lib/reviewMoments', () => ({ noteExpenseLoggedForReview: jest.fn() }));
 jest.mock('../lib/roundupSweep', () => ({ maybeSweepRoundup: jest.fn(async () => {}) }));
 jest.mock('../lib/singleFlight', () => ({ useSingleFlight: () => (fn: () => unknown) => fn() }));
 jest.mock('../lib/txnIdempotency', () => ({ isDuplicateTxnInsertError: () => false, txnExternalIdForLocalId: (id: string) => `ext-${id}` }));
@@ -903,3 +904,56 @@ describe('QuickExpenseModal: the one form (launch review 2026-09-27)', () => {
 });
 
 jest.mock('../modules/expense-dictation', () => ({ ExpenseDictation: null }));
+
+// The review ask counts COMMITTED expenses only (lib/reviewMoments): a row that is merely queued
+// offline has not landed, so it must not count towards the 10th.
+describe('QuickExpenseModal and the review counter', () => {
+    const { noteExpenseLoggedForReview } = jest.requireMock('../lib/reviewMoments') as { noteExpenseLoggedForReview: jest.Mock };
+    const cleanup = () => {
+        const { supabase } = jest.requireMock('../lib/supabase');
+        delete supabase.from;
+        delete supabase.rpc;
+    };
+    const save = async (label: string) => {
+        await act(async () => { fireEvent.press(screen.getByRole('button', { name: label })); await Promise.resolve(); });
+        await act(async () => { jest.advanceTimersByTime(5000); });
+    };
+
+    afterEach(() => cleanup());
+
+    it('counts an expense that was committed (the online path)', async () => {
+        const { supabase } = jest.requireMock('../lib/supabase');
+        const insert = jest.fn(() => ({ select: () => ({ single: async () => ({ data: { id: 'row-1' }, error: null }) }) }));
+        supabase.from = jest.fn(() => ({ insert }));
+        supabase.rpc = jest.fn(async () => ({ error: null }));
+        await open();
+        fireEvent.changeText(amountInput(), '5');
+        fireEvent.changeText(nameInput(), 'Coffee');
+        await save('Save expense');
+        await waitFor(() => expect(insert).toHaveBeenCalled());
+        await waitFor(() => expect(noteExpenseLoggedForReview).toHaveBeenCalledWith('u1', expect.anything()));
+    });
+
+    it('does not count an expense that was only queued offline', async () => {
+        mockIsOnline = false;
+        await open();
+        fireEvent.changeText(amountInput(), '5');
+        fireEvent.changeText(nameInput(), 'Coffee');
+        await save('Save expense offline');
+        await waitFor(() => expect(enqueue).toHaveBeenCalled());
+        expect(noteExpenseLoggedForReview).not.toHaveBeenCalled();
+    });
+
+    it('does not count an expense the network-failure fallback queued either', async () => {
+        const { supabase } = jest.requireMock('../lib/supabase');
+        const insert = jest.fn(() => ({ select: () => ({ single: async () => ({ data: null, error: { message: 'Network request failed' } }) }) }));
+        supabase.from = jest.fn(() => ({ insert }));
+        supabase.rpc = jest.fn(async () => ({ error: null }));
+        await open();
+        fireEvent.changeText(amountInput(), '5');
+        fireEvent.changeText(nameInput(), 'Coffee');
+        await save('Save expense');
+        await waitFor(() => expect(enqueue).toHaveBeenCalled());
+        expect(noteExpenseLoggedForReview).not.toHaveBeenCalled();
+    });
+});
