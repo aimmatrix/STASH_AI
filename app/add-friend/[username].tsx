@@ -130,7 +130,7 @@ export default function AddFriendScreen() {
                     <Gift size={18} color="#10B981" />
                     <View style={{ flex: 1 }}>
                         <Text style={styles.refBannerTitle}>{translateUiString("You've been invited 🎉")}</Text>
-                        <Text style={styles.refBannerBody}>{translateUiString("Save towards a goal together. See referral rewards and eligibility in the app.")}</Text>
+                        <Text style={styles.refBannerBody}>{translateUiString("Save towards a goal together.")}</Text>
                     </View>
                 </View>
             )}

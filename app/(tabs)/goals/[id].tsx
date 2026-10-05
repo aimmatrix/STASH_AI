@@ -873,7 +873,7 @@ function SharedGoalDetailScreen() {
                     setTimeout(() => {
                         Alert.alert(
                             translateUiString('Goal smashed! 🎉'),
-                            translateUiString("Save towards a goal together. See referral rewards and eligibility in the app."),
+                            translateUiString("Save towards a goal together."),
                             [
                                 { text: translateUiString('Not now'), style: 'cancel' },
                                 { text: translateUiString('Invite a friend'), onPress: () => { void shareInvite(myUsername, myNickname, 'goal_completed'); } },
@@ -1802,7 +1802,7 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                     setTimeout(() => {
                         Alert.alert(
                             translateUiString('Goal smashed! 🎉'),
-                            translateUiString("Save towards a goal together. See referral rewards and eligibility in the app."),
+                            translateUiString("Save towards a goal together."),
                             [
                                 { text: translateUiString('Not now'), style: 'cancel' },
                                 { text: translateUiString('Invite a friend'), onPress: () => { void shareInvite(myUsername, myNickname, 'goal_completed'); } },

@@ -27,9 +27,19 @@ it('live referral banners never promise both users fourteen days', () => {
     }
 });
 it.each(SUPPORTED_LANGUAGE_CODES.filter(c => c !== 'en'))('translates the honest referral banner in %s', lang => {
-    const key = 'Save towards a goal together. See referral rewards and eligibility in the app.';
+    const key = 'Save towards a goal together.';
     expect(getAutoTranslations(lang)?.[key]).toBeTruthy();
     expect(getAutoTranslations(lang)?.[key]).not.toBe(key);
+});
+
+it('in-app referral surfaces do not point at "the app" for eligibility details they are already inside', () => {
+    for (const file of ['app/profile/referrals.tsx', 'app/add-friend/[username].tsx', 'app/(tabs)/goals/[id].tsx']) {
+        expect(fs.readFileSync(path.join(__dirname, '..', file), 'utf8')).not.toContain('See referral rewards and eligibility in the app');
+    }
+    const table = getAutoTranslations('de') ?? {};
+    // The retired sources keep no orphaned translations (the lifecycle email is server English).
+    expect(table['Invite a friend. See referral rewards and eligibility in the app.']).toBeUndefined();
+    expect(table['Save towards a goal together. See referral rewards and eligibility in the app.']).toBeUndefined();
 });
 
 it('outgoing referral and campaign shares do not promise a store trial', () => {
@@ -39,7 +49,7 @@ it('outgoing referral and campaign shares do not promise a store trial', () => {
 });
 
 it.each(SUPPORTED_LANGUAGE_CODES.filter(c => c !== 'en'))('translates eligibility-neutral shares in %s', lang => {
-    const keys = ["Save money together on Stash AI — join me in a shared goal. 🤝", "I'm doing the Stash AI Summer Challenge — daily challenges on a budget, real prizes. Join me. ☀️", "I'm in the Stash AI back-to-school giveaway — a MacBook Neo, and every day you log a spend is a ticket. Join with my link. 🎒", "Invite a friend. See referral rewards and eligibility in the app."];
+    const keys = ["Save money together on Stash AI — join me in a shared goal. 🤝", "I'm doing the Stash AI Summer Challenge — daily challenges on a budget, real prizes. Join me. ☀️", "I'm in the Stash AI back-to-school giveaway — a MacBook Neo, and every day you log a spend is a ticket. Join with my link. 🎒"];
     for (const key of keys) {
         expect(getAutoTranslations(lang)?.[key]).toBeTruthy();
         expect(getAutoTranslations(lang)?.[key]).not.toBe(key);
