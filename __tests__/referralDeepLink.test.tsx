@@ -53,7 +53,7 @@ it('the direct iOS referral watches return for the linked account and cancels on
     const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(true as never);
     let appState!: Parameters<typeof AppState.addEventListener>[1];
     const listener = jest.spyOn(AppState, 'addEventListener').mockImplementation((_event, cb) => {
-        appState = cb;
+        if (!appState) appState = cb;
         return { remove: jest.fn() };
     });
     const screen = render(<AddFriendScreen />);
@@ -75,7 +75,7 @@ it('keeps the invitation retryable after an opened Apple sheet returns without a
     const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(true as never);
     let appState!: Parameters<typeof AppState.addEventListener>[1];
     const listener = jest.spyOn(AppState, 'addEventListener').mockImplementation((_event, cb) => {
-        appState = cb; return { remove: jest.fn() };
+        if (!appState) appState = cb; return { remove: jest.fn() };
     });
     const screen = render(<AddFriendScreen />);
     await act(async () => mockGrant({ kind: 'trial', trialDays: 7, userId: 'u1' }));
@@ -99,7 +99,7 @@ it('waits for the Pro baseline and never celebrates an existing trial after canc
     const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(true as never);
     let appState!: Parameters<typeof AppState.addEventListener>[1];
     const listener = jest.spyOn(AppState, 'addEventListener').mockImplementation((_event, cb) => {
-        appState = cb; return { remove: jest.fn() };
+        if (!appState) appState = cb; return { remove: jest.fn() };
     });
     const screen = render(<AddFriendScreen />);
     await act(async () => mockGrant({ kind: 'trial', trialDays: 7, userId: 'u1' }));
@@ -119,7 +119,7 @@ it('quietly leaves normal plans one tap away when Apple rejects/cancels or the c
     const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(true as never);
     let appState!: Parameters<typeof AppState.addEventListener>[1];
     const listener = jest.spyOn(AppState, 'addEventListener').mockImplementation((_event, cb) => {
-        appState = cb; return { remove: jest.fn() };
+        if (!appState) appState = cb; return { remove: jest.fn() };
     });
     const screen = render(<AddFriendScreen />);
     await act(async () => mockGrant({ kind: 'trial', trialDays: 7, userId: 'u1' }));

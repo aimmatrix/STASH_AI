@@ -31,7 +31,7 @@ it('cold launch on Home resumes after auth readiness and clears on success', asy
     expect(await readPendingRedemption('u1')).toBeNull();
     expect(mockRefresh).toHaveBeenCalledTimes(1);
 });
-it('a killed watch resumes once on relaunch and exhaustion retires it quietly', async () => {
+it('a killed watch resumes once on relaunch and exhaustion preserves recovery until TTL', async () => {
     await savePendingRedemption('u1', false);
     const first = render(<PendingReferralRedemptionHost />);
     await waitFor(() => expect(watchOfferCodeRedemption).toHaveBeenCalledTimes(1));
@@ -40,7 +40,7 @@ it('a killed watch resumes once on relaunch and exhaustion retires it quietly', 
     render(<PendingReferralRedemptionHost />);
     await waitFor(() => expect(watchOfferCodeRedemption).toHaveBeenCalledTimes(2));
     await act(async () => { (watchOfferCodeRedemption as jest.Mock).mock.calls[1][2](); });
-    expect(await readPendingRedemption('u1')).toBeNull();
+    expect(await readPendingRedemption('u1')).not.toBeNull();
 });
 it('sign-out deletes pending flags and account changes cancel in-flight work', async () => {
     await savePendingRedemption('u1', false);

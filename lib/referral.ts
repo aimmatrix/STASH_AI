@@ -29,6 +29,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Alert, Share } from 'react-native';
 import { supabase } from './supabase';
+import { withDeadline } from './withDeadline';
 import { Analytics, setPersonProps } from './analytics';
 import { invalidateServerGrantCache } from './serverGrant';
 import { buildAddFriendLinks } from './shareProfile';
@@ -66,7 +67,7 @@ export type ReferralFailedPayload = { reason: ReferralFailureReason };
 // never gets persisted or sent to the server.
 const CODE_RE = /^[A-HJ-KM-NP-Z2-9]{6,16}$/;
 
-const grantedListeners = new Set<(payload: ReferralGrantedPayload) => void>();
+const grantedListeners = new Set<(payload: ReferralGrantedPayload) => boolean | void>();
 const failedListeners = new Set<(payload: ReferralFailedPayload) => void>();
 
 function normaliseCode(raw: string | null | undefined): string | null {
@@ -75,7 +76,7 @@ function normaliseCode(raw: string | null | undefined): string | null {
 }
 
 /** Subscribe to referral grant events (celebration modal). Returns an unsubscribe fn. */
-export function onReferralGranted(cb: (payload: ReferralGrantedPayload) => void): () => void {
+export function onReferralGranted(cb: (payload: ReferralGrantedPayload) => boolean | void): () => void {
   grantedListeners.add(cb);
   return () => { grantedListeners.delete(cb); };
 }
@@ -92,20 +93,12 @@ export function onReferralFailed(cb: (payload: ReferralFailedPayload) => void): 
 }
 
 async function emitReferralGranted(payload: ReferralGrantedPayload): Promise<void> {
-  // Persist ONLY when no live listener will show the celebration now —
-  // otherwise the next ReferralGrantedHost mount replays the same modal.
-  if (grantedListeners.size === 0) {
-    try {
-      await AsyncStorage.setItem(UNSEEN_REFERRAL_GRANTED_KEY, JSON.stringify(payload));
-    } catch {
-      // best-effort persistence for deferred surfacing
-    }
-    return;
+  // A host may be mounted before its auth context is ready. Only retire an
+  // invitation after a listener accepted it; otherwise preserve for replay.
+  for (const listener of grantedListeners) {
+    try { if (listener(payload) !== false) return; } catch { /* try another host */ }
   }
-  // Multiple hosts can be mounted (profile + add-friend); let only the first
-  // registered listener present the modal.
-  const [first] = grantedListeners;
-  try { first(payload); } catch { /* listener must not break grant path */ }
+  try { await AsyncStorage.setItem(UNSEEN_REFERRAL_GRANTED_KEY, JSON.stringify(payload)); } catch { /* best effort */ }
 }
 
 /**
@@ -128,24 +121,33 @@ async function emitReferralFailed(reason: ReferralFailureReason): Promise<void> 
 }
 
 /** Read + clear the unseen grant payload (for ReferralGrantedHost on mount). */
-export async function consumeUnseenReferralGrant(): Promise<ReferralGrantedPayload | null> {
+export async function consumeUnseenReferralGrant(
+  expectedUserId?: string,
+  canConsume: () => boolean = () => true,
+): Promise<ReferralGrantedPayload | null> {
   try {
     const raw = await AsyncStorage.getItem(UNSEEN_REFERRAL_GRANTED_KEY);
     if (!raw) return null;
-    await AsyncStorage.removeItem(UNSEEN_REFERRAL_GRANTED_KEY);
     const parsed = JSON.parse(raw) as Record<string, unknown> | null;
+    let payload: ReferralGrantedPayload | null = null;
     if (parsed?.kind === 'trial' && typeof parsed.trialDays === 'number') {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user || parsed.userId !== user.id) return null;
-      return { kind: 'trial', trialDays: parsed.trialDays, userId: user.id };
+      if (typeof parsed.userId !== 'string') {
+        await AsyncStorage.removeItem(UNSEEN_REFERRAL_GRANTED_KEY);
+        return null; // unscoped legacy invitations cannot be assigned safely
+      }
+      const { data: { user } } = await withDeadline(supabase.auth.getUser(), 4000);
+      if (!user || parsed.userId !== user.id || (expectedUserId && expectedUserId !== user.id)) return null;
+      payload = { kind: 'trial', trialDays: parsed.trialDays, userId: user.id };
+    } else if (typeof parsed?.proUntil === 'string' && typeof parsed.rewardDays === 'number') {
+      payload = { kind: 'pro', proUntil: parsed.proUntil, rewardDays: parsed.rewardDays };
     }
-    if (typeof parsed?.proUntil === 'string' && typeof parsed.rewardDays === 'number') {
-      return { kind: 'pro', proUntil: parsed.proUntil, rewardDays: parsed.rewardDays };
-    }
+    if (!canConsume()) return null;
+    await AsyncStorage.removeItem(UNSEEN_REFERRAL_GRANTED_KEY);
+    return payload;
   } catch {
-    // ignore corrupt payload
+    // Auth/storage errors leave the invitation available for the next attempt.
+    return null;
   }
-  return null;
 }
 
 /** Read + clear the first unseen failure flag (one-time low-key banner). */
