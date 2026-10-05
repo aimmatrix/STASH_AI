@@ -277,3 +277,25 @@ export interface Goal {
      */
     priority?: GoalPriority;
 }
+
+/**
+ * Give a goal whose date has passed a new one (the Goals tab's "New date").
+ * Only the date changes: the money, priority and history stay as they are.
+ * `.select` makes a write that RLS silently skipped (a member of someone
+ * else's shared goal) come back as a failure instead of a no-op "success".
+ */
+export async function rescheduleGoal(goalId: string, dayKey: string): Promise<boolean> {
+    const { data, error } = await supabase
+        .from('goals')
+        .update({ target_date: dayKey })
+        .eq('id', goalId)
+        .select('id');
+    if (error || !data?.length) {
+        console.error('[goals] Failed to set a new date:', error ?? 'no row updated');
+        return false;
+    }
+    emitGoalsChanged({ goalId, reason: 'updated' });
+    // A dated goal holds money back from today's number, so the dashboard re-reads.
+    emitDashboardInvalidate('goal-rescheduled');
+    return true;
+}
