@@ -812,12 +812,12 @@ export async function cancelStreakReminder(): Promise<void> {
  * to re-engage the user at the moment of maximum loss aversion, framed around
  * what they'd give up rather than a cold "your card will be charged".
  *
- * Call this when a trial actually STARTS (purchase with an intro/trial price).
+ * Call this only when a free trial actually STARTS (confirmed TRIAL entitlement).
  * Idempotent via ID.TRIAL_ENDING, so a re-trigger replaces the prior schedule.
  *
  * The fire time is computed from the trial length so "2 days left" stays
  * accurate for any trial (3-day → +1 day, 7-day → +5 days); unknown/short
- * trials fall back to +1 day. The body is personalised with the user's latest
+ * trials are not scheduled. The body is personalised with the user's latest
  * financial-health score when one has been persisted by the audit.
  *
  * No-ops silently if notifications aren't granted or the fire time is in the
@@ -830,7 +830,8 @@ export async function scheduleTrialEndingReminder(opts?: { trialDays?: number | 
         await Notifications.cancelScheduledNotificationAsync(ID.TRIAL_ENDING).catch(() => {});
 
         const trialDays = opts?.trialDays ?? null;
-        const offsetDays = trialDays && trialDays > 2 ? trialDays - 2 : 1;
+        if (!trialDays || !Number.isFinite(trialDays) || trialDays <= 2) return;
+        const offsetDays = trialDays - 2;
         const trigger = new Date();
         trigger.setDate(trigger.getDate() + offsetDays);
         // Snap odd hours into a daytime window so we never ping at 3am.

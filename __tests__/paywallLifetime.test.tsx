@@ -391,3 +391,16 @@ describe('ProPaywallModal — monthly + yearly lineup', () => {
         expect(view.getByText('Free for 7 days, then £6.99 a month.')).toBeTruthy();
     });
 });
+
+it('new non-referred iOS monthly purchase shows the paid intro while a real annual trial remains available', async () => {
+    mockEligibilityStatus = 2;
+    const paid = { ...monthly, product: { ...monthly.product, introPrice: { price: 3.99, priceString: '£3.99', periodUnit: 'MONTH', periodNumberOfUnits: 1, cycles: 1 } } };
+    mockGetCurrentOffering.mockResolvedValue({ identifier: 'monthly_only', availablePackages: [paid] });
+    const view = renderPaywall();
+    await waitFor(() => expect(view.getByText(/Start for .*£3.99/)).toBeTruthy());
+    expect(view.queryAllByText(/free trial|free week|7 days/i)).toHaveLength(0);
+    view.unmount();
+    mockGetCurrentOffering.mockResolvedValue({ identifier: 'default', availablePackages: [{ ...monthly, identifier: '$rc_annual', packageType: 'ANNUAL', product: { ...monthly.product, identifier: 'yearly', subscriptionPeriod: 'P1Y' } }, paid] });
+    const yearly = renderPaywall();
+    await waitFor(() => expect(yearly.getByText('Start 7-day free trial')).toBeTruthy());
+});

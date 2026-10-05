@@ -48,7 +48,7 @@ describe('ReferralGrantedModal trial primary action', () => {
     beforeEach(() => { offering.mockReset(); offering.mockResolvedValue(null); open = jest.spyOn(Linking, 'openURL').mockResolvedValue(true as never); });
     afterEach(() => open.mockRestore());
 
-    it('iOS opens the App Store offer-code sheet, not the paywall', () => {
+    it('iOS opens the App Store offer-code sheet, not the paywall', async () => {
         setPlatform('ios');
         const onStartTrial = jest.fn();
         const onOfferCodeOpened = jest.fn();
@@ -56,7 +56,7 @@ describe('ReferralGrantedModal trial primary action', () => {
             <ReferralGrantedModal visible payload={trial} onDismiss={jest.fn()} onStartTrial={onStartTrial} onOfferCodeOpened={onOfferCodeOpened} />,
         );
         fireEvent.press(getByText('Start my free week'));
-        expect(open).toHaveBeenCalledWith(URL);
+        await waitFor(() => expect(open).toHaveBeenCalledWith(URL));
         expect(onOfferCodeOpened).toHaveBeenCalledTimes(1);
         expect(onStartTrial).not.toHaveBeenCalled();
     });
@@ -125,7 +125,7 @@ describe('ReferralGrantedModal trial primary action', () => {
         expect(onOfferCodeFailed).toHaveBeenCalledTimes(1);
         expect(alert.mock.calls[0][0]).toBe("Couldn't open the App Store");
         alert.mock.calls[0][2]?.find(button => button.text === 'Try again')?.onPress?.();
-        expect(open).toHaveBeenCalledTimes(2);
+        await waitFor(() => expect(open).toHaveBeenCalledTimes(2));
         alert.mockRestore();
     });
 });

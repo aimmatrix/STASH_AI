@@ -41,6 +41,7 @@ import {
 
 import { NewBadgeModal } from '../components/achievements/NewBadgeModal';
 import { LaunchTakeovers } from '../components/UsernameGateHost';
+import { PendingReferralRedemptionHost } from '../components/referral/PendingReferralRedemptionHost';
 import { AnimatedSplashScreen, SPLASH_QUICK_MS, SPLASH_TOTAL_MS } from '../components/AnimatedSplashScreen';
 import { markFullSplashSeen, readSplashMode } from '../lib/splashPrefs';
 import { ExpenseLoggedToast } from '../components/ExpenseLoggedToast';
@@ -1372,6 +1373,7 @@ export default function RootLayout() {
                     <GoalsProvider>
                     <RootLayoutNav splashFinished={!showSplash} />
                     <NewBadgeModal />
+                    <PendingReferralRedemptionHost />
                     <OfflineBanner />
                     <AuthTimeoutBanner />
                     {/* Launch takeovers, one component so the two can never be

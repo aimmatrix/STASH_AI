@@ -22,12 +22,12 @@ import { FORMAL, INFORMAL_LANGS, turkishSizCommands, type Lang } from './helpers
 
 /** Language → where → why the formal-looking word is right there. */
 const ALLOWED: Record<Lang, Record<string, string>> = {
-    fr: { 'email:email_d7_invite': 'plural: "vous gagnez chacun", the user and the friend' },
+    fr: {},
     de: {},
     es: {},
     it: {},
     nl: {},
-    tr: { 'email:email_d7_invite': 'plural: "ikiniz de ... kazanırsınız", the user and the friend' },
+    tr: {},
 };
 
 type Catalog = { strings: Record<string, { localizations?: Partial<Record<Lang, { stringUnit?: { value?: string } }>> }> };

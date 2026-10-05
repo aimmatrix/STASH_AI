@@ -119,8 +119,8 @@ export function PlanProCard({ isPro, expiresAt = null, isTrial = false }: PlanPr
                 <View style={p.rowFill}>
                     <Text style={styles.stripTitle} translate={false}>
                         {expiresAt
-                            ? tf('7 days free · ends {date}', { '{date}': formatDayMonth(isoOf(expiresAt)) })
-                            : t('7 days free')}
+                            ? tf('Pro trial · ends {date}', { '{date}': formatDayMonth(isoOf(expiresAt)) })
+                            : t('Pro trial active')}
                     </Text>
                     <Text style={p.meta}>Cancel any time in Settings.</Text>
                 </View>
