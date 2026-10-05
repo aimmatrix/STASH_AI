@@ -16,7 +16,8 @@ const ENTITLEMENT_ID = 'stash_ai_pro';
 
 /**
  * After the user comes back from the App Store redemption sheet: re-read the
- * subscription (forceSync also updates the profile) and, if a trial is now
+ * subscription (the cached customer info is dropped first; forceSync also
+ * updates the profile) and, if a trial is now
  * running, do what a paywall purchase does: trial analytics, the day-2
  * trial-ending reminder, and the Pro welcome. Returns true once a running trial is seen (a Pro user who cancelled the sheet is not celebrated).
  */
@@ -27,13 +28,16 @@ export async function finishOfferCodeRedemption(
     try {
         const { data: { user } } = await withDeadline(supabase.auth.getUser(), 4000);
         if (!user || user.is_anonymous || (expectedUserId && user.id !== expectedUserId) || !isCurrent()) return false;
-        // External App Store links need receipt sync, not just a cache fetch.
-        // Never sync into an anonymous/different RevenueCat account.
+        // Never read into an anonymous/different RevenueCat account.
         if (await withDeadline(Purchases.getAppUserID(), 4000) !== user.id || !isCurrent()) return false;
-        await withDeadline(Purchases.syncPurchases(), 8000);
-        if (!isCurrent()) return false;
-        // forceSync only syncs the profile; drop RevenueCat's cached customer info so an externally redeemed code is seen.
+        // Redemption happens in the App Store app, outside ours; RevenueCat's own
+        // transaction listener picks it up. Drop its cached customer info and read
+        // the subscription again, exactly like lib/promoOffer.ts. Deliberately NOT
+        // Purchases.syncPurchases(): on a shared Apple ID it can move another Stash
+        // account's purchase onto this one, and this watch polls it up to six times
+        // (and again on a cold-launch recovery).
         try { await withDeadline(Purchases.invalidateCustomerInfoCache(), 4000); } catch { /* best-effort */ }
+        if (!isCurrent()) return false;
         const status = await withDeadline(getSubscriptionStatus({ forceSync: true }), 8000);
         if (!status.isPro || !isCurrent()) return false;
         const ent = (status.customerInfo?.entitlements?.active as Record<string, { periodType?: string; expirationDate?: string | null }> | undefined)

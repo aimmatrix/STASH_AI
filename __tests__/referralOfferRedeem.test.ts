@@ -1,3 +1,5 @@
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import { supabase } from '../lib/supabase';
 import Purchases from 'react-native-purchases';
 
@@ -45,8 +47,11 @@ describe('watchOfferCodeRedemption', () => {
         watchOfferCodeRedemption(found);
         await advance(0);
         expect(status).toHaveBeenCalledTimes(1);
-        expect(Purchases.syncPurchases).toHaveBeenCalledTimes(1);
-        expect((Purchases.syncPurchases as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan(status.mock.invocationCallOrder[0]);
+        // The poll drops RevenueCat's cache and re-reads status (like lib/promoOffer.ts);
+        // it never receipt-syncs, which can move another account's purchase onto this one.
+        expect(Purchases.invalidateCustomerInfoCache).toHaveBeenCalledTimes(1);
+        expect((Purchases.invalidateCustomerInfoCache as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan(status.mock.invocationCallOrder[0]);
+        expect(Purchases.syncPurchases).not.toHaveBeenCalled();
         await advance(3000);
         expect(status).toHaveBeenCalledTimes(2);
         status.mockResolvedValue(trial());
@@ -60,6 +65,16 @@ describe('watchOfferCodeRedemption', () => {
         await advance(120000);
         expect(status).toHaveBeenCalledTimes(3);
         expect(emitProWelcome).toHaveBeenCalledTimes(1);
+        expect(Purchases.syncPurchases).not.toHaveBeenCalled();
+    });
+
+    it('never receipt-syncs on any poll of the full schedule, and refreshes the cache on each one', async () => {
+        status.mockResolvedValue(none);
+        watchOfferCodeRedemption(jest.fn(), 'u1', jest.fn());
+        await advance(REDEEM_CHECK_SCHEDULE_MS[REDEEM_CHECK_SCHEDULE_MS.length - 1] + 1000);
+        expect(status).toHaveBeenCalledTimes(REDEEM_CHECK_SCHEDULE_MS.length);
+        expect(Purchases.invalidateCustomerInfoCache).toHaveBeenCalledTimes(REDEEM_CHECK_SCHEDULE_MS.length);
+        expect(Purchases.syncPurchases).not.toHaveBeenCalled();
     });
 
     it('gives up at the end of the schedule without any follow-ups', async () => {
@@ -131,12 +146,14 @@ describe('offer-code reconciliation', () => {
     });
 });
 
-it('does not sync into another RevenueCat identity', async () => {
+it('does not read into another RevenueCat identity', async () => {
     jest.clearAllMocks();
     (supabase.auth.getUser as jest.Mock).mockResolvedValue({ data: { user: { id: 'u1' } } });
     (Purchases.getAppUserID as jest.Mock).mockResolvedValue('u2');
     expect(await finishOfferCodeRedemption('u1')).toBe(false);
     expect(Purchases.syncPurchases).not.toHaveBeenCalled();
+    expect(Purchases.invalidateCustomerInfoCache).not.toHaveBeenCalled();
+    expect(status).not.toHaveBeenCalled();
 });
 it('does not celebrate after the signed-in account changes', async () => {
     jest.clearAllMocks();
@@ -148,12 +165,28 @@ it('does not celebrate after the signed-in account changes', async () => {
     expect(Analytics.referralOfferTrialDetected).not.toHaveBeenCalled();
     expect(emitProWelcome).not.toHaveBeenCalled();
 });
-it('sync failure leaves the attempt retryable without false follow-ups', async () => {
+it('a failed status read leaves the attempt retryable without false follow-ups', async () => {
     jest.clearAllMocks();
     (supabase.auth.getUser as jest.Mock).mockResolvedValue({ data: { user: { id: 'u1' } } });
     (Purchases.getAppUserID as jest.Mock).mockResolvedValue('u1');
-    (Purchases.syncPurchases as jest.Mock).mockRejectedValueOnce(new Error('offline'));
+    status.mockRejectedValueOnce(new Error('offline'));
     expect(await finishOfferCodeRedemption('u1')).toBe(false);
-    expect(status).not.toHaveBeenCalled();
     expect(emitProWelcome).not.toHaveBeenCalled();
+    expect(Purchases.syncPurchases).not.toHaveBeenCalled();
+});
+it('a failed cache invalidation is best-effort: the status read still decides', async () => {
+    jest.clearAllMocks();
+    (supabase.auth.getUser as jest.Mock).mockResolvedValue({ data: { user: { id: 'u1' } } });
+    (supabase.auth.getSession as jest.Mock).mockResolvedValue({ data: { session: { user: { id: 'u1' } } } });
+    (Purchases.getAppUserID as jest.Mock).mockResolvedValue('u1');
+    (Purchases.invalidateCustomerInfoCache as jest.Mock).mockRejectedValueOnce(new Error('offline'));
+    status.mockResolvedValue(none);
+    expect(await finishOfferCodeRedemption('u1')).toBe(false);
+    expect(status).toHaveBeenCalledTimes(1);
+    expect(Purchases.syncPurchases).not.toHaveBeenCalled();
+});
+it('the redeem watch source never calls syncPurchases (promoOffer.ts rule)', () => {
+    const src = readFileSync(join(__dirname, '../lib/referralOfferRedeem.ts'), 'utf8')
+        .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+    expect(src).not.toMatch(/syncPurchases\s*\(/);
 });
