@@ -35,6 +35,29 @@ export const SPLIT_PAID_BACK_REVIEW_DELAY_MS = 1800;
 const SPENT_OUTCOMES: ReadonlySet<string> = new Set(['asked', 'within_90d', 'already_acted', 'trigger_already_used']);
 
 /**
+ * A win that was skipped only because the user was too new (lib/reviewPrompt keeps it for
+ * 14 days). It is never asked from an app launch: it waits for the NEXT qualifying success
+ * event (a logged expense, a split paid back), which asks for it with the same post-toast delay,
+ * so the sheet always lands right after something good. Never throws.
+ */
+async function pendingWinFor(userId: string): Promise<ReviewTrigger | null> {
+    try {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const { getPendingReviewTrigger } = require('./reviewPrompt') as typeof import('./reviewPrompt');
+        return await getPendingReviewTrigger(userId);
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * Users whose pending win was tried this app session and was still too new. Another try in the
+ * same session cannot pass (it takes a later day), and each try is a skipped-ask event, so it is
+ * once per session per user. A new session (a later day) tries again.
+ */
+const pendingTriedThisSession = new Set<string>();
+
+/**
  * Cancellation marks. An ask can be stopped while it is only a log still writing
  * its count (no timer to clear yet) or after its timer fired and it is mid-check,
  * so each ask compares the mark it saw when it began against the live one right
@@ -75,12 +98,12 @@ async function liveSessionUserId(): Promise<string | null> {
  * app is lost, and the moment belongs to the account that earned it.
  */
 function askLater(
-    trigger: ReviewTrigger,
+    trigger: ReviewTrigger | (() => Promise<ReviewTrigger>),
     delayMs: number,
     userId: string,
     hooks: {
         onTimer?: () => void;
-        onOutcome?: (outcome: string) => Promise<void>;
+        onOutcome?: (outcome: string, trigger: ReviewTrigger) => Promise<void>;
         /** True when something else (an Undo) has cancelled this ask since it was scheduled. */
         cancelled?: () => boolean;
     } = {},
@@ -99,8 +122,11 @@ function askLater(
                 // Lazy require, not import(): jest has no dynamic-import support here.
                 // eslint-disable-next-line @typescript-eslint/no-require-imports
                 const { maybeRequestReview } = require('./reviewPrompt') as typeof import('./reviewPrompt');
-                const outcome = await maybeRequestReview(trigger);
-                await hooks.onOutcome?.(outcome);
+                // A resolver decides WHICH trigger at fire time (a split paid back may carry a pending win).
+                const resolved = typeof trigger === 'function' ? await trigger() : trigger;
+                if (signOutEpoch !== epoch || hooks.cancelled?.()) return;
+                const outcome = await maybeRequestReview(resolved);
+                await hooks.onOutcome?.(outcome, resolved);
             } catch {
                 // best effort
             }
@@ -144,17 +170,30 @@ export function noteExpenseLoggedForReview(
     serialised(userId, async () => {
         const next = (await readCount(userId)) + 1;
         await AsyncStorage.setItem(`${EXPENSE_COUNT_KEY}:${userId}`, String(next));
-        if (opts.suppressAsk || next < EXPENSES_FOR_REVIEW || timers.has(userId)) return;
-        if (await AsyncStorage.getItem(`${EXPENSE_ASKED_KEY}:${userId}`)) return;
+        if (opts.suppressAsk || timers.has(userId)) return;
+        // What this committed expense may ask for: a win that was held back as too_new comes first
+        // (this is the next qualifying success event), else the 10th expense itself.
+        let trigger: ReviewTrigger | null = null;
+        const pending = pendingTriedThisSession.has(userId) ? null : await pendingWinFor(userId);
+        if (pending) {
+            trigger = pending;
+        } else if (next >= EXPENSES_FOR_REVIEW && !(await AsyncStorage.getItem(`${EXPENSE_ASKED_KEY}:${userId}`))) {
+            trigger = 'expenses_logged_10';
+        }
+        if (!trigger || timers.has(userId)) return;
         // Last await is behind us: this check and timers.set are one synchronous step.
         if (undoEpoch !== epochAtLog || signOutEpoch !== signOutAtLog) return;
-        timers.set(userId, askLater('expenses_logged_10', EXPENSE_REVIEW_DELAY_MS, userId, {
+        timers.set(userId, askLater(trigger, EXPENSE_REVIEW_DELAY_MS, userId, {
             cancelled: () => undoEpoch !== epochAtLog,
             // Free the slot whether or not the ask runs (a skipped fire leaves
             // the asked flag unset, so a later log schedules again).
             onTimer: () => { timers.delete(userId); },
-            onOutcome: async (outcome) => {
-                if (SPENT_OUTCOMES.has(outcome)) await AsyncStorage.setItem(`${EXPENSE_ASKED_KEY}:${userId}`, '1');
+            onOutcome: async (outcome, asked) => {
+                if (outcome === 'too_new') pendingTriedThisSession.add(userId);
+                // Only the 10th-expense moment spends the expense flag; a pending win has its own slot.
+                if (asked === 'expenses_logged_10' && SPENT_OUTCOMES.has(outcome)) {
+                    await AsyncStorage.setItem(`${EXPENSE_ASKED_KEY}:${userId}`, '1');
+                }
             },
         }));
     });
@@ -206,5 +245,14 @@ export function undoExpenseLoggedForReview(userId: string | null | undefined): v
  */
 export function noteSplitPaidBackForReview(userId: string | null | undefined): void {
     if (!userId) return;
-    askLater('first_split_paid_back', SPLIT_PAID_BACK_REVIEW_DELAY_MS, userId);
+    askLater(
+        async () => {
+            // A win held back as too_new is this event's to ask (once per session); else the split win itself.
+            const pending = pendingTriedThisSession.has(userId) ? null : await pendingWinFor(userId);
+            return pending ?? 'first_split_paid_back';
+        },
+        SPLIT_PAID_BACK_REVIEW_DELAY_MS,
+        userId,
+        { onOutcome: async (outcome) => { if (outcome === 'too_new') pendingTriedThisSession.add(userId); } },
+    );
 }

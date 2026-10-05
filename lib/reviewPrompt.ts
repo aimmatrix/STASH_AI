@@ -36,9 +36,14 @@ const SEEN_TRIGGERS_KEY = '@stashai:review_seen_triggers';
 const RECENT_ERROR_KEY = '@stashai:review_recent_error_at';
 
 // A WIN trigger that was skipped only because the user was too new, as JSON
-// {trigger, userId}: it is replayed for that account only. Retried from
-// app/_layout.tsx on a later launch; every other skip is an intentional no.
+// {trigger, userId, at}: it is replayed for that account only, and only after the NEXT
+// qualifying success event (a logged expense or a split paid back: lib/reviewMoments asks
+// for it with the same post-toast delay). It is never replayed from an app launch: a sheet
+// that appears while the user is just opening the app has no win behind it. It expires
+// PENDING_MAX_AGE_MS after the win (one slot, so one ask per pending win); every other
+// skip is an intentional no.
 const PENDING_KEY = '@stashai:review_pending_trigger';
+export const PENDING_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 
 // Win moments only need 2 distinct active days: the user just got something
 // good out of the app. streak_7d is a passive ask, so it keeps the default.
@@ -110,18 +115,21 @@ export async function noteRecentError(): Promise<void> {
 }
 
 /**
- * The win trigger waiting for THIS account to be settled, if any. A pending
- * trigger stored for another account (or a malformed value) is cleared.
- * Never throws.
+ * The win trigger waiting for THIS account to be settled, if any and still fresh (at most
+ * PENDING_MAX_AGE_MS old). A pending trigger stored for another account, an expired one, one
+ * with no timestamp, or a malformed value is cleared. Never throws.
  */
 export async function getPendingReviewTrigger(userId: string | null | undefined): Promise<ReviewTrigger | null> {
     try {
         const raw = await AsyncStorage.getItem(PENDING_KEY);
         if (!raw) return null;
-        let parsed: { trigger?: unknown; userId?: unknown } | null = null;
+        let parsed: { trigger?: unknown; userId?: unknown; at?: unknown } | null = null;
         try { parsed = JSON.parse(raw); } catch { parsed = null; }
         const trigger = parsed?.trigger as ReviewTrigger | undefined;
-        if (trigger && WIN_TRIGGERS.has(trigger) && !!userId && parsed?.userId === userId) return trigger;
+        const at = Number(parsed?.at);
+        const now = Date.now();
+        const fresh = Number.isFinite(at) && at > 0 && at <= now + 60_000 && now - at <= PENDING_MAX_AGE_MS;
+        if (trigger && WIN_TRIGGERS.has(trigger) && !!userId && parsed?.userId === userId && fresh) return trigger;
         await AsyncStorage.removeItem(PENDING_KEY);
         return null;
     } catch {
@@ -147,7 +155,15 @@ export async function maybeRequestReview(trigger: ReviewTrigger): Promise<'asked
         // (asked or an intentional no) settles the pending slot for this trigger.
         try {
             if (outcome === 'too_new' && WIN_TRIGGERS.has(trigger)) {
-                await AsyncStorage.setItem(PENDING_KEY, JSON.stringify({ trigger, userId: await getActiveAccountId() }));
+                const owner = await getActiveAccountId();
+                // The same win skipped again keeps its ORIGINAL timestamp, so retrying never extends its life.
+                let at = Date.now();
+                try {
+                    const prevRaw = await AsyncStorage.getItem(PENDING_KEY);
+                    const prev = prevRaw ? JSON.parse(prevRaw) : null;
+                    if (prev?.trigger === trigger && prev?.userId === owner && Number.isFinite(Number(prev?.at)) && Number(prev.at) > 0) at = Number(prev.at);
+                } catch { /* a malformed previous value is simply replaced */ }
+                await AsyncStorage.setItem(PENDING_KEY, JSON.stringify({ trigger, userId: owner, at }));
             } else {
                 const raw = await AsyncStorage.getItem(PENDING_KEY);
                 let pendingTrigger: unknown = null;
