@@ -77,3 +77,31 @@ export function paidFirstMonthIntro(
     if (!product.priceString) return null;
     return { introPriceString: intro.priceString, regularPriceString: product.priceString };
 }
+
+/**
+ * The intro price a banner outside the paywall may advertise ("Keep Pro from £3.99").
+ *
+ * Only a paid first month this user is CONFIRMED eligible for counts: `eligible` is
+ * the set lib/trialEligibility.eligibleTrialProducts built from the store's own answer
+ * (on iOS the SDK's eligibility check, on Android the offer Play selected for this
+ * account), and it is empty while that is unknown. A package with an intro price the
+ * user already used, or whose eligibility could not be read, advertises nothing, so
+ * the banner falls back to plain "Keep Pro" rather than promise a price the paywall
+ * will not charge. Free trials are never a "price to start". With several confirmed
+ * packages the cheapest wins (first one when a price is not comparable).
+ */
+export function confirmedPaidIntroPriceString(
+    packages: ReadonlyArray<IntroPackageLike | PurchasesPackage> | null | undefined,
+    eligible: ReadonlySet<string> | null | undefined,
+): string | null {
+    if (!packages?.length || !eligible || eligible.size === 0) return null;
+    let best: { priceString: string; price: number } | null = null;
+    for (const pkg of packages) {
+        const intro = paidFirstMonthIntro(pkg, eligible as Set<string>);
+        if (!intro) continue;
+        const raw = (pkg as IntroPackageLike).product.introPrice?.price;
+        const price = typeof raw === 'number' && Number.isFinite(raw) ? raw : Number.POSITIVE_INFINITY;
+        if (!best || price < best.price) best = { priceString: intro.introPriceString, price };
+    }
+    return best?.priceString ?? null;
+}
