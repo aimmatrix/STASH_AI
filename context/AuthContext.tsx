@@ -24,6 +24,7 @@ import { resetSolonCharacterStore } from '../hooks/useSolonCharacter';
 import { invalidate as invalidateSWRCache } from '../lib/cache/persistentCache';
 import { clearWidgetSnapshot } from '../lib/widgetSnapshot';
 import { clearStrategicAuditStorage } from '../lib/auditStorage';
+import { clearAllStatementScanData } from '../lib/statementScanStore';
 import { resetWebAuditSessionState } from '../lib/webAudit';
 import { hasSignedInBefore, markSignedIn } from '../lib/deviceHistory';
 import { decideAuthRoute, isAlreadyAt, type AnonLanding } from '../lib/authRoute';
@@ -495,6 +496,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                     // Audit, its free audit and its last health score must not
                     // outlive it on a shared device.
                     void clearStrategicAuditStorage();
+                    // Same for the saved Money Scan (its itemised transactions
+                    // and counted-scan ids): never inherited by the next account.
+                    void clearAllStatementScanData();
                 }
 
                 // New Google/Apple users sign in through the shared OAuth methods,
@@ -734,6 +738,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         clearDraft().catch(() => {});
         clearPlanDraft().catch(() => {});
         clearPlanHome().catch(() => {});
+        clearAllStatementScanData().catch(() => {});
         // The next account on this device must get its own referral attempt.
         resetReferralSessionState();
         await logOutRevenueCat();
