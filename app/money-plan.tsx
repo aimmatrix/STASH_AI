@@ -22,7 +22,7 @@ import { accent, border, moneyFont, radius, surface, text, type } from '../const
 import { fillTokens, translateUiString as tr } from '../lib/i18n/translationStore';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { fetchPlannedCashflows, savePlannedCashflow } from '../lib/plannedCashflowStore';
-import { planDate, type PlannedCashflow } from '../lib/plannedCashflows';
+import { confirmedOriginKey, planDate, type PlannedCashflow } from '../lib/plannedCashflows';
 import { supabase } from '../lib/supabase';
 import { toRunwayDate } from '../lib/runway';
 
@@ -99,7 +99,9 @@ export default function MoneyPlanScreen() {
             const source: PlannedCashflow['source'] = draft.direction === 'income' ? 'student_finance' : 'rent';
             const existing = draft.id ? rows.find(r => r.id === draft.id) : undefined;
             const keepMatch = existing?.status === 'recorded' && existing.direction === draft.direction;
-            await savePlannedCashflow(user.id, { ...(existing ?? {}), id: draft.id, label: draft.label.trim(), direction: draft.direction, source: existing && existing.direction === draft.direction ? existing.source : source, amount, currency_code: currencyCode, due_date: toIso(draft.due), status: keepMatch ? 'recorded' : 'planned', transaction_id: keepMatch ? existing.transaction_id : null });
+            await savePlannedCashflow(user.id, { ...(existing ?? {}), id: draft.id, label: draft.label.trim(), direction: draft.direction, source: existing && existing.direction === draft.direction ? existing.source : source, amount, currency_code: currencyCode, due_date: toIso(draft.due), status: keepMatch ? 'recorded' : 'planned', transaction_id: keepMatch ? existing.transaction_id : null,
+                // Saving what the person typed confirms it: an onboarding estimate becomes an ordinary dated commitment.
+                origin_key: existing ? confirmedOriginKey(existing) : undefined });
             setDraft(null); await load();
         } catch { Alert.alert(tr('Not saved'), tr('Your date was not saved. Please try again.')); }
         finally { setBusy(false); }

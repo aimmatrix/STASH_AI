@@ -13,7 +13,7 @@ export interface BillSchedule {
 export function reserveBills(schedule: BillSchedule, currency: string, end: Date, now = new Date(), txns: RunwayTxn[] = []) {
     const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const yesterday = new Date(today); yesterday.setDate(yesterday.getDate() - 1);
-    const obligations = [...schedule.obligations, ...plannedObligations(schedule.planned, currency)].map(o => {
+    const obligations = [...schedule.obligations, ...plannedObligations(schedule.planned, currency, now)].map(o => {
         const due = parseForecastDate(o.next_due_date);
         return o.frequency === 'once' && due && due < today
             ? { ...o, next_due_date: localDate(today) } : o;

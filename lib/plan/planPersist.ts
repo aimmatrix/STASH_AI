@@ -24,9 +24,9 @@ import { currencyCodeField, rememberWalletCurrency } from '../walletCurrency';
 import type { PlanDraft } from '../../components/onboarding/plan/types';
 import { categoryBudgetTotal, categoryTrackingLimits, isStarterAmounts, suggestCategoryBudget } from './planBudgetBuilder';
 import { computePlan, daysBetweenIso } from './planMath';
-import { planDate } from '../plannedCashflows';
+import { ESTIMATE_ORIGIN_PREFIX, planDate } from '../plannedCashflows';
 import { savePlanHomeToServer } from './planRecovery';
-import { swipeCategoryBudget } from './swipeCards';
+import { isSwipeRow, swipeCategoryBudget } from './swipeCards';
 import { habitCategoryBudget, habitCount, habitRows, isHabitDraft, syncHabitPayments } from './swipeV3';
 import { MAX_PLAN_SPENDS, isValidPlanSpend, spendMinorFactor, spendsTotal } from './planSpend';
 import { STATEMENT_SCAN_SOURCE } from '../transactionSource';
@@ -217,17 +217,24 @@ export async function savePlan(
         // Save dated commitments without inventing a monthly recurrence. The
         // stable origin key makes retries safe, including same-name instalments.
         const accepted = draft.paymentsMode === 'added' ? draft.payments : [];
-        const rows = accepted.map(p => ({
-            user_id: userId,
-            origin_key: `weekly-plan:${p.id}`,
-            label: p.name.trim(),
-            amount: p.amount,
-            currency_code: draft.currencyCode,
-            direction: 'expense',
-            source: p.kind,
-            due_date: p.due,
-            status: 'planned',
-        }));
+        const rows = accepted.map(p => {
+            // The six-habit flow never asks a due day, so its rows are ESTIMATES for this plan
+            // window: dated at the payday, which is when the window ends, and marked as estimates
+            // so every reader stops reserving them after that date (lib/plannedCashflows). A
+            // statement row, or anything typed, is a dated commitment and stays one.
+            const estimate = isHabitDraft(draft) && isSwipeRow(p);
+            return {
+                user_id: userId,
+                origin_key: `${estimate ? ESTIMATE_ORIGIN_PREFIX : 'weekly-plan:'}${p.id}`,
+                label: p.name.trim(),
+                amount: p.amount,
+                currency_code: draft.currencyCode,
+                direction: 'expense',
+                source: p.kind,
+                due_date: estimate ? draft.endDate : p.due,
+                status: 'planned',
+            };
+        });
         if (rows.length) {
             const { error } = await supabase.from('planned_cashflows')
                 .upsert(rows, { onConflict: 'user_id,origin_key' });

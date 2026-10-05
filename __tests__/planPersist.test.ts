@@ -709,7 +709,8 @@ describe('six-habit plan persistence', () => {
     it('derives subscription and bill estimates and spending budgets at save', async () => {
         expect(await savePlan('user-v3', v3(), { today: TODAY })).toBe(true);
         expect(mockState.savedPayments).toHaveLength(3);
-        expect(mockState.savedPayments.some(row => row.origin_key === 'weekly-plan:swipe-subscriptions-0')).toBe(true);
+        // An estimate says so in its key (nothing asked a due day), and is dated at the payday that ends the window.
+        expect(mockState.savedPayments.some(row => row.origin_key === 'weekly-plan:estimate:swipe-subscriptions-0')).toBe(true);
         expect(mockState.savedCategories.find(row => row.category_name === 'Food')?.monthly_limit).toBe(134);
         expect(calls.at(-1)).toBe('profiles:update');
         expect(calls).not.toContain('profiles:upsert');
