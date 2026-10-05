@@ -53,11 +53,32 @@ export function habitWindowMonths(start: string, end: string): string[] {
 }
 
 /**
- * How many times a monthly payment can fall inside the plan window (today and the
- * payday both included), for the worst due day of the month. The cards never ask
- * the day, so the plan reserves what could really be owed and never less: for
- * every day 1-31 (clamped to short months) it counts the due dates inside the
- * window and keeps the largest count. Never below one.
+ * The calendar months that hold at least one day of the plan window (today
+ * excluded, the payday included): the months a due date can fall in. Always at
+ * least the start month.
+ */
+export function habitDueMonths(start: string, end: string): string[] {
+    if (!(end > start)) return [start.slice(0, 7)];
+    const from = addDaysIso(start, 1);
+    return habitWindowMonths(start, end).filter(month => {
+        const [year, monthNumber] = month.split('-').map(Number);
+        const first = `${month}-01`;
+        const last = `${month}-${pad2(lastDayOfMonth(year, monthNumber))}`;
+        return (first > from ? first : from) <= (last < end ? last : end);
+    });
+}
+
+/**
+ * How many times a monthly payment can fall inside the plan window, for the worst
+ * due day of the month. The window is half-open: today is out (the balance the
+ * person typed is "in your bank right now", so a payment due today has normally
+ * already left it) and the payday is in (computePlan reserves everything due up to
+ * the payday). The cards never ask the day, so the plan reserves what could really
+ * be owed and never less: for every day 1-31 (clamped to short months) it counts
+ * the due dates inside the window and keeps the largest count.
+ *
+ * A payday that is not after today is the one-day period computePlan also treats it
+ * as, and reserves one payment: never fewer than one.
  *
  * This is NOT the number of calendar months the window touches. A pay cycle of
  * 25 Oct to 23 Nov touches two months but holds at most one due date of any
@@ -73,7 +94,7 @@ export function habitPaymentCount(start: string, end: string): number {
         for (const month of months) {
             const [year, monthNumber] = month.split('-').map(Number);
             const due = `${month}-${pad2(Math.min(day, lastDayOfMonth(year, monthNumber)))}`;
-            if (due >= start && due <= end) inside++;
+            if (due > start && due <= end) inside++;
         }
         most = Math.max(most, inside);
     }
@@ -107,16 +128,17 @@ export function habitRows(draft: PlanDraft, today: string): HabitRow[] {
 }
 
 /** No due dates are invented as user-confirmed dates. These are labelled estimates:
- * habitPaymentCount of them per payment card, each dated at the end of its calendar
- * month (capped at the selected payday). Statement evidence lowers the estimate in
- * its own calendar month, and the estimates sit in those months first so a payment
- * the statement shows is not counted again; it is never used to project another
+ * habitPaymentCount of them per payment card, each dated at the end of a calendar
+ * month a due date can fall in (capped at the selected payday). Statement evidence
+ * of the same kind of payment lowers the estimate in its own
+ * calendar month, and the estimates sit in those months first so a payment the
+ * statement shows is not counted again; it is never used to project another
  * payment. Legacy anchored drafts use the port. */
 export function syncHabitPayments(draft: PlanDraft, today: string): PlanPayment[] {
     const start = draft.swipeStartDate ?? today;
     const base = withoutSwipeRows(draft.payments);
     const rows = [...base];
-    const months = habitWindowMonths(start, draft.endDate);
+    const months = habitDueMonths(start, draft.endDate);
     for (const row of habitRows(draft, today)) {
         if (row.card.kind !== 'payment' || row.unit === null) continue;
         const evidence = base.filter(p => p.source === 'statement' && p.kind === row.card.paymentKind && p.due >= start && p.due <= draft.endDate);

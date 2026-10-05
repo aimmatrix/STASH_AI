@@ -2,8 +2,10 @@
  * How many monthly payments the swipe (six-habit) plan reserves for a rent, bills
  * or subscriptions "yes" when it never asks the day of the month.
  *
- * It reserves the most that could really fall inside the plan window (today and
- * the payday both inside) for ANY due day, never fewer. That is not days/31
+ * It reserves the most that could really fall inside the plan window for ANY due
+ * day, never fewer. The window is (today, payday]: a payment due today has already
+ * left the balance typed as "in your bank right now", and the payday itself is
+ * reserved (computePlan reserves everything due up to it). That is not days/31
  * (30 Jan to 1 Mar holds two due dates of a bill due on the 31st) and it is not
  * the number of calendar months the window touches (25 Oct to 23 Nov touches two
  * months but holds at most ONE due date of any monthly bill: counting both would
@@ -17,18 +19,18 @@ import type { PlanDraft, PlanPayment } from '../components/onboarding/plan/types
 import { emptyDraft } from '../lib/plan/planDraft';
 import { addDaysIso, computePlan } from '../lib/plan/planMath';
 import { datesForwardFrom } from '../lib/plan/swipeCards';
-import { HABIT_CARDS, habitPaymentCount, habitRows, habitWindowMonths, syncHabitPayments } from '../lib/plan/swipeV3';
+import { HABIT_CARDS, habitDueMonths, habitPaymentCount, habitRows, habitWindowMonths, syncHabitPayments } from '../lib/plan/swipeV3';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const lastDay = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).getUTCDate();
 
-/** The due dates of a bill due on day `day` of every month (clamped in short months) inside [start, end]. */
+/** The due dates of a bill due on day `day` of every month (clamped in short months) inside (start, end]. */
 function occurrences(day: number, start: string, end: string): string[] {
     const out: string[] = [];
     for (const month of habitWindowMonths(start, end)) {
         const [y, m] = month.split('-').map(Number);
         const due = `${month}-${pad(Math.min(day, lastDay(y, m)))}`;
-        if (due >= start && due <= end) out.push(due);
+        if (due > start && due <= end) out.push(due);
     }
     return out;
 }
@@ -38,13 +40,16 @@ const worstCase = (start: string, end: string) =>
 const WINDOWS: [string, string, number, string][] = [
     // start, end, reserved payments, why
     ['2026-10-25', '2026-11-23', 1, 'a month-long pay cycle across a month boundary (and the UK clock change): one rent'],
+    ['2026-10-03', '2026-11-03', 1, 'onboarding on payday: the rent due today has already left the balance, the next is reserved'],
+    ['2026-01-01', '2026-02-01', 1, '1 Jan to 1 Feb: today is out, so the 1st is reserved once'],
     ['2026-01-30', '2026-03-01', 2, 'the 31st (clamped to 28 Feb) falls twice in 30 days'],
     ['2027-02-28', '2027-03-27', 1, '28 Feb to 27 Mar, non-leap year'],
     ['2028-02-28', '2028-03-27', 1, '28 Feb to 27 Mar, leap year'],
     ['2026-10-03', '2026-10-30', 1, 'wholly inside one month'],
     ['2026-10-03', '2026-12-20', 3, 'spanning three months'],
     ['2026-10-05', '2026-11-02', 1, 'the default 28-day plan'],
-    ['2026-10-03', '2026-10-03', 1, 'same-day payday is never fewer than one'],
+    ['2026-10-31', '2026-11-30', 1, 'starting on the last day of a month: only November can hold a due date'],
+    ['2026-10-03', '2026-10-03', 1, 'a payday that is not after today is the one-day period computePlan uses: one payment, never fewer'],
 ];
 
 describe('habitPaymentCount', () => {
@@ -61,7 +66,7 @@ describe('habitPaymentCount', () => {
                 expect({ start, end, count }).toEqual({ start, end, count: worstCase(start, end) });
                 // Never fewer than any due day really has, never more than one per calendar month.
                 for (let day = 1; day <= 31; day++) expect(occurrences(day, start, end).length).toBeLessThanOrEqual(count);
-                expect(count).toBeLessThanOrEqual(habitWindowMonths(start, end).length);
+                expect(count).toBeLessThanOrEqual(habitDueMonths(start, end).length);
                 expect(count).toBeGreaterThanOrEqual(1);
             }
         }
@@ -72,6 +77,13 @@ describe('habitPaymentCount', () => {
         expect(habitWindowMonths('2026-12-20', '2027-02-02')).toEqual(['2026-12', '2027-01', '2027-02']);
         expect(habitWindowMonths('2026-10-03', '2026-10-30')).toEqual(['2026-10']);
         expect(habitWindowMonths('2026-10-03', '2026-10-01')).toEqual(['2026-10']);
+    });
+
+    it('lists the months a due date can fall in: today is out, the payday is in', () => {
+        expect(habitDueMonths('2026-10-31', '2026-11-30')).toEqual(['2026-11']);
+        expect(habitDueMonths('2026-10-30', '2026-11-30')).toEqual(['2026-10', '2026-11']);
+        expect(habitDueMonths('2026-10-25', '2026-11-01')).toEqual(['2026-10', '2026-11']);
+        expect(habitDueMonths('2026-10-25', '2026-10-25')).toEqual(['2026-10']);
     });
 });
 
@@ -90,7 +102,8 @@ describe('the reserved rows', () => {
         const rows = syncHabitPayments(rentOnly(start, end), start).filter(p => p.id.startsWith('swipe-rent'));
         expect(rows).toHaveLength(count);
         for (const row of rows) {
-            expect(row.due >= start && row.due <= end).toBe(true);
+            // Inside (today, payday], except the one-day minimum of a payday that is not after today.
+            expect(row.due <= end && (end <= start || row.due > start)).toBe(true);
             expect(row.amount).toBe(700);
         }
         expect(new Set(rows.map(row => row.due.slice(0, 7))).size).toBe(count);
@@ -122,7 +135,7 @@ describe('the swipe flow reserves the same as the equivalent answers given to th
         const perDay = Array.from({ length: 31 }, (_, i) => {
             const dates = occurrences(i + 1, start, end);
             // The same dates the swipe flow's earlier five-card version steps through from a first due date.
-            if (dates[0]) expect(datesForwardFrom(dates[0], end).filter(due => due >= start)).toEqual(dates);
+            if (dates[0]) expect(datesForwardFrom(dates[0], end).filter(due => due > start)).toEqual(dates);
             return reserve(questions(start, end, dates), start, questions(start, end, dates).payments);
         });
         for (const questionsReserve of perDay) expect(swipe).toBeGreaterThanOrEqual(questionsReserve);
