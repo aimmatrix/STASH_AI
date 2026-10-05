@@ -478,7 +478,7 @@ export async function shareInvite(
   const { webLink } = buildAddFriendLinks(shareUsername, code);
 
   const lead = translateUiString(
-    'Save money together on Stash AI — invite a friend to a shared goal and they get a free week of Pro. \u{1F91D}',
+    'Save money together on Stash AI — join me in a shared goal. 🤝',
   );
   const title = translateUiString('Invite a friend to Stash AI');
   const codeLine = code
@@ -527,7 +527,7 @@ export async function shareSummerInvite(): Promise<void> {
 
   const { webLink } = buildAddFriendLinks(username, code);
   const lead = translateUiString(
-    "I'm doing the Stash AI Summer Challenge — daily challenges on a budget, real prizes. Join me and get a free week of Pro. ☀️",
+    "I'm doing the Stash AI Summer Challenge — daily challenges on a budget, real prizes. Join me. ☀️",
   );
   const title = translateUiString('Join the Stash AI Summer Challenge');
   const codeLine = code
@@ -572,7 +572,7 @@ export async function shareGiveawayInvite(): Promise<void> {
 
   const { webLink } = buildAddFriendLinks(username, code);
   const lead = translateUiString(
-    "I'm in the Stash AI back-to-school giveaway — a MacBook Neo, and every day you log a spend is a ticket. Join with my link and get a free week of Pro. 🎒",
+    "I'm in the Stash AI back-to-school giveaway — a MacBook Neo, and every day you log a spend is a ticket. Join with my link. 🎒",
   );
   const title = translateUiString('Join the Stash AI MacBook Neo giveaway');
   const codeLine = code

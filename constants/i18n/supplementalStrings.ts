@@ -9,6 +9,11 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    "Save money together on Stash AI — join me in a shared goal. 🤝": "وفّر المال معي على Stash AI — انضم إليّ في هدف مشترك. 🤝",
+    "I'm doing the Stash AI Summer Challenge — daily challenges on a budget, real prizes. Join me. ☀️": "أشارك في تحدي الصيف من Stash AI — تحديات يومية بميزانية محدودة وجوائز حقيقية. انضم إليّ. ☀️",
+    "I'm in the Stash AI back-to-school giveaway — a MacBook Neo, and every day you log a spend is a ticket. Join with my link. 🎒": "أشارك في سحب العودة إلى الدراسة من Stash AI — جهاز MacBook Neo، وكل يوم تسجّل فيه مصروفًا يمنحك فرصة. انضم عبر رابطي. 🎒",
+    "Invite a friend. See referral rewards and eligibility in the app.": "ادعُ صديقًا. اطّلع على مكافآت الدعوة وشروط الأهلية في التطبيق.",
+
     "Save towards a goal together. See referral rewards and eligibility in the app.": "ادّخروا معًا لتحقيق هدف. اطّلع على مكافآت الدعوة وشروط الأهلية في التطبيق.",
     "Create an account to keep your plan.": "أنشئ حسابًا للاحتفاظ بخطتك.",
     "Pro trial active": "تجربة Pro نشطة",
@@ -3314,6 +3319,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "أنت مدين بمبلغ {amount}",
   },
   "de": {
+    "Save money together on Stash AI — join me in a shared goal. 🤝": "Spare mit mir auf Stash AI — mach bei einem gemeinsamen Ziel mit. 🤝",
+    "I'm doing the Stash AI Summer Challenge — daily challenges on a budget, real prizes. Join me. ☀️": "Ich mache bei der Stash AI Summer Challenge mit — tägliche Challenges mit kleinem Budget und echten Preisen. Mach mit. ☀️",
+    "I'm in the Stash AI back-to-school giveaway — a MacBook Neo, and every day you log a spend is a ticket. Join with my link. 🎒": "Ich mache beim Stash AI Back-to-School-Gewinnspiel mit — ein MacBook Neo, und jeder Tag mit einer erfassten Ausgabe zählt als Los. Mach über meinen Link mit. 🎒",
+    "Invite a friend. See referral rewards and eligibility in the app.": "Lade einen Freund ein. Prämien und Teilnahmebedingungen findest du in der App.",
+
     "Save towards a goal together. See referral rewards and eligibility in the app.": "Spart gemeinsam auf ein Ziel. Prämien und Teilnahmebedingungen für Einladungen findest du in der App.",
     "Create an account to keep your plan.": "Erstelle ein Konto, um deinen Plan zu speichern.",
     "Pro trial active": "Pro-Testphase aktiv",
@@ -6624,6 +6634,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Du schuldest {amount}",
   },
   "fr": {
+    "Save money together on Stash AI — join me in a shared goal. 🤝": "Épargne avec moi sur Stash AI — rejoins un objectif commun. 🤝",
+    "I'm doing the Stash AI Summer Challenge — daily challenges on a budget, real prizes. Join me. ☀️": "Je participe au défi d’été Stash AI — des défis quotidiens avec un petit budget et de vrais prix. Rejoins-moi. ☀️",
+    "I'm in the Stash AI back-to-school giveaway — a MacBook Neo, and every day you log a spend is a ticket. Join with my link. 🎒": "Je participe au concours de rentrée Stash AI — un MacBook Neo, et chaque jour où tu notes une dépense te donne une chance. Rejoins-moi avec mon lien. 🎒",
+    "Invite a friend. See referral rewards and eligibility in the app.": "Invite un ami. Consulte les récompenses de parrainage et les conditions dans l’app.",
+
     "Save towards a goal together. See referral rewards and eligibility in the app.": "Épargne avec un ami pour un objectif commun. Consulte les récompenses de parrainage et les conditions dans l’app.",
     "Create an account to keep your plan.": "Crée un compte pour conserver ton plan.",
     "Pro trial active": "Essai Pro actif",
@@ -9935,6 +9950,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Tu dois {amount}",
   },
   "es": {
+    "Save money together on Stash AI — join me in a shared goal. 🤝": "Ahorra conmigo en Stash AI — únete a una meta compartida. 🤝",
+    "I'm doing the Stash AI Summer Challenge — daily challenges on a budget, real prizes. Join me. ☀️": "Participo en el reto de verano de Stash AI — retos diarios con presupuesto limitado y premios reales. Únete. ☀️",
+    "I'm in the Stash AI back-to-school giveaway — a MacBook Neo, and every day you log a spend is a ticket. Join with my link. 🎒": "Participo en el sorteo de vuelta a clases de Stash AI — un MacBook Neo, y cada día que registras un gasto es una participación. Únete con mi enlace. 🎒",
+    "Invite a friend. See referral rewards and eligibility in the app.": "Invita a un amigo. Consulta las recompensas por invitación y los requisitos en la app.",
+
     "Save towards a goal together. See referral rewards and eligibility in the app.": "Ahorra con un amigo para una meta. Consulta las recompensas por invitación y los requisitos en la app.",
     "Create an account to keep your plan.": "Crea una cuenta para guardar tu plan.",
     "Pro trial active": "Prueba de Pro activa",
@@ -13246,6 +13266,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Debes {amount}",
   },
   "it": {
+    "Save money together on Stash AI — join me in a shared goal. 🤝": "Risparmia con me su Stash AI — unisciti a un obiettivo condiviso. 🤝",
+    "I'm doing the Stash AI Summer Challenge — daily challenges on a budget, real prizes. Join me. ☀️": "Partecipo alla sfida estiva di Stash AI — sfide quotidiane con un budget e premi veri. Unisciti a me. ☀️",
+    "I'm in the Stash AI back-to-school giveaway — a MacBook Neo, and every day you log a spend is a ticket. Join with my link. 🎒": "Partecipo al concorso di ritorno a scuola di Stash AI — un MacBook Neo, e ogni giorno in cui registri una spesa vale una partecipazione. Unisciti con il mio link. 🎒",
+    "Invite a friend. See referral rewards and eligibility in the app.": "Invita un amico. Consulta premi e requisiti degli inviti nell’app.",
+
     "Save towards a goal together. See referral rewards and eligibility in the app.": "Risparmia con un amico per un obiettivo. Consulta premi e requisiti degli inviti nell’app.",
     "Create an account to keep your plan.": "Crea un account per salvare il tuo piano.",
     "Pro trial active": "Prova Pro attiva",
@@ -16556,6 +16581,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Devi {amount}",
   },
   "nl": {
+    "Save money together on Stash AI — join me in a shared goal. 🤝": "Spaar met mij op Stash AI — doe mee aan een gedeeld doel. 🤝",
+    "I'm doing the Stash AI Summer Challenge — daily challenges on a budget, real prizes. Join me. ☀️": "Ik doe mee aan de Stash AI Summer Challenge — dagelijkse uitdagingen met een budget en echte prijzen. Doe mee. ☀️",
+    "I'm in the Stash AI back-to-school giveaway — a MacBook Neo, and every day you log a spend is a ticket. Join with my link. 🎒": "Ik doe mee aan de Stash AI back-to-school-winactie — een MacBook Neo, en elke dag waarop je een uitgave vastlegt telt als een lot. Doe mee via mijn link. 🎒",
+    "Invite a friend. See referral rewards and eligibility in the app.": "Nodig een vriend uit. Bekijk de beloningen en voorwaarden voor uitnodigingen in de app.",
+
     "Save towards a goal together. See referral rewards and eligibility in the app.": "Spaar samen voor een doel. Bekijk de beloningen en voorwaarden voor uitnodigingen in de app.",
     "Create an account to keep your plan.": "Maak een account om je plan te bewaren.",
     "Pro trial active": "Pro-proefperiode actief",
@@ -19867,6 +19897,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Je moet {amount} betalen",
   },
   "tr": {
+    "Save money together on Stash AI — join me in a shared goal. 🤝": "Stash AI’da benimle para biriktir — ortak bir hedefe katıl. 🤝",
+    "I'm doing the Stash AI Summer Challenge — daily challenges on a budget, real prizes. Join me. ☀️": "Stash AI Yaz Mücadelesi’ne katılıyorum — bütçeli günlük görevler, gerçek ödüller. Bana katıl. ☀️",
+    "I'm in the Stash AI back-to-school giveaway — a MacBook Neo, and every day you log a spend is a ticket. Join with my link. 🎒": "Stash AI okula dönüş çekilişindeyim — bir MacBook Neo ve harcama kaydettiğin her gün bir bilet. Bağlantımla katıl. 🎒",
+    "Invite a friend. See referral rewards and eligibility in the app.": "Bir arkadaşını davet et. Davet ödüllerini ve uygunluk koşullarını uygulamada gör.",
+
     "Save towards a goal together. See referral rewards and eligibility in the app.": "Bir hedef için birlikte biriktir. Davet ödüllerini ve uygunluk koşullarını uygulamada gör.",
     "Create an account to keep your plan.": "Planını kaydetmek için bir hesap oluştur.",
     "Pro trial active": "Pro denemesi etkin",

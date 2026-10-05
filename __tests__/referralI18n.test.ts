@@ -31,3 +31,17 @@ it.each(SUPPORTED_LANGUAGE_CODES.filter(c => c !== 'en'))('translates the honest
     expect(getAutoTranslations(lang)?.[key]).toBeTruthy();
     expect(getAutoTranslations(lang)?.[key]).not.toBe(key);
 });
+
+it('outgoing referral and campaign shares do not promise a store trial', () => {
+    const shareSource = fs.readFileSync(path.join(__dirname, '../lib/referral.ts'), 'utf8');
+    expect(shareSource.slice(shareSource.indexOf('export async function shareInvite'))).not.toMatch(/get a free week|gets? a free week/);
+    expect(fs.readFileSync(path.join(__dirname, '../app/profile/referrals.tsx'), 'utf8')).not.toMatch(/gets a free week/);
+});
+
+it.each(SUPPORTED_LANGUAGE_CODES.filter(c => c !== 'en'))('translates eligibility-neutral shares in %s', lang => {
+    const keys = ["Save money together on Stash AI — join me in a shared goal. 🤝", "I'm doing the Stash AI Summer Challenge — daily challenges on a budget, real prizes. Join me. ☀️", "I'm in the Stash AI back-to-school giveaway — a MacBook Neo, and every day you log a spend is a ticket. Join with my link. 🎒", "Invite a friend. See referral rewards and eligibility in the app."];
+    for (const key of keys) {
+        expect(getAutoTranslations(lang)?.[key]).toBeTruthy();
+        expect(getAutoTranslations(lang)?.[key]).not.toBe(key);
+    }
+});
