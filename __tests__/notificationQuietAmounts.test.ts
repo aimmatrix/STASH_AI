@@ -29,6 +29,7 @@ jest.mock('../lib/supabase', () => ({ supabase: { auth: { getSession: jest.fn() 
 
 import * as Notifications from 'expo-notifications';
 import {
+    scheduleTrialEndingReminder,
     scheduleBankTransactionNotification,
     scheduleGoalReachedNotification,
     schedulePaydayNotification,
@@ -95,5 +96,18 @@ describe('amount-bearing notifications need full permission', () => {
         expect(mockWeekly).not.toHaveBeenCalled();
         const call = schedule.mock.calls.find((c) => String(c[0]?.content?.body ?? '').includes('weekly money check-in'));
         expect(call).toBeDefined();
+    });
+});
+
+describe('confirmed Pro trial reminders', () => {
+    it.each([null, 0, -1, 1, 2, NaN])('never invents a trial-ending reminder for %s days', async trialDays => {
+        getPerms.mockResolvedValue(FULL);
+        await scheduleTrialEndingReminder({ trialDays });
+        expect(schedule).not.toHaveBeenCalled();
+    });
+    it('keeps the reminder for a confirmed seven-day trial', async () => {
+        getPerms.mockResolvedValue(FULL);
+        await scheduleTrialEndingReminder({ trialDays: 7 });
+        expect(schedule).toHaveBeenCalledTimes(1);
     });
 });

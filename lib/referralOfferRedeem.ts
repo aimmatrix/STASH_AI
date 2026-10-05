@@ -73,7 +73,7 @@ export const REDEEM_CHECK_SCHEDULE_MS = [0, 3000, 8000, 15000, 30000, 60000];
  * the schedule ends. Returns a cancel function; call it on unmount or before
  * starting a new watch.
  */
-export function watchOfferCodeRedemption(onFound?: () => void, userId?: string): () => void {
+export function watchOfferCodeRedemption(onFound?: () => void, userId?: string, onExhausted?: () => void): () => void {
     let stopped = false;
     let inFlight = false;
     const timers: ReturnType<typeof setTimeout>[] = [];
@@ -95,6 +95,11 @@ export function watchOfferCodeRedemption(onFound?: () => void, userId?: string):
             inFlight = false;
         }
     };
+    timers.push(setTimeout(() => {
+        if (stopped) return;
+        stop();
+        onExhausted?.();
+    }, 75000));
     for (const ms of REDEEM_CHECK_SCHEDULE_MS) timers.push(setTimeout(() => { void attempt(); }, ms));
     return stop;
 }

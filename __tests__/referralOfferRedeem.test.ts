@@ -65,10 +65,12 @@ describe('watchOfferCodeRedemption', () => {
     it('gives up at the end of the schedule without any follow-ups', async () => {
         status.mockResolvedValue(none);
         const found = jest.fn();
-        watchOfferCodeRedemption(found);
+        const exhausted = jest.fn();
+        watchOfferCodeRedemption(found, 'u1', exhausted);
         await advance(REDEEM_CHECK_SCHEDULE_MS[REDEEM_CHECK_SCHEDULE_MS.length - 1] + 1000);
         expect(status).toHaveBeenCalledTimes(REDEEM_CHECK_SCHEDULE_MS.length);
         await advance(300000);
+        expect(exhausted).toHaveBeenCalledTimes(1);
         expect(status).toHaveBeenCalledTimes(REDEEM_CHECK_SCHEDULE_MS.length);
         expect(found).not.toHaveBeenCalled();
         expect(emitProWelcome).not.toHaveBeenCalled();

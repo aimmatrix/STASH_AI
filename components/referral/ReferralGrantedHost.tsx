@@ -11,6 +11,7 @@ import {
 } from '../../lib/referral';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { ReferralGrantedModal } from './ReferralGrantedModal';
+import { clearPendingRedemption, savePendingRedemption } from '../../lib/pendingReferralRedemption';
 import { watchOfferCodeRedemption } from '../../lib/referralOfferRedeem';
 import { useAuth } from '../../context/AuthContext';
 import { useProStatus } from '../../context/ProStatusContext';
@@ -34,10 +35,12 @@ export function ReferralGrantedHost() {
     const { user } = useAuth();
     const [grantPayload, setGrantPayload] = useState<ReferralGrantedPayload | null>(null);
     const [grantVisible, setGrantVisible] = useState(false);
+    const [redemptionEnded, setRedemptionEnded] = useState(false);
     const [failureBanner, setFailureBanner] = useState<string | null>(null);
 
     const showGrant = useCallback((payload: ReferralGrantedPayload) => {
         if (payload.kind === 'trial' && payload.userId !== user?.id) return;
+        setRedemptionEnded(false);
         setGrantPayload(payload);
         setGrantVisible(true);
     }, [user?.id]);
@@ -57,13 +60,17 @@ export function ReferralGrantedHost() {
     // user comes back, re-check the subscription on a bounded schedule and run
     // the same follow-ups a paywall purchase does (trial reminder, Pro welcome).
     // A user who was already Pro is not celebrated.
+    const currentUser = useRef(user?.id);
+    currentUser.current = user?.id;
     const awaitingRedeem = useRef(false);
     const wasProAtOpen = useRef(false);
     const cancelWatch = useRef<(() => void) | null>(null);
     const refreshRef = useRef(refreshProStatus);
     refreshRef.current = refreshProStatus;
-    const offerCodeOpened = useCallback(() => {
-        if (proStatusLoading) return false;
+    const offerCodeOpened = useCallback(async () => {
+        if (proStatusLoading || !user?.id || grantPayload?.kind !== 'trial' || grantPayload.userId !== user.id) return false;
+        try { await savePendingRedemption(user.id, viewerIsPro); } catch { /* running return still works */ }
+        if (currentUser.current !== user.id) { await clearPendingRedemption(user.id); return false; }
         cancelWatch.current?.();
         cancelWatch.current = null;
         awaitingRedeem.current = true;
@@ -71,24 +78,33 @@ export function ReferralGrantedHost() {
         // Keep the invitation available if Apple cancels/rejects redemption.
         // Only a confirmed trial or an explicit dismiss consumes the action.
         return true;
-    }, [proStatusLoading, viewerIsPro]);
+    }, [proStatusLoading, viewerIsPro, user?.id, grantPayload]);
 
     const offerCodeFailed = useCallback(() => {
+        if (user?.id) void clearPendingRedemption(user.id);
         awaitingRedeem.current = false;
         cancelWatch.current?.();
         cancelWatch.current = null;
-    }, []);
+    }, [user?.id]);
 
     useEffect(() => {
         const sub = AppState.addEventListener('change', (state) => {
             if (state !== 'active' || !awaitingRedeem.current) return;
             awaitingRedeem.current = false;
-            if (wasProAtOpen.current) { refreshRef.current(); return; }
+            if (wasProAtOpen.current) {
+                if (user?.id) void clearPendingRedemption(user.id);
+                dismissGrant(); refreshRef.current(); return;
+            }
             cancelWatch.current?.();
             cancelWatch.current = watchOfferCodeRedemption(() => {
+                if (user?.id) void clearPendingRedemption(user.id);
                 dismissGrant();
                 refreshRef.current();
-            }, user?.id);
+            }, user?.id, () => {
+                if (user?.id) void clearPendingRedemption(user.id);
+                setRedemptionEnded(true);
+                refreshRef.current();
+            });
         });
         return () => {
             sub.remove();
@@ -142,6 +158,7 @@ export function ReferralGrantedHost() {
                 onOfferCodeOpened={offerCodeOpened}
                 onOfferCodeFailed={offerCodeFailed}
                 offerLoading={proStatusLoading}
+                redemptionEnded={redemptionEnded}
             />
             {failureBanner ? (
                 <View style={styles.failureBanner} pointerEvents="none">

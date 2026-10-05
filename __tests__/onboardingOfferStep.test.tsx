@@ -173,7 +173,7 @@ describe('OfferStep, student pricing off', () => {
         const { findByText, queryByText } = await renderStep();
         await findByText('Get Stash Pro.');
         await findByText('Subscribe for £6.99 a month', N);
-        expect(queryByText('Everything in Pro, free')).toBeNull();
+        expect(queryByText(/free|7 days/i)).toBeNull();
     });
 });
 
@@ -191,7 +191,7 @@ describe('OfferStep, paid first month on the regular monthly', () => {
         // Under the title and again beside the fixed button, so the renewal price never scrolls away from it.
         expect(await findAllByText('£3.99 for the first month, then £6.99 a month.', N)).toHaveLength(2);
         expect(queryByText('Subscribe for £6.99 a month', N)).toBeNull();
-        expect(queryByText('Everything in Pro, free')).toBeNull();
+        expect(queryByText(/free|7 days/i)).toBeNull();
     });
 
     it('buys the monthly package from that button', async () => {
@@ -202,6 +202,8 @@ describe('OfferStep, paid first month on the regular monthly', () => {
         await act(async () => { fireEvent.press(start); });
         expect(buy.mock.calls[0][0].product.identifier).toBe('stash_ai_pro_monthly');
         await waitFor(() => expect(onFinish).toHaveBeenCalledWith({ trialDays: null, endsAt: null }));
+        expect(scheduleTrialEndingReminder).not.toHaveBeenCalled();
+        expect(Analytics.freeTrialStarted).not.toHaveBeenCalled();
     });
 
     it('shows the regular price while the catalogue is still loading, never the intro', async () => {

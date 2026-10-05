@@ -9,6 +9,10 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    "Create an account to keep your plan.": "أنشئ حسابًا للاحتفاظ بخطتك.",
+    "Pro trial active": "تجربة Pro نشطة",
+    "Pro trial · ends {date}": "تجربة Pro · تنتهي في {date}",
+
     "Couldn't open the App Store": "تعذّر فتح App Store",
     "Please try again to redeem your free week.": "حاول مرة أخرى لاسترداد أسبوعك المجاني.",
     "Thanks for joining with a friend's invite!": "شكرًا لانضمامك بدعوة من صديق!",
@@ -3309,6 +3313,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "أنت مدين بمبلغ {amount}",
   },
   "de": {
+    "Create an account to keep your plan.": "Erstelle ein Konto, um deinen Plan zu speichern.",
+    "Pro trial active": "Pro-Testphase aktiv",
+    "Pro trial · ends {date}": "Pro-Testphase · endet am {date}",
+
     "Couldn't open the App Store": "Der App Store konnte nicht geöffnet werden",
     "Please try again to redeem your free week.": "Versuche es erneut, um deine kostenlose Woche einzulösen.",
     "Thanks for joining with a friend's invite!": "Danke, dass du über die Einladung eines Freundes dabei bist!",
@@ -6614,6 +6622,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Du schuldest {amount}",
   },
   "fr": {
+    "Create an account to keep your plan.": "Crée un compte pour conserver ton plan.",
+    "Pro trial active": "Essai Pro actif",
+    "Pro trial · ends {date}": "Essai Pro · se termine le {date}",
+
     "Couldn't open the App Store": "Impossible d’ouvrir l’App Store",
     "Please try again to redeem your free week.": "Réessaie pour profiter de ta semaine gratuite.",
     "Thanks for joining with a friend's invite!": "Merci de nous avoir rejoints grâce à l’invitation d’un ami !",
@@ -9920,6 +9932,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Tu dois {amount}",
   },
   "es": {
+    "Create an account to keep your plan.": "Crea una cuenta para guardar tu plan.",
+    "Pro trial active": "Prueba de Pro activa",
+    "Pro trial · ends {date}": "Prueba de Pro · termina el {date}",
+
     "Couldn't open the App Store": "No se pudo abrir el App Store",
     "Please try again to redeem your free week.": "Inténtalo de nuevo para canjear tu semana gratis.",
     "Thanks for joining with a friend's invite!": "¡Gracias por unirte con la invitación de un amigo!",
@@ -13226,6 +13242,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Debes {amount}",
   },
   "it": {
+    "Create an account to keep your plan.": "Crea un account per salvare il tuo piano.",
+    "Pro trial active": "Prova Pro attiva",
+    "Pro trial · ends {date}": "Prova Pro · termina il {date}",
+
     "Couldn't open the App Store": "Impossibile aprire l’App Store",
     "Please try again to redeem your free week.": "Riprova per riscattare la tua settimana gratuita.",
     "Thanks for joining with a friend's invite!": "Grazie per esserti unito con l’invito di un amico!",
@@ -16531,6 +16551,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Devi {amount}",
   },
   "nl": {
+    "Create an account to keep your plan.": "Maak een account om je plan te bewaren.",
+    "Pro trial active": "Pro-proefperiode actief",
+    "Pro trial · ends {date}": "Pro-proefperiode · eindigt op {date}",
+
     "Couldn't open the App Store": "Kan de App Store niet openen",
     "Please try again to redeem your free week.": "Probeer het opnieuw om je gratis week te verzilveren.",
     "Thanks for joining with a friend's invite!": "Bedankt dat je via de uitnodiging van een vriend meedoet!",
@@ -19837,6 +19861,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Je moet {amount} betalen",
   },
   "tr": {
+    "Create an account to keep your plan.": "Planını kaydetmek için bir hesap oluştur.",
+    "Pro trial active": "Pro denemesi etkin",
+    "Pro trial · ends {date}": "Pro denemesi · {date} tarihinde biter",
+
     "Couldn't open the App Store": "App Store açılamadı",
     "Please try again to redeem your free week.": "Ücretsiz haftanı kullanmak için lütfen tekrar dene.",
     "Thanks for joining with a friend's invite!": "Bir arkadaşının davetiyle katıldığın için teşekkürler!",

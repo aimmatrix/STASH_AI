@@ -58,10 +58,10 @@ it('the direct iOS referral watches return for the linked account and cancels on
     });
     const screen = render(<AddFriendScreen />);
     await act(async () => mockGrant({ kind: 'trial', trialDays: 7, userId: 'u1' }));
-    fireEvent.press(screen.getByText('Start my free week'));
+    await act(async () => { fireEvent.press(screen.getByText('Start my free week')); });
     await waitFor(() => expect(open).toHaveBeenCalled());
     act(() => appState('active'));
-    expect(watchOfferCodeRedemption).toHaveBeenCalledWith(expect.any(Function), 'u1');
+    expect(watchOfferCodeRedemption).toHaveBeenCalledWith(expect.any(Function), 'u1', expect.any(Function));
     mockUser = { id: 'u2' };
     screen.rerender(<AddFriendScreen />);
     expect(mockCancel).toHaveBeenCalledTimes(1);
@@ -79,11 +79,11 @@ it('keeps the invitation retryable after an opened Apple sheet returns without a
     });
     const screen = render(<AddFriendScreen />);
     await act(async () => mockGrant({ kind: 'trial', trialDays: 7, userId: 'u1' }));
-    fireEvent.press(screen.getByText('Start my free week'));
+    await act(async () => { fireEvent.press(screen.getByText('Start my free week')); });
     act(() => appState('active'));
     // No onFound callback means Apple cancelled/rejected or the receipt is delayed.
     expect(screen.getByText('Start my free week')).toBeTruthy();
-    fireEvent.press(screen.getByText('Start my free week'));
+    await act(async () => { fireEvent.press(screen.getByText('Start my free week')); });
     expect(open).toHaveBeenCalledTimes(2);
     expect(mockCancel).toHaveBeenCalled();
     act(() => appState('active'));
@@ -103,13 +103,32 @@ it('waits for the Pro baseline and never celebrates an existing trial after canc
     });
     const screen = render(<AddFriendScreen />);
     await act(async () => mockGrant({ kind: 'trial', trialDays: 7, userId: 'u1' }));
-    fireEvent.press(screen.getByText('Start my free week'));
+    await act(async () => { fireEvent.press(screen.getByText('Start my free week')); });
     expect(open).not.toHaveBeenCalled();
     mockProLoading = false; mockIsPro = true;
     screen.rerender(<AddFriendScreen />);
-    fireEvent.press(screen.getByText('Start my free week'));
+    await act(async () => { fireEvent.press(screen.getByText('Start my free week')); });
     expect(open).toHaveBeenCalledTimes(1);
     act(() => appState('active'));
     expect(watchOfferCodeRedemption).not.toHaveBeenCalled();
+    open.mockRestore(); listener.mockRestore();
+});
+
+it('quietly leaves normal plans one tap away when Apple rejects/cancels or the cap is reached', async () => {
+    platform('ios');
+    const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(true as never);
+    let appState!: Parameters<typeof AppState.addEventListener>[1];
+    const listener = jest.spyOn(AppState, 'addEventListener').mockImplementation((_event, cb) => {
+        appState = cb; return { remove: jest.fn() };
+    });
+    const screen = render(<AddFriendScreen />);
+    await act(async () => mockGrant({ kind: 'trial', trialDays: 7, userId: 'u1' }));
+    await act(async () => { fireEvent.press(screen.getByText('Start my free week')); });
+    act(() => appState('active'));
+    const exhausted = (watchOfferCodeRedemption as jest.Mock).mock.calls[0][2];
+    act(() => exhausted());
+    expect(screen.queryByText(/free week|free trial/)).toBeNull();
+    fireEvent.press(screen.getByText('View Pro plans'));
+    expect(mockOpenPaywall).toHaveBeenCalledWith('referral');
     open.mockRestore(); listener.mockRestore();
 });

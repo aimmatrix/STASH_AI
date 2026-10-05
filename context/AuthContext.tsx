@@ -1,3 +1,4 @@
+import { clearAllPendingRedemptions } from '../lib/pendingReferralRedemption';
 import * as AppleAuthentication from 'expo-apple-authentication';
 import * as AuthSession from 'expo-auth-session';
 import * as Notifications from 'expo-notifications';
@@ -432,6 +433,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 authEventSeen = true;
 
                 if (_event === 'SIGNED_OUT') {
+                    void clearAllPendingRedemptions();
                     // Leaving an anonymous session is the hand-off to sign-up,
                     // not a person leaving: keep the device's distinct id so the
                     // pre-sign-up onboarding events merge into the real user on

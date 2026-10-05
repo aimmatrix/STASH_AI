@@ -18,8 +18,9 @@ interface Props {
     /** Trial invitation only: open the paywall on the store free trial (Android, or iOS with no offer code). */
     onStartTrial?: () => void;
     /** iOS trial invitation: the App Store redemption sheet was opened. */
-    onOfferCodeOpened?: () => boolean | void;
+    onOfferCodeOpened?: () => boolean | void | Promise<boolean | void>;
     offerLoading?: boolean;
+    redemptionEnded?: boolean;
     onOfferCodeFailed?: () => void;
 }
 
@@ -35,7 +36,7 @@ function formatProUntil(iso: string): string {
     }
 }
 
-export function ReferralGrantedModal({ visible, payload, onDismiss, onStartTrial, onOfferCodeOpened, onOfferCodeFailed, offerLoading = false }: Props) {
+export function ReferralGrantedModal({ visible, payload, onDismiss, onStartTrial, onOfferCodeOpened, onOfferCodeFailed, offerLoading = false, redemptionEnded = false }: Props) {
     const [androidOffer, setAndroidOffer] = useState<ProOffer | null>(null);
     useEffect(() => {
         setAndroidOffer(null);
@@ -55,14 +56,16 @@ export function ReferralGrantedModal({ visible, payload, onDismiss, onStartTrial
     const isTrial = payload.kind === 'trial';
     const androidInvitation = isTrial && Platform.OS === 'android';
     const androidCopy = proOfferCopy(androidOffer);
-    const title = androidInvitation
+    const title = androidInvitation || redemptionEnded
         ? translateUiString("Thanks for joining with a friend's invite!")
         : payload.kind === 'trial'
         ? translateUiString('Your friend sent you a free week of Pro 🎁')
         : translateUiString("You've unlocked {days} days of Pro 🎉 — until {date}")
             .replace('{days}', String(payload.rewardDays))
             .replace('{date}', formatProUntil(payload.proUntil));
-    const body = androidInvitation
+    const body = redemptionEnded
+        ? translateUiString('Your friend gets their Pro days once you log your first expense.')
+        : androidInvitation
         ? androidOffer?.trialDays
             ? androidCopy.priceLine
             : translateUiString('Your friend gets their Pro days once you log your first expense.')
@@ -70,15 +73,15 @@ export function ReferralGrantedModal({ visible, payload, onDismiss, onStartTrial
         ? translateUiString("Start your {days}-day free trial. You won't be charged until it ends, and you can cancel any time before then.")
             .replace('{days}', String(payload.trialDays))
         : translateUiString('Your friend gets their Pro days once you log your first expense.');
-    const primaryLabel = androidInvitation
+    const primaryLabel = redemptionEnded ? translateUiString('View Pro plans') : androidInvitation
         ? androidOffer?.trialDays ? androidCopy.cta : translateUiString('View Pro plans')
         : isTrial ? translateUiString('Start my free week') : translateUiString('Awesome');
     // iOS: the free week is an App Store offer code, redeemed in Apple's own
     // sheet. Everywhere else (Android, or no code configured) it is the paywall.
-    const redeemUrl = isTrial && referralOfferEnabled(Platform.OS) ? buildOfferCodeRedeemUrl() : null;
-    const openOfferCode = () => {
+    const redeemUrl = isTrial && !redemptionEnded && referralOfferEnabled(Platform.OS) ? buildOfferCodeRedeemUrl() : null;
+    const openOfferCode = async () => {
         if (!redeemUrl) return;
-        if (offerLoading || onOfferCodeOpened?.() === false) return;
+        if (offerLoading || await onOfferCodeOpened?.() === false) return;
         Linking.openURL(redeemUrl).catch(() => {
             onOfferCodeFailed?.();
             Alert.alert(

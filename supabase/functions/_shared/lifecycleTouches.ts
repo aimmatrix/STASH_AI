@@ -407,7 +407,7 @@ const EMAIL_COPY_EN: Record<string, EmailCopy> = {
         heading: 'Nice work this week, {name}',
         body: [
             "You've started building a money habit — the hardest part. Keep your weekly check-in going and you'll see the difference within a month.",
-            'Saving is more fun with someone. Invite a friend to a shared goal and you both get two weeks of Pro.',
+            'Saving is more fun with someone. Invite a friend to a shared goal. See referral rewards and eligibility in the app.',
         ],
         cta: 'Invite a friend',
     },
@@ -441,7 +441,7 @@ const LOCALIZED = JSON.parse(String.raw`{
 "d8_winback": {"title":"Atlas detectó un par de cosas","body":"Han pasado unos días. Atlas revisó tus gastos: ven a ver lo que encontró."}
 },
 "email": {
-"email_d7_invite": {"subject":"Una semana ya: mantén el ritmo (y trae a alguien)","heading":"Buen trabajo esta semana, {name}","body":["Has empezado a crear un hábito con tu dinero, que es lo más difícil. Sigue con tu repaso semanal y verás la diferencia en menos de un mes.","Ahorrar es más divertido en compañía. Invita a alguien a una meta compartida y ambos conseguís 14 días de Pro."],"cta":"Invitar a alguien"}
+"email_d7_invite": {"subject": "Una semana ya: mantén el ritmo (y trae a alguien)", "heading": "Buen trabajo esta semana, {name}", "body": ["Has empezado a crear un hábito con tu dinero, que es lo más difícil. Sigue con tu repaso semanal y verás la diferencia en menos de un mes.", "Ahorrar es más divertido en compañía. Invita a un amigo a una meta compartida. Consulta las recompensas por invitación y los requisitos en la app."], "cta": "Invitar a alguien"}
 }
 },
 "fr": {
@@ -451,7 +451,7 @@ const LOCALIZED = JSON.parse(String.raw`{
 "d8_winback": {"title":"Atlas a repéré deux ou trois choses","body":"Ça fait quelques jours. Atlas a jeté un œil à tes dépenses — viens voir ce qu'il a trouvé."}
 },
 "email": {
-"email_d7_invite": {"subject":"Une semaine déjà — garde le rythme (et amène un ami)","heading":"Beau travail cette semaine, {name}","body":["Tu as commencé à prendre une bonne habitude avec ton argent — le plus dur. Continue ton point hebdo et tu verras la différence en moins d'un mois.","Économiser, c'est plus sympa à deux. Invite un ami sur un objectif commun et vous gagnez chacun deux semaines de Pro."],"cta":"Inviter un ami"}
+"email_d7_invite": {"subject": "Une semaine déjà — garde le rythme (et amène un ami)", "heading": "Beau travail cette semaine, {name}", "body": ["Tu as commencé à prendre une bonne habitude avec ton argent — le plus dur. Continue ton point hebdo et tu verras la différence en moins d'un mois.", "Épargner est plus sympa à deux. Invite un ami à un objectif commun. Consulte les récompenses de parrainage et les conditions dans l’app."], "cta": "Inviter un ami"}
 }
 },
 "de": {
@@ -461,7 +461,7 @@ const LOCALIZED = JSON.parse(String.raw`{
 "d8_winback": {"title":"Atlas ist ein paar Sachen aufgefallen","body":"Es ist ein paar Tage her. Atlas hat sich deine Ausgaben angeschaut — komm vorbei und sieh, was dabei rauskam."}
 },
 "email": {
-"email_d7_invite": {"subject":"Eine Woche geschafft — bleib dran (und bring jemanden mit)","heading":"Stark gemacht diese Woche, {name}","body":["Du hast angefangen, eine Geld-Gewohnheit aufzubauen — der schwerste Teil. Bleib bei deinem wöchentlichen Check-in dran, und du siehst den Unterschied schon innerhalb eines Monats.","Sparen macht zu zweit mehr Spaß. Lad jemanden zu einem gemeinsamen Ziel ein, und ihr bekommt beide 14 Tage Pro."],"cta":"Jemanden einladen"}
+"email_d7_invite": {"subject": "Eine Woche geschafft — bleib dran (und bring jemanden mit)", "heading": "Stark gemacht diese Woche, {name}", "body": ["Du hast angefangen, eine Geld-Gewohnheit aufzubauen — der schwerste Teil. Bleib bei deinem wöchentlichen Check-in dran, und du siehst den Unterschied schon innerhalb eines Monats.", "Gemeinsam sparen macht mehr Spaß. Lade einen Freund zu einem gemeinsamen Ziel ein. Prämien und Teilnahmebedingungen findest du in der App."], "cta": "Jemanden einladen"}
 }
 },
 "it": {
@@ -471,7 +471,7 @@ const LOCALIZED = JSON.parse(String.raw`{
 "d8_winback": {"title":"Atlas ha notato un paio di cose","body":"Sono passati alcuni giorni. Atlas ha dato un'occhiata alle tue spese: vieni a vedere cosa ha trovato."}
 },
 "email": {
-"email_d7_invite": {"subject":"Una settimana insieme: non mollare (e porta un amico)","heading":"Ottimo lavoro questa settimana, {name}","body":["Hai iniziato a costruire un'abitudine con i soldi, cioè la parte più difficile. Continua con il tuo check-in settimanale e vedrai la differenza nel giro di un mese.","Risparmiare è più divertente in compagnia. Invita un amico a un obiettivo condiviso e ricevete entrambi 14 giorni di Pro."],"cta":"Invita un amico"}
+"email_d7_invite": {"subject": "Una settimana insieme: non mollare (e porta un amico)", "heading": "Ottimo lavoro questa settimana, {name}", "body": ["Hai iniziato a costruire un'abitudine con i soldi, cioè la parte più difficile. Continua con il tuo check-in settimanale e vedrai la differenza nel giro di un mese.", "Risparmiare è più bello insieme. Invita un amico a un obiettivo condiviso. Consulta premi e requisiti degli inviti nell’app."], "cta": "Invita un amico"}
 }
 },
 "nl": {
@@ -481,7 +481,7 @@ const LOCALIZED = JSON.parse(String.raw`{
 "d8_winback": {"title":"Atlas zag een paar dingen","body":"Het is een paar dagen geleden. Atlas heeft naar je uitgaven gekeken — kom kijken wat het vond."}
 },
 "email": {
-"email_d7_invite": {"subject":"Eén week onderweg — houd de vaart erin (en neem een vriend mee)","heading":"Goed bezig deze week, {name}","body":["Je bent begonnen met een geldgewoonte op te bouwen — het moeilijkste deel. Houd je wekelijkse geldmoment vol en je ziet binnen een maand het verschil.","Sparen is leuker samen. Nodig een vriend uit voor een gedeeld doel en jullie krijgen allebei 14 dagen Pro."],"cta":"Nodig een vriend uit"}
+"email_d7_invite": {"subject": "Eén week onderweg — houd de vaart erin (en neem een vriend mee)", "heading": "Goed bezig deze week, {name}", "body": ["Je bent begonnen met een geldgewoonte op te bouwen — het moeilijkste deel. Houd je wekelijkse geldmoment vol en je ziet binnen een maand het verschil.", "Samen sparen is leuker. Nodig een vriend uit voor een gedeeld doel. Bekijk de beloningen en voorwaarden voor uitnodigingen in de app."], "cta": "Nodig een vriend uit"}
 }
 },
 "tr": {
@@ -491,7 +491,7 @@ const LOCALIZED = JSON.parse(String.raw`{
 "d8_winback": {"title":"Atlas birkaç şey fark etti","body":"Birkaç gün oldu. Atlas harcamalarına göz attı — ne bulduğuna gel bak."}
 },
 "email": {
-"email_d7_invite": {"subject":"Bir hafta doldu — ivmeni koru (ve bir arkadaşını getir)","heading":"Bu hafta harika iş, {name}","body":["Bir para alışkanlığı kurmaya başladın — en zor kısmı. Haftalık kontrolünü sürdür, bir ay içinde farkı göreceksin.","Biriyle birikim yapmak daha keyifli. Bir arkadaşını ortak bir hedefe davet et, ikiniz de 14 gün Pro kazanırsınız."],"cta":"Bir arkadaşını davet et"}
+"email_d7_invite": {"subject": "Bir hafta doldu — ivmeni koru (ve bir arkadaşını getir)", "heading": "Bu hafta harika iş, {name}", "body": ["Bir para alışkanlığı kurmaya başladın — en zor kısmı. Haftalık kontrolünü sürdür, bir ay içinde farkı göreceksin.", "Birlikte biriktirmek daha eğlenceli. Bir arkadaşını ortak bir hedefe davet et. Davet ödüllerini ve uygunluk koşullarını uygulamada gör."], "cta": "Bir arkadaşını davet et"}
 }
 },
 "ar": {
@@ -501,7 +501,7 @@ const LOCALIZED = JSON.parse(String.raw`{
 "d8_winback": {"title":"لاحظ Atlas بعض الأمور","body":"مرّت بضعة أيام. راجع Atlas مصروفاتك — تعال لترى ما وجده."}
 },
 "email": {
-"email_d7_invite": {"subject":"مرّ أسبوع — حافظ على الزخم (وادعُ صديقًا)","heading":"عمل رائع هذا الأسبوع يا {name}","body":["لقد بدأت بناء عادة مالية — وهذا أصعب جزء. واظب على مراجعتك الأسبوعية وسترى الفرق خلال شهر.","الادخار أمتع مع رفيق. ادعُ صديقًا إلى هدف مشترك وسيحصل كلاكما على 14 يومًا من Pro."],"cta":"ادعُ صديقًا"}
+"email_d7_invite": {"subject": "مرّ أسبوع — حافظ على الزخم (وادعُ صديقًا)", "heading": "عمل رائع هذا الأسبوع يا {name}", "body": ["لقد بدأت بناء عادة مالية — وهذا أصعب جزء. واظب على مراجعتك الأسبوعية وسترى الفرق خلال شهر.", "الادخار أمتع مع صديق. ادعُ صديقًا إلى هدف مشترك. اطّلع على مكافآت الدعوة وشروط الأهلية في التطبيق."], "cta": "ادعُ صديقًا"}
 }
 }
 }`) as Record<string, { push: Record<string, PushCopy>; email: Record<string, EmailCopy> }>;

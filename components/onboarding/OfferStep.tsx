@@ -82,11 +82,11 @@ function withDeadline<T>(promise: Promise<T>, ms: number): Promise<T | null> {
  * wins over the eligibility read, which can time out and say "no trial" for a
  * viewer who then gets one.
  */
-function startedTrialDays(isTrial: boolean | undefined, endsAt: string | null | undefined, fallback: number | null): number | null {
+function startedTrialDays(isTrial: boolean | undefined, endsAt: string | null | undefined): number | null {
     if (!isTrial) return null;
     const end = endsAt ? Date.parse(endsAt) : NaN;
     if (Number.isFinite(end) && end > Date.now()) return Math.ceil((end - Date.now()) / DAY_MS);
-    return fallback;
+    return null;
 }
 
 export function OfferStep({ planSaved, onFinish }: OfferStepProps) {
@@ -151,7 +151,7 @@ export function OfferStep({ planSaved, onFinish }: OfferStepProps) {
         setBusy(true);
         const result = await purchasePackage(target.pkg);
         if (result.success && result.isPro) {
-            const trialDays = startedTrialDays(result.isTrial, result.trialEndsAt, target.trialDays);
+            const trialDays = startedTrialDays(result.isTrial, result.trialEndsAt);
             try {
                 Analytics.subscriptionStarted({
                     product_id: target.pkg.product.identifier,

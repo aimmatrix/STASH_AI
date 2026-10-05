@@ -39,6 +39,7 @@ import {
 } from '../lib/quickSubscriptionEvents';
 
 import { NewBadgeModal } from '../components/achievements/NewBadgeModal';
+import { PendingReferralRedemptionHost } from '../components/referral/PendingReferralRedemptionHost';
 import { ProWelcomeHost } from '../components/pro/ProWelcomeHost';
 import { AnimatedSplashScreen, SPLASH_QUICK_MS, SPLASH_TOTAL_MS } from '../components/AnimatedSplashScreen';
 import { markFullSplashSeen, readSplashMode } from '../lib/splashPrefs';
@@ -1413,6 +1414,7 @@ export default function RootLayout() {
                         /assistant/[id] and /cashflow too. Gated on the splash so
                         the celebration never fires underneath it. */}
                     <ProWelcomeHost enabled={!showSplash} />
+                    <PendingReferralRedemptionHost />
                     <OfflineBanner />
                     <AuthTimeoutBanner />
                     {/* Re-mounted 2026-05-19: ~102 of 107 onboarded users have
