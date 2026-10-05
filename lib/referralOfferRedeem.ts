@@ -29,12 +29,12 @@ export async function finishOfferCodeRedemption(
         if (!user || user.is_anonymous || (expectedUserId && user.id !== expectedUserId) || !isCurrent()) return false;
         // External App Store links need receipt sync, not just a cache fetch.
         // Never sync into an anonymous/different RevenueCat account.
-        if (await Purchases.getAppUserID() !== user.id || !isCurrent()) return false;
-        await Purchases.syncPurchases();
+        if (await withDeadline(Purchases.getAppUserID(), 4000) !== user.id || !isCurrent()) return false;
+        await withDeadline(Purchases.syncPurchases(), 8000);
         if (!isCurrent()) return false;
         // forceSync only syncs the profile; drop RevenueCat's cached customer info so an externally redeemed code is seen.
-        try { await Purchases.invalidateCustomerInfoCache(); } catch { /* best-effort */ }
-        const status = await getSubscriptionStatus({ forceSync: true });
+        try { await withDeadline(Purchases.invalidateCustomerInfoCache(), 4000); } catch { /* best-effort */ }
+        const status = await withDeadline(getSubscriptionStatus({ forceSync: true }), 8000);
         if (!status.isPro || !isCurrent()) return false;
         const ent = (status.customerInfo?.entitlements?.active as Record<string, { periodType?: string; expirationDate?: string | null }> | undefined)
             ?.[ENTITLEMENT_ID];
@@ -49,7 +49,7 @@ export async function finishOfferCodeRedemption(
                     .from('profiles').select('referred_by').eq('id', user.id).maybeSingle()), 4000);
                 if (!error && data) linked = !!data.referred_by;
             } catch { /* unknown is reported as null */ }
-            const { data: { session } } = await supabase.auth.getSession();
+            const { data: { session } } = await withDeadline(supabase.auth.getSession(), 4000);
             if (session?.user.id !== user.id || !isCurrent()) return false;
             try { Analytics.referralOfferTrialDetected({ referred_by_linked: linked }); } catch { /* best-effort */ }
             const days = Math.ceil((end - Date.now()) / 86400000);

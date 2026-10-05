@@ -149,7 +149,7 @@ describe('redeemPendingReferral', () => {
     supabase.rpc.mockResolvedValue({ data: granted, error: null });
 
     const grants: unknown[] = [];
-    const unsub = onReferralGranted((p) => grants.push(p));
+    const unsub = onReferralGranted((p) => { grants.push(p); });
 
     await redeemPendingReferral();
 
@@ -175,7 +175,7 @@ describe('redeemPendingReferral', () => {
     });
 
     const grants: unknown[] = [];
-    const unsub = onReferralGranted((p) => grants.push(p));
+    const unsub = onReferralGranted((p) => { grants.push(p); });
     await redeemPendingReferral();
     unsub();
 
@@ -549,4 +549,17 @@ describe('referral invitation account gate', () => {
     const { consumeUnseenReferralGrant } = require('../lib/referral');
     await expect(consumeUnseenReferralGrant()).resolves.toBeNull();
   });
+});
+
+it('retains the linked invitation through transient auth failure and retries once identity is ready', async () => {
+  const { consumeUnseenReferralGrant } = jest.requireActual('../lib/referral');
+  await AsyncStorage.setItem('unseen:referral_granted', JSON.stringify({ kind: 'trial', trialDays: 7, userId: 'u1' }));
+  supabase.auth.getUser.mockRejectedValueOnce(new Error('offline'));
+  expect(await consumeUnseenReferralGrant('u1')).toBeNull();
+  expect(await AsyncStorage.getItem('unseen:referral_granted')).not.toBeNull();
+  supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'u1' } } });
+  expect(await consumeUnseenReferralGrant('u1', () => false)).toBeNull();
+  expect(await AsyncStorage.getItem('unseen:referral_granted')).not.toBeNull();
+  expect(await consumeUnseenReferralGrant('u1')).toMatchObject({ kind: 'trial', userId: 'u1' });
+  expect(await AsyncStorage.getItem('unseen:referral_granted')).toBeNull();
 });

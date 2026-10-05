@@ -19,7 +19,7 @@ export function PendingReferralRedemptionHost() {
             if (!alive || !pending) return;
             const finish = () => { void clearPendingRedemption(userId); refresh.current(); };
             if (pending.wasPro) { finish(); return; }
-            cancel = watchOfferCodeRedemption(finish, userId, finish);
+            cancel = watchOfferCodeRedemption(finish, userId, () => refresh.current());
         });
         return () => { alive = false; cancel?.(); };
     }, [isLoading, userId]);
