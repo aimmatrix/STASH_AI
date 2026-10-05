@@ -25,6 +25,22 @@ import {
 } from './freeScan.ts';
 import { maybeSaveWebAudit, type SavedWebAudit } from './webAuditPayload.ts';
 import {
+    buildExtractionPrompt,
+    dedupeAcrossFiles,
+    backfillRowsFromExtraction,
+    EXTRACTION_MAX_OUTPUT_TOKENS,
+    flagProvisionalSubscriptions,
+    merchantChargeCounter,
+    resolveExtractedRows,
+    salvageExtractionRows,
+    type ExtractionOutcome,
+} from './rowMath.ts';
+import {
+    lookupStatementCache,
+    statementCacheKey,
+    storeStatementAnalysis,
+} from './statementCache.ts';
+import {
     DEFAULT_NUMBER_FORMAT,
     detectDateOrder,
     detectNumberFormat,
@@ -151,7 +167,22 @@ function buildGeminiError(error: unknown) {
         );
     }
 
-    if (status === 404 || lower.includes('models/') || lower.includes('model') || lower.includes('not found')) {
+    // A deadline hit (withTimeout's TimeoutError: "<action> timed out after
+    // 55000ms") is NOT a missing model, and must be classified before the
+    // 404 / "not found" branch below.
+    if ((error as any)?.name === 'TimeoutError' || lower.includes('timed out')) {
+        return new FunctionHttpError(
+            504,
+            'That statement took too long to read. Try fewer pages or a CSV export.',
+            'GEMINI_TIMEOUT',
+        );
+    }
+
+    // Narrow on purpose: the old bare `lower.includes('model')` (and 'models/',
+    // which every SDK error URL contains) labelled any failure that merely
+    // MENTIONED the model endpoint as "model unavailable". A genuinely retired
+    // id arrives as a 404 / "not found" / "no longer available".
+    if (status === 404 || lower.includes('no longer available') || lower.includes('not found')) {
         return new FunctionHttpError(
             502,
             'The configured AI model is unavailable on the server. Please contact support.',
@@ -196,6 +227,19 @@ interface MediaPart {
     mimeType: string;
 }
 
+/** One row-extraction call: a single PDF, all screenshots together, or the raw text. */
+interface ExtractionJob {
+    /** Content-free tag for logs. */
+    label: string;
+    subject: string;
+    media: MediaPart[];
+    hasPdf: boolean;
+    screenshots: boolean;
+    text: string;
+    /** The text was cut to fit its caps, so its rows are not the whole statement. */
+    inputTruncated: boolean;
+}
+
 /**
  * Telemetry / deadline context for one model call. Every call site passes the
  * service client + user so `public.ai_calls` records which statement action ran,
@@ -204,9 +248,15 @@ interface MediaPart {
 interface GeminiCallContext {
     serviceClient?: { from: (table: string) => any } | null;
     userId?: string | null;
-    /** 'statement_analysis' | 'statement_itemized' */
+    /** 'statement_analysis' | 'statement_itemized' (the per-file row extraction) */
     action?: string;
     fallbackUsed?: boolean;
+}
+
+/** What one model call returned. finishReason !== 'STOP' (MAX_TOKENS, SAFETY, ...) means the text may be cut off. */
+interface GeminiTextResult {
+    text: string;
+    finishReason: string | null;
 }
 
 async function callGemini(
@@ -214,7 +264,7 @@ async function callGemini(
     mediaParts: MediaPart[] = [],
     maxOutputTokens = 8192,
     ctx: GeminiCallContext = {},
-): Promise<string> {
+): Promise<GeminiTextResult> {
     const apiKey = Deno.env.get('GEMINI_API_KEY');
     if (!apiKey) {
         throw new FunctionHttpError(
@@ -288,6 +338,7 @@ async function callGemini(
             thoughtsTokenCount: usage?.thoughtsTokenCount ?? 0,
             candidatesTokenCount: usage?.candidatesTokenCount ?? 0,
             totalTokenCount: usage?.totalTokenCount ?? 0,
+            cachedContentTokenCount: usage?.cachedContentTokenCount ?? 0,
             finishReason,
         });
         if (!text) {
@@ -305,7 +356,7 @@ async function callGemini(
                 'INVALID_PROVIDER_RESPONSE',
             );
         }
-        return text;
+        return { text, finishReason: typeof finishReason === 'string' ? finishReason : null };
     } catch (error) {
         if (error instanceof FunctionHttpError) {
             throw error;
@@ -685,13 +736,33 @@ function parseTransactionsFromCsv(
     return { transactions, opening, closing, numberFormat, dateOrder };
 }
 
+/**
+ * How many months of spending a set of rows represents: ELAPSED time from the
+ * first to the last dated row, not the number of calendar months touched.
+ *
+ * The old distinct-calendar-month count divided a 15 Jan - 14 Feb export by 2
+ * (it spans one month of spending, so every average came out half as large) and
+ * a 60-day window by 3. Now months = (spanDays + 1) / 30.44, the average month
+ * length, floored at 1 so a short window is never inflated into a per-month
+ * figure bigger than what was spent. No dated rows = 1.
+ *
+ * The span is counted on Date.UTC of the LOCAL y/m/d, so the 26 Oct 2026 UK
+ * clock change (a 25-hour day) cannot turn a whole number of days into a
+ * fraction.
+ */
 function monthCountFor(transactions: ParsedTransaction[]): number {
-    const months = new Set(
-        transactions
-            .map((tx) => tx.date ? `${tx.date.getFullYear()}-${tx.date.getMonth()}` : null)
-            .filter(Boolean) as string[],
-    );
-    return Math.max(1, months.size);
+    let first = Number.POSITIVE_INFINITY;
+    let last = Number.NEGATIVE_INFINITY;
+    for (const tx of transactions) {
+        if (!tx.date) continue;
+        const day = Date.UTC(tx.date.getFullYear(), tx.date.getMonth(), tx.date.getDate());
+        if (!Number.isFinite(day)) continue;
+        if (day < first) first = day;
+        if (day > last) last = day;
+    }
+    if (!Number.isFinite(first) || !Number.isFinite(last)) return 1;
+    const spanDays = Math.round((last - first) / 86_400_000);
+    return Math.max(1, Math.round(((spanDays + 1) / 30.44) * 100) / 100);
 }
 
 /**
@@ -719,13 +790,6 @@ function dateRangeSpanDays(range: { from: string; to: string } | null): number |
     if (Number.isNaN(from) || Number.isNaN(to)) return null;
     return Math.round((to - from) / 86_400_000);
 }
-
-// Two monthly cycles cannot fit into a shorter window, so anything narrower is
-// evidence of ONE charge repeated at most — recurrence stays unproven and the
-// subscription ships as provisional. Screenshots of a phone's transaction list
-// routinely cover only a couple of weeks, which is exactly the case this flag
-// exists for.
-const SUBSCRIPTION_CONFIRM_DAYS = 35;
 
 // detectFrequency / cadence & amount-stability checks live in
 // ../_shared/subscriptionDetection.ts (pure module, unit-tested by jest).
@@ -984,39 +1048,50 @@ function sanitizeItemizedTransactions(raw: unknown): ItemizedTransaction[] {
 }
 
 /**
- * Parse the compact itemized-extraction response ({"rows":[["YYYY-MM-DD",
- * "Merchant", 12.34, "e"|"i", "Category"], ...]}) into the object rows the
- * sanitiser expects. The array-per-row shape roughly halves the output tokens
- * versus objects with repeated keys — and output tokens are wall-clock time.
- * Malformed input yields [] — the backfill offer is skipped, nothing fails.
+ * Turn raw extraction rows (["YYYY-MM-DD","Merchant",12.34,"e"|"i","Category"])
+ * into the object rows sanitizeItemizedTransactions expects. Used for the
+ * Recent Activity backfill when the extracted rows are NOT complete enough to
+ * drive the maths (a cut-off read still yields real rows, just not all of them).
  */
-function parseCompactItemizedResponse(raw: string | null): unknown[] {
-    if (!raw) return [];
-    let jsonStr = raw.replace(/```json?\s*/g, '').replace(/```/g, '').trim();
-    const first = jsonStr.indexOf('{');
-    const last = jsonStr.lastIndexOf('}');
-    if (first !== -1 && last !== -1 && last > first) jsonStr = jsonStr.slice(first, last + 1);
-    let parsed: any;
-    try {
-        parsed = JSON.parse(jsonStr);
-    } catch {
-        try {
-            parsed = JSON.parse(repairTruncatedJson(jsonStr));
-        } catch {
-            console.warn('[analyze-bank-statement] itemized response unparseable; skipping backfill rows');
-            return [];
-        }
-    }
-    const rows = Array.isArray(parsed?.rows) ? parsed.rows : [];
+function backfillObjectsFromRows(rows: unknown[][]): unknown[] {
     return rows
-        .filter((row: unknown) => Array.isArray(row) && row.length >= 4)
-        .map((row: any[]) => ({
+        .filter((row) => Array.isArray(row) && row.length >= 4)
+        .map((row) => ({
             date: row[0],
             merchant: row[1],
             amount: row[2],
             type: String(row[3]) === 'i' ? 'income' : 'expense',
             category: row[4],
         }));
+}
+
+/**
+ * The evidence behind a result, derived from the rows that were used for the
+ * maths (never from the model): first / last dated row, the span in days, the
+ * elapsed-time month count and the number of rows. All null/0 when there are
+ * no dated rows.
+ */
+function coverageFromRows(rows: ParsedTransaction[]): {
+    from: string | null;
+    to: string | null;
+    days: number | null;
+    months: number;
+    transaction_count: number;
+} {
+    const range = dateRangeFor(rows);
+    const spanDays = dateRangeSpanDays(range);
+    return {
+        from: range?.from ?? null,
+        to: range?.to ?? null,
+        days: spanDays === null ? null : spanDays + 1,
+        months: monthCountFor(rows),
+        transaction_count: rows.length,
+    };
+}
+
+/** Content-free log line for one balance check: the call label, the outcome and the gap in whole currency units. */
+function balanceLogLine(check: { label: string; outcome: string; delta: number }): string {
+    return `${check.label}:${check.outcome}:${Math.round(check.delta)}`;
 }
 
 const BUCKET_FOR_CATEGORY: Record<string, 'needs' | 'wants' | 'savings'> = {
@@ -1631,19 +1706,42 @@ Deno.serve(async (req: Request) => {
 
         // ── 5. PARSE CSV / PLAIN TEXT (combine all text files) ──────────────
         const allReadableTexts: string[] = [];
-        const parsedTransactions: ParsedTransaction[] = [];
+        // Text that goes to the row-extraction call (6a): raw text the CSV
+        // parser could not make rows of, and CSV-shaped text it read no row
+        // from. A CSV we DID parse is never re-read by the model.
+        const extractionTextBlocks: string[] = [];
+        // True when that text was cut to fit (200-row / 8 000-char caps): the
+        // extracted rows are then not the whole statement.
+        let extractionTextTruncated = false;
+        // Text files that did NOT parse into rows (any non-empty one, however
+        // short). Each is an unread statement: it blocks the CSV fast path and
+        // is always sent to the text extraction job, even when it is too short
+        // to yield anything (the run then follows the normal incomplete rules).
+        let unreadTextFiles = 0;
+        const csvTransactions: ParsedTransaction[] = [];
         const parsedFiles: ParsedStatementFile[] = [];
         for (let i = 0; i < fileTexts.length; i++) {
             const text = fileTexts[i];
             const csvRows = parseCSV(text);
             if (csvRows.length >= 2) {
                 const parsed = parseTransactionsFromCsv(csvRows, regionHint);
-                parsedTransactions.push(...parsed.transactions);
+                csvTransactions.push(...parsed.transactions);
                 parsedFiles.push(parsed);
-                allReadableTexts.push(`--- Statement ${i + 1} ---\n${csvToReadableText(csvRows)}`);
+                const readable = `--- Statement ${i + 1} ---\n${csvToReadableText(csvRows)}`;
+                allReadableTexts.push(readable);
+                if (parsed.transactions.length === 0) {
+                    extractionTextBlocks.push(readable);
+                    if (getCsvTable(csvRows).rows.length > 200) extractionTextTruncated = true;
+                }
             } else {
-                if (text.trim().length > 50) {
-                    allReadableTexts.push(`--- Statement ${i + 1} (raw text) ---\n${text.trim().substring(0, 8000)}`);
+                if (text.trim().length > 0) {
+                    const raw = `--- Statement ${i + 1} (raw text) ---\n${text.trim().substring(0, 8000)}`;
+                    unreadTextFiles++;
+                    extractionTextBlocks.push(raw);
+                    // Too short to be a statement: never a reason to run the main
+                    // analysis on its own, but still an unread file (above).
+                    if (text.trim().length > 50) allReadableTexts.push(raw);
+                    if (text.trim().length > 8000) extractionTextTruncated = true;
                 }
             }
         }
@@ -1660,15 +1758,24 @@ Deno.serve(async (req: Request) => {
             );
         }
         const readableText = allReadableTexts.length > 0 ? allReadableTexts.join('\n\n') : '';
+        // CSV rows for the MATHS: overlapping exports of one account (a Jan-Feb
+        // file and a Feb-Mar file) must not count their shared rows twice.
+        // Within one file nothing is ever dropped — two identical coffees are real.
+        const csvRowsDeduped = dedupeAcrossFiles(parsedFiles.map((file) => file.transactions), cleanMerchant);
+        // When this analysis was made. A result-cache hit returns the ORIGINAL
+        // timestamp, so the client can show "analysed on …" for a replay.
+        const analyzedAt = new Date().toISOString();
 
         // Do the rows we read add up to the statement's own balance change?
         // null for PDF/screenshot runs — there are no parsed rows to check.
-        const reconciliation: ReconciliationResult | null = parsedTransactions.length > 0
-            ? reconcileParsedFiles(parsedFiles, parsedTransactions)
+        // Reconciles the UNDEDUPED rows: an overlapping pair of exports carries
+        // the overlap in both files' balances too, so the two stay comparable.
+        const reconciliation: ReconciliationResult | null = csvTransactions.length > 0
+            ? reconcileParsedFiles(parsedFiles, csvTransactions)
             : null;
         // Top-level on the response (not inside `analysis`): the deterministic
         // parser owns it, the model never sees it. Null on PDF/screenshot runs.
-        const closingBalance = parsedTransactions.length > 0 ? closingBalanceFor(parsedFiles) : null;
+        const closingBalance = csvTransactions.length > 0 ? closingBalanceFor(parsedFiles) : null;
         // Nothing in the parser detects a bank or export format by name, so
         // this is honestly null rather than guessed. See closingBalanceFor.
         const bankName: string | null = null;
@@ -1702,6 +1809,41 @@ Deno.serve(async (req: Request) => {
             console.warn('[analyze-bank-statement] balance reconciliation FAILED', {
                 deltaPct: reconciliation.deltaPct,
             });
+        }
+
+        // ── 1a. Result cache: same files, same answer ───────────────────────
+        // A scanned PDF is a sampled model read, so the same upload twice used
+        // to give two different budgets. A successful extracted-rows analysis is
+        // stored per (user, content hash) and replayed here: no second Gemini
+        // call and no second free scan. Lookup runs after validation and BEFORE
+        // the gate below on purpose — a replay costs nothing and the user already
+        // earned this exact answer. Anonymous callers and the website money
+        // check (save_web_audit) never use it. Best-effort: a missing table or
+        // any error is a miss, logged content-free.
+        let statementCacheId: string | null = null;
+        if (!isAnonymousUser && !wantWebAudit && (filePdfs.length > 0 || fileImages.length > 0)) {
+            try {
+                statementCacheId = await statementCacheKey({
+                    region: regionCode,
+                    language: (await getProfileLanguage()) ?? '',
+                    includeItemized: wantItemized,
+                    context: `currency:${currencySymbol}`,
+                    files: [
+                        ...fileTexts.map((payload) => ({ kind: 'text', payload })),
+                        ...filePdfs.map((payload) => ({ kind: 'pdf', payload })),
+                        ...fileImages.map((image) => ({ kind: `image:${image.mimeType}`, payload: image.data })),
+                    ],
+                });
+            } catch (cacheKeyErr) {
+                console.warn('[analyze-bank-statement] statement cache key failed:', logSafeError(cacheKeyErr));
+            }
+            if (statementCacheId) {
+                const hit = await lookupStatementCache(serviceClient, userId, statementCacheId);
+                if (hit) {
+                    console.log('[analyze-bank-statement] served from statement cache');
+                    return jsonResponse({ ...hit, cached: true }, 200, req);
+                }
+            }
         }
 
         // ── 1b. Gate: bank-statement analysis is a Pro-only feature, after a
@@ -1784,20 +1926,33 @@ Deno.serve(async (req: Request) => {
         // we can parse transaction rows locally, return a deterministic
         // analysis immediately and reserve Gemini for PDFs / unreadable text.
         // A usable analysis: a free scan spent on it stays spent.
-        if (filePdfs.length === 0 && fileImages.length === 0 && parsedTransactions.length > 0) {
+        // Only when NOTHING else was uploaded: a text file the CSV parser could
+        // not read (extractionTextBlocks) is an unread statement, and a CSV-only
+        // budget would silently ignore it. Those uploads go to Gemini below,
+        // where the text extraction job covers the unread file.
+        if (
+            filePdfs.length === 0 && fileImages.length === 0 &&
+            extractionTextBlocks.length === 0 && unreadTextFiles === 0 && csvTransactions.length > 0
+        ) {
             console.log('[analyze-bank-statement] using deterministic CSV analysis', {
                 fileCount: fileTexts.length,
-                transactionCount: parsedTransactions.length,
+                transactionCount: csvRowsDeduped.length,
             });
-            const csvAnalysis = buildDeterministicAnalysis(parsedTransactions, currencySymbol);
+            const csvAnalysis = {
+                ...buildDeterministicAnalysis(csvRowsDeduped, currencySymbol),
+                rows_source: 'parsed' as const,
+                coverage: { ...coverageFromRows(csvRowsDeduped), verified: false },
+            };
             return jsonResponse({
                 success: true,
                 analysis: csvAnalysis,
                 reconciliation,
                 closing_balance: closingBalance,
                 bank_name: bankName,
-                message: `Parsed ${parsedTransactions.length} transaction(s) from CSV.`,
+                message: `Parsed ${csvRowsDeduped.length} transaction(s) from CSV.`,
                 deterministic: true,
+                cached: false,
+                analyzed_at: analyzedAt,
                 ...(await webAuditField(csvAnalysis)),
             }, 200, req);
         }
@@ -1825,6 +1980,9 @@ Deno.serve(async (req: Request) => {
         // the region's conventions as a PRIOR, not a rule — the document still
         // wins when it plainly says otherwise.
         const regionConventionsLine = `Amounts in this statement most likely use '${regionAdvice.decimalSeparator}' as the decimal separator and dates are ${regionAdvice.dateOrder}; only deviate if the document itself clearly shows otherwise.`;
+        // Server date. Both prompts state it so the model never dates a row in the
+        // future (a "5/10" read as 10 May on 5 Oct was a real misread).
+        const todayIso = new Date().toISOString().slice(0, 10);
         const prompt = `You are an expert financial analyst. Analyze ${fileCount > 1 ? `these ${fileCount} bank statements` : 'this bank statement'} and provide a deeply personalised financial analysis.
 
 TASKS:
@@ -1877,6 +2035,7 @@ CRITICAL DATE RULE: For every subscription you MUST set last_transaction_date an
 
 Use ${currencySymbol} as the currency symbol. Average figures across all statements if multiple provided.
 ${regionConventionsLine}
+Today is ${todayIso}; statement rows are never dated after today.
 ${filePdfs.length > 0 ? `\nThe bank statement PDF(s) are attached as inline data — read the transaction rows directly from them.` : ''}${screenshotGuidance}
 ${readableText ? `\nTRANSACTION DATA (text/CSV):\n${readableText}` : ''}
 
@@ -1909,30 +2068,81 @@ RESPOND IN VALID JSON ONLY. No markdown, no code fences, no explanatory text. Ke
   ]
 }${languageDirective(await getProfileLanguage())}`;
 
-        // ── 6a. Itemized-extraction call (separate, parallel) ────────────────
-        // The itemized rows used to ride in the main response and dominated the
-        // output budget (120 verbose rows ≈ most of the tokens — and tokens
-        // generate serially, so also most of the wall-clock). Now they are a
-        // second, parallel Gemini call in a compact array format, and only when
-        // the caller wants them AND we have no parsed rows to derive them from.
-        const needItemizedCall = wantItemized && parsedTransactions.length === 0;
-        const itemizedPrompt = `Extract the individual transaction lines from ${fileCount > 1 ? `these ${fileCount} bank statements` : 'this bank statement'}.
-
-RULES:
-- Cover roughly the LAST 35 DAYS present in the statement(s), measured from the most recent transaction date IN the statement — not from today.
-- Most recent first. Return at most 120 rows; if the window holds more, keep the 120 most recent.
-- Skip internal transfers between the user's own accounts, and skip balance/summary lines.
-- ${regionConventionsLine}
-- The date MUST be the real posting date read off that row. Never invent, never estimate, never reuse another row's date. If you cannot read individual rows reliably, return {"rows":[]} — DO NOT invent transactions.
-- merchant: short display name (e.g. "Tesco", not "TESCO STORES 3241 CARD 09").
-- amount: POSITIVE magnitude only.
-- direction: "e" for money out (expense), "i" for money in (income).
-- category: one of Food, Transport, Housing, Bills, Shopping, Entertainment, Health, Subscriptions, Savings, Other. Rows with direction "i" use Income.
-
-RESPOND IN VALID JSON ONLY, exactly this shape — an array per row, no objects, no other keys:
-{"rows":[["2026-03-15","Tesco",42.10,"e","Food"],["2026-03-14","Acme Ltd Salary",2100.00,"i","Income"]]}
-${filePdfs.length > 0 ? '\nThe bank statement PDF(s) are attached as inline data — read the transaction rows directly from them.' : ''}${screenshotGuidance}
-${readableText ? `\nTRANSACTION DATA (text/CSV):\n${readableText}` : ''}`;
+        // ── 6a. Row extraction (one call per file, in parallel with the analysis) ──
+        // The budget is computed from these rows IN CODE (buildDeterministicAnalysis,
+        // the same builder the CSV path uses); the model only reads rows here and
+        // writes prose in the analysis call. One call per PDF, one for all
+        // screenshots together (they overlap), one for unparsed raw text — each
+        // gets only its own media, so no single call carries a whole upload's
+        // worth of rows and runs into the output cap (the old shared itemised call
+        // hit MAX_TOKENS at 8 182 tokens on every 3-statement run).
+        const extractionJobs: ExtractionJob[] = [
+            ...filePdfs.map((data, index): ExtractionJob => ({
+                label: `pdf:${index + 1}`,
+                subject: 'this bank statement',
+                media: [{ data, mimeType: 'application/pdf' }],
+                hasPdf: true,
+                screenshots: false,
+                text: '',
+                inputTruncated: false,
+            })),
+        ];
+        if (fileImages.length > 0) {
+            extractionJobs.push({
+                label: 'screenshots',
+                subject: fileImages.length > 1
+                    ? `these ${fileImages.length} phone screenshots of a banking app's transaction list`
+                    : "this phone screenshot of a banking app's transaction list",
+                media: fileImages,
+                hasPdf: false,
+                screenshots: true,
+                text: '',
+                inputTruncated: false,
+            });
+        }
+        if (extractionTextBlocks.length > 0) {
+            extractionJobs.push({
+                label: 'text',
+                subject: 'this bank statement text',
+                media: [],
+                hasPdf: false,
+                screenshots: false,
+                text: extractionTextBlocks.join('\n\n'),
+                inputTruncated: extractionTextTruncated,
+            });
+        }
+        const runExtraction = async (job: ExtractionJob): Promise<ExtractionOutcome> => {
+            const extractionPrompt = buildExtractionPrompt({
+                todayIso,
+                regionConventionsLine,
+                subject: job.subject,
+                hasPdf: job.hasPdf,
+                screenshotGuidance: job.screenshots ? screenshotGuidance : '',
+                text: job.text,
+            });
+            try {
+                const result = await callGemini(extractionPrompt, job.media, EXTRACTION_MAX_OUTPUT_TOKENS, {
+                    serviceClient,
+                    userId,
+                    action: 'statement_itemized',
+                });
+                const read = salvageExtractionRows(result.text);
+                return {
+                    label: job.label,
+                    ok: true,
+                    finishReason: result.finishReason,
+                    strictJson: read.complete,
+                    rawRows: read.rows,
+                    inputTruncated: job.inputTruncated,
+                    openingBalance: read.openingBalance,
+                    closingBalance: read.closingBalance,
+                };
+            } catch (err) {
+                // Non-fatal: the analysis still returns, on the model's own figures.
+                console.warn('[analyze-bank-statement] row extraction failed (non-fatal):', job.label, logSafeError(err));
+                return { label: job.label, ok: false, finishReason: null, strictJson: false, rawRows: [], inputTruncated: job.inputTruncated };
+            }
+        };
 
         // Pass PDFs/screenshots as multimodal inline data; text content is embedded in the prompt
         console.log('[analyze-bank-statement] pre-call sizes', {
@@ -1942,33 +2152,109 @@ ${readableText ? `\nTRANSACTION DATA (text/CSV):\n${readableText}` : ''}`;
             pdfCount: filePdfs.length,
             imageCount: fileImages.length,
             mediaByteCount: geminiMedia.reduce((a, m) => a + Math.floor(m.data.length * 0.75), 0),
-            needItemizedCall,
+            extractionCalls: extractionJobs.length,
         });
         let rawResponse: string;
-        // Resolves to null on skip OR on failure — the backfill offer is a
-        // nice-to-have, never worth failing (or slowing) the analysis for.
-        const itemizedPromise: Promise<string | null> = needItemizedCall
-            ? callGemini(itemizedPrompt, geminiMedia, 8192, {
-                serviceClient,
-                userId,
-                action: 'statement_itemized',
-            }).catch((err) => {
-                console.warn('[analyze-bank-statement] itemized extraction failed (non-fatal):', logSafeError(err));
-                return null;
-            })
-            : Promise.resolve(null);
+        // Never rejects (runExtraction catches), so an analysis failure that
+        // throws before this is awaited cannot leave an unhandled rejection.
+        const extractionPromise: Promise<ExtractionOutcome[]> = Promise.all(extractionJobs.map(runExtraction));
+        /**
+         * Last resort when the main analysis call (or its simplified retry)
+         * fails: if the parallel per-file extraction produced a COMPLETE row set,
+         * the whole analysis is computed from those rows by the deterministic
+         * builder, exactly as on the success path. Returns null (caller keeps
+         * its CSV-only fallback / error) when the read is incomplete. Awaiting
+         * extractionPromise cannot throw (runExtraction catches per job).
+         * Never called for RATE_LIMIT. A usable result is a success, so the
+         * free scan is not refunded; an unusable one refunds like the normal
+         * path. Complete-row results are cached under the same guard as the
+         * success path (same rows in, same deterministic answer out).
+         */
+        const rescueFromExtractedRows = async (cause: string): Promise<Response | null> => {
+            const outcomes = await extractionPromise;
+            const { assessment: rescueAssessment, rowsForMath: rescueRows } = resolveExtractedRows(
+                parsedFiles.map((file) => file.transactions),
+                outcomes,
+                { todayMs: Date.now(), clean: cleanMerchant },
+            );
+            console.log('[analyze-bank-statement] analysis failed; extraction rescue', {
+                cause,
+                complete: rescueAssessment.complete,
+                reason: rescueAssessment.reason,
+                calls: outcomes.length,
+                rows: rescueRows.length,
+                balanceChecks: rescueAssessment.balanceChecks.map(balanceLogLine),
+            });
+            if (!rescueAssessment.complete) return null;
+            const built = buildDeterministicAnalysis(rescueRows, currencySymbol);
+            const rescued = {
+                ...built,
+                itemized_transactions: wantItemized || csvTransactions.length > 0 ? built.itemized_transactions : [],
+                rows_source: 'extracted' as const,
+                coverage: { ...coverageFromRows(rescueRows), verified: rescueAssessment.verified },
+            };
+            // Same screenshot provisional rule as the normal path (one shared function).
+            flagProvisionalSubscriptions(rescued.subscriptions, {
+                screenshotRun: fileImages.length > 0,
+                spanDays: dateRangeSpanDays(dateRangeFor(rescueRows)),
+                chargeCountFor: merchantChargeCounter(rescueRows, cleanMerchant),
+            });
+            const rescueMessage = `Found ${rescued.subscriptions.length} recurring payment(s).`;
+            if (!isUsableStatementAnalysis(rescued)) {
+                await refundFreeScan?.('empty_analysis');
+            } else if (statementCacheId) {
+                const written = await storeStatementAnalysis(serviceClient, userId, statementCacheId, {
+                    analysis: rescued,
+                    reconciliation,
+                    closingBalance,
+                    bankName,
+                    message: rescueMessage,
+                    analyzedAt,
+                });
+                // First successful write wins: a concurrent request got there first.
+                if (written.canonical) return jsonResponse(written.canonical, 200, req);
+            }
+            return jsonResponse({
+                success: true,
+                analysis: rescued,
+                reconciliation,
+                closing_balance: closingBalance,
+                bank_name: bankName,
+                message: rescueMessage,
+                fallback: true,
+                cached: false,
+                analyzed_at: analyzedAt,
+                ...(await webAuditField(rescued)),
+            }, 200, req);
+        };
         try {
-            rawResponse = await callGemini(prompt, geminiMedia, 8192, {
+            rawResponse = (await callGemini(prompt, geminiMedia, 8192, {
                 serviceClient,
                 userId,
                 action: 'statement_analysis',
-            });
+            })).text;
         } catch (providerErr) {
             // Deterministic fallback = a usable analysis (scan stays spent).
             // The rethrow lands in the outer catch, which refunds.
-            if (parsedTransactions.length > 0 && !(providerErr instanceof FunctionHttpError && providerErr.code === 'RATE_LIMIT')) {
+            const providerRateLimited = providerErr instanceof FunctionHttpError && providerErr.code === 'RATE_LIMIT';
+            if (!providerRateLimited) {
+                // Complete extracted rows beat a CSV-only fallback: they cover
+                // every file, the CSV rows alone only the CSV ones.
+                const rescued = await rescueFromExtractedRows('provider_error');
+                if (rescued) return rescued;
+            }
+            if (csvTransactions.length > 0 && !providerRateLimited) {
                 console.warn('[analyze-bank-statement] Gemini failed; using deterministic CSV fallback:', logSafeError(providerErr));
-                const fallbackAnalysis = buildDeterministicAnalysis(parsedTransactions, currencySymbol);
+                // Reaching Gemini with CSV rows means other files exist that these
+                // rows do not cover (a PDF, screenshots or unparsed text — a
+                // CSV-only upload takes the fast path above). Returning the
+                // CSV-based figures beats a 502, but they are not the whole
+                // upload: rows_source 'none', never cached.
+                const fallbackAnalysis = {
+                    ...buildDeterministicAnalysis(csvRowsDeduped, currencySymbol),
+                    rows_source: 'none' as const,
+                    coverage: { ...coverageFromRows(csvRowsDeduped), verified: false },
+                };
                 return jsonResponse({
                     success: true,
                     analysis: fallbackAnalysis,
@@ -1977,6 +2263,8 @@ ${readableText ? `\nTRANSACTION DATA (text/CSV):\n${readableText}` : ''}`;
                     bank_name: bankName,
                     message: 'Analysed statement using deterministic parser.',
                     fallback: true,
+                    cached: false,
+                    analyzed_at: analyzedAt,
                     ...(await webAuditField(fallbackAnalysis)),
                 }, 200, req);
             }
@@ -2042,12 +2330,12 @@ Use ${currencySymbol} as currency.
 ${filePdfs.length > 0 ? 'Bank statement PDFs are attached — read them directly.' : ''}${screenshotGuidance}
 ${readableText ? `\nTRANSACTION DATA:\n${readableText.slice(0, 4000)}` : ''}`;
 
-                    const retryRaw = await callGemini(fallbackPrompt, geminiMedia, 8192, {
+                    const retryRaw = (await callGemini(fallbackPrompt, geminiMedia, 8192, {
                         serviceClient,
                         userId,
                         action: 'statement_analysis',
                         fallbackUsed: true,
-                    });
+                    })).text;
                     let retryJson = retryRaw.replace(/```json?\s*/g, '').replace(/```/g, '').trim();
                     const rfb = retryJson.indexOf('{');
                     const rlb = retryJson.lastIndexOf('}');
@@ -2061,8 +2349,12 @@ ${readableText ? `\nTRANSACTION DATA:\n${readableText.slice(0, 4000)}` : ''}`;
                     }
                 } catch (retryErr) {
                     console.error('Retry also failed:', logSafeError(retryErr));
-                    if (parsedTransactions.length > 0) {
-                        analysis = buildDeterministicAnalysis(parsedTransactions, currencySymbol);
+                    // Complete extracted rows rescue the run before the CSV-only
+                    // fallback or the 502 (which refunds).
+                    const rescuedAfterRetry = await rescueFromExtractedRows('retry_failed');
+                    if (rescuedAfterRetry) return rescuedAfterRetry;
+                    if (csvTransactions.length > 0) {
+                        analysis = buildDeterministicAnalysis(csvRowsDeduped, currencySymbol);
                         console.warn('Recovered via deterministic CSV fallback');
                     } else {
                         await refundFreeScan?.('invalid_provider_response');
@@ -2090,14 +2382,62 @@ ${readableText ? `\nTRANSACTION DATA:\n${readableText.slice(0, 4000)}` : ''}`;
         analysis.monthly_income_estimate = Number(analysis.monthly_income_estimate ?? 0);
         analysis.monthly_spend_estimate = Number(analysis.monthly_spend_estimate ?? 0);
 
-        // Itemized lines for the Recent Activity backfill. Real parsed rows beat
-        // anything the model transcribed — same rule as observed_spending below,
-        // and it matters more here because these become actual history rows.
-        // The model rows now arrive from the SEPARATE parallel extraction call
-        // (compact array format), not from the analysis response.
-        analysis.itemized_transactions = parsedTransactions.length > 0
-            ? buildItemizedTransactions(parsedTransactions)
-            : sanitizeItemizedTransactions(parseCompactItemizedResponse(await itemizedPromise));
+        // ── 6a'. Can the extracted rows drive the maths? ────────────────────
+        // Only when EVERY extraction call finished (STOP), parsed untouched and
+        // produced rows. If any call hit MAX_TOKENS, failed, came back
+        // unparseable or empty, the row set is incomplete: averaging it would
+        // silently under-report, so the model's own figures stand
+        // (rows_source 'none') and the salvaged complete rows feed ONLY the
+        // Recent Activity backfill below — never merchantIndex, the budget
+        // maths or rowsForMath.
+        const extractionOutcomes = await extractionPromise;
+        const { assessment, rowsForMath } = resolveExtractedRows(
+            parsedFiles.map((file) => file.transactions),
+            extractionOutcomes,
+            { todayMs: Date.now(), clean: cleanMerchant },
+        );
+        console.log('[analyze-bank-statement] row extraction', {
+            calls: extractionOutcomes.length,
+            complete: assessment.complete,
+            reason: assessment.reason,
+            rows: assessment.backfillRows.length,
+            rejected: assessment.rejectedRows,
+            finishReasons: extractionOutcomes.map((outcome) => outcome.finishReason),
+            balanceChecks: assessment.balanceChecks.map(balanceLogLine),
+            verified: assessment.verified,
+        });
+        const rowsSource: 'extracted' | 'none' = assessment.complete ? 'extracted' : 'none';
+        // rowsForMath = CSV rows + COMPLETE extracted rows, deduped across files; empty when rowsSource is 'none'.
+        /**
+         * The dated rows the post-processing below matches subscriptions
+         * against: rowsForMath when extraction was complete, else whatever the
+         * CSV parser read (none for a pure PDF/screenshot run). The name is
+         * kept on purpose — the claim filter below is lifted by
+         * __tests__/analyzeStatementAiSubscriptions.test.ts, which binds a
+         * `parsedTransactions` parameter.
+         */
+        const parsedTransactions: ParsedTransaction[] = assessment.complete ? rowsForMath : csvTransactions;
+        // The one deterministic builder (same as the CSV path) — figures, budget,
+        // subscriptions and itemised rows all come from rows, never from the model.
+        const deterministic = assessment.complete ? buildDeterministicAnalysis(rowsForMath, currencySymbol) : null;
+
+        // Itemized lines for the Recent Activity backfill. Real rows beat
+        // anything the model transcribed — and it matters more here because
+        // these become actual history rows. A caller that sent
+        // include_itemized:false (onboarding) still gets none from a PDF run.
+        if (deterministic) {
+            analysis.itemized_transactions = wantItemized || csvTransactions.length > 0
+                ? deterministic.itemized_transactions
+                : [];
+        } else if (csvTransactions.length > 0) {
+            analysis.itemized_transactions = buildItemizedTransactions(csvRowsDeduped);
+        } else {
+            analysis.itemized_transactions = wantItemized
+                ? sanitizeItemizedTransactions(
+                    backfillObjectsFromRows(backfillRowsFromExtraction(assessment, extractionOutcomes)),
+                )
+                : [];
+        }
 
         // ── 6b-pre. Merchant index over the parsed statement rows ────────────
         // Exact-key first, then fuzzy containment (Gemini says "Netflix", the
@@ -2229,18 +2569,41 @@ ${readableText ? `\nTRANSACTION DATA:\n${readableText.slice(0, 4000)}` : ''}`;
                 delete analysis.account_count;
             }
         }
-        // Whenever we have real parsed rows (CSV/text imports), the score's
-        // input is computed HERE from the transactions rather than inferred by
-        // the model from its own budget — arithmetic over the same rows every
-        // time. Real rows also beat the model's coverage reading above.
-        if (parsedTransactions.length > 0) {
-            // Real rows beat anything the model inferred.
-            analysis.observed_spending = observedSpendingFor(parsedTransactions);
-            analysis.months_covered = monthCountFor(parsedTransactions);
-            analysis.transaction_count = parsedTransactions.length;
+        // Whenever we hold complete rows (CSV imports, or a PDF/screenshot run
+        // whose extraction finished), the score's input and the whole budget are
+        // computed HERE by the one deterministic builder — arithmetic over the
+        // same rows every time, never the model's own sums. The model keeps its
+        // prose (insights, warnings) and account_count.
+        if (deterministic) {
+            analysis.observed_spending = deterministic.observed_spending;
+            analysis.suggested_budget = deterministic.suggested_budget;
+            analysis.monthly_income_estimate = deterministic.monthly_income_estimate;
+            analysis.monthly_spend_estimate = deterministic.monthly_spend_estimate;
+            analysis.months_covered = deterministic.months_covered;
+            analysis.transaction_count = deterministic.transaction_count;
+            if (analysis.insights.length === 0) analysis.insights = deterministic.insights;
+            if (analysis.warnings.length === 0) analysis.warnings = deterministic.warnings;
+            // Subscriptions: the deterministic ones, plus any model claim that
+            // already passed the category gate and date sanitiser above, is
+            // backed by at least one statement row and is not already listed.
+            const listed = deterministic.subscriptions.map((sub) => cleanMerchant(sub.name).toLowerCase());
+            const extraClaims = (analysis.subscriptions as Record<string, unknown>[]).filter((sub) => {
+                const key = cleanMerchant(String(sub?.name ?? '')).toLowerCase().trim();
+                if (!key || findMerchantRows(String(sub?.name ?? '')) === null) return false;
+                return !listed.some((name) => name === key || (key.length >= 4 && name.length >= 4 && (name.includes(key) || key.includes(name))));
+            });
+            analysis.subscriptions = [...deterministic.subscriptions, ...extraClaims].slice(0, 12);
+        } else if (csvTransactions.length > 0) {
+            // Mixed upload whose PDF/screenshot extraction was incomplete
+            // (rows_source 'none'): today's behaviour stands — the rows we DID
+            // parse beat what the model inferred for the score's inputs. The
+            // budget itself stays the model's.
+            analysis.observed_spending = observedSpendingFor(csvRowsDeduped);
+            analysis.months_covered = monthCountFor(csvRowsDeduped);
+            analysis.transaction_count = csvRowsDeduped.length;
         } else if (!Array.isArray(analysis.observed_spending) || analysis.observed_spending.length === 0) {
-            // PDF-only run and the model skipped observed_spending: fall back to
-            // its budget split, which is at least category-shaped.
+            // No complete rows and the model skipped observed_spending: fall
+            // back to its budget split, which is at least category-shaped.
             const fallback: { category: string; monthly_average: number }[] = [];
             for (const bucket of ['needs', 'wants', 'savings'] as const) {
                 for (const [category, amount] of Object.entries(analysis.suggested_budget?.[bucket]?.categories ?? {})) {
@@ -2304,6 +2667,26 @@ ${readableText ? `\nTRANSACTION DATA:\n${readableText.slice(0, 4000)}` : ''}`;
             : dateRangeFor(itemizedDated);
         analysis.date_range = analysisRange;
         const analysisSpanDays = dateRangeSpanDays(analysisRange);
+        // Additive contract fields (live 2.3.1 clients ignore them). 'extracted'
+        // = complete Gemini-read rows drove the figures; 'none' = the model's own
+        // figures (an incomplete read), so coverage reports what the model said
+        // plus whatever dated rows exist. months/transaction_count are 0 when the
+        // model gave none: unknown, not fabricated.
+        analysis.rows_source = rowsSource;
+        if (deterministic) {
+            analysis.coverage = { ...coverageFromRows(rowsForMath), verified: assessment.verified };
+        } else {
+            const modelMonths = Number(analysis.months_covered);
+            const modelTxCount = Number(analysis.transaction_count);
+            analysis.coverage = {
+                from: analysisRange?.from ?? null,
+                to: analysisRange?.to ?? null,
+                days: analysisSpanDays === null ? null : analysisSpanDays + 1,
+                months: Number.isFinite(modelMonths) && modelMonths > 0 ? modelMonths : 0,
+                transaction_count: Number.isFinite(modelTxCount) && modelTxCount > 0 ? modelTxCount : 0,
+                verified: false,
+            };
+        }
         // provisional is a SCREENSHOT-run concept: a phone capture spans days,
         // not months, so recurrence needs the user's explicit confirmation.
         // CSV and PDF statements keep their long-standing behaviour (detected
@@ -2327,17 +2710,12 @@ ${readableText ? `\nTRANSACTION DATA:\n${readableText.slice(0, 4000)}` : ''}`;
         };
         for (const sub of analysis.subscriptions) {
             (sub as Record<string, unknown>).monthly_amount = monthlyEquivalent(sub.amount, sub.frequency);
-            if (!screenshotRun) {
-                (sub as Record<string, unknown>).provisional = false;
-                continue;
-            }
-            // Recurrence is CONFIRMED only by two observed charges inside a
-            // window long enough to hold two monthly cycles. No measurable
-            // window (itemized skipped or dateless) → conservative true.
-            const tooFewCharges = chargeCountFor(String(sub?.name ?? '')) < 2;
-            const tooShortWindow = analysisSpanDays === null || analysisSpanDays < SUBSCRIPTION_CONFIRM_DAYS;
-            (sub as Record<string, unknown>).provisional = tooFewCharges || tooShortWindow;
         }
+        flagProvisionalSubscriptions(analysis.subscriptions, {
+            screenshotRun,
+            spanDays: analysisSpanDays,
+            chargeCountFor: (name) => chargeCountFor(name),
+        });
 
         // ── 7. RETURN ANALYSIS TO FRONTEND ───────────────────────────────────
         // The model read nothing the user can see: hand the free scan back.
@@ -2345,13 +2723,32 @@ ${readableText ? `\nTRANSACTION DATA:\n${readableText.slice(0, 4000)}` : ''}`;
         if (!isUsableStatementAnalysis(analysis)) {
             await refundFreeScan?.('empty_analysis');
         }
+        const message = `Found ${analysis.subscriptions?.length || 0} recurring payment(s).`;
+        // Same files, same answer: keep a complete-rows result so the next
+        // identical upload replays it. Never a 'none' estimate (the next run may
+        // extract cleanly) and never an empty one. Best-effort and content-free.
+        if (statementCacheId && rowsSource !== 'none' && isUsableStatementAnalysis(analysis)) {
+            const written = await storeStatementAnalysis(serviceClient, userId, statementCacheId, {
+                analysis,
+                reconciliation,
+                closingBalance,
+                bankName,
+                message,
+                analyzedAt,
+            });
+            // First successful write wins: if a concurrent request for the same
+            // files stored first, answer with THAT result, not this run's own.
+            if (written.canonical) return jsonResponse(written.canonical, 200, req);
+        }
         return jsonResponse({
             success: true,
             analysis,
             reconciliation,
             closing_balance: closingBalance,
             bank_name: bankName,
-            message: `Found ${analysis.subscriptions?.length || 0} recurring payment(s).`,
+            message,
+            cached: false,
+            analyzed_at: analyzedAt,
             ...(await webAuditField(analysis)),
         }, 200, req);
 

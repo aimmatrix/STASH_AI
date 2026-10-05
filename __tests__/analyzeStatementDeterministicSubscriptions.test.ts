@@ -301,7 +301,9 @@ describe('analyze-bank-statement deterministic CSV path: what counts as a subscr
 
         it('reads every row of the file', () => {
             expect(result.parsed.transactions).toHaveLength(26);
-            expect(result.analysis.months_covered).toBe(2);
+            // Elapsed time (1 Aug - 28 Sep = 59 days inclusive / 30.44), not the two
+            // calendar months it touches (2026-10-05 months-covered fix).
+            expect(result.analysis.months_covered).toBe(1.94);
         });
 
         it('lists only the four real subscriptions, not rent, travel, groceries, takeaway or Amazon', () => {
@@ -313,7 +315,9 @@ describe('analyze-bank-statement deterministic CSV path: what counts as a subscr
         });
 
         it('still reads income from the salary credit', () => {
-            expect(result.analysis.monthly_income_estimate).toBe(1850);
+            // 2 x 1850 over 1.94 elapsed months: the window ends before the third
+            // payday, so elapsed-time averaging reads ~3% above one salary.
+            expect(result.analysis.monthly_income_estimate).toBe(1907);
         });
     });
 
@@ -336,8 +340,9 @@ describe('analyze-bank-statement deterministic CSV path: what counts as a subscr
                 Array(3).fill(['ACME LTD SALARY', 2240, 'Income']),
             );
             expect(transactions.filter((tx) => tx.amount < 0)).toHaveLength(112);
-            expect(result.analysis.months_covered).toBe(3);
-            expect(result.analysis.monthly_income_estimate).toBe(2240);
+            expect(result.analysis.months_covered).toBe(2.99);
+            // 3 x 2240 over 2.99 elapsed months (was an even 3 calendar months).
+            expect(result.analysis.monthly_income_estimate).toBe(2247);
         });
 
         it('lists exactly the eight real subscriptions', () => {
@@ -381,7 +386,7 @@ describe('analyze-bank-statement deterministic CSV path: what counts as a subscr
 
         it('reads every row', () => {
             expect(result.parsed.transactions).toHaveLength(20);
-            expect(result.analysis.months_covered).toBe(2);
+            expect(result.analysis.months_covered).toBe(1.94);
         });
 
         it('mortgage, Papa John\'s and Subway are spending, not subscriptions', () => {
