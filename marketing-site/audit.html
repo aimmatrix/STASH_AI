@@ -288,9 +288,6 @@ main { flex: 1; display: flex; justify-content: center; padding: clamp(20px, 5vw
 /* Handoff (shared by result + handoff state) */
 .handoff { display: flex; flex-direction: column; gap: 14px; align-items: stretch; }
 .ho-action { display: flex; flex-direction: column; gap: 10px; align-items: stretch; }
-.soon-core { padding: 16px 18px; text-align: center; }
-.soon-core strong { display: block; font-family: var(--display); font-size: 1.05rem; }
-.soon-core span { color: var(--ink-2); font-size: 0.9rem; }
 .qr { display: flex; flex-direction: column; align-items: center; gap: 12px; }
 .qr-tile { width: min(232px, 66vw); aspect-ratio: 1; border-radius: 20px; overflow: hidden; background: #fff; box-shadow: 0 18px 50px rgba(0,0,0,0.5), 0 0 60px rgba(16,185,129,0.12); }
 .qr-tile svg { display: block; width: 100%; height: 100%; }
@@ -478,7 +475,7 @@ main { flex: 1; display: flex; justify-content: center; padding: clamp(20px, 5vw
         <svg width="15" height="15" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M3 11L11 3M11 3H4.5M11 3V9.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </a>
       <a class="btn-block" id="err-new" href="/audit" hidden>Start a money check</a>
-      <div class="shell" id="err-play" hidden><div class="core soon-core"><strong>Google Play is coming soon</strong></div></div>
+      <a class="btn-block" id="err-play" href="https://play.google.com/store/apps/details?id=com.ammadd04.stashai" rel="noopener" hidden><svg width="15" height="15" viewBox="0 0 512 512" fill="currentColor" aria-hidden="true"><path d="M325.3 234.3L104.6 13l280.8 161.2-60.1 60.1zM47 0C34 6.8 25.3 19.2 25.3 35.3v441.3c0 16.1 8.7 28.5 21.7 35.3l256.6-256L47 0zm425.2 225.6l-58.9-34.1-65.7 64.5 65.7 64.5 60.1-34.1c18-14.3 18-46.5-1.2-60.8zM104.6 499l280.8-161.2-60.1-60.1L104.6 499z"/></svg> Get Stash on Google Play</a>
     </section>
 
     <!-- The one handoff card. JS moves it into #result-slot or #handoff-slot. -->
@@ -491,7 +488,7 @@ main { flex: 1; display: flex; justify-content: center; padding: clamp(20px, 5vw
         <a class="btn-block" id="store-primary" href="https://apps.apple.com/app/id6760971684" rel="noopener" hidden>Get Stash on the App Store
           <svg width="15" height="15" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M3 11L11 3M11 3H4.5M11 3V9.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </a>
-        <div class="shell" id="play-soon" hidden><div class="core soon-core"><strong>Google Play is coming soon</strong></div></div>
+        <a class="btn-block" id="play-primary" href="https://play.google.com/store/apps/details?id=com.ammadd04.stashai" rel="noopener" hidden><svg width="15" height="15" viewBox="0 0 512 512" fill="currentColor" aria-hidden="true"><path d="M325.3 234.3L104.6 13l280.8 161.2-60.1 60.1zM47 0C34 6.8 25.3 19.2 25.3 35.3v441.3c0 16.1 8.7 28.5 21.7 35.3l256.6-256L47 0zm425.2 225.6l-58.9-34.1-65.7 64.5 65.7 64.5 60.1-34.1c18-14.3 18-46.5-1.2-60.8zM104.6 499l280.8-161.2-60.1-60.1L104.6 499z"/></svg> Get Stash on Google Play</a>
         <figure class="qr" id="qr-wrap" hidden>
           <div class="qr-tile" id="qr-tile"></div>
           <figcaption>Scan with your phone camera to open it in Stash</figcaption>
@@ -540,6 +537,7 @@ main { flex: 1; display: flex; justify-content: center; padding: clamp(20px, 5vw
   var SUPA = 'https://inilmwnucqhxdnznlidt.supabase.co';
   var ANON = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImluaWxtd251Y3FoeGRuem5saWR0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Njk2MTYzODgsImV4cCI6MjA4NTE5MjM4OH0.s3uGeLd3joUukjTrRi0acWVgPLrs1Vxdr1t6Cd_KieM';
   var STORE_URL = 'https://apps.apple.com/app/id6760971684';
+  var PLAY_URL = 'https://play.google.com/store/apps/details?id=com.ammadd04.stashai';
   var APP_SCHEME = 'stashai://web-audit/';
   var UNIVERSAL = 'https://stashai.co.uk/audit/';
   var CODE_RE = /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{10}$/;
@@ -968,16 +966,17 @@ main { flex: 1; display: flex; justify-content: center; padding: clamp(20px, 5vw
     var ho = $('handoff'), code = opts.code, p = platform();
     $(slotId).appendChild(ho);
     handoffCode = code || null;
-    ['continue-btn', 'store-primary', 'play-soon', 'qr-wrap', 'store-link-row'].forEach(function (id) { $(id).hidden = true; });
+    ['continue-btn', 'store-primary', 'play-primary', 'qr-wrap', 'store-link-row'].forEach(function (id) { $(id).hidden = true; });
     $('code-shell').hidden = !code;
     if (code) $('code-display').textContent = formatCode(code);
     $('continue-label').textContent = opts.label || 'Continue in the app';
     $('copy-btn').hidden = !canCopy();
 
     if (p === 'android') {
-      // The scheme is the Android route for now (SPEC §2). No Play URL yet, so a
-      // failed open ends in "coming soon", never a dead link.
-      if (code) $('continue-btn').hidden = false; else $('play-soon').hidden = false;
+      // The scheme is the Android route for now (SPEC §2); a failed open goes to
+      // the Google Play listing (openInApp), and with no code at all the Play
+      // button is shown directly, never a dead link.
+      if (code) $('continue-btn').hidden = false; else $('play-primary').hidden = false;
     } else if (p === 'ios') {
       if (code) $('continue-btn').hidden = false; else $('store-primary').hidden = false;
     } else if (code && renderQr(UNIVERSAL + code)) {
@@ -1043,7 +1042,7 @@ main { flex: 1; display: flex; justify-content: center; padding: clamp(20px, 5vw
 
   // The phone handoff. Runs inside the tap: copy first (user gesture), then try the
   // app; if the page is still visible after the reset-password timeout, it isn't
-  // installed: iOS goes to the App Store, Android shows "Google Play is coming soon".
+  // installed: iOS goes to the App Store, Android to Google Play.
   // Never fired on page load.
   function openInApp(code) {
     if (!code) return;
@@ -1056,9 +1055,7 @@ main { flex: 1; display: flex; justify-content: center; padding: clamp(20px, 5vw
       document.removeEventListener('visibilitychange', onLeave); window.removeEventListener('pagehide', onLeave);
       if (left || document.hidden === true) return;
       if (Date.now() - clickedAt >= 2000) return;
-      if (platform() === 'android') {                       // not installed and no Play listing yet
-        $('continue-btn').hidden = true; $('play-soon').hidden = false; announce('Google Play is coming soon.');
-      } else window.location.href = STORE_URL;
+      window.location.href = platform() === 'android' ? PLAY_URL : STORE_URL;   // not installed: the store for this phone
     }, 1500);
     window.location.href = APP_SCHEME + code;
   }
@@ -1116,7 +1113,7 @@ main { flex: 1; display: flex; justify-content: center; padding: clamp(20px, 5vw
   $('last-open').addEventListener('click', function () {
     if (!saved) return;
     if (platform() === 'ios') openInApp(saved.code);       // one tap: copy, open, or App Store
-    else showHandoff(saved.code, true);                    // desktop: QR; Android: code + "coming soon"
+    else showHandoff(saved.code, true);                    // desktop: QR; Android: code + Open in Stash (Play if it isn't installed)
   });
   $('last-reset').addEventListener('click', function () {
     // "Start again" = a clean slate: the saved audit AND the anonymous session (one free read per

@@ -49,11 +49,11 @@
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
   "name": "Stash AI",
-  "operatingSystem": "iOS",
+  "operatingSystem": "iOS, Android",
   "applicationCategory": "FinanceApplication",
   "description": "Make your student money last. Loan, grant, wages or money from home — Stash turns it into days of money left and a daily number, then Solon — the money coach you call before you splurge — talks you out of the impulse.",
   "url": "https://stashai.co.uk/",
-  "downloadUrl": "https://apps.apple.com/app/id6760971684",
+  "downloadUrl": ["https://apps.apple.com/app/id6760971684", "https://play.google.com/store/apps/details?id=com.ammadd04.stashai"],
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "GBP" },
   "publisher": { "@type": "Organization", "name": "Stash AI Ltd", "legalName": "STASH AI LTD", "identifier": "17428170", "url": "https://stashai.co.uk/", "email": "support@stashai.co.uk" }
 }
@@ -66,7 +66,7 @@
     { "@type": "Question", "name": "Do I need to link my bank?", "acceptedAnswer": { "@type": "Answer", "text": "No. Screenshot your bank app or snap a receipt and Stash reads it. Your days-left number stays honest without handing over your login." } },
     { "@type": "Question", "name": "Is Stash free?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. The free plan covers spending, weekly budgets, subscriptions, goals and receipt scan. Stash Pro adds affordability checks, Solon calls and save-plans — prices are in the app in your local currency, and cancelling is one tap." } },
     { "@type": "Question", "name": "Is it only for students?", "acceptedAnswer": { "@type": "Answer", "text": "It's built for students — loan, grant, bursary, wages or money from home — but it works for anyone whose money arrives in lumps. Here's how it works without a payslip." } },
-    { "@type": "Question", "name": "Is there an Android app?", "acceptedAnswer": { "@type": "Answer", "text": "Stash is on the App Store today. Google Play is coming soon." } },
+    { "@type": "Question", "name": "Is there an Android app?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. Stash is on the App Store and Google Play." } },
     { "@type": "Question", "name": "Where does my data live?", "acceptedAnswer": { "@type": "Answer", "text": "Built in the UK, hosted in the EU under GDPR, encrypted in transit and at rest, and locked behind Face ID or Touch ID. Read the privacy policy." } }
   ]
 }
@@ -832,7 +832,7 @@ html.js img.is-loaded { opacity: 1; }
   <a href="#pricing">Pricing</a>
   <a href="#trust">Trust</a>
   <a href="#about">About</a>
-  <p class="menu-meta">Free on the App Store · UK-built, EU-hosted</p>
+  <p class="menu-meta">Free on iPhone and Android · UK-built, EU-hosted</p>
 </div>
 
 <main id="main-content">
@@ -850,10 +850,14 @@ html.js img.is-loaded { opacity: 1; }
             Download on the App Store
             <span class="btn-orb" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 14 14" fill="none"><path d="M3 11L11 3M11 3H4.5M11 3V9.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
           </a>
+          <a href="https://play.google.com/store/apps/details?id=com.ammadd04.stashai" rel="noopener" class="btn btn-primary" id="hero-play-btn">
+            Download on Google Play
+            <span class="btn-orb" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 14 14" fill="none"><path d="M3 11L11 3M11 3H4.5M11 3V9.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+          </a>
           <a href="#demo" class="btn btn-ghost">How long will yours last?</a>
         </div>
         <div class="hero-meta" data-reveal style="--d:320ms">
-          <span><i aria-hidden="true"></i>Free on the App Store</span>
+          <span><i aria-hidden="true"></i>Free on iPhone and Android</span>
           <span><i aria-hidden="true"></i>UK-built</span>
           <span><i aria-hidden="true"></i>EU-hosted</span>
         </div>
@@ -1220,7 +1224,7 @@ html.js img.is-loaded { opacity: 1; }
             <svg width="13" height="13" viewBox="0 0 14 14" fill="none"><path d="M3 11L11 3M11 3H4.5M11 3V9.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </span>
         </a>
-        <p class="pricing-note">Local currency on the App Store · Cancel anytime in one tap</p>
+        <p class="pricing-note">Local currency on the App Store and Google Play · Cancel anytime in one tap</p>
       </div>
     </div>
   </section>
@@ -1291,7 +1295,7 @@ html.js img.is-loaded { opacity: 1; }
         </div>
         <div class="shell faq" data-reveal style="--d:180ms">
           <button class="faq-q" type="button" aria-expanded="false" aria-controls="faq-a4" id="faq-q4">Is there an Android app?<span class="faq-plus" aria-hidden="true"></span></button>
-          <div class="faq-a" id="faq-a4" inert><div><p>Stash is on the App Store today. Google Play is coming soon.</p></div></div>
+          <div class="faq-a" id="faq-a4" inert><div><p>Yes. Stash is on the App Store and Google Play.</p></div></div>
         </div>
         <div class="shell faq" data-reveal style="--d:240ms">
           <button class="faq-q" type="button" aria-expanded="false" aria-controls="faq-a5" id="faq-q5">Where does my data live?<span class="faq-plus" aria-hidden="true"></span></button>
@@ -1315,7 +1319,10 @@ html.js img.is-loaded { opacity: 1; }
             <svg width="13" height="13" viewBox="0 0 14 14" fill="none"><path d="M3 11L11 3M11 3H4.5M11 3V9.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </span>
         </a>
-        <span class="btn btn-disabled" aria-disabled="true">Google Play — coming soon</span>
+        <a href="https://play.google.com/store/apps/details?id=com.ammadd04.stashai" rel="noopener" class="btn btn-primary" id="about-play-btn">
+            Download on Google Play
+            <span class="btn-orb" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 14 14" fill="none"><path d="M3 11L11 3M11 3H4.5M11 3V9.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+          </a>
       </div>
       <p class="hero-meta" data-reveal style="--d:320ms; justify-content:center; margin-top:1.8rem;">
         <span><i aria-hidden="true"></i>Free download</span>
@@ -1582,6 +1589,33 @@ html.js img.is-loaded { opacity: 1; }
     if (demoParam !== null && impChips[Number(demoParam)]) impChips[Number(demoParam)].click();
     compute();
   }
+})();
+</script>
+<script>
+(function () {
+  // Android visitors get sent to Google Play instead of the App Store: swap
+  // every generic App-Store CTA's href, and reword its own text (never the
+  // SVG icon) from "on the App Store" to "on Google Play". The About section
+  // also has its own always-visible Play ghost button, so on Android that one
+  // (and the hero's) becomes a duplicate of the (now Play-pointing) primary CTA and is hidden.
+  var APP_STORE_URL = 'https://apps.apple.com/app/id6760971684';
+  var PLAY_URL = 'https://play.google.com/store/apps/details?id=com.ammadd04.stashai';
+  if (!/Android/i.test(navigator.userAgent || '')) return;
+  var links = document.querySelectorAll('a[href="' + APP_STORE_URL + '"]');
+  for (var i = 0; i < links.length; i++) {
+    var a = links[i];
+    a.setAttribute('href', PLAY_URL);
+    for (var j = 0; j < a.childNodes.length; j++) {
+      var node = a.childNodes[j];
+      if (node.nodeType === 3 && node.nodeValue.indexOf('on the App Store') !== -1) {
+        node.nodeValue = node.nodeValue.replace('on the App Store', 'on Google Play');
+      }
+    }
+  }
+  ['about-play-btn', 'hero-play-btn'].forEach(function (id) {
+    var el = document.getElementById(id);
+    if (el) el.style.display = 'none';
+  });
 })();
 </script>
 </body>
