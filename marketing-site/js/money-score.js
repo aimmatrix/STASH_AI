@@ -46,7 +46,7 @@ exports.CATEGORY_COLORS = Object.fromEntries(exports.CATEGORIES.map(c => [c.name
 "constants/Currencies": function (module, exports, require) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.formatMoneyAnyCurrency = exports.formatMoneyWholeAnyCurrency = exports.formatMoneyWhole = exports.formatMoney = exports.roundMoney = exports.currencyMinorUnitFactor = exports.currencyFractionDigits = exports.CURRENCY_TO_REGION_CODE = exports.REGIONS = exports.COUNTRIES = exports.CURRENCY_LIST = exports.SUPPORTED_CURRENCIES = void 0;
+exports.formatMoneyAnyCurrency = exports.formatMoneyWholeAnyCurrency = exports.formatMoneyWhole = exports.formatMoney = exports.roundMoney = exports.toAccountMinor = exports.currencyMinorUnitFactor = exports.currencyFractionDigits = exports.CURRENCY_TO_REGION_CODE = exports.REGIONS = exports.COUNTRIES = exports.CURRENCY_LIST = exports.SUPPORTED_CURRENCIES = void 0;
 exports.isBankLinkSupported = isBankLinkSupported;
 exports.countryByValue = countryByValue;
 exports.getReviewCurrencyCode = getReviewCurrencyCode;
@@ -174,6 +174,11 @@ const currencyFractionDigits = (code) => (code === 'OMR' ? 3 : 2);
 exports.currencyFractionDigits = currencyFractionDigits;
 const currencyMinorUnitFactor = (code) => 10 ** (0, exports.currencyFractionDigits)(code);
 exports.currencyMinorUnitFactor = currencyMinorUnitFactor;
+const toAccountMinor = (major, accountCurrency) => {
+    const code = typeof accountCurrency === 'string' ? accountCurrency.trim().toUpperCase() : '';
+    return Math.round(major * (0, exports.currencyMinorUnitFactor)(code));
+};
+exports.toAccountMinor = toAccountMinor;
 const roundMoney = (n, code) => {
     const f = (0, exports.currencyMinorUnitFactor)(code);
     return Math.round((n + Number.EPSILON) * f) / f;
