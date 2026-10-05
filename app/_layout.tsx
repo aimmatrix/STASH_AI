@@ -82,6 +82,7 @@ import { supabase } from '../lib/supabase';
 import { canUseSolonCall } from '../lib/subscription';
 import { Analytics, screen as trackScreen } from '../lib/analytics';
 import { createScreenTimer } from '../lib/screenTimer';
+import { setCurrentRoute } from '../lib/currentRoute';
 import { createDeepLinkDeduper, parseDeepLinkAttribution } from '../lib/deepLinkAttribution';
 import { emitHourlyHoursPrompt } from '../lib/hourlyPayPromptEvents';
 import {
@@ -1152,6 +1153,12 @@ export default function RootLayout() {
   const screenTimer = useRef(
     createScreenTimer({ now: Date.now, emit: (e) => Analytics.screenTime(e) }),
   ).current;
+
+  // The route the user is on, for code outside React (a delayed review ask is shown only on
+  // the route its win happened on: lib/reviewMoments reads this via lib/currentRoute).
+  useEffect(() => {
+    setCurrentRoute(pathname);
+  }, [pathname]);
 
   // Manual screen tracking for Expo Router
   // @see https://posthog.com/docs/libraries/react-native#screen-tracking

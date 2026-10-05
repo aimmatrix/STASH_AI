@@ -464,21 +464,30 @@ export function useDashboardData() {
     );
 
     /**
-     * A refetch failed (error / hard timeout / 15s guard) and the snapshot we
-     * still hold is from a PREVIOUS local day: an app left open across midnight,
-     * or a background-alive app opened offline the next morning. Its "left
-     * today" is yesterday's, so flag it heroStale (the hero then says
-     * "Allowance unavailable") instead of quietly presenting it as today's
-     * (audit 2026-09-29). The last SUCCESSFUL fetch's stamp is the truth here,
-     * not the AsyncStorage cache timestamp: that cache is dropped after 4h and
-     * would report "nothing to flag" exactly when the data is oldest. Any
-     * successful pass replaces the snapshot with an unflagged one.
+     * A refetch failed or hung (error / 20 s hard timeout / 15 s guard) and we keep the
+     * snapshot we already hold. Two reasons it may no longer be today's number, either of
+     * which flags it heroStale (the hero then says "Allowance unavailable"; the next
+     * refetch or a pull to refresh recovers it):
+     *  - it is from a PREVIOUS local day: an app left open across midnight, or a
+     *    background-alive app opened offline the next morning. Its "left today" is
+     *    yesterday's (audit 2026-09-29). The last SUCCESSFUL fetch's stamp is the truth
+     *    here, not the AsyncStorage cache timestamp: that cache is dropped after 4h and
+     *    would report "nothing to flag" exactly when the data is oldest.
+     *  - this device changed a plan AFTER the snapshot was computed (lib/planChangedMarker,
+     *    compared with its computedAt): the snapshot ignores the plan the user just saved,
+     *    same day, no error. The same rule the restored cache gets (flagIfPlansChangedSince).
+     * Any successful pass replaces the snapshot with an unflagged one.
      */
     const markHeroStaleIfNewDay = useCallback(async () => {
-        const lastGood = lastFetchedAtRef.current;
         const base = baseDataRef.current;
-        if (lastGood == null || !base || base.heroStale) return;
-        if (isSameLocalDay(lastGood, Date.now())) return;
+        if (!base || base.heroStale) return;
+        const userId = currentUserIdRef.current;
+        const lastGood = lastFetchedAtRef.current;
+        let stale = lastGood != null && !isSameLocalDay(lastGood, Date.now());
+        if (!stale) stale = await snapshotPredatesPlanChange(userId, base.computedAt);
+        // Re-read after the await: a pass that landed meanwhile replaced the base (and is current),
+        // and a different account must never inherit the flag.
+        if (!stale || baseDataRef.current !== base || currentUserIdRef.current !== userId) return;
         baseDataRef.current = { ...base, heroStale: true };
         overlayGenerationRef.current += 1;
         await applyLatestBaseOverlay();

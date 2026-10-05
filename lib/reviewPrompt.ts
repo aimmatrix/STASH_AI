@@ -70,6 +70,10 @@ export type SkipReason =
     | 'trigger_already_used'
     // Another maybeRequestReview call is mid-flight; never two sheets at once.
     | 'in_flight'
+    // The caller's last check, made IMMEDIATELY before the native sheet (after every await of the
+    // gates), said the moment has gone: the user navigated, backgrounded the app, signed out, or the
+    // win was cancelled. Not asked; the win is kept pending.
+    | 'moved_on'
     | 'storage_error';
 
 async function getSeenTriggers(): Promise<Set<ReviewTrigger>> {
@@ -137,12 +141,48 @@ export async function getPendingReviewTrigger(userId: string | null | undefined)
     }
 }
 
+/**
+ * Keep a WIN as the pending one for `userId`: asked after the next qualifying success event
+ * (lib/reviewMoments), dropped after PENDING_MAX_AGE_MS. One slot. The same win held again
+ * keeps its ORIGINAL timestamp, so holding it repeatedly never extends its life; a different
+ * trigger replaces it (the newest win is the one worth asking for). Used when a win is skipped
+ * as too_new and when its delayed ask finds the user has moved on to another screen. Never throws.
+ */
+export async function holdPendingReviewTrigger(trigger: ReviewTrigger, userId: string | null | undefined): Promise<void> {
+    if (!userId || !WIN_TRIGGERS.has(trigger)) return;
+    try {
+        let at = Date.now();
+        try {
+            const prevRaw = await AsyncStorage.getItem(PENDING_KEY);
+            const prev = prevRaw ? JSON.parse(prevRaw) : null;
+            if (prev?.trigger === trigger && prev?.userId === userId && Number.isFinite(Number(prev?.at)) && Number(prev.at) > 0) at = Number(prev.at);
+        } catch { /* a malformed previous value is simply replaced */ }
+        await AsyncStorage.setItem(PENDING_KEY, JSON.stringify({ trigger, userId, at }));
+    } catch {
+        // best effort
+    }
+}
+
 // Single-flight: two concurrent asks (any triggers) must not both reach
 // StoreReview.requestReview().
 let inFlight = false;
 
+/**
+ * A caller's final say, for an ask that was scheduled for a moment (lib/reviewMoments).
+ * `stillValid` runs IMMEDIATELY before StoreReview.requestReview(), after the last await of the
+ * gates (availability, active days, storage), so a user who navigated, backgrounded the app or
+ * signed out while those awaited is never shown the sheet. It should do its own async reads first
+ * and its synchronous state checks last. false (or a throw) means: do not ask, keep the win
+ * pending for `userId` (holdPendingReviewTrigger). Callers with no moment to protect (streak_7d,
+ * goal, payday, bank import) pass none and behave exactly as before.
+ */
+export interface ReviewAskGuard {
+    userId: string;
+    stillValid: () => Promise<boolean>;
+}
+
 /** Resolves with what happened, so a caller can tell a spent moment from a transient skip. */
-export async function maybeRequestReview(trigger: ReviewTrigger): Promise<'asked' | SkipReason> {
+export async function maybeRequestReview(trigger: ReviewTrigger, guard?: ReviewAskGuard): Promise<'asked' | SkipReason> {
     if (inFlight) {
         fireSkipped(trigger, 'in_flight');
         return 'in_flight';
@@ -150,20 +190,14 @@ export async function maybeRequestReview(trigger: ReviewTrigger): Promise<'asked
     inFlight = true;
     let outcome: 'asked' | SkipReason = 'storage_error';
     try {
-        outcome = await attemptReview(trigger);
+        outcome = await attemptReview(trigger, guard);
         // too_new on a win is the only skip worth retrying; any other outcome
         // (asked or an intentional no) settles the pending slot for this trigger.
         try {
             if (outcome === 'too_new' && WIN_TRIGGERS.has(trigger)) {
-                const owner = await getActiveAccountId();
-                // The same win skipped again keeps its ORIGINAL timestamp, so retrying never extends its life.
-                let at = Date.now();
-                try {
-                    const prevRaw = await AsyncStorage.getItem(PENDING_KEY);
-                    const prev = prevRaw ? JSON.parse(prevRaw) : null;
-                    if (prev?.trigger === trigger && prev?.userId === owner && Number.isFinite(Number(prev?.at)) && Number(prev.at) > 0) at = Number(prev.at);
-                } catch { /* a malformed previous value is simply replaced */ }
-                await AsyncStorage.setItem(PENDING_KEY, JSON.stringify({ trigger, userId: owner, at }));
+                await holdPendingReviewTrigger(trigger, await getActiveAccountId());
+            } else if (outcome === 'moved_on') {
+                await holdPendingReviewTrigger(trigger, guard?.userId);
             } else {
                 const raw = await AsyncStorage.getItem(PENDING_KEY);
                 let pendingTrigger: unknown = null;
@@ -179,7 +213,7 @@ export async function maybeRequestReview(trigger: ReviewTrigger): Promise<'asked
     return outcome;
 }
 
-async function attemptReview(trigger: ReviewTrigger): Promise<'asked' | SkipReason> {
+async function attemptReview(trigger: ReviewTrigger, guard?: ReviewAskGuard): Promise<'asked' | SkipReason> {
     let available = false;
     try {
         available = await StoreReview.isAvailableAsync();
@@ -241,6 +275,17 @@ async function attemptReview(trigger: ReviewTrigger): Promise<'asked' | SkipReas
     if (trigger === 'streak_7d' && seen.size > 0) {
         fireSkipped(trigger, 'trigger_already_used');
         return 'trigger_already_used';
+    }
+
+    // The last await of the gates is behind us. The caller gets the final say, right here: nothing
+    // below awaits before the native sheet is requested.
+    if (guard) {
+        let valid = false;
+        try { valid = await guard.stillValid(); } catch { valid = false; }
+        if (!valid) {
+            fireSkipped(trigger, 'moved_on');
+            return 'moved_on';
+        }
     }
 
     try {

@@ -9,6 +9,7 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppState } from 'react-native';
+import { getCurrentRoute } from './currentRoute';
 import { getActiveAccountId } from './firstDaysGate';
 import type { ReviewTrigger } from './reviewPrompt';
 
@@ -94,13 +95,16 @@ async function liveSessionUserId(): Promise<string | null> {
  * outcome reported) if the app left the foreground, another account is now the
  * active one, the live session is not this user's (a sign-out inside the delay
  * must never show a sheet to a signed-out or different person), or an Undo or
- * sign-out has cancelled it since it was scheduled: a sheet over a backgrounded
- * app is lost, and the moment belongs to the account that earned it.
+ * sign-out has cancelled it since it was scheduled, or the user is no longer on the route the win
+ * happened on (kept pending instead): a sheet over a backgrounded app is lost, and the moment
+ * belongs to the account that earned it.
  */
 function askLater(
     trigger: ReviewTrigger | (() => Promise<ReviewTrigger>),
     delayMs: number,
     userId: string,
+    /** The route the win happened on (lib/currentRoute), taken when the event happened. */
+    routeAtWin: string | null,
     hooks: {
         onTimer?: () => void;
         onOutcome?: (outcome: string, trigger: ReviewTrigger) => Promise<void>;
@@ -125,7 +129,30 @@ function askLater(
                 // A resolver decides WHICH trigger at fire time (a split paid back may carry a pending win).
                 const resolved = typeof trigger === 'function' ? await trigger() : trigger;
                 if (signOutEpoch !== epoch || hooks.cancelled?.()) return;
-                const outcome = await maybeRequestReview(resolved);
+                // The user has moved on (a scan, a payment, any other screen opened since the win):
+                // a native sheet over it would be an interruption, not a reward. Do not ask now; keep
+                // the win pending so the next qualifying success asks instead (14 days, once per session).
+                if (getCurrentRoute() !== routeAtWin) {
+                    // eslint-disable-next-line @typescript-eslint/no-require-imports
+                    const { holdPendingReviewTrigger } = require('./reviewPrompt') as typeof import('./reviewPrompt');
+                    await holdPendingReviewTrigger(resolved, userId);
+                    return;
+                }
+                const outcome = await maybeRequestReview(resolved, {
+                    userId,
+                    // The final say, IMMEDIATELY before the native sheet and after every await of the
+                    // gates (availability, active days, storage): the async reads first, the synchronous
+                    // state checks last, so nothing can change between the last check and the request.
+                    // The user may have navigated, backgrounded the app, signed out or Undone the expense
+                    // while those awaited. If so the win is kept pending (holdPendingReviewTrigger).
+                    stillValid: async () => {
+                        if ((await getActiveAccountId()) !== userId) return false;
+                        if ((await liveSessionUserId()) !== userId) return false;
+                        if (AppState.currentState !== 'active') return false;
+                        if (signOutEpoch !== epoch || hooks.cancelled?.()) return false;
+                        return getCurrentRoute() === routeAtWin;
+                    },
+                });
                 await hooks.onOutcome?.(outcome, resolved);
             } catch {
                 // best effort
@@ -167,6 +194,7 @@ export function noteExpenseLoggedForReview(
     // then not schedule an ask for an expense that is being removed / an account that left.
     const epochAtLog = undoEpoch;
     const signOutAtLog = signOutEpoch;
+    const routeAtLog = getCurrentRoute();
     serialised(userId, async () => {
         const next = (await readCount(userId)) + 1;
         await AsyncStorage.setItem(`${EXPENSE_COUNT_KEY}:${userId}`, String(next));
@@ -183,7 +211,7 @@ export function noteExpenseLoggedForReview(
         if (!trigger || timers.has(userId)) return;
         // Last await is behind us: this check and timers.set are one synchronous step.
         if (undoEpoch !== epochAtLog || signOutEpoch !== signOutAtLog) return;
-        timers.set(userId, askLater(trigger, EXPENSE_REVIEW_DELAY_MS, userId, {
+        timers.set(userId, askLater(trigger, EXPENSE_REVIEW_DELAY_MS, userId, routeAtLog, {
             cancelled: () => undoEpoch !== epochAtLog,
             // Free the slot whether or not the ask runs (a skipped fire leaves
             // the asked flag unset, so a later log schedules again).
@@ -253,6 +281,7 @@ export function noteSplitPaidBackForReview(userId: string | null | undefined): v
         },
         SPLIT_PAID_BACK_REVIEW_DELAY_MS,
         userId,
+        getCurrentRoute(),
         { onOutcome: async (outcome) => { if (outcome === 'too_new') pendingTriedThisSession.add(userId); } },
     );
 }
