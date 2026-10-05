@@ -539,7 +539,7 @@ describe('index.ts wiring', () => {
         expect(SOURCE).toMatch(/EXTRACTION_MAX_OUTPUT_TOKENS/);
         expect(SOURCE).toMatch(/filePdfs\.map\(\(data, index\): ExtractionJob/);
         expect(SOURCE).toMatch(/Promise\.all\(extractionJobs\.map\(runExtraction\)\)/);
-        expect(SOURCE).toMatch(/resolveExtractedRows\(\s*parsedFiles\.map\(\(file\) => file\.transactions\),\s*extractionOutcomes/);
+        expect(SOURCE).toMatch(/resolveExtractedRows\(\s*csvScoreFiles,\s*extractionOutcomes/);
         expect(SOURCE).toMatch(/const rowsSource: 'extracted' \| 'none' = assessment\.complete \? 'extracted' : 'none'/);
         expect(SOURCE).not.toMatch(/needItemizedCall/);
     });

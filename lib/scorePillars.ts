@@ -6,6 +6,7 @@
 // shared by both surfaces, not as two similar-looking compositions.
 
 import type { StatementScore } from './statementScore';
+import type { ScoreV2View } from './scoreV2';
 import { translateUiString } from './i18n/translationStore';
 import type { Pillar } from '../components/score/PillarStack';
 
@@ -54,4 +55,21 @@ export function pillarsFromScore(score: StatementScore): Pillar[] {
             weightPct: weights.subscriptions,
         },
     ];
+}
+
+/**
+ * Stash Score v2 (lib/scoreV2) → the four rows PillarStack renders: "28/35" on
+ * the right, the bar filled by points ÷ max, and the evidence lines under it.
+ * A line that is already the evidence of a cap shown ("Why it can't go higher")
+ * is not repeated under its pillar. No weight chip: the max IS the weight.
+ */
+export function pillarsFromScoreV2(view: ScoreV2View): Pillar[] {
+    const capEvidence = new Set(view.capEvidenceLines);
+    return view.pillars.map((p) => ({
+        label: p.label,
+        // One LTR isolate so "28/35" cannot reorder inside Arabic text.
+        detail: `⁦${p.points}/${p.max}⁩`,
+        score: p.max > 0 ? Math.round((p.points / p.max) * 100) : 0,
+        lines: p.lines.filter((line) => !capEvidence.has(line)),
+    }));
 }

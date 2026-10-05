@@ -21,6 +21,10 @@ export interface MathRow {
     merchant: string;
     amount: number;
     category: string;
+    /** Uncleaned statement description when known (CSV). Only the score classifiers read it. */
+    raw?: string;
+    /** A move between the user's own accounts / pots. Set ONLY on rows built for the score (never on the maths rows). */
+    transfer?: boolean;
 }
 
 /** What one extraction call produced, in content-free terms plus the raw rows. */
@@ -41,6 +45,9 @@ export interface ExtractionOutcome {
     openingBalance?: number | null;
     /** The statement's printed closing balance for the period (signed), or null / absent. */
     closingBalance?: number | null;
+    /** The statement's printed period (YYYY-MM-DD) when the model read one; null / absent otherwise. */
+    periodStart?: string | null;
+    periodEnd?: string | null;
 }
 
 export type ExtractionReason =
@@ -102,10 +109,11 @@ RULES:
   - Use Income ONLY for salary, wages, benefits or other genuine earnings.
   - A refund keeps the category of what was refunded, with direction "i" (a refund from Amazon is Shopping, not Income).
   - Anything else coming in that is not earnings (a friend paying you back, an own-account top-up) uses Other.
+- period_start / period_end: the first and last date of the period the statement says it covers (YYYY-MM-DD), read from the header (for example "1 Aug 2026 to 31 Aug 2026"). Use null for either one if no period is printed. Never infer them from the rows.
 - opening_balance / closing_balance: the balance printed on the statement at the START and END of the period it covers, as plain numbers (an overdrawn balance is negative). Use null for either one if it is not printed, or if the document covers several accounts.
 
 RESPOND IN VALID JSON ONLY, exactly this shape — an array per row, no objects, no other keys:
-{"opening_balance":1234.56,"closing_balance":987.65,"rows":[["2026-03-15","Tesco",42.10,"e","Food"],["2026-03-14","Acme Ltd Salary",2100.00,"i","Income"],["2026-03-13","To Savings Pot",500.00,"to","Other"]]}
+{"opening_balance":1234.56,"closing_balance":987.65,"rows":[["2026-03-15","Tesco",42.10,"e","Food"],["2026-03-14","Acme Ltd Salary",2100.00,"i","Income"],["2026-03-13","To Savings Pot",500.00,"to","Other"]],"period_start":"2026-03-01","period_end":"2026-03-31"}
 ${opts.hasPdf ? '\nThe bank statement PDF is attached as inline data — read the transaction rows directly from it.' : ''}${opts.screenshotGuidance}
 ${opts.text ? `\nTRANSACTION DATA (text):\n${opts.text}` : ''}`;
 }
@@ -119,6 +127,9 @@ export interface ExtractionRead {
     openingBalance: number | null;
     /** Printed closing balance (signed) when the model gave a finite number, else null. */
     closingBalance: number | null;
+    /** Printed statement period (YYYY-MM-DD), read only from a complete response; absent / null when not given. */
+    periodStart?: string | null;
+    periodEnd?: string | null;
 }
 
 /** A balance is a finite JSON number (or a numeric string); anything else — null, text, NaN — is 'not printed'. */
@@ -129,6 +140,17 @@ function parseBalanceValue(value: unknown): number | null {
         return Number.isFinite(n) ? n : null;
     }
     return null;
+}
+
+/** A printed period date: a real YYYY-MM-DD, else null (never repaired). */
+function parsePeriodDate(value: unknown): string | null {
+    if (typeof value !== 'string') return null;
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+    if (!m) return null;
+    const date = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12);
+    return date.getFullYear() === Number(m[1]) && date.getMonth() === Number(m[2]) - 1 && date.getDate() === Number(m[3])
+        ? value.trim()
+        : null;
 }
 
 function stripFences(raw: string): string {
@@ -162,6 +184,8 @@ export function salvageExtractionRows(raw: string | null | undefined): Extractio
                 rows?: unknown;
                 opening_balance?: unknown;
                 closing_balance?: unknown;
+                period_start?: unknown;
+                period_end?: unknown;
             };
             if (Array.isArray(parsed?.rows)) {
                 return {
@@ -169,6 +193,8 @@ export function salvageExtractionRows(raw: string | null | undefined): Extractio
                     complete: true,
                     openingBalance: parseBalanceValue(parsed.opening_balance),
                     closingBalance: parseBalanceValue(parsed.closing_balance),
+                    periodStart: parsePeriodDate(parsed.period_start),
+                    periodEnd: parsePeriodDate(parsed.period_end),
                 };
             }
         } catch {
@@ -263,13 +289,16 @@ export function isTransferRow(row: unknown): boolean {
 export function rowsToMathRows(
     rawRows: unknown[][],
     opts: { todayMs: number; categories?: ReadonlySet<string> },
-): { rows: MathRow[]; rejected: number; transfers: number[] } {
+): { rows: MathRow[]; rejected: number; transfers: number[]; transferRows: MathRow[] } {
     const categories = opts.categories ?? KNOWN_CATEGORIES;
     const newestAllowedMs = opts.todayMs + EXTRACTED_FUTURE_GRACE_DAYS * 86_400_000;
     const rows: MathRow[] = [];
     // Signed amounts of valid transfer rows: they count toward the balance
     // check only, never toward spending / income / budget / subscriptions.
     const transfers: number[] = [];
+    // The same transfers WITH their date and merchant, for the Stash Score only
+    // (savings moved to pots, the running balance). Never fed to the budget maths.
+    const transferRows: MathRow[] = [];
     let rejected = 0;
     for (const row of rawRows) {
         if (!Array.isArray(row) || row.length < 4) { rejected++; continue; }
@@ -298,7 +327,11 @@ export function rowsToMathRows(
 
         const direction = String(row[3] ?? '').trim().toLowerCase();
         const transfer = transferSign(direction);
-        if (transfer !== 0) { transfers.push(transfer * amount); continue; }
+        if (transfer !== 0) {
+            transfers.push(transfer * amount);
+            transferRows.push({ date, merchant, amount: transfer * amount, category: 'Other', transfer: true });
+            continue;
+        }
         const income = direction === 'i' || direction === 'income';
         const rawCategory = String(row[4] ?? '').trim();
         let category: string;
@@ -311,7 +344,7 @@ export function rowsToMathRows(
 
         rows.push({ date, merchant, amount: income ? amount : -amount, category });
     }
-    return { rows, rejected, transfers };
+    return { rows, rejected, transfers, transferRows };
 }
 
 // ── The truncation rule ────────────────────────────────────────────────────
@@ -652,8 +685,101 @@ export function resolveExtractedRows(
     opts: { todayMs: number; clean: (merchant: string) => string; categories?: ReadonlySet<string> },
 ): ResolvedExtraction {
     const assessment = assessExtractions(outcomes, { todayMs: opts.todayMs, categories: opts.categories });
+    // Overlap between exports is detected on ALL rows, own-account transfers included (a
+    // shared pot move is evidence two files are the same account), and transfers are dropped
+    // AFTER the dedupe, so the budget and the Stash Score dedupe identically.
     const rowsForMath = assessment.complete
-        ? dedupeAcrossFiles([...csvFiles, ...assessment.files], opts.clean)
+        ? dedupeAcrossFiles(
+            [
+                ...csvFiles,
+                ...assessment.files.map((rows, i) => [
+                    ...rows,
+                    ...rowsToMathRows(outcomes[i].rawRows, { todayMs: opts.todayMs, categories: opts.categories }).transferRows,
+                ]),
+            ],
+            opts.clean,
+        ).filter((row) => !row.transfer)
         : [];
     return { assessment, rowsForMath };
+}
+
+/**
+ * Cross-file dedupe of CSV rows that already carry their `transfer` flag. Overlap is
+ * detected on ALL rows (`all`, what the score reads); `math` is the same list with the
+ * transfers dropped AFTER the dedupe (what the budget reads), so both dedupe the same way.
+ */
+export function dedupeFlaggedFiles(files: MathRow[][], clean: (merchant: string) => string): { all: MathRow[]; math: MathRow[] } {
+    const all = dedupeAcrossFiles(files, clean);
+    return { all, math: all.filter((row) => !row.transfer) };
+}
+
+// ── Rows for the Stash Score ───────────────────────────────────────────────
+
+/**
+ * Every statement line the Stash Score should see: CSV files' rows (already
+ * flagged `transfer` where they move money between the user's own accounts) plus
+ * the extracted rows AND their transfer rows, deduped across files with the same
+ * rule as the maths rows. Unlike rowsForMath it keeps transfers (they feed the
+ * saved-to-pots figure and the running balance) and it is only ever called for a
+ * COMPLETE extraction; the caller decides that, exactly as for rowsForMath.
+ */
+export function resolveScoreRows(
+    csvFiles: MathRow[][],
+    outcomes: ExtractionOutcome[],
+    opts: { todayMs: number; clean: (merchant: string) => string; categories?: ReadonlySet<string> },
+): MathRow[] {
+    const extracted = outcomes.map((outcome) => {
+        const converted = rowsToMathRows(outcome.rawRows, { todayMs: opts.todayMs, categories: opts.categories });
+        return [...converted.rows, ...converted.transferRows];
+    });
+    return dedupeAcrossFiles([...csvFiles, ...extracted], opts.clean);
+}
+
+/**
+ * One balance segment per extraction call whose rows matched its own printed
+ * balances: that statement's verified opening balance and its own rows (transfers
+ * included, not deduped). The Stash Score walks each separately, so a multi-file
+ * upload keeps its overdraft evidence for every file that verifies and is simply
+ * unknown for the ones that do not.
+ */
+export function extractedBalanceSegments(
+    outcomes: ExtractionOutcome[],
+    checks: { outcome: string }[],
+    opts: { todayMs: number; categories?: ReadonlySet<string> },
+): { opening: number; rows: MathRow[] }[] {
+    const segments: { opening: number; rows: MathRow[] }[] = [];
+    outcomes.forEach((outcome, i) => {
+        const opening = outcome.openingBalance;
+        if (checks[i]?.outcome !== 'verified' || typeof opening !== 'number' || !Number.isFinite(opening)) return;
+        const converted = rowsToMathRows(outcome.rawRows, { todayMs: opts.todayMs, categories: opts.categories });
+        segments.push({ opening, rows: [...converted.rows, ...converted.transferRows] });
+    });
+    return segments;
+}
+
+/** The longest printed period we believe (a year and a bit of statement). */
+export const MAX_PRINTED_PERIOD_DAYS = 400;
+
+/**
+ * The printed period of an upload, from the extraction calls: ONLY when every call read
+ * one (a call without a period leaves part of the statement unbounded), earliest start to
+ * latest end, a valid range of at most 400 days. null otherwise. The scorer additionally
+ * requires it to contain every row date before it uses it.
+ */
+export function extractedPeriod(outcomes: ExtractionOutcome[]): { from: Date; to: Date } | null {
+    if (outcomes.length === 0) return null;
+    let from = Number.POSITIVE_INFINITY;
+    let to = Number.NEGATIVE_INFINITY;
+    for (const outcome of outcomes) {
+        const a = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(outcome.periodStart ?? ''));
+        const b = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(outcome.periodEnd ?? ''));
+        if (!a || !b) return null;
+        const start = new Date(Number(a[1]), Number(a[2]) - 1, Number(a[3]), 12).getTime();
+        const end = new Date(Number(b[1]), Number(b[2]) - 1, Number(b[3]), 12).getTime();
+        if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return null;
+        from = Math.min(from, start);
+        to = Math.max(to, end);
+    }
+    const days = Math.round((to - from) / 86_400_000) + 1;
+    return days >= 1 && days <= MAX_PRINTED_PERIOD_DAYS ? { from: new Date(from), to: new Date(to) } : null;
 }

@@ -12,7 +12,7 @@
 // cache. Nothing here ever throws. Writes are first-writer-wins.
 
 /** Bump to invalidate every cached answer (prompt, builder or response-shape change). */
-export const PIPELINE_VERSION = 'statement-v3-2026-10-05';
+export const PIPELINE_VERSION = 'statement-v4-score-v2-2026-10-05';
 
 export const STATEMENT_CACHE_TABLE = 'statement_analysis_cache';
 export const STATEMENT_CACHE_TTL_DAYS = 30;

@@ -69,6 +69,8 @@ import { PAYWALL_SIMPLE_TRANSLATIONS } from './paywallSimpleStrings';
 import { HOME_ACTIVATION_TRANSLATIONS } from './homeActivationStrings';
 import { TOUR_TRANSLATIONS } from './tourStrings';
 import { OPEN_BANKING_HIDE_TRANSLATIONS } from './openBankingHideStrings';
+import { SCORE_V2_TRANSLATIONS } from './scoreV2Strings';
+import { COMPLETED_GOALS_TRANSLATIONS } from './completedGoalsStrings';
 import { WHISPER_TRANSLATIONS } from './whisperStrings';
 import { ATLAS_ACTION_TRANSLATIONS } from './atlasActionStrings';
 import { PRO_UPSELL_TRANSLATIONS } from './proUpsellStrings';
@@ -283,6 +285,8 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     Object.assign(table, HOME_ACTIVATION_TRANSLATIONS[code]);
     // Open Banking hidden: Your accounts notes, FAQ and Cards tile (W6).
     Object.assign(table, OPEN_BANKING_HIDE_TRANSLATIONS[code]);
+    // Goals tab: hidden-completed row and the all-reached empty state.
+    Object.assign(table, COMPLETED_GOALS_TRANSLATIONS[code]);
     // Payment-screenshot proof flow (2026-09-24): the full-screen viewer, the
     // person/bill screens' screenshot + cash self-report copy, the split-bill
     // notification opt-in row, and the dashboard/list "tap to check" nudges.
@@ -319,6 +323,10 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // last scan" line, the coverage / estimate lines under the score, and the
     // statement-took-too-long advice.
     Object.assign(table, STATEMENT_SCAN_TRANSLATIONS[code]);
+    // Stash Score v2 (2026-10-05): the pillar names, the evidence sentences
+    // behind the number, the "Why it can't go higher" caps title and the three
+    // no-score states. "Spending balance" is already a generic source.
+    Object.assign(table, SCORE_V2_TRANSLATIONS[code]);
     return table;
 }
 
