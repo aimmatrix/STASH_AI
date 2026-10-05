@@ -7,6 +7,10 @@
 //
 // Picking a real date also flips dateMode back to 'date', so the labels stop
 // saying "a target you chose".
+//
+// Once a day is picked, one plain line above the buttons confirms it ("Friday 30
+// October · in 29 days"). Before that the line is absent: the disabled Save
+// already says a day is still needed.
 
 import React, { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
@@ -39,6 +43,11 @@ export interface DateSheetProps {
     max?: string;
     /** Today itself is a valid pick (a payment can be due today; the plan's end date cannot). */
     allowToday?: boolean;
+    /**
+     * Open with the draft's end date already picked and its month showing (default).
+     * False opens on today's month with nothing picked, for a user who has not chosen yet.
+     */
+    preselect?: boolean;
 }
 
 export function DateSheet({
@@ -55,17 +64,18 @@ export function DateSheet({
     saveLabel = 'Save',
     max,
     allowToday = false,
+    preselect = true,
 }: DateSheetProps) {
-    const [picked, setPicked] = useState<string | null>(endDate);
-    const [cursor, setCursor] = useState(() => monthOf(endDate));
+    const [picked, setPicked] = useState<string | null>(preselect ? endDate : null);
+    const [cursor, setCursor] = useState(() => monthOf(preselect ? endDate : today));
 
     // Re-seed from the draft each time the sheet opens, so Cancel really is a
     // cancel and a reopen never shows last time's abandoned pick.
     useEffect(() => {
         if (!visible) return;
-        setPicked(endDate);
-        setCursor(monthOf(endDate));
-    }, [visible, endDate]);
+        setPicked(preselect ? endDate : null);
+        setCursor(monthOf(preselect ? endDate : today));
+    }, [visible, endDate, preselect, today]);
 
     const minDays = allowToday ? 0 : 1;
 
@@ -75,17 +85,16 @@ export function DateSheet({
             onClose={onClose}
             title={title}
             footer={<>
-                <View style={[p.panel, styles.summary]}>
-                    <Text style={p.labelPrimary} translate={false}>
-                        {picked ? formatLongDate(picked) : ''}
+                {picked ? (
+                    <Text style={styles.summary} translate={false}>
+                        <Text style={p.labelPrimary} translate={false}>{formatLongDate(picked)}</Text>
+                        {daysFromToday(picked) > 0 ? (
+                            <Text style={p.labelAccent} translate={false}>
+                                {` · ${tf('in {days} days', { '{days}': String(daysFromToday(picked)) })}`}
+                            </Text>
+                        ) : null}
                     </Text>
-                    <Text style={p.labelAccent} translate={false}>
-                        {picked
-                            ? tf('in {days} days', { '{days}': String(daysFromToday(picked)) })
-                            : ''}
-                    </Text>
-                </View>
-                {!picked ? <Text style={p.labelPrimary}>Pick a date</Text> : null}
+                ) : null}
 
                 {error ? <Text translate={false} style={p.labelDanger} accessibilityRole="alert">{error}</Text> : null}
                 <View style={p.stack8}>
@@ -127,11 +136,7 @@ function shiftMonth({ year, month }: Cursor, delta: number): Cursor {
 }
 
 const styles = StyleSheet.create({
-    summary: {
-        gap: 4,
-        paddingVertical: 12,
-        paddingHorizontal: 16,
-    },
+    summary: { textAlign: 'center' },
 });
 
 export default DateSheet;

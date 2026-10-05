@@ -1335,6 +1335,8 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
             <DateSheet
                 visible={sheet === 'date'}
                 onClose={() => setSheet(null)}
+                title="When does your money land?"
+                preselect={draft.dateMode === 'date'}
                 today={today}
                 endDate={draft.endDate}
                 formatLongDate={formatLong}
