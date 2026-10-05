@@ -32,14 +32,14 @@ const BROADCAST_LOG_ID = 'email_tips_sep2026_three_things';
 
 const APP_URL = 'https://stashai.co.uk';
 
-const BATCH_SIZE = 10; // stay well under Resend's per-second rate limit
+const BATCH_SIZE = 2; // Resend's live cap is 2 req/s, account-wide
 
 function buildCopy() {
     return {
-        subject: 'Three things to try before your free Pro ends',
+        subject: 'Three things in Stash you might have missed',
         heading: 'Hope Stash is earning its place on your phone.',
         paragraphs: [
-            "Quick one from us. A few things in Stash get missed, and they're the ones people tell us they actually use — so here they are, while every Pro feature is still free for everyone until 30 September.",
+            "Quick one from us. A few things in Stash get missed, and they're the ones people tell us they actually use — so here they are.",
             '1. Ask Atlas where to eat. Open a chat with Atlas, tap the location pin, then just ask — "cheap lunch near me", or "somewhere nice for dinner". Say you\'re skint and it puts the cheap places first; say it\'s a special occasion and it won\'t. You can set it to halal-only too.',
             '2. Let Stash do the remembering. In Profile → Notifications you can set a daily check-in at a time that suits you, get a nudge a few days before a card payment is due, and be told when a subscription quietly puts its price up.',
             '3. Talk your goal through with Atlas. Atlas can see your goals — what you\'re saving for, how much is in, when you want it by. Ask "am I on track for Japan by June?" or "how much a week do I need?" and you\'ll get a straight answer instead of a spreadsheet. In a shared goal, type @atlas in the chat and it\'ll answer everyone.',
@@ -133,13 +133,13 @@ Deno.serve(async (req) => {
     }
 
     // ── Send, in small concurrent batches ───────────────────────────────────
-    // Resend's 10 req/s cap is ACCOUNT-wide, not per-function — lifecycle-push
+    // Resend's 2 req/s cap is ACCOUNT-wide, not per-function — lifecycle-push
     // is cron'd '0 * * * *' and this one-shot lands on the same top-of-hour
     // tick, so back-to-back batches with no gap can stack with that job's own
-    // traffic and clear 10/s even though each batch alone is sized to BATCH_SIZE.
+    // traffic and clear 2/s even though each batch alone is sized to BATCH_SIZE.
     // 2026-09-09's real run took 9 of 256 sends down this way. A ~1.1s pause
     // between batches (never after the last) keeps this job's own ceiling at
-    // under 10/s with headroom for jitter from whatever else is running.
+    // 2 per 1.1s (under 2/s) with headroom for jitter from whatever else is running.
     const BATCH_GAP_MS = 1100;
     const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
