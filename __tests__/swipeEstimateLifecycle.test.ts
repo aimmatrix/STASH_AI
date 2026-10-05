@@ -84,7 +84,7 @@ import { renderHook, waitFor } from '@testing-library/react-native';
 import { emptyDraft } from '../lib/plan/planDraft';
 import { reserveBills } from '../lib/billReserves';
 import { usePlanWeek } from '../hooks/usePlanWeek';
-import { ESTIMATE_ORIGIN_PREFIX, confirmedOriginKey, isEstimatedCashflow, pendingCashflows, plannedObligations, type PlannedCashflow } from '../lib/plannedCashflows';
+import { ESTIMATE_ORIGIN_PREFIX, isEstimatedCashflow, isExpiredEstimate, originKeyAfterEdit, pendingCashflows, plannedCashflowMarks, plannedObligations, type PlannedCashflow } from '../lib/plannedCashflows';
 import { addDaysIso, computePlan, todayIso } from '../lib/plan/planMath';
 import { savePlan } from '../lib/plan/planPersist';
 import { HABIT_CARDS, syncHabitPayments } from '../lib/plan/swipeV3';
@@ -244,25 +244,87 @@ describe('after the plan window', () => {
 });
 
 describe('an estimate the person edits', () => {
-    it('stops being an estimate: the edit confirms what they typed', () => {
-        const estimate = { origin_key: `${ESTIMATE_ORIGIN_PREFIX}swipe-rent-0` };
-        expect(confirmedOriginKey(estimate)).toBeNull();
-        expect(confirmedOriginKey({ origin_key: 'weekly-plan:manual-1' })).toBe('weekly-plan:manual-1');
-        expect(confirmedOriginKey({ origin_key: null })).toBeNull();
-        expect(confirmedOriginKey({})).toBeUndefined();
+    const KEY = `${ESTIMATE_ORIGIN_PREFIX}swipe-rent-0`;
+    const estimate = (over: Partial<PlannedCashflow> = {}): PlannedCashflow => ({
+        id: 'pc-1', label: 'Rent (Estimate)', direction: 'expense', source: 'rent', amount: 700, currency_code: 'GBP',
+        due_date: '2026-11-02', status: 'planned', origin_key: KEY, ...over,
+    });
+    /** What Your money dates saves for an edit: the same row with the typed fields and the key the rule gives. */
+    const edited = (row: PlannedCashflow, change: Partial<PlannedCashflow>): PlannedCashflow =>
+        ({ ...row, ...change, origin_key: originKeyAfterEdit(row, change.due_date ?? row.due_date) });
+    const after = new Date(2026, 10, 20); // 18 days after the payday
+
+    it('choosing a different DATE confirms it: the row stops being an estimate and is reserved when overdue', () => {
+        const row = edited(estimate(), { due_date: '2026-11-10' });
+        expect(row.origin_key).toBeNull();
+        expect(isEstimatedCashflow(row)).toBe(false);
+        expect(pendingCashflows([row], 'GBP', after)).toHaveLength(1);
+        expect(pendingCashflows([row], 'GBP', new Date(2026, 11, 31))).toHaveLength(1);
     });
 
-    it('once edited, an overdue row is reserved like any dated commitment', () => {
-        const edited: PlannedCashflow = {
-            id: 'pc-1', label: 'Rent', direction: 'expense', source: 'rent', amount: 700, currency_code: 'GBP',
-            due_date: '2026-11-02', status: 'planned', origin_key: confirmedOriginKey({ origin_key: `${ESTIMATE_ORIGIN_PREFIX}swipe-rent-0` }),
-        };
-        expect(pendingCashflows([edited], 'GBP', new Date(2026, 10, 20))).toHaveLength(1);
-        expect(pendingCashflows([{ ...edited, origin_key: `${ESTIMATE_ORIGIN_PREFIX}swipe-rent-0` }], 'GBP', new Date(2026, 10, 20))).toHaveLength(0);
+    it('changing only the AMOUNT or the NAME confirms nothing: it is still an estimate and still dropped after the payday', () => {
+        for (const change of [{ amount: 650 }, { label: 'Rent, shared house' }, { amount: 650, label: 'Rent' }]) {
+            const row = edited(estimate(), change);
+            expect(row.origin_key).toBe(KEY);
+            expect(row).toMatchObject(change);
+            expect(pendingCashflows([row], 'GBP', new Date(2026, 10, 2))).toHaveLength(1);
+            expect(pendingCashflows([row], 'GBP', after)).toHaveLength(0);
+        }
     });
 
-    it('the money-plan screen saves an edit through that rule', () => {
+    it('opening an already-expired estimate and saving it with its old date does not revive it', () => {
+        const expired = estimate({ due_date: '2026-10-20' });
+        const row = edited(expired, { amount: 700 });
+        expect(row.origin_key).toBe(KEY);
+        expect(isExpiredEstimate(row, after)).toBe(true);
+        expect(pendingCashflows([row], 'GBP', after)).toHaveLength(0);
+    });
+
+    it('rows that were never estimates keep their key whatever is edited', () => {
+        const dated = estimate({ origin_key: 'weekly-plan:manual-1' });
+        expect(originKeyAfterEdit(dated, '2026-12-01')).toBe('weekly-plan:manual-1');
+        expect(originKeyAfterEdit(estimate({ origin_key: null }), '2026-12-01')).toBeNull();
+        expect(originKeyAfterEdit(estimate({ origin_key: undefined }), '2026-12-01')).toBeUndefined();
+    });
+
+    it('the money-plan screen saves an edit through that rule, with the date it will save', () => {
         const screen = readFileSync(join(__dirname, '../app/money-plan.tsx'), 'utf8');
-        expect(screen).toMatch(/origin_key: existing \? confirmedOriginKey\(existing\) : undefined/);
+        expect(screen).toMatch(/origin_key: existing \? originKeyAfterEdit\(existing, toIso\(draft\.due\)\) : undefined/);
+        expect(screen).not.toContain('confirmedOriginKey');
+    });
+});
+
+describe('the calendar marks planned money without expired estimates', () => {
+    const rows = (): PlannedCashflow[] => [
+        { id: 'a', label: 'Rent (Estimate)', direction: 'expense', source: 'rent', amount: 700, currency_code: 'GBP', due_date: '2026-11-02', status: 'planned', origin_key: `${ESTIMATE_ORIGIN_PREFIX}swipe-rent-0` },
+        { id: 'b', label: 'Rent', direction: 'expense', source: 'rent', amount: 700, currency_code: 'GBP', due_date: '2026-11-02', status: 'planned', origin_key: 'weekly-plan:manual-1' },
+        { id: 'c', label: 'Loan', direction: 'income', source: 'student_finance', amount: 1500, currency_code: 'GBP', due_date: '2026-11-05', status: 'planned', origin_key: null },
+        { id: 'd', label: 'Euro bill', direction: 'expense', source: 'bill', amount: 20, currency_code: 'EUR', due_date: '2026-11-03', status: 'planned', origin_key: null },
+        { id: 'e', label: 'Paid', direction: 'expense', source: 'bill', amount: 20, currency_code: 'GBP', due_date: '2026-11-03', status: 'recorded', origin_key: null },
+    ];
+
+    it('through the payday the estimate is marked, like the dated rows', () => {
+        expect(plannedCashflowMarks(rows(), 'GBP', new Date(2026, 10, 2))).toEqual([
+            { date: '2026-11-02', kind: 'subscription' }, { date: '2026-11-02', kind: 'subscription' }, { date: '2026-11-05', kind: 'payday' },
+        ]);
+    });
+
+    it('after the payday the estimate is not marked; a dated commitment and money in still are', () => {
+        expect(plannedCashflowMarks(rows(), 'GBP', new Date(2026, 10, 3))).toEqual([
+            { date: '2026-11-02', kind: 'subscription' }, { date: '2026-11-05', kind: 'payday' },
+        ]);
+        expect(plannedCashflowMarks(rows(), 'GBP', new Date(2026, 11, 31))).toHaveLength(2);
+    });
+
+    it('it is the same predicate the reserve uses, and the calendar draws its marks from this function', () => {
+        const [estimate] = rows();
+        for (const now of [new Date(2026, 10, 2), new Date(2026, 10, 3)]) {
+            const marked = plannedCashflowMarks([estimate], 'GBP', now).length === 1;
+            expect(marked).toBe(!isExpiredEstimate(estimate, now));
+            expect(pendingCashflows([estimate], 'GBP', now).length === 1).toBe(marked);
+        }
+        const calendar = readFileSync(join(__dirname, '../app/(tabs)/calendar.tsx'), 'utf8');
+        expect(calendar).toContain('plannedCashflowMarks(plannedCashflows, currencyCode)');
+        expect(calendar).not.toMatch(/payment\.status === 'planned' && payment\.currency_code/);
     });
 });

@@ -35,11 +35,24 @@ export function isEstimatedCashflow(row: Pick<PlannedCashflow, 'origin_key'>): b
 }
 
 /**
- * The origin_key a row keeps when the person edits it: an edit confirms what they
- * typed, so an estimate stops being one (it then behaves like any dated commitment).
+ * An estimate whose date has passed: the window it was made for is over, so nothing may
+ * reserve it (or mark it) any more. The one predicate behind pendingCashflows and the
+ * calendar marks.
  */
-export function confirmedOriginKey(row: Pick<PlannedCashflow, 'origin_key'>): string | null | undefined {
-    return isEstimatedCashflow(row) ? null : row.origin_key;
+export function isExpiredEstimate(row: Pick<PlannedCashflow, 'origin_key' | 'due_date'>, now = new Date()): boolean {
+    const due = planDate(row.due_date);
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    return isEstimatedCashflow(row) && !!due && due < today;
+}
+
+/**
+ * The origin_key a row keeps when the person saves an edit. Only choosing a DATE confirms
+ * an estimate (the date was a guess, the payday; a date they picked is theirs): the row
+ * then stops being an estimate and behaves like any dated commitment. Changing only the
+ * name or the amount confirms nothing, so the estimate, and its expiry, stay.
+ */
+export function originKeyAfterEdit(existing: Pick<PlannedCashflow, 'origin_key' | 'due_date'>, nextDueDate: string): string | null | undefined {
+    return nextDueDate !== existing.due_date && isEstimatedCashflow(existing) ? null : existing.origin_key;
 }
 
 /**
@@ -50,9 +63,15 @@ export function confirmedOriginKey(row: Pick<PlannedCashflow, 'origin_key'>): st
  * obligation that keeps reducing the allowance.
  */
 export function pendingCashflows(rows: PlannedCashflow[], currency: string, now = new Date()): PlannedCashflow[] {
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     return rows.filter(r => (r.status === 'planned' || (r.status === 'recorded' && !r.transaction_id)) && r.currency_code === currency
-        && planDate(r.due_date) && !(isEstimatedCashflow(r) && planDate(r.due_date)! < today));
+        && planDate(r.due_date) && !isExpiredEstimate(r, now));
+}
+
+/** The dates the calendar marks for planned money (money in as a payday, money out as a bill), without expired estimates. */
+export function plannedCashflowMarks(rows: PlannedCashflow[], currency: string, now = new Date()): { date: string; kind: 'payday' | 'subscription' }[] {
+    return rows
+        .filter(r => r.status === 'planned' && r.currency_code === currency && !isExpiredEstimate(r, now))
+        .map(r => ({ date: r.due_date, kind: r.direction === 'income' ? 'payday' as const : 'subscription' as const }));
 }
 
 export function nextFundingDate(rows: PlannedCashflow[], currency: string, now = new Date()): Date | null {

@@ -1,5 +1,5 @@
 import { fetchPlannedCashflows } from '../../lib/plannedCashflowStore';
-import { nextFundingDate, plannedObligations, type PlannedCashflow } from '../../lib/plannedCashflows';
+import { nextFundingDate, plannedCashflowMarks, plannedObligations, type PlannedCashflow } from '../../lib/plannedCashflows';
 import { useFocusEffect } from '@react-navigation/native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter, type Href } from 'expo-router';
@@ -368,9 +368,7 @@ export default function PaydayCalendar() {
             }
         }
 
-        for (const payment of plannedCashflows) {
-            if (payment.status === 'planned' && payment.currency_code === currencyCode) add(payment.due_date, payment.direction === 'income' ? 'payday' : 'subscription');
-        }
+        for (const mark of plannedCashflowMarks(plannedCashflows, currencyCode)) add(mark.date, mark.kind);
         return { nextPayday: next, remaining: rem, cycleDays: cycle, marks: m };
     }, [payDay, workingDaysOnly, forecastProfile, goals, subscriptions, isIrregular, viewMonth, plannedCashflows, currencyCode]);
 
