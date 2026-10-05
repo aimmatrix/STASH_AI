@@ -16,6 +16,7 @@ import { currencyCodeField, resolveWalletCurrency } from '../lib/walletCurrency'
 import { getManualWalletBalance } from '../lib/wallet';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { getWalletDisplayName, useWalletDisplayName } from '../lib/walletName';
+import { toAccountMinor } from '../constants/Currencies';
 import { accent, control, radius } from '../constants/designTokens';
 import { AddCashReveal } from './animations/AddCashReveal';
 import { PotLockedReveal } from './animations/PotLockedReveal';
@@ -147,6 +148,8 @@ export function AddCashModal({ visible, onClose, currencySymbol, onSuccess, wall
         // money logged with zero typing (irregular earners do this weekly).
         const sourceLabel = source.trim() || 'Income';
         const toAccount = selectedAccountId !== null;
+        // The account's own currency sets its balance_minor scale (OMR: x1000).
+        const accountCurrency = bankAccounts.find((a) => a.id === selectedAccountId)?.currency ?? null;
 
         // ONE idempotency key per save attempt, minted before the first network
         // call so a retry of a lost response hits the transactions dedup index
@@ -218,7 +221,7 @@ export function AddCashModal({ visible, onClose, currencySymbol, onSuccess, wall
                 // back if it fails so activity and balances never disagree.
                 const { error: accountError } = await supabase.rpc('add_income_to_account', {
                     p_account_id: selectedAccountId,
-                    p_amount_minor: Math.round(value * 100),
+                    p_amount_minor: toAccountMinor(value, accountCurrency),
                 });
                 if (accountError) {
                     await supabase.from('transactions').delete().eq('id', inserted.id).eq('user_id', user.id);

@@ -11,6 +11,7 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo, { NetInfoState } from '@react-native-community/netinfo';
+import { toAccountMinor } from '../constants/Currencies';
 import {
     emitDashboardInvalidate,
     emitOfflineQueueChanged,
@@ -63,6 +64,13 @@ export interface OfflineTransaction {
      * 2026-09-22 lack it; the flush stamps the current wallet currency on them.
      */
     currency_code?: string | null;
+    /**
+     * The currency of the `bank_account_id` account (bank_accounts.currency), NOT
+     * the wallet currency above. The flush scales the balance RPC amount with it
+     * (OMR is x1000 baisa, not x100). Rows queued before this field existed lack
+     * it and settle at x100, exactly as they always did.
+     */
+    account_currency?: string | null;
     /**
      * True once a bank-account row's balance RPC has succeeded during a flush.
      * Persisted BEFORE the row leaves the queue so a retry after a crash (or a
@@ -363,7 +371,7 @@ async function settleBankAccount(
     where: string,
 ): Promise<{ code?: string; message: string } | null> {
     if (!txn.bank_account_id || type === 'transfer' || txn.settled) return null;
-    const amountMinor = Math.round(Math.abs(Number(txn.amount)) * 100);
+    const amountMinor = toAccountMinor(Math.abs(Number(txn.amount)), txn.account_currency);
     if (!(amountMinor > 0)) return null;
     const rpc = type === 'expense' ? 'apply_transaction_to_account' : 'add_income_to_account';
     let error: { code?: string; message?: string } | null = null;

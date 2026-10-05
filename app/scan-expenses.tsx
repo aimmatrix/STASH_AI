@@ -287,6 +287,7 @@ export default function ScanExpensesScreen() {
                     skipAdvanceMerchants: merchantsHandled.length ? new Set(merchantsHandled) : undefined,
                     handledIds: progress,
                     offline: !isOnline,
+                    accountCurrencies: Object.fromEntries(bankAccounts.map((a) => [a.id, a.currency])),
                 },
             );
             setResult(applied);
@@ -305,7 +306,7 @@ export default function ScanExpensesScreen() {
             const msg = err instanceof Error ? err.message : '';
             Alert.alert('Could not save', msg || 'Something went wrong while saving — nothing may have been logged. Try again.');
         }
-    }, [user, currencySymbol, currencyCode, isOnline]);
+    }, [user, currencySymbol, currencyCode, isOnline, bankAccounts]);
 
     const handleSave = useCallback(async () => {
         if (!user || includedRows.length === 0) return;

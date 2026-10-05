@@ -60,6 +60,7 @@ import { OverlayKeyboardAvoidingView, ScreenOverlay } from './ScreenOverlay';
 import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
+import { toAccountMinor } from '../constants/Currencies';
 import { border, surface, text } from '../constants/designTokens';
 import { isKnownCategory, suggestCategory } from '../lib/categorySuggest';
 import { takeQuickExpensePrefill } from '../lib/quickExpensePrefill';
@@ -120,6 +121,8 @@ interface OnlineExpense {
     amount: string;
     category: string;
     bankAccountId: string | null;
+    /** That account's own currency: its balance_minor scale (OMR is x1000, not x100). */
+    bankAccountCurrency: string | null;
     /** ISO timestamp the row is filed at (yesterday, same time, when backdated). */
     createdAt: string;
     named: boolean;
@@ -459,6 +462,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
             amount: formatRecentAmount(amountValue) || amount,
             category: saveCategory,
             bankAccountId: selectedBankAccountId,
+            bankAccountCurrency: bankAccounts.find((a) => a.id === selectedBankAccountId)?.currency ?? null,
             createdAt: loggedAtIso,
             named,
             backdated,
@@ -588,7 +592,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
             if (expenseSnapshot.bankAccountId) {
                 const { error: accountError } = await supabase.rpc('apply_transaction_to_account', {
                     p_account_id: expenseSnapshot.bankAccountId,
-                    p_amount_minor: Math.round(Math.abs(amountValue) * 100),
+                    p_amount_minor: toAccountMinor(Math.abs(amountValue), expenseSnapshot.bankAccountCurrency),
                 });
                 if (accountError) {
                     await supabase.from('transactions').delete().eq('id', inserted.id).eq('user_id', user.id);

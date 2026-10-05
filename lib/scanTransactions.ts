@@ -9,7 +9,7 @@
 // Screenshots are sent inline to the AI and never uploaded to storage.
 
 import * as FileSystem from 'expo-file-system/legacy';
-import { roundMoney } from '../constants/Currencies';
+import { roundMoney, toAccountMinor } from '../constants/Currencies';
 import { Analytics, markActivatedOnce } from './analytics';
 import { bumpLoggingStreak } from './loggingStreak';
 import { claimReferrerRewardOnce } from './referral';
@@ -240,6 +240,13 @@ export interface ApplyOptions {
     handledIds?: Set<string>;
     /** Device is offline: skip the network entirely and queue every row. */
     offline?: boolean;
+    /**
+     * bank_accounts.id → that account's own currency. Each account's
+     * balance_minor is in its currency's minor units (OMR: x1000), so the
+     * balance RPC amount is scaled with it, not with the wallet currency. An
+     * account missing from the map (or with no currency) scales x100.
+     */
+    accountCurrencies?: Readonly<Record<string, string | null | undefined>>;
 }
 
 interface RowFailure {
@@ -293,7 +300,7 @@ export async function applyScannedTransactions(
     currencyCode = 'GBP',
     options: ApplyOptions = {},
 ): Promise<ApplyResult> {
-    const { skipAdvanceMerchants, handledIds, offline } = options;
+    const { skipAdvanceMerchants, handledIds, offline, accountCurrencies } = options;
     let inserted = 0;
     let queued = 0;
     let rejected = 0;
@@ -329,6 +336,11 @@ export async function applyScannedTransactions(
             source: STATEMENT_SCAN_SOURCE,
             ...currencyCodeField(walletCurrency),
             ...(row.bankAccountId ? { bank_account_id: row.bankAccountId } : {}),
+            // The flush settles the account later, with no picker to ask: the
+            // queued item must carry the account's own currency.
+            ...(row.bankAccountId && accountCurrencies?.[row.bankAccountId]
+                ? { account_currency: accountCurrencies[row.bankAccountId] }
+                : {}),
             ...(failure ? { lastError: failure.message } : {}),
         };
         const permanent = failure ? isPermanentFailure(failure) : false;
@@ -411,7 +423,7 @@ export async function applyScannedTransactions(
             try {
                 const { error: accountError } = await supabase.rpc(rpc, {
                     p_account_id: accountId,
-                    p_amount_minor: Math.round(row.amount * 100),
+                    p_amount_minor: toAccountMinor(row.amount, accountCurrencies?.[accountId]),
                 });
                 if (accountError) accountFailure = describeError(accountError);
             } catch (err) {
