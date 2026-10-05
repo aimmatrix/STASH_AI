@@ -93,8 +93,13 @@ describe('Money Scan: a preloaded audit is a fresh result without the scan', () 
         expect(analyse).toContain('processAnalysisResponse(');
         expect(analyse).toContain("origin: 'upload'");
         // The bills/score/budget code lives in the shared function, not copied.
-        expect(src.match(/statementScoreFromAnalysis\(/g)).toHaveLength(1);
-        expect(src.match(/normalizeItemizedLines\(data/g)).toHaveLength(1);
+        // It moved into the pure lib/statementResponse (so a result restored from
+        // the device is processed by the very same code); the screen only calls it.
+        const lib = read('lib/statementResponse.ts');
+        expect(src.match(/processStatementResponse\(/g)).toHaveLength(1);
+        expect(src).not.toContain('statementScoreFromAnalysis(');
+        expect(lib.match(/statementScoreFromAnalysis\(/g)).toHaveLength(1);
+        expect(lib.match(/normalizeItemizedLines\(analysis/g)).toHaveLength(1);
     });
 
     it('never calls analyze-bank-statement, reads a file, or spends a scan', () => {
@@ -143,7 +148,8 @@ describe('Money Scan: a preloaded audit is a fresh result without the scan', () 
         expect(onMismatch).toContain('return;');
         expect(onMismatch).not.toContain('acknowledgeWebAuditLoaded');
         // The compared currency is the one the score is computed with.
-        expect(src).toMatch(/statementScoreFromAnalysis\(rawAnalysis, \{[^}]*currencyCode,/s);
+        expect(read('lib/statementResponse.ts')).toMatch(/statementScoreFromAnalysis\(rawAnalysis, \{[^}]*currencyCode,/s);
+        expect(src).toMatch(/processStatementResponse\(data, \{[^}]*currencyCode,/s);
         // One translated line with both currencies filled in.
         expect(src).toContain(
             "translateUiString('This money check was in {0}, but your Stash uses {1}. Scan your statement here instead.')",
@@ -193,7 +199,8 @@ describe('Money Scan: a preloaded audit is a fresh result without the scan', () 
         // The shared processing reads the verdict at the top of the response
         // first, which is where responseFromWebAuditPayload puts it.
         const shared = block(src, 'const processAnalysisResponse = async', 'const loadWebAuditAnalysis = async');
-        expect(shared).toContain('(data as { reconciliation?: unknown })?.reconciliation');
+        expect(shared).toContain('setReconciliation(view.reconciliation)');
+        expect(read('lib/statementResponse.ts')).toContain('(data as { reconciliation?: unknown })?.reconciliation');
     });
 });
 
@@ -209,10 +216,12 @@ describe('Money Scan: an upload and a website audit never run into each other', 
     };
 
     it('every run takes its id in the tick it starts, right before it clears the screen', () => {
-        // One for an upload, one for an audit, and the third is the currency
-        // refusal below: it only supersedes, it never runs. Nothing else starts a run.
-        expect(src.match(/analysisRuns\.begin\(\)/g)).toHaveLength(3);
-        expect(src.match(/beginAnalysisRun\(runId\)/g)).toHaveLength(2);
+        // One for an upload, one for an audit, the currency refusal below (it only
+        // supersedes, it never runs), one for a scan restored from the device, and
+        // the bump on unmount that silences whatever is still in flight. Nothing
+        // else starts a run.
+        expect(src.match(/analysisRuns\.begin\(\)/g)).toHaveLength(5);
+        expect(src.match(/beginAnalysisRun\(runId\)/g)).toHaveLength(3);
         expect(src).toMatch(/const runId = analysisRuns\.begin\(\);\s*const \{ scanCountKey, firstScoreKey \} = await beginAnalysisRun\(runId\);/);
         expect(src).toMatch(/const runId = analysisRuns\.begin\(\);\s*try \{\s*const \{ firstScoreKey \} = await beginAnalysisRun\(runId\);/);
     });
@@ -233,7 +242,7 @@ describe('Money Scan: an upload and a website audit never run into each other', 
     });
 
     it('the duplicate check is tied to its run: stale bills raise no groups and no alert', () => {
-        expect(src).toContain('void runDuplicateCheck(subs, runId);');
+        expect(src).toContain("void runDuplicateCheck(subs, runId, ctx.origin !== 'restore');");
         const check = block(src, 'const runDuplicateCheck = async', 'Record an already-passed subscription charge');
         const guard = at(check, 'if (!analysisRuns.isActive(runId)) return;');
         expect(guard).toBeGreaterThan(at(check, 'await supabase'));

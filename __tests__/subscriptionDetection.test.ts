@@ -15,6 +15,7 @@ import {
     gapsInDays,
     hasStableCadence,
     isDiscretionaryMerchant,
+    isMembershipProduct,
     shouldKeepAiSubscription,
     type ChargeRow,
 } from '../supabase/functions/_shared/subscriptionDetection';
@@ -162,6 +163,132 @@ describe('classifyRecurringMerchant', () => {
     });
 });
 
+// The deterministic CSV path hands the classifier the statement category the
+// row was already filed under. Regularity alone is not enough: rent repeats to
+// the penny on the same day every month, so the generic tier called it a
+// subscription (and the website said "10 subscriptions cost £1,023/mo").
+describe('classifyRecurringMerchant with a statement category (deterministic CSV path)', () => {
+    /** The last `count` of Jul/Aug/Sep 2026, same day of the month, same amount. */
+    const monthly = (amount: number, count = 2, day = '02'): ChargeRow[] =>
+        rows(['2026-07', '2026-08', '2026-09'].slice(3 - count).map((month): [string, number] => [`${month}-${day}`, amount]));
+
+    it('rent is spending, not a subscription - the category is what stops it', () => {
+        const rent = rows([
+            ['2026-08-02', -750],
+            ['2026-09-02', -750],
+        ]);
+        expect(classifyRecurringMerchant('rent - landlord', rent, 'Housing').isSubscription).toBe(false);
+        // The same rows with no category pass the generic tier. The Gemini
+        // backstop never passes a category, so this is its unchanged behaviour.
+        expect(classifyRecurringMerchant('rent - landlord', rent).isSubscription).toBe(true);
+        expect(classifyRecurringMerchant('rent - landlord', rent, null).isSubscription).toBe(true);
+    });
+
+    it('still reports the billing cycle when it rules a merchant out', () => {
+        const result = classifyRecurringMerchant('halifax mortgage', monthly(1120.45), 'Housing');
+        expect(result).toEqual({ isSubscription: false, frequency: 'monthly' });
+    });
+
+    it.each([
+        ['halifax mortgage', -1120.45, 'Housing'],
+        ['tfl travel charge', -38.4, 'Transport'],
+        ['trainline season ticket', -186.2, 'Transport'],
+        ['sainsburys s/mkt', -37.62, 'Food'],
+        ['uber eats', -24.5, 'Food'],
+        ['amazon.co.uk', -29.99, 'Shopping'],
+        ['papa johns', -21.99, 'Other'],
+    ])('%s (%s, %s) is a habit, not a subscription', (name, amount, category) => {
+        expect(classifyRecurringMerchant(name, monthly(amount), category).isSubscription).toBe(false);
+    });
+
+    it('a coffee bought every Monday at the same price is still not a subscription', () => {
+        const pret = rows([
+            ['2026-08-03', -4.75],
+            ['2026-08-10', -4.75],
+            ['2026-08-17', -4.75],
+            ['2026-08-24', -4.75],
+            ['2026-08-31', -4.75],
+        ]);
+        const result = classifyRecurringMerchant('pret a manger', pret, 'Food');
+        expect(result.isSubscription).toBe(false);
+        expect(result.frequency).toBe('weekly');
+        // Without the category it is exactly the "membership signature" the
+        // discretionary tier accepts - which is the bug.
+        expect(classifyRecurringMerchant('pret a manger', pret).isSubscription).toBe(true);
+    });
+
+    it('money moved into an ISA is savings, not a subscription', () => {
+        expect(classifyRecurringMerchant('vanguard isa', monthly(100, 3), 'Savings').isSubscription).toBe(false);
+        expect(classifyRecurringMerchant('vanguard isa', monthly(100, 3)).isSubscription).toBe(true);
+    });
+
+    it.each([
+        ['deliveroo plus', -3.49, 'Food'],
+        ['uber *one', -5.99, 'Transport'],
+        ['tesco clubcard plus', -7.99, 'Food'],
+        ['amazon music', -10.99, 'Shopping'],
+        ['amazon audible', -7.99, 'Shopping'],
+        ['tesco mobile', -12.0, 'Bills'],
+        ['octopus energy', -68, 'Bills'],
+        ['gymbox membership', -45, 'Health'],
+    ])('%s (%s, %s) is kept', (name, amount, category) => {
+        expect(classifyRecurringMerchant(name, monthly(amount), category).isSubscription).toBe(true);
+    });
+
+    it('a known subscription product is never gated, but still needs the strict signature (changing prices stay out)', () => {
+        // Audible is a known subscription keyword, so the Shopping category does
+        // not gate it (see the kept list above) - it is judged exactly as before the
+        // category existed: a discretionary brand (amazon) needs near-identical prices.
+        const changing = rows([
+            ['2026-08-02', -7.99],
+            ['2026-09-02', -14.99],
+        ]);
+        expect(classifyRecurringMerchant('amazon audible', changing, 'Shopping').isSubscription).toBe(false);
+        expect(classifyRecurringMerchant('amazon audible', changing).isSubscription).toBe(false);
+    });
+
+    it('keeps a known brand from a single charge', () => {
+        expect(classifyRecurringMerchant('netflix.com', rows([['2026-09-05', -10.99]]), 'Subscriptions').isSubscription).toBe(true);
+    });
+
+    it('keeps an unknown merchant on a fixed price and cycle', () => {
+        const result = classifyRecurringMerchant('somesaas ltd', monthly(9, 3), 'Other');
+        expect(result.isSubscription).toBe(true);
+        expect(result.frequency).toBe('monthly');
+    });
+
+    it('a discretionary brand filed as a bill still needs the membership signature', () => {
+        // Tesco Mobile is a bill (Bills), not an order - but it is judged by the
+        // discretionary tier, so drifting amounts still keep it out.
+        const drifting = rows([
+            ['2026-08-02', -12],
+            ['2026-09-02', -19.5],
+        ]);
+        expect(classifyRecurringMerchant('tesco mobile', drifting, 'Bills').isSubscription).toBe(false);
+    });
+
+    it('a membership product that is not a discretionary brand gets no special treatment', () => {
+        // "One Stop" is a convenience shop; "one" only counts after a brand match.
+        expect(classifyRecurringMerchant('one stop', monthly(6.2), 'Food').isSubscription).toBe(false);
+    });
+});
+
+describe('isMembershipProduct', () => {
+    it.each(['Deliveroo Plus', 'UBER *ONE', 'Tesco Clubcard Plus'])('%s is a membership product', (name) => {
+        expect(isMembershipProduct(name)).toBe(true);
+    });
+
+    it.each(['Deliveroo', 'Netflix', 'One Stop', 'Amazon.co.uk', 'Amazon Music'])('%s is not', (name) => {
+        expect(isMembershipProduct(name)).toBe(false);
+    });
+
+    it('agrees with isDiscretionaryMerchant: a discretionary brand is one or the other', () => {
+        for (const name of ['Deliveroo', 'Deliveroo Plus', 'Uber Eats', 'UBER *ONE', 'Amazon Music', 'Tesco Clubcard Plus']) {
+            expect(isMembershipProduct(name)).toBe(!isDiscretionaryMerchant(name));
+        }
+    });
+});
+
 describe('shouldKeepAiSubscription (post-Gemini backstop)', () => {
     it('drops a discretionary claim with no supporting rows (PDF-only run)', () => {
         expect(shouldKeepAiSubscription('Deliveroo', null)).toBe(false);
@@ -187,6 +314,13 @@ describe('shouldKeepAiSubscription (post-Gemini backstop)', () => {
     it('never second-guesses non-discretionary claims', () => {
         expect(shouldKeepAiSubscription('Netflix', null)).toBe(true);
         expect(shouldKeepAiSubscription('British Gas', rows([['2026-07-01', -80]]))).toBe(true);
+    });
+
+    it('is unchanged by the statement-category work: Amazon Music / "subscription" names are still dropped without rows', () => {
+        // The Gemini backstop never passes a category and its membership tokens are
+        // unchanged, so a PDF-only claim of either is still treated as repeat orders.
+        expect(shouldKeepAiSubscription('Amazon Music', null)).toBe(false);
+        expect(shouldKeepAiSubscription('Deliveroo subscription', null)).toBe(false);
     });
 
     it('membership-token names bypass the discretionary gate entirely', () => {
