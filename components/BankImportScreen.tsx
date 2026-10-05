@@ -19,7 +19,7 @@ import { notifySubscriptionsChanged } from '../lib/subscriptionEvents';
 import { scheduleAllSubscriptionReminders } from '../lib/subscriptionNotifications';
 import { shortAccountName } from '../lib/accountOptions';
 import { getWalletDisplayName, useWalletDisplayName } from '../lib/walletName';
-import { MAIN_ACCOUNT_ID, canPickAccountForFile, createdPickDecision, effectiveFileAccounts, nextLastPickedAfterRemoval, statementAccountSourcePatch, uniformImportAccountId } from '../lib/statementAccountSelection';
+import { MAIN_ACCOUNT_ID, canPickAccountForFile, createdPickDecision, effectiveFileAccounts, importFallbackAccountId, nextLastPickedAfterRemoval, statementAccountSourcePatch, uniformImportAccountId } from '../lib/statementAccountSelection';
 import { supabase } from '../lib/supabase';
 import { emitDashboardInvalidate } from '../lib/offlineEvents';
 import { currencyCodeField, resolveWalletCurrency } from '../lib/walletCurrency';
@@ -1401,7 +1401,9 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
             // import is from one account — with mixed or unassigned files a
             // blanket default would silently mis-attribute rows the user never
             // assigned. NULL means no linkage — fine for legacy / skipped picker.
-            const fallbackAccountId = uniformImportAccountId(uploadedFiles, fileAccountMap);
+            // webAuditOrigin / restoredScanAt are set on every result that lands (processAnalysisResponse),
+            // so both false means the result on screen came from the staged uploads.
+            const fallbackAccountId = importFallbackAccountId(!webAuditOrigin && !restoredScanAt, uploadedFiles, fileAccountMap);
 
             // 1. Upsert recurring payments — preserve each subscription's
             //    actual billing day, do NOT collapse every row onto the 1st
@@ -1801,7 +1803,7 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
     const selectedImportAccounts = accounts.filter((a) => Object.values(fileAccountMap).includes(a.id));
     // Mirrors the apply-time fallback so the "From X" label is only shown when
     // that account will actually be saved for unassigned rows.
-    const importAccountId = uniformImportAccountId(uploadedFiles, fileAccountMap);
+    const importAccountId = importFallbackAccountId(!webAuditOrigin && !restoredScanAt, uploadedFiles, fileAccountMap);
     const importAccount = importAccountId ? accounts.find((a) => a.id === importAccountId) ?? null : null;
 
     // One button, one count — screenshots and files are both just "items" to

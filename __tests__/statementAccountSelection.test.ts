@@ -1,4 +1,4 @@
-import { MAIN_ACCOUNT_ID, canPickAccountForFile, createdPickDecision, effectiveFileAccounts, nextLastPickedAfterRemoval, statementAccountSourcePatch, statementSourceBankAccountId, uniformImportAccountId } from '../lib/statementAccountSelection';
+import { MAIN_ACCOUNT_ID, canPickAccountForFile, createdPickDecision, effectiveFileAccounts, importFallbackAccountId, nextLastPickedAfterRemoval, statementAccountSourcePatch, statementSourceBankAccountId, uniformImportAccountId } from '../lib/statementAccountSelection';
 
 const files = [{ name: 'july.pdf' }, { name: 'august.pdf' }];
 
@@ -89,5 +89,21 @@ describe('pick ordering helpers', () => {
     it('a delayed creation is skipped entirely when its own file was re-picked', () => {
         expect(createdPickDecision(1, 2, 3, 4)).toEqual({ applyToFile: false, setAsBatchDefault: false });
         expect(createdPickDecision(1, 0, 3, 3)).toEqual({ applyToFile: false, setAsBatchDefault: false });
+    });
+});
+
+describe('importFallbackAccountId', () => {
+    const files = [{ name: 'july.pdf' }, { name: 'august.pdf' }];
+    const map = { 'july.pdf': 'bank-1', 'august.pdf': 'bank-1' };
+    it('uses the staged files uniform account when the result came from them', () => {
+        expect(importFallbackAccountId(true, files, map)).toBe('bank-1');
+    });
+    it('is null for a website check or restored scan, even with staged files and a pick', () => {
+        expect(importFallbackAccountId(false, files, map)).toBeNull();
+    });
+    it('is null for an upload result when the files disagree or have no pick', () => {
+        expect(importFallbackAccountId(true, files, { 'july.pdf': 'bank-1', 'august.pdf': 'bank-2' })).toBeNull();
+        expect(importFallbackAccountId(true, files, {})).toBeNull();
+        expect(importFallbackAccountId(true, [], {})).toBeNull();
     });
 });

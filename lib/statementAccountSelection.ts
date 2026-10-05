@@ -20,6 +20,20 @@ export function uniformImportAccountId(
     return new Set(ids).size === 1 ? ids[0] : null;
 }
 
+/**
+ * The account to give rows that carry no account of their own. Only a result
+ * that came from the staged uploads may use their account: a website check or a
+ * restored scan did not, so staged files must never label it.
+ */
+export function importFallbackAccountId(
+    resultFromUploads: boolean,
+    uploadedFiles: { name: string }[],
+    fileAccountMap: Record<string, string>,
+): string | null {
+    if (!resultFromUploads) return null;
+    return uniformImportAccountId(uploadedFiles, fileAccountMap);
+}
+
 /** Each file shows its own explicit pick, else the batch's most recent pick; files with neither are omitted. */
 export function effectiveFileAccounts(
     uploadedFiles: { name: string }[],
