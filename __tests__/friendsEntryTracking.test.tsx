@@ -19,7 +19,10 @@ const mockRpc = jest.fn();
 const mockCardProps = jest.fn();
 let mockCount = 0;
 
-jest.mock('expo-router', () => ({ router: { push: (...args: unknown[]) => mockPush(...args) } }));
+jest.mock('expo-router', () => ({
+    router: { push: (...args: unknown[]) => mockPush(...args) },
+    useFocusEffect: () => { },
+}));
 jest.mock('expo-haptics', () => ({
     impactAsync: jest.fn().mockResolvedValue(undefined),
     ImpactFeedbackStyle: { Light: 'light' },
@@ -50,6 +53,9 @@ jest.mock('../lib/supabase', () => ({
     supabase: {
         rpc: (...args: unknown[]) => mockRpc(...args),
         functions: { invoke: jest.fn().mockResolvedValue({}) },
+        // The Home tile loads the friends list, which listens for changes.
+        channel: () => { const channel: any = { on: () => channel, subscribe: () => channel }; return channel; },
+        removeChannel: jest.fn(),
     },
 }));
 jest.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: { id: 'me' } }) }));
@@ -59,18 +65,22 @@ jest.mock('../components/VerifiedBadge', () => ({ VerifiedBadge: () => null }));
 
 import { FriendsHomeCard, FriendsHomeSection } from '../components/dashboard/FriendsHomeSection';
 import * as friendsHooks from '../hooks/useFriends';
+import { resetSharedFriendsOverviewForTests } from '../hooks/useSharedFriendsOverview';
 import { FRIENDS_OPEN_SOURCES, friendsRoute, friendsUseArea, parseFriendsOpenSource } from '../lib/friendsTracking';
 
 const { trackFriendsUsed } = jest.requireActual('../lib/friendsTracking') as typeof import('../lib/friendsTracking');
 
 beforeEach(() => {
     jest.clearAllMocks();
+    resetSharedFriendsOverviewForTests();
     mockCount = 0;
 });
 
 describe('Friends on Home', () => {
-    it('is always there, and opens Friends saying it came from Home', () => {
-        const { getByTestId, getByText } = render(<FriendsHomeCard />);
+    it('is always there, and opens Friends saying it came from Home', async () => {
+        mockRpc.mockResolvedValue({ data: { friends: [], incoming_pending: [], outgoing_pending: [] }, error: null });
+        const { getByTestId, getByText, findByTestId } = render(<FriendsHomeCard />);
+        await findByTestId('home-friends-empty');
         expect(getByText('Friends')).toBeTruthy();
         fireEvent.press(getByTestId('home-friends-row'));
         expect(mockPush).toHaveBeenCalledWith('/(tabs)/friends?from=home');
