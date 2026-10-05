@@ -1,14 +1,19 @@
-jest.mock('../lib/analytics', () => ({ Analytics: { freeTrialStarted: jest.fn() } }));
-jest.mock('../lib/notificationService', () => ({ scheduleTrialEndingReminder: jest.fn() }));
-jest.mock('../lib/proWelcome', () => ({ emitProWelcome: jest.fn() }));
-jest.mock('react-native-purchases', () => ({ __esModule: true, default: { invalidateCustomerInfoCache: jest.fn().mockResolvedValue(undefined) } }));
-jest.mock('../lib/subscription', () => ({ getSubscriptionStatus: jest.fn() }));
+import { supabase } from '../lib/supabase';
+import Purchases from 'react-native-purchases';
 
 import { Analytics } from '../lib/analytics';
 import { scheduleTrialEndingReminder } from '../lib/notificationService';
 import { emitProWelcome } from '../lib/proWelcome';
 import { getSubscriptionStatus } from '../lib/subscription';
-import { REDEEM_CHECK_SCHEDULE_MS, watchOfferCodeRedemption } from '../lib/referralOfferRedeem';
+import { finishOfferCodeRedemption, REDEEM_CHECK_SCHEDULE_MS, watchOfferCodeRedemption } from '../lib/referralOfferRedeem';
+jest.mock('../lib/supabase', () => ({ supabase: {
+    auth: { getUser: jest.fn(), getSession: jest.fn() }, from: jest.fn(),
+} }));
+jest.mock('../lib/analytics', () => ({ Analytics: { freeTrialStarted: jest.fn(), referralOfferTrialDetected: jest.fn() } }));
+jest.mock('../lib/notificationService', () => ({ scheduleTrialEndingReminder: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('../lib/proWelcome', () => ({ emitProWelcome: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('react-native-purchases', () => ({ __esModule: true, default: { getAppUserID: jest.fn().mockResolvedValue('u1'), syncPurchases: jest.fn().mockResolvedValue(undefined), invalidateCustomerInfoCache: jest.fn().mockResolvedValue(undefined) } }));
+jest.mock('../lib/subscription', () => ({ getSubscriptionStatus: jest.fn() }));
 
 const status = getSubscriptionStatus as jest.Mock;
 const none = { isPro: false };
@@ -25,7 +30,13 @@ async function advance(ms: number) {
 }
 
 describe('watchOfferCodeRedemption', () => {
-    beforeEach(() => { jest.useFakeTimers(); jest.clearAllMocks(); });
+    beforeEach(() => { jest.useFakeTimers(); jest.clearAllMocks();
+        (supabase.auth.getUser as jest.Mock).mockResolvedValue({ data: { user: { id: 'u1' } } });
+        (supabase.auth.getSession as jest.Mock).mockResolvedValue({ data: { session: { user: { id: 'u1' } } } });
+        (Purchases.getAppUserID as jest.Mock).mockResolvedValue('u1');
+        (Purchases.syncPurchases as jest.Mock).mockResolvedValue(undefined);
+        (supabase.from as jest.Mock).mockReturnValue({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { referred_by: 'referrer' }, error: null }) }) }) });
+    });
     afterEach(() => jest.useRealTimers());
 
     it('keeps retrying until the entitlement appears, then does the follow-ups once', async () => {
@@ -34,6 +45,8 @@ describe('watchOfferCodeRedemption', () => {
         watchOfferCodeRedemption(found);
         await advance(0);
         expect(status).toHaveBeenCalledTimes(1);
+        expect(Purchases.syncPurchases).toHaveBeenCalledTimes(1);
+        expect((Purchases.syncPurchases as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan(status.mock.invocationCallOrder[0]);
         await advance(3000);
         expect(status).toHaveBeenCalledTimes(2);
         status.mockResolvedValue(trial());
@@ -62,6 +75,18 @@ describe('watchOfferCodeRedemption', () => {
         expect(scheduleTrialEndingReminder).not.toHaveBeenCalled();
     });
 
+    it('suppresses follow-ups when cancelled while status is in flight', async () => {
+        let resolveStatus!: (value: unknown) => void;
+        status.mockReturnValue(new Promise(resolve => { resolveStatus = resolve; }));
+        const cancel = watchOfferCodeRedemption(jest.fn(), 'u1');
+        await advance(0);
+        cancel();
+        resolveStatus(trial());
+        await advance(1);
+        expect(Analytics.referralOfferTrialDetected).not.toHaveBeenCalled();
+        expect(emitProWelcome).not.toHaveBeenCalled();
+    });
+
     it('stops when cancelled (unmount or a new redeem)', async () => {
         status.mockResolvedValue(none);
         const cancel = watchOfferCodeRedemption();
@@ -70,4 +95,63 @@ describe('watchOfferCodeRedemption', () => {
         await advance(300000);
         expect(status).toHaveBeenCalledTimes(1);
     });
+});
+
+describe('offer-code reconciliation', () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+        status.mockResolvedValue(trial());
+        (supabase.auth.getUser as jest.Mock).mockResolvedValue({ data: { user: { id: 'u1' } } });
+        (supabase.auth.getSession as jest.Mock).mockResolvedValue({ data: { session: { user: { id: 'u1' } } } });
+        (Purchases.getAppUserID as jest.Mock).mockResolvedValue('u1');
+        (Purchases.syncPurchases as jest.Mock).mockResolvedValue(undefined);
+    });
+    it.each([
+        [{ data: { referred_by: 'referrer' }, error: null }, true],
+        [{ data: { referred_by: null }, error: null }, false],
+        [{ data: null, error: { message: 'offline' } }, null],
+        [{ data: null, error: null }, null],
+    ])('reports linkage without the code, URL or referrer identity: %j', async (result, expected) => {
+        const eq = jest.fn().mockReturnValue({ maybeSingle: async () => result });
+        const select = jest.fn().mockReturnValue({ eq });
+        (supabase.from as jest.Mock).mockReturnValue({ select });
+        expect(await finishOfferCodeRedemption()).toBe(true);
+        expect(select).toHaveBeenCalledWith('referred_by');
+        expect(eq).toHaveBeenCalledWith('id', 'u1');
+        expect(Analytics.referralOfferTrialDetected).toHaveBeenCalledWith({ referred_by_linked: expected });
+    });
+    it('does not report a paid or expired entitlement as an offer-code trial', async () => {
+        const paid = trial();
+        paid.customerInfo.entitlements.active.stash_ai_pro.periodType = 'NORMAL';
+        status.mockResolvedValue(paid);
+        expect(await finishOfferCodeRedemption()).toBe(false);
+        expect(Analytics.referralOfferTrialDetected).not.toHaveBeenCalled();
+    });
+});
+
+it('does not sync into another RevenueCat identity', async () => {
+    jest.clearAllMocks();
+    (supabase.auth.getUser as jest.Mock).mockResolvedValue({ data: { user: { id: 'u1' } } });
+    (Purchases.getAppUserID as jest.Mock).mockResolvedValue('u2');
+    expect(await finishOfferCodeRedemption('u1')).toBe(false);
+    expect(Purchases.syncPurchases).not.toHaveBeenCalled();
+});
+it('does not celebrate after the signed-in account changes', async () => {
+    jest.clearAllMocks();
+    (supabase.auth.getUser as jest.Mock).mockResolvedValue({ data: { user: { id: 'u1' } } });
+    (supabase.auth.getSession as jest.Mock).mockResolvedValue({ data: { session: { user: { id: 'u2' } } } });
+    (Purchases.getAppUserID as jest.Mock).mockResolvedValue('u1');
+    status.mockResolvedValue(trial());
+    expect(await finishOfferCodeRedemption('u1')).toBe(false);
+    expect(Analytics.referralOfferTrialDetected).not.toHaveBeenCalled();
+    expect(emitProWelcome).not.toHaveBeenCalled();
+});
+it('sync failure leaves the attempt retryable without false follow-ups', async () => {
+    jest.clearAllMocks();
+    (supabase.auth.getUser as jest.Mock).mockResolvedValue({ data: { user: { id: 'u1' } } });
+    (Purchases.getAppUserID as jest.Mock).mockResolvedValue('u1');
+    (Purchases.syncPurchases as jest.Mock).mockRejectedValueOnce(new Error('offline'));
+    expect(await finishOfferCodeRedemption('u1')).toBe(false);
+    expect(status).not.toHaveBeenCalled();
+    expect(emitProWelcome).not.toHaveBeenCalled();
 });

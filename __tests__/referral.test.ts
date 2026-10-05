@@ -179,7 +179,7 @@ describe('redeemPendingReferral', () => {
     await redeemPendingReferral();
     unsub();
 
-    expect(grants).toEqual([{ kind: 'trial', trialDays: 7 }]);
+    expect(grants).toEqual([{ kind: 'trial', trialDays: 7, userId: 'u1' }]);
     // No Pro landed, so there is no server grant to re-read.
     expect(invalidateServerGrantCache).not.toHaveBeenCalled();
     expect(Analytics.referralRedeemed).toHaveBeenCalledWith({ reward_days: 0, referrer_rewarded: false, source: 'deeplink' });
@@ -196,7 +196,7 @@ describe('redeemPendingReferral', () => {
     await redeemPendingReferral();
 
     const { consumeUnseenReferralGrant } = require('../lib/referral');
-    await expect(consumeUnseenReferralGrant()).resolves.toEqual({ kind: 'trial', trialDays: 7 });
+    await expect(consumeUnseenReferralGrant()).resolves.toEqual({ kind: 'trial', trialDays: 7, userId: 'u1' });
     await expect(consumeUnseenReferralGrant()).resolves.toBeNull();
   });
 
@@ -530,5 +530,23 @@ describe('getMyReferralCode', () => {
   it('returns null when signed out', async () => {
     supabase.auth.getUser.mockResolvedValue({ data: { user: null } });
     expect(await getMyReferralCode()).toBeNull();
+  });
+});
+
+describe('referral invitation account gate', () => {
+  it.each(['invalid_code', 'not_eligible', 'already_redeemed', 'profile_pending'])('never emits a trial for %s', async (status) => {
+    await AsyncStorage.setItem(PENDING_KEY, 'ABCD2345');
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'u1' } } });
+    supabase.rpc.mockResolvedValue({ data: { status }, error: null });
+    const granted = jest.fn();
+    onReferralGranted(granted);
+    await redeemPendingReferral();
+    expect(granted).not.toHaveBeenCalled();
+  });
+  it.each(['another-user', null])('does not replay an invitation for %s', async (id) => {
+    await AsyncStorage.setItem('unseen:referral_granted', JSON.stringify({ kind: 'trial', trialDays: 7, userId: 'u1' }));
+    supabase.auth.getUser.mockResolvedValue({ data: { user: id ? { id } : null } });
+    const { consumeUnseenReferralGrant } = require('../lib/referral');
+    await expect(consumeUnseenReferralGrant()).resolves.toBeNull();
   });
 });

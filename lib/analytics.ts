@@ -858,6 +858,8 @@ export const Analytics = {
     referrer_rewarded: boolean;
     source?: 'deeplink' | 'clipboard' | 'typed';
   }) => track('referral_redeemed', props),
+  referralOfferTrialDetected: (props: { referred_by_linked: boolean | null }) =>
+    track('referral_offer_trial_detected', props),
   referralRedeemFailed: (props: { reason: string }) =>
     track('referral_redeem_failed', props),
   referrerRewardClaimed: (props: { status: string; reward_days: number; referral_count: number }) =>
