@@ -1,5 +1,7 @@
 # Referral offer follow-up — 5 October 2026
 
+> Superseded by [the honest-intro follow-up](honest-intro-followup-2026-10-05.md). The historical `dist/ota-KN4NUK` command below is stale for the subsequent signup-copy and redemption-recovery fixes. Do not publish it as the new fix. Read the newer report for artifact/approval status.
+
 Branch: `ota/monthly-paid-intro-399-on-main`, worktree `/Users/ammad/Downloads/Projects/STASH_AI-monthly-intro`, base `origin/main` at `9e5f4276`; review base `1e9e6d02`. Prepare/test only. No push, OTA publication, edge deployment, or RevenueCat/store configuration changes were performed.
 
 ## Findings and changes
