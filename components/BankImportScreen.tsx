@@ -68,7 +68,8 @@ import {
 import { formatIsolatedAmount } from '../lib/currencyBidi';
 import { type StatementScore } from '../lib/statementScore';
 import { buildScoreBreakdown, confidenceLine, isProvisionalScan } from '../lib/scoreBreakdown';
-import { pillarsFromScore } from '../lib/scorePillars';
+import { pillarsFromScore, pillarsFromScoreV2 } from '../lib/scorePillars';
+import { buildScoreV2View, parseScoreV2, type ScoreV2 } from '../lib/scoreV2';
 import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 import { useFreeTries } from '../lib/freeTries';
 import { ScoreBlock } from './score/ScoreBlock';
@@ -284,6 +285,14 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
     } | null>(null);
     /** Score from this user's first-ever scan, or null when we have no baseline. */
     const [firstStatementScore, setFirstStatementScore] = useState<number | null>(null);
+    // Stash Score v2 (docs/score/stash-score-v2-spec.md): the server's result,
+    // when it sent one. It REPLACES the v1 score on screen; absent (an older
+    // server) leaves v1 exactly as it was. Its first-scan baseline lives under
+    // its own key so a v1 baseline is never compared with a v2 score (that
+    // would read as a fake drop).
+    const [scoreV2, setScoreV2] = useState<ScoreV2 | null>(null);
+    const [firstStatementScoreV2, setFirstStatementScoreV2] = useState<number | null>(null);
+    const firstScoreV2Key = user ? `@stashai:first_statement_score_v2:${user.id}` : null;
     /**
      * Window the last analysis actually covered, plus whether that batch was
      * built from screenshots. Screenshot batches are the only ones where "scroll
@@ -572,6 +581,7 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
         setBackfillResult(null);
         setStatementScore(null);
         setScoreEvidence(null);
+        setScoreV2(null);
 
         // Baseline bookkeeping for the score's delta chip. Best-effort: never
         // blocks or fails the analysis if storage is unavailable.
@@ -593,12 +603,20 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
         // mean it. Without a baseline we show no chip — and without a chip we
         // don't render red (see the ScoreBlock call below).
         setFirstStatementScore(null);
+        setFirstStatementScoreV2(null);
         if (firstScoreKey && !firstScan) {
             try {
                 const raw = await AsyncStorage.getItem(firstScoreKey);
                 const parsed = raw != null ? Number(raw) : NaN;
                 if (Number.isFinite(parsed) && analysisRuns.isActive(runId)) setFirstStatementScore(parsed);
             } catch { /* no baseline — chip and red both stay off */ }
+        }
+        if (firstScoreV2Key && !firstScan) {
+            try {
+                const raw = await AsyncStorage.getItem(firstScoreV2Key);
+                const parsed = raw != null ? Number(raw) : NaN;
+                if (Number.isFinite(parsed) && analysisRuns.isActive(runId)) setFirstStatementScoreV2(parsed);
+            } catch { /* no v2 baseline — the v2 chip and red stay off */ }
         }
         return { scanCountKey, firstScoreKey };
     };
@@ -627,7 +645,7 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
             /** Set only for a result brought back from the device: when that scan ran. */
             restoredAt?: string | null;
         } = {},
-    ): Promise<{ score: StatementScore | null; profile: StatementProfile | null } | null> => {
+    ): Promise<{ score: StatementScore | null; scoreV2: ScoreV2 | null; profile: StatementProfile | null } | null> => {
         // The user's set monthly income and student context, unless the saved
         // result carries the snapshot it was originally computed against.
         let profile: StatementProfile | null = opts.profile ?? null;
@@ -665,6 +683,11 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
         setBackfillStatus(view.backfillStatus);
         setSuggestedBudget(view.budget);
         setStatementScore(score);
+        // v2 comes from the server, never from the profile's income. It is read
+        // from the same payload (so a restored scan shows what the fresh one
+        // did); a malformed or other-version value is null and v1 shows as before.
+        const parsedV2 = parseScoreV2(data?.score_v2 ?? data?.analysis?.score_v2);
+        setScoreV2(parsedV2);
         setScoreEvidence(view.scoreEvidence);
         setInsights(view.insights);
         setWarnings(view.warnings);
@@ -691,8 +714,21 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
         setWebAuditOrigin(ctx.origin === 'web_audit');
         setRestoredScanAt(ctx.origin === 'restore' ? (opts.restoredAt ?? null) : null);
 
-        return { score, profile };
+        return { score, scoreV2: parsedV2, profile };
     };
+
+    /**
+     * The baseline a finished result seeds (once): a v2 result uses the v2 key
+     * and its own number, never the v1 key. A not-eligible v2 result has no
+     * number, so it seeds nothing and the first ELIGIBLE one becomes the origin.
+     */
+    const baselineFor = (
+        processed: { score: StatementScore | null; scoreV2: ScoreV2 | null },
+        firstScoreKey: string | null,
+    ): { firstScoreKey: string | null; score: number | null } =>
+        processed.scoreV2
+            ? { firstScoreKey: firstScoreV2Key, score: processed.scoreV2.score }
+            : { firstScoreKey, score: processed.score?.score ?? null };
 
     /**
      * Show a website money check (stashai.co.uk) exactly as a fresh scan would
@@ -739,10 +775,11 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
             if (!processed || !analysisRuns.isActive(runId)) return;
             // Shown exactly as a scan would show it: the audit is spent.
             void acknowledgeWebAuditLoaded(audit.code);
-            if (firstScoreKey && processed.score) {
+            const webBaseline = baselineFor(processed, firstScoreKey);
+            if (webBaseline.firstScoreKey && webBaseline.score != null) {
                 try {
-                    const existing = await AsyncStorage.getItem(firstScoreKey);
-                    if (existing == null) await AsyncStorage.setItem(firstScoreKey, String(processed.score.score));
+                    const existing = await AsyncStorage.getItem(webBaseline.firstScoreKey);
+                    if (existing == null) await AsyncStorage.setItem(webBaseline.firstScoreKey, String(webBaseline.score));
                 } catch {
                     // Non-critical: no baseline just means no delta chip.
                 }
@@ -963,7 +1000,6 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
                 }
                 if (!processed) return;
                 uploadProducedResultRef.current = true;
-                const { score } = processed;
                 // The result is on screen, so it can be brought back if the user
                 // leaves. Kept with the profile it was computed against, so a
                 // restored budget and score are the ones that were shown.
@@ -982,12 +1018,13 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
                 // baseline the delta chip compares against, once. Best-effort,
                 // never blocks the UI.
                 setScannedBefore(true);
+                const baseline = baselineFor(processed, firstScoreKey);
                 await recordSeenScan({
                     scanId,
                     countedKey: user ? countedScansKey(user.id) : null,
                     scanCountKey,
-                    firstScoreKey,
-                    score: score?.score ?? null,
+                    firstScoreKey: baseline.firstScoreKey,
+                    score: baseline.score,
                 });
             } else {
                 Alert.alert('Analysis Empty', 'No data could be extracted from these documents.');
@@ -1066,12 +1103,13 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
                 if (!saved.seen) {
                     // Idempotent per scan id: the counted marker is written (awaited)
                     // before the counter moves, so a restore can never count it twice.
+                    const baseline = baselineFor(processed, firstScoreKey);
                     await recordSeenScan({
                         scanId: saved.scanId,
                         countedKey: countedScansKey(userId),
                         scanCountKey,
-                        firstScoreKey,
-                        score: processed.score?.score ?? null,
+                        firstScoreKey: baseline.firstScoreKey,
+                        score: baseline.score,
                     });
                     await markLastScanSeen(userId);
                     if (mountedRef.current) setScannedBefore(true);
@@ -1095,6 +1133,7 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
         setSuggestedBudget(null);
         setStatementScore(null);
         setScoreEvidence(null);
+        setScoreV2(null);
         setInsights([]);
         setWarnings([]);
         setDuplicateGroups([]);
@@ -1684,9 +1723,17 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
     // scan gets no chip until a second scan gives a real origin to compare to.
     // No baseline → no chip → no red — an unexplained red first read is a
     // verdict, a red WITH "down 4 since your first scan" is information.
+    // The number on screen is v2's when the server sent one, and then it is
+    // compared only with a v2 baseline.
+    const scoreV2View = scoreV2 ? buildScoreV2View(scoreV2, currencySymbol) : null;
+    // A v2 result with no number: the sheet offers one thing (upload another
+    // statement), so the v1 plan, bills and Apply below are not shown.
+    const v2Ineligible = scoreV2View != null && !scoreV2View.eligible;
+    const shownScore = scoreV2View ? scoreV2View.score : (statementScore?.score ?? null);
+    const shownBaseline = scoreV2View ? firstStatementScoreV2 : firstStatementScore;
     const scoreDelta =
-        statementScore && firstStatementScore != null
-            ? statementScore.score - firstStatementScore
+        shownScore != null && shownBaseline != null
+            ? shownScore - shownBaseline
             : null;
     const scoreDeltaLabel =
         scoreDelta == null
@@ -1829,7 +1876,7 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
 
                 {/* Where the results came from, and the way back to them once
                     the sheet has been closed. Only for a website money check. */}
-                {webAuditOrigin && statementScore ? (
+                {webAuditOrigin && (statementScore || scoreV2) ? (
                     <Pressable
                         style={importStyles.webAuditRow}
                         onPress={() => reviewSheetRef.current?.expand()}
@@ -1843,7 +1890,7 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
 
                 {/* A scan brought back from the device: one quiet line, and the way
                     back to its results once the sheet has been closed. */}
-                {restoredLine && !webAuditOrigin && statementScore ? (
+                {restoredLine && !webAuditOrigin && (statementScore || scoreV2) ? (
                     <Pressable
                         style={importStyles.webAuditRow}
                         onPress={() => reviewSheetRef.current?.expand()}
@@ -2154,7 +2201,7 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
                     )}
 
                     {/* Recent Activity backfill — opt-in, balance-neutral. */}
-                    {backfillStatus === 'offer' && (
+                    {!v2Ineligible && backfillStatus === 'offer' && (
                         <View style={importStyles.backfillCard}>
                             <Text style={importStyles.backfillTitle}>Add last month to Recent Activity?</Text>
                             <Text style={importStyles.backfillBody}>
@@ -2182,7 +2229,7 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
                         </View>
                     )}
 
-                    {backfillStatus === 'saving' && (
+                    {!v2Ineligible && backfillStatus === 'saving' && (
                         <View style={importStyles.backfillCard}>
                             <View style={importStyles.backfillSavingRow}>
                                 <ActivityIndicator color="#10B981" />
@@ -2191,7 +2238,7 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
                         </View>
                     )}
 
-                    {backfillStatus === 'done' && backfillResult && (
+                    {!v2Ineligible && backfillStatus === 'done' && backfillResult && (
                         <View style={importStyles.backfillCard}>
                             <Text style={importStyles.backfillTitle}>Added to Recent Activity</Text>
                             <Text style={importStyles.backfillBody}>
@@ -2205,7 +2252,7 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
                         </View>
                     )}
 
-                    {backfillStatus === 'thin' && (
+                    {!v2Ineligible && backfillStatus === 'thin' && (
                         <View style={importStyles.backfillCard}>
                             <Text style={importStyles.backfillBody}>
                                 We couldn&apos;t find enough activity in this statement to build history.
@@ -2219,7 +2266,60 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
                         Same two components as the onboarding reveal, no funnel
                         chrome and no Pro gate: everything in this sheet is
                         already paid for. */}
-                    {statementScore && (
+                    {scoreV2View ? (
+                        <View style={styles.section}>
+                            <Text style={styles.sectionTitle}>Your Spending Score</Text>
+
+                            <View style={importStyles.scoreSection}>
+                                {scoreV2View.eligible ? (
+                                    <>
+                                        {/* Same hero as v1. The delta chip licenses red
+                                            below 45, exactly as it does for v1. */}
+                                        <ScoreBlock
+                                            score={scoreV2View.score}
+                                            colorMode="band"
+                                            allowRed={scoreDeltaLabel != null}
+                                            deltaLabel={scoreDeltaLabel}
+                                            confidence={scoreV2View.confidence}
+                                            accessibilityLabel={translateUiString('Your Spending Score')}
+                                        />
+
+                                        {resultNotes}
+
+                                        {/* FREE, never behind the paywall: this is what
+                                            justifies the number. Caps first, then each
+                                            pillar's points and its evidence. */}
+                                        <PillarStack
+                                            pillars={pillarsFromScoreV2(scoreV2View)}
+                                            colorMode="band"
+                                            capsTitle={scoreV2View.capsTitle}
+                                            capLines={scoreV2View.capLines}
+                                        />
+                                    </>
+                                ) : scoreV2View.ineligible ? (
+                                    <>
+                                        {/* No number at all: the reason, and the one way forward. */}
+                                        <ScoreBlock
+                                            score={null}
+                                            ringGlyph="unreadable"
+                                            title={scoreV2View.ineligible.title}
+                                            subtitle={scoreV2View.ineligible.body}
+                                        />
+                                        <Pressable
+                                            style={importStyles.scoreV2ActionBtn}
+                                            onPress={handleScanNewStatement}
+                                            accessibilityRole="button"
+                                            accessibilityLabel={scoreV2View.ineligible.actionLabel}
+                                        >
+                                            <Text style={importStyles.scoreV2ActionText}>
+                                                {scoreV2View.ineligible.actionLabel}
+                                            </Text>
+                                        </Pressable>
+                                    </>
+                                ) : null}
+                            </View>
+                        </View>
+                    ) : statementScore && (
                         <View style={styles.section}>
                             <Text style={styles.sectionTitle}>Your Spending Score</Text>
                             <Text style={styles.sectionSubtitle}>
@@ -2253,12 +2353,12 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
                     )}
 
                     {/* No score to hang the notes under: they still say what the plan stands on. */}
-                    {!statementScore && resultNotes}
+                    {!statementScore && !scoreV2View && resultNotes}
 
                     {/* Your Custom Stash Plan — mirrors the onboarding review UI
                         so the dashboard import shows the same rich per-bucket
                         breakdown of the user's spending, not just totals. */}
-                    {suggestedBudget && (
+                    {!v2Ineligible && suggestedBudget && (
                         <View style={styles.section}>
                             <Text style={styles.sectionTitle}>Your monthly plan</Text>
                             <Text style={styles.sectionSubtitle}>
@@ -2284,6 +2384,7 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
                     )}
 
                     {/* Subscriptions Section */}
+                    {!v2Ineligible && (
                     <View style={styles.section}>
                         <Text style={styles.sectionTitle}>Found {subscriptions.length} bills</Text>
                         <Text style={styles.sectionSubtitle}>Keep the real ones — they’ll be tracked and reserved for you</Text>
@@ -2363,9 +2464,10 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
                             ))}
                         </View>
                     </View>
+                    )}
 
                     {/* Insights */}
-                    {insights.length > 0 && (
+                    {!v2Ineligible && insights.length > 0 && (
                         <View style={styles.section}>
                             <Text style={styles.sectionTitle}>Personalised Insights</Text>
                             <Text style={styles.sectionSubtitle}>Based on your actual spending patterns</Text>
@@ -2381,7 +2483,7 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
                     )}
 
                     {/* Warnings */}
-                    {warnings.length > 0 && (
+                    {!v2Ineligible && warnings.length > 0 && (
                         <View style={styles.section}>
                             <Text style={styles.sectionTitle}>Spending Warnings</Text>
                             <Text style={styles.sectionSubtitle}>Areas where you could cut back</Text>
@@ -2397,10 +2499,14 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
                     )}
 
                     {/* Apply Button */}
-                    <Pressable style={styles.applyBtn} onPress={handleApplyToProfile}>
-                        <Text style={styles.applyBtnText}>Add this to my plan</Text>
-                    </Pressable>
-                    <Text style={importStyles.applyNote}>You can change any of it later.</Text>
+                    {!v2Ineligible && (
+                        <>
+                            <Pressable style={styles.applyBtn} onPress={handleApplyToProfile}>
+                                <Text style={styles.applyBtnText}>Add this to my plan</Text>
+                            </Pressable>
+                            <Text style={importStyles.applyNote}>You can change any of it later.</Text>
+                        </>
+                    )}
 
                 </BottomSheetScrollView>
             </BottomSheet>
@@ -3251,5 +3357,18 @@ const importStyles = StyleSheet.create({
     scoreSection: {
         marginTop: 12,
         gap: 14,
+    },
+    // Score v2, not eligible: the one action that replaces the number.
+    scoreV2ActionBtn: {
+        backgroundColor: '#10B981',
+        borderRadius: 12,
+        paddingVertical: 14,
+        alignItems: 'center',
+    },
+    scoreV2ActionText: {
+        color: '#000000',
+        fontSize: 15,
+        fontWeight: '700',
+        fontFamily: 'Inter_700Bold',
     },
 });

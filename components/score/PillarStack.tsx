@@ -32,10 +32,12 @@ import { Text } from '../Text';
 import { pillarColor } from '../../lib/scoreBands';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import {
+    SCORE_AMBER_MARK,
     SCORE_EMERALD_FILL,
     SCORE_EMERALD_MARK,
     SCORE_EMERALD_PILL,
     SCORE_HAIRLINE,
+    SCORE_SUBTLE_FILL,
     SCORE_SURFACE,
     SCORE_TEXT_MUTED,
     SCORE_TEXT_PRIMARY,
@@ -53,6 +55,11 @@ export interface Pillar {
     weightPct?: number;
     /** Thin data: the number is a read, not a measurement. Dims bar + value. */
     estimate?: boolean;
+    /**
+     * Score v2: the evidence behind the points, one sentence per line under
+     * the bar ("Overdrawn on 4 of 31 days"). Already localised and formatted.
+     */
+    lines?: string[];
 }
 
 export interface PillarStackProps {
@@ -70,6 +77,12 @@ export interface PillarStackProps {
     footnote?: string | null;
     /** Money Scan opts into the band ramp; onboarding stays emerald. */
     colorMode?: 'mono' | 'band';
+    /**
+     * Score v2: why a hard cap is holding the number down ("Why it can't go
+     * higher" and one sentence per cap). Rendered first, above the pillars.
+     */
+    capsTitle?: string | null;
+    capLines?: string[];
 }
 
 const PillarRow = memo(function PillarRow({
@@ -110,6 +123,15 @@ const PillarRow = memo(function PillarRow({
                     ]}
                 />
             </View>
+            {pillar.lines && pillar.lines.length > 0 ? (
+                <View style={styles.evidence}>
+                    {pillar.lines.map((line, idx) => (
+                        <Text key={`${idx}-${line}`} style={styles.evidenceLine}>
+                            {line}
+                        </Text>
+                    ))}
+                </View>
+            ) : null}
         </View>
     );
 });
@@ -123,6 +145,8 @@ export const PillarStack = memo(function PillarStack({
     onNullCtaPress,
     footnote,
     colorMode = 'mono',
+    capsTitle,
+    capLines,
 }: PillarStackProps) {
     if (pillars.length === 0) return null;
     const measured = pillars.filter((p) => p.score != null);
@@ -138,6 +162,17 @@ export const PillarStack = memo(function PillarStack({
                     </View>
                 )}
             </View>
+
+            {capLines && capLines.length > 0 ? (
+                <View style={styles.caps}>
+                    {capsTitle ? <Text style={styles.capsTitle}>{capsTitle}</Text> : null}
+                    {capLines.map((line, idx) => (
+                        <Text key={`${idx}-${line}`} style={styles.capLine}>
+                            {line}
+                        </Text>
+                    ))}
+                </View>
+            ) : null}
 
             {measured.map((pillar, idx) => (
                 <PillarRow key={`${pillar.label}-${idx}`} pillar={pillar} colorMode={colorMode} />
@@ -205,6 +240,33 @@ const styles = StyleSheet.create({
         color: SCORE_EMERALD_MARK,
     },
     row: { gap: 9 },
+    evidence: { gap: 3 },
+    evidenceLine: {
+        fontFamily: 'Inter_400Regular',
+        fontSize: 12,
+        lineHeight: 17,
+        color: SCORE_TEXT_SECONDARY,
+    },
+    caps: {
+        gap: 6,
+        borderRadius: 14,
+        backgroundColor: SCORE_SUBTLE_FILL,
+        borderWidth: 1,
+        borderColor: SCORE_HAIRLINE,
+        padding: 14,
+    },
+    capsTitle: {
+        fontFamily: 'Inter_700Bold',
+        fontSize: 12.5,
+        letterSpacing: -0.1,
+        color: SCORE_AMBER_MARK,
+    },
+    capLine: {
+        fontFamily: 'Inter_500Medium',
+        fontSize: 13,
+        lineHeight: 18,
+        color: SCORE_TEXT_PRIMARY,
+    },
     rowTop: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 10 },
     rowLabelGroup: { flexShrink: 1, flexDirection: 'row', alignItems: 'flex-end', gap: 6 },
     rowLabel: {

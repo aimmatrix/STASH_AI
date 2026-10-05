@@ -65,6 +65,7 @@ import { BUDGET_NOTES_TRANSLATIONS } from './budgetNotesStrings';
 import { PAYWALL_SIMPLE_TRANSLATIONS } from './paywallSimpleStrings';
 import { HOME_ACTIVATION_TRANSLATIONS } from './homeActivationStrings';
 import { OPEN_BANKING_HIDE_TRANSLATIONS } from './openBankingHideStrings';
+import { SCORE_V2_TRANSLATIONS } from './scoreV2Strings';
 import { WHISPER_TRANSLATIONS } from './whisperStrings';
 import { ATLAS_ACTION_TRANSLATIONS } from './atlasActionStrings';
 import { PRO_UPSELL_TRANSLATIONS } from './proUpsellStrings';
@@ -307,6 +308,10 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // last scan" line, the coverage / estimate lines under the score, and the
     // statement-took-too-long advice.
     Object.assign(table, STATEMENT_SCAN_TRANSLATIONS[code]);
+    // Stash Score v2 (2026-10-05): the pillar names, the evidence sentences
+    // behind the number, the "Why it can't go higher" caps title and the three
+    // no-score states. "Spending balance" is already a generic source.
+    Object.assign(table, SCORE_V2_TRANSLATIONS[code]);
     return table;
 }
 

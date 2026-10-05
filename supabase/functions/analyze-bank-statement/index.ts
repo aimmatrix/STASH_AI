@@ -27,14 +27,25 @@ import { maybeSaveWebAudit, type SavedWebAudit } from './webAuditPayload.ts';
 import {
     buildExtractionPrompt,
     dedupeAcrossFiles,
+    dedupeFlaggedFiles,
     backfillRowsFromExtraction,
+    extractedBalanceSegments,
+    extractedPeriod,
     EXTRACTION_MAX_OUTPUT_TOKENS,
     flagProvisionalSubscriptions,
     merchantChargeCounter,
     resolveExtractedRows,
+    resolveScoreRows,
     salvageExtractionRows,
     type ExtractionOutcome,
+    type MathRow,
 } from './rowMath.ts';
+import {
+    computeScoreV2,
+    isOwnAccountTransferText,
+    noRowsScore,
+    type ScoreV2,
+} from './stashScore.ts';
 import {
     lookupStatementCache,
     statementCacheKey,
@@ -100,13 +111,13 @@ const ALLOWED_IMAGE_MIME = /^image\/(jpeg|jpg|png|webp|heic|heif)$/;
 // refund for scans that read nothing. Keep it in lockstep with the SQL
 // get_free_tries() (greatest(1 - onboarding_scan_count, 0)).
 
-// NOTE: the 0–100 Spending Score is computed CLIENT-SIDE via
-// lib/statementScore.computeStatementScore (the same scorer the dashboard Money
-// Scan uses) so both surfaces agree. This function used to also compute a
-// server-side score; that was removed to keep a single scoring source.
+// NOTE: the legacy 0–100 Spending Score (v1) is still computed CLIENT-SIDE via
+// lib/statementScore.computeStatementScore from observed_spending, which old app
+// builds keep using. Stash Score v2 is computed HERE (./stashScore.ts, pure maths
+// over verified rows) and shipped as `score_v2`; the app only renders it.
 
 const jsonResponse = (body: unknown, status = 200, req?: Request) =>
-    new Response(JSON.stringify(body), {
+    new Response(JSON.stringify(withTopLevelScore(body)), {
         status,
         headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' },
     });
@@ -512,6 +523,10 @@ interface ParsedTransaction {
     merchant: string;
     amount: number;
     category: string;
+    /** CSV only: the uncleaned description (+ the type column), which the Stash Score classifiers read. */
+    raw?: string;
+    /** Set only on the score's copy of a CSV row: a move between the user's own accounts. */
+    transfer?: boolean;
 }
 
 function normalizeHeader(value: string): string {
@@ -542,7 +557,8 @@ function cleanMerchant(value: string): string {
 
 function categorizeMerchant(merchant: string, amount: number): string {
     const m = merchant.toLowerCase();
-    if (amount > 0 && /\b(salary|payroll|wage|wages|income|pay|hmrc|benefit|universal credit|pension)\b/.test(m)) return 'Income';
+    // No bare `pay`: it matched "PayPal refund" and every "... payment received" as salary.
+    if (amount > 0 && /\b(salary|payroll|wage|wages|income|hmrc|benefit|universal credit|pension)\b/.test(m)) return 'Income';
     if (/\b(rent|mortgage|letting|landlord|estate agent)\b/.test(m)) return 'Housing';
     if (/\b(electric|electricity|gas|water|utility|utilities|council tax|broadband|internet|phone|mobile|o2|vodafone|ee|three|insurance|energy|tv licence)\b/.test(m)) return 'Bills';
     if (/\b(tesco|sainsbury|sainsburys|asda|aldi|lidl|morrisons|waitrose|coop|co-op|grocery|groceries|restaurant|cafe|coffee|starbucks|costa|pret|mcdonald|kfc|burger king|deliveroo|uber eats|just eat)\b/.test(m)) return 'Food';
@@ -682,6 +698,12 @@ function parseTransactionsFromCsv(
         [dateIdx, amountIdx, debitIdx, creditIdx, typeIdx, balanceIdx].filter((idx) => idx >= 0),
     );
 
+    // Signed or unsigned export, decided ONCE per file: any negative amount means the file
+    // carries its own signs (Monzo, Starling), so the Type column must not flip a positive
+    // credit ("Faster payment") into an outflow. Only an all-positive amount column is an
+    // unsigned export whose Type words ("DEBIT", "Withdrawal") say which way the money went.
+    const amountColumnIsSigned = amountIdx >= 0 && table.rows.some((row) => parseAmount(row[amountIdx]) < 0);
+
     const transactions: ParsedTransaction[] = [];
     /** Kept rows, in FILE order, with their running balance where present. */
     const ledger: { amount: number; balance: number | null; date: Date | null }[] = [];
@@ -691,13 +713,12 @@ function parseTransactionsFromCsv(
             /[a-z]/i.test(String(cell)) &&
             !/^\d{1,2}[/-]\d{1,2}[/-]\d{2,4}$/.test(String(cell).trim()),
         );
-        const description = cleanMerchant(
-            String(
-                (descriptionIdx >= 0 ? row[descriptionIdx] : undefined) ??
-                fallbackDescription ??
-                'Unknown merchant',
-            ),
+        const rawDescription = String(
+            (descriptionIdx >= 0 ? row[descriptionIdx] : undefined) ??
+            fallbackDescription ??
+            'Unknown merchant',
         );
+        const description = cleanMerchant(rawDescription);
 
         let amount = 0;
         const debit = debitIdx >= 0 ? Math.abs(parseAmount(row[debitIdx])) : 0;
@@ -707,7 +728,7 @@ function parseTransactionsFromCsv(
         } else if (amountIdx >= 0) {
             amount = parseAmount(row[amountIdx]);
             const type = typeIdx >= 0 ? String(row[typeIdx]).toLowerCase() : '';
-            if (amount > 0 && /\b(debit|withdrawal|out|expense|payment)\b/.test(type)) {
+            if (!amountColumnIsSigned && amount > 0 && /\b(debit|withdrawal|out|expense|payment)\b/.test(type)) {
                 amount = -amount;
             }
         }
@@ -724,6 +745,9 @@ function parseTransactionsFromCsv(
             merchant: description,
             amount,
             category: categorizeMerchant(description, amount),
+            // Uncleaned text + the type column ("Pot transfer"): cleanMerchant strips
+            // "direct debit", "dd" and every 2+ digit run, which the score needs to see.
+            raw: `${rawDescription} ${typeIdx >= 0 ? String(row[typeIdx] ?? '') : ''}`.trim(),
         });
         ledger.push({
             amount,
@@ -1092,6 +1116,68 @@ function coverageFromRows(rows: ParsedTransaction[]): {
 /** Content-free log line for one balance check: the call label, the outcome and the gap in whole currency units. */
 function balanceLogLine(check: { label: string; outcome: string; delta: number }): string {
     return `${check.label}:${check.outcome}:${Math.round(check.delta)}`;
+}
+
+// ── Stash Score v2 (docs/score/stash-score-v2-spec.md) ─────────────────────
+// The score is pure maths over VERIFIED rows (stashScore.ts); the model never
+// contributes a number. It rides on `analysis.score_v2` (so the result cache
+// replays it) and is mirrored at the response's top level by withTopLevelScore.
+// Old app builds ignore both and keep computing their v1 score.
+
+/**
+ * The balance walks the score may use, one per statement whose own balance verified:
+ * a CSV file whose running-balance column reconciled with its rows, or an extraction
+ * call whose rows matched its printed opening and closing balance. Each is walked
+ * from its OWN opening balance; a file that does not verify is simply unknown.
+ */
+function balanceSegmentsFor(
+    files: ParsedStatementFile[],
+    flagged: ParsedTransaction[][],
+    outcomes: ExtractionOutcome[],
+    checks: { outcome: string }[],
+): { opening: number; rows: MathRow[] }[] {
+    const segments: { opening: number; rows: MathRow[] }[] = [];
+    files.forEach((file, i) => {
+        if (file.transactions.length === 0 || file.opening === null) return;
+        if (reconcile(file.transactions, file.opening, file.closing).ok === true) {
+            segments.push({ opening: file.opening, rows: flagged[i] ?? [] });
+        }
+    });
+    return [...segments, ...extractedBalanceSegments(outcomes, checks, { todayMs: Date.now() })];
+}
+
+/** Never throws: a scoring bug must not fail the scan, it just yields no score. */
+function stashScoreFor(args: {
+    rows: MathRow[];
+    segments: { opening: number; rows: MathRow[] }[];
+    /** The statement's printed period (extraction only); the scorer ignores it unless it contains every row. */
+    period?: { from: Date; to: Date } | null;
+    subscriptions: unknown;
+}): ScoreV2 {
+    try {
+        return computeScoreV2({
+            rows: args.rows,
+            rowsUsable: true,
+            balanceSegments: args.segments,
+            period: args.period ?? null,
+            subscriptions: Array.isArray(args.subscriptions) ? args.subscriptions : [],
+        });
+    } catch (err) {
+        console.warn('[analyze-bank-statement] stash score failed (non-fatal):', logSafeError(err));
+        return noRowsScore();
+    }
+}
+
+/**
+ * Mirror analysis.score_v2 at the top level of a success body. jsonResponse
+ * applies it to every body, so each return site (and the cache replay, which
+ * stores only `analysis`) answers with `score_v2` without repeating it.
+ */
+function withTopLevelScore(body: unknown): unknown {
+    const analysis = (body as { analysis?: { score_v2?: unknown } } | null | undefined)?.analysis;
+    return analysis && typeof analysis === 'object' && analysis.score_v2
+        ? { ...(body as Record<string, unknown>), score_v2: analysis.score_v2 }
+        : body;
 }
 
 const BUCKET_FOR_CATEGORY: Record<string, 'needs' | 'wants' | 'savings'> = {
@@ -1761,7 +1847,19 @@ Deno.serve(async (req: Request) => {
         // CSV rows for the MATHS: overlapping exports of one account (a Jan-Feb
         // file and a Feb-Mar file) must not count their shared rows twice.
         // Within one file nothing is ever dropped — two identical coffees are real.
-        const csvRowsDeduped = dedupeAcrossFiles(parsedFiles.map((file) => file.transactions), cleanMerchant);
+        // Own-account moves (to a pot, savings, an ISA) are neither income nor spend:
+        // the maths rows exclude them, while the score's copy keeps them (flagged) for
+        // the saved-to-pots figure and the running balance. Reconciliation below still
+        // uses every row, because the statement's own balance moves with them too.
+        const csvScoreFiles: ParsedTransaction[][] = parsedFiles.map((file) =>
+            file.transactions.map((tx) => ({
+                ...tx,
+                transfer: isOwnAccountTransferText(tx.raw ?? tx.merchant, tx.amount),
+            })),
+        );
+        // Overlap detection runs on ALL rows; the transfers are dropped AFTER the dedupe.
+        const csvDeduped = dedupeFlaggedFiles(csvScoreFiles, cleanMerchant);
+        const csvRowsDeduped: ParsedTransaction[] = csvDeduped.math;
         // When this analysis was made. A result-cache hit returns the ORIGINAL
         // timestamp, so the client can show "analysed on …" for a replay.
         const analyzedAt = new Date().toISOString();
@@ -1938,10 +2036,16 @@ Deno.serve(async (req: Request) => {
                 fileCount: fileTexts.length,
                 transactionCount: csvRowsDeduped.length,
             });
+            const csvBuilt = buildDeterministicAnalysis(csvRowsDeduped, currencySymbol);
             const csvAnalysis = {
-                ...buildDeterministicAnalysis(csvRowsDeduped, currencySymbol),
+                ...csvBuilt,
                 rows_source: 'parsed' as const,
                 coverage: { ...coverageFromRows(csvRowsDeduped), verified: false },
+                score_v2: stashScoreFor({
+                    rows: csvDeduped.all,
+                    segments: balanceSegmentsFor(parsedFiles, csvScoreFiles, [], []),
+                    subscriptions: csvBuilt.subscriptions,
+                }),
             };
             return jsonResponse({
                 success: true,
@@ -2136,6 +2240,8 @@ RESPOND IN VALID JSON ONLY. No markdown, no code fences, no explanatory text. Ke
                     inputTruncated: job.inputTruncated,
                     openingBalance: read.openingBalance,
                     closingBalance: read.closingBalance,
+                    periodStart: read.periodStart ?? null,
+                    periodEnd: read.periodEnd ?? null,
                 };
             } catch (err) {
                 // Non-fatal: the analysis still returns, on the model's own figures.
@@ -2173,7 +2279,7 @@ RESPOND IN VALID JSON ONLY. No markdown, no code fences, no explanatory text. Ke
         const rescueFromExtractedRows = async (cause: string): Promise<Response | null> => {
             const outcomes = await extractionPromise;
             const { assessment: rescueAssessment, rowsForMath: rescueRows } = resolveExtractedRows(
-                parsedFiles.map((file) => file.transactions),
+                csvScoreFiles,
                 outcomes,
                 { todayMs: Date.now(), clean: cleanMerchant },
             );
@@ -2192,6 +2298,12 @@ RESPOND IN VALID JSON ONLY. No markdown, no code fences, no explanatory text. Ke
                 itemized_transactions: wantItemized || csvTransactions.length > 0 ? built.itemized_transactions : [],
                 rows_source: 'extracted' as const,
                 coverage: { ...coverageFromRows(rescueRows), verified: rescueAssessment.verified },
+                score_v2: stashScoreFor({
+                    rows: resolveScoreRows(csvScoreFiles, outcomes, { todayMs: Date.now(), clean: cleanMerchant }),
+                    segments: balanceSegmentsFor(parsedFiles, csvScoreFiles, outcomes, rescueAssessment.balanceChecks),
+                    period: parsedFiles.length === 0 ? extractedPeriod(outcomes) : null,
+                    subscriptions: built.subscriptions,
+                }),
             };
             // Same screenshot provisional rule as the normal path (one shared function).
             flagProvisionalSubscriptions(rescued.subscriptions, {
@@ -2245,15 +2357,15 @@ RESPOND IN VALID JSON ONLY. No markdown, no code fences, no explanatory text. Ke
             }
             if (csvTransactions.length > 0 && !providerRateLimited) {
                 console.warn('[analyze-bank-statement] Gemini failed; using deterministic CSV fallback:', logSafeError(providerErr));
-                // Reaching Gemini with CSV rows means other files exist that these
-                // rows do not cover (a PDF, screenshots or unparsed text — a
-                // CSV-only upload takes the fast path above). Returning the
-                // CSV-based figures beats a 502, but they are not the whole
-                // upload: rows_source 'none', never cached.
+                // CSV rows here mean other files exist that they do not cover
+                // (the CSV-only upload took the fast path). CSV figures beat a
+                // 502 but are not the whole upload: rows_source 'none', no
+                // score, never cached.
                 const fallbackAnalysis = {
                     ...buildDeterministicAnalysis(csvRowsDeduped, currencySymbol),
                     rows_source: 'none' as const,
                     coverage: { ...coverageFromRows(csvRowsDeduped), verified: false },
+                    score_v2: noRowsScore(),
                 };
                 return jsonResponse({
                     success: true,
@@ -2392,7 +2504,7 @@ ${readableText ? `\nTRANSACTION DATA:\n${readableText.slice(0, 4000)}` : ''}`;
         // maths or rowsForMath.
         const extractionOutcomes = await extractionPromise;
         const { assessment, rowsForMath } = resolveExtractedRows(
-            parsedFiles.map((file) => file.transactions),
+            csvScoreFiles,
             extractionOutcomes,
             { todayMs: Date.now(), clean: cleanMerchant },
         );
@@ -2716,6 +2828,20 @@ ${readableText ? `\nTRANSACTION DATA:\n${readableText.slice(0, 4000)}` : ''}`;
             spanDays: analysisSpanDays,
             chargeCountFor: (name) => chargeCountFor(name),
         });
+
+        // ── 6d. Stash Score v2 ───────────────────────────────────────────────
+        // Only from rows that drove the maths (complete extraction); otherwise the
+        // figures are the model's own estimate and there is honestly no score.
+        if (deterministic) {
+            analysis.score_v2 = stashScoreFor({
+                rows: resolveScoreRows(csvScoreFiles, extractionOutcomes, { todayMs: Date.now(), clean: cleanMerchant }),
+                segments: balanceSegmentsFor(parsedFiles, csvScoreFiles, extractionOutcomes, assessment.balanceChecks),
+                period: parsedFiles.length === 0 ? extractedPeriod(extractionOutcomes) : null,
+                subscriptions: analysis.subscriptions,
+            });
+        } else {
+            analysis.score_v2 = noRowsScore();
+        }
 
         // ── 7. RETURN ANALYSIS TO FRONTEND ───────────────────────────────────
         // The model read nothing the user can see: hand the free scan back.
