@@ -376,7 +376,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
     const saveExpense = async () => {
         // "3.5k bolt" typed into the name with no amount: the line is both.
         const line = amount.trim() ? null : previewTypedExpense(merchant, currencyCode);
-        const amountValue = line ? line.amount : parseMoneyInput(amount);
+        const amountValue = line ? line.amount : parseMoneyInput(amount, currencyCode);
         if (!Number.isFinite(amountValue) || amountValue <= 0) {
             Alert.alert('Invalid Amount', 'Please enter an amount greater than zero.');
             return;
@@ -696,7 +696,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
     // insert; the single-flight claim happens synchronously with the tap.
     const guardSave = useSingleFlight();
     const handleSave = () => guardSave(saveExpense);
-    const canSave = parseMoneyInput(amount) > 0 || !!typedLine;
+    const canSave = parseMoneyInput(amount, currencyCode) > 0 || !!typedLine;
 
     return (
         <ScreenOverlay

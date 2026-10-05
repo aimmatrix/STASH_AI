@@ -26,6 +26,8 @@ interface AddCashModalProps {
     visible: boolean;
     onClose: () => void;
     currencySymbol: string;
+    /** ISO code of `currencySymbol`; lets a 3-decimal currency (OMR) parse "1,234" correctly. */
+    currencyCode?: string;
     onSuccess: () => void;
     /** Caller-known wallet balance — when finite it seeds the success
         odometer roll directly, so the roll never depends on the modal's own
@@ -41,7 +43,7 @@ interface Pot {
     icon: string;
 }
 
-export function AddCashModal({ visible, onClose, currencySymbol, onSuccess, walletBalance: walletBalanceProp }: AddCashModalProps) {
+export function AddCashModal({ visible, onClose, currencySymbol, currencyCode, onSuccess, walletBalance: walletBalanceProp }: AddCashModalProps) {
     const { user } = useAuth();
     // Custom name for the manual balance ("Wallet" until the user names it).
     const walletLabel = getWalletDisplayName(useWalletDisplayName(user?.id));
@@ -134,7 +136,7 @@ export function AddCashModal({ visible, onClose, currencySymbol, onSuccess, wall
     const saveCash = async () => {
         if (!user) return;
 
-        const value = parseMoneyInput(amount);
+        const value = parseMoneyInput(amount, currencyCode);
         if (isNaN(value) || value <= 0) {
             alert('Please enter a valid amount');
             return;
@@ -281,7 +283,7 @@ export function AddCashModal({ visible, onClose, currencySymbol, onSuccess, wall
         onClose();
     };
 
-    const parsedAmount = parseMoneyInput(amount);
+    const parsedAmount = parseMoneyInput(amount, currencyCode);
     const amountValid = Number.isFinite(parsedAmount) && parsedAmount > 0;
     const showDestinations = bankAccounts.length > 0 || pots.length > 0;
     const walletSelected = selectedAccountId === null && !moveToPot;

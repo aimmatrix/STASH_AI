@@ -41,12 +41,14 @@ interface Props {
     visible: boolean;
     transaction: EditableTransaction | null;
     currencySymbol?: string;
+    /** ISO code of `currencySymbol`; lets a 3-decimal currency (OMR) parse "1,234" correctly. */
+    currencyCode?: string;
     onClose: () => void;
     /** Called after a successful save or delete so the dashboard + feed refetch. */
     onChanged: () => void;
 }
 
-export function EditTransactionSheet({ visible, transaction, currencySymbol = '£', onClose, onChanged }: Props) {
+export function EditTransactionSheet({ visible, transaction, currencySymbol = '£', currencyCode, onClose, onChanged }: Props) {
     const { user } = useAuth();
     const [amount, setAmount] = useState('');
     const [merchant, setMerchant] = useState('');
@@ -72,7 +74,7 @@ export function EditTransactionSheet({ visible, transaction, currencySymbol = '�
 
     const handleSave = async () => {
         if (!transaction || !user || busy) return;
-        const parsed = parseMoneyInput(amount);
+        const parsed = parseMoneyInput(amount, currencyCode);
         if (isNaN(parsed) || parsed <= 0) {
             Alert.alert('Enter an amount', 'Please enter a valid amount greater than zero.');
             return;

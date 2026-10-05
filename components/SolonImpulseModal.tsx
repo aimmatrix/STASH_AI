@@ -26,6 +26,8 @@ interface SolonImpulseModalProps {
     visible: boolean;
     onClose: () => void;
     currencySymbol?: string;
+    /** ISO code of `currencySymbol`; lets a 3-decimal currency (OMR) parse "1,234" correctly. */
+    currencyCode?: string;
 }
 
 const C = {
@@ -33,14 +35,14 @@ const C = {
     text: '#F9FAFB', muted: '#9CA3AF', emerald: '#10B981', rose: '#EF4444',
 };
 
-export function SolonImpulseModal({ visible, onClose, currencySymbol = '$' }: SolonImpulseModalProps) {
+export function SolonImpulseModal({ visible, onClose, currencySymbol = '$', currencyCode }: SolonImpulseModalProps) {
     const router = useRouter();
     const [item, setItem] = useState('');
     const [amountStr, setAmountStr] = useState('');
     const [category, setCategory] = useState('Shopping');
     const [showResult, setShowResult] = useState(false);
 
-    const amountNum = parseMoneyInput(amountStr);
+    const amountNum = parseMoneyInput(amountStr, currencyCode);
     const amountSafe = Number.isFinite(amountNum) && amountNum > 0 ? amountNum : 0;
 
     const preCheck = useSolonPreCheck(amountSafe, category);

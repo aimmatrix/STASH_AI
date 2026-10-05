@@ -282,7 +282,9 @@ export default function ObligationsScreen() {
 
     const handleSave = async () => {
         const name = form.name.trim();
-        const amount = parseMoneyInput(form.amount);
+        // An existing bill's amount is in the bill's own currency; a new one is in the display currency.
+        const amountCurrency = (form.id ? obligations.find(o => o.id === form.id)?.currency_code : null) ?? displayCurrency;
+        const amount = parseMoneyInput(form.amount, amountCurrency);
         if (!name) { Alert.alert('Name required', 'Give this bill a name.'); return; }
         if (!(amount > 0)) { Alert.alert('Invalid amount', 'Total amount must be greater than zero.'); return; }
         if (form.remindersEnabled && form.reminderLeadDays.length === 0) {
@@ -579,6 +581,7 @@ export default function ObligationsScreen() {
                 visible={editingSub != null}
                 subscription={editingSub}
                 currencySymbol={currencySymbol}
+                currencyCode={displayCurrency}
                 onClose={() => setEditingSub(null)}
                 onChanged={handleRefreshAll}
             />

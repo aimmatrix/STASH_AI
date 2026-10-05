@@ -385,7 +385,7 @@ export default function ChoreDetailScreen() {
             Alert.alert('Add a title', 'Give the chore a short title.');
             return;
         }
-        const amount = parseMoneyInput(taskAmount);
+        const amount = parseMoneyInput(taskAmount, chore.rewardCurrency || currencyCode);
         if (!Number.isFinite(amount) || amount <= 0) {
             Alert.alert('Add an amount', 'Enter how much this chore pays.');
             return;
@@ -405,7 +405,7 @@ export default function ChoreDetailScreen() {
         } finally {
             setSettingTask(false);
         }
-    }, [chore, taskTitle, taskAmount, requirePro, handleRpcResult, refresh]);
+    }, [chore, taskTitle, taskAmount, currencyCode, requirePro, handleRpcResult, refresh]);
 
     // 'submitted' is included deliberately: submit_family_chore_proof allows
     // re-submission while the chore is still awaiting a decision, so gating the

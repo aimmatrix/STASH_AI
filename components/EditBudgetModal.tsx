@@ -399,7 +399,7 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
         // Allow a comma so EU-locale decimal keys aren't dropped; parseMoneyInput
         // resolves "12,50" -> 12.5 (not 1250). See parseMoneyInput.
         const cleanText = text.replace(/[^0-9.,]/g, '');
-        const value = parseMoneyInput(cleanText);
+        const value = parseMoneyInput(cleanText, currencyCode);
         setCategoryLimits(prev => ({
             ...prev,
             [category]: isNaN(value) ? 0 : value

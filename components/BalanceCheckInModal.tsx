@@ -61,7 +61,7 @@ export function BalanceCheckInModal({ visible, source, onClose, suspended = fals
     const shown = visible && !suspended;
     const { user } = useAuth();
     const userId = user?.id ?? null;
-    const { currencySymbol } = useCurrency();
+    const { currencySymbol, currencyCode } = useCurrency();
     const walletName = getWalletDisplayName(useWalletDisplayName(userId ?? undefined));
     const inputRef = useRef<RNTextInput>(null);
 
@@ -176,7 +176,7 @@ export function BalanceCheckInModal({ visible, source, onClose, suspended = fals
         return () => clearTimeout(timer);
     }, [shown, result]);
 
-    const parsed = parseCheckInBalance(balanceText);
+    const parsed = parseCheckInBalance(balanceText, currencyCode);
     const canSave = isValidCheckInBalance(parsed) && !saving && !!userId;
     // Only once something is typed: an empty field is not an error.
     const invalidTyped = balanceText.trim() !== '' && !isValidCheckInBalance(parsed);

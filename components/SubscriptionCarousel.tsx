@@ -370,7 +370,7 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
     const handleSaveEdit = async () => {
         if (!selectedSub) return;
         const merchant = editMerchant.trim();
-        const newAmount = parseMoneyInput(editAmount);
+        const newAmount = parseMoneyInput(editAmount, selectedSub.currency_code || currencyCode);
         const billingDay = editNextDate.getDate();
 
         setSaving(true);
@@ -447,7 +447,7 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
 
     const handleAddSubscription = async () => {
         const merchant = addMerchant.trim();
-        const amount = parseMoneyInput(addAmount);
+        const amount = parseMoneyInput(addAmount, currencyCode);
         const trialAnchor = addIsFreeTrial ? addTrialEndDate : addNextDate;
         const billingDay = trialAnchor.getDate();
 
@@ -484,7 +484,7 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
                 ? {
                     provider: addBnplProvider.trim() || null,
                     installmentCount: bnplCount,
-                    totalAmount: resolveBnplTotal(amount, bnplCount, parseMoneyInput(addBnplTotal), currencyCode),
+                    totalAmount: resolveBnplTotal(amount, bnplCount, parseMoneyInput(addBnplTotal, currencyCode), currencyCode),
                 }
                 : undefined,
             addSourceAccountId,
@@ -1151,9 +1151,9 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
                                                 />
                                                 {(() => {
                                                     const count = parseInt(addBnplInstallments, 10);
-                                                    const per = parseMoneyInput(addAmount);
+                                                    const per = parseMoneyInput(addAmount, currencyCode);
                                                     const ready = Number.isFinite(count) && count >= 1 && Number.isFinite(per) && per > 0;
-                                                    const override = parseMoneyInput(addBnplTotal);
+                                                    const override = parseMoneyInput(addBnplTotal, currencyCode);
                                                     const hasOverride = Number.isFinite(override) && override > 0;
                                                     const total = ready ? resolveBnplTotal(per, count, hasOverride ? override : 0, currencyCode) : 0;
                                                     const extra = ready ? bnplExtraOverSimpleSum(per, count, total, currencyCode) : 0;

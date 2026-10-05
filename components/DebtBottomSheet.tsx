@@ -30,6 +30,8 @@ import {
 interface DebtBottomSheetProps {
     onDebtAdded: () => void;
     currencySymbol?: string;
+    /** ISO code of `currencySymbol`; lets a 3-decimal currency (OMR) parse "1,234" correctly. */
+    currencyCode?: string;
 }
 
 type PayoffStrategy = 'avalanche' | 'snowball';
@@ -44,7 +46,7 @@ const PAYOFF_STRATEGIES: {
 ];
 
 export const DebtBottomSheet = forwardRef<BottomSheet, DebtBottomSheetProps>(
-    function DebtBottomSheet({ onDebtAdded, currencySymbol = '$' }, ref) {
+    function DebtBottomSheet({ onDebtAdded, currencySymbol = '$', currencyCode }, ref) {
         const [kind, setKind] = useState<DebtKind>('credit_card');
         const [name, setName] = useState('');
         const [balance, setBalance] = useState('');
@@ -77,7 +79,7 @@ export const DebtBottomSheet = forwardRef<BottomSheet, DebtBottomSheetProps>(
                 return;
             }
 
-            const balanceValue = parseMoneyInput(balance);
+            const balanceValue = parseMoneyInput(balance, currencyCode);
             if (!Number.isFinite(balanceValue) || balanceValue <= 0) {
                 Alert.alert('Invalid balance', 'Outstanding balance must be greater than 0.');
                 return;
@@ -93,7 +95,7 @@ export const DebtBottomSheet = forwardRef<BottomSheet, DebtBottomSheetProps>(
             // normal case, not an error, so an empty field means 0 rather than
             // an alert the user cannot satisfy.
             const rawMinPayment = minimumPayment.trim();
-            const minPaymentValue = rawMinPayment ? parseMoneyInput(minimumPayment) : 0;
+            const minPaymentValue = rawMinPayment ? parseMoneyInput(minimumPayment, currencyCode) : 0;
             if (!Number.isFinite(minPaymentValue) || minPaymentValue < 0) {
                 Alert.alert('Invalid minimum payment', 'Minimum payment must be 0 or greater.');
                 return;

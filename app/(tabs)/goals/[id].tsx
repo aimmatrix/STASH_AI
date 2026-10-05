@@ -707,7 +707,7 @@ function SharedGoalDetailScreen() {
     };
 
     const handleAddContribution = async () => {
-        const sourceAmt = parseMoneyInput(amount);
+        const sourceAmt = parseMoneyInput(amount, entryCurrency);
         if (isNaN(sourceAmt) || sourceAmt <= 0) {
             Alert.alert('Invalid Amount', 'Please enter an amount greater than zero.');
             return;
@@ -974,7 +974,7 @@ function SharedGoalDetailScreen() {
 
     // Live converted-preview line shown beneath the amount input in the sheet.
     // E.g. typing "100" with USD entry on a GBP goal shows "≈ £73.20 added to goal".
-    const sourceAmtNumeric = parseMoneyInput(amount);
+    const sourceAmtNumeric = parseMoneyInput(amount, entryCurrency);
     const previewGoalAmount = useMemo(() => {
         if (!isCrossCurrency || liveRate === null) return null;
         if (isNaN(sourceAmtNumeric) || sourceAmtNumeric <= 0) return null;
@@ -1516,7 +1516,7 @@ function SharedGoalDetailScreen() {
 
                 {/* Sub-goal create sheet — lifted to root so its absolute */}
                 {/* positioning overlays the screen, not the SubGoalList container. */}
-                <SubGoalBottomSheet ref={subGoalSheetRef} parentGoalId={goal.id} currencySymbol={goalCurrency ?? '£'} />
+                <SubGoalBottomSheet ref={subGoalSheetRef} parentGoalId={goal.id} currencySymbol={goalCurrency ?? '£'} currencyCode={goalCurrency} />
 
                 {/* Done bar lives outside <BottomSheet> so its absolute */}
                 {/* positioning pins to the screen root, not the sheet portal. */}
@@ -1751,7 +1751,7 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
 
     const handleAddSavings = async () => {
         if (!goalRow) return;
-        const value = parseMoneyInput(saveAmount);
+        const value = parseMoneyInput(saveAmount, personalGoalCurrency);
         if (isNaN(value) || value <= 0) {
             Alert.alert('Invalid Amount', 'Please enter an amount greater than zero.');
             return;
@@ -2293,7 +2293,7 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                 </BottomSheet>
 
                 {/* Sub-goal create sheet — lifted to root so it overlays the screen. */}
-                <SubGoalBottomSheet ref={subGoalSheetRef} parentGoalId={goalRow.id} currencySymbol={personalGoalCurrencyMeta.symbol} />
+                <SubGoalBottomSheet ref={subGoalSheetRef} parentGoalId={goalRow.id} currencySymbol={personalGoalCurrencyMeta.symbol} currencyCode={personalGoalCurrency} />
 
                 {/* Shared goals are Pro — "Make shared" above opens this. */}
                 <ProPaywallModal visible={paywallVisible} onClose={() => setPaywallVisible(false)} />

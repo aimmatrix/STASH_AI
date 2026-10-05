@@ -314,7 +314,7 @@ export default function ScanExpensesScreen() {
         // Validate edited amounts before committing anything.
         const prepared: ReviewRow[] = [];
         for (const row of includedRows) {
-            const amount = parseMoneyInput(row.amountText);
+            const amount = parseMoneyInput(row.amountText, currencyCode);
             if (isNaN(amount) || amount <= 0) {
                 Alert.alert('Invalid amount', `"${row.merchant}" has an invalid amount — fix it or exclude the row.`);
                 return;
@@ -374,7 +374,7 @@ export default function ScanExpensesScreen() {
         }
 
         await commitSave(prepared, handledMerchants, insertedIds);
-    }, [user, includedRows, commitSave, handledMerchants, insertedIds]);
+    }, [user, includedRows, commitSave, handledMerchants, insertedIds, currencyCode]);
 
     const resetForAnotherScan = useCallback(() => {
         setScreenshots([]);

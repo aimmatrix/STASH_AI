@@ -423,7 +423,7 @@ export default function FamilyMonitorScreen() {
 
     const handleSaveLimit = useCallback(async () => {
         if (!linkId) return;
-        const amount = parseMoneyInput(limitAmount);
+        const amount = parseMoneyInput(limitAmount, displayCurrency);
         if (!Number.isFinite(amount) || amount <= 0) {
             Alert.alert('Add an amount', 'Enter how much they can spend.');
             return;
@@ -444,7 +444,7 @@ export default function FamilyMonitorScreen() {
         } finally {
             setLimitSaving(false);
         }
-    }, [linkId, limitAmount, limitCategory, limitPeriod, requirePro, handleRpcResult, loadData]);
+    }, [linkId, limitAmount, limitCategory, limitPeriod, displayCurrency, requirePro, handleRpcResult, loadData]);
 
     const handleDeleteLimit = useCallback((limit: FamilySpendingLimit) => {
         Alert.alert(

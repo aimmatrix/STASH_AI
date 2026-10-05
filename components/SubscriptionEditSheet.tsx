@@ -67,6 +67,8 @@ interface SubscriptionEditSheetProps {
     visible: boolean;
     subscription: Subscription | null;
     currencySymbol: string;
+    /** ISO code of `currencySymbol` (the user's display currency); used for rows with no `currency_code` of their own. Lets a 3-decimal currency (OMR) parse "1,234" correctly. */
+    currencyCode?: string;
     onClose: () => void;
     /** Fired after a successful save or removal, so the host can reload. */
     onChanged?: () => void;
@@ -76,6 +78,7 @@ export function SubscriptionEditSheet({
     visible,
     subscription,
     currencySymbol,
+    currencyCode,
     onClose,
     onChanged,
 }: SubscriptionEditSheetProps) {
@@ -105,7 +108,7 @@ export function SubscriptionEditSheet({
             subscription.id!,
             {
                 merchant,
-                amount: parseMoneyInput(amount),
+                amount: parseMoneyInput(amount, subscription.currency_code ?? currencyCode),
                 cycle,
                 nextBillingDate: nextDate,
             },
