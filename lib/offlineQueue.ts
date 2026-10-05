@@ -349,6 +349,31 @@ async function recordAttempt(
 }
 
 /**
+ * The currency a bank account holds its balance in (bank_accounts.currency): the scale of
+ * its balance_minor. ok:false when it cannot be read (error, thrown, or no such row), so
+ * the caller never settles at a guessed scale. A readable account with no currency is
+ * ok with null, which toAccountMinor scales x100 like every call site always did.
+ */
+async function readAccountCurrency(
+    supabase: any,
+    accountId: string,
+): Promise<{ ok: true; currency: string | null } | { ok: false; message: string }> {
+    const unreadable = (detail: string) => ({ ok: false as const, message: `Could not read the account currency (${detail})` });
+    try {
+        const { data, error } = await supabase
+            .from('bank_accounts')
+            .select('currency')
+            .eq('id', accountId)
+            .maybeSingle();
+        if (error) return unreadable(error.message ?? 'read failed');
+        if (!data) return unreadable('account not found');
+        return { ok: true, currency: typeof data.currency === 'string' && data.currency.trim() ? data.currency : null };
+    } catch (err) {
+        return unreadable(err instanceof Error ? err.message : String(err));
+    }
+}
+
+/**
  * Move a queued row's amount on its bank account, mirroring what the live save
  * path does right after the insert: expenses debit via
  * apply_transaction_to_account, income credits via add_income_to_account.
@@ -364,7 +389,22 @@ async function settleBankAccount(
     where: string,
 ): Promise<{ code?: string; message: string } | null> {
     if (!txn.bank_account_id || type === 'transfer' || txn.settled) return null;
-    const amountMinor = toAccountMinor(Math.abs(Number(txn.amount)), txn.account_currency);
+    const major = Math.abs(Number(txn.amount));
+    if (!(major > 0)) return null;
+    // The scale is the ACCOUNT's currency. A row queued before `account_currency` existed has
+    // none, and must not be settled at a guessed x100 (an OMR account would drift by 10x for
+    // good): ask the account. If that read fails the row stays queued and is retried (no
+    // balance moves); the insert is already on the server and the retry lands on the dedup path.
+    let accountCurrency = txn.account_currency;
+    if (!accountCurrency) {
+        const found = await readAccountCurrency(supabase, txn.bank_account_id);
+        if (!found.ok) {
+            console.warn(`[OfflineQueue] account currency unreadable (${where}):`, txn.localId, found.message);
+            return { message: found.message };
+        }
+        accountCurrency = found.currency;
+    }
+    const amountMinor = toAccountMinor(major, accountCurrency);
     if (!(amountMinor > 0)) return null;
     const rpc = type === 'expense' ? 'apply_transaction_to_account' : 'add_income_to_account';
     let error: { code?: string; message?: string } | null = null;
