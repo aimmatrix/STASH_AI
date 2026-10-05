@@ -42,10 +42,27 @@ describe('invite landing pages', () => {
     expect(joinPage).toMatch(/if \(code && kind === 'split'\)/);
   });
 
-  it('invite-friend promises the free week, not the old 14-day / both-get reward', () => {
-    expect(friendPage).not.toContain('14 days');
-    expect(friendPage).not.toContain('both get');
-    expect(friendPage).toContain('free week of Pro');
+  // The free week is an iOS App Store offer code for new subscribers only (capped
+  // redemptions) and Android has none, so no invite page may promise free Pro to
+  // everyone. The copy stays eligibility-neutral: one clear action, no reward claim.
+  it.each([
+    ['invite-friend.html', friendPage],
+    ['invite-goal.html', goalPage],
+    ['join.html', joinPage],
+  ])('%s makes no unconditional free-Pro promise', (_name, html) => {
+    expect(html).not.toMatch(/free week/i);
+    expect(html).not.toMatch(/week of pro/i);
+    expect(html).not.toMatch(/free (month|trial)/i);
+    expect(html).not.toMatch(/\d+[- ]days? (free|of pro)/i);
+    expect(html).not.toContain('14 days');
+    expect(html).not.toContain('both get');
+  });
+
+  it('invite-friend still tells a new install to enter the code at sign-up', () => {
+    expect(friendPage).toContain('Enter this code when you sign up.');
+    expect(friendPage).toContain("enter your friend's invite code when you sign up.");
+    expect(friendPage).toContain('Join with their code.');
+    expect(friendPage).not.toMatch(/<strong>\s*<\/strong>/);
   });
 
   it('no page bounces to the App Store without checking document.hidden', () => {
