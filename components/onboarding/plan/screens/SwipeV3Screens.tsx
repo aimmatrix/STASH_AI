@@ -2,14 +2,15 @@ import Slider from '@react-native-community/slider';
 import { ArrowRight, ChevronDown } from 'lucide-react-native';
 import React from 'react';
 import { AppState, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, TextInput, View, useWindowDimensions } from 'react-native';
-import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withDelay, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
+import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withDelay, withRepeat, withSequence, withTiming, type SharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Defs, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { SUPPORTED_CURRENCIES } from '../../../../constants/Currencies';
 import { accent, border, surface, text as textToken } from '../../../../constants/designTokens';
 import { translateUiString } from '../../../../lib/i18n/translationStore';
 import { parseMoneyInput } from '../../../../lib/parseMoneyInput';
 import { addDaysIso, formatWeekdayDayMonth } from '../../../../lib/plan/planMath';
-import { HABIT_MAX_DAYS, habitCalendar, habitRows, habitSliderMax, type HabitCard, type HabitRow } from '../../../../lib/plan/swipeV3';
+import { HABIT_CARDS, HABIT_MAX_DAYS, habitCalendar, habitRows, habitSliderMax, type HabitCard, type HabitRow } from '../../../../lib/plan/swipeV3';
 import { calendarDaysBetween } from '../../../../utils/calendarDays';
 import { Pressable } from '../../../Pressable';
 import { Text } from '../../../Text';
@@ -25,67 +26,123 @@ import { formatMoney, tf } from '../ui/format';
 import { planStyles as p } from '../ui/planStyles';
 import { useReducedMotion } from '../ui/useReducedMotion';
 
-function Frame({ children, footer, onBack, trailing }: { children: React.ReactNode; footer: React.ReactNode; onBack?: () => void; trailing?: React.ReactNode }) {
+/** A soft pool of green light behind the top of every swipe screen; no edge to see. */
+function AmbientGlow() {
+    const id = React.useId().replace(/:/g, '');
+    return <Svg pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={s.ambient} width={640} height={560} viewBox="0 0 640 560">
+        <Defs><RadialGradient id={`${id}-glow`} cx="50%" cy="50%" rx="50%" ry="50%" fx="50%" fy="50%">
+            <Stop offset="0" stopColor="#1E5A47" stopOpacity={0.45} />
+            <Stop offset="0.5" stopColor="#1E5A47" stopOpacity={0.17} />
+            <Stop offset="1" stopColor="#1E5A47" stopOpacity={0} />
+        </RadialGradient></Defs>
+        <Rect x="0" y="0" width="640" height="560" fill={`url(#${id}-glow)`} />
+    </Svg>;
+}
+function Frame({ children, footer, onBack, trailing, center = false }: { children: React.ReactNode; footer: React.ReactNode; onBack?: () => void; trailing?: React.ReactNode; center?: boolean }) {
     const insets = useSafeAreaInsets();
     const { fontScale } = useWindowDimensions();
+    const footerInScroll = fontScale > 1.5 && !!footer;
     // Re-measure native text when Dynamic Type changes while the app is open.
     return <KeyboardAvoidingView key={fontScale} style={[p.screen, s.frame]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <View pointerEvents="none" style={s.ambient} />
+        <AmbientGlow />
         <View style={{ height: Math.max(insets.top, 20) }} />
         {onBack ? <StepHeader onBack={onBack} trailing={<StashBrand />} /> : <View style={s.introHeader}><StashBrand />{trailing}</View>}
-        <ScrollView style={p.scroll} contentContainerStyle={[s.body, { paddingBottom: Math.max(insets.bottom, 24) }]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>{onBack && trailing}{children}{fontScale > 1.5 && footer && <PlanFooter>{footer}</PlanFooter>}</ScrollView>
+        <ScrollView style={p.scroll} contentContainerStyle={[s.body, center && !footerInScroll && s.bodyCenter, { paddingBottom: Math.max(insets.bottom, 24) }]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>{onBack && trailing}{children}{footerInScroll && <PlanFooter>{footer}</PlanFooter>}</ScrollView>
         {fontScale <= 1.5 && footer && <PlanFooter>{footer}</PlanFooter>}
     </KeyboardAvoidingView>;
 }
-function FanCard({ index }: { index: number }) {
+const FAN_MS = 550;
+const FAN_SIDES = [HABIT_CARDS[1], HABIT_CARDS[2]];
+function FanCard({ index, swing }: { index: number; swing: SharedValue<number> }) {
     const reduced = useReducedMotion();
     const enter = useSharedValue(reduced ? 1 : 0);
-    const nudge = useSharedValue(0);
     React.useEffect(() => {
         const animate = (active: boolean) => {
-            cancelAnimation(enter); cancelAnimation(nudge); nudge.value = 0;
+            cancelAnimation(enter);
             enter.value = 1;
             if (!active || reduced) return;
             enter.value = 0;
-            enter.value = withDelay(index * 120, withTiming(1, { duration: 650, easing: Easing.out(Easing.cubic) }));
-            if (index === 2) nudge.value = withDelay(1600, withRepeat(withSequence(
-                withTiming(1, { duration: 600, easing: Easing.inOut(Easing.cubic) }),
-                withDelay(400, withTiming(0, { duration: 600, easing: Easing.inOut(Easing.cubic) })),
-                withDelay(1100, withTiming(0, { duration: 1 })),
-            ), -1));
+            enter.value = withDelay(index * 100, withTiming(1, { duration: 700, easing: Easing.out(Easing.back(1.15)) }));
         };
         animate(AppState.currentState === 'active');
         const sub = AppState.addEventListener('change', state => animate(state === 'active'));
-        return () => { sub.remove(); cancelAnimation(enter); cancelAnimation(nudge); };
-    }, [enter, index, nudge, reduced]);
-    const style = useAnimatedStyle(() => ({ opacity: enter.value, transform: [
-        { translateY: (1 - enter.value) * 65 + (index < 2 ? 16 : -nudge.value * 8) },
-        { translateX: index === 0 ? -60 * enter.value : index === 1 ? 60 * enter.value : nudge.value * 48 },
-        { rotate: `${index === 0 ? -11 * enter.value : index === 1 ? 11 * enter.value : 10 * nudge.value}deg` },
-        { scale: 0.8 + enter.value * 0.2 },
-    ] }));
-    const stamp = useAnimatedStyle(() => ({ opacity: nudge.value }));
-    return <Animated.View style={[s.fanCard, index === 2 && s.frontCard, style]}>
-        {index === 2 ? <HabitIllustration id="going_out" compact /> : <View style={s.fanMotif}>{[0, 1, 2].map(n => <View key={n} style={[s.fanLine, { width: 56 + n * 12 }]} />)}</View>}
-        {index === 2 && <><Text allowFontScaling={false} style={s.fanQuestion}>Do you eat out?</Text><Animated.View style={[s.fanStamp, stamp]}><Text allowFontScaling={false} style={s.stampText}>Yes</Text></Animated.View></>}
+        return () => { sub.remove(); cancelAnimation(enter); };
+    }, [enter, index, reduced]);
+    const front = index === 2;
+    const style = useAnimatedStyle(() => {
+        const e = enter.value;
+        // The side card opposite the way the front card leaves grows a touch.
+        const lean = index === 0 ? Math.max(swing.value, 0) : index === 1 ? Math.max(-swing.value, 0) : 0;
+        return {
+            opacity: Math.min(e, 1),
+            transform: [
+                { translateY: (1 - e) * 65 + (front ? 0 : 16) },
+                { translateX: front ? swing.value * 56 : (index === 0 ? -60 : 60) * e },
+                { rotate: `${front ? swing.value * 10 : (index === 0 ? -11 : 11) * e}deg` },
+                { scale: 0.8 + e * 0.2 + lean * 0.04 },
+            ],
+        };
+    });
+    const yesStamp = useAnimatedStyle(() => ({ opacity: Math.max(swing.value, 0) }));
+    const noStamp = useAnimatedStyle(() => ({ opacity: Math.max(-swing.value, 0) }));
+    if (!front) {
+        const card = FAN_SIDES[index];
+        return <Animated.View style={[s.fanCard, s.sideCard, style]}>
+            <View style={[s.fanClip, s.sideClip, { transform: [{ translateX: index === 0 ? -34 : 34 }] }]}><HabitIllustration id={card.id} compact /></View>
+        </Animated.View>;
+    }
+    const lead = HABIT_CARDS[0];
+    return <Animated.View style={[s.fanCard, style]}>
+        <View style={s.fanClip}>
+            <HabitIllustration id={lead.id} compact />
+            <Text allowFontScaling={false} style={s.fanQuestion}>{lead.question}</Text>
+        </View>
+        <Animated.View pointerEvents="none" style={[s.fanEdge, yesStamp]} />
+        <Animated.View style={[s.fanStamp, s.fanStampYes, yesStamp]}><Text allowFontScaling={false} style={[s.stampText, { color: accent.light }]}>Yes</Text></Animated.View>
+        <Animated.View style={[s.fanStamp, s.fanStampNo, noStamp]}><Text allowFontScaling={false} style={[s.stampText, { color: '#cbd5e1' }]}>No</Text></Animated.View>
     </Animated.View>;
 }
+/** Three habit cards fan out, then the front one tilts right (yes) and left (no) on a loop. */
+function IntroFan() {
+    const reduced = useReducedMotion();
+    const { height } = useWindowDimensions();
+    const swing = useSharedValue(0);
+    React.useEffect(() => {
+        const ease = Easing.inOut(Easing.cubic);
+        const run = (active: boolean) => {
+            cancelAnimation(swing); swing.value = 0;
+            if (!active || reduced) return;
+            swing.value = withDelay(1200, withRepeat(withSequence(
+                withTiming(1, { duration: FAN_MS, easing: ease }),
+                withDelay(450, withTiming(0, { duration: FAN_MS, easing: ease })),
+                withDelay(350, withTiming(-1, { duration: FAN_MS, easing: ease })),
+                withDelay(450, withTiming(0, { duration: FAN_MS, easing: ease })),
+                withDelay(1500, withTiming(0, { duration: 1 })),
+            ), -1));
+        };
+        run(AppState.currentState === 'active');
+        const sub = AppState.addEventListener('change', state => run(state === 'active'));
+        return () => { sub.remove(); cancelAnimation(swing); };
+    }, [reduced, swing]);
+    return <View style={[s.fan, height < 740 && s.fanShort]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">{[0, 1, 2].map(index => <FanCard key={index} index={index} swing={swing} />)}</View>;
+}
 export function SwipeIntroScreen({ onStart, onLogIn, onOpenLocale, localeLabel }: { onStart: () => void; onLogIn: () => void; onOpenLocale: () => void; localeLabel: string }) {
-    return <Frame trailing={<Pressable onPress={onOpenLocale} style={s.locale} accessibilityRole="button" accessibilityLabel={translateUiString('Language and currency')}><Text translate={false} style={p.labelPrimary}>{localeLabel}</Text><ChevronDown size={14} color={textToken.secondary} /></Pressable>}
+    return <Frame center trailing={<Pressable onPress={onOpenLocale} style={s.locale} accessibilityRole="button" accessibilityLabel={translateUiString('Language and currency')}><Text translate={false} style={p.labelPrimary}>{localeLabel}</Text><ChevronDown size={14} color={textToken.secondary} /></Pressable>}
         footer={<><PlanButton title="Start" onPress={onStart} trailing={<ArrowRight size={19} color={accent.onAccent} />} /><Pressable onPress={onLogIn} style={s.quiet} accessibilityRole="link" accessibilityLabel={translateUiString('Log in')}><Text style={p.labelAccent}>Log in</Text></Pressable></>}>
-        <View style={s.fan} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">{[0, 1, 2].map(index => <FanCard key={index} index={index} />)}</View>
-        <Rise><Text style={[s.title, p.center]}>Let’s learn how you spend.</Text><Text style={[s.lead, p.center]}>6 quick questions.</Text><Text style={[s.lead, p.center]}>Swipe right for yes, left for no.</Text></Rise>
+        <IntroFan />
+        <Rise style={s.introCopy}><Text style={[s.title, p.center]}>Let’s learn how you spend.</Text><Text style={[s.lead, p.center]}>6 quick questions.</Text><Text style={[s.lead, p.center]}>Swipe right for yes, left for no.</Text></Rise>
     </Frame>;
 }
 export function HabitCardsScreen({ card, index, onAnswer, onBack }: { card: HabitCard; index: number; onAnswer: (yes: boolean, method?: 'swipe' | 'button') => void; onBack: () => void }) {
     const { height, fontScale } = useWindowDimensions();
     const palette = HABIT_PALETTES[card.id] ?? HABIT_PALETTES.rent;
     return <Frame onBack={onBack} footer={null}>
-        <View style={s.progressBlock}>
-            <View style={s.progressHeading}><Text style={s.eyebrow}>6 quick questions.</Text><Text style={p.label} translate={false}>{tf('{current} of {total}', { '{current}': String(index + 1), '{total}': '6' })}</Text></View>
+        <View style={s.progressRow}>
             <View style={s.progressTrack} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">{Array.from({ length: 6 }, (_, n) => <View key={n} style={[s.progressSegment, n <= index && { backgroundColor: n === index ? palette.light : accent.base }]} />)}</View>
+            <Text style={p.label} translate={false}>{tf('{current} of {total}', { '{current}': String(index + 1), '{total}': '6' })}</Text>
         </View>
-        <Text style={[p.label, p.center]}>Swipe right for yes, left for no.</Text>
+        <Text style={[p.label, p.center, index > 0 && s.hintHidden]} accessibilityElementsHidden={index > 0} importantForAccessibility={index > 0 ? 'no-hide-descendants' : 'auto'}>Swipe right for yes, left for no.</Text>
+        <View style={s.deckArea}>
         <SwipeDeck key={card.id} cardKey={card.id} onAnswer={onAnswer} polished accentColor={palette.light}
             artwork={fontScale <= 1.8 ? <HabitIllustration id={card.id} compact={height < 740 || fontScale > 1.3} /> : undefined}>
             <View style={s.cardContent}>
@@ -94,6 +151,7 @@ export function HabitCardsScreen({ card, index, onAnswer, onBack }: { card: Habi
                 <Text style={[s.cardDetail, p.center]}>{card.line}</Text>
             </View>
         </SwipeDeck>
+        </View>
     </Frame>;
 }
 export function SwipeCurrencyScreen({ code, symbol, onChoose, onBack, onNext }: { code: string; symbol: string; onChoose: () => void; onBack: () => void; onNext: () => void }) {
@@ -189,29 +247,35 @@ function HabitPlanRow({ row, symbol, open, onToggle, onTune, onValid }: { row: H
 }
 const s = StyleSheet.create({
     frame: { width: '100%', maxWidth: 520, alignSelf: 'center', backgroundColor: '#0D1923' },
-    ambient: { position: 'absolute', top: -220, left: -120, width: 600, height: 520, borderRadius: 300, backgroundColor: '#173A32', opacity: 0.35 },
+    ambient: { position: 'absolute', top: -230, left: '50%', marginLeft: -320, width: 640, height: 560 },
     body: { flexGrow: 1, padding: 24, gap: 18 },
+    bodyCenter: { justifyContent: 'center' },
     introHeader: { minHeight: 44, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 24, gap: 10 },
     title: { fontSize: 30, lineHeight: 37, fontWeight: '800', letterSpacing: -0.5, color: textToken.primary },
     lead: { fontSize: 17, lineHeight: 24, color: textToken.secondary },
     quiet: { minHeight: 44, paddingVertical: 10, alignItems: 'center', justifyContent: 'center' },
     locale: { flexDirection: 'row', gap: 8, alignItems: 'center', minHeight: 44, paddingHorizontal: 12, borderRadius: 12, backgroundColor: surface.card },
-    fan: { minHeight: 300, flexGrow: 1, alignItems: 'center', justifyContent: 'center', marginBottom: 20 },
-    fanCard: { position: 'absolute', width: 176, height: 228, borderRadius: 24, backgroundColor: surface.card, borderWidth: 1, borderColor: border.hairline, alignItems: 'center', justifyContent: 'center', gap: 4, shadowColor: '#000', shadowOpacity: 0.32, shadowRadius: 20, shadowOffset: { width: 0, height: 18 } },
-    frontCard: { backgroundColor: '#203633', borderColor: '#507164' },
-    fanMotif: { gap: 12, opacity: 0.4 },
-    fanLine: { height: 7, backgroundColor: '#8BBBA7', borderRadius: 4 },
-    fanQuestion: { fontSize: 17, fontWeight: '700', color: textToken.primary, textAlign: 'center', paddingHorizontal: 12 },
-    fanStamp: { position: 'absolute', top: 16, start: 12, borderRadius: 8, borderWidth: 2, borderColor: accent.light, paddingHorizontal: 10, paddingVertical: 3, transform: [{ rotate: '-12deg' }] },
-    stampText: { color: accent.light, fontWeight: '800', textTransform: 'uppercase' },
+    fan: { height: 300, alignItems: 'center', justifyContent: 'center' },
+    fanShort: { height: 262 },
+    fanCard: { position: 'absolute', width: 176, height: 228, borderRadius: 24, backgroundColor: '#1A2C32', borderWidth: 1, borderColor: '#3B5153', shadowColor: '#000', shadowOpacity: 0.32, shadowRadius: 20, shadowOffset: { width: 0, height: 18 } },
+    sideCard: { backgroundColor: '#13232A', borderColor: '#2A3F43' },
+    fanClip: { ...StyleSheet.absoluteFillObject, borderRadius: 23, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', gap: 6 },
+    sideClip: { opacity: 0.5, gap: 0 },
+    fanQuestion: { fontSize: 16, lineHeight: 21, fontWeight: '700', color: textToken.primary, textAlign: 'center', paddingHorizontal: 14 },
+    fanEdge: { ...StyleSheet.absoluteFillObject, borderRadius: 24, borderWidth: 2, borderColor: accent.light, shadowColor: accent.light, shadowOpacity: 0.5, shadowRadius: 12, shadowOffset: { width: 0, height: 0 } },
+    fanStamp: { position: 'absolute', top: 14, borderRadius: 8, borderWidth: 2, paddingHorizontal: 10, paddingVertical: 2 },
+    fanStampYes: { start: 10, borderColor: accent.light, backgroundColor: '#163A2E', transform: [{ rotate: '-10deg' }] },
+    fanStampNo: { end: 10, borderColor: '#cbd5e1', backgroundColor: '#33343A', transform: [{ rotate: '10deg' }] },
+    stampText: { fontWeight: '800', fontSize: 16, lineHeight: 22, textTransform: 'uppercase', letterSpacing: 1 },
+    introCopy: { gap: 8 },
     cardContent: { alignItems: 'center', gap: 10, paddingBottom: 12 },
-    cardQuestion: { fontSize: 28, lineHeight: 34, fontWeight: '700', letterSpacing: -0.7, color: '#F3F6EF' },
+    cardQuestion: { fontSize: 26, lineHeight: 32, fontWeight: '700', letterSpacing: -0.6, color: '#F3F6EF' },
     cardDetail: { fontSize: 15, lineHeight: 22, color: '#AEBEBB' },
-    category: { fontSize: 11, lineHeight: 16, fontWeight: '700', letterSpacing: 1.5, textTransform: 'uppercase' },
-    progressBlock: { gap: 12 },
-    progressHeading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
-    eyebrow: { color: '#B4C8BF', fontSize: 13, lineHeight: 19, fontWeight: '600' },
-    progressTrack: { flexDirection: 'row', gap: 6 },
+    category: { fontSize: 11, lineHeight: 16, fontWeight: '700', letterSpacing: 1.2, textTransform: 'uppercase' },
+    hintHidden: { opacity: 0 },
+    deckArea: { flexGrow: 1, justifyContent: 'center' },
+    progressRow: { marginTop: -12, flexDirection: 'row', alignItems: 'center', gap: 12 },
+    progressTrack: { flex: 1, flexDirection: 'row', gap: 6 },
     progressSegment: { flex: 1, height: 4, borderRadius: 2, backgroundColor: '#293C43' },
     currencyRow: { flexDirection: 'row', alignItems: 'center', gap: 16, padding: 20, borderWidth: 1, borderColor: border.accentStrong, borderRadius: 20, backgroundColor: surface.card },
     currencySymbol: { fontSize: 32, color: textToken.primary, fontWeight: '600' },

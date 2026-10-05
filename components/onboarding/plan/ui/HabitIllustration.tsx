@@ -1,7 +1,7 @@
 import React from 'react';
 import { AppState, StyleSheet, View } from 'react-native';
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
-import Svg, { Circle, Defs, Ellipse, G, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
+import Svg, { Circle, Defs, Ellipse, G, LinearGradient, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { useReducedMotion } from './useReducedMotion';
 
 export const HABIT_PALETTES: Record<string, { light: string; deep: string; wash: string }> = {
@@ -31,8 +31,13 @@ export function HabitIllustration({ id, compact = false }: { id: string; compact
     }, [compact, phase, reduced]);
     const float = useAnimatedStyle(() => ({ transform: [{ translateY: reduced ? 0 : Math.sin(phase.value) * 5 }, { rotate: `${reduced ? 0 : Math.sin(phase.value) * 1.5}deg` }] }));
     return <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.scene, compact && styles.compact]}>
-        <View style={[styles.halo, { backgroundColor: palette.wash }, compact && styles.smallHalo]} />
-        {!compact && <><View style={[styles.orbit, { borderColor: palette.light + '18' }]} /><View style={[styles.spark, { backgroundColor: palette.light }]} /><View style={[styles.dot, { backgroundColor: palette.light }]} /></>}
+        <Svg style={[styles.halo, compact && styles.smallHalo]} viewBox="0 0 100 100">
+            <Defs><RadialGradient id={`${unique}-halo`} cx="50%" cy="50%" rx="50%" ry="50%">
+                <Stop offset="0" stopColor={palette.light} stopOpacity={0.22} />
+                <Stop offset="1" stopColor={palette.light} stopOpacity={0} />
+            </RadialGradient></Defs>
+            <Circle cx="50" cy="50" r="50" fill={fill('halo')} />
+        </Svg>
         <Animated.View style={[styles.art, float]}>
             <Svg width="100%" height="100%" viewBox="0 0 280 220">
                 <Defs>
@@ -108,10 +113,7 @@ export function HabitIllustration({ id, compact = false }: { id: string; compact
 const styles = StyleSheet.create({
     scene: { width: '100%', maxWidth: 320, height: 220, alignItems: 'center', justifyContent: 'center', alignSelf: 'center' },
     compact: { height: 142 },
-    halo: { position: 'absolute', width: 188, height: 188, borderRadius: 94 },
-    smallHalo: { width: 120, height: 120, borderRadius: 60 },
-    orbit: { position: 'absolute', width: 242, height: 182, borderRadius: 120, borderWidth: 1, transform: [{ rotate: '-18deg' }] },
+    halo: { position: 'absolute', width: 188, height: 188 },
+    smallHalo: { width: 120, height: 120 },
     art: { width: '100%', height: '100%' },
-    spark: { position: 'absolute', left: 22, top: 65, width: 7, height: 7, borderRadius: 2, transform: [{ rotate: '24deg' }] },
-    dot: { position: 'absolute', right: 21, bottom: 44, width: 5, height: 5, borderRadius: 3 },
 });

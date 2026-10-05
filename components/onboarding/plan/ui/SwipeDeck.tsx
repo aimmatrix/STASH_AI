@@ -144,7 +144,6 @@ export function SwipeDeck({ cardKey, children, onAnswer, holdOnYes = false, poli
         transform: [
             // Flat layers with opposing parallax avoid iOS SVG compositing
             // artifacts while giving the illustrated deck depth as it moves.
-            { skewY: `${polished ? interpolate(translateX.value, [-width, 0, width], [3, 0, -3], Extrapolation.CLAMP) : 0}deg` },
             { translateX: translateX.value },
             { rotate: `${interpolate(translateX.value, [-width, 0, width], [-14, 0, 14], Extrapolation.CLAMP)}deg` },
         ],
@@ -154,8 +153,8 @@ export function SwipeDeck({ cardKey, children, onAnswer, holdOnYes = false, poli
         { rotate: `${interpolate(translateX.value, [-width, width], [6, -6], Extrapolation.CLAMP)}deg` },
     ] }));
     const stackStyle = useAnimatedStyle(() => ({ transform: [
-        { scale: interpolate(Math.abs(translateX.value), [0, threshold], [0.94, 0.98], Extrapolation.CLAMP) },
-        { translateY: interpolate(Math.abs(translateX.value), [0, threshold], [14, 5], Extrapolation.CLAMP) },
+        { scale: interpolate(Math.abs(translateX.value), [0, threshold], [1, 1.04], Extrapolation.CLAMP) },
+        { translateY: interpolate(Math.abs(translateX.value), [0, threshold], [0, -9], Extrapolation.CLAMP) },
     ] }));
     const yesStyle = useAnimatedStyle(() => ({
         opacity: interpolate(translateX.value, [0, threshold], [0, 1], Extrapolation.CLAMP),
@@ -165,13 +164,14 @@ export function SwipeDeck({ cardKey, children, onAnswer, holdOnYes = false, poli
     }));
 
     return (
-        <View style={styles.wrap}>
+        <View style={[styles.wrap, polished && styles.wrapPolished]}>
             <View style={styles.stage}>
-            {polished && <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.deepCard} />}
-            <Animated.View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.backCard, polished && styles.backCardPolished, polished && stackStyle]} />
+            {polished ? <>
+                <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.stackCard, styles.stackCardFar]} />
+                <Animated.View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.stackCard, styles.stackCardNear, stackStyle]} />
+            </> : <Animated.View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.backCard} />}
             <GestureDetector gesture={pan}>
-                <Animated.View style={[styles.card, polished && styles.cardPolished, polished && { borderTopColor: accentColor + '80' }, cardStyle]}>
-                    {polished && <View pointerEvents="none" style={[styles.cardLip, { backgroundColor: accentColor + '40' }]} />}
+                <Animated.View style={[styles.card, polished && styles.cardPolished, polished && { borderTopColor: accentColor + '55' }, cardStyle]}>
                     {artwork && <Animated.View style={artStyle}>{artwork}</Animated.View>}
                     {children}
                     {polished && <><Animated.View pointerEvents="none" style={[styles.answerEdge, { borderColor: accent.light }, yesStyle]} /><Animated.View pointerEvents="none" style={[styles.answerEdge, { borderColor: '#CFB9AD' }, noStyle]} /></>}
@@ -188,7 +188,7 @@ export function SwipeDeck({ cardKey, children, onAnswer, holdOnYes = false, poli
             <View style={[styles.buttons, I18nManager.isRTL && styles.buttonsPhysical]}>
                 <Pressable
                     ph-label="onboarding.swipe-no"
-                    style={[styles.round, styles.roundNo, polished && styles.answerButton]}
+                    style={[styles.round, styles.roundNo, polished && styles.answerButton, polished && styles.answerNo]}
                     onPress={() => commit(false)}
                     accessibilityRole="button"
                     accessibilityLabel={translateUiString('No')}
@@ -214,13 +214,15 @@ export function SwipeDeck({ cardKey, children, onAnswer, holdOnYes = false, poli
 const styles = StyleSheet.create({
     wrap: { gap: 30 },
     stage: { position: 'relative' },
-    deepCard: { position: 'absolute', top: 20, bottom: -17, left: 19, right: 19, backgroundColor: '#152B2C', borderWidth: 1, borderColor: '#314845', borderRadius: 30, transform: [{ rotate: '3deg' }] },
-    backCardPolished: { top: 0, bottom: -3, height: 'auto', start: 0, end: 0, backgroundColor: '#203537', borderColor: '#3B5350', borderRadius: 30 },
-    cardPolished: { backgroundColor: '#1A2C32', borderColor: '#3B5153', borderBottomWidth: 5, borderBottomColor: '#102228', borderRadius: 30, paddingHorizontal: 20, paddingTop: 14, paddingBottom: 14, shadowOpacity: 0.28, shadowRadius: 24, shadowOffset: { width: 0, height: 16 } },
-    cardLip: { height: 3, width: 44, borderRadius: 2, alignSelf: 'center', marginBottom: 2 },
+    wrapPolished: { gap: 34 },
+    stackCard: { position: 'absolute', borderRadius: 30, borderWidth: 1 },
+    stackCardNear: { top: 14, bottom: -12, start: 14, end: 14, backgroundColor: '#162830', borderColor: '#2F4549' },
+    stackCardFar: { top: 28, bottom: -24, start: 28, end: 28, backgroundColor: '#11202A', borderColor: '#263A40' },
+    cardPolished: { backgroundColor: '#1A2C32', borderColor: '#3B5153', borderBottomWidth: 5, borderBottomColor: '#102228', borderRadius: 30, paddingHorizontal: 20, paddingTop: 18, paddingBottom: 14, shadowOpacity: 0.28, shadowRadius: 24, shadowOffset: { width: 0, height: 16 } },
     answerEdge: { ...StyleSheet.absoluteFillObject, borderRadius: 30, borderWidth: 2 },
-    answerButton: { flex: 1, width: 'auto', height: 'auto', minHeight: 60, borderRadius: 20, flexDirection: 'row', flexWrap: 'wrap', gap: 9, paddingVertical: 14, paddingHorizontal: 12 },
-    answerYes: { borderColor: '#2AC99B', shadowColor: '#000', shadowOpacity: 0.2, shadowRadius: 6, shadowOffset: { width: 0, height: 5 } },
+    answerButton: { flex: 1, width: 'auto', height: 'auto', minHeight: 58, borderRadius: 18, flexDirection: 'row', flexWrap: 'wrap', gap: 9, paddingVertical: 12, paddingHorizontal: 12 },
+    answerNo: { backgroundColor: '#1A2C32', borderColor: 'rgba(203,213,225,0.35)' },
+    answerYes: { borderColor: accent.base },
     answerLabel: { fontSize: 17, lineHeight: 23, fontWeight: '700', flexShrink: 1 },
     backCard: { position: 'absolute', top: 10, start: 8, end: 8, height: 320, borderRadius: 24, backgroundColor: '#101c30', borderWidth: 1, borderColor: border.hairline, transform: [{ rotate: '-3deg' }] },
     card: {
