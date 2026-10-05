@@ -1160,10 +1160,13 @@ export async function canCreateGoal(userId: string): Promise<boolean> {
   const { isPro } = await getSubscriptionStatus();
   if (isPro) return true;
 
+  // Reached goals don't hold a free slot: they leave the Goals list and wait
+  // for auto-archive, so only goals still in progress count.
   const { count } = await supabase
     .from('goals')
     .select('id', { count: 'exact', head: true })
-    .eq('user_id', userId);
+    .eq('user_id', userId)
+    .is('completed_at', null);
 
   return (count ?? 0) < FREE_LIMITS.goals;
 }
