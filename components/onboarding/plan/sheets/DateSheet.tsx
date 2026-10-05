@@ -29,6 +29,16 @@ export interface DateSheetProps {
     /** Whole days from today to the given date. */
     daysFromToday: (iso: string) => number;
     onSave: (iso: string) => void;
+    saving?: boolean;
+    error?: string | null;
+    /** Heading. Defaults to the plan's end-date question; the swipe variant asks "When is it next due?". */
+    title?: string;
+    /** The one button's label. Defaults to "Save". */
+    saveLabel?: string;
+    /** Latest day that can be picked (the swipe variant's due dates stop at the end date). */
+    max?: string;
+    /** Today itself is a valid pick (a payment can be due today; the plan's end date cannot). */
+    allowToday?: boolean;
 }
 
 export function DateSheet({
@@ -39,6 +49,12 @@ export function DateSheet({
     formatLongDate,
     daysFromToday,
     onSave,
+    saving = false,
+    error = null,
+    title = 'When does it need to last until?',
+    saveLabel = 'Save',
+    max,
+    allowToday = false,
 }: DateSheetProps) {
     const [picked, setPicked] = useState<string | null>(endDate);
     const [cursor, setCursor] = useState(() => monthOf(endDate));
@@ -51,8 +67,37 @@ export function DateSheet({
         setCursor(monthOf(endDate));
     }, [visible, endDate]);
 
+    const minDays = allowToday ? 0 : 1;
+
     return (
-        <PlanSheet visible={visible} onClose={onClose} title="When does it need to last until?">
+        <PlanSheet
+            visible={visible}
+            onClose={onClose}
+            title={title}
+            footer={<>
+                <View style={[p.panel, styles.summary]}>
+                    <Text style={p.labelPrimary} translate={false}>
+                        {picked ? formatLongDate(picked) : ''}
+                    </Text>
+                    <Text style={p.labelAccent} translate={false}>
+                        {picked
+                            ? tf('in {days} days', { '{days}': String(daysFromToday(picked)) })
+                            : ''}
+                    </Text>
+                </View>
+                {!picked ? <Text style={p.labelPrimary}>Pick a date</Text> : null}
+
+                {error ? <Text translate={false} style={p.labelDanger} accessibilityRole="alert">{error}</Text> : null}
+                <View style={p.stack8}>
+                    <PlanButton
+                        title={saving ? "Saving…" : saveLabel}
+                        onPress={() => { if (picked && daysFromToday(picked) >= minDays) onSave(picked); }}
+                        disabled={saving || !picked || daysFromToday(picked) < minDays}
+                    />
+                    <PlanButton title="Cancel" onPress={onClose} variant="quiet" disabled={saving} />
+                </View>
+            </>}
+        >
             <MonthGrid
                 year={cursor.year}
                 month={cursor.month}
@@ -61,28 +106,8 @@ export function DateSheet({
                 selected={picked}
                 today={today}
                 onPick={setPicked}
+                max={max}
             />
-
-            <View style={[p.panel, styles.summary]}>
-                <Text style={p.labelPrimary} translate={false}>
-                    {picked ? formatLongDate(picked) : ''}
-                </Text>
-                <Text style={p.labelAccent} translate={false}>
-                    {picked
-                        ? tf('in {days} days', { '{days}': String(daysFromToday(picked)) })
-                        : ''}
-                </Text>
-            </View>
-            {!picked ? <Text style={p.labelPrimary}>Pick a date</Text> : null}
-
-            <View style={p.stack8}>
-                <PlanButton
-                    title="Save"
-                    onPress={() => { if (picked && daysFromToday(picked) > 0) onSave(picked); }}
-                    disabled={!picked || daysFromToday(picked) <= 0}
-                />
-                <PlanButton title="Cancel" onPress={onClose} variant="quiet" />
-            </View>
         </PlanSheet>
     );
 }
@@ -103,9 +128,7 @@ function shiftMonth({ year, month }: Cursor, delta: number): Cursor {
 
 const styles = StyleSheet.create({
     summary: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
+        gap: 4,
         paddingVertical: 12,
         paddingHorizontal: 16,
     },

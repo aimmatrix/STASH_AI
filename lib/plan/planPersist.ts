@@ -24,9 +24,11 @@ import { currencyCodeField, rememberWalletCurrency } from '../walletCurrency';
 import type { PlanDraft } from '../../components/onboarding/plan/types';
 import { categoryBudgetTotal, categoryTrackingLimits, isStarterAmounts, suggestCategoryBudget } from './planBudgetBuilder';
 import { computePlan, daysBetweenIso } from './planMath';
-import { planDate } from '../plannedCashflows';
+import { ESTIMATE_ORIGIN_PREFIX, planDate } from '../plannedCashflows';
 import { savePlanHomeToServer } from './planRecovery';
-import { MAX_PLAN_SPENDS, isValidPlanSpend, spendsTotal } from './planSpend';
+import { isSwipeRow, swipeCategoryBudget } from './swipeCards';
+import { habitCategoryBudget, habitCount, habitRows, isHabitDraft, syncHabitPayments } from './swipeV3';
+import { MAX_PLAN_SPENDS, isValidPlanSpend, spendMinorFactor, spendsTotal } from './planSpend';
 import { STATEMENT_SCAN_SOURCE } from '../transactionSource';
 import { TXN_EXTERNAL_ID_PREFIX, isDuplicateTxnInsertError } from '../txnIdempotency';
 
@@ -49,10 +51,16 @@ export async function savePlan(
 ): Promise<boolean> {
     try {
         const { today } = opts;
+        if (isHabitDraft(draft)) {
+            if (habitCount(draft.swipeAnswers) !== 6 || !draft.currencyConfirmed ||
+                habitRows(draft, today).some(row => row.unit === null || !Number.isFinite(row.unit) || row.unit < 0 || row.unit > 10_000_000) ||
+                daysBetweenIso(today, draft.endDate) > 182 || parseMoneyInput(draft.balanceText, draft.currencyCode) < 0 || parseMoneyInput(draft.balanceText, draft.currencyCode) > 10_000_000) throw new Error('plan_save_failed');
+            draft = { ...draft, payments: syncHabitPayments(draft, today), paymentsMode: 'added' };
+        }
         // Locale-aware: "1.234,56" is 1234.56, not 1. An unparseable non-empty
         // balance means the draft is corrupt — never flush a guessed wallet.
-        const balance = parseMoneyInput(draft.balanceText);
-        const budget = parsePlanBudget(draft.budgetText, balance);
+        const balance = parseMoneyInput(draft.balanceText, draft.currencyCode);
+        const budget = parsePlanBudget(draft.budgetText, balance, draft.currencyCode);
         if (budget === null) throw new Error('plan_save_failed');
         const protectedAmount = moneyKeptAside(balance, budget);
         const days = daysBetweenIso(today, draft.endDate);
@@ -82,13 +90,23 @@ export async function savePlan(
 
         const plan = computePlan({ today, balance, protectedAmount, endDate: draft.endDate,
             dateMode: draft.dateMode, payments: draft.payments, paymentsMode: draft.paymentsMode });
-        if (draft.buildBudget && plan.kind === 'estimate' && !draft.categoryBudget) throw new Error('budget_review_required');
-        if (draft.categoryBudget && (!isStarterAmounts(draft.categoryBudget) || plan.kind !== 'estimate' ||
-            Math.round(categoryBudgetTotal(draft.categoryBudget) * 100) !== Math.round((plan.left ?? 0) * 100))) {
+        // The swipe variant (lib/plan/swipeCards.ts) never builds a budget on
+        // screen: its category lines are whatever the user said yes to, so
+        // they are derived here, at the one place that writes them, and they
+        // do not have to add up to what is left (they are what the user
+        // plans to spend OUT of it; the hero is untouched). A shortfall has no
+        // per-category plan, as in the live flow.
+        const swipe = draft.variant === 'swipe';
+        const categoryBudget = swipe
+            ? (plan.kind === 'estimate' ? isHabitDraft(draft) ? habitCategoryBudget(draft, today) : swipeCategoryBudget(draft) : undefined)
+            : draft.categoryBudget;
+        if (draft.buildBudget && plan.kind === 'estimate' && !categoryBudget) throw new Error('budget_review_required');
+        if (categoryBudget && (!isStarterAmounts(categoryBudget) || plan.kind !== 'estimate' ||
+            (!swipe && Math.round(categoryBudgetTotal(categoryBudget) * 100) !== Math.round((plan.left ?? 0) * 100)))) {
             throw new Error('budget_review_required');
         }
-        const categoryLimits = categoryTrackingLimits(draft.categoryBudget ?? suggestCategoryBudget(0),
-            draft.categoryBudget && draft.paymentsMode === 'added' ? plan.paymentsInPeriod : [], days);
+        const categoryLimits = categoryTrackingLimits(categoryBudget ?? suggestCategoryBudget(0),
+            categoryBudget && draft.paymentsMode === 'added' ? plan.paymentsInPeriod : [], days);
         const monthlyBudget = Object.values(categoryLimits).reduce((sum, amount) => sum + Math.round(amount * 100), 0) / 100;
 
         // ── Double-flush guard ────────────────────────────────────────────
@@ -106,12 +124,10 @@ export async function savePlan(
             return false;
         }
 
-        // transactions.user_id FKs profiles(id); the auto-create trigger may
-        // not have fired yet. ON CONFLICT DO NOTHING.
-        const { error: ensureProfileError } = await supabase
-            .from('profiles')
-            .upsert({ id: userId }, { onConflict: 'id', ignoreDuplicates: true });
-        if (ensureProfileError) throw ensureProfileError;
+        // Auth owns profile creation. Never client-upsert profiles: that would
+        // re-run profile insert logic. If creation has not settled, preserve the
+        // draft and let the existing save error offer a retry.
+        if (!existing) throw new Error('plan_save_failed');
 
         // ── Starting balance ──────────────────────────────────────────────
         // MUST run before the profile update (the insert trigger sets the
@@ -125,7 +141,9 @@ export async function savePlan(
         // D1 = A: balance + spends, so after the spends below the ledger ends
         // at the typed balance. Backdated to the earliest spend's day so it
         // sorts before them in Activity.
-        const startingAmount = Math.round((balance + spendsTotal(spends)) * 100) / 100;
+        // In the plan's minor unit (OMR keeps the baisa; every 2-decimal currency rounds to the penny as before).
+        const minorFactor = spendMinorFactor(draft.currencyCode);
+        const startingAmount = Math.round((balance + spendsTotal(spends, draft.currencyCode)) * minorFactor) / minorFactor;
         const earliestSpendDate = spends.reduce<string | null>(
             (min, s) => (min === null || s.dateISO < min ? s.dateISO : min), null);
         const startingRow = {
@@ -199,17 +217,24 @@ export async function savePlan(
         // Save dated commitments without inventing a monthly recurrence. The
         // stable origin key makes retries safe, including same-name instalments.
         const accepted = draft.paymentsMode === 'added' ? draft.payments : [];
-        const rows = accepted.map(p => ({
-            user_id: userId,
-            origin_key: `weekly-plan:${p.id}`,
-            label: p.name.trim(),
-            amount: p.amount,
-            currency_code: draft.currencyCode,
-            direction: 'expense',
-            source: p.kind,
-            due_date: p.due,
-            status: 'planned',
-        }));
+        const rows = accepted.map(p => {
+            // The six-habit flow never asks a due day, so its rows are ESTIMATES for this plan
+            // window: dated at the payday, which is when the window ends, and marked as estimates
+            // so every reader stops reserving them after that date (lib/plannedCashflows). A
+            // statement row, or anything typed, is a dated commitment and stays one.
+            const estimate = isHabitDraft(draft) && isSwipeRow(p);
+            return {
+                user_id: userId,
+                origin_key: `${estimate ? ESTIMATE_ORIGIN_PREFIX : 'weekly-plan:'}${p.id}`,
+                label: p.name.trim(),
+                amount: p.amount,
+                currency_code: draft.currencyCode,
+                direction: 'expense',
+                source: p.kind,
+                due_date: estimate ? draft.endDate : p.due,
+                status: 'planned',
+            };
+        });
         if (rows.length) {
             const { error } = await supabase.from('planned_cashflows')
                 .upsert(rows, { onConflict: 'user_id,origin_key' });

@@ -1,11 +1,11 @@
 import { parseMoneyInput } from '../parseMoneyInput';
 
 /** A budget includes bills. Undefined preserves the full-balance legacy plan. */
-export function parsePlanBudget(raw: string | undefined, balance: number | null): number | null {
+export function parsePlanBudget(raw: string | undefined, balance: number | null, currency?: string): number | null {
     if (balance === null || !Number.isFinite(balance)) return null;
     if (raw === undefined) return balance;
     if (!raw.trim()) return null;
-    const budget = parseMoneyInput(raw);
+    const budget = parseMoneyInput(raw, currency);
     if (!Number.isFinite(budget) || budget < 0 || budget > Math.max(0, balance)) return null;
     return budget;
 }

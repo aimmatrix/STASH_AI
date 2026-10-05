@@ -5,6 +5,8 @@ import { formatMoney } from '../constants/Currencies';
 import { supabase } from './supabase';
 import { ACTIVATED_FLAG_KEY } from './activationFlag';
 import { translateUiString } from './i18n/translationStore';
+import { suppressesPaydayFeatures } from './incomeMode';
+import { paydayCatchUpLine } from './paydayCatchUp';
 import { shouldScheduleRatingPush } from './reviewPrompt';
 import { WeeklyPushSummary, computeWeeklyPushSummary } from './weeklyRecap';
 import { track } from './analytics';
@@ -307,19 +309,34 @@ export async function schedulePaydayMidnightNotification(
 /**
  * @deprecated Use schedulePaydayMidnightNotification. Kept for backward
  * compatibility — fires an immediate notification.
+ *
+ * This is the in-app "your pay was just credited" toast, sent by
+ * checkAndProcessPayday. Pay that is due today keeps "has landed". A catch-up
+ * (the app was closed on payday and opened later: `credit.catchUp`) must not
+ * say that: it says which pay was added, in the same words as the payday modal
+ * (lib/paydayCatchUp.ts). `credit` is the paidOn / catchUp / cycles of the
+ * payday result; without it the notification reads as same-day pay.
+ *
+ * (schedulePaydayMidnightNotification above is never a catch-up: it is handed to
+ * the OS for a FUTURE payday's 00:00:05, when the money really does land.)
  */
 export async function schedulePaydayNotification(
     amount: number,
     currencySymbol: string,
+    credit?: { paidOn?: string; catchUp?: boolean; cycles?: number },
 ): Promise<void> {
     try {
         if (!(await hasFullPermission())) return;
+
+        const catchUpText = paydayCatchUpLine({ amount, currencySymbol, ...credit });
 
         await Notifications.scheduleNotificationAsync({
             identifier: ID.PAYDAY,
             content: {
                 title: 'Stash AI',
-                body: `💰 Your ${currencySymbol}${amount.toLocaleString()} has landed. Time to stash it smart.`,
+                body: catchUpText
+                    ? `💰 ${catchUpText}`
+                    : `💰 Your ${currencySymbol}${amount.toLocaleString()} has landed. Time to stash it smart.`,
                 sound: 'default',
                 ...(Platform.OS === 'android' ? { color: '#10B981' } : {}),
             },
@@ -400,14 +417,34 @@ export async function cancelHourlyHoursNotification(): Promise<void> {
     }
 }
 
-/** Rebuild the saved income reminder after notification permission is granted. */
+/**
+ * Rebuild the saved income reminder from the saved profile: after notification
+ * permission is granted, and after an income-mode save that permits paydays
+ * (hooks/useIncomeMode.ts). Idempotent: every scheduler below cancels and reuses
+ * its fixed identifier (ID.PAYDAY / ID.HOURLY_HOURS), so calling it again
+ * replaces the pending alert, never stacks a second one.
+ */
 export async function rescheduleSavedIncomeNotification(userId: string): Promise<void> {
     try {
-        const { data: profile } = await supabase
-            .from('profiles')
-            .select('next_payday, income_pay_type, hours_prompt_enabled, hours_prompt_lead_days, income_amount, monthly_income, currency_symbol')
-            .eq('id', userId)
-            .single();
+        const columns = 'next_payday, income_pay_type, hours_prompt_enabled, hours_prompt_lead_days, income_amount, monthly_income, currency_symbol';
+        // Typed loosely: the column list is built at run time.
+        const readProfile = (cols: string): PromiseLike<{ data: any; error: any }> =>
+            supabase.from('profiles').select(cols).eq('id', userId).single();
+        // income_mode is optional (a database without it reads without it).
+        let { data: profile, error } = await readProfile(`${columns}, income_mode`);
+        if (error) ({ data: profile, error } = await readProfile(columns));
+        // A read that failed says nothing about what is saved: leave the alerts as
+        // they are, rather than cancelling a good one on a network blip. (Reached
+        // after a permission grant and after every income-mode save.)
+        if (error || !profile) return;
+
+        // An income mode with no paydays has no payday alert to restore: a permission
+        // grant after the user chose it must not bring the "Payday! ... has landed"
+        // push back (hooks/useIncomeMode.ts cancelled it when they chose).
+        if (suppressesPaydayFeatures(profile?.income_mode)) {
+            await Promise.all([cancelPaydayNotification(), cancelHourlyHoursNotification()]);
+            return;
+        }
 
         if (!profile?.next_payday) {
             await Promise.all([cancelPaydayNotification(), cancelHourlyHoursNotification()]);
@@ -594,46 +631,12 @@ export async function cancelDailyCheckInReminder(): Promise<void> {
     }
 }
 
-// ─── Review Queue Reminder ───────────────────────────────────────────────────
+// ─── Review Queue Reminder (removed) ─────────────────────────────────────────
 
 /**
- * Schedule a reminder for 9:00 PM tonight if there are unreviewed transactions.
- */
-export async function scheduleReviewQueueReminder(count: number): Promise<void> {
-    try {
-        if (!(await hasPermission())) return;
-
-        await Notifications.cancelScheduledNotificationAsync(ID.REVIEW_QUEUE).catch(() => {});
-
-        if (count <= 0) return;
-
-        const now = new Date();
-        const trigger = new Date(now);
-        trigger.setHours(21, 0, 0, 0); // 9:00 PM
-
-        if (trigger <= now) return; // Already past 9pm
-
-        await Notifications.scheduleNotificationAsync({
-            identifier: ID.REVIEW_QUEUE,
-            content: {
-                title: 'Stash AI',
-                body: `📋 You have ${count} transaction${count > 1 ? 's' : ''} waiting for your review. Categorise them before the day ends.`,
-                sound: 'default',
-                ...(Platform.OS === 'android' ? { color: '#10B981' } : {}),
-            },
-            trigger: {
-                type: Notifications.SchedulableTriggerInputTypes.DATE,
-                date: trigger,
-            },
-        });
-
-    } catch (err) {
-        console.warn('[Notifications] Review queue reminder error:', err);
-    }
-}
-
-/**
- * Cancel the review queue reminder (call when queue is cleared).
+ * Clear the 9pm review-queue reminder. The review queue is gone, but builds
+ * before its removal may already have booked tonight's reminder, so Home cancels
+ * it once on mount.
  */
 export async function cancelReviewQueueReminder(): Promise<void> {
     try {
@@ -846,12 +849,12 @@ export async function cancelStreakReminder(): Promise<void> {
  * to re-engage the user at the moment of maximum loss aversion, framed around
  * what they'd give up rather than a cold "your card will be charged".
  *
- * Call this when a trial actually STARTS (purchase with an intro/trial price).
+ * Call this only when a free trial actually STARTS (confirmed TRIAL entitlement).
  * Idempotent via ID.TRIAL_ENDING, so a re-trigger replaces the prior schedule.
  *
  * The fire time is computed from the trial length so "2 days left" stays
  * accurate for any trial (3-day → +1 day, 7-day → +5 days); unknown/short
- * trials fall back to +1 day. The body is personalised with the user's latest
+ * trials are not scheduled. The body is personalised with the user's latest
  * financial-health score when one has been persisted by the audit.
  *
  * No-ops silently if notifications aren't granted or the fire time is in the
@@ -864,7 +867,8 @@ export async function scheduleTrialEndingReminder(opts?: { trialDays?: number | 
         await Notifications.cancelScheduledNotificationAsync(ID.TRIAL_ENDING).catch(() => {});
 
         const trialDays = opts?.trialDays ?? null;
-        const offsetDays = trialDays && trialDays > 2 ? trialDays - 2 : 1;
+        if (!trialDays || !Number.isFinite(trialDays) || trialDays <= 2) return;
+        const offsetDays = trialDays - 2;
         const trigger = new Date();
         trigger.setDate(trigger.getDate() + offsetDays);
         // Snap odd hours into a daytime window so we never ping at 3am.

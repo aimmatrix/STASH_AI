@@ -6,6 +6,8 @@
 //   simulatePurchase(userId, question) — runs the Gemini Time-Travel analysis
 
 import { deriveLiquidCash } from './safeToSpend';
+import { resolveWalletKnown } from './safeToSpendInputs';
+import { manualWalletFromProfile } from './walletMath';
 import { fetchBillSchedule } from './billScheduleStore';
 import { reserveBills, type BillSchedule } from './billReserves';
 import { parseLocalDate } from '../utils/paydayLogic';
@@ -112,7 +114,13 @@ export async function fetchUserFinancialContext(userId: string): Promise<Financi
     if (profileRes.error || obligationsRes.error || potsRes.error || cashRes.error || !profile) {
         throw new Error('Could not load your balance and commitments. Please try again.');
     }
-    const walletBalance = deriveLiquidCash({ profile, cashAccounts: cashRes.data ?? [], homeCurrency: profile.currency_code ?? 'GBP' }) ?? 0;
+    // A never-set wallet the biller took negative is unknown, not a known negative
+    // balance (same probe as the dashboard; one query, only when wallet <= 0).
+    const walletKnown = await resolveWalletKnown(supabase, userId, {
+        walletBalance: manualWalletFromProfile(profile),
+        transactions: null,
+    });
+    const walletBalance = deriveLiquidCash({ profile, cashAccounts: cashRes.data ?? [], homeCurrency: profile.currency_code ?? 'GBP', walletKnown }) ?? 0;
 
     return {
         wallet_balance:  walletBalance,

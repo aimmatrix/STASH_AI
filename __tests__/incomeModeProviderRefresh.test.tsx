@@ -70,6 +70,14 @@ jest.mock('../lib/analytics', () => ({
     Analytics: { copyModeActive: jest.fn(), incomeModeChanged: jest.fn() },
     setIncomeModeProperty: jest.fn(),
 }));
+// A saved mode brings the payday alerts in line (cancel / rebuild); the real
+// notification module cannot load under jest, and these tests are not about it
+// (incomeModeCancelsPaydayAlerts.test.tsx is).
+jest.mock('../lib/notificationService', () => ({
+    cancelPaydayNotification: jest.fn(async () => {}),
+    cancelHourlyHoursNotification: jest.fn(async () => {}),
+    rescheduleSavedIncomeNotification: jest.fn(async () => {}),
+}));
 
 import { IncomeModeProvider, useIncomeMode } from '../hooks/useIncomeMode';
 import { notifyProfileChanged } from '../lib/profileEvents';

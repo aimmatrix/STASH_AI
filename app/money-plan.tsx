@@ -22,7 +22,7 @@ import { accent, border, moneyFont, radius, surface, text, type } from '../const
 import { fillTokens, translateUiString as tr } from '../lib/i18n/translationStore';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { fetchPlannedCashflows, savePlannedCashflow } from '../lib/plannedCashflowStore';
-import { planDate, type PlannedCashflow } from '../lib/plannedCashflows';
+import { originKeyAfterEdit, planDate, type PlannedCashflow } from '../lib/plannedCashflows';
 import { supabase } from '../lib/supabase';
 import { toRunwayDate } from '../lib/runway';
 
@@ -90,7 +90,7 @@ export default function MoneyPlanScreen() {
 
     const save = async () => {
         if (!user || busy || !draft) return;
-        const amount = draft.amount.trim() ? parseMoneyInput(draft.amount) : null;
+        const amount = draft.amount.trim() ? parseMoneyInput(draft.amount, currencyCode) : null;
         if (!draft.label.trim() || !draft.due || (amount != null && (!Number.isFinite(amount) || amount <= 0)) || (draft.direction === 'expense' && amount == null)) {
             Alert.alert(tr('Check your date'), tr('Add a name, a date and a positive amount. An amount for money coming in can be left blank until you know it.')); return;
         }
@@ -99,7 +99,10 @@ export default function MoneyPlanScreen() {
             const source: PlannedCashflow['source'] = draft.direction === 'income' ? 'student_finance' : 'rent';
             const existing = draft.id ? rows.find(r => r.id === draft.id) : undefined;
             const keepMatch = existing?.status === 'recorded' && existing.direction === draft.direction;
-            await savePlannedCashflow(user.id, { ...(existing ?? {}), id: draft.id, label: draft.label.trim(), direction: draft.direction, source: existing && existing.direction === draft.direction ? existing.source : source, amount, currency_code: currencyCode, due_date: toIso(draft.due), status: keepMatch ? 'recorded' : 'planned', transaction_id: keepMatch ? existing.transaction_id : null });
+            await savePlannedCashflow(user.id, { ...(existing ?? {}), id: draft.id, label: draft.label.trim(), direction: draft.direction, source: existing && existing.direction === draft.direction ? existing.source : source, amount, currency_code: currencyCode, due_date: toIso(draft.due), status: keepMatch ? 'recorded' : 'planned', transaction_id: keepMatch ? existing.transaction_id : null,
+                // Choosing a date confirms an onboarding estimate (it becomes an ordinary dated commitment);
+                // changing only the name or the amount keeps it an estimate.
+                origin_key: existing ? originKeyAfterEdit(existing, toIso(draft.due)) : undefined });
             setDraft(null); await load();
         } catch { Alert.alert(tr('Not saved'), tr('Your date was not saved. Please try again.')); }
         finally { setBusy(false); }

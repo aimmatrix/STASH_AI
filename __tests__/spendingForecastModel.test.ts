@@ -31,6 +31,20 @@ describe('forecast input and confidence boundaries', () => {
         expect(short.upper_amount - short.lower_amount).toBeGreaterThan(short.expected_amount * 0.4);
     });
 
+    it('rates a level or trend forecast that misses by more than it predicts as low', () => {
+        // An on/off subscription: the model forecasts £0 but misses by £68 a month.
+        expect(forecastMonthlySpending(observations([136, 136, 0, 136, 0]), '2026-06'))
+            .toMatchObject({ method: 'level', expected_amount: 0, backtest_mae: 68, confidence: 'low' });
+        // A big early month then small ones: forecasts £20, missed by £250 on average.
+        expect(forecastMonthlySpending(observations([500, 0, 500, 10, 20]), '2026-06'))
+            .toMatchObject({ expected_amount: 20, backtest_mae: 250, confidence: 'low' });
+    });
+
+    it('keeps a clean fall to zero at medium: a £0 forecast with no miss has learned the category', () => {
+        expect(forecastMonthlySpending(observations([300, 200, 100, 0]), '2026-05'))
+            .toMatchObject({ method: 'trend', expected_amount: 0, backtest_mae: 0, confidence: 'medium' });
+    });
+
     it('does not turn a lone spike into a rising trend', () => {
         expect(forecastMonthlySpending(observations([300, 301, 900]), '2026-04')).toMatchObject({ method: 'level', expected_amount: 301 });
     });

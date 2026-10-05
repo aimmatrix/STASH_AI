@@ -296,15 +296,33 @@ footer nav a:hover { color: var(--em-bright); }
     }
 
     var openBtn = document.getElementById('open-app-btn');
+    // iOS only: the store link is the App Store and there's no Google Play
+    // listing yet, so Android visitors stay on this page. iPadOS reports a Mac UA.
+    var ua = navigator.userAgent || '';
+    var isIOS = /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1);
+    var storeTimer = null;
+    function cancelStoreBounce() {
+      if (storeTimer) { clearTimeout(storeTimer); storeTimer = null; }
+    }
+    // Once the app opens the page backgrounds; never bounce to the store after that.
+    window.addEventListener('pagehide', cancelStoreBounce);
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) cancelStoreBounce();
+    });
+
     if (openBtn) {
       openBtn.addEventListener('click', function () {
         if (!code) return;
-        var deepLink = 'stashai://join/' + code;
+        var deepLink = 'stashai://join-goal/' + code;
         var storeUrl = 'https://apps.apple.com/app/id6760971684';
         var clickedAt = Date.now();
-        setTimeout(function () {
-          if (Date.now() - clickedAt < 2000) window.location.href = storeUrl;
-        }, 1500);
+        if (isIOS) {
+          cancelStoreBounce();
+          storeTimer = setTimeout(function () {
+            if (document.hidden === true) return;
+            if (Date.now() - clickedAt < 2000) window.location.href = storeUrl;
+          }, 1500);
+        }
         window.location.href = deepLink;
       });
     }

@@ -1,8 +1,9 @@
 // components/UsernameGate.tsx
 //
 // Username form used in two surfaces:
-//   - mode='onboarding': mounted full-screen behind a non-dismissable Modal
-//     by the app-level mounting in app/_layout.tsx.
+//   - mode='onboarding': mounted full-screen and non-dismissable, in-tree via
+//     ScreenOverlay, by components/UsernameGateHost.tsx (app/_layout.tsx
+//     renders that at the root).
 //   - mode='change':     mounted inside a half-sheet by ChangeUsernameSheet
 //     when the user taps Username on the Profile screen.
 //

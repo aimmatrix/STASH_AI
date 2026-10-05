@@ -70,7 +70,7 @@ export function LocaleSheet({
                 </View>
             </View>
 
-            <PlanButton title="Done" onPress={onClose} />
+            <PlanButton title="Save changes" onPress={onClose} />
         </PlanSheet>
     );
 }

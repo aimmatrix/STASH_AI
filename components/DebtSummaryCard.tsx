@@ -4,6 +4,11 @@
 // full-screen list of every debt where the user can change strategy or
 // log a payment. Debt rows live in `pots` with goal_type='debt_payoff'.
 //
+// The overdraft is tappable too, and goes to the account that owns it (its
+// limit and rate are edited there), not to the debts modal: the compact
+// overdraft-only tile is one big button, and inside the full card the overdraft
+// row is its own button. The destination comes from `overdraftTargetHref`.
+//
 // The tile leads with PROGRESS, not just the balance: how much has been paid
 // off, what's gone in this month, and the month the debts clear. A number that
 // only ever shows what you still owe gives a user paying diligently no signal
@@ -22,7 +27,8 @@
 
 import { ArrowDown, ChevronRight } from 'lucide-react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import React, { useMemo, useState } from 'react';
+import { useRouter, type Href } from 'expo-router';
+import React, { useCallback, useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
@@ -32,6 +38,8 @@ import { formatIsolatedAmount } from '../lib/currencyBidi';
 import { DebtsAllModal } from './DebtsAllModal';
 import { defaultStrategyFor } from './DebtPayoffPlan';
 import { projectDebtFree } from '../lib/debtProjection';
+import { translateUiString } from '../lib/i18n/translationStore';
+import { overdraftTarget } from '../lib/overdraftCost';
 
 /**
  * Share of the original total that must be cleared before the tile switches to
@@ -40,6 +48,9 @@ import { projectDebtFree } from '../lib/debtProjection';
  * is a tile users stop reading.
  */
 const FINAL_STRETCH_THRESHOLD = 0.85;
+
+/** Custom VoiceOver / TalkBack action that opens the overdraft's account. */
+const OVERDRAFT_ACTION = 'openOverdraft';
 
 /** Debt name chips shown before collapsing the rest into "+N more". */
 const MAX_CHIPS = 3;
@@ -85,11 +96,24 @@ export const DebtSummaryCard = React.memo(function DebtSummaryCard({
             ? overdraftCost.totalMonthlyCostMinor /
               currencyMinorUnitFactor(overdraftCost.currency)
             : null;
-    // Overdrawn, but we can't say what it costs: no rate on file. Informational
-    // only — the entry point for setting a rate lives on the account itself.
+    // Overdrawn, but we can't say what it costs: no rate on file. The row then
+    // says "Add your rate" and the tap opens that account's overdraft editor.
     const showOverdraftRateMissing =
         overdraftMonthlyMajor == null && !!overdraftCost && overdraftCost.hasUnknownRate;
     const [modalOpen, setModalOpen] = useState(false);
+
+    const router = useRouter();
+    const { href: overdraftHref, kind: overdraftTargetKind } = overdraftTarget(overdraftCost);
+    const openOverdraft = useCallback(() => {
+        router.push(overdraftHref as Href);
+    }, [router, overdraftHref]);
+    // What the tap does, in words: the rate editor, one account, or the list.
+    const overdraftTapSentence =
+        overdraftTargetKind === 'rate'
+            ? translateUiString('Tap to add your overdraft rate.')
+            : overdraftTargetKind === 'accounts'
+                ? translateUiString('Tap to view your accounts.')
+                : translateUiString('Tap to view your account.');
 
     // The starting total is what's still owed plus everything already paid —
     // the only reconstruction available, since cleared debts are deleted.
@@ -124,18 +148,22 @@ export const DebtSummaryCard = React.memo(function DebtSummaryCard({
                 : null;
         if (overdrawnMajor != null) {
             return (
-                <View
-                    style={styles.card}
-                    accessible
-                    accessibilityRole="summary"
+                <Pressable
+                    onPress={openOverdraft}
+                    style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
+                    accessibilityRole="button"
                     accessibilityLabel={[
                         `Overdraft. ${formatMoney(overdrawnMajor, currencyCode as CurrencyCode)} overdrawn.`,
                         overdraftMonthlyMajor != null
                             ? `Costing about ${formatMoney(overdraftMonthlyMajor, currencyCode as CurrencyCode)} a month.`
                             : '',
+                        overdraftTapSentence,
                     ].filter(Boolean).join(' ')}
                 >
-                    <Text style={styles.headerTitle}>Overdraft</Text>
+                    <View style={styles.tileHeader}>
+                        <Text style={styles.headerTitle}>Overdraft</Text>
+                        <ChevronRight color="#10B981" size={16} strokeWidth={2.4} />
+                    </View>
                     <View style={styles.overdraftRow}>
                         <Text style={styles.eyebrow}>Overdrawn</Text>
                         <Text style={[styles.statValue, styles.statValueMuted]} translate={false}>
@@ -155,10 +183,10 @@ export const DebtSummaryCard = React.memo(function DebtSummaryCard({
                     ) : showOverdraftRateMissing ? (
                         <View style={styles.overdraftRow}>
                             <Text style={styles.eyebrow}>Overdraft cost</Text>
-                            <Text style={styles.overdraftUnknown}>Overdraft rate not set</Text>
+                            <Text style={styles.overdraftAddRate}>Add your rate</Text>
                         </View>
                     ) : null}
-                </View>
+                </Pressable>
             );
         }
         // Tile is rendered conditionally on the dashboard — but if it ever
@@ -174,17 +202,24 @@ export const DebtSummaryCard = React.memo(function DebtSummaryCard({
     const visibleChips = debts.slice(0, MAX_CHIPS);
     const hiddenChipCount = debts.length - visibleChips.length;
 
+    const overdraftInfoLabel =
+        overdraftMonthlyMajor != null
+            ? `Overdraft cost about ${formatMoney(overdraftMonthlyMajor, currencyCode as CurrencyCode)} a month.`
+            : showOverdraftRateMissing
+                ? `${translateUiString('Overdraft rate not set')}.`
+                : '';
+    // The overdraft row is its own button inside this card, so it carries the
+    // sentence saying where it goes.
+    const overdraftRowLabel = overdraftInfoLabel ? `${overdraftInfoLabel} ${overdraftTapSentence}` : '';
+    const hasOverdraftRow = overdraftInfoLabel !== '';
+
     const a11yParts = [
         `Debts. Total owed ${formatMoney(totalDebt, currencyCode as CurrencyCode)}.`,
         totalPaidOff > 0
             ? `${formatMoney(totalPaidOff, currencyCode as CurrencyCode)} paid off so far.`
             : '',
         debtFreeLabel ? `Debt-free by ${debtFreeLabel}.` : '',
-        overdraftMonthlyMajor != null
-            ? `Overdraft cost about ${formatMoney(overdraftMonthlyMajor, currencyCode as CurrencyCode)} a month.`
-            : showOverdraftRateMissing
-                ? 'Overdraft rate not set.'
-                : '',
+        overdraftInfoLabel,
         'Tap to view your payoff plan.',
     ].filter(Boolean);
 
@@ -199,6 +234,16 @@ export const DebtSummaryCard = React.memo(function DebtSummaryCard({
                 ]}
                 accessibilityRole="button"
                 accessibilityLabel={a11yParts.join(' ')}
+                // The card is one accessible element on iOS, so VoiceOver can't
+                // reach the overdraft button inside it; offer it as an action.
+                accessibilityActions={
+                    hasOverdraftRow
+                        ? [{ name: OVERDRAFT_ACTION, label: translateUiString('View overdraft') }]
+                        : undefined
+                }
+                onAccessibilityAction={event => {
+                    if (event.nativeEvent.actionName === OVERDRAFT_ACTION) openOverdraft();
+                }}
             >
                 {isFinalStretch && (
                     <LinearGradient
@@ -313,27 +358,37 @@ export const DebtSummaryCard = React.memo(function DebtSummaryCard({
 
                 {/* ── Overdraft cost ──
                     An overdraft is money owed too, and its monthly price is
-                    invisible on a statement. One quiet factual row: what it
-                    costs, or that we don't know the rate. No CTA, no colour,
-                    no judgement — the number is the message. */}
-                {overdraftMonthlyMajor != null ? (
-                    <View style={styles.overdraftRow}>
+                    invisible on a statement. One row: what it costs, or, when
+                    we don't know the rate, "Add your rate" in green. The row
+                    is its own button (a chevron says so) and goes straight to
+                    the account that owns the overdraft — the inner press wins
+                    over the card's "open the payoff plan" press. */}
+                {hasOverdraftRow ? (
+                    <Pressable
+                        onPress={openOverdraft}
+                        style={({ pressed }) => [styles.overdraftRow, styles.overdraftRowButton, pressed && styles.overdraftRowPressed]}
+                        hitSlop={{ top: 6, bottom: 6 }}
+                        accessibilityRole="button"
+                        accessibilityLabel={overdraftRowLabel}
+                    >
                         <Text style={styles.eyebrow}>Overdraft cost</Text>
-                        <View style={styles.overdraftValue}>
-                            <Text
-                                style={[styles.statValue, styles.statValueMuted]}
-                                translate={false}
-                            >
-                                {`≈ ${money(overdraftMonthlyMajor, currencyCode)}`}
-                            </Text>
-                            <Text style={styles.overdraftPerMonth}>/mo</Text>
+                        <View style={styles.overdraftRight}>
+                            {overdraftMonthlyMajor != null ? (
+                                <View style={styles.overdraftValue}>
+                                    <Text
+                                        style={[styles.statValue, styles.statValueMuted]}
+                                        translate={false}
+                                    >
+                                        {`≈ ${money(overdraftMonthlyMajor, currencyCode)}`}
+                                    </Text>
+                                    <Text style={styles.overdraftPerMonth}>/mo</Text>
+                                </View>
+                            ) : (
+                                <Text style={styles.overdraftAddRate}>Add your rate</Text>
+                            )}
+                            <ChevronRight color="#6B7280" size={14} strokeWidth={2.4} />
                         </View>
-                    </View>
-                ) : showOverdraftRateMissing ? (
-                    <View style={styles.overdraftRow}>
-                        <Text style={styles.eyebrow}>Overdraft cost</Text>
-                        <Text style={styles.overdraftUnknown}>Overdraft rate not set</Text>
-                    </View>
+                    </Pressable>
                 ) : null}
 
                 {/* ── Debt name chips ── */}
@@ -409,6 +464,14 @@ const styles = StyleSheet.create({
         borderRadius: 15,
     },
     cardPressed: { opacity: 0.85 },
+    // Compact overdraft tile: the title, then a chevron at the right edge that
+    // says the whole tile opens something.
+    tileHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 12,
+    },
     headerTitle: {
         color: '#FFFFFF',
         fontSize: 16,
@@ -565,10 +628,19 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_700Bold',
         letterSpacing: 0.4,
     },
-    overdraftUnknown: {
-        color: '#6B7280',
+    // The overdraft row inside the full card is a button of its own.
+    overdraftRowButton: { paddingVertical: 4 },
+    overdraftRowPressed: { opacity: 0.7 },
+    overdraftRight: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+    },
+    // Rate unknown: green, because it is the next tap, not a status.
+    overdraftAddRate: {
+        color: '#10B981',
         fontSize: 12,
-        fontFamily: 'Inter_500Medium',
+        fontFamily: 'Inter_600SemiBold',
     },
 
     chipRow: {

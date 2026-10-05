@@ -1,6 +1,7 @@
 import React from 'react';
 import { StyleSheet, Text, type StyleProp, type ViewStyle } from 'react-native';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 
@@ -27,7 +28,7 @@ const props = (): SavePlanScreenProps => ({
     onViewPlan: jest.fn(), onLogIn: jest.fn(),
 });
 
-beforeEach(() => { jest.clearAllMocks(); });
+beforeEach(async () => { jest.clearAllMocks(); await AsyncStorage.clear(); });
 
 test('signed-in user must redeem or explicitly skip their creator offer before saving', () => {
     const input = props();
@@ -107,7 +108,7 @@ test('the code field is one collapsed row until it is opened', () => {
 
     fireEvent.press(ui.getByLabelText('Have a code?'));
     expect(ui.getByLabelText('Friend or creator code')).toBeTruthy();
-    expect(ui.getByText('From a friend, or a creator code for a free month of Pro.')).toBeTruthy();
+    expect(ui.getByText('From a friend, a creator, or your stashai.co.uk money check.')).toBeTruthy();
 
     // Closing it keeps what was typed on the row instead of hiding it.
     fireEvent.press(ui.getByLabelText('Hide code'));
@@ -169,6 +170,55 @@ test('a creator-shaped code is left for the creator card to verify', async () =>
     fireEvent.press(ui.getByText('Continue with Google'));
     await waitFor(() => expect(mockSocial).toHaveBeenCalled());
     expect(onChangeCode).not.toHaveBeenCalledWith('');
+});
+
+// The website money check (lib/webAudit.ts): its 10-character code sits in the
+// very alphabet the referral pattern accepts (6-16), so it is sorted FIRST.
+describe('a website money-check code typed into "Have a code?"', () => {
+    test.each([
+        ['ABCDE23456'],
+        ['abcde-23456'],
+    ])('%s becomes the pending audit, clears the field, and never reaches the referral or creator paths', async (typed) => {
+        mockSocial.mockResolvedValue({ error: null });
+        const onChangeCode = jest.fn();
+        const input = props();
+        const ui = render(<SavePlanScreen {...input} code={typed} onChangeCode={onChangeCode} />);
+
+        fireEvent.press(ui.getByText('Continue with Google'));
+        await waitFor(() => expect(mockSocial).toHaveBeenCalledTimes(1));
+
+        expect(await AsyncStorage.getItem('pending:web_audit_code')).toBe('ABCDE23456');
+        expect(onChangeCode).toHaveBeenCalledWith('');
+        expect(mockCapture).not.toHaveBeenCalled();
+        expect(mockPending).not.toHaveBeenCalled();
+        // Sign-up carried on, and the audit is held for the account it creates.
+        expect(input.onBeforeAuth).toHaveBeenCalledTimes(1);
+    });
+
+    test('is checked before the referral path can swallow it (same alphabet, 6-16 characters)', async () => {
+        // The referral store would accept this shape; the audit check must win.
+        mockPending.mockResolvedValue('ABCDE23456');
+        mockSocial.mockResolvedValue({ error: null });
+        const ui = render(<SavePlanScreen {...props()} code="ABCDE23456" onChangeCode={jest.fn()} />);
+        fireEvent.press(ui.getByText('Continue with Google'));
+        await waitFor(() => expect(mockSocial).toHaveBeenCalled());
+        expect(mockCapture).not.toHaveBeenCalledWith('ABCDE23456', 'typed');
+    });
+
+    test('an 8-character invite and a creator code are still routed as before', async () => {
+        mockSocial.mockResolvedValue({ error: null });
+        mockPending.mockResolvedValue('BRIGHT42');
+        const ui = render(<SavePlanScreen {...props()} code="BRIGHT42" onChangeCode={jest.fn()} />);
+        fireEvent.press(ui.getByText('Continue with Google'));
+        await waitFor(() => expect(mockCapture).toHaveBeenCalledWith('BRIGHT42', 'typed'));
+        expect(await AsyncStorage.getItem('pending:web_audit_code')).toBeNull();
+
+        mockCapture.mockClear();
+        const creator = render(<SavePlanScreen {...props()} code="STAYWITHSTASH" onChangeCode={jest.fn()} />);
+        fireEvent.press(creator.getByText('Continue with Google'));
+        await waitFor(() => expect(mockCapture).toHaveBeenCalledWith('STAYWITHSTASH', 'typed'));
+        expect(await AsyncStorage.getItem('pending:web_audit_code')).toBeNull();
+    });
 });
 
 test('the signed-in creator card is not rendered before there is an account', () => {

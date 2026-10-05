@@ -5,7 +5,7 @@
 //
 // The SERVER is the source of truth, not the on-device draft: the wallet moves
 // every time a spend is logged, so recomputing from profiles.manual_wallet_balance
-// + recurring_payments on each load is what keeps the card honest by Wednesday.
+// + recurring_payments on each load keeps the daily circle current.
 // The device marker (lib/plan/planHome) only says "this account is a plan
 // account"; it never supplies a number.
 //
@@ -19,15 +19,15 @@ import { supabase } from '../lib/supabase';
 import { withDeadline } from '../lib/withDeadline';
 import { fetchPlannedCashflows } from '../lib/plannedCashflowStore';
 import { pendingCashflows, planDate } from '../lib/plannedCashflows';
+import { readPlanHome } from '../lib/plan/planHome';
 import { recoverPlanHome, savePlanHomeToServer } from '../lib/plan/planRecovery';
 import {
     addDaysIso,
     computePlan,
     daysBetweenIso,
-    formatDayMonth,
     todayIso,
 } from '../lib/plan/planMath';
-import { formatMoney, tf } from '../components/onboarding/plan/ui/format';
+import { tf } from '../components/onboarding/plan/ui/format';
 import { fetchCheckInDaysThisWeek, fetchLastCheckInAt, isToday } from '../lib/balanceCheckIn';
 import type { PlanPayment, PlanResult } from '../components/onboarding/plan/types';
 
@@ -43,6 +43,8 @@ export interface PlanWeekNextPayment {
 
 export interface UsePlanWeek {
     status: PlanWeekStatus;
+    /** A confirmed owner-matched plan, including offline errors. */
+    isPlanAccount?: boolean;
     /** Floor'd weekly allowance. NULL on a shortfall — read `kind`/`shortBy`. */
     weekly: number | null;
     /**
@@ -55,9 +57,11 @@ export interface UsePlanWeek {
     /** "4 weeks" / "26 days", already translated (render with translate={false}). */
     periodLabel: string;
     nextPayment: PlanWeekNextPayment | null;
-    /** The one sentence under the number, as a template + vars for tf(). */
-    supportLine: { template: string; vars: Record<string, string> };
-    /** 'estimate' | 'shortfall' | 'missing' — the card renders "Short by" on shortfall. */
+    /** Bills were skipped, so the daily figure needs a visible qualification. */
+    beforeBills: boolean;
+    /** Whether counted bills contribute to a shortfall, or only protected money does. */
+    shortfallCause: 'bills' | 'protected_money' | null;
+    /** 'estimate' | 'shortfall' | 'missing' — Home shows "Short by" on shortfall. */
     kind: PlanResult['kind'];
     /** How much the period is short, when `kind` is 'shortfall'. */
     shortBy: number;
@@ -76,12 +80,14 @@ const EMPTY_TICKS: number[] = [];
 
 const IDLE: Omit<UsePlanWeek, 'refresh'> = {
     status: 'loading',
+    isPlanAccount: false,
     weekly: null,
     daily: null,
     endDate: '',
     periodLabel: '',
     nextPayment: null,
-    supportLine: { template: '', vars: {} },
+    beforeBills: false,
+    shortfallCause: null,
     kind: 'missing',
     shortBy: 0,
     ticks: EMPTY_TICKS,
@@ -120,7 +126,9 @@ export function usePlanWeek(
     /** Any value that changes when the dashboard's money changed — see PlanHomeSection. */
     refreshToken?: unknown,
 ): UsePlanWeek {
-    const [state, setState] = useState<Omit<UsePlanWeek, 'refresh'>>(IDLE);
+    const [snapshot, setSnapshot] = useState<{ userId: string | null | undefined; state: Omit<UsePlanWeek, 'refresh'> }>({ userId, state: IDLE });
+    const state = useMemo(() => snapshot.userId === userId ? snapshot.state
+        : { ...IDLE, status: userId ? 'loading' as const : 'none' as const }, [snapshot, userId]);
 
     // Guards a slow load from applying over a newer one (userId change, refresh).
     const genRef = useRef(0);
@@ -128,10 +136,13 @@ export function usePlanWeek(
     const load = useCallback(async () => {
         const gen = ++genRef.current;
         if (!userId) {
-            setState({ ...IDLE, status: 'none' });
+            setSnapshot({ userId, state: { ...IDLE, status: 'none' } });
             return;
         }
+        let isPlanAccount = false;
         try {
+            const local = await readPlanHome();
+            isPlanAccount = local?.userId === userId;
             // The marker gate first: no marker means this is not a plan account
             // and nothing else needs querying.
             const marker = await recoverPlanHome(userId);
@@ -139,10 +150,11 @@ export function usePlanWeek(
             // A marker is device-wide; a different account signing in on the
             // same phone must not inherit this student's plan surface.
             if (!marker || marker.userId !== userId) {
-                setState({ ...IDLE, status: 'none' });
+                setSnapshot({ userId, state: { ...IDLE, status: 'none' } });
                 return;
             }
 
+            isPlanAccount = true;
             const [profileResponse, recurringResponse, planned, lastCheckInAt, checkInDays] = await withDeadline(Promise.all([
                 supabase
                     .from('profiles')
@@ -171,17 +183,17 @@ export function usePlanWeek(
             // real payday. Anything else — a student who later told us about a
             // salary — is no longer this card's user.
             if (!row || row.income_mode !== 'irregular') {
-                setState({ ...IDLE, status: 'none' });
+                setSnapshot({ userId, state: { ...IDLE, status: 'none' } });
                 return;
             }
             const horizon = row.stretch_horizon_days;
             // Without a balance AND an end anchor there is no honest number.
             if (row.manual_wallet_balance === null || row.manual_wallet_balance === undefined) {
-                setState({ ...IDLE, status: 'none' });
+                setSnapshot({ userId, state: { ...IDLE, status: 'none' } });
                 return;
             }
             if (!row.next_payday && !(typeof horizon === 'number' && horizon > 0)) {
-                setState({ ...IDLE, status: 'none' });
+                setSnapshot({ userId, state: { ...IDLE, status: 'none' } });
                 return;
             }
 
@@ -200,7 +212,7 @@ export function usePlanWeek(
             // The period has run out. There is no honest weekly number left —
             // the card asks for a new date instead of dividing by zero days.
             if (daysBetweenIso(today, endDate) <= 0) {
-                setState({ ...IDLE, status: 'expired', endDate });
+                setSnapshot({ userId, state: { ...IDLE, status: 'expired', isPlanAccount: true, endDate } });
                 return;
             }
 
@@ -235,9 +247,8 @@ export function usePlanWeek(
             });
 
             const symbol = row.currency_symbol ?? '£';
-            const endShort = formatDayMonth(endDate);
             // Fixed templates, never a template literal: source-keyed i18n
-            // matches the exact English, and the card drops this into a
+            // matches the exact English, and Home drops this into a
             // translate={false} line. Same templates as the onboarding reveal.
             const period =
                 result.days > 0 && result.days % 7 === 0
@@ -246,8 +257,9 @@ export function usePlanWeek(
 
             const next = result.nextPayment;
 
-            setState({
+            setSnapshot({ userId, state: {
                 status: 'ready',
+                isPlanAccount: true,
                 weekly: result.weekly,
                 daily: result.kind === 'estimate' ? result.daily ?? null : null,
                 endDate,
@@ -255,18 +267,10 @@ export function usePlanWeek(
                 nextPayment: next
                     ? { name: next.name, amount: next.amount, due: next.due }
                     : null,
-                supportLine:
-                    result.beforeBills
-                        ? { template: 'Before rent and bills — add upcoming payments to complete your plan.', vars: {} }
-                        : payments.length === 0
-                        ? {
-                            template: 'You said nothing needs paying before {date}.',
-                            vars: { '{date}': endShort },
-                        }
-                        : {
-                            template: 'After the {amount} in payments you added.',
-                            vars: { '{amount}': formatMoney(result.dueCounted, symbol) },
-                        },
+                beforeBills: result.beforeBills,
+                shortfallCause: result.kind === 'shortfall'
+                    ? result.dueCounted > 0 ? 'bills' : 'protected_money'
+                    : null,
                 kind: result.kind,
                 shortBy: result.shortBy,
                 ticks: result.days > 0
@@ -279,11 +283,12 @@ export function usePlanWeek(
                 checkedInToday: isToday(lastCheckInAt),
                 // Today counts even when the week read failed or lagged.
                 checkInDaysThisWeek: Math.max(checkInDays, isToday(lastCheckInAt) ? 1 : 0),
-            });
+            } });
         } catch {
-            // A failed load must not put a broken card on the dashboard.
+            // A known plan failure withholds its allowance; an unknown lookup leaves
+            // non-plan accounts on their existing dashboard figure.
             if (gen !== genRef.current) return;
-            setState({ ...IDLE, status: 'error' });
+            setSnapshot({ userId, state: { ...IDLE, status: 'error', isPlanAccount } });
         }
     }, [userId]);
 
@@ -291,7 +296,7 @@ export function usePlanWeek(
         void load();
         return () => { genRef.current += 1; };
         // refreshToken: the dashboard hands us its freshly fetched payload, so a
-        // spend logged through the card's own "+" is reflected without a remount.
+        // logged spend or balance check-in is reflected without a remount.
     }, [load, refreshToken]);
 
     // Coming back from the background is the other moment the number can be

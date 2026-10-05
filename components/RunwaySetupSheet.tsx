@@ -4,6 +4,8 @@ import { fetchBillSchedule } from '../lib/billScheduleStore';
 import { reserveBills, type BillSchedule } from '../lib/billReserves';
 import { nextFundingDate } from '../lib/plannedCashflows';
 import { deriveLiquidCash } from '../lib/safeToSpend';
+import { resolveWalletKnown } from '../lib/safeToSpendInputs';
+import { manualWalletFromProfile } from '../lib/walletMath';
 import { formatMoneyAnyCurrency } from '../constants/Currencies';
 // components/RunwaySetupSheet.tsx
 //
@@ -113,7 +115,14 @@ export default function RunwaySetupSheet({ visible, onClose, onSubmit }: Props) 
                 if (profile.error || accounts.error) throw profile.error || accounts.error;
                 if (cancelled) return;
                 setSchedule(bills);
-                const balance = deriveLiquidCash({ profile: profile.data, cashAccounts: (accounts.data ?? []).filter(a => !a.is_hidden), homeCurrency: currencyCode });
+                // A never-set wallet the biller took negative is unknown, not a known
+                // negative balance: same probe the dashboard uses (one query, only when wallet <= 0).
+                const walletKnown = await resolveWalletKnown(supabase, user.id, {
+                    walletBalance: manualWalletFromProfile(profile.data),
+                    transactions: null,
+                });
+                if (cancelled) return;
+                const balance = deriveLiquidCash({ profile: profile.data, cashAccounts: (accounts.data ?? []).filter(a => !a.is_hidden), homeCurrency: currencyCode, walletKnown });
                 if (balance != null && balance > 0) setAmountText(previous => previous || String(balance));
                 const funding = nextFundingDate(bills.planned, currencyCode);
                 if (funding && !editedDate.current) {
@@ -126,7 +135,7 @@ export default function RunwaySetupSheet({ visible, onClose, onSubmit }: Props) 
         return () => { cancelled = true; };
     }, [visible, user, currencyCode]);
 
-    const amount = useMemo(() => parseMoneyInput(amountText), [amountText]);
+    const amount = useMemo(() => parseMoneyInput(amountText, currencyCode), [amountText, currencyCode]);
 
     const handleChip = useCallback((next: RunwayQuickChip) => {
         editedDate.current = true;

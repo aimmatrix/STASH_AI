@@ -41,6 +41,8 @@ jest.mock('expo-application', () => ({
 }));
 
 import { invokeAuthedFunction } from '../lib/functionAuth';
+import { localDayKey } from '../lib/localDay';
+import { readPlansContext, readPurchaseContext } from '../supabase/functions/_shared/purchaseCheck';
 import {
     ATLAS_CLIENT_CAPS,
     WHISPER_CLIENT_CAPS,
@@ -175,7 +177,7 @@ describe('atlas_chat request', () => {
         }
         expect(ATLAS_CLIENT_CAPS).toEqual(expect.arrayContaining([
             'proposal.log_transactions', 'proposal.delete_transaction', 'proposal.edit_transaction',
-            'proposal.set_category_budget', 'affordability_result.v1',
+            'proposal.set_category_budget', 'proposal.plan_day', 'affordability_result.v1',
         ]));
         // Internal-only kinds are never declared.
         expect(ATLAS_CLIENT_CAPS).not.toContain('proposal.set_balance');
@@ -235,6 +237,98 @@ describe('atlas_chat payload carries no style flag (the choice lives in profiles
         await getAtlasResponse([], CONTEXT, 'roast me', 'atlas', { roastMode: true, roastLevel: 3 });
         expect(atlasChatBody().roast_mode).toBe(true);
         expect(atlasChatBody().roast_level).toBe(3);
+    });
+});
+
+describe('atlas_chat context: safe-to-spend plans', () => {
+    const PLAN_KEYS = ['planned_days', 'plan_room_today', 'usual_daily', 'comeback', 'plans_supported'];
+    const withPlans = {
+        ...CONTEXT,
+        planned_days: [{ date: '2026-10-03', label: 'Night out', amount: 30 }, { date: '2026-10-09', label: null, amount: 45.5 }],
+        plan_room_today: 75,
+        usual_daily: 10,
+        comeback: { day: 3, of: 13, kept: 2, daily_amount: 8.85 },
+        plans_supported: true,
+    } as unknown as AtlasFinancialContext;
+
+    async function contextJSONFor(context: AtlasFinancialContext, opts?: { voiceCall?: boolean }) {
+        invokeMock.mockResolvedValue(reply({ type: 'chat', text_reply: 'Hi' }));
+        await getAtlasResponse([], context, "I'm going out tonight", 'atlas', opts);
+        return atlasChatBody().contextJSON as string;
+    }
+
+    it('declares the plan_day cap, so the server may offer the card', () => {
+        expect(ATLAS_CLIENT_CAPS).toContain('proposal.plan_day');
+    });
+
+    it('sends every field the app knows, as plain numbers, and the server reads them back exactly', async () => {
+        const json = await contextJSONFor(withPlans);
+        const sent = JSON.parse(json);
+        expect(sent.planned_days).toEqual([
+            { date: '2026-10-03', label: 'Night out', amount: 30 },
+            { date: '2026-10-09', label: null, amount: 45.5 },
+        ]);
+        expect(sent).toMatchObject({ plan_room_today: 75, usual_daily: 10, plans_supported: true, comeback: { day: 3, of: 13, kept: 2, daily_amount: 8.85 } });
+        expect(readPlansContext(json)).toEqual({
+            planned_days: [
+                { date: '2026-10-03', label: 'Night out', amount: 30 },
+                { date: '2026-10-09', label: null, amount: 45.5 },
+            ],
+            plan_room_today: 75,
+            usual_daily: 10,
+            comeback: { day: 3, of: 13, kept: 2, daily_amount: 8.85 },
+            plans_supported: true,
+        });
+    });
+
+    it('sends the USER\'s local calendar day as current_date, and the server reads it as that day', async () => {
+        const json = await contextJSONFor(withPlans);
+        expect(readPurchaseContext(json).today).toBe(localDayKey(new Date()));
+    });
+
+    it('leaves every field OUT when the app does not know it: never 0, false or []', async () => {
+        const sent = JSON.parse(await contextJSONFor(CONTEXT));
+        for (const key of PLAN_KEYS) expect(sent).not.toHaveProperty(key);
+        // The server then has nothing to render: an old payload's prompt is unchanged.
+        expect(readPlansContext(JSON.stringify(sent))).toBeNull();
+    });
+
+    it('an unsupported user sends plans_supported:false and nothing it cannot stand behind', async () => {
+        const sent = JSON.parse(await contextJSONFor({ ...CONTEXT, plans_supported: false } as unknown as AtlasFinancialContext));
+        expect(sent.plans_supported).toBe(false);
+        for (const key of PLAN_KEYS.filter((k) => k !== 'plans_supported')) expect(sent).not.toHaveProperty(key);
+    });
+
+    it('drops a comeback the server would refuse, and a planned day with no real amount', async () => {
+        const bad = {
+            ...CONTEXT,
+            planned_days: [
+                { date: '2026-10-03', label: 'ok', amount: 20 },
+                { date: '2026-10-04', label: 'zero', amount: 0 },
+                { date: '2026-10-05', label: 'nan', amount: Number.NaN },
+                { label: 'no date', amount: 10 },
+            ],
+            comeback: { day: 5, of: 3, kept: 0 },
+        } as unknown as AtlasFinancialContext;
+        const sent = JSON.parse(await contextJSONFor(bad));
+        expect(sent.planned_days).toEqual([{ date: '2026-10-03', label: 'ok', amount: 20 }]);
+        expect(sent).not.toHaveProperty('comeback');
+        for (const comeback of [{ day: 0, of: 3, kept: 0 }, { day: 2, of: 3, kept: 3 }, { day: 1.5, of: 3, kept: 0 }, { day: 1, of: 3, kept: -1 }]) {
+            expect(JSON.parse(await contextJSONFor({ ...CONTEXT, comeback } as unknown as AtlasFinancialContext))).not.toHaveProperty('comeback');
+        }
+    });
+
+    it('rounds money to the currency\'s decimals (OMR keeps the baisa)', async () => {
+        const omr = { ...CONTEXT, currency_code: 'OMR', plan_room_today: 12.3456, usual_daily: 1.23449, planned_days: [{ date: '2026-10-03', label: null, amount: 4.5678 }] } as unknown as AtlasFinancialContext;
+        const sent = JSON.parse(await contextJSONFor(omr));
+        expect(sent).toMatchObject({ plan_room_today: 12.346, usual_daily: 1.234 });
+        expect(sent.planned_days[0].amount).toBe(4.568);
+    });
+
+    it('text and voice send the same plan fields for the same context', async () => {
+        const text = JSON.parse(await contextJSONFor(withPlans));
+        const voice = JSON.parse(await contextJSONFor(withPlans, { voiceCall: true }));
+        for (const key of PLAN_KEYS) expect(voice[key]).toEqual(text[key]);
     });
 });
 

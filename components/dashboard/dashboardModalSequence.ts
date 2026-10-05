@@ -51,6 +51,8 @@ export interface DashboardModalBlockingState {
      * the flags above.
      */
     notifPromptPending?: boolean;
+    /** The expired weekly plan's end-date sheet. */
+    planDateSheetVisible?: boolean;
 }
 
 /** True when any blocking overlay can capture focus above the dashboard. */
@@ -69,7 +71,8 @@ export function hasBlockingDashboardModal(state: DashboardModalBlockingState): b
         state.roastPromptVisible === true ||
         state.bankNamePromptVisible === true ||
         state.giveawayCardVisible === true ||
-        state.coachPromptVisible === true
+        state.coachPromptVisible === true ||
+        state.planDateSheetVisible === true
     );
 }
 

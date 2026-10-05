@@ -62,6 +62,7 @@ import { t, tf } from '../ui/format';
 import { FIELD_ICON, planStyles as p } from '../ui/planStyles';
 
 import { capturePendingReferralCode, getPendingReferralCode } from '../../../../lib/referral';
+import { isWebAuditCode, setPendingWebAuditCode } from '../../../../lib/webAudit';
 
 /** Long enough for the keyboard's frame change to resize the body first. */
 const KEYBOARD_SETTLE_MS = Platform.OS === 'ios' ? 280 : 120;
@@ -101,9 +102,12 @@ export interface SavePlanScreenProps {
     onSaveDirect: () => void;
     /**
      * Called immediately before any sign-up call. Drops an anonymous session
-     * left behind by the statement scan.
+     * left behind by the statement scan, and persists the draft once. `creatorCode`
+     * is what the code field holds AFTER sign-up captured it ('' when it was
+     * claimed as a website or referral code): handed over, not read back from
+     * the flow's state, which has not re-rendered with it yet.
      */
-    onBeforeAuth: () => Promise<void>;
+    onBeforeAuth: (outcome: { creatorCode: string }) => Promise<void>;
     onBack: () => void;
     onViewPlan: () => void;
     onLogIn: () => void;
@@ -171,8 +175,19 @@ export function SavePlanScreen({
     };
 
     /**
-     * One field, two kinds of code. Neither can be checked while signed out, so
-     * the typed string is tried BOTH ways and whichever one claims it wins:
+     * One field, three kinds of code. None can be checked while signed out, so
+     * the typed string is sorted by shape and held until there is an account:
+     *
+     *  · A website money-check code (10 characters from the audit alphabet,
+     *    lib/webAudit.ts) is tested FIRST. The referral pattern below accepts
+     *    6-16 characters of the very same alphabet, so it would swallow one;
+     *    this shape is what tells them apart (referral codes are 8 long, and
+     *    creator codes are never issued as exactly 10 of these characters). It
+     *    becomes the pending audit, the field is cleared, and it never reaches
+     *    the referral or creator paths. After sign-up the dashboard opens the
+     *    audit in Money Scan.
+     *
+     * Everything else is tried BOTH ways and whichever one claims it wins:
      *
      *  · capturePendingReferralCode stores it only if it matches the invite
      *    alphabet (6-16 chars, no 0/1/I/L/O). Anything else is a silent no-op.
@@ -185,10 +200,22 @@ export function SavePlanScreen({
      * typed a friend's invite never meets a creator offer gate they did not ask
      * for. The two alphabets overlap in principle; in practice creator codes
      * are short or carry 0/1, so they fall through to the creator side.
+     *
+     * Returns what the code field holds once the code has been sorted (the
+     * caller passes it on to onBeforeAuth), or null when the code was refused.
      */
-    const captureCode = async (): Promise<boolean> => {
+    const captureCode = async (): Promise<{ creatorCode: string } | null> => {
         const typed = code.trim().toUpperCase();
-        if (!typed) return true;
+        if (!typed) return { creatorCode: code };
+        if (isWebAuditCode(typed)) {
+            setCodeError(null);
+            // A storage failure must not stop sign-up; the audit can be re-entered.
+            if (await setPendingWebAuditCode(typed)) {
+                try { Analytics.webAudit({ stage: 'captured', via: 'typed' }); } catch { /* best-effort */ }
+            }
+            onChangeCode?.('');
+            return { creatorCode: '' };
+        }
         if (typed.length < 4) {
             // The error lives inside the drawer, so a refusal has to open it
             // and bring it into view — otherwise sign-up just silently does
@@ -196,14 +223,17 @@ export function SavePlanScreen({
             setShowCode(true);
             setCodeError('Codes are at least 4 characters. Check it, or leave it blank to continue.');
             reveal(codeY)();
-            return false;
+            return null;
         }
         setCodeError(null);
         // A typed code always wins over an earlier deep link: the user just
         // told us explicitly whose invite this is.
         await capturePendingReferralCode(typed, 'typed'); // records referral_code_entered
-        if (await getPendingReferralCode() === typed) onChangeCode?.('');
-        return true;
+        if (await getPendingReferralCode() === typed) {
+            onChangeCode?.('');
+            return { creatorCode: '' };
+        }
+        return { creatorCode: code };
     };
 
     const handleSocial = async (provider: 'apple' | 'google') => {
@@ -213,9 +243,10 @@ export function SavePlanScreen({
         setBusy(provider);
         setFailedProvider(provider);
         try {
-            if (!await captureCode()) return;
+            const captured = await captureCode();
+            if (!captured) return;
             try { Analytics.signupMethodSelected({ method: provider }); } catch { /* best-effort */ }
-            await onBeforeAuth();
+            await onBeforeAuth(captured);
             const { error: socialError } = provider === 'apple'
                 ? await signInWithApple()
                 : await signInWithGoogle();
@@ -237,9 +268,10 @@ export function SavePlanScreen({
         setError(null);
         setBusy('email');
         try {
-            if (!await captureCode()) return;
+            const captured = await captureCode();
+            if (!captured) return;
             try { Analytics.signupMethodSelected({ method: 'email' }); } catch { /* best-effort */ }
-            await onBeforeAuth();
+            await onBeforeAuth(captured);
             const { error: signUpError } = await signUp(email.trim(), password);
             if (signUpError) {
                 setError(friendlySignUpError(signUpError.message || ''));
@@ -338,7 +370,7 @@ export function SavePlanScreen({
                 </Pressable>
             )}
             {showCode ? (
-                <Text style={p.label}>From a friend, or a creator code for a free month of Pro.</Text>
+                <Text style={p.label}>From a friend, a creator, or your stashai.co.uk money check.</Text>
             ) : null}
             {codeError ? <AuthError message={t(codeError)} /> : null}
         </View>
@@ -406,7 +438,7 @@ export function SavePlanScreen({
                                 )}
                             </Text>
                         ) : (
-                            <Text style={p.body16}>Create an account to keep it. Then try Pro free for 7 days.</Text>
+                            <Text style={p.body16}>Create an account to keep your plan.</Text>
                         )}
                     </View>
 

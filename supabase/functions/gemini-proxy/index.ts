@@ -25,6 +25,19 @@ import {
     type FreeTryConsumeOutcome,
     type NearbyFreeTryLedger,
 } from '../_shared/nearbyFreeTry.ts';
+import {
+    auditFactsDataBlock,
+    auditFactsTaskBlock,
+    classifyFreeAuditBegin,
+    FREE_AUDIT_PENDING_STALE_SECS,
+    freeAuditNeedsLimiter,
+    freeAuditSavedAt,
+    persistFreeAudit,
+    readFreeAuditSavedAt,
+    sanitizeAuditFacts,
+    validateAuditReplyDetailed,
+    type FreeAuditBeginOutcome,
+} from '../_shared/auditFacts.ts';
 import { budgetMealsFallbackText, executeBudgetMeals } from './budgetMeals.ts';
 import { buildRegionTaxKnowledgeContext, REGION_TAX_KNOWLEDGE } from '../_shared/regionTaxKnowledge.ts';
 import {
@@ -115,6 +128,14 @@ const OTHER_ACTION_BUDGET = { attemptMs: 25_000, totalMs: 45_000 } as const;
 /** group_chat's client-built goal context and transcript are data; neither needs more than this. */
 const GROUP_CONTEXT_MAX_CHARS = 20_000;
 const GROUP_TRANSCRIPT_MAX_CHARS = 12_000;
+/**
+ * Attempts at the ONE free audit per account per day that reach generation (a
+ * refunded failure counts, that is the point: it bounds a loop of model calls).
+ * The old 3 per 30 days locked a user out for a month after three model hiccups.
+ */
+const FREE_AUDIT_ATTEMPTS_PER_DAY = 6;
+/** A free audit is the user's ONE, stored for good: fewer than this many model insights that survive validation is a failure (refund + 502), never a stored thin audit. Pro keeps the fallback. */
+const FREE_AUDIT_MIN_MODEL_INSIGHTS = 2;
 /** ai_insights sends slim transactions, newest first; the audit never needs more than this many. */
 const AI_INSIGHTS_MAX_TRANSACTIONS = 400;
 /** A malformed Atlas reply is regenerated only when at least this much of the budget is left. */
@@ -469,6 +490,17 @@ Deno.serve(async (req: Request) => {
     // screenshot scan. A scan that throws or reads no transactions hands it
     // back (same best-effort, idempotent contract as refundAtlasMessage).
     let refundFreeScan: (() => Promise<void>) | null = null;
+    // Set once consume_free_try has SPENT a non-Pro user's one lifetime
+    // Strategic Audit (AUDIT_FREE_TRY_ACTION). A provider throw, a reply that
+    // does not parse, or an audit with nothing from the model in it hands it
+    // back AND deletes the pending free_audit_results row, in one transaction
+    // (abort_free_audit; same best-effort, idempotent contract as
+    // refundFreeScan). Never set for a Pro user.
+    let refundFreeAudit: (() => Promise<void>) | null = null;
+    // Set together with refundFreeAudit: stores the validated reply as the user's
+    // durable ONE audit (free_audit_results, status 'done') so a lost response
+    // can be replayed instead of stranding the spent try. Never set for Pro.
+    let settleFreeAuditDone: ((reply: unknown) => Promise<Record<string, unknown> | null>) | null = null;
     // A free user's one lifetime Atlas Nearby search (_shared/nearbyFreeTry.ts).
     // 'held' once consume_free_try has spent it in this request; settled when
     // the reply is known (kept for a venues card, handed back otherwise, and
@@ -640,6 +672,177 @@ Deno.serve(async (req: Request) => {
                     await refundFreeScan();
                     return loopLimited;
                 }
+            }
+        } else if (action === 'ai_insights') {
+            // Strategic Audit: Pro, plus ONE lifetime free audit per account
+            // (owner decision 2026-09-29). A replay (replay_free_audit) is answered
+            // for everyone first; then Pro is decided, and a Pro user never spends,
+            // begins, finishes or aborts anything. A free user without
+            // use_free_audit:true gets the same 402 as before (old builds never
+            // send it). With it, begin_free_audit (one transaction) reads the
+            // durable record, and spends the try through consume_free_try only
+            // when there is none. Fails CLOSED: an RPC error, a missing function
+            // (migration not applied) or an unknown outcome is a 503, never a
+            // free Pro call. ai_insights stays in PRO_ACTIONS.
+            // The one place free_audit_results is read: the replay below and the
+            // pre-begin peek both use it. Throws on a read error (callers fail closed).
+            const readFreeAuditRow = async (): Promise<{ status?: unknown; result?: unknown; updated_at?: unknown } | null> => {
+                const { data, error } = await authContext.serviceClient
+                    .from('free_audit_results')
+                    .select('status, result, updated_at')
+                    .eq('user_id', authContext.user.id)
+                    .maybeSingle();
+                if (error) throw new Error(error.message);
+                return data ?? null;
+            };
+            // Replay (a reinstall lost the local copy): hand back the stored audit if
+            // there is one. Answered for EVERYONE, before the Pro decision, so a
+            // replay call can never fall through to the legacy prompt and invent an
+            // audit (a Pro account whose app has not caught up yet sends it too).
+            // Never spends a try, never calls the model. A Pro account only ever gets a
+            // finished row back; anything else is a 404 the client reads as "nothing to restore".
+            if (payload?.replay_free_audit === true) {
+                let replayRow: { status?: unknown; result?: unknown; updated_at?: unknown } | null = null;
+                try {
+                    replayRow = await readFreeAuditRow();
+                } catch (e) {
+                    console.error('[gemini-proxy] free_audit_results replay read failed (fail-closed)', {
+                        userId: authContext.user.id,
+                        message: e instanceof Error ? e.message : String(e),
+                    });
+                    return json({ error: 'quota_check_unavailable' }, 503, req);
+                }
+                if (replayRow?.status === 'done' && replayRow.result && typeof replayRow.result === 'object') {
+                    return json({
+                        result: JSON.stringify(replayRow.result),
+                        free_audit_replayed: true,
+                        free_audit_saved_at: freeAuditSavedAt(replayRow.updated_at),
+                    }, 200, req);
+                }
+                // Reserved but never finished (the request died after the reservation
+                // committed): the try is spent and the words never arrived. Reported
+                // distinctly so the app offers "Finish my free audit" (a use_free_audit
+                // call, which resumes a stale reservation WITHOUT spending again) instead
+                // of the upgrade card. stale = the same window a use_free_audit call uses
+                // to take a reservation over; fresh means another request is still writing it.
+                // Only for a free account: a Pro account has nothing to finish.
+                if (replayRow?.status === 'pending' && !(await reconcileProEntitlement(authContext.serviceClient, authContext.user.id))) {
+                    const touched = typeof replayRow.updated_at === 'string' ? Date.parse(replayRow.updated_at) : NaN;
+                    const stale = !Number.isFinite(touched) || Date.now() - touched > FREE_AUDIT_PENDING_STALE_SECS * 1000;
+                    return json({ error: 'free_audit_pending', stale }, 409, req);
+                }
+                return json({ error: 'free_audit_not_found' }, 404, req);
+            }
+            const auditIsPro = await reconcileProEntitlement(authContext.serviceClient, authContext.user.id);
+            if (!auditIsPro) {
+                if (payload?.use_free_audit !== true) {
+                    return json({ error: 'Pro subscription required', code: 'pro_required' }, 402, req);
+                }
+                // The one free audit is only ever spent on the facts-based audit
+                // (client-computed score, model writes words only), never on the
+                // legacy LLM-scored prompt. Checked BEFORE the try is consumed.
+                if (!sanitizeAuditFacts(payload.facts)) {
+                    return json({ error: 'invalid_audit_facts' }, 400, req);
+                }
+                // Bounds the refund-on-nothing loop (a model that keeps returning
+                // nothing usable), checked BEFORE begin_free_audit so a refused request
+                // spends nothing: no try consumed, no reservation, nothing to abort (the
+                // old order spent first and then answered 402 free_audit_used, locking
+                // the account out with no audit). Only a request that would START or
+                // RESUME generation counts: peek the durable row first, so a replay (a
+                // finished audit) and a double tap (a fresh reservation, 409 in_progress)
+                // never burn a slot and can never be limited.
+                let peekRow: { status?: unknown; updated_at?: unknown } | null = null;
+                try {
+                    peekRow = await readFreeAuditRow();
+                } catch (e) {
+                    console.error('[gemini-proxy] free_audit_results peek failed (fail-closed)', {
+                        userId: authContext.user.id,
+                        message: e instanceof Error ? e.message : String(e),
+                    });
+                    return json({ error: 'quota_check_unavailable' }, 503, req);
+                }
+                if (freeAuditNeedsLimiter(peekRow, FREE_AUDIT_PENDING_STALE_SECS)) {
+                    const auditLoopLimited = await assertUserRateLimit(
+                        authContext.serviceClient,
+                        authContext.user.id,
+                        [{ bucket: 'ai:audit:free:day', limit: FREE_AUDIT_ATTEMPTS_PER_DAY, windowSecs: 24 * 3600 }],
+                        getCorsHeaders(req),
+                    );
+                    if (auditLoopLimited) {
+                        // 429: over the cap. The try is intact and no reservation exists, so the
+                        // app shows "try again later" and keeps the free audit on offer.
+                        if (auditLoopLimited.status === 429) return json({ error: 'free_audit_rate_limited' }, 429, req);
+                        // The limiter itself is unavailable (503): transient, nothing was spent.
+                        return auditLoopLimited;
+                    }
+                }
+                let auditBegin: FreeAuditBeginOutcome;
+                let storedAudit: unknown = null;
+                try {
+                    const { data, error } = await authContext.serviceClient
+                        .rpc('begin_free_audit', { p_user_id: authContext.user.id, p_stale_secs: FREE_AUDIT_PENDING_STALE_SECS });
+                    const begin = classifyFreeAuditBegin({ error, data });
+                    auditBegin = begin.outcome;
+                    storedAudit = begin.result;
+                    if (auditBegin === 'unavailable') {
+                        console.error('[gemini-proxy] begin_free_audit failed (fail-closed)', {
+                            userId: authContext.user.id,
+                            message: error?.message ?? 'no row',
+                        });
+                    }
+                } catch (e) {
+                    console.error('[gemini-proxy] begin_free_audit threw (fail-closed)', {
+                        userId: authContext.user.id,
+                        message: e instanceof Error ? e.message : String(e),
+                    });
+                    auditBegin = 'unavailable';
+                }
+                if (auditBegin === 'unavailable') return json({ error: 'quota_check_unavailable' }, 503, req);
+                // Spent earlier and never recorded (legacy / manual): nothing to replay.
+                if (auditBegin === 'used') return json({ error: 'free_audit_used', code: 'pro_required' }, 402, req);
+                // Another request is writing it right now: the client says "still working".
+                if (auditBegin === 'in_progress') return json({ error: 'free_audit_in_progress' }, 409, req);
+                // Already written: the same audit again, the try is never spent twice.
+                if (auditBegin === 'replay') {
+                    return json({
+                        result: JSON.stringify(storedAudit),
+                        free_audit_replayed: true,
+                        // The original completion time, so a restored audit is not dated today.
+                        free_audit_saved_at: await readFreeAuditSavedAt(authContext.serviceClient, authContext.user.id),
+                    }, 200, req);
+                }
+                // 'started' (try just spent) or 'resumed' (an abandoned reservation
+                // taken over: the try was spent already). Either way generation
+                // follows; failure hands the try back and deletes the reservation.
+                let auditRefunded = false;
+                refundFreeAudit = async () => {
+                    if (auditRefunded) return;
+                    auditRefunded = true;
+                    // Never throws: a failed refund must not turn a reply into a 500.
+                    try {
+                        const { error: e } = await authContext.serviceClient
+                            .rpc('abort_free_audit', { p_user_id: authContext.user.id });
+                        if (e) console.warn('[gemini-proxy] abort_free_audit failed', e.message);
+                    } catch (e) {
+                        console.warn('[gemini-proxy] abort_free_audit threw', e instanceof Error ? e.message : String(e));
+                    }
+                };
+                settleFreeAuditDone = async (reply: unknown): Promise<Record<string, unknown> | null> => {
+                    // The reply is already validated. Returns the STORED audit (what
+                    // finish_free_audit returns: this reply, or the FIRST audit when the
+                    // row was already 'done') ONLY once the durable row is confirmed
+                    // 'done', else null; the caller must not hand the audit to the user otherwise (a reply the ledger never learnt of
+                    // would leave a 'pending' row: try spent, nothing shown, nothing
+                    // stored). One retry, since finish_free_audit is idempotent (a
+                    // done row is a no-op success), so a retry after a lost response
+                    // for a write that did commit is safe. Never throws.
+                    return persistFreeAudit(
+                        () => authContext.serviceClient
+                            .rpc('finish_free_audit', { p_user_id: authContext.user.id, p_result: reply }),
+                        (attempt, message) => console.warn('[gemini-proxy] finish_free_audit failed', { attempt, message }),
+                    );
+                };
             }
         } else if (PRO_ACTIONS.has(action)) {
             if (!(await reconcileProEntitlement(authContext.serviceClient, authContext.user.id))) {
@@ -2318,7 +2521,122 @@ ${personaCore({
 
             // ── AI Insights → Strategic Audit (scored audit + insight cards) ──
             case 'ai_insights': {
+                // getProfileCoachLevel (not the raw intensity): 'roast' is Solon-only, so every
+                // report surface reads the mapped level.
                 const insightsCoachIntensity = await getProfileCoachLevel();
+                // One block for both prompts below (the coach-intensity surface guard counts call sites).
+                const insightsCoachBlock = coachIntensityBlock(insightsCoachIntensity, 'report');
+
+                // Facts-based audit (2026-09-29): the client computes every figure
+                // and the 0-100 score, sends them as payload.facts, and the model
+                // only writes the words. sanitizeAuditFacts returns null for
+                // anything that is not a valid version-1 object, and that (every
+                // build before this one) keeps the transactions prompt below
+                // untouched.
+                const auditFacts = sanitizeAuditFacts(payload.facts);
+                if (auditFacts) {
+                    const factsCurrencyCode = auditFacts.currency;
+                    const factsCurrencySymbol = formatAuditMoney(0, factsCurrencyCode).replace(/[\d.,\s]/g, '') || factsCurrencyCode;
+                    const factsRegionCode = await getProfileRegionCode();
+                    const factsPrompt = `${await languageDirectiveForUser()}
+${personaIdentity('atlas')} For this task you are writing a zero-fluff strategic audit of the user's last ${auditFacts.periodDays} days from figures that were already computed in code.
+
+${personaCore({
+                        persona: 'atlas',
+                        regionCode: factsRegionCode,
+                        currencySymbol: factsCurrencySymbol,
+                        dataBlockName: 'DATA',
+                    })}
+
+DATA
+- Currency: ${factsCurrencyCode} (symbol "${factsCurrencySymbol}")
+- Facts (JSON): ${auditFactsDataBlock(auditFacts)}
+
+${auditFactsTaskBlock(auditFacts, formatAuditMoney(420, factsCurrencyCode))}${insightsCoachBlock}`;
+
+                    const factsRes = await runModel(
+                        modelFor('hard', Deno.env),
+                        {
+                            generationConfig: {
+                                temperature: 0.2,
+                                maxOutputTokens: 8192,
+                                responseMimeType: 'application/json',
+                            },
+                        },
+                        (model) => model.generateContent(factsPrompt),
+                        { promptChars: factsPrompt.length, policy: otherActionPolicy() },
+                    );
+                    const factsText = factsRes.response.text().replace(/```json?\s*/g, '').replace(/```/g, '').trim();
+                    let factsParsed: unknown = null;
+                    try {
+                        factsParsed = JSON.parse(factsText);
+                    } catch {
+                        const open = factsText.indexOf('{');
+                        const close = factsText.lastIndexOf('}');
+                        if (open !== -1 && close > open) {
+                            try { factsParsed = JSON.parse(factsText.slice(open, close + 1)); } catch { /* handled below */ }
+                        }
+                    }
+                    // No insights array = nothing usable came back. Throwing goes to
+                    // the catch, which hands a free user's try back (refundFreeAudit).
+                    if (!factsParsed || typeof factsParsed !== 'object' || !Array.isArray((factsParsed as { insights?: unknown }).insights)) {
+                        throw new Error('ai_insights reply was not a parseable audit');
+                    }
+                    // Score and grade are the client's; a figure not in the facts drops
+                    // its insight; an audit with nothing from the model in it still gets
+                    // one true insight built from the facts. The reply keeps the same
+                    // {score, grade, headline, insights} envelope the client parses.
+                    const audit = validateAuditReplyDetailed(
+                        factsParsed,
+                        auditFacts,
+                        (n: number) => formatAuditMoney(n, factsCurrencyCode),
+                    );
+                    if (audit.dropped > 0) {
+                        console.warn('[gemini-proxy] ai_insights dropped insights quoting figures not in the facts', {
+                            dropped: audit.dropped,
+                            usedFallback: audit.usedFallback,
+                        });
+                    }
+                    // Nothing (or only one insight) from the model survived validation. A
+                    // Pro user still gets the true, deterministic fallback. A FREE user must
+                    // not: a synthetic or one-card audit would be saved as their ONE audit for
+                    // good, so it is a failure (try handed back, reservation deleted) and the
+                    // app shows "Try again", saving nothing.
+                    if ((audit.usedFallback || audit.modelInsights < FREE_AUDIT_MIN_MODEL_INSIGHTS) && refundFreeAudit) {
+                        await refundFreeAudit();
+                        refundFreeAudit = null;
+                        settleFreeAuditDone = null;
+                        return json({ error: 'audit_generation_failed' }, 502, req);
+                    }
+                    if (settleFreeAuditDone) {
+                        const stored = await settleFreeAuditDone(audit.reply);
+                        settleFreeAuditDone = null;
+                        if (!stored) {
+                            // Storing it failed twice: never return a success the record
+                            // does not back. Abort (refund + delete the pending row, one
+                            // transaction; a no-op if the write did commit after all, so a
+                            // stored audit is never refunded) and answer 503, which the app
+                            // shows as "Try again" with nothing saved or marked spent. If the
+                            // abort ALSO fails the reservation stays 'pending' and the try
+                            // spent: replay_free_audit then reports 409 free_audit_pending and
+                            // the app offers "Finish my free audit" (use_free_audit resumes a
+                            // stale reservation without spending again).
+                            if (refundFreeAudit) await refundFreeAudit();
+                            refundFreeAudit = null;
+                            return json({ error: 'free_audit_not_saved' }, 503, req);
+                        }
+                        // Settled: the catch below must never refund a stored audit.
+                        refundFreeAudit = null;
+                        // The words the record holds, never this request's own: on a retry
+                        // after a lost response they can differ, and the user must see what
+                        // a replay would show.
+                        result = JSON.stringify(stored);
+                        break;
+                    }
+                    result = JSON.stringify(audit.reply);
+                    break;
+                }
+
                 const { transactions, currentBalance, currencyCode: rawInsightsCurrency } = payload;
                 const insightsCurrency = await resolveCurrency(undefined, rawInsightsCurrency);
                 const aiCurrency = insightsCurrency.code;
@@ -2368,7 +2686,7 @@ RULES
 - score: reward positive cashflow, savings, low discretionary leakage; penalise overspend vs balance, fee/subscription bloat, volatility.
 - Order insights by importance: risks first, then watch, then good. Include at least one "good" if anything is going well.
 - Every "metric" MUST be a number from the data${aiCurrency ? `, formatted with the ${aiCurrency} symbol where it's money` : ''}. Never invent figures.
-- Keep all text in the user's language; keep currency symbols/amounts as-is.${coachIntensityBlock(insightsCoachIntensity, 'report')}`;
+- Keep all text in the user's language; keep currency symbols/amounts as-is.${insightsCoachBlock}`;
 
                 const insightsRes = await runModel(
                     modelFor('hard', Deno.env),
@@ -3813,6 +4131,10 @@ RULES
         // Same for a spent free screenshot scan (provider throw, timeout).
         if (refundFreeScan) {
             try { await refundFreeScan(); } catch { /* already logged */ }
+        }
+        // And a free Strategic Audit: the provider threw or the reply did not parse.
+        if (refundFreeAudit) {
+            try { await refundFreeAudit(); } catch { /* already logged */ }
         }
         // And a nearby free try held by this request: the user got no reply.
         if (freeNearby.ledger === 'held' && freeNearby.refund) {

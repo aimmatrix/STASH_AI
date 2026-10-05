@@ -12,15 +12,16 @@ import { isSolonCallMounted } from '@/lib/solonCallRoute';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, Image, Linking, Modal, Platform, View } from 'react-native';
-import { UsernameForm } from '../components/UsernameGate';
+import { ActivityIndicator, AppState, Image, Linking, Platform, View } from 'react-native';
 import { UsernamePromptHost } from '../components/UsernamePromptHost';
 import { InvitesBanner } from '../components/InvitesBanner';
 import { GoalInviteCard } from '../components/GoalInviteCard';
 import { presentGoalInviteCard } from '../lib/goalInviteStore';
 import { PENDING_INVITE_KEY } from './join-goal/[code]';
 import { PENDING_CHALLENGE_INVITE_KEY } from './join-challenge/[code]';
+import { PENDING_SPLIT_INVITE_KEY } from './join-split/[code]';
 import { parseInviteUrl } from '../lib/inviteLinks';
+import { getPendingWebAuditCode, parseWebAuditUrl, setPendingWebAuditCode } from '../lib/webAudit';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import 'react-native-reanimated';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -39,12 +40,15 @@ import {
 } from '../lib/quickSubscriptionEvents';
 
 import { NewBadgeModal } from '../components/achievements/NewBadgeModal';
-import { ProWelcomeHost } from '../components/pro/ProWelcomeHost';
+import { LaunchTakeovers } from '../components/UsernameGateHost';
+import { PendingReferralRedemptionHost } from '../components/referral/PendingReferralRedemptionHost';
 import { AnimatedSplashScreen, SPLASH_QUICK_MS, SPLASH_TOTAL_MS } from '../components/AnimatedSplashScreen';
 import { markFullSplashSeen, readSplashMode } from '../lib/splashPrefs';
 import { ExpenseLoggedToast } from '../components/ExpenseLoggedToast';
 import { BiometricVault, useVaultUnlocked } from '../components/BiometricVault';
 import { QuickExpenseModal } from '../components/QuickExpenseModal';
+import { PlanDaySheet } from '../components/PlanDaySheet';
+import { ComebackSheet } from '../components/ComebackSheet';
 import { BalanceCheckInModal } from '../components/BalanceCheckInModal';
 import { QuickSubscriptionModal } from '../components/QuickSubscriptionModal';
 import { RoundupToast } from '../components/RoundupToast';
@@ -78,6 +82,7 @@ import { supabase } from '../lib/supabase';
 import { canUseSolonCall } from '../lib/subscription';
 import { Analytics, screen as trackScreen } from '../lib/analytics';
 import { createScreenTimer } from '../lib/screenTimer';
+import { setCurrentRoute } from '../lib/currentRoute';
 import { createDeepLinkDeduper, parseDeepLinkAttribution } from '../lib/deepLinkAttribution';
 import { emitHourlyHoursPrompt } from '../lib/hourlyPayPromptEvents';
 import {
@@ -92,15 +97,11 @@ import {
   type ResponseHandler,
   type TapDeps,
 } from '../lib/notificationTap';
-import { shouldShowUsernameGate } from '../lib/usernameGate';
 import { refreshScanAllowance } from '../lib/scanAllowance';
 import { registerDeviceMarket, syncAnalyticsTraits } from '../lib/analyticsTraits';
 import { friendsRoute } from '../lib/friendsTracking';
 import { POSTHOG_AUTOCAPTURE_OPTIONS } from '../lib/posthogAutocapture';
 import "../global.css";
-// Storage key for a pending split-bill invite. Read by app/join-split/[code]
-// or the split-bill list screen after auth completes.
-export const PENDING_SPLIT_INVITE_KEY = 'pending_split_invite_code';
 // Full deep-link URL (incl. the recovery token fragment) for the password-reset
 // flow. Stashed here because the `url` event can fire before the reset-password
 // screen mounts; the screen reads + clears this key. See (auth)/reset-password.
@@ -563,60 +564,6 @@ try {
 }
 
 /**
- * The account's username as the server has it, read once for a user the
- * username gate would show for (a handful of legacy accounts).
- * null until a read succeeds; a failed or offline read never answers, so the
- * gate stays down.
- */
-function useServerUsername(userId: string | null): { userId: string; username: string | null } | null {
-  const [answer, setAnswer] = useState<{ userId: string; username: string | null } | null>(null);
-  useEffect(() => {
-    if (!userId) return;
-    let alive = true;
-    (async () => {
-      try {
-        const { data, error } = await supabase.from('profiles').select('username').eq('id', userId).maybeSingle();
-        if (!alive || error) return;
-        const row = data as { username?: string | null } | null;
-        setAnswer({ userId, username: row?.username ?? null });
-      } catch {
-        // Offline or timed out: no answer, no gate.
-      }
-    })();
-    return () => { alive = false; };
-  }, [userId]);
-  return answer && answer.userId === userId ? answer : null;
-}
-
-function UsernameGateMount() {
-  const { user, isLoading, username, hasCompletedOnboarding, signOut } = useAuth();
-  const userId = user?.id ?? null;
-  // Only the LEGACY cohort is gated: accounts created before the username step
-  // existed (2026-05-18). The plan flow never asks for a username, so new
-  // sign-ups must never see this form (D17).
-  const gated = !isLoading && !!userId
-    && shouldShowUsernameGate({ createdAt: user?.created_at, hasCompletedOnboarding, username });
-  // A null `username` from AuthContext is not proof: a slow or offline launch
-  // answers onboarding from cache and never reads the profile fields (38
-  // legacy accounts DO have a username). So the form waits for the server to
-  // confirm there is none; offline, it stays down for that session.
-  const server = useServerUsername(gated ? userId : null);
-  if (!gated || !server || server.username) return null;
-  return (
-    <Modal
-      visible
-      animationType="slide"
-      presentationStyle="fullScreen"
-      onRequestClose={() => { /* non-dismissable */ }}
-    >
-      <View style={{ flex: 1, backgroundColor: '#0A0A0A' }}>
-        <UsernameForm mode="onboarding" onSignOut={signOut} />
-      </View>
-    </Modal>
-  );
-}
-
-/**
  * Quick add and quick subscription, drawn only while the biometric vault is
  * unlocked. Both present through ScreenOverlay (zIndex 10000), which sits ABOVE
  * the vault's lock card, and the vault re-locks every time the app is
@@ -655,6 +602,11 @@ export function VaultGatedEntryModals({
         onClose={onCloseBalanceCheckIn ?? (() => {})}
       />
       <QuickSubscriptionModal visible={quickSubscriptionVisible} suspended={!unlocked} onClose={onCloseQuickSubscription} />
+      {/* "Plan a bigger day" and the comeback (2026-10-01): each subscribes to its own
+          open request (lib/planDaySheetEvents.ts, lib/comebackSheetEvents.ts), so they
+          open from the Why-this-number sheet, the hero, Atlas and the toast alike. */}
+      <PlanDaySheet suspended={!unlocked} />
+      <ComebackSheet suspended={!unlocked} />
     </>
   );
 }
@@ -1030,12 +982,13 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
     }
   }, [openQuickExpense, openQuickSubscription]);
 
-  // Redeem a pending referral as soon as the user is signed in — the referee's
-  // 14 days land at sign-up (option A, 2026-09-17); the referrer's reward is
+  // Redeem a pending referral as soon as the user is signed in — the referee is
+  // linked to the referrer at sign-up and invited to the 7-day store free trial
+  // (since 2026-09-28; no Pro is granted here); the referrer's reward is
   // claimed separately on the referee's first activation. Cheap no-op without
   // a pending code; also retries a redemption that failed offline.
-  // Never on the anonymous onboarding-scan session: it would grant the days to
-  // that throwaway id and clear the code before the real account exists.
+  // Never on the anonymous onboarding-scan session: it would link the referral
+  // to that throwaway id and clear the code before the real account exists.
   const referralUserId = user && user.is_anonymous !== true ? user.id : null;
   useEffect(() => {
     if (referralUserId) void redeemPendingReferral();
@@ -1201,6 +1154,12 @@ export default function RootLayout() {
     createScreenTimer({ now: Date.now, emit: (e) => Analytics.screenTime(e) }),
   ).current;
 
+  // The route the user is on, for code outside React (a delayed review ask is shown only on
+  // the route its win happened on: lib/reviewMoments reads this via lib/currentRoute).
+  useEffect(() => {
+    setCurrentRoute(pathname);
+  }, [pathname]);
+
   // Manual screen tracking for Expo Router
   // @see https://posthog.com/docs/libraries/react-native#screen-tracking
   useEffect(() => {
@@ -1289,6 +1248,26 @@ export default function RootLayout() {
             ? PENDING_CHALLENGE_INVITE_KEY
             : PENDING_INVITE_KEY;
         AsyncStorage.setItem(key, invite.code).catch(() => {});
+        return;
+      }
+
+      // Website money check: stashai://web-audit/<CODE> (the button on the
+      // page) and https://stashai.co.uk/audit/<CODE> (QR, email). Signed-out
+      // links are dropped by routing, so the code is stashed where it survives
+      // sign-up (like the invite keys above); a signed-in, onboarded account is
+      // taken to Money Scan by app/web-audit/[code].tsx, which expo-router
+      // navigates to on its own. A newer code replaces an older pending one.
+      const webAuditCode = parseWebAuditUrl(url);
+      if (webAuditCode) {
+        void (async () => {
+          try {
+            const alreadyPending = await getPendingWebAuditCode() === webAuditCode;
+            if (!(await setPendingWebAuditCode(webAuditCode)) || alreadyPending) return;
+            Analytics.webAudit({ stage: 'captured', via: 'link' });
+          } catch {
+            // A lost link is a missed handoff, never a crash.
+          }
+        })();
         return;
       }
 
@@ -1408,19 +1387,24 @@ export default function RootLayout() {
                     <GoalsProvider>
                     <RootLayoutNav splashFinished={!showSplash} />
                     <NewBadgeModal />
-                    {/* Full-screen Pro welcome. Mounted at the root (not on the
-                        dashboard) because purchases complete on /solon-call,
-                        /assistant/[id] and /cashflow too. Gated on the splash so
-                        the celebration never fires underneath it. */}
-                    <ProWelcomeHost enabled={!showSplash} />
+                    <PendingReferralRedemptionHost />
                     <OfflineBanner />
                     <AuthTimeoutBanner />
-                    {/* Re-mounted 2026-05-19: ~102 of 107 onboarded users have
-                        username IS NULL (legacy cohort from before the username
-                        step was added to onboarding). Gate now strictly guards
-                        on hasCompletedOnboarding === true so fresh signups
-                        going through the new onboarding flow are unaffected. */}
-                    <UsernameGateMount />
+                    {/* Launch takeovers, one component so the two can never be
+                        presented together (2026-09-30: a native modal window for
+                        each, presented ~1s apart, left an empty window eating
+                        every tap). The full-screen Pro welcome is mounted at the
+                        root (not on the dashboard) because purchases complete on
+                        /solon-call, /assistant/[id] and /cashflow too; it waits
+                        for the username gate to be answered and gone. The gate
+                        is in-tree (ScreenOverlay, zIndex 10000), so it paints
+                        over the root siblings before it. Re-mounted 2026-05-19:
+                        ~102 of 107 onboarded users had username IS NULL (legacy
+                        cohort from before the username step was added to
+                        onboarding); it strictly guards on hasCompletedOnboarding
+                        === true so fresh signups are unaffected. Both wait on
+                        the splash. */}
+                    <LaunchTakeovers splashDone={!showSplash} />
                     <InvitesBanner />
                     <GoalInviteCard />
                     <StatusBar style="light" />

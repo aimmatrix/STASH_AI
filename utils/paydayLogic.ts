@@ -1,4 +1,5 @@
 import * as Calendar from 'expo-calendar';
+import { calendarDaysBetween } from './calendarDays';
 
 export type PayFrequency = 'weekly' | 'biweekly' | 'monthly' | 'ondemand';
 export type DbPayFrequency = 'weekly' | 'bi_weekly' | 'monthly' | 'irregular' | 'other';
@@ -120,25 +121,43 @@ export function isHoliday(date: Date, holidays: Date[]): boolean {
     );
 }
 
-export function getNextWorkingDay(date: Date, holidays: Date[]): Date {
+/** UK payroll convention: a payday landing on a weekend or holiday is paid on
+ *  the PRECEDING working day (Friday), never the following Monday. Must agree
+ *  with utils/payCycle.ts moveToPreviousWorkingDay for weekends. */
+export function getPreviousWorkingDay(date: Date, holidays: Date[]): Date {
     const result = new Date(date);
     while (isWeekend(result) || isHoliday(result, holidays)) {
-        result.setDate(result.getDate() + 1);
+        result.setDate(result.getDate() - 1);
     }
     return result;
 }
 
 // ---- Next Payday Calculation ----
 
-export function calculateNextPayday(payDay: number, workingDaysOnly: boolean, holidays: Date[]): Date {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+/**
+ * The first payday that is today or later.
+ *
+ * `holidays` is ONLY for a display note. NEVER pass device-calendar holidays
+ * for a value that is stored (profiles.next_payday) or that feeds cycle/credit
+ * math: getPayCycle and the income processor (lib/paydayTrigger.ts) shift
+ * WEEKENDS ONLY, so a holiday-shifted stored date (Thu 31 Dec when Fri 1 Jan is
+ * a bank holiday) matched no nominal month there and was credited twice. Omit
+ * it (or pass []) everywhere a real payday is meant. `from` lets tests (and
+ * "compute from tomorrow") pick the reference day.
+ */
+export function calculateNextPayday(
+    payDay: number,
+    workingDaysOnly: boolean,
+    holidays: Date[] = [],
+    from: Date = new Date(),
+): Date {
+    const today = new Date(from.getFullYear(), from.getMonth(), from.getDate());
 
     // Walk forward month by month and return the first working-day-adjusted
     // payday that is today or later. Adjusting BEFORE the comparison matters:
-    // an intended Saturday payday that has passed can still resolve to a
-    // Monday that hasn't — and payday itself should count as "today", not
-    // roll over to next month at midnight.
+    // the adjusted date can sit in a different month (or on a different side of
+    // today) than the intended one — 1 Nov (Sunday) is paid Fri 30 Oct — and
+    // payday itself should count as "today", not roll over at midnight.
     for (let offset = 0; offset < 24; offset++) {
         const m = today.getMonth() + offset;
         const year = today.getFullYear() + Math.floor(m / 12);
@@ -158,10 +177,10 @@ export function getIntendedPaydayForMonth(payDay: number, year: number, month: n
 }
 
 /** Returns the actual payday for a given month (after working-day adjustment) */
-export function getActualPaydayForMonth(payDay: number, year: number, month: number, workingDaysOnly: boolean, holidays: Date[]): Date {
+export function getActualPaydayForMonth(payDay: number, year: number, month: number, workingDaysOnly: boolean, holidays: Date[] = []): Date {
     const intended = getIntendedPaydayForMonth(payDay, year, month);
     if (workingDaysOnly) {
-        return getNextWorkingDay(intended, holidays);
+        return getPreviousWorkingDay(intended, holidays);
     }
     return intended;
 }
@@ -193,11 +212,9 @@ export function getOrdinalSuffix(n: number): string {
     return n + (s[(v - 20) % 10] || s[v] || s[0]);
 }
 
-/** Calculate days remaining until a target date */
-export function daysUntil(target: Date): number {
-    const now = new Date();
-    now.setHours(0, 0, 0, 0);
-    const t = new Date(target);
-    t.setHours(0, 0, 0, 0);
-    return Math.max(0, Math.ceil((t.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)));
+/** Calculate days remaining until a target date. Whole LOCAL calendar days
+ *  (time of day ignored on both sides), so it is DST-safe: a 25-hour autumn day
+ *  does not turn 12 days into 13. Never negative. */
+export function daysUntil(target: Date, now: Date = new Date()): number {
+    return Math.max(0, calendarDaysBetween(now, target));
 }

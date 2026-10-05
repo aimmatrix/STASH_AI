@@ -24,6 +24,11 @@ const mockState = {
     insertCalls: 0,
 };
 
+// The device's decimal key decides "1,234" for a 3-decimal currency (OMR). The real module will not
+// load here, so the device locale is supplied; it defaults to a dot-decimal device.
+let mockDecimalKey: string | null = '.';
+jest.mock('expo-localization', () => ({ getLocales: () => [{ decimalSeparator: mockDecimalKey }] }));
+
 const DUP = { code: '23505', message: 'duplicate key value violates unique constraint "idx_transactions_user_external_id"' };
 
 jest.mock('../lib/supabase', () => {
@@ -106,9 +111,13 @@ jest.mock('../lib/supabase', () => {
     return { supabase: { from: (table: string) => chain(table) } };
 });
 
+import { setActiveTranslationLanguage } from '../lib/i18n/translationStore';
 import { suggestCategoryBudget } from '../lib/plan/planBudgetBuilder';
 import { savePlan } from '../lib/plan/planPersist';
+import { typedSpend } from '../lib/plan/planSpend';
 import { subscribeToProfileChanges } from '../lib/profileEvents';
+import { computePlan } from '../lib/plan/planMath';
+import { syncSwipePayments } from '../lib/plan/swipeCards';
 import type { PlanDraft } from '../components/onboarding/plan/types';
 
 const TODAY = '2026-09-07';
@@ -485,4 +494,332 @@ test('tells the root providers to re-read once the profile write has landed, nev
     } finally {
         unsubscribe();
     }
+});
+
+// ── The swipe variant (lib/plan/swipeCards.ts) ───────────────────────────
+describe('savePlan swipe variant', () => {
+    const swipeDraft = (over: Partial<PlanDraft> = {}): PlanDraft => ({
+        ...draftWith('1000'),
+        currencyCode: 'GBP',
+        currencySymbol: '£',
+        languageCode: 'en',
+        variant: 'swipe',
+        endDate: '2026-10-05',
+        paymentsMode: 'added',
+        payments: [
+            { id: 'swipe-rent-0', name: 'Rent', amount: 529, due: '2026-10-05', kind: 'rent', source: 'manual' },
+            { id: 'swipe-bills-0', name: 'Bills & phone', amount: 84, due: '2026-10-05', kind: 'bill', source: 'manual' },
+        ],
+        swipeAnswers: {
+            rent: { yes: true, amount: 529 },
+            bills: { yes: true, amount: 84 },
+            groceries: { yes: true, amount: 136 },
+            transport: { yes: false },
+            going_out: { yes: true, amount: 103 },
+        },
+        swipeFor: { endDate: '2026-10-05', currencyCode: 'GBP' },
+        ...over,
+    });
+    const limit = (name: string) => Number(mockState.savedCategories.find(row => row.category_name === name)?.monthly_limit);
+
+    it('saves the yes lines as category budgets even though they do not add up to what is left', async () => {
+        // 1000 - 613 = 387 left; the lines total 239. A live draft with that mismatch is refused.
+        expect(await savePlan('user-1', swipeDraft(), { today: TODAY })).toBe(true);
+        expect(mockState.completed).toBe(true);
+        // 28 days is four weeks, so a period amount is also the tracker's monthly rate. Payments due in
+        // the period are counted on their own lines (rent -> Housing, bills -> Bills); a no stays 0.
+        expect(mockState.savedCategories.map(row => [row.category_name, row.monthly_limit]).filter(([, v]) => v !== 0))
+            .toEqual([['Food', 136], ['Housing', 529], ['Bills', 84], ['Entertainment', 103]]);
+        expect(limit('Transport')).toBe(0);
+        expect(updated[0]).toMatchObject({ monthly_budget: 852 });
+    });
+
+    it('does not change the number: the wallet is the typed balance and the rows are the payments', async () => {
+        await savePlan('user-1', swipeDraft(), { today: TODAY });
+        expect(inserted[0]).toMatchObject({ amount: 1000, merchant: 'Starting Balance' });
+        expect(updated[0]).toMatchObject({ manual_wallet_balance: 1000, stretch_horizon_days: 28 });
+        expect(mockState.savedPayments.map(row => row.origin_key).sort())
+            .toEqual(['weekly-plan:swipe-bills-0', 'weekly-plan:swipe-rent-0']);
+        // No spends were logged on this variant: nothing but the starting balance is written.
+        expect(inserted.filter(row => row.merchant !== 'Starting Balance')).toEqual([]);
+    });
+
+    it('with no spending yes the lines are all zero but rent and bills still land on their own lines', async () => {
+        await savePlan('user-1', swipeDraft({ swipeAnswers: { rent: { yes: true, amount: 529 }, bills: { yes: true, amount: 84 } } }), { today: TODAY });
+        expect(limit('Food')).toBe(0);
+        expect(limit('Housing')).toBe(529);
+        expect(limit('Bills')).toBe(84);
+    });
+
+    it('a shortfall saves with no category plan, as the live flow does', async () => {
+        expect(await savePlan('user-1', swipeDraft({ balanceText: '300' }), { today: TODAY })).toBe(true);
+        expect(mockState.savedCategories.every(row => row.monthly_limit === 0)).toBe(true);
+    });
+
+    it('a retry writes the same thing again without doubling rows', async () => {
+        await savePlan('user-1', swipeDraft(), { today: TODAY });
+        const first = mockState.savedCategories.map(row => ({ ...row }));
+        mockState.completed = false;
+        await savePlan('user-1', swipeDraft(), { today: TODAY });
+        expect(mockState.savedCategories).toEqual(first);
+    });
+
+    it('the live flow keeps its rule: a category budget that does not add up to what is left is refused', async () => {
+        const live = swipeDraft({ variant: undefined, categoryBudget: { Food: 136, Transport: 0, Entertainment: 103, Other: 0 } });
+        await expect(savePlan('user-1', live, { today: TODAY })).rejects.toThrow('plan_save_failed');
+        expect(mockState.completed).toBe(false);
+    });
+});
+
+// ── Multi-month series and statement scans, end to end ───────────────────
+// The rows the reveal subtracts and the rows savePlan writes as planned_cashflows
+// must be the same rows, with the same amounts and dates.
+describe('savePlan swipe series', () => {
+    const END = '2026-12-06'; // 90 days from TODAY
+    const base = (over: Partial<PlanDraft> = {}): PlanDraft => {
+        const d: PlanDraft = {
+            ...draftWith('5000'),
+            currencyCode: 'GBP', currencySymbol: '£', languageCode: 'en',
+            variant: 'swipe', endDate: END, paymentsMode: 'added',
+            swipeAnswers: { rent: { yes: true, amount: 529, first: '2026-10-06' }, bills: { yes: true, amount: 84, first: '2026-10-06' } },
+            swipeFor: { endDate: END, currencyCode: 'GBP' },
+            ...over,
+        };
+        return { ...d, payments: syncSwipePayments(d, TODAY) };
+    };
+    const reveal = (d: PlanDraft) => computePlan({
+        today: TODAY, balance: 5000, endDate: d.endDate, dateMode: d.dateMode, payments: d.payments, paymentsMode: d.paymentsMode,
+    });
+    const saved = () => mockState.savedPayments
+        .map(row => [row.label, row.amount, row.due_date, row.source])
+        .sort((a, b) => (String(a[2]) + String(a[0]) < String(b[2]) + String(b[0]) ? -1 : 1));
+    const stmtRow = (id: string, kind: 'rent' | 'bill' | 'other', amount: number, due: string) =>
+        ({ id: `stmt-${id}`, name: id, amount, due, kind, source: 'statement' as const });
+
+    it('default dates: a row per month, the same rows the reveal subtracts', async () => {
+        const d = base();
+        await savePlan('user-1', d, { today: TODAY });
+        expect(saved()).toEqual([
+            ['Bills & phone', 84, '2026-10-06', 'bill'], ['Rent', 529, '2026-10-06', 'rent'],
+            ['Bills & phone', 84, '2026-11-06', 'bill'], ['Rent', 529, '2026-11-06', 'rent'],
+            ['Bills & phone', 84, '2026-12-06', 'bill'], ['Rent', 529, '2026-12-06', 'rent'],
+        ]);
+        const total = mockState.savedPayments.reduce((sum, row) => sum + Number(row.amount), 0);
+        expect(reveal(d).dueCounted).toBe(total);
+        expect(reveal(d).left).toBe(5000 - 1839);
+    });
+
+    it('a chosen date of 20 Sep with the end on 6 Dec saves 20 Sep, 20 Oct and 20 Nov', async () => {
+        const d = base({ swipeAnswers: { rent: { yes: true, amount: 529, first: '2026-09-20' } } });
+        await savePlan('user-1', d, { today: TODAY });
+        expect(saved()).toEqual([
+            ['Rent', 529, '2026-09-20', 'rent'], ['Rent', 529, '2026-10-20', 'rent'], ['Rent', 529, '2026-11-20', 'rent'],
+        ]);
+        expect(reveal(d).dueCounted).toBe(1587);
+    });
+
+    it('a statement rent row lowers only its own month and is not projected; a rescan without it restores the estimate', async () => {
+        const first = base();
+        const withRent: PlanDraft = { ...first, payments: [...first.payments, stmtRow('Weekly room', 'rent', 130, '2026-10-03')] };
+        withRent.payments = syncSwipePayments(withRent, TODAY);
+        await savePlan('user-1', withRent, { today: TODAY });
+        expect(saved().filter(r => r[3] === 'rent')).toEqual([
+            ['Weekly room', 130, '2026-10-03', 'rent'],
+            ['Rent', 399, '2026-10-06', 'rent'],
+            ['Rent', 529, '2026-11-06', 'rent'],
+            ['Rent', 529, '2026-12-06', 'rent'],
+        ]);
+        expect(reveal(withRent).dueCounted).toBe(130 + 399 + 529 + 529 + 84 * 3);
+
+        // Rescan: the statement rows are replaced by a subscription only.
+        mockState.savedPayments = [];
+        mockState.completed = false;
+        const rescanned: PlanDraft = { ...withRent, payments: [...withRent.payments.filter(p => p.source !== 'statement'), stmtRow('Netflix', 'other', 11, '2026-09-30')] };
+        rescanned.payments = syncSwipePayments(rescanned, TODAY);
+        await savePlan('user-1', rescanned, { today: TODAY });
+        expect(saved().filter(r => r[3] === 'rent')).toEqual([
+            ['Rent', 529, '2026-10-06', 'rent'], ['Rent', 529, '2026-11-06', 'rent'], ['Rent', 529, '2026-12-06', 'rent'],
+        ]);
+        expect(reveal(rescanned).dueCounted).toBe(529 * 3 + 84 * 3 + 11);
+    });
+
+    it('rebuilt on a later day the series keeps its anchor: 8 Sep (overdue) and 8 Oct, both reserved and both saved', async () => {
+        const later = '2026-09-09';
+        const d0: PlanDraft = base({
+            endDate: '2026-10-08',
+            swipeFor: { endDate: '2026-10-08', currencyCode: 'GBP' },
+            swipeAnswers: { rent: { yes: true, amount: 529, first: '2026-09-08' } },
+        });
+        const d: PlanDraft = { ...d0, payments: syncSwipePayments(d0, later) };
+        expect(d.payments.map(p => p.due)).toEqual(['2026-09-08', '2026-10-08']);
+        const r = computePlan({ today: later, balance: 5000, endDate: d.endDate, dateMode: d.dateMode, payments: d.payments, paymentsMode: 'added' });
+        expect(r.dueCounted).toBe(1058);
+        expect(r.left).toBe(5000 - 1058);
+        await savePlan('user-1', d, { today: later });
+        expect(saved()).toEqual([['Rent', 529, '2026-09-08', 'rent'], ['Rent', 529, '2026-10-08', 'rent']]);
+    });
+
+    it('one in-period statement bill lowers only its own month: 90 days of £84 bills and a £30 bill reserve £252 in total', async () => {
+        const first = base({ swipeAnswers: { bills: { yes: true, amount: 84, first: '2026-09-14' } } });
+        const d: PlanDraft = { ...first, payments: [...first.payments, stmtRow('O2', 'bill', 30, '2026-10-12')] };
+        d.payments = syncSwipePayments(d, TODAY);
+        await savePlan('user-1', d, { today: TODAY });
+        expect(saved()).toEqual([
+            ['Bills & phone', 84, '2026-09-14', 'bill'],
+            ['O2', 30, '2026-10-12', 'bill'],
+            ['Other bills (estimate)', 54, '2026-10-14', 'bill'],
+            ['Bills & phone', 84, '2026-11-14', 'bill'],
+        ]);
+        expect(mockState.savedPayments.reduce((sum, row) => sum + Number(row.amount), 0)).toBe(252);
+        expect(reveal(d).dueCounted).toBe(252);
+    });
+
+    it('a statement bill outside the period changes nothing that is saved', async () => {
+        const first = base({ swipeAnswers: { bills: { yes: true, amount: 84, first: '2026-09-14' } } });
+        const d: PlanDraft = { ...first, payments: [...first.payments, stmtRow('Late', 'bill', 30, '2027-01-05')] };
+        d.payments = syncSwipePayments(d, TODAY);
+        await savePlan('user-1', d, { today: TODAY });
+        expect(saved().filter(r => r[0] === 'Bills & phone')).toHaveLength(3);
+        expect(saved().some(r => r[0] === 'Other bills (estimate)')).toBe(false);
+    });
+
+    it('a phone-only statement lowers the bills estimate instead of removing it', async () => {
+        const first = base({
+            endDate: '2026-10-05',
+            swipeFor: { endDate: '2026-10-05', currencyCode: 'GBP' },
+            swipeAnswers: { rent: { yes: true, amount: 529, first: '2026-10-05' }, bills: { yes: true, amount: 84, first: '2026-10-05' } },
+        });
+        const withPhone: PlanDraft = { ...first, payments: [...first.payments, stmtRow('O2', 'bill', 30, '2026-09-25')] };
+        withPhone.payments = syncSwipePayments(withPhone, TODAY);
+        await savePlan('user-1', withPhone, { today: TODAY });
+        expect(saved().filter(r => r[3] === 'bill')).toEqual([
+            ['O2', 30, '2026-09-25', 'bill'], ['Other bills (estimate)', 54, '2026-10-05', 'bill'],
+        ]);
+        expect(reveal(withPhone).dueCounted).toBe(529 + 30 + 54);
+    });
+});
+
+
+describe('six-habit plan persistence', () => {
+    const v3 = (changes: Partial<PlanDraft> = {}): PlanDraft => ({
+        ...draftWith('5000'), variant: 'swipe', swipeVersion: 3, currencyCode: 'GBP', currencySymbol: '£',
+        currencyConfirmed: true, swipeStartDate: TODAY, paymentsMode: 'added',
+        swipeAnswers: Object.fromEntries(['going_out', 'groceries', 'transport', 'subscriptions', 'bills', 'rent'].map(id => [id, { yes: true }])), ...changes,
+    });
+    it('derives subscription and bill estimates and spending budgets at save', async () => {
+        expect(await savePlan('user-v3', v3(), { today: TODAY })).toBe(true);
+        expect(mockState.savedPayments).toHaveLength(3);
+        // An estimate says so in its key (nothing asked a due day), and is dated at the payday that ends the window.
+        expect(mockState.savedPayments.some(row => row.origin_key === 'weekly-plan:estimate:swipe-subscriptions-0')).toBe(true);
+        expect(mockState.savedCategories.find(row => row.category_name === 'Food')?.monthly_limit).toBe(134);
+        expect(calls.at(-1)).toBe('profiles:update');
+        expect(calls).not.toContain('profiles:upsert');
+    });
+    it.each(['ar', 'de', 'fr', 'es', 'it', 'nl', 'tr'] as const)('saves canonical bill and subscription budgets with %s labels', async language => {
+        setActiveTranslationLanguage(language);
+        try {
+            await savePlan('user-v3', v3({ languageCode: language }), { today: TODAY });
+            const limit = (category: string) => mockState.savedCategories.find(row => row.category_name === category)?.monthly_limit;
+            expect(limit('Housing')).toBe(529);
+            expect(limit('Bills')).toBe(84);
+            expect(limit('Subscriptions')).toBe(13);
+            expect(limit('Other')).toBe(0);
+        } finally {
+            setActiveTranslationLanguage('en');
+        }
+    });
+    it.each([
+        { currencyConfirmed: false },
+        { currencyCode: 'EUR', currencySymbol: '€' },
+        { swipeAnswers: { groceries: { yes: true } } },
+        { balanceText: '-1' },
+        { balanceText: '10000001' },
+        { endDate: '2027-09-07' },
+    ])('rejects incomplete or out-of-range draft %p before writing', async changes => {
+        await expect(savePlan('user-v3', v3(changes), { today: TODAY })).rejects.toThrow('plan_save_failed');
+        expect(inserted).toEqual([]);
+        expect(updated).toEqual([]);
+    });
+    it('accepts a fully entered EUR zero plan and repeated save does not double the wallet', async () => {
+        const d = v3({ balanceText: '0', currencyCode: 'EUR', currencySymbol: '€',
+            swipeAnswers: Object.fromEntries(['going_out', 'groceries', 'transport', 'subscriptions', 'bills', 'rent'].map(id => [id, { yes: true, amount: 0 }])) });
+        expect(await savePlan('user-v3', d, { today: TODAY })).toBe(true);
+        expect(await savePlan('user-v3', d, { today: TODAY })).toBe(false);
+        expect(inserted.filter(row => row.merchant === 'Starting Balance')).toHaveLength(0);
+        expect(updated.find(row => row.table === 'profiles')).toMatchObject({ manual_wallet_balance: 0 });
+        expect(updated.find(row => row.table === 'profiles')).toMatchObject({ currency_code: 'EUR' });
+    });
+});
+
+describe('savePlan in the plan currency\'s minor unit', () => {
+    const spendDraft = (currencyCode: string, spendAmount: number): PlanDraft => ({
+        ...draftWith('5.5'),
+        currencyCode,
+        spends: [typedSpend({ amount: spendAmount, category: 'Food', label: 'Food & groceries', today: TODAY, currency: currencyCode })],
+    });
+
+    it('OMR: the Starting Balance and the spend keep the baisa (5.5 + 1.234 = 6.734)', async () => {
+        await savePlan('user-1', spendDraft('OMR', 1.234), { today: TODAY });
+        expect(inserted[0]).toMatchObject({ category: 'Initial Setup', amount: 6.734 });
+        expect(inserted.find(r => r.category === 'Food')).toMatchObject({ amount: -1.234 });
+    });
+
+    it('a 2-decimal currency is unchanged: the spend was pennied to 1.23, so 5.5 + 1.23 = 6.73', async () => {
+        await savePlan('user-1', spendDraft('EUR', 1.234), { today: TODAY });
+        expect(inserted[0]).toMatchObject({ category: 'Initial Setup', amount: 6.73 });
+        expect(inserted.find(r => r.category === 'Food')).toMatchObject({ amount: -1.23 });
+    });
+});
+
+
+describe('the six-habit plan reads money in the plan\'s own currency (OMR)', () => {
+    const v3Omr = (balanceText: string): PlanDraft => ({
+        ...draftWith(balanceText), variant: 'swipe', swipeVersion: 3, currencyCode: 'OMR', currencySymbol: 'OMR', currencyConfirmed: true,
+        swipeStartDate: TODAY, paymentsMode: 'added',
+        swipeAnswers: Object.fromEntries(['going_out', 'groceries', 'transport', 'subscriptions', 'bills', 'rent'].map(id => [id, { yes: true, amount: 1 }])),
+    });
+    afterEach(() => { mockDecimalKey = '.'; });
+
+    it('a comma-decimal keyboard\'s 1,234 is 1.234 rials: the Starting Balance and the wallet keep the baisa', async () => {
+        mockDecimalKey = ',';
+        expect(await savePlan('user-omr', v3Omr('1,234'), { today: TODAY })).toBe(true);
+        expect(updated.find(row => row.table === 'profiles')).toMatchObject({ manual_wallet_balance: 1.234, currency_code: 'OMR' });
+        expect(inserted.find(row => row.merchant === 'Starting Balance')).toMatchObject({ amount: 1.234 });
+    });
+
+    it('on a dot-decimal device the same text is a thousands separator, as before', async () => {
+        mockDecimalKey = '.';
+        expect(await savePlan('user-omr', v3Omr('1,234'), { today: TODAY })).toBe(true);
+        expect(updated.find(row => row.table === 'profiles')).toMatchObject({ manual_wallet_balance: 1234 });
+    });
+
+    it('the save-time range check reads the balance in the same currency: 10000,001 is 10000.001 rials on a comma device, 10000001 is over the top', async () => {
+        mockDecimalKey = ',';
+        await expect(savePlan('user-omr', v3Omr('10000,001'), { today: TODAY })).resolves.toBe(true);
+        mockDecimalKey = '.';
+        await expect(savePlan('user-omr2', v3Omr('10000001'), { today: TODAY })).rejects.toThrow('plan_save_failed');
+    });
+});
+
+describe('the six-habit plan saves an amount typed above the slider range', () => {
+    const v3Rent = (rent: number): PlanDraft => ({
+        ...draftWith('9000'), variant: 'swipe', swipeVersion: 3, currencyCode: 'GBP', currencySymbol: '£', currencyConfirmed: true,
+        swipeStartDate: TODAY, endDate: '2026-10-05', paymentsMode: 'added',
+        swipeAnswers: Object.fromEntries(['going_out', 'groceries', 'transport', 'subscriptions', 'bills', 'rent']
+            .map(id => [id, id === 'rent' ? { yes: true, amount: rent } : { yes: false }])),
+    });
+
+    it('£2,400 rent (above 3x the typical £529) is saved as the plan row and the Housing limit', async () => {
+        expect(await savePlan('user-big-rent', v3Rent(2400), { today: TODAY })).toBe(true);
+        expect(mockState.savedPayments.map(row => row.amount)).toEqual([2400]);
+        expect(mockState.savedCategories.find(row => row.category_name === 'Housing')?.monthly_limit).toBe(2400);
+    });
+
+    it('the plan ceiling is 10,000,000: that saves, one more is refused before anything is written', async () => {
+        expect(await savePlan('user-top', { ...v3Rent(10_000_000), balanceText: '10000000' }, { today: TODAY })).toBe(true);
+        inserted.length = 0; updated.length = 0;
+        await expect(savePlan('user-over', v3Rent(10_000_001), { today: TODAY })).rejects.toThrow('plan_save_failed');
+        expect(inserted).toEqual([]);
+        expect(updated).toEqual([]);
+    });
 });

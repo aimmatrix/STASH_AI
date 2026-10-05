@@ -10,11 +10,16 @@
  * there is an account, and be re-hydrated after email confirmation.
  */
 
-export type PlanScreen = 'welcome' | 'money' | 'date' | 'spend' | 'payments' | 'budget' | 'reveal' | 'save';
+export type PlanScreen =
+    'welcome' | 'money' | 'date' | 'spend' | 'payments' | 'budget' | 'reveal' | 'save' | 'swipe' | 'extras' | 'currency';
 
-/** Canonical order: analytics `index` and the draft whitelist. payments/budget are optional detours reached from reveal. */
+/**
+ * Canonical order: analytics `index` and the draft whitelist. payments/budget
+ * are optional detours reached from reveal. 'swipe' and 'extras' (the dormant
+ * swipe variant) are APPENDED so every existing index stays where it was.
+ */
 export const PLAN_SCREEN_ORDER: readonly PlanScreen[] =
-    ['welcome', 'money', 'date', 'spend', 'reveal', 'payments', 'budget', 'save'];
+    ['welcome', 'money', 'date', 'spend', 'reveal', 'payments', 'budget', 'save', 'swipe', 'extras', 'currency'];
 
 export type PlanSpendSource = 'scan' | 'typed';
 
@@ -58,6 +63,22 @@ export interface PlanPayment {
     source: PaymentSource;
 }
 
+/**
+ * One swipe card's answer. `amount` is the whole monthly amount of a payment
+ * card or the period amount of a spending card; missing on a YES = the student
+ * still has to type it (non-GBP). A payment card's rows are NOT stored: they
+ * are rebuilt from this and the current statement rows every time
+ * (lib/plan/swipeCards.ts syncSwipePayments). `first` is a first due date the
+ * student chose (the series then runs forward from it) and `name` a name they
+ * gave it; both only ever come from the payment sheet.
+ */
+export interface SwipeAnswer {
+    yes: boolean;
+    amount?: number;
+    first?: string;
+    name?: string;
+}
+
 /** Optional context chips on the date screen. Never gate anything. */
 export type PlanGoal = 'last' | 'aside' | 'control';
 
@@ -87,6 +108,20 @@ export interface PlanDraft {
     paymentsMode: PaymentsMode;
     /** Set when a statement scan completed and its rows were added. */
     statement: { fileName: string; fileCount?: number; addedCount: number } | null;
+    /**
+     * 'swipe' = the dormant swipe variant (lib/plan/swipeCards.ts): money →
+     * date → five swipe cards → "Anything else?" → reveal. Absent = the live
+     * flow. Set once at flow start so a resumed draft stays on its variant.
+     */
+    variant?: 'swipe';
+    /** v3 keeps the port's existing draft format, without reinterpreting old anchored drafts. */
+    swipeVersion?: 3;
+    swipeStartDate?: string;
+    currencyConfirmed?: boolean;
+    /** Swipe variant: card id → answer. Absent card = not answered yet. */
+    swipeAnswers?: Record<string, SwipeAnswer>;
+    /** Swipe variant: the end date and currency the answers were made for; a change clears them. */
+    swipeFor?: { endDate: string; currencyCode: string };
     /** Email sign-up left the app waiting for the confirmation link. */
     signupAwaitingConfirm: boolean;
     /** Address the confirmation link was sent to, so a kill/resume can resend. '' = none. */

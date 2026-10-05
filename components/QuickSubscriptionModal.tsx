@@ -140,7 +140,7 @@ export function QuickSubscriptionModal({ visible, onClose, suspended = false }: 
     };
 
     const handleSave = async () => {
-        const amountValue = parseMoneyInput(amount);
+        const amountValue = parseMoneyInput(amount, currencyCode);
         if (!merchant.trim()) {
             Alert.alert('Missing Name', 'Please enter the subscription name.');
             return;
@@ -193,7 +193,7 @@ export function QuickSubscriptionModal({ visible, onClose, suspended = false }: 
                         // `amount` is the per-installment charge. An explicit
                         // total (e.g. an interest-bearing plan) wins; otherwise
                         // the total is per-payment × count.
-                        totalAmount: resolveBnplTotal(snapshot.amountValue, bnplCount, parseMoneyInput(bnplTotal), currencyCode),
+                        totalAmount: resolveBnplTotal(snapshot.amountValue, bnplCount, parseMoneyInput(bnplTotal, currencyCode), currencyCode),
                     }
                     : undefined
             );
@@ -441,9 +441,9 @@ export function QuickSubscriptionModal({ visible, onClose, suspended = false }: 
                                 />
                                 {(() => {
                                     const count = parseInt(bnplInstallments, 10);
-                                    const per = parseMoneyInput(amount);
+                                    const per = parseMoneyInput(amount, currencyCode);
                                     const ready = Number.isFinite(count) && count >= 1 && Number.isFinite(per) && per > 0;
-                                    const override = parseMoneyInput(bnplTotal);
+                                    const override = parseMoneyInput(bnplTotal, currencyCode);
                                     const hasOverride = Number.isFinite(override) && override > 0;
                                     const total = ready ? resolveBnplTotal(per, count, hasOverride ? override : 0, currencyCode) : 0;
                                     const extra = ready ? bnplExtraOverSimpleSum(per, count, total, currencyCode) : 0;

@@ -67,6 +67,17 @@
   to = "/reset-password.html"
   status = 200
 
+# Website money check (/audit/<CODE> = same page in hand-off mode)
+[[redirects]]
+  from = "/audit/*"
+  to = "/audit.html"
+  status = 200
+
+[[redirects]]
+  from = "/audit"
+  to = "/audit.html"
+  status = 200
+
 # First-party legal pages
 [[redirects]]
   from = "/privacy"

@@ -13,13 +13,17 @@
 const mockPots: { rows: Record<string, unknown>[]; error: Error | null } = { rows: [], error: null };
 const mockTx: { rows: Record<string, unknown>[]; error: Error | null } = { rows: [], error: null };
 const mockBanks: { rows: Record<string, unknown>[]; error: Error | null } = { rows: [], error: null };
+const mockSelects: Record<string, string> = {};
 
 jest.mock('../lib/supabase', () => ({
     supabase: {
         from: (table: string) => {
             const source = table === 'pots' ? mockPots : table === 'transactions' ? mockTx : mockBanks;
             const builder: Record<string, unknown> = {
-                select: () => builder,
+                select: (columns: string) => {
+                    mockSelects[table] = columns;
+                    return builder;
+                },
                 // The hook chains .eq() twice on pots/bank_accounts and once on
                 // transactions, so every .eq() must be both chainable and awaitable.
                 eq: () => Object.assign(
@@ -134,6 +138,23 @@ describe('useDebtSummary overdraft', () => {
         ];
         const { result } = await load();
         expect(result.current.summary?.overdraftCost?.totalOverdrawnMinor).toBe(50000);
+    });
+
+    it('carries each overdrawn account\'s id and name so the tile can open it', async () => {
+        mockBanks.rows = [
+            { id: 'acc-a', account_name: 'Monzo', account_type: 'TRANSACTION', balance_minor: -50000, currency: 'GBP', overdraft_minor: 100000, apr: 39.9 },
+            { id: 'acc-b', account_name: 'Barclays', account_type: 'TRANSACTION', balance_minor: -20000, currency: 'GBP', overdraft_minor: null, apr: null },
+            { id: 'acc-c', account_name: 'Cash ISA', account_type: 'SAVINGS', balance_minor: -20000, currency: 'GBP', overdraft_minor: 0, apr: 0 },
+        ];
+        const { result } = await load();
+        // The query has to ask for both columns, or every row arrives id-less.
+        expect(mockSelects.bank_accounts).toMatch(/\bid\b/);
+        expect(mockSelects.bank_accounts).toMatch(/\baccount_name\b/);
+        // Rate-unknown first; the savings row is not an overdraft.
+        expect(result.current.summary?.overdraftCost?.accounts).toEqual([
+            { id: 'acc-b', name: 'Barclays', overdrawnMinor: 20000, rateKnown: false },
+            { id: 'acc-a', name: 'Monzo', overdrawnMinor: 50000, rateKnown: true },
+        ]);
     });
 
     it('reports no overdraft when every current account is in credit', async () => {

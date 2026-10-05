@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState, StyleSheet, View } from 'react-native';
 import { Text } from '../Text';
 import {
     consumeUnseenReferralFailure,
@@ -11,6 +11,9 @@ import {
 } from '../../lib/referral';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { ReferralGrantedModal } from './ReferralGrantedModal';
+import { clearPendingRedemption, savePendingRedemption } from '../../lib/pendingReferralRedemption';
+import { watchOfferCodeRedemption } from '../../lib/referralOfferRedeem';
+import { useAuth } from '../../context/AuthContext';
 import { useProStatus } from '../../context/ProStatusContext';
 
 function failureMessage(reason: ReferralFailureReason): string {
@@ -29,38 +32,115 @@ function failureMessage(reason: ReferralFailureReason): string {
  * Mount once near the app root — profile.tsx is the deferred surfacing point.
  */
 export function ReferralGrantedHost() {
+    const { user, isLoading } = useAuth();
     const [grantPayload, setGrantPayload] = useState<ReferralGrantedPayload | null>(null);
     const [grantVisible, setGrantVisible] = useState(false);
+    const [redemptionEnded, setRedemptionEnded] = useState(false);
+    // True from the moment the App Store redemption sheet is opened until it is
+    // resolved. A Pro status that turns true inside this window is the free week
+    // THIS invitation just started (the card is about to close with it), not an
+    // account that was already Pro.
+    const [redeemInFlight, setRedeemInFlight] = useState(false);
     const [failureBanner, setFailureBanner] = useState<string | null>(null);
 
     const showGrant = useCallback((payload: ReferralGrantedPayload) => {
+        if (isLoading || !user?.id || payload.userId !== user.id) return false;
+        setRedemptionEnded(false);
         setGrantPayload(payload);
         setGrantVisible(true);
-    }, []);
+        return true;
+    }, [user?.id, isLoading]);
 
     const dismissGrant = useCallback(() => {
         setGrantVisible(false);
         setGrantPayload(null);
+        setRedeemInFlight(false);
     }, []);
 
-    const { openPaywall } = useProStatus();
+    const { openPaywall, refreshProStatus, viewerIsPro, proStatusLoading } = useProStatus();
     const startTrial = useCallback(() => {
         dismissGrant();
         openPaywall('referral');
     }, [dismissGrant, openPaywall]);
 
+    // iOS: the free week is redeemed in Apple's sheet outside the app. When the
+    // user comes back, re-check the subscription on a bounded schedule and run
+    // the same follow-ups a paywall purchase does (trial reminder, Pro welcome).
+    // A user who was already Pro is not celebrated.
+    const currentUser = useRef(user?.id);
+    currentUser.current = user?.id;
+    const awaitingRedeem = useRef(false);
+    const wasProAtOpen = useRef(false);
+    const cancelWatch = useRef<(() => void) | null>(null);
+    const refreshRef = useRef(refreshProStatus);
+    refreshRef.current = refreshProStatus;
+    const offerCodeOpened = useCallback(async () => {
+        if (proStatusLoading || !user?.id || grantPayload?.kind !== 'trial' || grantPayload.userId !== user.id) return false;
+        try { await savePendingRedemption(user.id, viewerIsPro); } catch { /* running return still works */ }
+        if (currentUser.current !== user.id) { await clearPendingRedemption(user.id); return false; }
+        cancelWatch.current?.();
+        cancelWatch.current = null;
+        awaitingRedeem.current = true;
+        setRedeemInFlight(true);
+        wasProAtOpen.current = viewerIsPro;
+        // Keep the invitation available if Apple cancels/rejects redemption.
+        // Only a confirmed trial or an explicit dismiss consumes the action.
+        return true;
+    }, [proStatusLoading, viewerIsPro, user?.id, grantPayload]);
+
+    const offerCodeFailed = useCallback(() => {
+        if (user?.id) void clearPendingRedemption(user.id);
+        awaitingRedeem.current = false;
+        setRedeemInFlight(false);
+        cancelWatch.current?.();
+        cancelWatch.current = null;
+    }, [user?.id]);
+
     useEffect(() => {
+        const sub = AppState.addEventListener('change', (state) => {
+            if (state !== 'active' || !awaitingRedeem.current) return;
+            awaitingRedeem.current = false;
+            if (wasProAtOpen.current) {
+                if (user?.id) void clearPendingRedemption(user.id);
+                dismissGrant(); refreshRef.current(); return;
+            }
+            cancelWatch.current?.();
+            cancelWatch.current = watchOfferCodeRedemption(() => {
+                if (user?.id) void clearPendingRedemption(user.id);
+                dismissGrant();
+                refreshRef.current();
+            }, user?.id, () => {
+                // Keep the ten-minute flag for a cold retry if receipt sync was slow/offline.
+                setRedemptionEnded(true);
+                setRedeemInFlight(false);
+                refreshRef.current();
+            });
+        });
+        return () => {
+            sub.remove();
+            awaitingRedeem.current = false;
+            cancelWatch.current?.();
+            cancelWatch.current = null;
+        };
+    }, [dismissGrant, user?.id]);
+
+    useEffect(() => {
+        if (isLoading || !user?.id) return;
         let alive = true;
 
-        void consumeUnseenReferralGrant().then((payload) => {
-            if (alive && payload) showGrant(payload);
-        });
+        const replay = () => {
+            void consumeUnseenReferralGrant(user.id, () => alive && currentUser.current === user.id).then((payload) => {
+                if (alive && payload) showGrant(payload);
+            });
+        };
+        replay();
+        const retry = AppState.addEventListener('change', state => { if (state === 'active') replay(); });
         void consumeUnseenReferralFailure().then((reason) => {
             if (alive && reason) setFailureBanner(failureMessage(reason));
         });
 
         const unsubGranted = onReferralGranted((payload) => {
-            if (alive) showGrant(payload);
+            return alive ? showGrant(payload) : false;
         });
         // Live path: a redemption that resolves as a terminal failure WHILE this
         // host is already mounted (e.g. activation fires mid-session on the
@@ -72,10 +152,11 @@ export function ReferralGrantedHost() {
 
         return () => {
             alive = false;
+            retry.remove();
             unsubGranted();
             unsubFailed();
         };
-    }, [showGrant]);
+    }, [showGrant, isLoading, user?.id]);
 
     useEffect(() => {
         if (!failureBanner) return;
@@ -87,9 +168,14 @@ export function ReferralGrantedHost() {
         <>
             <ReferralGrantedModal
                 visible={grantVisible}
-                payload={grantPayload}
+                payload={grantPayload && grantPayload.userId !== user?.id ? null : grantPayload}
                 onDismiss={dismissGrant}
                 onStartTrial={startTrial}
+                onOfferCodeOpened={offerCodeOpened}
+                onOfferCodeFailed={offerCodeFailed}
+                offerLoading={proStatusLoading}
+                redemptionEnded={redemptionEnded}
+                viewerIsPro={!proStatusLoading && viewerIsPro && !redeemInFlight}
             />
             {failureBanner ? (
                 <View style={styles.failureBanner} pointerEvents="none">

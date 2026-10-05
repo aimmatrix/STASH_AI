@@ -25,10 +25,25 @@ jest.mock('@bacons/apple-targets', () => ({
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { stripIsolates } from '../lib/currencyBidi';
-import { buildWidgetSnapshot, pickNextBill, writeWidgetSnapshot, clearWidgetSnapshot, refreshWidgetSnapshot } from '../lib/widgetSnapshot';
+import { buildWidgetSnapshot, pickNextBill, writeWidgetSnapshot, clearWidgetSnapshot, refreshWidgetSnapshot, setWidgetHeroOverride, widgetHeroOverrideFor, WIDGET_DAY_UNAVAILABLE } from '../lib/widgetSnapshot';
+import { localDayKey } from '../lib/localDay';
+import { resolveHeroFigure } from '../lib/heroFigure';
+
+// Test hygiene (audit 2026-09-29): several tests leave state behind that only the
+// NEXT describe's beforeEach happened to clean (balance_hidden=true in
+// AsyncStorage, the module's content debounce / hero override, fake timers), so
+// the file passed in file order and failed under --randomize. Reset everything
+// after EVERY test instead of relying on who runs next.
+afterEach(async () => {
+    jest.useRealTimers();
+    await AsyncStorage.clear();
+    clearWidgetSnapshot();
+});
 
 // Deterministic "now": Monday 2026-06-22, noon local.
 const NOW = new Date(2026, 5, 22, 12, 0, 0);
+
+const localDay = () => localDayKey(new Date());
 
 const baseInputs = {
     userId: 'user-1',
@@ -463,5 +478,178 @@ describe('account pages + accent colour (widget "Account" picker, hero colour mi
         expect(swift).toContain('guard let id, id != "total" else { return nil }');
         // The Account row is hidden for metrics that ignore it.
         expect(swift).toContain('When(\\.$metric, .equalTo, StashMetric.safeToSpend)');
+    });
+});
+
+
+// ── 2026-09-29 audit B4 + B5 ─────────────────────────────────────────────────
+describe('widget day key (audit B4) — "left today" belongs to one local day', () => {
+    it('stamps the LOCAL calendar day the figure was written for', async () => {
+        const snap = await buildWidgetSnapshot(baseInputs, NOW);
+        expect(snap.dayKey).toBe('2026-06-22');
+        // Late evening stays on the same local day (no UTC slip).
+        const late = await buildWidgetSnapshot(baseInputs, new Date(2026, 5, 22, 23, 59, 30));
+        expect(late.dayKey).toBe('2026-06-22');
+        const early = await buildWidgetSnapshot(baseInputs, new Date(2026, 5, 23, 0, 0, 5));
+        expect(early.dayKey).toBe('2026-06-23');
+    });
+
+    it('the day key is part of the content identity, so a new day always writes', async () => {
+        setCalls.length = 0;
+        clearWidgetSnapshot();
+        jest.useFakeTimers({ now: new Date(2026, 5, 22, 12, 0, 0) });
+        await writeWidgetSnapshot(baseInputs);
+        const before = setCalls.length;
+        jest.setSystemTime(new Date(2026, 5, 23, 0, 30, 0));
+        await writeWidgetSnapshot(baseInputs);
+        jest.useRealTimers();
+        expect(setCalls.length).toBe(before + 1);
+    });
+
+    it('Swift shows the neutral Open Stash state when the snapshot day is not the entry day, and adds a midnight entry', () => {
+        const swift = fs.readFileSync(path.join(__dirname, '..', 'targets', 'widget', 'index.swift'), 'utf8');
+        expect(swift).toContain('dayKey: s("dayKey")');
+        expect(swift).toContain('func isStaleForDay(of date: Date)');
+        // Compared against the ENTRY's date, not Date(), so the midnight entry renders deterministically.
+        expect(swift).toContain('!snap.isStaleForDay(of: entry.date)');
+        // A pre-upgrade snapshot (no dayKey) keeps the 48h rule only.
+        expect(swift).toContain('!dayKey.isEmpty && dayKey != WidgetSnapshot.dayKey(for: date)');
+        // A second timeline entry at the next local midnight.
+        expect(swift).toContain('Calendar.current.date(byAdding: .day, value: 1, to: midnight)');
+        expect(swift).toContain('entries.append(entry(nextMidnight, revealed: false))');
+    });
+
+    it('Swift builds today\'s key from a GREGORIAN calendar (Buddhist/Hijri/Persian devices never matched the JS key)', () => {
+        const swift = fs.readFileSync(path.join(__dirname, '..', 'targets', 'widget', 'index.swift'), 'utf8');
+        const start = swift.indexOf('static func dayKey(for date: Date)');
+        const body = swift.slice(start, swift.indexOf('}', swift.indexOf('return String(format', start)));
+        expect(body).toContain('Calendar(identifier: .gregorian)');
+        expect(body).toContain('.timeZone = TimeZone.current');
+        expect(body).not.toContain('Calendar.current');
+        // The midnight arithmetic keeps the device calendar: a day boundary is the same instant everywhere.
+        expect(swift).toContain('Calendar.current.startOfDay(for: now)');
+    });
+});
+
+describe('widget figure = hero figure (audit B5)', () => {
+    const runway = { todaySafeToSpend: 12.5, dailyAllowance: 20, tomorrowAllowance: 21 };
+    const data = { safeToSpend: 38.2, dailyAllowance: 45, monthlyBudget: 900, payCycleDaysRemaining: 20, projectedTomorrowAllowance: 46 };
+
+    beforeEach(() => { setCalls.length = 0; clearWidgetSnapshot(); });
+
+    it('resolveHeroFigure prefers an active runway over the budget figure', () => {
+        expect(resolveHeroFigure({ runway, data })).toEqual({
+            safeToSpend: 12.5, dailyAllowance: 20, projectedTomorrowAllowance: 21, source: 'runway',
+        });
+        expect(resolveHeroFigure({ runway: null, data })).toMatchObject({ safeToSpend: 38.2, dailyAllowance: 45, source: 'budget' });
+        // The pager's total page reads the display total.
+        expect(resolveHeroFigure({ runway: null, data: { ...data, safeToSpendDisplayTotal: 30 }, pagerShowsTotal: true }).safeToSpend).toBe(30);
+        // A stale offline snapshot is "unavailable", never yesterday's number.
+        expect(resolveHeroFigure({ runway: null, data, stale: true })).toMatchObject({ safeToSpend: 0, source: 'unavailable' });
+    });
+
+    it('writes the runway figure to the widget while a runway is active, and the engine figure again after', async () => {
+        await writeWidgetSnapshot({ ...baseInputs, safeToSpend: 38.2, dailyAllowance: 45 });
+        const last = () => JSON.parse(setCalls[setCalls.length - 1].value as string);
+        expect(stripIsolates(last().safeRemaining)).toContain('38.20');
+
+        const hero = resolveHeroFigure({ runway, data });
+        setWidgetHeroOverride('user-1', { safeToSpend: hero.safeToSpend, dailyAllowance: hero.dailyAllowance, projectedTomorrowAllowance: hero.projectedTomorrowAllowance });
+        await new Promise(r => setTimeout(r, 0));
+        await new Promise(r => setTimeout(r, 0));
+        expect(stripIsolates(last().safeRemaining)).toContain('12.50');
+        expect(stripIsolates(last().safeSubline)).toContain('20');
+
+        setWidgetHeroOverride('user-1', null);
+        await new Promise(r => setTimeout(r, 0));
+        await new Promise(r => setTimeout(r, 0));
+        expect(stripIsolates(last().safeRemaining)).toContain('38.20');
+    });
+
+    it('while the hero says "unavailable" the widget shows Open Stash, not the fresh engine figure', async () => {
+        const last = () => JSON.parse(setCalls[setCalls.length - 1].value as string);
+        await writeWidgetSnapshot({ ...baseInputs, safeToSpend: 38.2, dailyAllowance: 45 });
+        expect(last().dayKey).toBe(localDay());
+
+        setWidgetHeroOverride('user-1', { unavailable: true });
+        await new Promise(r => setTimeout(r, 0));
+        await new Promise(r => setTimeout(r, 0));
+        // A day key no real day can equal: Swift's isStaleForDay then draws the
+        // neutral "Open Stash" state, and no headline money ships at all.
+        expect(last().dayKey).toBe(WIDGET_DAY_UNAVAILABLE);
+        expect(last().safeRemaining).toBe('');
+        expect(last().safeRemainingCompact).toBe('');
+        expect(last().safeSubline).toBe('');
+
+        // A dashboard write that lands while the hero is still unavailable stays unavailable.
+        await writeWidgetSnapshot({ ...baseInputs, safeToSpend: 12, dailyAllowance: 45 });
+        expect(last().dayKey).toBe(WIDGET_DAY_UNAVAILABLE);
+
+        // The hero recovers: the widget follows.
+        setWidgetHeroOverride('user-1', null);
+        await new Promise(r => setTimeout(r, 0));
+        await new Promise(r => setTimeout(r, 0));
+        expect(last().dayKey).toBe(localDay());
+        expect(stripIsolates(last().safeRemaining)).toContain('12.00');
+    });
+
+    it('index.tsx maps a resolver source of unavailable onto the widget', () => {
+        const src = fs.readFileSync(path.join(__dirname, '..', 'app', '(tabs)', 'index.tsx'), 'utf8');
+        expect(src).toContain('setWidgetHeroOverride(user.id, widgetHeroOverrideFor(heroFigure))');
+        expect(widgetHeroOverrideFor({ safeToSpend: 0, dailyAllowance: 0, projectedTomorrowAllowance: null, source: 'unavailable' })).toEqual({ unavailable: true });
+    });
+
+    it('an override for another account never reaches this account\'s widget', async () => {
+        setWidgetHeroOverride('someone-else', { safeToSpend: 1, dailyAllowance: 2, projectedTomorrowAllowance: null });
+        await writeWidgetSnapshot({ ...baseInputs, safeToSpend: 38.2 });
+        expect(stripIsolates(JSON.parse(setCalls[setCalls.length - 1].value as string).safeRemaining)).toContain('38.20');
+        setWidgetHeroOverride('someone-else', null);
+    });
+});
+
+
+describe('weekly-plan widget / circle parity', () => {
+    const data = { safeToSpend: 3.3, dailyAllowance: 4, monthlyBudget: 0 };
+    const plan = { status: 'ready' as const, daily: 27.85, kind: 'estimate' as const, shortBy: 0 };
+    const last = () => JSON.parse(setCalls[setCalls.length - 1].value as string);
+    const flush = async () => { await new Promise(r => setTimeout(r, 0)); await new Promise(r => setTimeout(r, 0)); };
+
+    beforeEach(() => { setCalls.length = 0; clearWidgetSnapshot(); });
+
+    it('sends exactly plan.daily, including the Total account page, and stays in sync after a refresh', async () => {
+        await writeWidgetSnapshot({ ...baseInputs, ...data, isStretchMode: true,
+            accounts: [{ id: 'total', kind: 'total', label: 'All accounts', amount: 3.3, currency: 'GBP' }] });
+        const hero = resolveHeroFigure({ runway: null, data, plan });
+        setWidgetHeroOverride('user-1', widgetHeroOverrideFor(hero));
+        await flush();
+        expect(stripIsolates(last().safeRemaining)).toContain('27.85');
+        expect(last().accounts[0].safeRemaining).toBe(last().safeRemaining);
+        const fresh = resolveHeroFigure({ runway: null, data, plan: { ...plan, daily: 24.61 } });
+        setWidgetHeroOverride('user-1', widgetHeroOverrideFor(fresh));
+        await flush();
+        expect(stripIsolates(last().safeRemaining)).toContain('24.61');
+    });
+
+    it.each(['shortfall', 'expired', 'error'] as const)('matches the %s circle state', async status => {
+        await writeWidgetSnapshot({ ...baseInputs, ...data });
+        const p = status === 'shortfall' ? { ...plan, daily: null, kind: 'shortfall' as const, shortBy: 100 }
+            : { ...plan, status, daily: null };
+        const hero = resolveHeroFigure({ runway: null, data, plan: p });
+        setWidgetHeroOverride('user-1', widgetHeroOverrideFor(hero));
+        await flush();
+        if (status === 'error') {
+            expect(last().dayKey).toBe(WIDGET_DAY_UNAVAILABLE);
+            expect(last().safeRemaining).toBe('');
+        } else {
+            expect(stripIsolates(last().safeRemaining)).toContain('0.00');
+            expect(last().ringFraction).toBe(0);
+        }
+    });
+
+    it('a plan override cannot change another account\'s widget', async () => {
+        await writeWidgetSnapshot({ ...baseInputs, ...data });
+        setWidgetHeroOverride('other-user', widgetHeroOverrideFor(resolveHeroFigure({ runway: null, data, plan })));
+        await flush();
+        expect(stripIsolates(last().safeRemaining)).toContain('3.30');
     });
 });

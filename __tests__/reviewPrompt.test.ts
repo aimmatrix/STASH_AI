@@ -35,12 +35,14 @@ jest.mock('../lib/analytics', () => ({
 
 // Active days (lib/firstDaysGate): every gate below assumes a settled user;
 // the too_new cases flip it.
-const mockHasEnoughActiveDays = jest.fn(async () => true);
+const mockHasEnoughActiveDays = jest.fn(async (_min?: number) => true);
+let mockAccountId: string | null = 'user-a';
 jest.mock('../lib/firstDaysGate', () => ({
-    hasEnoughActiveDays: () => mockHasEnoughActiveDays(),
+    getActiveAccountId: async () => mockAccountId,
+    hasEnoughActiveDays: (min?: number) => mockHasEnoughActiveDays(min),
 }));
 
-import { maybeRequestReview, noteRecentError, resetReviewState } from '../lib/reviewPrompt';
+import { getPendingReviewTrigger, maybeRequestReview, noteRecentError, resetReviewState } from '../lib/reviewPrompt';
 import { track } from '../lib/analytics';
 
 beforeEach(() => {
@@ -49,6 +51,7 @@ beforeEach(() => {
     mockIsAvailable.mockResolvedValue(true);
     mockRequestReview.mockClear();
     mockRequestReview.mockResolvedValue(undefined);
+    mockAccountId = 'user-a';
     mockHasEnoughActiveDays.mockReset();
     mockHasEnoughActiveDays.mockResolvedValue(true);
     (track as jest.Mock).mockClear();
@@ -79,8 +82,9 @@ describe('maybeRequestReview', () => {
             trigger: 'goal_completed',
             reason: 'too_new',
         });
-        // Nothing was stamped, so the same moment can ask once they are settled.
-        expect(mockMemoryStore.size).toBe(0);
+        // Not spent: only the pending marker is stamped, so the same moment
+        // can ask once they are settled.
+        expect(Array.from(mockMemoryStore.keys())).toEqual(['@stashai:review_pending_trigger']);
         await maybeRequestReview('goal_completed');
         expect(mockRequestReview).toHaveBeenCalledTimes(1);
     });
@@ -171,5 +175,132 @@ describe('maybeRequestReview', () => {
         await maybeRequestReview('first_payday');
         await resetReviewState();
         expect(mockMemoryStore.size).toBe(0);
+    });
+});
+
+describe('per-trigger active-day minimum', () => {
+    it.each(['goal_completed', 'first_payday', 'first_bank_import', 'first_split_paid_back', 'expenses_logged_10'] as const)(
+        'asks %s with a 2-day minimum',
+        async (trigger) => {
+            await maybeRequestReview(trigger);
+            expect(mockHasEnoughActiveDays).toHaveBeenCalledWith(2);
+        },
+    );
+
+    it('keeps the default minimum for streak_7d', async () => {
+        await maybeRequestReview('streak_7d');
+        expect(mockHasEnoughActiveDays).toHaveBeenCalledWith(undefined);
+    });
+
+    it('lets a win through at 2 days where streak_7d is still too new', async () => {
+        mockHasEnoughActiveDays.mockImplementation(async (min?: number) => (min ?? 5) <= 2);
+        await maybeRequestReview('streak_7d');
+        expect(mockRequestReview).not.toHaveBeenCalled();
+        await maybeRequestReview('first_payday');
+        expect(mockRequestReview).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('pending win trigger', () => {
+    const PENDING = '@stashai:review_pending_trigger';
+
+    it('is set when a win is skipped for too_new', async () => {
+        mockHasEnoughActiveDays.mockResolvedValueOnce(false);
+        await maybeRequestReview('first_split_paid_back');
+        expect(await getPendingReviewTrigger('user-a')).toBe('first_split_paid_back');
+    });
+
+    it('is not set for streak_7d being too_new', async () => {
+        mockHasEnoughActiveDays.mockResolvedValueOnce(false);
+        await maybeRequestReview('streak_7d');
+        expect(mockMemoryStore.has(PENDING)).toBe(false);
+    });
+
+    it.each([
+        ['within_90d', () => mockMemoryStore.set('@stashai:review_last_prompt_at', String(Date.now() - 1000))],
+        ['already_acted', () => mockMemoryStore.set('@stashai:review_acted', '1')],
+        ['recent_error', () => mockMemoryStore.set('@stashai:review_recent_error_at', String(Date.now()))],
+    ])('is not set for %s', async (_reason, arrange) => {
+        arrange();
+        await maybeRequestReview('goal_completed');
+        expect(mockMemoryStore.has(PENDING)).toBe(false);
+    });
+
+    it('is not set for os_unavailable', async () => {
+        mockIsAvailable.mockResolvedValueOnce(false);
+        await maybeRequestReview('goal_completed');
+        expect(mockMemoryStore.has(PENDING)).toBe(false);
+    });
+
+    it('is retried and cleared once the user is settled', async () => {
+        mockHasEnoughActiveDays.mockResolvedValueOnce(false);
+        await maybeRequestReview('first_payday');
+        const pending = await getPendingReviewTrigger('user-a');
+        expect(pending).toBe('first_payday');
+        await maybeRequestReview(pending!);
+        expect(mockRequestReview).toHaveBeenCalledTimes(1);
+        expect(await getPendingReviewTrigger('user-a')).toBeNull();
+    });
+
+    it('stays pending while still too_new', async () => {
+        mockHasEnoughActiveDays.mockResolvedValue(false);
+        await maybeRequestReview('first_payday');
+        await maybeRequestReview('first_payday');
+        expect(await getPendingReviewTrigger('user-a')).toBe('first_payday');
+    });
+
+    it('is cleared when the retry hits an intentional no', async () => {
+        mockHasEnoughActiveDays.mockResolvedValueOnce(false);
+        await maybeRequestReview('first_payday');
+        mockMemoryStore.set('@stashai:review_last_prompt_at', String(Date.now() - 1000));
+        await maybeRequestReview('first_payday');
+        expect(await getPendingReviewTrigger('user-a')).toBeNull();
+    });
+
+    it('is replayed for the account that earned it only, and cleared for another', async () => {
+        mockHasEnoughActiveDays.mockResolvedValueOnce(false);
+        await maybeRequestReview('first_payday');
+        expect(await getPendingReviewTrigger('user-b')).toBeNull();
+        expect(mockMemoryStore.has(PENDING)).toBe(false);
+        // Cleared for good: account A does not get it back either.
+        expect(await getPendingReviewTrigger('user-a')).toBeNull();
+    });
+
+    it('ignores a malformed (legacy string) value', async () => {
+        mockMemoryStore.set(PENDING, 'first_payday');
+        expect(await getPendingReviewTrigger('user-a')).toBeNull();
+        expect(mockMemoryStore.has(PENDING)).toBe(false);
+    });
+});
+
+describe('single flight', () => {
+    it('lets only one of two concurrent asks reach requestReview', async () => {
+        let release: () => void = () => {};
+        mockRequestReview.mockImplementationOnce(() => new Promise<undefined>((r) => { release = () => r(undefined); }));
+        const first = maybeRequestReview('first_payday');
+        await new Promise<void>((r) => setImmediate(r));
+        await maybeRequestReview('goal_completed');
+        expect(track).toHaveBeenCalledWith('review_prompt_skipped', { trigger: 'goal_completed', reason: 'in_flight' });
+        expect(mockMemoryStore.has('@stashai:review_pending_trigger')).toBe(false);
+        release();
+        await first;
+        expect(mockRequestReview).toHaveBeenCalledTimes(1);
+    });
+
+    it('allows a later ask once the first has settled', async () => {
+        await maybeRequestReview('first_payday');
+        mockMemoryStore.clear();
+        await maybeRequestReview('goal_completed');
+        expect(mockRequestReview).toHaveBeenCalledTimes(2);
+    });
+});
+
+describe('maybeRequestReview outcome', () => {
+    it('resolves with asked, or the skip reason', async () => {
+        expect(await maybeRequestReview('first_payday')).toBe('asked');
+        expect(await maybeRequestReview('goal_completed')).toBe('within_90d');
+        mockMemoryStore.clear();
+        mockHasEnoughActiveDays.mockResolvedValueOnce(false);
+        expect(await maybeRequestReview('goal_completed')).toBe('too_new');
     });
 });

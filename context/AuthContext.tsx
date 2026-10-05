@@ -1,3 +1,4 @@
+import { clearAllPendingRedemptions } from '../lib/pendingReferralRedemption';
 import * as AppleAuthentication from 'expo-apple-authentication';
 import * as AuthSession from 'expo-auth-session';
 import * as Notifications from 'expo-notifications';
@@ -8,12 +9,15 @@ import { Session, User } from '@supabase/supabase-js';
 import { useRootNavigationState, useRouter, useSegments } from 'expo-router';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
-import { resetReferralSessionState } from '../lib/referral';
+import { clearUnseenReferralGrant, resetReferralSessionState } from '../lib/referral';
 import { isPasswordRecoveryInProgress, consumeRecoveryPendingMarker } from '../lib/recoveryFlow';
 import { initRevenueCat, logOutRevenueCat, resetProSyncState } from '../lib/subscription';
 import { refreshPushTokenIfGranted, registerPushToken } from '../lib/notificationService';
 import { touchLastActive } from '../lib/lastActive';
 import { recordActiveDay } from '../lib/firstDaysGate';
+import { cancelAllPendingReviewAsks } from '../lib/reviewMoments';
+import { clearPlanChangedMarkers } from '../lib/planChangedMarker';
+import { clearDashboardCache } from '../lib/dashboardCache';
 import { syncNotificationStateToProfile } from '../lib/notificationPermission';
 import { posthog } from '../lib/posthog';
 import { registerDeviceMarket } from '../lib/analyticsTraits';
@@ -22,6 +26,9 @@ import { resetCoachIntensityStore } from '../hooks/useCoachIntensity';
 import { resetSolonCharacterStore } from '../hooks/useSolonCharacter';
 import { invalidate as invalidateSWRCache } from '../lib/cache/persistentCache';
 import { clearWidgetSnapshot } from '../lib/widgetSnapshot';
+import { clearStrategicAuditStorage } from '../lib/auditStorage';
+import { clearAllStatementScanData } from '../lib/statementScanStore';
+import { resetWebAuditSessionState } from '../lib/webAudit';
 import { hasSignedInBefore, markSignedIn } from '../lib/deviceHistory';
 import { decideAuthRoute, isAlreadyAt, type AnonLanding } from '../lib/authRoute';
 import { clearDraft, claimDraft } from '../lib/onboardingDraft';
@@ -156,6 +163,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // Whether the last session applied was anonymous. SIGNED_OUT arrives with a
     // null session, so this is the only record of what is being signed out.
     const lastSessionAnonymousRef = useRef(false);
+    // The id of the account the last applied session belonged to (null = none).
+    // Keyed on the id, never the user object: that is re-issued on every token
+    // refresh, and only a different account (or signing out) resets anything.
+    const lastSessionUserIdRef = useRef<string | null>(null);
 
     const retrySessionCheck = useCallback(() => {
         setSessionCheckTimedOut(false);
@@ -296,6 +307,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             // Read by the SIGNED_OUT handler, which runs before this call
             // clears it: it still describes the session being signed out.
             lastSessionAnonymousRef.current = nextUser?.is_anonymous === true;
+            const nextUserId = nextUser?.id ?? null;
+            if (lastSessionUserIdRef.current !== nextUserId) {
+                lastSessionUserIdRef.current = nextUserId;
+                try {
+                    // A website money check waiting in memory for Money Scan
+                    // belongs to the account that claimed it (lib/webAudit): the
+                    // next account must never be handed it, nor inherit the
+                    // "already handed over" latch. The pending code is untouched.
+                    resetWebAuditSessionState();
+                } catch {
+                    // Non-critical in-memory cleanup.
+                }
+            }
             setSession(nextSession);
             setUser(nextUser);
             setSessionCheckTimedOut(!!options.timedOut);
@@ -432,6 +456,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 authEventSeen = true;
 
                 if (_event === 'SIGNED_OUT') {
+                    void clearAllPendingRedemptions();
+                    void clearUnseenReferralGrant(); // not account-scoped in storage
                     // Leaving an anonymous session is the hand-off to sign-up,
                     // not a person leaving: keep the device's distinct id so the
                     // pre-sign-up onboarding events merge into the real user on
@@ -467,6 +493,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                         resetCoachIntensityStore();
                     } catch {
                         // Non-critical in-memory cleanup.
+                    }
+                    // Every sign-out path (profile, delete account, expired
+                    // session) lands here: the previous account's Strategic
+                    // Audit, its free audit and its last health score must not
+                    // outlive it on a shared device.
+                    void clearStrategicAuditStorage();
+                    // Same for the saved Money Scan (its itemised transactions
+                    // and counted-scan ids): never inherited by the next account.
+                    void clearAllStatementScanData();
+                    // The "this device changed the plans at …" markers are per user and
+                    // must not outlive the sign-out (lib/planChangedMarker).
+                    void clearPlanChangedMarkers();
+                    void clearDashboardCache(); // the offline Home snapshot is the previous account's money
+                    try {
+                        // A review ask scheduled for the account that just left
+                        // (10th expense, split paid back) must not show its sheet
+                        // to a signed-out screen or the next account.
+                        cancelAllPendingReviewAsks();
+                    } catch {
+                        // Never block auth cleanup.
                     }
                 }
 
@@ -707,6 +753,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         clearDraft().catch(() => {});
         clearPlanDraft().catch(() => {});
         clearPlanHome().catch(() => {});
+        clearAllStatementScanData().catch(() => {});
         // The next account on this device must get its own referral attempt.
         resetReferralSessionState();
         await logOutRevenueCat();

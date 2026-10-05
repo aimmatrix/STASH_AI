@@ -164,6 +164,9 @@ struct WidgetSnapshot {
     /// Per-account pages (empty when no bank is linked). "total" is the
     /// budget figure and is always listed first by JS when present.
     var accounts: [WidgetAccount] = []
+    /// LOCAL calendar day ("YYYY-MM-DD") the figures were written for. "" =
+    /// a pre-upgrade snapshot: only the 48h rule applies to it.
+    var dayKey = ""
     var updatedAt: Double            // epoch seconds
 
     func account(_ id: String?) -> WidgetAccount? {
@@ -234,6 +237,7 @@ struct WidgetSnapshot {
                     overdrawn: (a["overdrawn"] as? Bool) ?? false,
                     color: WidgetSnapshot.hex(a["color"] as? String ?? ""))
             },
+            dayKey: s("dayKey"),
             updatedAt: n("updatedAt")
         )
     }
@@ -249,6 +253,28 @@ struct WidgetSnapshot {
     var isStale: Bool {
         updatedAt <= 0 ||
         Date().timeIntervalSince1970 - updatedAt > SNAPSHOT_STALE_HOURS * 3600
+    }
+
+    /// "Left today" belongs to one local day. When the day being rendered is not
+    /// the day the figures were written for, show the neutral "Open Stash" state
+    /// rather than yesterday's number (audit B4). `date` is the ENTRY's date, so
+    /// the midnight entry below renders deterministically on WidgetKit's clock.
+    func isStaleForDay(of date: Date) -> Bool {
+        if isStale { return true }
+        return !dayKey.isEmpty && dayKey != WidgetSnapshot.dayKey(for: date)
+    }
+
+    /// The key JS writes is a GREGORIAN local day (lib/localDay.ts localDayKey).
+    /// Calendar.current follows the device's calendar (Buddhist, Hijri, Persian,
+    /// Japanese...), whose year/month/day never match, so on those devices the
+    /// widget said "Open Stash" all day. Build the key from a Gregorian calendar
+    /// pinned to the device time zone; the midnight arithmetic elsewhere keeps
+    /// Calendar.current (a day boundary is the same instant in every calendar).
+    static func dayKey(for date: Date) -> String {
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = TimeZone.current
+        let c = gregorian.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
     }
 
     /// The app's eye toggle reaches the widget: JS masks every money field,
@@ -389,11 +415,19 @@ struct StashProvider: AppIntentTimelineProvider {
         // Private widgets: a granted reveal is TWO entries — the real figures
         // now, masked again at the deadline — so the widget re-hides itself on
         // WidgetKit's clock with the app asleep. No window → one masked entry.
-        let entries: [StashEntry]
+        var entries: [StashEntry]
         if let deadline = revealDeadline(snap, now: now) {
             entries = [entry(now, revealed: true), entry(deadline, revealed: false)]
         } else {
             entries = [entry(now, revealed: false)]
+        }
+        // "Left today" rolls at LOCAL midnight: add an entry there so the widget
+        // flips to the neutral "Open Stash" state on WidgetKit's clock even with
+        // the app asleep (StashWidgetView compares the snapshot's dayKey with
+        // this entry's date). Audit B4.
+        let midnight = Calendar.current.startOfDay(for: now)
+        if let nextMidnight = Calendar.current.date(byAdding: .day, value: 1, to: midnight) {
+            entries.append(entry(nextMidnight, revealed: false))
         }
         // Data changes only when the app writes (it calls reloadWidget then);
         // the 4h refresh exists purely to re-evaluate staleness.
@@ -512,7 +546,7 @@ struct StashWidgetView: View {
 
     var body: some View {
         Group {
-            if let snap = entry.snapshot, !snap.isStale {
+            if let snap = entry.snapshot, !snap.isStaleForDay(of: entry.date) {
                 switch family {
                 case .accessoryCircular: circular(snap)
                 case .accessoryRectangular: rectangular(snap)

@@ -1,7 +1,8 @@
 import { Stack, useLocalSearchParams } from 'expo-router';
 import { ArrowLeft, MoreVertical, Pencil, Receipt } from 'lucide-react-native';
-import { useCallback, useEffect, useState } from 'react';
-import { Alert, ActivityIndicator, Platform, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Alert, ActivityIndicator, Platform, RefreshControl, StyleSheet, View } from 'react-native';
+import { KeyboardSafeScroll } from '../../components/KeyboardSafeScroll';
 import { Pressable } from '../../components/Pressable';
 import { Text } from '../../components/Text';
 import { TextInput } from '../../components/TextInput';
@@ -14,7 +15,9 @@ import { parseMajorToMinor, parseManualBalanceEdit, parseOverdraftEar } from '..
 import { sanitizeCardColor } from '../../lib/manualCreditCards';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { safeGoBack } from '../../lib/navigation';
+import { formatIsolatedAmount } from '../../lib/currencyBidi';
 import { emitDashboardInvalidate } from '../../lib/offlineEvents';
+import { overdraftMonthlyCostMinor } from '../../lib/overdraftCost';
 import { flushQueueSafe, getPendingCount } from '../../lib/offlineQueue';
 import { supabase } from '../../lib/supabase';
 import { confirmAction } from '../../lib/webConfirm';
@@ -63,7 +66,8 @@ interface RecentTransaction {
 }
 
 export default function BankAccountDetailScreen() {
-    const { id } = useLocalSearchParams<{ id: string }>();
+    // `edit=overdraft` (from the Home overdraft tile) opens the overdraft editor.
+    const { id, edit } = useLocalSearchParams<{ id: string; edit?: string }>();
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [account, setAccount] = useState<BankAccountRow | null>(null);
@@ -73,6 +77,10 @@ export default function BankAccountDetailScreen() {
     const [overdraftLimitDraft, setOverdraftLimitDraft] = useState('');
     const [overdraftEarDraft, setOverdraftEarDraft] = useState('');
     const [overdraftError, setOverdraftError] = useState<string | null>(null);
+    // True only when the editor was opened for the user by `?edit=overdraft`:
+    // the rate is what they came to fix, so the cursor lands in it.
+    const [focusRateInput, setFocusRateInput] = useState(false);
+    const autoOpenedOverdraftRef = useRef(false);
     const [editor, setEditor] = useState<DetailEditor | null>(null);
     const [editorDraft, setEditorDraft] = useState('');
     const [editorError, setEditorError] = useState<string | null>(null);
@@ -300,8 +308,21 @@ export default function BankAccountDetailScreen() {
         setOverdraftEarDraft(account.apr != null ? String(account.apr) : '');
         setOverdraftError(null);
         setEditor(null);
+        setFocusRateInput(false);
         setEditingOverdraft(true);
     }, [account]);
+
+    // Arriving with `?edit=overdraft`: open the editor once, as soon as the
+    // account is here and can have an overdraft. The ref keeps a pull-to-refresh
+    // (a new `account` object) or any re-render from opening it again after the
+    // user has closed it.
+    useEffect(() => {
+        if (edit !== 'overdraft' || autoOpenedOverdraftRef.current) return;
+        if (!account || account.account_type !== 'TRANSACTION') return;
+        autoOpenedOverdraftRef.current = true;
+        openOverdraftEditor();
+        setFocusRateInput(true);
+    }, [account, edit, openOverdraftEditor]);
 
     const saveOverdraft = useCallback(async () => {
         if (!account || saving) return;
@@ -411,6 +432,24 @@ export default function BankAccountDetailScreen() {
             ? formatBalance(account.overdraft_minor, account.currency)
             : null;
     const overdraftRateLabel = account.apr != null ? `${account.apr}% EAR` : null;
+    // What the overdraft costs a month, when it can be said: overdrawn AND a
+    // rate above 0% (the lib returns null otherwise, so a free 0% overdraft
+    // shows no "Costs you" row rather than a £0.00 one).
+    const overdrawn = (account.balance_minor ?? 0) < 0;
+    const overdraftCostMinor = overdraftMonthlyCostMinor(account.balance_minor ?? 0, account.apr);
+    const overdraftCostLabel =
+        overdraftCostMinor != null
+            ? translateUiString('≈ {amount} a month').replace(
+                '{amount}',
+                // Inline with words, so an Arabic-script symbol can't reorder it.
+                formatIsolatedAmount('', formatBalance(overdraftCostMinor, account.currency)),
+            )
+            : null;
+    // "Remove" only appears when there is something to remove. A linked account's
+    // limit belongs to the bank sync, so only its rate counts.
+    const hasSavedOverdraft = account.is_manual
+        ? (account.overdraft_minor ?? 0) > 0 || account.apr != null
+        : account.apr != null;
 
     const last30DaysSpendLabel = `−${formatBalance(
         Math.round(spend30dMajor * currencyMinorUnitFactor(account.currency)),
@@ -434,7 +473,10 @@ export default function BankAccountDetailScreen() {
                 )}
             </View>
 
-            <ScrollView
+            {/* KeyboardSafeScroll, not a bare ScrollView: `?edit=overdraft` puts the
+                cursor in the rate field, which sits below the fold, and the keyboard
+                must not cover it. Same shape as app/payment-methods.tsx. */}
+            <KeyboardSafeScroll
                 contentContainerStyle={styles.content}
                 // Without this the first tap on "Save" only closes the keyboard.
                 keyboardShouldPersistTaps="handled"
@@ -525,90 +567,114 @@ export default function BankAccountDetailScreen() {
                     <Text style={styles.rowValue}>{accountTypeLabel}</Text>
                 </View>
 
-                {showOverdraft ? (
+                {showOverdraft && editingOverdraft ? (
                     <View style={styles.sectionCard}>
                         <View style={styles.sectionHeaderRow}>
                             <Text style={styles.sectionTitle}>Overdraft</Text>
-                            {!editingOverdraft ? (
-                                <Pressable
-                                    onPress={openOverdraftEditor}
-                                    hitSlop={10}
-                                    accessibilityRole="button"
-                                    accessibilityLabel={translateUiString('Edit overdraft')}
-                                >
-                                    <Text style={styles.sectionAction}>Edit</Text>
-                                </Pressable>
-                            ) : null}
                         </View>
-
-                        {editingOverdraft ? (
-                            <View style={styles.overdraftForm}>
-                                {canEditOverdraftLimit ? (
-                                    <>
-                                        <Text style={styles.fieldLabel}>Overdraft limit</Text>
-                                        <TextInput
-                                            style={styles.input}
-                                            value={overdraftLimitDraft}
-                                            onChangeText={setOverdraftLimitDraft}
-                                            placeholder="0.00"
-                                            placeholderTextColor="#6B7280"
-                                            keyboardType="decimal-pad"
-                                        />
-                                    </>
-                                ) : null}
-                                <Text style={styles.fieldLabel}>Overdraft interest rate % EAR</Text>
-                                <TextInput
-                                    style={styles.input}
-                                    value={overdraftEarDraft}
-                                    onChangeText={setOverdraftEarDraft}
-                                    placeholder="e.g. 39.9"
-                                    placeholderTextColor="#6B7280"
-                                    keyboardType="decimal-pad"
-                                />
-                                {overdraftError ? <Text style={styles.fieldHint}>{overdraftError}</Text> : null}
-                                <View style={styles.overdraftButtons}>
+                        <View style={styles.overdraftForm}>
+                            {canEditOverdraftLimit ? (
+                                <>
+                                    <Text style={styles.fieldLabel}>Overdraft limit</Text>
+                                    <TextInput
+                                        style={styles.input}
+                                        value={overdraftLimitDraft}
+                                        onChangeText={setOverdraftLimitDraft}
+                                        placeholder="0.00"
+                                        placeholderTextColor="#6B7280"
+                                        keyboardType="decimal-pad"
+                                    />
+                                </>
+                            ) : null}
+                            <Text style={styles.fieldLabel}>Interest rate (EAR %)</Text>
+                            <TextInput
+                                style={styles.input}
+                                value={overdraftEarDraft}
+                                onChangeText={setOverdraftEarDraft}
+                                placeholder="e.g. 39.9"
+                                placeholderTextColor="#6B7280"
+                                keyboardType="decimal-pad"
+                                autoFocus={focusRateInput}
+                            />
+                            <Text style={styles.fieldNote}>Your bank shows this as EAR in its app or on your statement.</Text>
+                            {overdraftError ? <Text style={styles.fieldHint}>{overdraftError}</Text> : null}
+                            <Pressable
+                                style={[styles.editorSave, saving && styles.overdraftBtnDisabled]}
+                                onPress={() => void saveOverdraft()}
+                                disabled={saving}
+                                accessibilityRole="button"
+                            >
+                                {saving ? (
+                                    <ActivityIndicator color="#00130C" />
+                                ) : (
+                                    <Text style={styles.overdraftBtnPrimaryText}>Save overdraft</Text>
+                                )}
+                            </Pressable>
+                            {!saving ? (
+                                <>
                                     <Pressable
-                                        style={[styles.overdraftBtn, styles.overdraftBtnPrimary, saving && styles.overdraftBtnDisabled]}
-                                        onPress={() => void saveOverdraft()}
-                                        disabled={saving}
-                                    >
-                                        <Text style={styles.overdraftBtnPrimaryText}>Save</Text>
-                                    </Pressable>
-                                    <Pressable
-                                        style={[styles.overdraftBtn, saving && styles.overdraftBtnDisabled]}
-                                        onPress={() => void clearOverdraft()}
-                                        disabled={saving}
-                                    >
-                                        <Text style={styles.overdraftBtnText}>Clear</Text>
-                                    </Pressable>
-                                    <Pressable
-                                        style={styles.overdraftBtn}
                                         onPress={() => {
                                             setEditingOverdraft(false);
                                             setOverdraftError(null);
                                         }}
+                                        hitSlop={8}
+                                        style={styles.editorCancel}
+                                        accessibilityRole="button"
                                     >
-                                        <Text style={styles.overdraftBtnText}>Cancel</Text>
+                                        <Text style={styles.editorCancelText}>Cancel</Text>
                                     </Pressable>
-                                </View>
-                            </View>
-                        ) : (
-                            <View style={styles.overdraftForm}>
-                                <View style={styles.overdraftRow}>
-                                    <Text style={styles.rowLabel}>Overdraft limit</Text>
-                                    <Text style={overdraftLimitLabel ? styles.rowValue : styles.rowValueMuted}>
-                                        {overdraftLimitLabel ?? 'Not set'}
-                                    </Text>
-                                </View>
-                                <View style={styles.overdraftRow}>
-                                    <Text style={styles.rowLabel}>Interest rate</Text>
-                                    <Text style={overdraftRateLabel ? styles.rowValue : styles.rowValueMuted}>
-                                        {overdraftRateLabel ?? 'Not set'}
-                                    </Text>
-                                </View>
-                            </View>
-                        )}
+                                    {hasSavedOverdraft ? (
+                                        <Pressable
+                                            onPress={() => void clearOverdraft()}
+                                            hitSlop={8}
+                                            style={styles.editorCancel}
+                                            accessibilityRole="button"
+                                        >
+                                            <Text style={styles.editorCancelText}>
+                                                {account.is_manual ? 'Remove overdraft details' : 'Remove rate'}
+                                            </Text>
+                                        </Pressable>
+                                    ) : null}
+                                </>
+                            ) : null}
+                        </View>
                     </View>
+                ) : null}
+
+                {showOverdraft && !editingOverdraft ? (
+                    // The whole block opens the editor; "Edit" is the visible
+                    // cue. A missing rate on an overdrawn account reads "Add
+                    // rate" in green: that is the tap the user came for.
+                    <Pressable style={styles.sectionCard} onPress={openOverdraftEditor} accessibilityRole="button">
+                        <View style={styles.sectionHeaderRow}>
+                            <Text style={styles.sectionTitle}>Overdraft</Text>
+                            <Text style={styles.sectionAction}>Edit</Text>
+                        </View>
+                        <View style={styles.overdraftForm}>
+                            <View style={styles.overdraftRow}>
+                                <Text style={styles.rowLabel}>Overdraft limit</Text>
+                                <Text style={overdraftLimitLabel ? styles.rowValue : styles.rowValueMuted}>
+                                    {overdraftLimitLabel ?? 'Not set'}
+                                </Text>
+                            </View>
+                            <View style={styles.overdraftRow}>
+                                <Text style={styles.rowLabel}>Interest rate</Text>
+                                {overdraftRateLabel ? (
+                                    <Text style={styles.rowValue}>{overdraftRateLabel}</Text>
+                                ) : overdrawn ? (
+                                    <Text style={styles.rowValueAction}>Add rate</Text>
+                                ) : (
+                                    <Text style={styles.rowValueMuted}>Not set</Text>
+                                )}
+                            </View>
+                            {overdraftCostLabel ? (
+                                <View style={styles.overdraftRow}>
+                                    <Text style={styles.rowLabel}>Costs you</Text>
+                                    <Text style={styles.rowValue} translate={false}>{overdraftCostLabel}</Text>
+                                </View>
+                            ) : null}
+                        </View>
+                    </Pressable>
                 ) : null}
 
                 <CardColorPicker value={account.card_color} onChange={updateColor} />
@@ -686,7 +752,7 @@ export default function BankAccountDetailScreen() {
                         </Pressable>
                     ) : null}
                 </View>
-            </ScrollView>
+            </KeyboardSafeScroll>
         </SafeAreaView>
     );
 }
@@ -736,6 +802,7 @@ const styles = StyleSheet.create({
     editorCancel: { alignSelf: 'center', paddingVertical: 10 },
     editorCancelText: { color: COLORS.textMuted, fontSize: 14, fontFamily: 'Inter_500Medium' },
     actionRowDivider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: COLORS.border },
+    rowValueAction: { color: COLORS.emerald, fontSize: 15, fontWeight: '700', fontFamily: 'Inter_600SemiBold' },
     rowValueMuted: { color: COLORS.textMuted, fontSize: 15, fontWeight: '600', fontFamily: 'Inter_600SemiBold' },
     sectionCard: {
         backgroundColor: COLORS.surface,
@@ -758,6 +825,7 @@ const styles = StyleSheet.create({
     overdraftRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
     fieldLabel: { color: COLORS.textMuted, fontSize: 13, fontFamily: 'Inter_500Medium' },
     fieldHint: { color: COLORS.rose, fontSize: 12, fontFamily: 'Inter_500Medium' },
+    fieldNote: { color: COLORS.textMuted, fontSize: 12, fontFamily: 'Inter_500Medium' },
     input: {
         backgroundColor: COLORS.bg,
         borderWidth: 1,
@@ -769,18 +837,7 @@ const styles = StyleSheet.create({
         fontSize: 15,
         fontFamily: 'Inter_500Medium',
     },
-    overdraftButtons: { flexDirection: 'row', gap: 8, marginTop: 2 },
-    overdraftBtn: {
-        paddingVertical: 10,
-        paddingHorizontal: 14,
-        borderRadius: 10,
-        borderWidth: 1,
-        borderColor: COLORS.border,
-        alignItems: 'center',
-    },
-    overdraftBtnPrimary: { backgroundColor: COLORS.emerald, borderColor: COLORS.emerald },
     overdraftBtnPrimaryText: { color: '#00130C', fontSize: 14, fontWeight: '700', fontFamily: 'Inter_600SemiBold' },
-    overdraftBtnText: { color: COLORS.text, fontSize: 14, fontWeight: '600', fontFamily: 'Inter_600SemiBold' },
     overdraftBtnDisabled: { opacity: 0.5 },
     emptyState: { alignItems: 'center', paddingVertical: 28, gap: 10, paddingHorizontal: 16 },
     emptyTitle: { color: COLORS.text, fontSize: 15, fontWeight: '600', fontFamily: 'Inter_600SemiBold' },

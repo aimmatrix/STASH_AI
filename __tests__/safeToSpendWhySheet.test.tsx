@@ -1,0 +1,257 @@
+/**
+ * The "why this number" sheet, 2026-09-29: the no-logging assumption line, the
+ * over-budget line, rows that add up to the printed total, and closing itself
+ * when its data vanishes (so it cannot re-pop later).
+ */
+import React from 'react';
+import { Dimensions, StyleSheet } from 'react-native';
+import { act, fireEvent, render } from '@testing-library/react-native';
+import { SafeToSpendWhySheet } from '../components/SafeToSpendWhySheet';
+import { buildSafeToSpendBreakdown, type SafeToSpendBreakdown } from '../lib/safeToSpendBreakdown';
+import { deriveSafeToSpend, type SafeToSpendInputs } from '../lib/safeToSpend';
+import { stripIsolates } from '../lib/currencyBidi';
+import { subscribeToPlanDaySheetRequests, takePlanDaySheetRequest } from '../lib/planDaySheetEvents';
+
+jest.mock('expo-calendar', () => ({
+    requestCalendarPermissionsAsync: jest.fn(), getCalendarsAsync: jest.fn(), getEventsAsync: jest.fn(), EntityTypes: { EVENT: 'event' },
+}));
+beforeEach(() => jest.useFakeTimers());
+afterEach(() => {
+    act(() => { jest.runOnlyPendingTimers(); });
+    jest.useRealTimers();
+});
+
+const iso = (text: string) => text.replace(/(-?£[\d,]+(?:\.\d+)?)/g, '⁦$1⁩');
+
+const profile = { monthly_budget: 900, monthly_income: 2000, pay_frequency: 'monthly', pay_day: 1, next_payday: '2026-10-01', working_days_only: false };
+const derive = (over: Partial<SafeToSpendInputs> = {}) => deriveSafeToSpend({
+    profile, transactions: [], totalLocked: 0, walletBalance: 0, homeCurrency: 'GBP', now: new Date(2026, 8, 10, 12), ...over,
+});
+
+describe('SafeToSpendWhySheet — no-logging pace', () => {
+    it('says it is assuming the usual pace, counts the quiet days as one row, and reconciles', () => {
+        const r = derive();
+        const b = buildSafeToSpendBreakdown(r);
+        const ui = render(<SafeToSpendWhySheet visible onClose={jest.fn()} breakdown={b} currencyCode="GBP" />);
+        expect(ui.getByText("You haven't logged spending this cycle, so we're assuming your usual pace")).toBeTruthy();
+        // £900 budget, nothing logged, 9 days gone at £30/day = £270 assumed → £630 over 21 days.
+        expect(ui.getByText(iso('£900.00'))).toBeTruthy();
+        expect(ui.getAllByText("Days you didn't log are counted at your usual pace")).toHaveLength(1);
+        expect(ui.getByText(iso('-£270.00'))).toBeTruthy();
+        expect(ui.getByText(iso('£630.00'))).toBeTruthy();
+        expect(ui.getByText('÷ 21 days')).toBeTruthy();
+        expect(ui.getAllByText(iso('£30.00/day')).length).toBeGreaterThan(0);
+    });
+
+    it('stays quiet once spending is logged every day', () => {
+        const r = derive({
+            transactions: Array.from({ length: 9 }, (_, i) => ({ amount: -10, category: 'Food', created_at: new Date(2026, 8, 1 + i, 12) })),
+        });
+        const ui = render(<SafeToSpendWhySheet visible onClose={jest.fn()} breakdown={buildSafeToSpendBreakdown(r)} currencyCode="GBP" />);
+        expect(ui.queryByTestId('sts-why-pacing')).toBeNull();
+        expect(ui.queryByText("Days you didn't log are counted at your usual pace")).toBeNull();
+        expect(ui.getByText('÷ 21 days')).toBeTruthy();
+    });
+});
+
+describe('SafeToSpendWhySheet — overspent cycle', () => {
+    it('explains a negative "Budget left" with one line, and the total stays £0.00', () => {
+        const r = derive({ transactions: [{ amount: -1000, category: 'Food', created_at: new Date(2026, 8, 4, 12) }] });
+        const ui = render(<SafeToSpendWhySheet visible onClose={jest.fn()} breakdown={buildSafeToSpendBreakdown(r)} currencyCode="GBP" />);
+        expect(ui.getByText(iso("You're £100.00 over budget this cycle"))).toBeTruthy();
+        expect(ui.getByText(iso('-£100.00'))).toBeTruthy();
+        expect(ui.getAllByText(iso('£0.00')).length).toBeGreaterThan(0);
+    });
+});
+
+describe('SafeToSpendWhySheet — printed rows add up', () => {
+    it('rounds rows and derives the total from the rounded rows (no 1p gap)', () => {
+        const b: SafeToSpendBreakdown = {
+            ...buildSafeToSpendBreakdown(derive()),
+            rows: [
+                { key: 'budgetLeft', label: 'Budget left this cycle', amount: 10.004 },
+                { key: 'bills', label: 'Upcoming bills', amount: 2.004 },
+            ],
+            pool: 12.008, pacing: 'normal', days: 10,
+        };
+        const ui = render(<SafeToSpendWhySheet visible onClose={jest.fn()} breakdown={b} currencyCode="GBP" />);
+        // 10.00 + 2.00 = 12.00 — never 12.01 beside them.
+        expect(ui.getByText(iso('£12.00'))).toBeTruthy();
+        expect(ui.queryByText(iso('£12.01'))).toBeNull();
+    });
+});
+
+describe('SafeToSpendWhySheet — vanished data', () => {
+    it('asks its parent to close when the breakdown disappears while open', () => {
+        const onClose = jest.fn();
+        const b = buildSafeToSpendBreakdown(derive());
+        const ui = render(<SafeToSpendWhySheet visible onClose={onClose} breakdown={b} currencyCode="GBP" />);
+        expect(onClose).not.toHaveBeenCalled();
+        ui.rerender(<SafeToSpendWhySheet visible onClose={onClose} breakdown={null} currencyCode="GBP" />);
+        expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not fire when it was never open', () => {
+        const onClose = jest.fn();
+        render(<SafeToSpendWhySheet visible={false} onClose={onClose} breakdown={null} currencyCode="GBP" />);
+        expect(onClose).not.toHaveBeenCalled();
+    });
+});
+
+// D3 (simulator QA 2026-10-01): at the largest accessibility text size the labels broke a letter
+// per line ("14 da ys") because each amount took the width, and the sheet ran under the status bar.
+// There, each row stacks (label above amount) and the sheet scrolls inside the area it has. At
+// ordinary sizes nothing changes. The scrim above the sheet is a SIBLING of the sheet, not its
+// parent: a ScrollView inside a Pressable would not scroll.
+describe('SafeToSpendWhySheet — large text sizes', () => {
+    type TestNode = { parent: TestNode | null; props: Record<string, unknown>; type: unknown };
+    const atFontScale = (fontScale: number) => jest.spyOn(Dimensions, 'get').mockImplementation(
+        () => ({ width: 402, height: 874, scale: 3, fontScale }));
+    afterEach(() => { jest.restoreAllMocks(); });
+    const rowOf = (ui: ReturnType<typeof render>, label: string) => {
+        let at = ui.getByText(label) as unknown as TestNode;
+        while (at.parent && !(StyleSheet.flatten(at.props.style as object) as Record<string, unknown> | undefined)?.minHeight) at = at.parent;
+        return StyleSheet.flatten(at.props.style as object) as Record<string, unknown>;
+    };
+    const render1 = () => render(<SafeToSpendWhySheet visible onClose={jest.fn()} breakdown={buildSafeToSpendBreakdown(derive())} currencyCode="GBP" />);
+
+    it('ordinary sizes: label and amount share a row, as before', () => {
+        const spy = atFontScale(1);
+        const row = rowOf(render1(), 'Available to spread');
+        expect(row.flexDirection).toBe('row');
+        expect(row.justifyContent).toBe('space-between');
+        spy.mockRestore();
+    });
+
+    it('accessibility sizes: each row stacks, label above amount', () => {
+        const spy = atFontScale(3.1);
+        const row = rowOf(render1(), 'Available to spread');
+        expect(row.flexDirection).toBe('column');
+        expect(row.alignItems).toBe('flex-start');
+        spy.mockRestore();
+    });
+
+    it('the content scrolls and its Close button is inside the scroller, which is not inside the scrim', () => {
+        const ui = render1();
+        const close = ui.getByTestId('sts-why-close') as unknown as TestNode;
+        let scrolls = false;
+        let underScrim = false;
+        for (let at: TestNode | null = close.parent; at; at = at.parent) {
+            if (at.type === 'RCTScrollView') scrolls = true;
+            if (at.props.testID === 'sts-why-backdrop') underScrim = true;
+        }
+        expect(scrolls).toBe(true);
+        expect(underScrim).toBe(false);
+    });
+
+    it('the scrim still closes it, and a tap on the sheet does not', () => {
+        const onClose = jest.fn();
+        const ui = render(<SafeToSpendWhySheet visible onClose={onClose} breakdown={buildSafeToSpendBreakdown(derive())} currencyCode="GBP" />);
+        fireEvent.press(ui.getByText('Why this number'));
+        expect(onClose).not.toHaveBeenCalled();
+        fireEvent.press(ui.getByTestId('sts-why-backdrop'));
+        expect(onClose).toHaveBeenCalledTimes(1);
+    });
+});
+
+// Plans (2026-10-01): a big day is ONE reconciling per-day row between "÷ N days" and
+// "Your daily amount", so every printed line adds up; and the sheet offers the one quiet
+// link that opens the plan sheet.
+describe('SafeToSpendWhySheet — plans', () => {
+    // £900 budget, nothing logged: a flat £30 a day over 21 days on 10 Sep.
+    const sheet = (plannedDays: SafeToSpendInputs['plannedDays'], extra: Partial<React.ComponentProps<typeof SafeToSpendWhySheet>> = {}) => {
+        const b = buildSafeToSpendBreakdown(derive({ plannedDays }));
+        return render(<SafeToSpendWhySheet visible onClose={jest.fn()} breakdown={b} currencyCode="GBP" {...extra} />);
+    };
+    const text = (node: { props: { children?: unknown } }) => stripIsolates(String(node.props.children));
+    beforeEach(() => { jest.setSystemTime(new Date(2026, 8, 10, 12)); });
+
+    it('a planned day today: £30 before the plan, "Night out plan +£20.00/day", then £50 — and it adds up', () => {
+        const ui = sheet([{ date: '2026-09-10', amount: 50, label: 'Night out', id: 'p1' }]);
+        expect(text(ui.getByTestId('sts-why-plan-label'))).toBe('Night out plan');
+        expect(text(ui.getByTestId('sts-why-plan-amount'))).toBe('+£20.00/day');
+        expect(ui.getByText(iso('£30.00/day'))).toBeTruthy();     // ÷ 21 days = the plan-less figure
+        expect(ui.getByText(iso('£50.00/day'))).toBeTruthy();     // Your daily amount
+    });
+
+    it('a plan with no label reads "Your plan for today"', () => {
+        const ui = sheet([{ date: '2026-09-10', amount: 50, id: 'p1' }]);
+        expect(text(ui.getByTestId('sts-why-plan-label'))).toBe('Your plan for today');
+    });
+
+    it('the days that pay for a plan: "Saving for Tue: Night out −£1.50/day", daily amount £28.50', () => {
+        const ui = sheet([{ date: '2026-09-15', amount: 60, label: 'Night out', id: 'p1' }]);
+        expect(text(ui.getByTestId('sts-why-plan-label'))).toBe('Saving for Tue: Night out');
+        expect(text(ui.getByTestId('sts-why-plan-amount'))).toBe('-£1.50/day');
+        expect(ui.getByText(iso('£30.00/day'))).toBeTruthy();
+        expect(ui.getByText(iso('£28.50/day'))).toBeTruthy();
+    });
+
+    it('a label typed as "{day}" or "{count}" stays literal in the plan row (stress F)', () => {
+        const today = sheet([{ date: '2026-09-10', amount: 50, label: '{count}', id: 'p1' }]);
+        expect(text(today.getByTestId('sts-why-plan-label'))).toBe('{count} plan');
+        const ahead = sheet([{ date: '2026-09-15', amount: 60, label: '{count}', id: 'p1' }]);
+        expect(text(ahead.getByTestId('sts-why-plan-label'))).toBe('Saving for Tue: {count}');
+    });
+
+    it('two plans ahead: a count, no single day or label', () => {
+        const ui = sheet([
+            { date: '2026-09-15', amount: 60, label: 'Night out', id: 'a' },
+            { date: '2026-09-20', amount: 60, label: 'Trip', id: 'b' },
+        ]);
+        expect(text(ui.getByTestId('sts-why-plan-label'))).toBe('Saving for 2 planned days');
+    });
+
+    it('no plan, no plan row: the sheet reads exactly as before', () => {
+        const ui = sheet([]);
+        expect(ui.queryByTestId('sts-why-plan-label')).toBeNull();
+        // ÷ 21 days and Your daily amount both read £30.00/day.
+        expect(ui.getAllByText(iso('£30.00/day'))).toHaveLength(2);
+    });
+
+    // D4 (simulator QA 2026-10-01): "From tomorrow: £x/day" beside other days at a different pace
+    // confused people on a planned-today day. It is left out while the planned amount is not spent.
+    describe('"From tomorrow" on a planned-today day', () => {
+        const tomorrowLine = (ui: ReturnType<typeof render>) => ui.queryByText(/From tomorrow/);
+        const withToday = (amount: number, spent: number) => {
+            const b = buildSafeToSpendBreakdown(derive({
+                plannedDays: [{ date: '2026-09-10', amount, label: 'Night out', id: 'p1' }],
+                transactions: spent > 0 ? [{ amount: -spent, category: 'Food', created_at: new Date(2026, 8, 10, 11) }] : [],
+            }));
+            return render(<SafeToSpendWhySheet visible onClose={jest.fn()} breakdown={b} currencyCode="GBP" />);
+        };
+
+        it('planned today, nothing spent yet: the row is not shown', () => {
+            expect(tomorrowLine(withToday(50, 0))).toBeNull();
+        });
+
+        it('planned today, part spent: still not shown', () => {
+            expect(tomorrowLine(withToday(50, 20))).toBeNull();
+        });
+
+        it('planned today and the planned amount spent: it shows again', () => {
+            expect(tomorrowLine(withToday(50, 50))).toBeTruthy();
+        });
+
+        it('an ordinary day (a plan ahead, or none) still shows it', () => {
+            const ahead = render(<SafeToSpendWhySheet visible onClose={jest.fn()} currencyCode="GBP"
+                breakdown={buildSafeToSpendBreakdown(derive({ plannedDays: [{ date: '2026-09-15', amount: 60, label: 'Night out', id: 'p1' }], transactions: [{ amount: -30, category: 'Food', created_at: new Date(2026, 8, 10, 11) }] }))} />);
+            expect(tomorrowLine(ahead)).toBeTruthy();
+        });
+    });
+
+    it('offers "Plan a bigger day" only when plans are supported, and it closes the sheet then opens the plan sheet', () => {
+        expect(sheet([]).queryByTestId('sts-why-plan-link')).toBeNull();
+        const onClose = jest.fn();
+        const opened = jest.fn();
+        const unsubscribe = subscribeToPlanDaySheetRequests(opened);
+        const b = buildSafeToSpendBreakdown(derive());
+        const ui = render(<SafeToSpendWhySheet visible onClose={onClose} breakdown={b} currencyCode="GBP" plansSupported />);
+        expect(ui.getByText('Plan a bigger day')).toBeTruthy();
+        fireEvent.press(ui.getByTestId('sts-why-plan-link'));
+        expect(onClose).toHaveBeenCalledTimes(1);
+        expect(opened).toHaveBeenCalledTimes(1);
+        expect(takePlanDaySheetRequest()).toEqual({ source: 'manual' });
+        unsubscribe();
+    });
+});

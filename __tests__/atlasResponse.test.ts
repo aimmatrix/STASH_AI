@@ -7,7 +7,10 @@
 import {
     BRAIN_FALLBACK_SENTENCES,
     CANONICAL_CATEGORIES,
+    COMPLETION_CLAIM_RE,
     EMPTY_REPLY_TEXT,
+    PLAN_LABEL_MAX,
+    PLAN_MAX_DAYS_AHEAD,
     convertSetBalance,
     finalizeAtlasResponse,
     purchaseFallbackEnvelope,
@@ -761,5 +764,203 @@ describe('eval regression: "it is gone" is a false claim on a delete ask with no
     it('leaves "gone" alone when nothing was asked to be deleted', () => {
         const text = "Once it's gone, it's gone, so keep ₦5,000 back for transport.";
         expect(finalEnv({ text: reply(text) }, legacy({ userMessage: 'how do I stop overspending?' })).text_reply).toBe(text);
+    });
+});
+
+// ── plan_day (safe-to-spend plans) ───────────────────────────────────────────
+
+const PLAN_CAPS = [...MAIN_V2_CAPS, 'proposal.plan_day'];
+const plansCtx = (extra: Record<string, unknown> = {}) => JSON.stringify({
+    currency: 'NGN', wallet_balance: '₦48000.00', safe_to_spend_today: '₦1500.00', true_safe_to_spend: '₦45000.00',
+    cashflow: { cycle_days_remaining: 7 }, current_date: 'Thursday, 24 September 2026',
+    planned_days: [], plan_room_today: 22000, usual_daily: 5500, comeback: null, plans_supported: true, ...extra,
+}, null, 2);
+const planner = (o: Partial<AtlasTurnInput> = {}) => turn({
+    clientCaps: PLAN_CAPS, userSignals: signals, contextJSON: plansCtx(), userMessage: "I'm going out tonight, I'll spend more than usual", ...o,
+});
+const plan = (over: Record<string, unknown> = {}) => ({ kind: 'plan_day', date: '2026-09-24', amount: 15000, label: 'Night out', ...over });
+
+describe('plan_day sanitising', () => {
+    const today = { today: '2026-09-24', currencyCode: 'NGN' };
+
+    it('keeps a real date, a positive amount and a trimmed label', () => {
+        expect(sanitizeActionProposal(plan({ label: '  Night out  ' }), today))
+            .toEqual({ kind: 'plan_day', date: '2026-09-24', amount: 15000, label: 'Night out' });
+        expect(sanitizeActionProposal(plan({ amount: '15000', date: ' 2026-09-26 ' }), today))
+            .toEqual({ kind: 'plan_day', date: '2026-09-26', amount: 15000, label: 'Night out' });
+    });
+
+    it('rounds the amount to the currency and refuses one that rounds to nothing', () => {
+        expect(sanitizeActionProposal(plan({ amount: 30.456 }), { today: '2026-09-24', currencyCode: 'GBP' })).toMatchObject({ amount: 30.46 });
+        expect(sanitizeActionProposal(plan({ amount: 15000.6 }), today)).toMatchObject({ amount: 15001 });
+        expect(sanitizeActionProposal(plan({ amount: 0.4 }), today)).toBeNull();
+    });
+
+    it('drops a date that is not a real calendar day', () => {
+        for (const date of ['2026-02-31', '2026-13-01', '2026-00-10', '2026-09-31', '24/09/2026', '2026-9-24', 'tonight', '', null, 20260924, undefined]) {
+            expect(sanitizeActionProposal(plan({ date }), today)).toBeNull();
+        }
+        expect(sanitizeActionProposal(plan({ date: '2028-02-29' }), { currencyCode: 'NGN' })).not.toBeNull();
+        expect(sanitizeActionProposal(plan({ date: '2027-02-29' }), { currencyCode: 'NGN' })).toBeNull();
+    });
+
+    it('is not before the local today the context carries', () => {
+        expect(sanitizeActionProposal(plan({ date: '2026-09-23' }), today)).toBeNull();
+        expect(sanitizeActionProposal(plan({ date: '2026-09-24' }), today)).not.toBeNull();
+        // A user whose today is the 25th may not plan the 24th, even though the server clock still says the 24th.
+        expect(sanitizeActionProposal(plan({ date: '2026-09-24' }), { today: '2026-09-25', nowMs: Date.parse('2026-09-24T23:00:00Z'), currencyCode: 'NGN' })).toBeNull();
+    });
+
+    it('stops at the planning horizon', () => {
+        const last = new Date(Date.parse('2026-09-24T00:00:00Z') + PLAN_MAX_DAYS_AHEAD * 86_400_000).toISOString().slice(0, 10);
+        const after = new Date(Date.parse('2026-09-24T00:00:00Z') + (PLAN_MAX_DAYS_AHEAD + 1) * 86_400_000).toISOString().slice(0, 10);
+        expect(sanitizeActionProposal(plan({ date: last }), today)).not.toBeNull();
+        expect(sanitizeActionProposal(plan({ date: after }), today)).toBeNull();
+    });
+
+    it('tolerates a timezone against the server clock when the context has no local date', () => {
+        const nowMs = Date.parse('2026-09-24T00:30:00Z');
+        expect(sanitizeActionProposal(plan({ date: '2026-09-23' }), { nowMs, currencyCode: 'NGN' })).not.toBeNull();
+        expect(sanitizeActionProposal(plan({ date: '2026-09-22' }), { nowMs, currencyCode: 'NGN' })).toBeNull();
+        expect(sanitizeActionProposal(plan({ date: '2026-09-24' }), { nowMs: Number.NaN, currencyCode: 'NGN' })).not.toBeNull();
+    });
+
+    it('refuses a missing, zero, negative, non-numeric or over-cap amount', () => {
+        for (const amount of [undefined, null, 0, -5, '', 'lots', Number.NaN, Infinity, {}, [30]]) {
+            expect(sanitizeActionProposal(plan({ amount }), today)).toBeNull();
+        }
+        expect(sanitizeActionProposal(plan({ amount: 1_000_001 }), { today: '2026-09-24', currencyCode: 'GBP' })).toBeNull();
+        expect(sanitizeActionProposal(plan({ amount: 1_000_000 }), { today: '2026-09-24', currencyCode: 'GBP' })).not.toBeNull();
+        expect(sanitizeActionProposal(plan({ amount: 5_000_000 }), { today: '2026-09-24', currencyCode: 'NGN' })).not.toBeNull();
+        expect(sanitizeActionProposal(plan({ amount: 100_000_001 }), { today: '2026-09-24', currencyCode: 'NGN' })).toBeNull();
+    });
+
+    it('gives an empty or missing label the generic one and caps a long one', () => {
+        for (const label of [undefined, null, '', '   ', 42, '\n\t']) {
+            expect(sanitizeActionProposal(plan({ label }), today)).toMatchObject({ label: 'Bigger day' });
+        }
+        const long = sanitizeActionProposal(plan({ label: `${'a'.repeat(59)} bcdef` }), today)!;
+        expect((long.label as string).length).toBeLessThanOrEqual(PLAN_LABEL_MAX);
+        expect(long.label).toBe('a'.repeat(59));
+        expect(sanitizeActionProposal(plan({ label: 'Night\nout\u0000  with   Sam' }), today)).toMatchObject({ label: 'Night out with Sam' });
+        // Never splits a surrogate pair and never goes over the cap in UTF-16 units.
+        const emoji = sanitizeActionProposal(plan({ label: '🎉'.repeat(40) }), today)!;
+        expect((emoji.label as string).length).toBeLessThanOrEqual(PLAN_LABEL_MAX);
+        expect(emoji.label).toBe('🎉'.repeat(30));
+    });
+
+    it('is a known kind, so an invented-kind metric never counts it', () => {
+        const out = finalizeAtlasResponse({ text: reply('Tap Confirm below to plan it.', plan()) }, planner());
+        expect(out.telemetry.inventedKinds).toEqual([]);
+    });
+});
+
+describe('plan_day capability gate', () => {
+    it('gives a client that declares the cap the card, dated against the context\'s today', () => {
+        const out = finalizeAtlasResponse({ text: reply('Go enjoy it. Tap Confirm below to plan ₦15,000 for tonight.', plan()) }, planner());
+        const env = JSON.parse(out.envelope);
+        expect(env.action_proposal).toEqual({ kind: 'plan_day', date: '2026-09-24', amount: 15000, label: 'Night out' });
+        expect(out.telemetry).toMatchObject({ finalKind: 'plan_day', downgradedFrom: null, proposalDropped: false });
+    });
+
+    it('prefers the context\'s current_date over the server read of the user\'s timezone', () => {
+        // Context says the 24th, USER SIGNALS say the 25th: the app's own day wins.
+        const input = planner({ userSignals: { ...signals, today: '2026-09-25' } as UserSignals });
+        expect(finalEnv({ text: reply('Tap Confirm below.', plan({ date: '2026-09-24' })) }, input).action_proposal).not.toBeNull();
+        const noDate = planner({ userSignals: { ...signals, today: '2026-09-25' } as UserSignals, contextJSON: plansCtx({ current_date: undefined }) });
+        expect(finalEnv({ text: reply('Tap Confirm below.', plan({ date: '2026-09-24' })) }, noDate).action_proposal).toBeNull();
+        expect(finalEnv({ text: reply('Tap Confirm below.', plan({ date: '2026-09-25' })) }, noDate).action_proposal).not.toBeNull();
+    });
+
+    it('drops a plan for a day that has passed and says how to plan by hand, never "tap below"', () => {
+        const out = finalizeAtlasResponse({ text: reply("I've planned ₦15,000 for yesterday. Tap Confirm below.", plan({ date: '2026-09-23' })) }, planner());
+        const env = JSON.parse(out.envelope);
+        expect(env.action_proposal).toBeNull();
+        expect(env.text_reply).not.toMatch(/I've planned|below|Confirm/i);
+        expect(env.text_reply).toContain('Why this number');
+        expect(env.text_reply).not.toContain('update Stash');
+        expect(out.telemetry).toMatchObject({ proposalDropped: true, claimRewritten: true });
+    });
+
+    it('never gives a build that did not declare the cap a card, and tells it to update first', () => {
+        for (const input of [legacy({ userMessage: "I'm going out tonight" }), v2({ userMessage: "I'm going out tonight" })]) {
+            const out = finalizeAtlasResponse({ text: reply("I've planned ₦15,000 for tonight. Tap Confirm below.", plan()) }, input);
+            const env = JSON.parse(out.envelope);
+            expect(env.action_proposal).toBeNull();
+            expect(env.text_reply).not.toMatch(/I've planned|below|Confirm/i);
+            expect(env.text_reply).toMatch(/update Stash to the latest version, then tap the safe-to-spend number on the Dashboard, open Why this number/);
+            expect(out.telemetry).toMatchObject({ downgradedFrom: 'plan_day', proposalDropped: true });
+        }
+    });
+
+    it('does not send a build without the cap to a link it does not have when the plan was invalid too', () => {
+        const env = finalEnv({ text: reply("Done, I've planned ₦15,000 for tonight.", plan({ date: 'tonight' })) }, v2());
+        expect(env.action_proposal).toBeNull();
+        expect(env.text_reply).toContain('update Stash to the latest version');
+    });
+
+    it('keeps voice, Solon text and roast turns card-free even for a client with the cap', () => {
+        const card = reply('Tap Confirm below.', plan());
+        expect(finalEnv({ text: card }, planner({ persona: 'solon' })).action_proposal).toBeNull();
+        expect(finalEnv({ text: card }, planner({ persona: 'solon', voiceCall: true })).action_proposal).toBeNull();
+        expect(finalEnv({ text: card }, planner({ roastMode: true })).action_proposal).toBeNull();
+    });
+
+    it('gives no card when the app says plans are unavailable, with one honest line', () => {
+        const input = planner({ contextJSON: plansCtx({ plans_supported: false, plan_room_today: null, usual_daily: null }) });
+        const out = finalizeAtlasResponse({ text: reply('Enjoy tonight!', plan()) }, input);
+        const env = JSON.parse(out.envelope);
+        expect(env.action_proposal).toBeNull();
+        expect(env.text_reply).toBe("Enjoy tonight! Plans need a payday set, so I can't plan a bigger day for you yet.");
+        expect(out.telemetry).toMatchObject({ downgradedFrom: 'plan_day', proposalDropped: true });
+    });
+
+    it('says what a plan needs, not "a couple of taps", when the reply promised a card for an unavailable plan', () => {
+        const input = planner({ contextJSON: plansCtx({ plans_supported: false }) });
+        const env = finalEnv({ text: reply("Enjoy tonight. I've planned ₦15,000, tap Confirm below.", plan()) }, input);
+        expect(env.action_proposal).toBeNull();
+        expect(env.text_reply).not.toMatch(/I've planned|below|Confirm|couple of taps/i);
+        // The payday line comes once: from the claim rewrite, not again from the note.
+        expect(env.text_reply.match(/payday/g)).toHaveLength(1);
+        expect(env.text_reply).toContain('set a payday first');
+    });
+
+    it('does not repeat the payday line when the reply already says it', () => {
+        const input = planner({ contextJSON: plansCtx({ plans_supported: false }) });
+        const text = 'Plans need a payday set first, so I cannot plan tonight yet.';
+        const env = finalEnv({ text: reply(text, plan()) }, input);
+        expect(env.action_proposal).toBeNull();
+        expect(env.text_reply).toBe(text);
+    });
+
+    it('still gives the card when plans_supported is true, missing or malformed', () => {
+        for (const extra of [{ plans_supported: true }, { plans_supported: undefined }, { plans_supported: 'no' }, { plans_supported: null }]) {
+            expect(finalEnv({ text: reply('Tap Confirm below.', plan()) }, planner({ contextJSON: plansCtx(extra) })).action_proposal).not.toBeNull();
+        }
+    });
+});
+
+describe('"I\'ve planned" is a completion claim', () => {
+    it.each([
+        "I've planned ₦15,000 for tonight.",
+        'I have planned it for Friday.',
+        "I've planned 15000 for your night out.",
+        "I've planned tonight at ₦15,000.",
+    ])('flags %s', (text) => {
+        expect(COMPLETION_CLAIM_RE.test(text)).toBe(true);
+    });
+
+    it.each([
+        "I've planned for this kind of thing before, so here is the plan.",
+        'You planned a lot this week.',
+        'Planned spending is a good habit.',
+    ])('leaves %s alone', (text) => {
+        expect(COMPLETION_CLAIM_RE.test(text)).toBe(false);
+    });
+
+    it('softens it beside a card and strips it without one', () => {
+        expect(softenClaimWithCard("I've planned ₦15,000 for tonight, tap Confirm below.").text).toBe("I've prepared ₦15,000 for tonight, tap Confirm below.");
+        expect(rewriteClaimWithoutCard("Nice. I've planned ₦15,000 for tonight.", 'plan_day').text)
+            .toMatch(/^Nice\. I can't change that from here, but you can: tap the safe-to-spend number/);
     });
 });

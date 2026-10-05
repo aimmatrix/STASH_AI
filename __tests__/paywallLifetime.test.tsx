@@ -220,6 +220,51 @@ test('a purchase that charged immediately does not emit trial analytics or sched
     expect(scheduleTrialEndingReminder).not.toHaveBeenCalled();
 });
 
+describe('subscription_started reports the first charge', () => {
+    const paidIntroMonthly = {
+        ...monthly,
+        product: {
+            ...monthly.product,
+            introPrice: { price: 3.99, priceString: '£3.99', cycles: 1, periodUnit: 'MONTH', periodNumberOfUnits: 1 },
+        },
+    };
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        mockEligibilityStatus = 2;
+        mockGetCurrentOffering.mockResolvedValue({ identifier: 'monthly', availablePackages: [paidIntroMonthly], metadata: {} });
+    });
+
+    it('logs the £3.99 intro price, not the regular £6.99, when the store started it on the paid first month', async () => {
+        jest.mocked(purchasePackage).mockResolvedValue({ success: true, isPro: true, isTrial: false, isPaidIntro: true });
+        const view = renderPaywall();
+        const cta = await view.findByText(/^Start for/);
+        fireEvent.press(cta);
+        await waitFor(() => expect(Analytics.subscriptionStarted).toHaveBeenCalled());
+        expect(Analytics.subscriptionStarted).toHaveBeenCalledWith(expect.objectContaining({
+            product_id: 'stash_ai_pro_monthly',
+            price: 3.99,
+            paid_intro: true,
+        }));
+    });
+
+    it('logs the regular price when the store did not start it on the paid intro', async () => {
+        jest.mocked(purchasePackage).mockResolvedValue({ success: true, isPro: true, isTrial: false, isPaidIntro: false });
+        const view = renderPaywall();
+        fireEvent.press(await view.findByText(/^Start for/));
+        await waitFor(() => expect(Analytics.subscriptionStarted).toHaveBeenCalled());
+        expect(Analytics.subscriptionStarted).toHaveBeenCalledWith(expect.objectContaining({ price: 6.99, paid_intro: false }));
+    });
+
+    it('logs the regular price when the result says nothing about an intro', async () => {
+        jest.mocked(purchasePackage).mockResolvedValue({ success: true, isPro: true, isTrial: false });
+        const view = renderPaywall();
+        fireEvent.press(await view.findByText(/^Start for/));
+        await waitFor(() => expect(Analytics.subscriptionStarted).toHaveBeenCalled());
+        expect(Analytics.subscriptionStarted).toHaveBeenCalledWith(expect.objectContaining({ price: 6.99, paid_intro: false }));
+    });
+});
+
 test('prices that never load say so, and the one button retries', async () => {
     jest.clearAllMocks();
     mockGetCurrentOffering.mockResolvedValue(null);
@@ -390,4 +435,17 @@ describe('ProPaywallModal — monthly + yearly lineup', () => {
         await waitFor(() => expect(view.getByText('Start 7-day free trial')).toBeTruthy());
         expect(view.getByText('Free for 7 days, then £6.99 a month.')).toBeTruthy();
     });
+});
+
+it('new non-referred iOS monthly purchase shows the paid intro while a real annual trial remains available', async () => {
+    mockEligibilityStatus = 2;
+    const paid = { ...monthly, product: { ...monthly.product, introPrice: { price: 3.99, priceString: '£3.99', periodUnit: 'MONTH', periodNumberOfUnits: 1, cycles: 1 } } };
+    mockGetCurrentOffering.mockResolvedValue({ identifier: 'monthly_only', availablePackages: [paid] });
+    const view = renderPaywall();
+    await waitFor(() => expect(view.getByText(/Start for .*£3.99/)).toBeTruthy());
+    expect(view.queryAllByText(/free trial|free week|7 days/i)).toHaveLength(0);
+    view.unmount();
+    mockGetCurrentOffering.mockResolvedValue({ identifier: 'default', availablePackages: [{ ...monthly, identifier: '$rc_annual', packageType: 'ANNUAL', product: { ...monthly.product, identifier: 'yearly', subscriptionPeriod: 'P1Y' } }, paid] });
+    const yearly = renderPaywall();
+    await waitFor(() => expect(yearly.getByText('Start 7-day free trial')).toBeTruthy());
 });

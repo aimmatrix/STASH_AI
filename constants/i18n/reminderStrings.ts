@@ -38,6 +38,11 @@ export const REMINDER_UI_STRINGS = [
     // lib/loggingReminder.ts save errors (shown in an Alert)
     'Choose a valid reminder time.',
     'Allow notifications in your device settings to receive reminders.',
+    // components/NotificationPrePrompt.tsx (the bottom sheet before the OS prompt).
+    // {0} is the reminder time, filled after translation with fillTokens.
+    'One nudge each evening',
+    'Keeps your safe-to-spend right. We’ll also tell you before a bill or subscription charges.',
+    'Remind me at {0}',
 ] as const;
 
 export const REMINDER_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
@@ -61,6 +66,10 @@ export const REMINDER_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, 
         'Choose a valid reminder time.': 'اختر وقتًا صالحًا للتذكير.',
         'Allow notifications in your device settings to receive reminders.':
             'اسمح بالإشعارات من إعدادات جهازك لتصلك التذكيرات.',
+        'One nudge each evening': 'تذكير واحد كل مساء',
+        'Keeps your safe-to-spend right. We’ll also tell you before a bill or subscription charges.':
+            'يُبقي مبلغك الآمن للإنفاق دقيقًا. وسنخبرك أيضًا قبل أن تُخصم فاتورة أو اشتراك.',
+        'Remind me at {0}': 'ذكّرني عند {0}',
     },
     de: {
         'We’ll remind you at {time} to log today.': 'Wir erinnern dich um {time}, den heutigen Tag zu erfassen.',
@@ -82,6 +91,10 @@ export const REMINDER_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, 
         'Choose a valid reminder time.': 'Wähle eine gültige Uhrzeit für die Erinnerung.',
         'Allow notifications in your device settings to receive reminders.':
             'Erlaube Mitteilungen in den Geräteeinstellungen, um Erinnerungen zu erhalten.',
+        'One nudge each evening': 'Jeden Abend eine Erinnerung',
+        'Keeps your safe-to-spend right. We’ll also tell you before a bill or subscription charges.':
+            'Hält dein verfügbares Geld genau. Wir sagen dir außerdem Bescheid, bevor eine Rechnung oder ein Abo abgebucht wird.',
+        'Remind me at {0}': 'Erinnere mich um {0}',
     },
     es: {
         'We’ll remind you at {time} to log today.': 'Te recordaremos a las {time} que registres lo de hoy.',
@@ -103,6 +116,10 @@ export const REMINDER_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, 
         'Choose a valid reminder time.': 'Elige una hora válida para el recordatorio.',
         'Allow notifications in your device settings to receive reminders.':
             'Permite las notificaciones en los ajustes del dispositivo para recibir recordatorios.',
+        'One nudge each evening': 'Un aviso cada tarde',
+        'Keeps your safe-to-spend right. We’ll also tell you before a bill or subscription charges.':
+            'Mantiene tu cantidad segura de gastar al día. También te avisaremos antes de que se cobre una factura o suscripción.',
+        'Remind me at {0}': 'Recuérdamelo a las {0}',
     },
     fr: {
         'We’ll remind you at {time} to log today.': 'Nous te rappellerons à {time} de noter tes dépenses du jour.',
@@ -124,6 +141,10 @@ export const REMINDER_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, 
         'Choose a valid reminder time.': 'Choisis une heure de rappel valide.',
         'Allow notifications in your device settings to receive reminders.':
             'Autorise les notifications dans les réglages de ton appareil pour recevoir les rappels.',
+        'One nudge each evening': 'Un rappel chaque soir',
+        'Keeps your safe-to-spend right. We’ll also tell you before a bill or subscription charges.':
+            'Garde ton montant sûr à dépenser à jour. On te préviendra aussi avant le prélèvement d’une facture ou d’un abonnement.',
+        'Remind me at {0}': 'Me rappeler à {0}',
     },
     it: {
         'We’ll remind you at {time} to log today.': 'Ti ricorderemo alle {time} di registrare la giornata.',
@@ -145,6 +166,10 @@ export const REMINDER_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, 
         'Choose a valid reminder time.': 'Scegli un orario valido per il promemoria.',
         'Allow notifications in your device settings to receive reminders.':
             'Consenti le notifiche nelle impostazioni del dispositivo per ricevere i promemoria.',
+        'One nudge each evening': 'Un promemoria ogni sera',
+        'Keeps your safe-to-spend right. We’ll also tell you before a bill or subscription charges.':
+            'Tiene aggiornato il tuo importo spendibile in sicurezza. Ti avviseremo anche prima che venga addebitata una bolletta o un abbonamento.',
+        'Remind me at {0}': 'Ricordamelo alle {0}',
     },
     nl: {
         'We’ll remind you at {time} to log today.': 'We herinneren je om {time} eraan om vandaag bij te houden.',
@@ -166,6 +191,10 @@ export const REMINDER_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, 
         'Choose a valid reminder time.': 'Kies een geldige tijd voor de herinnering.',
         'Allow notifications in your device settings to receive reminders.':
             'Sta meldingen toe in de instellingen van je apparaat om herinneringen te ontvangen.',
+        'One nudge each evening': 'Elke avond één herinnering',
+        'Keeps your safe-to-spend right. We’ll also tell you before a bill or subscription charges.':
+            'Houdt je veilig te besteden bedrag kloppend. We waarschuwen je ook voordat een rekening of abonnement wordt afgeschreven.',
+        'Remind me at {0}': 'Herinner me om {0}',
     },
     tr: {
         'We’ll remind you at {time} to log today.': 'Bugünü kaydetmen için sana {time} saatinde hatırlatacağız.',
@@ -187,5 +216,9 @@ export const REMINDER_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, 
         'Choose a valid reminder time.': 'Geçerli bir hatırlatma saati seç.',
         'Allow notifications in your device settings to receive reminders.':
             'Hatırlatmaları almak için cihaz ayarlarından bildirimlere izin ver.',
+        'One nudge each evening': 'Her akşam tek bir hatırlatma',
+        'Keeps your safe-to-spend right. We’ll also tell you before a bill or subscription charges.':
+            'Güvenle harcayabileceğin tutarı doğru tutar. Bir fatura veya abonelik tahsil edilmeden önce de sana haber veririz.',
+        'Remind me at {0}': 'Bana {0} saatinde hatırlat',
     },
 };

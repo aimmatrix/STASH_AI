@@ -25,13 +25,13 @@ import { supabase } from './supabase';
 import { fetchGoalsForAiContext } from './aiGoalsFetch';
 import { fetchGoalPriorityPrefs } from './goals';
 import { resolveGoalPriority } from './goalPriority';
+import { goalHoldPerDayForAtlas } from './goalReserve';
+import { buildAtlasPlansContext } from './atlasPlansContext';
 import { coerceGoalKind } from './goalEvents';
 import { isCountableSpend, isForeignLinkedTxn } from './transactionFilters';
 import { buildCategorySpendingHistory } from './categorySpendingHistory';
-import { getPayCycle } from '../utils/payCycle';
 import { hasIncomeEstimate, isIrregularFrequency } from '../utils/paydayLogic';
-import { deriveLiquidCash, deriveSafeToSpend } from './safeToSpend';
-import { loadGoalReserveInputs } from './goalReserveLoader';
+import { computeSafeToSpend, loadSafeToSpendInputs, type LoadedSafeToSpendInputs } from './safeToSpendInputs';
 import { effectiveIncomeMode, incomeModeAiContextLine, type IncomeMode } from './incomeMode';
 import { runwayAiContextLine } from './runway';
 import { loadActiveRunwayState } from './runwayStore';
@@ -111,9 +111,11 @@ function minimalContext(
         currency_symbol: currencySymbol,
         currency_code: currencyCode,
         region,
-        safe_to_spend_today: 0,
+        // Unknown, not "£0 left": null omits the key from the model payload.
+        safe_to_spend_today: null,
         true_safe_to_spend: 0,
-        spent_this_month: 0,
+        // Same for the month's spend: never a fake "£0 spent".
+        spent_this_month: null,
         total_locked_in_pots: 0,
         upcoming_obligations_total: 0,
         pots: [],
@@ -311,6 +313,9 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
         // their pref row) before it reaches the model.
         const priorityPrefs = await fetchGoalPriorityPrefs(userId);
         const goals = (goalsRes ?? []).map((g) => ({
+            // The id lets the model context match a goal to the safe-to-spend
+            // engine's hold for it (goal_hold_per_day below); never sent to the model.
+            id: g.id,
             name: g.name,
             target_amount: g.target_amount,
             current_amount: g.current_amount,
@@ -416,32 +421,38 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
         // remaining budget across days-until-the-user's-next-payday).
         const now = new Date();
         const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-        const payCycle = getPayCycle(profile, now);
-        const fetchFrom = new Date(
-            Math.min(startOfMonth.getTime(), payCycle.cycleStart.getTime())
-        );
-
-        const { data: transactions, error: transactionsError } = await supabase
-            .from('transactions')
-            // currency_code + bank_account_id let deriveSafeToSpend drop
-            // foreign-currency linked-account spend (see homeCurrency).
-            .select('amount, category, created_at, currency_code, bank_account_id')
-            .eq('user_id', userId)
-            .gte('created_at', fetchFrom.toISOString())
-            .lt('amount', 0);
-        // A failed spend read makes spent_this_month AND safe-to-spend fiction.
-        if (transactionsError) noteMissing('transactions');
+        // Shared loader (lib/safeToSpendInputs.ts): the SAME transactions
+        // (full column set), subscriptions, visible bank accounts and goals the
+        // dashboard feeds the engine, so voice Solon can never quote a figure
+        // the hero disagrees with (audit 2026-09-29 B1). The window is the
+        // same month-or-cycle start as before, so `spent` below is unchanged
+        // apart from now honouring exclude_from_budget / card repayments.
+        let stsInputs: LoadedSafeToSpendInputs | null = null;
+        // True when the loader threw: `spent` below is then a placeholder, not a
+        // real £0, and goes to the model as null (omitted) — see the return.
+        let spendUnknown = false;
+        try {
+            stsInputs = await loadSafeToSpendInputs(supabase, userId, { now });
+        } catch (error) {
+            spendUnknown = true;
+            // A failed spend read makes spent_this_month AND safe-to-spend
+            // fiction — fail closed on both and let the ledger name them.
+            noteMissing('transactions');
+            noteMissing('safe_to_spend_today');
+            if (__DEV__) console.warn('buildAtlasContext: safe-to-spend inputs failed; spend figures marked incomplete:', error);
+        }
+        const transactions = stsInputs?.transactions ?? [];
 
         // Internal transfers (Manual Stash / Goal) and foreign-currency
         // linked-account rows are excluded exactly like the dashboard's
         // month total, so "spent this month" can't disagree with it.
         const homeCurrency: string | null = (profile as any)?.currency_code || null;
-        const realSpend = (transactions ?? []).filter(
+        const realSpend = transactions.filter(
             t => isCountableSpend(t) && !isForeignLinkedTxn(t, homeCurrency),
         );
         const spent = realSpend
             .filter(t => new Date(t.created_at) >= startOfMonth)
-            .reduce((sum, t) => sum + Math.abs(t.amount), 0);
+            .reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0);
         const totalLocked = pots?.reduce((sum, p) => sum + p.amount_locked, 0) ?? 0;
 
         // Wallet balance (manual_wallet_balance with legacy fallback)
@@ -458,7 +469,6 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
         // app/assistant/[id].tsx) make, with the same subscription reserve,
         // foreign-currency exclusion and liquid-cash cap, so voice Solon can
         // never quote a different figure than the screen shows (audit F7).
-        const goalReserveInputs = await loadGoalReserveInputs(userId);
         // Strict on purpose: a runway read that FAILS must not fall back to the
         // non-runway figure (a runway user would be quoted a number the
         // dashboard never shows). But a failed read must not sink the whole
@@ -475,28 +485,48 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
             noteMissing('true_safe_to_spend');
             if (__DEV__) console.warn('buildAtlasContext: runway read failed; spend figures marked incomplete:', error);
         }
-        const derivedSafe = runwayUnavailable || activeRunway ? null : deriveSafeToSpend({
-            profile: profile as any,
-            transactions: transactions ?? [],
-            totalLocked,
-            walletBalance,
-            homeCurrency,
-            subscriptions: (subscriptions as any) ?? [],
-            liquidCash: deriveLiquidCash({
-                profile: profile as any,
-                cashAccounts: cashAccountRows,
-                homeCurrency,
-            }),
-            // Priority-weighted target reservation — the same goals and
-            // priorities the dashboard reserves for (lib/goalReserveLoader.ts),
-            // so this surface can never quote a different daily figure.
-            goals: goalReserveInputs.goals,
-            goalPriorityPrefs: goalReserveInputs.prefs,
+        const derivedSafe = runwayUnavailable || activeRunway || !stsInputs
+            ? null
+            : computeSafeToSpend(stsInputs, now);
+        // Per-goal pace the ENGINE holds (budget mode: the per-cycle hold spread
+        // over the cycle; stretch mode: the legacy per-day line), scaled by the cap
+        // and limited to what the headline actually loses (goalHoldToday: the cash
+        // side holds less than the cap when cash is short), so it is what is
+        // really taken off, not what the goal asked for. Atlas's days-to-goal
+        // then matches the dashboard. Omitted when there is no engine
+        // result, and when the user opted out of reserving (sts_reserve_basis =
+        // false): the engine reports the targets' ask but holds none of it, so
+        // there is no held pace to quote. See goalHoldPerDayForAtlas.
+        const reserveForTargets = stsInputs?.reserveForTargets !== false;
+        const goalHoldPerDay = goalHoldPerDayForAtlas(derivedSafe, reserveForTargets);
+        // Planned days, the room to plan today, the comeback and whether plans exist for
+        // this user, from the SAME engine result: the builder text Atlas uses too
+        // (app/assistant/[id].tsx), so the two never describe different plans. {} when
+        // unknown (the runway read failed, or the spend inputs never loaded).
+        const plansContext = buildAtlasPlansContext({
+            result: derivedSafe,
+            inputs: stsInputs,
+            activeRunway: !!activeRunway,
+            runwayUnknown: runwayUnavailable,
+            now,
+            currencyCode: homeCurrency,
         });
-        const safeToSpend = runwayUnavailable ? 0 : (activeRunway?.todaySafeToSpend ?? derivedSafe?.safeToSpend ?? 0);
+        // null = UNKNOWN (runway read failed, or the spend inputs never loaded so
+        // no figure could be derived). Never a 0 placeholder: the model would
+        // quote "£0 left today" as fact. The payload builder omits the key and
+        // the ledger (noteMissing above) already names it.
+        const safeToSpend: number | null = runwayUnavailable
+            ? null
+            : (activeRunway?.todaySafeToSpend ?? derivedSafe?.safeToSpend ?? null);
+        if (safeToSpend === null && !runwayUnavailable) noteMissing('safe_to_spend_today');
         // The day's whole allowance before today's spending (safeToSpend is
         // what is LEFT today); null when the runway read failed.
         const dailyAllowance = runwayUnavailable ? null : (activeRunway?.dailyAllowance ?? derivedSafe?.dailyAllowance ?? null);
+        // Today's spend against THAT allowance: discretionary only (tracked bills
+        // excluded, as the engine excludes them from the daily drain).
+        const spentTodayDiscretionary = runwayUnavailable
+            ? null
+            : (activeRunway ? activeRunway.everydaySpentToday : (derivedSafe?.todaySpending ?? null));
 
         // Active lump-sum runway, if any. Best-effort and null-safe: a user
         // without one (or before the migration is applied) is unaffected.
@@ -764,12 +794,16 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
             region,
             safe_to_spend_today: safeToSpend,
             daily_allowance: dailyAllowance,
+            spent_today_discretionary: spentTodayDiscretionary,
             true_safe_to_spend: trueSafeToSpend,
-            spent_this_month: spent,
+            spent_this_month: spendUnknown ? null : spent,
             total_locked_in_pots: totalLocked,
             upcoming_obligations_total: upcomingObsTotal,
             pots: pots ?? [],
             goals: goals ?? [],
+            reserve_for_targets: reserveForTargets,
+            ...(goalHoldPerDay ? { goal_hold_per_day: goalHoldPerDay } : {}),
+            ...plansContext,
             upcoming_obligations: upcomingObs,
             all_obligations: obligationsList,
             subscriptions: subscriptions.map(s => ({

@@ -9,7 +9,8 @@
  * from an hour or more in the background — blanked the flag for up to
  * PROFILE_STATUS_TIMEOUT_MS. Every gate on `=== true` read that as "not
  * ready": app/voice-expense.tsx cancelled a live recording (2026-09-22) and
- * UsernameGateMount unmounted its modal mid-typing.
+ * the username gate (LaunchTakeovers, components/UsernameGateHost.tsx) dropped
+ * its form mid-typing.
  *
  * These tests pin:
  *   - a token refresh for the same user keeps a known status, with no
@@ -23,6 +24,9 @@
  *   - the password-recovery guard still ignores recovery sessions
  *   - an anonymous session is never identified and never owns a push token,
  *     and signing out of one keeps the analytics id (no posthog.reset)
+ *   - a website money check waiting in memory for Money Scan is dropped when
+ *     the signed-in account changes or signs out, never on a token refresh
+ *     (lib/webAudit.resetWebAuditSessionState)
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -36,8 +40,13 @@ import { initRevenueCat } from '../lib/subscription';
 import { claimDraft } from '../lib/onboardingDraft';
 import { resetCoachIntensityStore } from '../hooks/useCoachIntensity';
 import { resetSolonCharacterStore } from '../hooks/useSolonCharacter';
+import { resetWebAuditSessionState } from '../lib/webAudit';
+import { clearUnseenReferralGrant } from '../lib/referral';
 import { posthog } from '../lib/posthog';
 import { isPasswordRecoveryInProgress } from '../lib/recoveryFlow';
+import { cancelAllPendingReviewAsks } from '../lib/reviewMoments';
+import { clearPlanChangedMarkers } from '../lib/planChangedMarker';
+import { clearDashboardCache } from '../lib/dashboardCache';
 
 type TestSession = {
     access_token: string;
@@ -115,7 +124,7 @@ jest.mock('expo-apple-authentication', () => ({
 jest.mock('expo-notifications', () => ({
     cancelAllScheduledNotificationsAsync: jest.fn(async () => undefined),
 }));
-jest.mock('../lib/referral', () => ({ resetReferralSessionState: jest.fn() }));
+jest.mock('../lib/referral', () => ({ resetReferralSessionState: jest.fn(), clearUnseenReferralGrant: jest.fn(async () => undefined) }));
 jest.mock('../lib/recoveryFlow', () => ({
     isPasswordRecoveryInProgress: jest.fn(() => false),
     consumeRecoveryPendingMarker: jest.fn(async () => false),
@@ -137,6 +146,7 @@ jest.mock('../lib/analytics', () => ({
 }));
 jest.mock('../hooks/useSolonCharacter', () => ({ resetSolonCharacterStore: jest.fn() }));
 jest.mock('../hooks/useCoachIntensity', () => ({ resetCoachIntensityStore: jest.fn() }));
+jest.mock('../lib/webAudit', () => ({ resetWebAuditSessionState: jest.fn() }));
 jest.mock('../lib/cache/persistentCache', () => ({ invalidate: jest.fn(async () => undefined) }));
 jest.mock('../lib/widgetSnapshot', () => ({ clearWidgetSnapshot: jest.fn() }));
 jest.mock('../lib/deviceHistory', () => ({
@@ -150,6 +160,9 @@ jest.mock('../lib/onboardingDraft', () => ({
 jest.mock('../lib/plan/planDraft', () => ({ clearPlanDraft: jest.fn(async () => undefined) }));
 jest.mock('../lib/plan/planHome', () => ({ clearPlanHome: jest.fn(async () => undefined) }));
 jest.mock('../lib/firstDaysGate', () => ({ recordActiveDay: jest.fn(async () => undefined) }));
+jest.mock('../lib/reviewMoments', () => ({ cancelAllPendingReviewAsks: jest.fn() }));
+jest.mock('../lib/planChangedMarker', () => ({ clearPlanChangedMarkers: jest.fn(async () => undefined) }));
+jest.mock('../lib/dashboardCache', () => ({ clearDashboardCache: jest.fn(async () => undefined) }));
 jest.mock('../lib/notificationPermission', () => ({
     syncNotificationStateToProfile: jest.fn(async () => undefined),
 }));
@@ -459,5 +472,168 @@ describe('AuthContext anonymous sessions (UK activation W4)', () => {
         expect(posthog.identify).toHaveBeenCalledWith('anon-1', expect.anything());
         expect(registerPushToken).toHaveBeenCalledWith('anon-1');
         await waitFor(() => expect(syncNotificationStateToProfile).toHaveBeenCalledWith('anon-1'));
+    });
+});
+
+describe('AuthContext and a claimed website money check waiting in memory', () => {
+    it('drops it when the account signs out', async () => {
+        mockOnboarded['user-a'] = true;
+        await renderSignedIn('user-a');
+        jest.mocked(resetWebAuditSessionState).mockClear();
+
+        await emit('SIGNED_OUT', null);
+        expect(resetWebAuditSessionState).toHaveBeenCalledTimes(1);
+    });
+
+    it('drops it when another account signs in, even with no sign-out in between', async () => {
+        mockOnboarded['user-a'] = true;
+        mockOnboarded['user-b'] = true;
+        await renderSignedIn('user-a');
+        jest.mocked(resetWebAuditSessionState).mockClear();
+
+        await emit('SIGNED_IN', sessionFor('user-b', 'token-b'));
+        expect(resetWebAuditSessionState).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps it through token refreshes and repeat sign-in events for the same account (new user object each time)', async () => {
+        mockOnboarded['user-a'] = true;
+        await renderSignedIn('user-a');
+        jest.mocked(resetWebAuditSessionState).mockClear();
+
+        await emit('TOKEN_REFRESHED', sessionFor('user-a', 'token-2'));
+        await emit('SIGNED_IN', sessionFor('user-a', 'token-3'));
+        await emit('USER_UPDATED', sessionFor('user-a', 'token-4'));
+        expect(resetWebAuditSessionState).not.toHaveBeenCalled();
+    });
+
+    it('does not let a failing reset block the new session', async () => {
+        mockOnboarded['user-a'] = true;
+        mockOnboarded['user-b'] = true;
+        const { result } = await renderSignedIn('user-a');
+        jest.mocked(resetWebAuditSessionState).mockImplementationOnce(() => { throw new Error('boom'); });
+
+        await emit('SIGNED_IN', sessionFor('user-b', 'token-b'));
+        expect(result.current.user?.id).toBe('user-b');
+    });
+});
+
+describe('AuthContext and an unseen referral invitation in storage', () => {
+    it('forgets it when the account signs out (the key is not scoped to an account)', async () => {
+        mockOnboarded['user-a'] = true;
+        await renderSignedIn('user-a');
+        jest.mocked(clearUnseenReferralGrant).mockClear();
+
+        await emit('SIGNED_OUT', null);
+        expect(clearUnseenReferralGrant).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps it through token refreshes and repeat sign-in events for the same account', async () => {
+        mockOnboarded['user-a'] = true;
+        await renderSignedIn('user-a');
+        jest.mocked(clearUnseenReferralGrant).mockClear();
+
+        await emit('TOKEN_REFRESHED', sessionFor('user-a', 'token-2'));
+        await emit('SIGNED_IN', sessionFor('user-a', 'token-3'));
+        expect(clearUnseenReferralGrant).not.toHaveBeenCalled();
+    });
+});
+
+describe('AuthContext and a pending App Store review ask', () => {
+    it('cancels every scheduled ask when the account signs out', async () => {
+        mockOnboarded['user-a'] = true;
+        await renderSignedIn('user-a');
+        jest.mocked(cancelAllPendingReviewAsks).mockClear();
+
+        await emit('SIGNED_OUT', null);
+        expect(cancelAllPendingReviewAsks).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps them through token refreshes and repeat sign-in events', async () => {
+        mockOnboarded['user-a'] = true;
+        await renderSignedIn('user-a');
+        jest.mocked(cancelAllPendingReviewAsks).mockClear();
+
+        await emit('TOKEN_REFRESHED', sessionFor('user-a', 'token-2'));
+        await emit('SIGNED_IN', sessionFor('user-a', 'token-3'));
+        expect(cancelAllPendingReviewAsks).not.toHaveBeenCalled();
+    });
+
+    it('does not let a throwing cancel block the rest of the sign-out', async () => {
+        mockOnboarded['user-a'] = true;
+        const { result } = await renderSignedIn('user-a');
+        jest.mocked(cancelAllPendingReviewAsks).mockImplementationOnce(() => { throw new Error('boom'); });
+
+        await emit('SIGNED_OUT', null);
+        await waitFor(() => expect(result.current.user).toBeNull());
+    });
+});
+
+describe('AuthContext and the "this device changed the plans at …" markers', () => {
+    it('clears them when the account signs out (they are per user and must not outlive it)', async () => {
+        mockOnboarded['user-a'] = true;
+        await renderSignedIn('user-a');
+        jest.mocked(clearPlanChangedMarkers).mockClear();
+
+        await emit('SIGNED_OUT', null);
+        expect(clearPlanChangedMarkers).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps them through token refreshes and repeat sign-in events', async () => {
+        mockOnboarded['user-a'] = true;
+        await renderSignedIn('user-a');
+        jest.mocked(clearPlanChangedMarkers).mockClear();
+
+        await emit('TOKEN_REFRESHED', sessionFor('user-a', 'token-2'));
+        await emit('SIGNED_IN', sessionFor('user-a', 'token-3'));
+        expect(clearPlanChangedMarkers).not.toHaveBeenCalled();
+    });
+});
+
+describe('AuthContext and the offline Home snapshot', () => {
+    it('clears it when the account signs out (it is the previous account\'s money)', async () => {
+        mockOnboarded['user-a'] = true;
+        await renderSignedIn('user-a');
+        jest.mocked(clearDashboardCache).mockClear();
+
+        await emit('SIGNED_OUT', null);
+        expect(clearDashboardCache).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps it through token refreshes and repeat sign-in events', async () => {
+        mockOnboarded['user-a'] = true;
+        await renderSignedIn('user-a');
+        jest.mocked(clearDashboardCache).mockClear();
+
+        await emit('TOKEN_REFRESHED', sessionFor('user-a', 'token-2'));
+        await emit('SIGNED_IN', sessionFor('user-a', 'token-3'));
+        expect(clearDashboardCache).not.toHaveBeenCalled();
+    });
+});
+
+describe('AuthContext and the saved Money Scan on the device', () => {
+    const scanKeys = ['@stashai:last_statement_scan:user-a', '@stashai:statement_scans_counted:user-a'];
+
+    it('wipes every saved scan when the session ends (the SIGNED_OUT event, however it arrived)', async () => {
+        mockOnboarded['user-a'] = true;
+        await renderSignedIn('user-a');
+        await AsyncStorage.multiSet([...scanKeys.map((k) => [k, '{}'] as [string, string]), ['@stashai:first_statement_score', '61']]);
+
+        await emit('SIGNED_OUT', null);
+        await waitFor(async () => {
+            expect(await AsyncStorage.getItem(scanKeys[0])).toBeNull();
+            expect(await AsyncStorage.getItem(scanKeys[1])).toBeNull();
+        });
+        // the pre-existing baseline key is out of scope and survives
+        expect(await AsyncStorage.getItem('@stashai:first_statement_score')).toBe('61');
+    });
+
+    it('keeps the saved scan through token refreshes and repeat sign-in events', async () => {
+        mockOnboarded['user-a'] = true;
+        await renderSignedIn('user-a');
+        await AsyncStorage.setItem(scanKeys[0], '{}');
+
+        await emit('TOKEN_REFRESHED', sessionFor('user-a', 'token-2'));
+        await emit('SIGNED_IN', sessionFor('user-a', 'token-3'));
+        expect(await AsyncStorage.getItem(scanKeys[0])).toBe('{}');
     });
 });

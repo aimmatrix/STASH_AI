@@ -10,7 +10,7 @@
 // rest — only transiently, to walk the grid.
 
 import { ChevronLeft, ChevronRight } from 'lucide-react-native';
-import React, { useMemo } from 'react';
+import React, { useMemo, useSyncExternalStore } from 'react';
 import { StyleSheet, View } from 'react-native';
 import {
     accent,
@@ -20,12 +20,10 @@ import {
 } from '../../../../constants/designTokens';
 import { Pressable } from '../../../Pressable';
 import { Text } from '../../../Text';
+import { getActiveTranslationLanguage, subscribeActiveLanguage } from '../../../../lib/i18n/translationStore';
+import { isRtlLanguage } from '../../../../constants/i18n/languages';
 
-const WEEKDAYS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
-const MONTHS = [
-    'January', 'February', 'March', 'April', 'May', 'June',
-    'July', 'August', 'September', 'October', 'November', 'December',
-];
+
 
 export interface MonthGridProps {
     /** Full year, e.g. 2026. */
@@ -39,6 +37,8 @@ export interface MonthGridProps {
     /** YYYY-MM-DD. Highlighted, and the earliest selectable day. */
     today: string;
     onPick: (iso: string) => void;
+    /** YYYY-MM-DD. When given, later days are inert too (a date that must fall inside a period). */
+    max?: string;
     /** The payment sheet's grid is a touch shorter to fit beside its fields. */
     compact?: boolean;
 }
@@ -51,13 +51,24 @@ export function MonthGrid({
     selected,
     today,
     onPick,
+    max,
     compact = false,
 }: MonthGridProps) {
+    const language = useSyncExternalStore(subscribeActiveLanguage, getActiveTranslationLanguage, getActiveTranslationLanguage);
+    const isRtl = isRtlLanguage(language);
+    const PreviousIcon = isRtl ? ChevronRight : ChevronLeft;
+    const NextIcon = isRtl ? ChevronLeft : ChevronRight;
+    const locale = !language || language === 'en' ? 'en-GB' : language;
+    const monthLabel = new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric' })
+        .format(new Date(year, month - 1, 15));
+    // 22 June 2026 is a Monday: keep the existing Monday-first grid in every language.
+    const weekdays = Array.from({ length: 7 }, (_, i) => new Intl.DateTimeFormat(locale, { weekday: 'narrow' })
+        .format(new Date(2026, 5, 22 + i)));
     const cells = useMemo(() => buildMonth(year, month), [year, month]);
 
     return (
         <View style={styles.root}>
-            <View style={styles.nav}>
+            <View style={[styles.nav, isRtl && styles.rowRTL]}>
                 <Pressable
                     style={[styles.navButton, compact && styles.navButtonCompact]}
                     onPress={onPrevMonth}
@@ -65,10 +76,10 @@ export function MonthGrid({
                     accessibilityRole="button"
                     accessibilityLabel="Previous month"
                 >
-                    <ChevronLeft size={compact ? 16 : 18} color={textToken.primary} />
+                    <PreviousIcon size={compact ? 16 : 18} color={textToken.primary} />
                 </Pressable>
                 <Text style={styles.navTitle} translate={false}>
-                    {`${MONTHS[month - 1]} ${String(year)}`}
+                    {monthLabel}
                 </Text>
                 <Pressable
                     style={[styles.navButton, compact && styles.navButtonCompact]}
@@ -77,19 +88,19 @@ export function MonthGrid({
                     accessibilityRole="button"
                     accessibilityLabel="Next month"
                 >
-                    <ChevronRight size={compact ? 16 : 18} color={textToken.primary} />
+                    <NextIcon size={compact ? 16 : 18} color={textToken.primary} />
                 </Pressable>
             </View>
 
-            <View style={styles.grid}>
-                {WEEKDAYS.map((wd, i) => (
+            <View style={[styles.grid, isRtl && styles.rowRTL]}>
+                {weekdays.map((wd, i) => (
                     <View key={`wd-${String(i)}`} style={styles.weekday}>
                         <Text style={styles.weekdayText} translate={false}>{wd}</Text>
                     </View>
                 ))}
                 {cells.map((cell, i) => {
                     if (!cell) return <View key={`pad-${String(i)}`} style={cellBox(compact)} />;
-                    const past = cell.iso < today;
+                    const past = cell.iso < today || (max !== undefined && cell.iso > max);
                     const isSelected = cell.iso === selected;
                     const isToday = cell.iso === today;
                     return (
@@ -149,6 +160,7 @@ function cellBox(compact: boolean) {
 }
 
 const styles = StyleSheet.create({
+    rowRTL: { flexDirection: 'row-reverse' },
     root: { gap: 8 },
     nav: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
     navButton: {

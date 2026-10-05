@@ -105,7 +105,7 @@ export const PRO_FEATURES: ProFeature[] = [
   { key: 'solonCall', title: 'Solon voice calls', blurb: 'Call Solon, your proactive AI money advisor.', icon: 'PhoneCall', category: 'ai' },
   { key: 'simulator', title: 'Time-travel simulator', blurb: 'Model any "what if?" on your money.', icon: 'Wand2', category: 'planning' },
   { key: 'netWorth', title: 'Net worth dashboard', blurb: 'Track your total wealth across every account.', icon: 'TrendingUp', category: 'planning' },
-  { key: 'insights', title: 'Live AI insights & audits', blurb: 'Monthly audits, reports and subscription audits, on demand.', icon: 'ScanLine', category: 'ai' },
+  { key: 'insights', title: 'Live AI insights & audits', blurb: 'Your full Strategic Audit anytime, plus reports and subscription audits.', icon: 'ScanLine', category: 'ai' },
   { key: 'nearbyRecommendations', title: 'Nearby spots in your budget', blurb: 'Ask Atlas for real places to eat near you, with accurate prices matched to your budget.', icon: 'MapPin', category: 'ai' },
   { key: 'atlas_checkin', title: 'Atlas check-ins', blurb: 'Atlas spots the shop you keep going back to, asks what you buy, and finds cheaper swaps for it.', icon: 'ShoppingBasket', category: 'ai' },
   { key: 'sharedGoals', title: 'Shared goals + sub-goals', blurb: 'Save together, with group chat and milestone sub-goals.', icon: 'Target', category: 'social' },

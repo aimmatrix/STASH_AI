@@ -11,7 +11,8 @@
 // per-week pace math lives in lib/goalDeadlines.ts alongside the deadline rows
 // it belongs with.
 
-import type { GoalPriority } from './goalPriority';
+import { formatLocalDate } from './importBillingSchedule';
+import { DEFAULT_GOAL_PRIORITY, type GoalPriority } from './goalPriority';
 
 /**
  * Weeks out at/below which a new event defaults to HIGH priority.
@@ -115,6 +116,39 @@ export function nextChristmas(now: Date = new Date()): Date {
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 /**
+ * The `YYYY-MM-DD` to save for a date the user picked: the LOCAL calendar day.
+ * `date.toISOString().split('T')[0]` is the UTC day, which is the previous day
+ * for anyone east of UTC who picks a time before their offset (a UK user on BST
+ * picking 00:30 would save yesterday).
+ */
+export function goalDayForSave(date: Date | null | undefined): string | null {
+    return date && Number.isFinite(date.getTime()) ? formatLocalDate(date) : null;
+}
+
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Local midnight of the calendar day a goal date names, or null if unreadable.
+ *
+ * Goal dates arrive in two shapes: a date-only `YYYY-MM-DD` (the DATE column)
+ * and a full ISO instant (`2026-09-30T23:00:00.000Z` — what the new-goal date
+ * picker holds in state, via `Date#toISOString`). Appending `T00:00:00` to the
+ * second shape yields an Invalid Date, so parse by shape. An instant is read in
+ * the device's timezone, because the picker's value is a local midnight
+ * serialised to UTC; the local calendar day is the day the user picked.
+ */
+export function parseGoalDay(value: string | Date | null | undefined): Date | null {
+    if (!value) return null;
+    const parsed = value instanceof Date
+        ? value
+        : DATE_ONLY.test(value.trim())
+            ? new Date(`${value.trim()}T00:00:00`)
+            : new Date(value);
+    if (!Number.isFinite(parsed.getTime())) return null;
+    return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+}
+
+/**
  * Priority an event is created with: HIGH when it is 8 weeks out or less,
  * MEDIUM otherwise.
  *
@@ -130,16 +164,27 @@ export function defaultPriorityForEvent(
     eventDate: string | Date | null | undefined,
     now: Date = new Date(),
 ): GoalPriority {
-    if (!eventDate) return 'medium';
-
-    const due = typeof eventDate === 'string' ? new Date(`${eventDate}T00:00:00`) : eventDate;
-    if (!Number.isFinite(due.getTime())) return 'medium';
+    const due = parseGoalDay(eventDate);
+    if (!due) return 'medium';
 
     const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
     const daysOut = Math.round((due.getTime() - startOfToday) / MS_PER_DAY);
 
     // Past-dated events are as urgent as it gets, so they band with the near ones.
     return daysOut <= EVENT_HIGH_PRIORITY_WEEKS * 7 ? 'high' : 'medium';
+}
+
+/**
+ * The priority every NEW goal starts with, whichever door it came through (the
+ * new-goal form, the quick-add sheet, Atlas): dated goals follow the date
+ * (defaultPriorityForEvent), undated ones get the plain default. One helper so
+ * the create paths cannot drift apart.
+ */
+export function defaultGoalPriority(
+    targetDate: string | Date | null | undefined,
+    now: Date = new Date(),
+): GoalPriority {
+    return targetDate ? defaultPriorityForEvent(targetDate, now) : DEFAULT_GOAL_PRIORITY;
 }
 
 /**
@@ -151,9 +196,8 @@ export function weeksOutBand(
     eventDate: string | Date | null | undefined,
     now: Date = new Date(),
 ): '0-2' | '3-8' | '9-26' | '27+' | 'none' {
-    if (!eventDate) return 'none';
-    const due = typeof eventDate === 'string' ? new Date(`${eventDate}T00:00:00`) : eventDate;
-    if (!Number.isFinite(due.getTime())) return 'none';
+    const due = parseGoalDay(eventDate);
+    if (!due) return 'none';
 
     const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
     const weeks = Math.max(0, Math.ceil((due.getTime() - startOfToday) / MS_PER_DAY / 7));

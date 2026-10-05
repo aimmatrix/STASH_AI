@@ -11,6 +11,7 @@ import * as Haptics from 'expo-haptics';
 import { supabase } from './supabase';
 import { getSubscriptionStatus } from './subscription';
 import { emitGoalsChanged } from './goals';
+import { emitDashboardInvalidate } from './offlineEvents';
 
 interface ConvertToSharedArgs {
     goal: { id: string; name: string };
@@ -52,6 +53,8 @@ export function promptConvertToShared({ goal, userId, onUpgradeNeeded, onConvert
                     // Any goals list already mounted picks this up without
                     // waiting for its on-focus freshness window to lapse.
                     emitGoalsChanged({ goalId: goal.id, reason: 'updated' });
+                    // Converting to shared moves priority to the viewer's own prefs.
+                    emitDashboardInvalidate('goal-shared');
                     await onConverted?.();
                 },
             },

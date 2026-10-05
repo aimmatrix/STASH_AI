@@ -4,7 +4,8 @@
 // turned into a route. It runs for every cold-start URL (`initial: true`) and
 // every warm `url` event (`initial: false`), and whatever we return is what the
 // router tries to match. Returning `path` unchanged is a no-op, which is what
-// this file does for everything except the one shape below.
+// this file does for everything except the two shapes below
+// (the https reset-password fragment, and the website money-check link).
 //
 // ── Why it exists: https + URL fragment ──────────────────────────────────────
 // Supabase's password-recovery link carries its credential in the fragment
@@ -37,8 +38,25 @@
 // the identical fragment-strip so the https link shape matches its route.
 const RESET_PASSWORD_PATH = /^\/(?:reset-password|confirm-email)(?:\/.*)?$/i;
 
+// ── Website money check: /audit/<CODE> → /web-audit/<CODE> ───────────────────
+// The in-app /audit route is the Audit tab (app/(tabs)/audit.tsx), so the
+// universal link the website QR and emails carry (https://stashai.co.uk/audit/
+// <CODE>, also www.) cannot land on a same-named route. It is rewritten to the
+// code route, app/web-audit/[code].tsx, which hands the audit to the claim flow
+// (lib/webAudit.ts). Exactly ONE segment after /audit/ qualifies: bare /audit
+// (the Audit tab / the web page), /audit/ and /audit/<x>/<y> pass through, and
+// so does every other host and the stashai:// scheme (whose own web-audit link
+// already matches the route). Query and fragment are dropped: the fragment would
+// otherwise glue itself to the code (the reset-password problem above), and
+// nothing on the route reads either; the raw URL still reaches the root
+// deep-link handler, which stores the code.
+const WEB_AUDIT_LINK = /^(https:\/\/(?:www\.)?stashai\.co\.uk)?\/audit\/([^/?#]+)\/?(?:[?#].*)?$/i;
+
 export function redirectSystemPath({ path }: { path: string; initial: boolean }): string {
     try {
+        const audit = path.match(WEB_AUDIT_LINK);
+        if (audit) return `${audit[1] ?? ''}/web-audit/${audit[2]}`;
+
         if (!/^https?:\/\//i.test(path)) return path;
 
         const hashIndex = path.indexOf('#');

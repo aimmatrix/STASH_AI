@@ -123,6 +123,14 @@ export interface PurchaseContext {
     /** Today's countable spend from the server's USER SIGNALS; set by the caller, null when unknown. */
     spent_today?: number | null;
     /**
+     * Today's DISCRETIONARY spend as the client's engine counts it against
+     * `daily_allowance` (tracked subscription charges excluded; the runway's
+     * everyday spend when a runway is active). `spent_today` above includes bills,
+     * so an overspent day is carried from THIS figure when present. null = an older
+     * build that does not send it.
+     */
+    spent_today_discretionary?: number | null;
+    /**
      * Money arrives with no fixed date (pay_frequency irregular, or income_mode
      * irregular / none): a cashflow cycle end is not a payday, so no date is stated.
      */
@@ -1180,6 +1188,10 @@ export function readPurchaseContext(contextJSON: string | object | null | undefi
             return n != null && n >= 0 ? n : null;
         })(),
         spent_today: null,
+        spent_today_discretionary: (() => {
+            const n = parseMoneyValue(c.spent_today_discretionary);
+            return n != null && n >= 0 ? n : null;
+        })(),
         no_fixed_payday: runwayDays == null && noFixedPayday,
     };
 }
@@ -1239,7 +1251,31 @@ export function checkPurchase(ctx: PurchaseContext, purchase: Purchase, now: Dat
     if (safe == null && trueSafe != null && days != null) safe = trueSafe / days;
     // safe = what is left TODAY; allowance = one whole day, for every day after today.
     const allowance = dailyAllowanceOf(ctx, safe, trueSafe, days);
-    const through = (n: number): number | null => (safe != null && allowance != null ? safe + allowance * Math.max(0, n - 1) : null);
+    // safe is clamped at 0, so an OVERSPENT day would lose its overspend and
+    // hand the days ahead a full allowance each (£1,000 over 10 days, £900 spent
+    // today: £100 left, not £900). When the client sent its own whole-day
+    // allowance and nothing is left today, carry the overspend (server-read
+    // spend − allowance) across the days ahead. Without the client's allowance
+    // the day's size is only a rebuilt guess (dailyAllowanceOf), so no carry.
+    // The overspend pairs with the allowance, so it is measured the way the
+    // allowance is: the client's discretionary spend (bills excluded). The
+    // server-read spent_today counts tracked subscription charges, which the
+    // engine keeps out of today's drain — using it would carry a £500 bill as
+    // "overspend" (£100 allowance, £100 spent, £500 bill: ceiling £400, not £900).
+    // Builds that do not send the figure fall back to the server-read spend: it
+    // can over-state the overspend on a day a tracked bill posted, which errs
+    // towards caution (a smaller ceiling), never towards approving money that
+    // is not there; those builds age out as the client update rolls out.
+    const discretionary = ctx.spent_today_discretionary != null && Number.isFinite(ctx.spent_today_discretionary)
+        ? ctx.spent_today_discretionary
+        : null;
+    const spentToday = discretionary != null
+        ? Math.max(0, discretionary)
+        : (ctx.spent_today != null && Number.isFinite(ctx.spent_today) && ctx.spent_today > 0 ? ctx.spent_today : 0);
+    const overspend = safe === 0 && allowance != null && ctx.daily_allowance != null && Number.isFinite(ctx.daily_allowance)
+        ? Math.max(0, spentToday - allowance)
+        : 0;
+    const through = (n: number): number | null => (safe != null && allowance != null ? Math.max(0, safe + allowance * Math.max(0, n - 1) - overspend) : null);
 
     const cap = (n: number) => (trueSafe != null ? Math.min(n, trueSafe) : n);
     const unmCeiling = safe != null && days != null ? cap(through(days) as number) : trueSafe ?? safe;
@@ -1411,7 +1447,7 @@ export function checkPurchase(ctx: PurchaseContext, purchase: Purchase, now: Dat
     };
     if (verdict === 'yes_if' && judgedAsToday && safe != null && allowance != null && allowance > 0) {
         // Today's remainder, then whole days: the day it has been covered.
-        const laterDays = Math.max(0, Math.ceil((impact - safe) / allowance - 1e-9));
+        const laterDays = Math.max(0, Math.ceil((impact - safe + overspend) / allowance - 1e-9));
         out.wait_until = addDays(today, laterDays);
         const pda = out.per_day_after;
         out.cut_per_day = pda != null ? r(Math.max(0, allowance - pda)) : null;
@@ -1953,6 +1989,137 @@ export function renderNextMoneyLine(ctx: PurchaseContext, now: Date | string): s
     }
     const date = addDays(today, days);
     return `NEXT MONEY (computed by Stash from their cashflow cycle): ${prettyDate(date)} ${date.slice(0, 4)}, ${days} day${days === 1 ? '' : 's'} from today. Use it for any "when" or "how long until" question about their next money; never say there is no date.`;
+}
+
+// Spend plans (bigger days and comebacks).
+
+/** A planned big day, as the client sends it in the context. */
+export interface PlannedDayContext {
+    date: string;
+    label: string | null;
+    amount: number;
+}
+
+/** The safe-to-spend plan fields of the atlas_chat context. Every one is optional. */
+export interface PlansContext {
+    /** Planned days from today on; null = the field was not sent. */
+    planned_days: PlannedDayContext[] | null;
+    /** The most they can plan in total for today; null = not sent. */
+    plan_room_today: number | null;
+    /** Their usual daily safe-to-spend, without any plan; null = not sent. */
+    usual_daily: number | null;
+    /** The comeback they started: day `day` of `of`, `kept` days held; null = none or invalid. */
+    comeback: { day: number; of: number; kept: number; daily_amount: number | null } | null;
+    /** false = no plan entry for this user (no payday cadence); null = not sent. */
+    plans_supported: boolean | null;
+}
+
+/** Most planned days the prompt lists (the client sends at most a cycle's worth). */
+const MAX_PLANNED_DAYS_RENDERED = 8;
+
+function wholeCount(v: unknown, min: number): number | null {
+    const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN;
+    return Number.isInteger(n) && n >= min ? n : null;
+}
+
+/**
+ * The plan fields of the client's context (string or object), read
+ * defensively: a field that is missing or malformed is null, never 0. Null when
+ * none of the five fields carries anything, so an old client's prompt is
+ * unchanged. Never throws.
+ */
+export function readPlansContext(contextJSON: string | object | null | undefined): PlansContext | null {
+    let raw: Record<string, unknown> | null = null;
+    try {
+        raw = typeof contextJSON === 'string' ? asObject(JSON.parse(contextJSON)) : asObject(contextJSON);
+    } catch {
+        raw = null;
+    }
+    if (!raw) return null;
+
+    let plannedDays: PlannedDayContext[] | null = null;
+    if (Array.isArray(raw.planned_days)) {
+        plannedDays = raw.planned_days.flatMap((entry): PlannedDayContext[] => {
+            const r = asObject(entry);
+            if (!r) return [];
+            const date = typeof r.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.date.trim()) ? r.date.trim() : null;
+            const amount = parseMoneyValue(r.amount);
+            if (!date || amount == null || amount <= 0) return [];
+            return [{ date, label: str(r.label), amount }];
+        }).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    }
+
+    const nonNegative = (v: unknown): number | null => {
+        const n = parseMoneyValue(v);
+        return n != null && n >= 0 ? n : null;
+    };
+
+    let comeback: PlansContext['comeback'] = null;
+    const cb = asObject(raw.comeback);
+    if (cb) {
+        const day = wholeCount(cb.day, 1);
+        const of = wholeCount(cb.of, 1);
+        const kept = wholeCount(cb.kept, 0);
+        if (day != null && of != null && kept != null && day <= of && kept <= day) {
+            comeback = { day, of, kept, daily_amount: nonNegative(cb.daily_amount) };
+        }
+    }
+
+    const ctx: PlansContext = {
+        planned_days: plannedDays,
+        plan_room_today: nonNegative(raw.plan_room_today),
+        usual_daily: nonNegative(raw.usual_daily),
+        comeback,
+        plans_supported: typeof raw.plans_supported === 'boolean' ? raw.plans_supported : null,
+    };
+    const anything = ctx.planned_days !== null || ctx.plan_room_today !== null || ctx.usual_daily !== null
+        || ctx.comeback !== null || ctx.plans_supported !== null;
+    return anything ? ctx : null;
+}
+
+/**
+ * The PLANS block: the plan fields the app sent, in the same money format as
+ * every other line, so the model quotes them exactly. A field that was not
+ * sent has no line. Empty string when there is nothing to say. `today` is the
+ * user's local calendar day (YYYY-MM-DD) when known: a plan_day date must be
+ * written against it. `canPropose` false (Solon, voice, a build without the
+ * plan_day cap) drops the instruction to the model, keeping only the fact.
+ */
+export function renderPlansBlock(
+    plans: PlansContext | null,
+    currencyCode?: string | null,
+    today?: string | null,
+    opts: { canPropose?: boolean } = {},
+): string {
+    if (!plans) return '';
+    const cur = normalizeWallet(currencyCode);
+    const f = (n: number) => formatMoney(n, cur);
+    const lines: string[] = ['PLANS (computed by Stash from the user\'s own plans; state these numbers exactly and do not recompute them. A line that is missing was not sent, it is not zero.)'];
+    const day = typeof today === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(today) ? today : null;
+    if (day) lines.push(`- Today: ${day} (${prettyDate(day).split(' ')[0]}).`);
+    if (plans.plans_supported === false) {
+        lines.push(opts.canPropose === false
+            ? '- Plans are not available for this user (no payday set).'
+            : '- Plans are NOT available for this user (no payday set): propose no plan_day and say in one line that plans need a payday set.');
+    } else if (plans.plans_supported === true) {
+        lines.push('- Plans are available for this user.');
+    }
+    if (plans.usual_daily !== null) lines.push(`- Their usual daily safe-to-spend, with no plan in it: ${f(plans.usual_daily)}.`);
+    if (plans.plan_room_today !== null) lines.push(`- The most they can plan for today, in total: ${f(plans.plan_room_today)}.`);
+    if (plans.planned_days !== null) {
+        if (!plans.planned_days.length) lines.push('- Days they have planned: none.');
+        else {
+            const shown = plans.planned_days.slice(0, MAX_PLANNED_DAYS_RENDERED);
+            const rows = shown.map((d) => `${prettyDate(d.date)} (${d.date}) ${f(d.amount)}${d.label ? ` for ${JSON.stringify(d.label.slice(0, 40))}` : ''}`);
+            const more = plans.planned_days.length - shown.length;
+            lines.push(`- Days they have planned (the most they will spend that day): ${rows.join('; ')}${more > 0 ? `; and ${more} more` : ''}.`);
+        }
+    }
+    if (plans.comeback) {
+        const c = plans.comeback;
+        lines.push(`- Comeback in progress: day ${c.day} of ${c.of}, ${c.kept} ${c.kept === 1 ? 'day' : 'days'} kept${c.daily_amount !== null ? `, ${f(c.daily_amount)} a day` : ''}.`);
+    }
+    return lines.length > 1 ? lines.join('\n') : '';
 }
 
 // Spend lists ("suya 2k, keke 500, data 1.5k").

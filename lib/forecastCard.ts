@@ -207,7 +207,7 @@ function paydayIncomeEvents(opts: {
         if (amount <= 0) break;
 
         // A configured next_payday can sit on a weekend while the roll-forward
-        // path shifts to the next working day — without a gap guard that emits
+        // path shifts to the previous working day — without a gap guard that emits
         // the same salary twice a few days apart.
         const minGapMs = (CADENCE_DAYS[cycle.cadence] / 2) * MS_PER_DAY;
         if (lastPaydayMs === null || payday.getTime() - lastPaydayMs >= minGapMs) {
@@ -270,7 +270,7 @@ export function buildForecastCardModel(inputs: ForecastCardInputs): ForecastCard
 
     // A dated wage entry replaces the profile payday on that date. Otherwise
     // adding next month's wages manually would double the forecast's income.
-    const explicitWageDates = new Set(pendingCashflows(planned, inputs.homeCurrency ?? 'GBP')
+    const explicitWageDates = new Set(pendingCashflows(planned, inputs.homeCurrency ?? 'GBP', now)
         .filter(row => row.direction === 'income' && row.source === 'wages' && Number(row.amount) > 0)
         .map(row => row.due_date));
     const dateKey = (value: string | Date) => {
@@ -281,13 +281,13 @@ export function buildForecastCardModel(inputs: ForecastCardInputs): ForecastCard
         startingBalance: inputs.liquidCash,
         dailySpendRate,
         subscriptions: inputs.subscriptions,
-        obligations: [...(inputs.obligations ?? []), ...plannedObligations(planned, inputs.homeCurrency ?? 'GBP').map(row => {
+        obligations: [...(inputs.obligations ?? []), ...plannedObligations(planned, inputs.homeCurrency ?? 'GBP', now).map(row => {
             // Pending one-offs are not yet reflected in today's cash snapshot.
             // Put due/overdue payments on the first projected day, never omit them.
             const due = parseForecastDate(row.next_due_date);
             return due && due <= today ? { ...row, name: `${row.name} (due now)`, next_due_date: addDays(today, 1) } : row;
         })],
-        incomeEvents: [...incomeEvents.filter(event => !explicitWageDates.has(dateKey(event.date))), ...plannedIncomeEvents(planned, inputs.homeCurrency ?? 'GBP')],
+        incomeEvents: [...incomeEvents.filter(event => !explicitWageDates.has(dateKey(event.date))), ...plannedIncomeEvents(planned, inputs.homeCurrency ?? 'GBP', now)],
         horizonDays,
         homeCurrency: inputs.homeCurrency,
         now,

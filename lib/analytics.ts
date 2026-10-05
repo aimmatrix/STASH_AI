@@ -24,6 +24,14 @@ type JsonProps = { [key: string]: JsonValue };
  * the "what did you spend today?" step (2026-09-23); v5 was deferred auth.
  */
 export const ONBOARDING_FLOW_VERSION = 'v6_uk_spend';
+/** The dormant swipe variant of the same onboarding (lib/plan/swipeCards.ts). */
+export const ONBOARDING_SWIPE_FLOW_VERSION = 'v8_swipe3';
+
+let onboardingVariant: 'swipe' | null = null;
+/** The flow_version every onboarding_* / signup_* event carries right now. */
+function flowVersion(): string {
+  return onboardingVariant === 'swipe' ? ONBOARDING_SWIPE_FLOW_VERSION : ONBOARDING_FLOW_VERSION;
+}
 
 /** How an onboarding spend scan ended, for `onboarding_spend_scan_finished`. */
 export type SpendScanOutcomeKind =
@@ -205,9 +213,10 @@ export type LogSheetEntry =
   | 'siri_widget'
   | 'whisper'
   | 'check_in'
+  | 'plan_checkin'
   | 'scanner'
   | 'first_wins'
-  | 'review_queue'
+  | 'audit'
   | 'unknown';
 
 /** Where Restore Purchases was tapped. */
@@ -222,53 +231,57 @@ export const Analytics = {
   emailChangeRequested: () => track('email_change_requested'),
 
   // Onboarding
+  // The swipe variant stamps v7_swipe instead of v6_uk_spend (flow start / draft resume).
+  setOnboardingFlowVariant: (variant: 'swipe' | null) => { onboardingVariant = variant; },
   // Every onboarding_* event carries flow_version: an OTA keeps $app_version
   // at 2.2.6, so it is the only way to read the v6 flow's completion alone.
-  onboardingStarted: () => track('onboarding_started', { flow_version: ONBOARDING_FLOW_VERSION }),
+  onboardingStarted: () => track('onboarding_started', { flow_variant: onboardingVariant === 'swipe' ? 'swipe' : 'questions', flow_version: flowVersion() }),
   onboardingCompleted: (props?: { living_situation: string; primary_goal: string }) =>
-    track('onboarding_completed', { ...props, flow_version: ONBOARDING_FLOW_VERSION }),
+    track('onboarding_completed', { ...props, flow_variant: onboardingVariant === 'swipe' ? 'swipe' : 'questions', flow_version: flowVersion() }),
   onboardingStepCompleted: (step: string) =>
-    track('onboarding_step_completed', { step, flow_version: ONBOARDING_FLOW_VERSION }),
+    track('onboarding_step_completed', { step, flow_variant: onboardingVariant === 'swipe' ? 'swipe' : 'questions', flow_version: flowVersion() }),
+  onboardingDropOff: (props: { step: string }) => track('onboarding_drop_off', { ...props, flow_variant: onboardingVariant === 'swipe' ? 'swipe' : 'questions', flow_version: flowVersion() }),
+  onboardingSwipeAnswered: (props: { card: string; index: number; answer: 'yes' | 'no'; method: 'swipe' | 'button' }) => track('onboarding_swipe_answered', { ...props, flow_variant: 'swipe', flow_version: flowVersion() }),
   onboardingMoneySourcesSelected: (props: { sources: string[]; derived_mode: string }) =>
     track('onboarding_money_sources_selected', {
       sources: props.sources,
       derived_mode: props.derived_mode,
-      flow_version: ONBOARDING_FLOW_VERSION,
+      flow_variant: onboardingVariant === 'swipe' ? 'swipe' : 'questions', flow_version: flowVersion(),
     }),
   // ── v5 deferred-auth funnel (2026-08-26) ──────────────────────────────────
   // Signup moved to the END of onboarding; these fill in the pre-wall funnel.
   // flow_version distinguishes the cohorts in PostHog — read install→sign_up
   // as the primary metric and sign_up→activated as the quality guard-rail.
   onboardingStepViewed: (props: { step: string; index: number; pre_auth: boolean }) =>
-    track('onboarding_step_viewed', { ...props, flow_version: ONBOARDING_FLOW_VERSION }),
+    track('onboarding_step_viewed', { ...props, flow_variant: onboardingVariant === 'swipe' ? 'swipe' : 'questions', flow_version: flowVersion() }),
   // The payoff screen: their number, computed on-device before any account.
   // `has_spends` = the spend step recorded at least one expense.
   onboardingRevealViewed: (props: { framing: string; has_rent: boolean; has_overdraft: boolean; has_spends?: boolean }) =>
-    track('onboarding_reveal_viewed', { ...props, flow_version: ONBOARDING_FLOW_VERSION }),
+    track('onboarding_reveal_viewed', { ...props, flow_variant: onboardingVariant === 'swipe' ? 'swipe' : 'questions', flow_version: flowVersion() }),
   // The wall itself.
-  signupPromptViewed: () => track('signup_prompt_viewed', { flow_version: ONBOARDING_FLOW_VERSION }),
+  signupPromptViewed: () => track('signup_prompt_viewed', { flow_variant: onboardingVariant === 'swipe' ? 'swipe' : 'questions', flow_version: flowVersion() }),
   signupMethodSelected: (props: { method: 'email' | 'apple' | 'google' }) =>
-    track('signup_method_selected', { ...props, flow_version: ONBOARDING_FLOW_VERSION }),
+    track('signup_method_selected', { ...props, flow_variant: onboardingVariant === 'swipe' ? 'swipe' : 'questions', flow_version: flowVersion() }),
   // Returning user bailed out of the anonymous flow via the header "Log in"
   // pill (2026-09-01) — distinct from the signup step's own login link.
   onboardingLoginExit: (props: { step_id: string }) =>
-    track('onboarding_login_exit', { ...props, flow_version: ONBOARDING_FLOW_VERSION }),
+    track('onboarding_login_exit', { ...props, flow_variant: onboardingVariant === 'swipe' ? 'swipe' : 'questions', flow_version: flowVersion() }),
   // ── v6 spend step (2026-09-23): "What did you spend today?" ───────────────
   // Counts and outcomes only: never an amount or a merchant.
   onboardingSpendScanStarted: (props: { screenshots: number }) =>
-    track('onboarding_spend_scan_started', { ...props, flow_version: ONBOARDING_FLOW_VERSION }),
+    track('onboarding_spend_scan_started', { ...props, flow_variant: onboardingVariant === 'swipe' ? 'swipe' : 'questions', flow_version: flowVersion() }),
   onboardingSpendScanFinished: (props: { outcome: SpendScanOutcomeKind; rows: number; seconds: number }) =>
-    track('onboarding_spend_scan_finished', { ...props, flow_version: ONBOARDING_FLOW_VERSION }),
+    track('onboarding_spend_scan_finished', { ...props, flow_variant: onboardingVariant === 'swipe' ? 'swipe' : 'questions', flow_version: flowVersion() }),
   onboardingSpendTyped: () =>
-    track('onboarding_spend_typed', { flow_version: ONBOARDING_FLOW_VERSION }),
+    track('onboarding_spend_typed', { flow_variant: onboardingVariant === 'swipe' ? 'swipe' : 'questions', flow_version: flowVersion() }),
   onboardingSpendSkipped: () =>
-    track('onboarding_spend_skipped', { flow_version: ONBOARDING_FLOW_VERSION }),
+    track('onboarding_spend_skipped', { flow_variant: onboardingVariant === 'swipe' ? 'swipe' : 'questions', flow_version: flowVersion() }),
   onboardingSpendsSaved: (props: { count: number; scanned: number; typed: number }) =>
-    track('onboarding_spends_saved', { ...props, flow_version: ONBOARDING_FLOW_VERSION }),
+    track('onboarding_spends_saved', { ...props, flow_variant: onboardingVariant === 'swipe' ? 'swipe' : 'questions', flow_version: flowVersion() }),
   // The sign-up reminder step: quiet permission first, then one "Allow
   // notifications" ask. `state` = the permission state after the action.
   onboardingReminderStep: (props: { action: 'allow' | 'not_now' | 'skipped'; state: NotificationPermissionState }) =>
-    track('onboarding_reminder_step', { ...props, flow_version: ONBOARDING_FLOW_VERSION }),
+    track('onboarding_reminder_step', { ...props, flow_variant: onboardingVariant === 'swipe' ? 'swipe' : 'questions', flow_version: flowVersion() }),
 
   // The one-plan Pro offer between saving the plan and the reminder step.
   // `kind` = student (£3.99) or regular monthly; `skipped` carries `reason`.
@@ -277,7 +290,7 @@ export const Analytics = {
     kind?: 'student' | 'regular';
     trial_days?: number | null;
     reason?: string;
-  }) => track('onboarding_offer', { ...props, flow_version: ONBOARDING_FLOW_VERSION }),
+  }) => track('onboarding_offer', { ...props, flow_variant: onboardingVariant === 'swipe' ? 'swipe' : 'questions', flow_version: flowVersion() }),
 
   // Income mode — `surface` is where the change was made ('onboarding' | 'profile' | 'catch_up_card').
   incomeModeChanged: (props: { from: string; to: string; surface: string }) =>
@@ -383,6 +396,12 @@ export const Analytics = {
   // plan near or far?", and an exact weeks-out plus a template name is a
   // fingerprint of the user's calendar. Same reasoning as amountBand().
   //
+  // `band_v: 2` versions the weeks_out band. Before it, weeksOutBand parsed the
+  // date picker's full ISO value as an Invalid Date, so every picker-created
+  // event reported 'none' (and defaulted to medium priority). Only rows with
+  // band_v = 2 have trustworthy weeks_out bands and a date-derived priority;
+  // filter on it (or on its absence for the old, unreliable rows).
+  //
   // Deliberately NOT tracked: `event_pace_recomputed`. The weekly figure is
   // recomputed on every render of every event card, so an event would emit it
   // dozens of times a session — pure noise that tells us nothing a
@@ -391,6 +410,7 @@ export const Analytics = {
     track('event_created', {
       template: props.template,
       weeks_out: props.weeks_out,
+      band_v: 2,
       amount_band: amountBand(props.amount),
       priority: props.priority,
     }),
@@ -423,6 +443,22 @@ export const Analytics = {
   runwayWidgetViewed: (props: { pace: string; days_left: number }) =>
     track('runway_widget_viewed', props),
   subscriptionDetected: () => track('subscription_detected'),
+
+  // Safe-to-spend plans (lib/spendPlanStore.ts, 2026-10-01): a bigger day the
+  // user plans ("going out tonight") and the comeback after an overspend. Sources
+  // and counts only — no amount, banded or otherwise, and never the user's label.
+  // `source` is where the plan came from: 'manual' (the Why-this-number sheet),
+  // 'atlas' (the Atlas card), 'toast' (the over-today toast), 'hero' (the home line).
+  // The store fires created / cancelled / comeback_started / comeback_finished on a
+  // successful write; the screens fire the two "opened/offered" events themselves.
+  planDayCreated: (props: { source: string }) => track('plan_day_created', props),
+  planDayCancelled: () => track('plan_day_cancelled'),
+  /** The morning-after prompt ("How much did the night out cost?") was opened. */
+  planDayCheckinOpened: () => track('plan_day_checkin_opened'),
+  /** The comeback sheet showed an offer (before the user chose anything). */
+  comebackOffered: (props: { source: string }) => track('comeback_offered', props),
+  comebackStarted: () => track('comeback_started'),
+  comebackFinished: (props: { kept: number; total: number }) => track('comeback_finished', props),
 
   // Group challenges (lib/challenges.ts) — the engagement engine.
   //
@@ -665,13 +701,18 @@ export const Analytics = {
   /** Restore Purchases finished. `result` says whether it found an active Pro entitlement. */
   purchasesRestored: (props: { surface: RestoreSurface; result: 'restored' | 'nothing_to_restore' | 'error' }) =>
     track('purchases_restored', props),
-  subscriptionStarted: (props: { product_id: string; price: number; currency?: string; arm?: string; trigger?: string; trial_length?: number; plan?: ProPlan }) => {
+  // `price` is the FIRST CHARGE (lib/introOffer.firstChargePrice): the £3.99 intro price when
+  // the store started the purchase on the paid first month, else the regular price. It goes to
+  // AppsFlyer only. `paid_intro` (2026-10-05) is the PostHog-safe marker for that case, so
+  // intro and regular conversions can be told apart without a price in PostHog.
+  subscriptionStarted: (props: { product_id: string; price: number; currency?: string; arm?: string; trigger?: string; trial_length?: number; plan?: ProPlan; paid_intro?: boolean }) => {
     track('subscription_started', {
       product_id: props.product_id,
       arm: props.arm ?? null,
       trigger: props.trigger ?? null,
       trial_length: props.trial_length ?? null,
       plan: props.plan ?? null,
+      paid_intro: props.paid_intro ?? null,
     });
     // AppsFlyer is the one destination that DOES get the price: ROAS is the
     // whole point of attribution, and af_revenue has nowhere else to come
@@ -851,6 +892,8 @@ export const Analytics = {
     referrer_rewarded: boolean;
     source?: 'deeplink' | 'clipboard' | 'typed';
   }) => track('referral_redeemed', props),
+  referralOfferTrialDetected: (props: { referred_by_linked: boolean | null }) =>
+    track('referral_offer_trial_detected', props),
   referralRedeemFailed: (props: { reason: string }) =>
     track('referral_redeem_failed', props),
   referrerRewardClaimed: (props: { status: string; reward_days: number; referral_count: number }) =>
@@ -862,6 +905,17 @@ export const Analytics = {
   // 2026-09-17 — the funnel is blind in between.)
   referralCodeEntered: (props: { valid: boolean; kind?: 'referral' | 'goal' | 'split' }) =>
     track('referral_code_entered', props),
+  // The stashai.co.uk money check -> app handoff (lib/webAudit.ts). One event,
+  // one `stage`, never the code itself (whoever holds it can read the audit):
+  //   captured         a link or typed code was stored as pending (`via`)
+  //   prefill_offered  onboarding showed the found payments for review
+  //   prefill_added    the student added them to the plan
+  //   opened           a real account claimed it and Money Scan opened with it
+  //   not_found        the code was expired or mistyped
+  webAudit: (props: {
+    stage: 'captured' | 'prefill_offered' | 'prefill_added' | 'opened' | 'not_found';
+    via?: 'link' | 'typed';
+  }) => track('web_audit_handoff', props),
   // A creator promo code (e.g. JSMCC) was redeemed: 'pending' until the promo
   // period starts, 'confirmed' once it is live. Added 2026-09-23.
   creatorCodeRedeemed: (props: { code: string; status: 'pending' | 'confirmed' }) =>

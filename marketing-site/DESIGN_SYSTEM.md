@@ -1,11 +1,12 @@
 # Stash AI Marketing Site — Design System v2
 
 > v2 "Ethereal Glass" redesign, 2026-07-27. Supersedes the Stitch-generated v1 (Tailwind CDN + Inter + Material Symbols). Polish pass 2026-09-09: FAQ replaces the "Early days" placeholder, scroll-driven parallax, animated runway ring, cursor glow on cards, branded 404.
-> Every page (index, no-job, join, invite-goal, invite-friend, reset-password, 404) is self-contained HTML — hand-written CSS in a `<style>` block per page, **no Tailwind, no icon fonts, no JS frameworks**. Icons are inline SVG, stroke 1.1–1.6.
+> Money check + App Store reviews added 2026-09-30 (`/audit`, `js/reviews.js`, the `#money-check` band and `#reviews` section on index).
+> Every page (index, audit, no-job, join, invite-goal, invite-friend, reset-password, 404) is self-contained HTML — hand-written CSS in a `<style>` block per page, **no Tailwind, no icon fonts, no JS frameworks**. Icons are inline SVG, stroke 1.1–1.6.
 
 ## Brand mood
 
-"Quiet confidence, after dark." OLED-black fintech with an emerald aurora — glassy cards, hairline borders, film grain, editorial serif accents. Premium-agency register, not template. Honest-content rules still apply: no invented testimonials, no fake numbers presented as real (the affordability demo is labelled "Illustrative demo").
+"Quiet confidence, after dark." OLED-black fintech with an emerald aurora — glassy cards, hairline borders, film grain, editorial serif accents. Premium-agency register, not template. Honest-content rules still apply: no invented testimonials, no fake numbers presented as real (the affordability demo is labelled "Illustrative demo"). The only testimonials are real App Store reviews, shown with their real star rating, attributed to the App Store, with the owner's own review left out (`EXCLUDED_AUTHORS` in `js/reviews.js`). Never add `aggregateRating`/`Review` JSON-LD for them: the ratings are Apple's, not ours.
 
 ## Tokens (CSS custom properties, defined per page)
 
@@ -62,13 +63,44 @@ Headlines: `letter-spacing -0.02em`, `line-height 1.04–1.15`, `text-wrap: bala
 
 > Repositioned 2026-09-05 ("cut to the spine"): student beachhead, runway ("days of money left") as the flagship number, Solon as the anti-impulse call. Split bills and every hidden app feature are gone from the page.
 
-Nav (floating glass pill, sentinel-driven scrolled state, hamburger → full-screen staggered overlay) → Hero ("Your loan just landed. Make it last." + real simulator screenshot `img/S_home_runway.jpg` (student demo account) + floating chips) → marquee band (student "moments Stash catches") → **interactive runway calculator** (`#demo`, `.rc-*`: what landed / rent & bills / next drop date → days left ring, £/day, RAG pill; impulse chips show what a purchase costs in days; `?demo=0|1|2` pre-selects an impulse; all maths local) → How it works (3 steps; tilted collage of `S_home_top.jpg` + `S_atlas.jpg`) → Solon (call card + real call screen `S_solon_call.jpg`) → Manifesto ("built around one number" / honest / works without a bank login) → Bento "Only what you'll use" (Atlas 7 + Receipt 5 / Weekly budgets 4 + Subs 4 + Goals 4) → Pricing → Trust → **FAQ** (`#faq`, five `button.faq-q` + `div.faq-a` accordions, grid-rows height transition, closed panels carry `inert`, `FAQPage` JSON-LD in the head — answers must only restate facts already on the page) → About/final CTA ("Next drop, don't wing it. Make it last.") → footer. Section heads share `.sec-head`; every `section[id]` gets `scroll-margin-top` from CSS.
+Nav (floating glass pill, sentinel-driven scrolled state, hamburger → full-screen staggered overlay) → Hero ("Your loan just landed. Make it last." + real simulator screenshot `img/S_home_runway.jpg` (student demo account) + floating chips) → marquee band (student "moments Stash catches") → **interactive runway calculator** (`#demo`, `.rc-*`: what landed / rent & bills / next drop date → days left ring, £/day, RAG pill; impulse chips show what a purchase costs in days; `?demo=0|1|2` pre-selects an impulse; all maths local) → **Money check band** (`#money-check`: one button "Get my free score" → `/audit`; nav + footer + mobile menu also link `/audit`) → How it works (3 steps; tilted collage of `S_home_top.jpg` + `S_atlas.jpg`) → Solon (call card + real call screen `S_solon_call.jpg`) → Manifesto ("built around one number" / honest / works without a bank login) → Bento "Only what you'll use" (Atlas 7 + Receipt 5 / Weekly budgets 4 + Subs 4 + Goals 4) → **App Store reviews** (`#reviews`, see below) → Pricing → Trust → **FAQ** (`#faq`, five `button.faq-q` + `div.faq-a` accordions, grid-rows height transition, closed panels carry `inert`, `FAQPage` JSON-LD in the head — answers must only restate facts already on the page) → About/final CTA ("Next drop, don't wing it. Make it last.") → footer. Section heads share `.sec-head`; every `section[id]` gets `scroll-margin-top` from CSS.
 
 ## Funnel pages (join / invite-goal / invite-friend)
 
 Same shell, single centered column (max 420px). **JS contracts are load-bearing — do not rename these IDs**: `headline subhead invite-code-display copy-btn open-app-btn preview-*` (join/goal), `active-state expired-state invite-code sender-name sender-username avatar-circle mutual-chip` (friend). The goal page's subhead `<p>` must remain the h1's *direct* next sibling (`h1.nextElementSibling` in JS). Tailwind-era JS compat shims kept in CSS: `.hidden{display:none!important}`, `.flex{display:flex}`, `.avatar-img`. Copy feedback = `.copied` class toggle (two inline SVGs), not icon-font text swap. Goal page's sunset ring is decorative-only (a partial fill would falsely imply the goal is X% funded).
 
 Funnel pages share the home page's button sheen and cursor-glow ring, plus a CSS-only staggered entrance on `.stack > *` (`stackIn`, nth-child delays) — no JS was added to the load-bearing scripts; the glow listener lives in a separate `<script>` at the end of body. Preview cards start `hidden` and are populated by the live `invite-preview` Supabase edge function (anon key baked into each page); any fetch failure leaves the generic copy + download funnel intact — never a dead-end.
+
+## Money check (`/audit`)
+
+`audit.html` — same funnel shell (skip-link, grain, aurora, slim logo header, funnel footer), single column (max 520px). One page, five states, toggled by `hidden` on `section.state`; `#audit-app[data-state]` mirrors the current one. **JS contracts are load-bearing — do not rename these IDs:**
+
+| State | Section | IDs |
+|---|---|---|
+| Upload | `#st-upload` | `h-upload` `last-audit` `last-score` `last-open` `last-reset` `upload-form` `file-input` `drop-zone` `drop-title` `file-list` `file-error` `submit-btn` `fine-print` `reviews-compact` |
+| Reading | `#st-reading` | `h-reading` `reading-sub` |
+| Result | `#st-result` | `h-result` `score-ring` (`data-band`, `--pct`) `score-num` `score-band` `lines-card` `score-lines` `locked-card` `save-failed` `result-slot` |
+| Handoff (`/audit/<CODE>`) | `#st-handoff` | `h-handoff` `handoff-slot` |
+| Error | `#st-error` | `h-error` `err-hint` `err-retry` `err-change` `err-store` `err-new` `err-play` |
+| Handoff card (one node, moved into `#result-slot` or `#handoff-slot`) | `#handoff` | `continue-btn` `continue-label` `store-primary` `play-soon` `qr-wrap` `qr-tile` `code-shell` `code-display` `copy-btn` `copy-label` `store-link-row` `store-link` |
+| Announcer | — | `sr-status` (polite live region) |
+
+Rules: one primary (emerald) button visible per state, at the bottom; the header carries no Download pill on purpose. Readable text uses `--ink-2` (`--ink-3` is ~4.1:1 on `--bg`, under AA for small text). Errors are one line + the one thing to do (`ERRORS` map in the page script). The score ring reuses the index runway ring (`@property --pct`, conic-gradient, `--ring` from `data-band`). The handoff card: mobile = "Continue in the app" (copies the code inside the tap, tries `stashai://web-audit/<CODE>`, falls to the App Store only if the page is still visible after 1.5s; never fires on load); Android = the same button (the custom scheme is the Android route for now), falling to "Google Play is coming soon" if the app doesn't open (no Play URL yet; with no code at all it shows that note directly); desktop = QR (`window.StashQR.matrix`, dark modules on a white tile with a 4-module quiet zone) of `https://stashai.co.uk/audit/<CODE>`. Loads `/js/money-score.js`, `/js/qr.js` (generated from app code by `scripts/site/build-site-bundles.js`, never edit) and `/js/reviews.js` with `defer`; the page script boots on `DOMContentLoaded` so the bundles exist.
+
+**The page never writes an audit.** The pipeline is anonymous sign-up, then `POST /functions/v1/analyze-bank-statement` with `save_web_audit: true` (plus `region_code: 'GB'`, `include_itemized: true`), then `StashMoneyScore.scoreFromResponse(json)` for the score. The function saves the parsed numbers server-side and answers `web_audit: { code, expires_at } | null` (`create_web_audit` is service-role only; the browser has no way to store a fabricated analysis). A code shows the normal result: score, `#locked-card` teaser, handoff card, and the localStorage summary is written. **No code (`web_audit` null or missing)** is the plain fallback, not an error state: the score and its lines still show, `#locked-card` is hidden (nothing is waiting in the app), `#save-failed` ("Couldn't save it for the app — you'll upload again there.") appears, and the handoff card is just the App Store as the one primary (Android: the "coming soon" note; desktop: the App Store button, no QR). There is no retry button and no pending state: nothing is kept in memory after the result, and the free read is not re-run.
+
+**Recovery (`get_my_web_audit`).** `POST /rest/v1/rpc/get_my_web_audit` with `{}`, the stored anonymous session's Bearer + apikey, answers `{ status: 'ok', code, expires_at, payload: { v, analysis, closing_balance, reconciliation, currency_code } }`, `{ status: 'none' }` or `{ status: 'rate_limited' }` (403 without a session). `fetchSavedAudit()` wraps it: it only ever uses the session already in `sessionStorage` (refreshing it if expired, never minting one, since a new session owns nothing), scores `{ analysis: payload.analysis }` with the same bundle, and resolves `{ sc, saved }` or `null`; every failure (no session, none, rate limited, unscorable, offline) is `null` and silent. Three call sites, nothing else:
+1. **402 `PRO_REQUIRED`** ("free check already used"): look first; a hit renders the result from the payload with its code (`showDone`), otherwise the usual "You've had your free check." state.
+2. **A retry after any error** (`#err-retry` runs `run(true)`): the server may have finished the earlier attempt and saved it even though the answer never arrived (network drop, 90s client timeout, a gateway error), so look before re-uploading. The Reading state is already up while it checks; `none` carries straight on into the upload.
+3. **Page load on plain `/audit`** with a stored session and no unexpired localStorage summary (`restoreBanner()`): a silent look after the page is usable (never awaited by the upload UI); a hit writes the summary and fills the compact "Your last money check" banner (`#last-audit`). Skipped if the visitor has already picked files or started a read, so the banner never pops in under a moving finger.
+
+Console hook for testing: `StashAuditPage.show('result'|'handoff'|'error'|'reading'|'upload', fixture)` (a `saved: null` result fixture is the no-code fallback) and `StashAuditPage.platform = 'ios'|'android'|'desktop'`.
+
+Storage: `sessionStorage['stash.webAudit.session']` (anonymous Supabase session, reused for retries in the tab and as the key to recovery; the function gives ONE free read per session, so it is discarded on "Start again" (`#last-reset`) and after a read that succeeded but couldn't be scored, and kept on a plain retry after an unreadable/busy/network error because the server refunds those) and `localStorage['stash.webAudit']` = `{ code, expiresAt, score, band }` (band is the id; never transactions). Contracts: `docs/web-audit/SPEC.md` §5 (its client-side `create_web_audit` step is superseded by the server-side save above).
+
+## App Store reviews
+
+Shared component (index `#reviews`, audit `#reviews-compact`): a `[data-reviews][data-max]` container holding a `[data-rv=list]` whose first `<li>` is the card template (`[data-f=stars|title|text|author|date|link]`). The real UK App Store reviews are baked into the HTML (works with no JS/offline); `js/reviews.js` refreshes the most recent written reviews from the UK RSS feed, dropping `EXCLUDED_AUTHORS`, never filtering by stars, and writing everything with `textContent`. There is deliberately no aggregate rating or rating-count line: Apple's totals can't be filtered the way the cards are, so they could include reviews the cards leave out (UK fake-review rules). Do not add one back. Any failure keeps the baked copy. Cards are double-bezel (`.shell` > `.core.rv-core`); stars are emerald (amber stays verdict-only).
 
 ## Routing (Vercel + Netlify) — order matters
 
@@ -79,6 +111,8 @@ Funnel pages share the home page's button sheen and cursor-glow ring, plus a CSS
 | `/join/<CODE>?k=goal` | `invite-goal.html` | Shared-goal invite (Vercel `has` matcher + Netlify `query` matcher) |
 | `/friend/<CODE>` | `invite-friend.html` | Legacy friend landing (code in path) |
 | `/add-friend/<username>?ref=<CODE>` | `invite-friend.html` | Real friend invite links (code in query) |
+| `/audit` | `audit.html` | Money check (upload → score → hand off to the app). NOT in the AASA: it is a web page |
+| `/audit/<CODE>` | `audit.html` | Same page in hand-off mode (code read from the path). `/audit/*` IS in the AASA so a scanned QR opens the app; Vercel sends `X-Robots-Tag: noindex` + `Referrer-Policy: no-referrer` for it |
 
 The `?k=goal` rule MUST precede the catch-all `/join/(.*)` rule in `vercel.json` and `_redirects`, otherwise goal invites silently land on the split-bill page.
 
@@ -92,7 +126,7 @@ WCAG 2.2 AA contrast on `--bg`; visible `:focus-visible` rings everywhere; skip-
 
 ## Local preview
 
-`.claude/launch.json` → "marketing-site" (port 8766) mirrors the Vercel rewrites above, including `?k=goal`.
+`.claude/launch.json` → "marketing-site" (port 8766) mirrors the Vercel rewrites above, including `?k=goal`, `/audit`, `/audit/<anything>`, `/privacy`, `/terms` and `/reset-password`, and serves `/js/*.js` as `text/javascript`. `preview_start` runs it from the main checkout's cwd, so to preview a worktree start the same one-liner with `node -e` from the worktree root.
 
 ## Still-unbuilt pages
 
@@ -100,4 +134,4 @@ Features / Atlas / Pricing / Trust / Support / About standalone pages. `404.html
 
 ## Legal pages (privacy / terms)
 
-Self-hosted at `/privacy` and `/terms`, on the same tokens: floating nav (Privacy / Terms / Support + Download), eyebrow + display h1 with serif accent, a `doc-meta` strip (last updated, company no.), a sticky "On this page" sidebar (≥901px) that highlights the section in view, the article column, and the funnel-page footer. Headings are sentence-cased with `id`s; the in-document Table of Contents is a grid of anchor cards. **The legal wording is byte-identical to the previous versions** (verified by diffing the extracted paragraph text) — only headings were re-cased and `<hr>` separators replaced by section spacing. To update the legal text, edit the `<article>` content only and keep the h2 `id`s in step with the sidebar links.
+Self-hosted at `/privacy` and `/terms`, on the same tokens: floating nav (Privacy / Terms / Support + Download), eyebrow + display h1 with serif accent, a `doc-meta` strip (last updated, company no.), a sticky "On this page" sidebar (≥901px) that highlights the section in view, the article column, and the funnel-page footer. Headings are sentence-cased with `id`s; the in-document Table of Contents is a grid of anchor cards. **The legal wording was byte-identical to the previous versions** (verified by diffing the extracted paragraph text) — only headings were re-cased and `<hr>` separators replaced by section spacing. The one addition is §13 "Website money check" on `/privacy` (section, sidebar link, TOC item), finalised by the owner on 1 Oct 2026 with its legal basis stated in the section. To update the legal text, edit the `<article>` content only and keep the h2 `id`s in step with the sidebar links.

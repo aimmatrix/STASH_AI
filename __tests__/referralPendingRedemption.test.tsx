@@ -1,0 +1,62 @@
+import React from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { act, render, waitFor } from '@testing-library/react-native';
+import { PendingReferralRedemptionHost } from '../components/referral/PendingReferralRedemptionHost';
+import { savePendingRedemption, readPendingRedemption, clearAllPendingRedemptions, REDEMPTION_TTL_MS } from '../lib/pendingReferralRedemption';
+import { watchOfferCodeRedemption } from '../lib/referralOfferRedeem';
+const mockAuth = { user: { id: 'u1', is_anonymous: false }, isLoading: false };
+const mockRefresh = jest.fn();
+const mockCancel = jest.fn();
+jest.mock('../context/AuthContext', () => ({ useAuth: () => mockAuth }));
+jest.mock('../context/ProStatusContext', () => ({ useProStatus: () => ({ refreshProStatus: mockRefresh }) }));
+jest.mock('../lib/referralOfferRedeem', () => ({ watchOfferCodeRedemption: jest.fn(() => mockCancel) }));
+beforeEach(async () => { jest.clearAllMocks(); await AsyncStorage.clear(); mockAuth.user = { id: 'u1', is_anonymous: false }; mockAuth.isLoading = false; });
+it('persists only account, time and baseline; isolates accounts and expires after ten minutes', async () => {
+    await savePendingRedemption('u1', false);
+    expect(await readPendingRedemption('u2')).toBeNull();
+    expect(await readPendingRedemption('u1')).toEqual({ userId: 'u1', wasPro: false, openedAt: expect.any(Number) });
+    const now = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + REDEMPTION_TTL_MS);
+    expect(await readPendingRedemption('u1')).toBeNull();
+    now.mockRestore();
+});
+it('cold launch on Home resumes after auth readiness and clears on success', async () => {
+    await savePendingRedemption('u1', false);
+    mockAuth.isLoading = true;
+    const view = render(<PendingReferralRedemptionHost />);
+    expect(watchOfferCodeRedemption).not.toHaveBeenCalled();
+    mockAuth.isLoading = false;
+    view.rerender(<PendingReferralRedemptionHost />);
+    await waitFor(() => expect(watchOfferCodeRedemption).toHaveBeenCalledWith(expect.any(Function), 'u1', expect.any(Function)));
+    await act(async () => { (watchOfferCodeRedemption as jest.Mock).mock.calls[0][0](); });
+    expect(await readPendingRedemption('u1')).toBeNull();
+    expect(mockRefresh).toHaveBeenCalledTimes(1);
+});
+it('a killed watch resumes once on relaunch and exhaustion preserves recovery until TTL', async () => {
+    await savePendingRedemption('u1', false);
+    const first = render(<PendingReferralRedemptionHost />);
+    await waitFor(() => expect(watchOfferCodeRedemption).toHaveBeenCalledTimes(1));
+    first.unmount();
+    expect(mockCancel).toHaveBeenCalled();
+    render(<PendingReferralRedemptionHost />);
+    await waitFor(() => expect(watchOfferCodeRedemption).toHaveBeenCalledTimes(2));
+    await act(async () => { (watchOfferCodeRedemption as jest.Mock).mock.calls[1][2](); });
+    expect(await readPendingRedemption('u1')).not.toBeNull();
+});
+it('sign-out deletes pending flags and account changes cancel in-flight work', async () => {
+    await savePendingRedemption('u1', false);
+    const view = render(<PendingReferralRedemptionHost />);
+    await waitFor(() => expect(watchOfferCodeRedemption).toHaveBeenCalledTimes(1));
+    await clearAllPendingRedemptions();
+    mockAuth.user = { id: 'u2', is_anonymous: false };
+    view.rerender(<PendingReferralRedemptionHost />);
+    expect(mockCancel).toHaveBeenCalled();
+    expect(await readPendingRedemption('u1')).toBeNull();
+});
+it('never celebrates an already-Pro baseline or a malformed flag', async () => {
+    await savePendingRedemption('u1', true);
+    render(<PendingReferralRedemptionHost />);
+    await waitFor(() => expect(mockRefresh).toHaveBeenCalled());
+    expect(watchOfferCodeRedemption).not.toHaveBeenCalled();
+    await AsyncStorage.setItem('@stashai:pending_referral_redemption:u1', '{');
+    expect(await readPendingRedemption('u1')).toBeNull();
+});

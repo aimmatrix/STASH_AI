@@ -33,18 +33,33 @@ beforeEach(() => {
 describe('fetchFreeTries', () => {
     it('maps the row', async () => {
         rpc.mockResolvedValue({ data: [{ nearby_remaining: 1, statement_scan_remaining: 0 }], error: null });
-        await expect(fetchFreeTries()).resolves.toEqual({ nearby: 1, statementScan: 0 });
+        // A database that predates audit_remaining has no such column: 0, never null.
+        await expect(fetchFreeTries()).resolves.toEqual({ nearby: 1, statementScan: 0, audit: 0 });
         expect(rpc).toHaveBeenCalledWith('get_free_tries');
+    });
+
+    it('reads the free Strategic Audit from audit_remaining', async () => {
+        rpc.mockResolvedValue({ data: [{ nearby_remaining: 0, statement_scan_remaining: 0, audit_remaining: 1 }], error: null });
+        await expect(fetchFreeTries()).resolves.toEqual({ nearby: 0, statementScan: 0, audit: 1 });
+        rpc.mockResolvedValue({ data: [{ nearby_remaining: 1, statement_scan_remaining: 1, audit_remaining: '0' }], error: null });
+        await expect(fetchFreeTries()).resolves.toEqual({ nearby: 1, statementScan: 1, audit: 0 });
+    });
+
+    it('a garbage audit_remaining never nulls the read and never offers a try', async () => {
+        rpc.mockResolvedValue({ data: [{ nearby_remaining: 1, statement_scan_remaining: 1, audit_remaining: 'lots' }], error: null });
+        await expect(fetchFreeTries()).resolves.toEqual({ nearby: 1, statementScan: 1, audit: 0 });
+        rpc.mockResolvedValue({ data: [{ nearby_remaining: 1, statement_scan_remaining: 1, audit_remaining: -3 }], error: null });
+        await expect(fetchFreeTries()).resolves.toEqual({ nearby: 1, statementScan: 1, audit: 0 });
     });
 
     it('accepts a single object and numeric strings', async () => {
         rpc.mockResolvedValue({ data: { nearby_remaining: '0', statement_scan_remaining: '1' }, error: null });
-        await expect(fetchFreeTries()).resolves.toEqual({ nearby: 0, statementScan: 1 });
+        await expect(fetchFreeTries()).resolves.toEqual({ nearby: 0, statementScan: 1, audit: 0 });
     });
 
     it('never reports a negative count', async () => {
         rpc.mockResolvedValue({ data: [{ nearby_remaining: -2, statement_scan_remaining: 1 }], error: null });
-        await expect(fetchFreeTries()).resolves.toEqual({ nearby: 0, statementScan: 1 });
+        await expect(fetchFreeTries()).resolves.toEqual({ nearby: 0, statementScan: 1, audit: 0 });
     });
 
     it('is null when the RPC is not deployed', async () => {
@@ -97,18 +112,20 @@ describe('useFreeTries', () => {
     });
 
     it('loads, marks a try spent at once, then refreshes', async () => {
-        rpc.mockResolvedValue({ data: [{ nearby_remaining: 1, statement_scan_remaining: 1 }], error: null });
+        rpc.mockResolvedValue({ data: [{ nearby_remaining: 1, statement_scan_remaining: 1, audit_remaining: 1 }], error: null });
         const { result } = renderHook(() => useFreeTries(true));
-        await waitFor(() => expect(result.current.tries).toEqual({ nearby: 1, statementScan: 1 }));
+        await waitFor(() => expect(result.current.tries).toEqual({ nearby: 1, statementScan: 1, audit: 1 }));
 
         act(() => result.current.markSpent('nearby'));
-        expect(result.current.tries).toEqual({ nearby: 0, statementScan: 1 });
+        expect(result.current.tries).toEqual({ nearby: 0, statementScan: 1, audit: 1 });
+        act(() => result.current.markSpent('audit'));
+        expect(result.current.tries).toEqual({ nearby: 0, statementScan: 1, audit: 0 });
 
-        rpc.mockResolvedValue({ data: [{ nearby_remaining: 0, statement_scan_remaining: 0 }], error: null });
+        rpc.mockResolvedValue({ data: [{ nearby_remaining: 0, statement_scan_remaining: 0, audit_remaining: 0 }], error: null });
         await act(async () => {
             await result.current.refresh();
         });
-        expect(result.current.tries).toEqual({ nearby: 0, statementScan: 0 });
+        expect(result.current.tries).toEqual({ nearby: 0, statementScan: 0, audit: 0 });
     });
 
     it('keeps refresh and markSpent stable across renders', async () => {

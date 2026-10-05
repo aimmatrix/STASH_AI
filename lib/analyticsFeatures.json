@@ -65,6 +65,8 @@
     "onboarding_completed": "onboarding",
     "onboarding_step_completed": "onboarding",
     "onboarding_step_viewed": "onboarding",
+    "onboarding_drop_off": "onboarding",
+    "onboarding_swipe_answered": "onboarding",
     "onboarding_money_sources_selected": "onboarding",
     "onboarding_reveal_viewed": "onboarding",
     "onboarding_login_exit": "onboarding",
@@ -147,6 +149,12 @@
     "runway_completed": "runway",
     "runway_abandoned": "runway",
     "runway_widget_viewed": "runway",
+    "plan_day_created": "dashboard",
+    "plan_day_cancelled": "dashboard",
+    "plan_day_checkin_opened": "dashboard",
+    "comeback_offered": "dashboard",
+    "comeback_started": "dashboard",
+    "comeback_finished": "dashboard",
     "home_widget_nudge_opened": "nudges",
     "home_widget_nudge_dismissed": "nudges",
     "private_widgets_toggled": "profile",
@@ -218,6 +226,7 @@
     "referral_link_shared": "referral",
     "referral_redeemed": "referral",
     "referral_redeem_failed": "referral",
+    "referral_offer_trial_detected": "referral",
     "referral_referrer_rewarded": "referral",
     "giveaway_entry_shown": "giveaway",
     "giveaway_entry_dismissed": "giveaway",
@@ -318,6 +327,7 @@
     "share_profile_card_shared": "friends_challenges",
     "statement_backfill_accepted": "scanner",
     "statement_scan_completed": "scanner",
+    "web_audit_handoff": "scanner",
     "statement_scan_failed": "scanner",
     "statement_scan_started": "scanner",
     "statement_screenshots_added": "scanner",
@@ -646,6 +656,10 @@
     [
       "/upgrade",
       "pro_paywall"
+    ],
+    [
+      "/web-audit",
+      "scanner"
     ]
   ],
   "screensIgnored": [

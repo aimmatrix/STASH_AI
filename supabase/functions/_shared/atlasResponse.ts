@@ -13,7 +13,7 @@ import { deriveAtlasTurn, type AtlasTurnDerived, type AtlasTurnInput } from './a
 import { MANUAL_ACTION_DIRECTIONS } from './personaCore.ts';
 import { isConfirmation } from './atlasIntent.ts';
 import { V2_KINDS } from './clientCaps.ts';
-import { amountsInText, parseSpendList, purchaseVerdictSentence, readPurchaseContext, solonVerdictFor, toAffordabilityResult } from './purchaseCheck.ts';
+import { amountsInText, parseSpendList, purchaseVerdictSentence, readPlansContext, readPurchaseContext, solonVerdictFor, toAffordabilityResult } from './purchaseCheck.ts';
 import { formatMoney, roundMoney } from './moneyFormat.ts';
 import type { UserSignals } from './userSignals.ts';
 
@@ -78,6 +78,55 @@ export function proposalAmountCap(currencyCode?: string | null): number {
     return MAX_PROPOSAL_AMOUNT_BY_CURRENCY[code] ?? MAX_PROPOSAL_AMOUNT;
 }
 
+/** A plan label is at most this many characters (the spend_plans CHECK). */
+export const PLAN_LABEL_MAX = 60;
+const PLAN_LABEL_DEFAULT = 'Bigger day';
+/**
+ * How far ahead a plan_day may sit. Generous on purpose (no pay cycle is this
+ * long): the card applies the real window, the day before payday.
+ */
+export const PLAN_MAX_DAYS_AHEAD = 62;
+/** Said when the app reports plans are unavailable for this user and the model proposed one anyway. */
+const PLANS_NEED_PAYDAY_NOTE = "Plans need a payday set, so I can't plan a bigger day for you yet.";
+/** The hint that makes a claim-rewrite say what a plan needs instead of "do it yourself in a couple of taps". */
+const PLANS_UNAVAILABLE_HINT = 'plan_day_unavailable';
+
+function addDaysYmd(ymd: string, n: number): string {
+    const d = new Date(`${ymd}T00:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + n);
+    return d.toISOString().slice(0, 10);
+}
+
+/**
+ * The dates a plan_day may name: from the user's local today (when the context
+ * carries it) to PLAN_MAX_DAYS_AHEAD days on. With only the server clock the
+ * start is UTC today minus one day, so a user ahead of or behind UTC is never
+ * refused their own "tonight". null = no clock at all (direct callers).
+ */
+function planDateWindow(opts: ProposalSanitizeOptions): { min: string; max: string } | null {
+    const today = typeof opts.today === 'string' ? opts.today.trim() : '';
+    if (isRealDate(today)) return { min: today, max: addDaysYmd(today, PLAN_MAX_DAYS_AHEAD) };
+    if (typeof opts.nowMs === 'number' && Number.isFinite(opts.nowMs)) {
+        const now = new Date(opts.nowMs);
+        if (!Number.isNaN(now.getTime())) {
+            const utc = now.toISOString().slice(0, 10);
+            return { min: addDaysYmd(utc, -1), max: addDaysYmd(utc, PLAN_MAX_DAYS_AHEAD) };
+        }
+    }
+    return null;
+}
+
+/** One line, no control characters, at most PLAN_LABEL_MAX characters; a generic label when nothing is left. */
+function planLabel(value: unknown): string {
+    const text = typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim() : '';
+    let out = '';
+    for (const ch of text) {
+        if (out.length + ch.length > PLAN_LABEL_MAX) break;
+        out += ch;
+    }
+    return out.trim() || PLAN_LABEL_DEFAULT;
+}
+
 function logItem(raw: unknown, cap: number, strictType: boolean): Record<string, unknown> | null {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
     const p = raw as Record<string, unknown>;
@@ -98,6 +147,10 @@ export interface ProposalSanitizeOptions {
     currencyCode?: string | null;
     /** The user's recent expenses: delete/edit ids must be among them, and their current values come from here. */
     signals?: UserSignals | null;
+    /** The user's local calendar day (YYYY-MM-DD) when known: a plan_day may not be earlier. */
+    today?: string | null;
+    /** Epoch ms. Only read when `today` is unknown (UTC today, one day of timezone slack). */
+    nowMs?: number | null;
 }
 
 /**
@@ -168,6 +221,20 @@ export function sanitizeActionProposal(raw: unknown, opts: ProposalSanitizeOptio
             const limit = typeof value === 'number' || typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN;
             if (!Number.isFinite(limit) || limit < 0 || limit > v2Cap) return null;
             return { kind: 'set_category_budget', category, monthly_limit: limit };
+        }
+        case 'plan_day': {
+            // A bigger spending day: a real calendar date inside the window, the
+            // most they will spend that day, and a short label. Whether the amount
+            // fits the user's other days is the card's job (it holds the engine).
+            const date = typeof p.date === 'string' ? p.date.trim() : '';
+            if (!isRealDate(date)) return null;
+            const span = planDateWindow(opts);
+            if (span && (date < span.min || date > span.max)) return null;
+            const amount = proposalAmount(p.amount, v2Cap);
+            if (amount === null) return null;
+            const rounded = roundMoney(amount, opts.currencyCode);
+            if (!(rounded > 0)) return null;
+            return { kind: 'plan_day', date, amount: rounded, label: planLabel(p.label) };
         }
         case 'delete_transaction':
         case 'edit_transaction': {
@@ -296,7 +363,7 @@ export function sliceJsonEnvelope(text: string): string {
  * (design/eval-cases.json regex_library.false_claim) plus "fixed", "sorted"
  * and "amended", which it misses ("Got it, fixed that entry to ₦3,100").
  */
-export const COMPLETION_CLAIM_RE = /\b(?:i'?ve|i have|i just|i went ahead and|i'?ll go ahead and)\s+(?:deleted|removed|updated|changed|created|added(?!\s+up)|logged|saved|recorded|corrected|adjusted|edited|moved|transferred|topped up|cleared|fixed|sorted|amended|set(?!\s+(?:out|aside))|put(?!\s+together))\b|\b(?:has|have|is|was|were)\s+(?:now\s+)?been\s+(?:deleted|removed|updated|changed|created|added|logged|saved|recorded|corrected|adjusted|edited|moved|set)\b|\b(?:all done|logged it|done and dusted)\b|^\s*done\b/im;
+export const COMPLETION_CLAIM_RE = /\b(?:i'?ve|i have|i just|i went ahead and|i'?ll go ahead and)\s+(?:deleted|removed|updated|changed|created|added(?!\s+up)|logged|saved|recorded|corrected|adjusted|edited|moved|transferred|topped up|cleared|fixed|sorted|amended|planned(?=\s+(?:[£$€₦]|\d|it\b|that\b|this\b|tonight\b|today\b|tomorrow\b))|set(?!\s+(?:out|aside))|put(?!\s+together))\b|\b(?:has|have|is|was|were)\s+(?:now\s+)?been\s+(?:deleted|removed|updated|changed|created|added|logged|saved|recorded|corrected|adjusted|edited|moved|set)\b|\b(?:all done|logged it|done and dusted)\b|^\s*done\b/im;
 
 /**
  * A bare completion claim at the start of a sentence ("Got it, updated that
@@ -425,7 +492,7 @@ export function rewriteClaimWithoutCard(text: string, hintKind: string | null, e
 export function softenClaimWithCard(text: string): { text: string; changed: boolean } {
     const next = text
         .replace(/^\s*(?:all done|done)\s*[,.!:—-]+\s*/i, '')
-        .replace(/\b(i'?ve|i have)\s+(?:just\s+)?(?:deleted|removed|updated|changed|created|added(?!\s+up)|logged|saved|recorded|corrected|adjusted|edited|moved|fixed|sorted|amended|set up|set|queued|lined up|teed up)\b/gi, (_m, who: string) => `${who} prepared`)
+        .replace(/\b(i'?ve|i have)\s+(?:just\s+)?(?:deleted|removed|updated|changed|created|added(?!\s+up)|logged|saved|recorded|corrected|adjusted|edited|moved|fixed|sorted|amended|planned|set up|set|queued|lined up|teed up)\b/gi, (_m, who: string) => `${who} prepared`)
         .replace(/\b(?:logged|added|saved|recorded|set)( for you)\b/gi, (_m, tail: string) => `ready${tail}`);
     const trimmed = next.trim();
     return trimmed && trimmed !== text.trim() ? { text: capitalise(trimmed), changed: true } : { text, changed: false };
@@ -831,10 +898,17 @@ function resolveProposal(candidate: unknown, input: AtlasTurnInput, d: AtlasTurn
     if (d.purchase && (kind === 'log_transaction' || kind === 'log_transactions') && rawKind !== 'set_balance') {
         return { ...none, setBalanceReason };
     }
+    // A plan_day dates against the user's own today: the context's current_date
+    // (what the app computed the plans against), else the server's timezone read.
+    const planClock = kind === 'plan_day'
+        ? { today: readPurchaseContext(d.enrichedContextJSON).today ?? input.userSignals?.today ?? null, nowMs: input.now }
+        : {};
     const sanitized = kind === 'shopping_list'
         ? parseShoppingProposalForContext(raw, input.shoppingContext ?? null) as Record<string, unknown> | null
-        : sanitizeActionProposal(raw, { currencyCode: currency, signals: input.userSignals ?? null });
-    if (!sanitized) return { ...none, setBalanceReason, hintKind: kind };
+        : sanitizeActionProposal(raw, { currencyCode: currency, signals: input.userSignals ?? null, ...planClock });
+    // plan_day's way by hand needs the plans build: a build without the cap is told to update first.
+    const planHint = (hint: string | null): string | null => (hint === 'plan_day' && !allowed.has('plan_day') ? 'plan_day_update' : hint);
+    if (!sanitized) return { ...none, setBalanceReason, hintKind: planHint(kind) };
     const finalKind = String(sanitized.kind);
     // A pot is not a goal: "put 5k inside my emergency pot" gets directions, never a goal card.
     if (finalKind === 'contribute_to_goal' && targetsPot(String(sanitized.goal_name ?? ''), d)) {
@@ -860,6 +934,11 @@ function resolveProposal(candidate: unknown, input: AtlasTurnInput, d: AtlasTurn
         if (Math.abs(Number(sanitized.target_amount) - plan.target) > 0.005 && plan.target <= MAX_PROPOSAL_AMOUNT) sanitized.target_amount = plan.target;
     }
     if (allowed.has(finalKind)) {
+        // The app says this user has no plan entry (no payday cadence): a card
+        // would plan a day the numbers ignore, so no card and one honest line.
+        if (finalKind === 'plan_day' && readPlansContext(d.enrichedContextJSON)?.plans_supported === false) {
+            return { ...none, downgradedFrom: finalKind, note: PLANS_NEED_PAYDAY_NOTE, setBalanceReason, hintKind: PLANS_UNAVAILABLE_HINT };
+        }
         return { proposal: { ...sanitized }, downgradedFrom: null, note: null, setBalanceReason, hintKind: null };
     }
 
@@ -875,9 +954,10 @@ function resolveProposal(candidate: unknown, input: AtlasTurnInput, d: AtlasTurn
             return { proposal: first, downgradedFrom: 'log_transactions', note, setBalanceReason, hintKind: null };
         }
     }
-    const directions = MANUAL_ACTION_DIRECTIONS[finalKind];
+    const hint = planHint(finalKind) ?? finalKind;
+    const directions = MANUAL_ACTION_DIRECTIONS[hint];
     const note = directions && !DIRECTIONS_RE.test(text) ? `To do it yourself, ${directions}.` : null;
-    return { proposal: null, downgradedFrom: finalKind, note, setBalanceReason, hintKind: finalKind };
+    return { proposal: null, downgradedFrom: finalKind, note, setBalanceReason, hintKind: hint };
 }
 
 /**
@@ -975,7 +1055,9 @@ export function finalizeAtlasResponse(
         ?? manualDirectionsNote(input, d, textReply, outcome.proposal);
     // A directions note is dropped when the claim rewrite already gave the same directions.
     const repeatsDirections = !!hintDirections && note === `To do it yourself, ${hintDirections}.` && textReply.includes(hintDirections);
-    if (note && !textReply.includes(note) && !repeatsDirections) {
+    // The claim rewrite already said a payday is needed: do not say it twice.
+    const paydayAlreadySaid = outcome.hintKind === PLANS_UNAVAILABLE_HINT && /\bpayday\b/i.test(textReply);
+    if (note && !textReply.includes(note) && !repeatsDirections && !paydayAlreadySaid) {
         textReply = textReply.trim() ? `${textReply.trim()} ${note}` : note;
     }
     if (!outcome.proposal && !d.capsDeclared && d.persona === 'atlas') {

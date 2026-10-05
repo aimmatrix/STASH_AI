@@ -20,13 +20,10 @@ import { findUserByUsername, sendFriendRequest } from '../../hooks/useFriends';
 import { useAuth } from '../../context/AuthContext';
 import { ProBadge } from '../../components/ProBadge';
 import { VerifiedBadge } from '../../components/VerifiedBadge';
-import { ReferralGrantedModal } from '../../components/referral/ReferralGrantedModal';
+import { ReferralGrantedHost } from '../../components/referral/ReferralGrantedHost';
 import {
     captureReferralFromDeepLink,
-    consumeUnseenReferralGrant,
-    onReferralGranted,
     resolveReferralCode,
-    type ReferralGrantedPayload,
 } from '../../lib/referral';
 import { Analytics } from '../../lib/analytics';
 import { translateUiString } from '../../lib/i18n/translationStore';
@@ -50,8 +47,6 @@ export default function AddFriendScreen() {
     const [state, setState] = useState<LookupState>({ kind: 'loading' });
     const [sending, setSending] = useState(false);
     const [refReward, setRefReward] = useState(false);
-    const [grantPayload, setGrantPayload] = useState<ReferralGrantedPayload | null>(null);
-    const [grantVisible, setGrantVisible] = useState(false);
 
     const linkOpenTracked = useRef(false);
     useEffect(() => {
@@ -68,26 +63,6 @@ export default function AddFriendScreen() {
         }).catch(() => {});
         return () => { alive = false; };
     }, [refParam, me?.id]);
-
-    useEffect(() => {
-        let alive = true;
-        void consumeUnseenReferralGrant().then((payload) => {
-            if (alive && payload) {
-                setGrantPayload(payload);
-                setGrantVisible(true);
-            }
-        });
-        const unsub = onReferralGranted((payload) => {
-            if (alive) {
-                setGrantPayload(payload);
-                setGrantVisible(true);
-            }
-        });
-        return () => {
-            alive = false;
-            unsub();
-        };
-    }, []);
 
     useEffect(() => {
         let alive = true;
@@ -155,7 +130,7 @@ export default function AddFriendScreen() {
                     <Gift size={18} color="#10B981" />
                     <View style={{ flex: 1 }}>
                         <Text style={styles.refBannerTitle}>{translateUiString("You've been invited 🎉")}</Text>
-                        <Text style={styles.refBannerBody}>{translateUiString("Join Stash AI and you'll both get 14 days of Pro, free.")}</Text>
+                        <Text style={styles.refBannerBody}>{translateUiString("Save towards a goal together.")}</Text>
                     </View>
                 </View>
             )}
@@ -232,14 +207,7 @@ export default function AddFriendScreen() {
                 )}
             </View>
 
-            <ReferralGrantedModal
-                visible={grantVisible}
-                payload={grantPayload}
-                onDismiss={() => {
-                    setGrantVisible(false);
-                    setGrantPayload(null);
-                }}
-            />
+            <ReferralGrantedHost />
         </SafeAreaView>
     );
 }

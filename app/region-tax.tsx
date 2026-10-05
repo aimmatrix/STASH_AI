@@ -26,9 +26,9 @@ function openSource(url: string) {
   });
 }
 
-function parsePositiveNumber(value: string): number {
+function parsePositiveNumber(value: string, currency?: string): number {
   // Locale-aware: "1.234,56" / "12,50" parse correctly. See parseMoneyInput.
-  const parsed = parseMoneyInput(value);
+  const parsed = parseMoneyInput(value, currency);
   return Number.isFinite(parsed) ? Math.max(0, parsed) : 0;
 }
 
@@ -76,7 +76,7 @@ function RegionTaxScreenInner() {
 
   const [grossInput, setGrossInput] = useState('50000');
 
-  const grossAnnual = parsePositiveNumber(grossInput);
+  const grossAnnual = parsePositiveNumber(grossInput, model?.currency);
 
   const result = useMemo(
     () => (model ? calculateRegionTax({ model, grossAnnual }) : null),

@@ -6,7 +6,8 @@
 // pushed /debts screen reached from Profile → Money tools. The modal is now a
 // shell; everything a user actually reads or touches is here.
 
-import { Coins, Flame, Pencil, Snowflake } from 'lucide-react-native';
+import { useRouter, type Href } from 'expo-router';
+import { ChevronRight, Coins, Flame, Pencil, Snowflake } from 'lucide-react-native';
 import React, { useCallback, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
@@ -16,6 +17,7 @@ import type { DebtRow, DebtSummary } from '../hooks/useDashboardData';
 import { supabase } from '../lib/supabase';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { Analytics } from '../lib/analytics';
+import { overdraftTarget } from '../lib/overdraftCost';
 import { DebtPaidCelebration } from './DebtPaidCelebration';
 import { DebtPaymentSheet, type DebtPaymentSheetRef } from './DebtPaymentSheet';
 import { DebtPayoffPlan } from './DebtPayoffPlan';
@@ -36,6 +38,13 @@ interface DebtsListProps {
     active: boolean;
     /** Optional content rendered above the summary card (screen intros etc). */
     ListHeader?: React.ReactNode;
+    /**
+     * Called with the route to open when the overdraft line is tapped. Defaults
+     * to pushing it. A host that is itself a native Modal (DebtsAllModal) passes
+     * a handler that closes first and navigates once the modal has gone: a push
+     * under a visible Modal is lost on iOS.
+     */
+    onOpenOverdraft?: (href: string) => void;
 }
 
 /**
@@ -60,7 +69,9 @@ export function DebtsList({
     onDebtPaidOff,
     active,
     ListHeader,
+    onOpenOverdraft,
 }: DebtsListProps) {
+    const router = useRouter();
     const [activePay, setActivePay] = useState<DebtRow | null>(null);
     const [editing, setEditing] = useState<DebtRow | null>(null);
     const [celebratingName, setCelebratingName] = useState<string | null>(null);
@@ -113,8 +124,9 @@ export function DebtsList({
     const debts = summary?.debts ?? [];
     const sorted = sortByStrategy(debts);
 
-    // Overdrafts on linked accounts are money owed too, but they are NOT debt
-    // pots — they never fold into totalDebt. Surfaced as their own quiet line.
+    // Overdrafts are money owed too, but they are NOT debt pots — they never
+    // fold into totalDebt. Surfaced as their own line, which opens the account
+    // that owns the overdraft (where its limit and rate are edited).
     // Minor units in (bank_accounts), major units out for formatMoney.
     const overdraftCost = summary?.overdraftCost ?? null;
     const showOverdraft = !!overdraftCost && overdraftCost.totalOverdrawnMinor > 0;
@@ -125,6 +137,32 @@ export function DebtsList({
         showOverdraft && overdraftCost!.totalMonthlyCostMinor > 0
             ? overdraftCost!.totalMonthlyCostMinor / currencyMinorUnitFactor(overdraftCost!.currency)
             : null;
+    // Rate ABSENT, not just "no cost to show": a known 0% EAR is a set rate, so
+    // it must never send the user to "Add your rate".
+    const overdraftRateMissing =
+        showOverdraft && overdraftMonthlyMajor == null && overdraftCost!.hasUnknownRate;
+    const { href: overdraftHref, kind: overdraftTargetKind } = overdraftTarget(overdraftCost);
+    const openOverdraft = useCallback(() => {
+        if (onOpenOverdraft) onOpenOverdraft(overdraftHref);
+        else router.push(overdraftHref as Href);
+    }, [onOpenOverdraft, overdraftHref, router]);
+    const overdraftTapSentence =
+        overdraftTargetKind === 'rate'
+            ? translateUiString('Tap to add your overdraft rate.')
+            : overdraftTargetKind === 'accounts'
+                ? translateUiString('Tap to view your accounts.')
+                : translateUiString('Tap to view your account.');
+    const overdraftLabel = showOverdraft
+        ? [
+            `${translateUiString('Overdraft')}. ${formatMoney(overdrawnMajor, currencyCode as CurrencyCode)}.`,
+            overdraftMonthlyMajor != null
+                ? `${formatMoney(overdraftMonthlyMajor, currencyCode as CurrencyCode)} ${translateUiString('a month')}.`
+                : overdraftRateMissing
+                    ? `${translateUiString('Overdraft rate not set')}.`
+                    : '',
+            overdraftTapSentence,
+        ].filter(Boolean).join(' ')
+        : undefined;
 
     return (
         <>
@@ -154,22 +192,31 @@ export function DebtsList({
                 )}
 
                 {showOverdraft && (
-                    <View style={styles.overdraftLine}>
-                        <Text style={styles.overdraftLabel}>Overdraft on linked accounts</Text>
-                        <View style={styles.overdraftValues}>
-                            <Text style={styles.overdraftAmount}>
-                                {formatMoney(overdrawnMajor, currencyCode as CurrencyCode)}
-                            </Text>
-                            {overdraftMonthlyMajor != null ? (
-                                <Text style={styles.overdraftCost}>
-                                    {formatMoney(overdraftMonthlyMajor, currencyCode as CurrencyCode)}
-                                    <Text style={styles.overdraftCost}> a month</Text>
+                    <Pressable
+                        onPress={openOverdraft}
+                        style={({ pressed }) => [styles.overdraftLine, pressed && styles.overdraftLinePressed]}
+                        hitSlop={{ top: 8, bottom: 8 }}
+                        accessibilityRole="button"
+                        accessibilityLabel={overdraftLabel}
+                    >
+                        <Text style={styles.overdraftLabel}>Overdraft</Text>
+                        <View style={styles.overdraftRight}>
+                            <View style={styles.overdraftValues}>
+                                <Text style={styles.overdraftAmount}>
+                                    {formatMoney(overdrawnMajor, currencyCode as CurrencyCode)}
                                 </Text>
-                            ) : (
-                                <Text style={styles.overdraftUnknown}>Overdraft rate not set</Text>
-                            )}
+                                {overdraftMonthlyMajor != null ? (
+                                    <Text style={styles.overdraftCost}>
+                                        {formatMoney(overdraftMonthlyMajor, currencyCode as CurrencyCode)}
+                                        <Text style={styles.overdraftCost}> a month</Text>
+                                    </Text>
+                                ) : overdraftRateMissing ? (
+                                    <Text style={styles.overdraftAddRate}>Add your rate</Text>
+                                ) : null}
+                            </View>
+                            <ChevronRight color="#6B7280" size={16} strokeWidth={2.4} />
                         </View>
-                    </View>
+                    </Pressable>
                 )}
 
                 {sorted.length === 0 ? (
@@ -379,6 +426,8 @@ const styles = StyleSheet.create({
         fontSize: 12,
         flexShrink: 1,
     },
+    overdraftLinePressed: { opacity: 0.7 },
+    overdraftRight: { flexDirection: 'row', alignItems: 'center', gap: 6 },
     overdraftValues: { alignItems: 'flex-end' },
     overdraftAmount: {
         color: '#F59E0B',
@@ -390,9 +439,12 @@ const styles = StyleSheet.create({
         color: '#6B7280',
         fontSize: 11,
     },
-    overdraftUnknown: {
-        color: '#6B7280',
+    // Rate unknown: green, because it is the next tap, not a status.
+    overdraftAddRate: {
+        color: '#10B981',
         fontSize: 11,
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
     },
     row: {
         backgroundColor: '#111827',

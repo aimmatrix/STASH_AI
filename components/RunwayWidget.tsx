@@ -170,14 +170,14 @@ export default function RunwayWidget({ userId, onStateChange, compact = false, r
                 <Text style={styles.title}>{compact ? translateUiString('Your daily allowance uses this plan') : t('runway_hero_title')}</Text>
                 <Text style={styles.body}>{t('runway_error_body')}</Text>
                 <Pressable
-                    style={[styles.cta, retrying && styles.ctaBusy]}
+                    style={[styles.cta, compact && styles.secondaryCta, retrying && styles.ctaBusy]}
                     onPress={retry}
                     disabled={retrying}
                     accessibilityRole="button"
                     accessibilityState={{ busy: retrying, disabled: retrying }}
                     testID="runway-error-retry"
                 >
-                    <Text style={styles.ctaText}>{t('runway_error_retry')}</Text>
+                    <Text style={[styles.ctaText, compact && styles.secondaryCtaText]}>{t('runway_error_retry')}</Text>
                 </Pressable>
             </View>
         );
@@ -195,8 +195,8 @@ export default function RunwayWidget({ userId, onStateChange, compact = false, r
                         {incomeMode === 'student' ? t('runway_empty_title_student') : t('runway_empty_title')}
                     </Text>
                     <Text style={styles.body}>{t('runway_empty_body')}</Text>
-                    <Pressable style={styles.cta} onPress={openSetup} testID="runway-empty-cta">
-                        <Text style={styles.ctaText}>{t('runway_empty_cta')}</Text>
+                    <Pressable style={[styles.cta, compact && styles.secondaryCta]} onPress={openSetup} testID="runway-empty-cta">
+                        <Text style={[styles.ctaText, compact && styles.secondaryCtaText]}>{t('runway_empty_cta')}</Text>
                     </Pressable>
                 </View>
                 <RunwaySetupSheet
@@ -276,7 +276,11 @@ export default function RunwayWidget({ userId, onStateChange, compact = false, r
 
                 <View style={[styles.row, pendingTopup ? styles.rowDivider : null]}>
                     <Text style={styles.rowLabel}>Left to spend</Text>
-                    <Text style={styles.rowFigure} translate={false}>{money(state.remaining)}</Text>
+                    {/* The everyday money AFTER bills are set aside — the same pool
+                        the headline is spread from (spendableRemaining ÷ days), so
+                        the row and the hero add up. state.remaining is the gross
+                        figure before the bill reserve (audit B9). */}
+                    <Text style={styles.rowFigure} translate={false}>{money(state.spendableRemaining)}</Text>
                 </View>
 
                 {pendingTopup ? (
@@ -352,6 +356,10 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
         backgroundColor: COLORS.emerald,
     },
+    // On the Home dashboard (compact) the "Add expense" button is the one
+    // primary action, so these two are outlined and quiet.
+    secondaryCta: { backgroundColor: 'transparent', borderWidth: 1, borderColor: '#374151' },
+    secondaryCtaText: { color: '#D1D5DB' },
     ctaBusy: { opacity: 0.5 },
     ctaText: {
         color: accent.onAccent,

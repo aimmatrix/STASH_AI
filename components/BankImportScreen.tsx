@@ -3,13 +3,13 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import LottieView from 'lottie-react-native';
-import { AlertTriangle, Camera, Check, ChevronDown, FileText, FolderOpen, Lightbulb, Lock, Plus, Smartphone, Sparkles, UploadCloud, X } from 'lucide-react-native';
-import React, { useEffect, useRef, useState } from 'react';
+import { AlertTriangle, Camera, Check, ChevronDown, ChevronRight, FileText, FolderOpen, Lightbulb, Lock, Plus, Smartphone, Sparkles, UploadCloud, X } from 'lucide-react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Image, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { DeleteButton } from './ui/ActionButtons';
-import { formatMoney, roundMoney } from '../constants/Currencies';
+import { formatMoney } from '../constants/Currencies';
 import { useAuth } from '../context/AuthContext';
 import { useCurrency } from '../context/CurrencyContext';
 import { parseFunctionInvokeError } from '../lib/functionErrors';
@@ -19,140 +19,67 @@ import { notifySubscriptionsChanged } from '../lib/subscriptionEvents';
 import { scheduleAllSubscriptionReminders } from '../lib/subscriptionNotifications';
 import { shortAccountName } from '../lib/accountOptions';
 import { getWalletDisplayName, useWalletDisplayName } from '../lib/walletName';
-import { MAIN_ACCOUNT_ID, statementAccountSourcePatch, uniformImportAccountId } from '../lib/statementAccountSelection';
+import { MAIN_ACCOUNT_ID, canPickAccountForFile, createdPickDecision, effectiveFileAccounts, importFallbackAccountId, nextLastPickedAfterRemoval, statementAccountSourcePatch, uniformImportAccountId } from '../lib/statementAccountSelection';
 import { supabase } from '../lib/supabase';
 import { emitDashboardInvalidate } from '../lib/offlineEvents';
 import { currencyCodeField, resolveWalletCurrency } from '../lib/walletCurrency';
 import { uint8ArrayToBase64 } from '../lib/base64';
 import { deletePickerCacheCopies, MAX_SCAN_SCREENSHOTS, pickTransactionScreenshots, type PickedScreenshot } from '../lib/scanTransactions';
 import { track } from '../lib/analytics';
+import {
+    acknowledgeWebAuditLoaded,
+    createAnalysisRunTracker,
+    discardWebAudit,
+    fillWebAuditCurrencyLine,
+    responseFromWebAuditPayload,
+    takeWebAuditForAccount,
+    webAuditCurrencyMismatch,
+    type ClaimedWebAudit,
+} from '../lib/webAudit';
+import { peekWebAuditHandoffId, subscribeWebAuditHandoff } from '../lib/webAuditHandoff';
 import { invokeAuthedFunction } from '../lib/functionAuth';
 import { resolveBillingSchedule } from '../lib/importBillingSchedule';
 import { collectImportDuplicates, type DuplicateSubscriptionGroup } from '../lib/duplicateSubscriptions';
-import { auditFromCategoryAverages, buildBudgetFromAudit } from '../lib/spendingAudit';
 import { foldBudgetLinesToCanonical } from '../lib/budgetCategories';
-import type { StashBudgetResponse } from '../lib/aiService';
 import { BankNameSheet } from './BankNameSheet';
 import { useProUpsellSheet } from './ProUpsellSheet';
 import { ProPaywallModal } from './ProPaywallModal';
 import { StatementAccountPicker, type ImportableBankAccount } from './StatementAccountPicker';
-import { statementScoreFromAnalysis, subscriptionsMonthlyTotal, type StatementAnalysisLike, type StatementReconciliation } from '../lib/statementAnalysis';
+import type { StatementReconciliation } from '../lib/statementAnalysis';
+import {
+    processStatementResponse,
+    type BackfillStatus,
+    type BudgetLimits,
+    type ItemizedLine,
+    type StatementProfile,
+    type StatementRowsSource,
+    type StatementServerCoverage,
+    type SubscriptionMatch,
+} from '../lib/statementResponse';
+import {
+    clearLastScan,
+    countedScansKey,
+    loadLastScan,
+    markLastScanSeen,
+    newScanId,
+    recordSeenScan,
+    saveLastScan,
+} from '../lib/statementScanStore';
 import { formatIsolatedAmount } from '../lib/currencyBidi';
 import { type StatementScore } from '../lib/statementScore';
 import { buildScoreBreakdown, confidenceLine, isProvisionalScan } from '../lib/scoreBreakdown';
-import { pillarsFromScore } from '../lib/scorePillars';
+import { pillarsFromScore, pillarsFromScoreV2 } from '../lib/scorePillars';
+import { buildScoreV2View, parseScoreV2, type ScoreV2 } from '../lib/scoreV2';
 import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 import { useFreeTries } from '../lib/freeTries';
 import { ScoreBlock } from './score/ScoreBlock';
 import { PillarStack } from './score/PillarStack';
 import { BreakdownUnlocked } from './score/BreakdownLocked';
 
-interface SubscriptionMatch {
-    name: string;
-    amount: number;
-    frequency: string;
-    /** YYYY-MM-DD of the most recent observed statement entry. */
-    last_transaction_date?: string | null;
-    /** YYYY-MM-DD of the projected next charge (rolled forward by one cycle). */
-    next_due_date?: string | null;
-    /** Day-of-month the server says the merchant charges on, when known. */
-    billing_day?: number | null;
-    /** Server-detected count of same-merchant charges merged into this row. */
-    duplicate_count?: number | null;
-    /** Server could not confirm recurrence (short window) — defaults to keep:false. */
-    provisional?: boolean;
-    // ── Resolved at analysis time so the review sheet can show the real date ──
-    /** Real charge day-of-month (1-31). */
-    billingDay?: number;
-    /** YYYY-MM-DD of the next billing date relative to today. */
-    nextBillingDate?: string;
-    /** True when this period's charge already went out (rolled to next period). */
-    alreadyPassedThisPeriod?: boolean;
-    /** YYYY-MM-DD of the already-passed charge, if any. */
-    lastOccurrenceDate?: string | null;
-    /** User opted to also log the already-passed charge into their history. */
-    includePassedCharge?: boolean;
-    keep: boolean;
-    /** bank_accounts.id this subscription should be charged from. */
-    sourceAccountId?: string | null;
-}
-
-/**
- * One statement line returned by analyze-bank-statement's additive
- * `itemized_transactions` field. Used ONLY for the balance-neutral Recent
- * Activity backfill — these rows are written with source='statement_import',
- * which the DB balance and points triggers skip.
- */
-interface ItemizedLine {
-    /** YYYY-MM-DD, read off the statement row. */
-    date: string;
-    merchant: string;
-    /** Positive magnitude; direction is in `type`. */
-    amount: number;
-    type: 'expense' | 'income';
-    category: string;
-}
-
-/** Below this many readable lines we say so honestly instead of offering. */
 export { uniformImportAccountId } from '../lib/statementAccountSelection';
 
-const BACKFILL_MIN_LINES = 5;
 /** Supabase rejects very large single inserts — chunk defensively. */
 const BACKFILL_CHUNK_SIZE = 50;
-
-/**
- * Sanity ceiling on a single backfilled line, in MAJOR currency units. Mirrors
- * ITEMIZED_MAX_AMOUNT in supabase/functions/analyze-bank-statement/index.ts.
- * These rows land in `transactions`, which budgets, runway and insights all sum
- * UNFILTERED — one hallucinated magnitude (or "1,234.56" misread as 123456)
- * would distort every one of those numbers. Dropping it is the cheap failure.
- */
-const BACKFILL_MAX_AMOUNT = 50_000;
-
-/**
- * The app's category vocabulary, mirrored from ITEMIZED_CATEGORIES in
- * supabase/functions/analyze-bank-statement/index.ts (the server is the source
- * of truth — keep the two lists in step). An unrecognised category renders with
- * no icon or colour and breaks category grouping, so anything off this list is
- * folded to Other (or Income for credits) rather than trusted through.
- */
-const BACKFILL_CATEGORIES = new Set([
-    'Food', 'Transport', 'Housing', 'Bills', 'Shopping',
-    'Entertainment', 'Health', 'Subscriptions', 'Savings', 'Income', 'Other',
-]);
-
-type BackfillStatus = 'none' | 'offer' | 'saving' | 'done' | 'dismissed' | 'thin';
-
-/**
- * Defensive client-side normalisation of the server's itemized rows. The server
- * already sanitises, but an older/failed-over response can still carry junk and
- * these become real history rows — so anything without a usable date, merchant
- * and non-zero amount is dropped rather than guessed at.
- */
-function normalizeItemizedLines(raw: unknown): ItemizedLine[] {
-    if (!Array.isArray(raw)) return [];
-    const lines: ItemizedLine[] = [];
-    for (const entry of raw) {
-        const row = entry as Record<string, unknown> | null;
-        const date = String(row?.date ?? '').trim().slice(0, 10);
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
-        const merchant = String(row?.merchant ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
-        if (!merchant) continue;
-        const amount = Math.abs(Number(row?.amount) || 0);
-        if (!Number.isFinite(amount) || amount <= 0) continue;
-        // Ceiling is checked on the RAW magnitude, before rounding: sub-penny
-        // precision is a formatting artefact worth rounding away, but an amount
-        // over the ceiling is a misread and gets dropped rather than stored.
-        if (amount > BACKFILL_MAX_AMOUNT) continue;
-        const type = String(row?.type ?? 'expense') === 'income' ? 'income' as const : 'expense' as const;
-        const rawCategory = String(row?.category ?? '').trim();
-        const category = BACKFILL_CATEGORIES.has(rawCategory)
-            ? rawCategory
-            : (type === 'income' ? 'Income' : 'Other');
-        lines.push({ date, merchant, amount: Math.round(amount * 100) / 100, type, category });
-    }
-    return lines;
-}
 
 /**
  * LOCAL calendar day of a stored timestamp. Backfilled rows are written at
@@ -171,17 +98,6 @@ function localDayKey(iso: string): string {
 /** Dedupe identity: same day + same signed amount + same merchant (case-insensitive). */
 function backfillDedupeKey(date: string, signedAmount: number, merchant: string): string {
     return `${date}|${signedAmount.toFixed(2)}|${merchant.trim().toLowerCase()}`;
-}
-
-interface BucketBreakdown {
-    total: number;
-    categories?: Record<string, number>;
-}
-
-interface BudgetLimits {
-    needs?: BucketBreakdown;
-    wants?: BucketBreakdown;
-    savings?: BucketBreakdown;
 }
 
 type BucketKey = 'needs' | 'wants' | 'savings';
@@ -204,22 +120,6 @@ const MAX_FILES = 3;
 // a category_budgets card (foldBudgetLinesToCanonical excludeSavings) — and
 // monthly_budget (needs + wants) already excludes it.
 
-/**
- * Convert a grounded StashBudgetResponse (lib/spendingAudit) into the
- * {total, categories} bucket shape the import preview and persistence use.
- */
-function stashBudgetToBuckets(b: StashBudgetResponse, currencyCode: string): BudgetLimits {
-    const section = (s: { amount: number; breakdown: { category: string; amount: number }[] }) => ({
-        total: roundMoney(Number(s?.amount) || 0, currencyCode),
-        categories: Object.fromEntries(
-            (s?.breakdown || [])
-                .filter((x) => (Number(x.amount) || 0) > 0)
-                .map((x) => [x.category, roundMoney(Number(x.amount) || 0, currencyCode)]),
-        ),
-    });
-    return { needs: section(b.needs), wants: section(b.wants), savings: section(b.savings) };
-}
-
 const ANALYSIS_ERROR_MESSAGES = {
     401: 'Your session has expired. Please sign out and sign back in.',
     402: 'You\'ve used your free scans. Upgrade to Stash Pro to keep analysing statements.',
@@ -227,6 +127,22 @@ const ANALYSIS_ERROR_MESSAGES = {
     500: 'The AI service is not configured on the server. Please contact support.',
     502: 'Atlas couldn\'t read this statement cleanly. CSV exports work best; for PDFs, use an unlocked statement with selectable text.',
 };
+
+/**
+ * The server gave up waiting for the statement to be read (code GEMINI_TIMEOUT,
+ * HTTP 504). Named by code OR status so a gateway that rewrites one of the two
+ * still lands on the same advice, instead of the server's raw English string.
+ */
+const ANALYSIS_TIMEOUT_MESSAGE = 'That statement took too long to read. Try fewer pages or a CSV export.';
+
+function isTimeoutError(parsed: { status?: number; code?: string }): boolean {
+    return parsed.code === 'GEMINI_TIMEOUT' || parsed.status === 504;
+}
+
+/** What the "Analysis Failed" alert says: our timeout advice, else whatever the parser settled on. */
+function analysisFailureMessage(parsed: { status?: number; code?: string; message: string }): string {
+    return isTimeoutError(parsed) ? ANALYSIS_TIMEOUT_MESSAGE : parsed.message;
+}
 
 /**
  * The server's "you've spent your 3 free analyses" answer. Matched on either
@@ -237,9 +153,15 @@ function isQuotaError(parsed: { status?: number; code?: string }): boolean {
     return parsed.status === 402 || parsed.code === 'PRO_REQUIRED';
 }
 
-export function BankImportScreen() {
+/**
+ * Money Scan. `acceptWebAudit` is set only by the Money Scan route
+ * (app/(tabs)/import.tsx): it makes the screen pick up a website money check
+ * handed over by lib/webAuditNavigation, the same analysis a fresh upload
+ * would have produced. The dashboard's modal copy never takes one.
+ */
+export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: boolean } = {}) {
     const { user } = useAuth();
-    const { currencySymbol, currencyCode } = useCurrency();
+    const { currencySymbol, currencyCode, loading: currencyLoading } = useCurrency();
     // The dashboard opens this screen inside a native pageSheet Modal, and
     // UIKit will not present the root paywall over it. So the Pro sheet opens
     // this screen's own paywall, which presents from the sheet.
@@ -252,6 +174,12 @@ export function BankImportScreen() {
     const { tries: freeTries, loading: freeTriesLoading, refresh: refreshFreeTries } = useFreeTries(isPro === false);
 
     const [isAnalyzing, setIsAnalyzing] = useState(false);
+    /**
+     * False once the screen has been left. A scan that finishes after that must
+     * not touch state or raise an alert, but it MUST still be saved so the user
+     * gets it back (lib/statementScanStore).
+     */
+    const mountedRef = useRef(true);
     const [analysisStage, setAnalysisStage] = useState(0);
 
     // Multi-file state
@@ -273,14 +201,26 @@ export function BankImportScreen() {
 
     // Account picker state — one account per uploaded statement. We use file
     // name as the map key (uploadedFiles dedupes on name) so we don't have to
-    // track separate file ids. NULL means "not yet picked".
+    // track separate file ids. Only picks the user made are stored per file;
+    // files without one follow the batch's most recent pick, so correcting the
+    // account on one file carries to every file that never chose its own
+    // (see effectiveFileAccounts). Absent means "not yet picked".
     const [bankAccounts, setAccounts] = useState<ImportableBankAccount[]>([]);
     const mainAccountName = useWalletDisplayName(user?.id);
     const accounts: ImportableBankAccount[] = [
         { id: MAIN_ACCOUNT_ID, account_name: getWalletDisplayName(mainAccountName), account_type: 'TRANSACTION', is_manual: true },
         ...bankAccounts,
     ];
-    const [fileAccountMap, setFileAccountMap] = useState<Record<string, string>>({});
+    const [explicitAccountMap, setExplicitAccountMap] = useState<Record<string, string>>({});
+    const [lastPickedAccountId, setLastPickedAccountId] = useState<string | null>(null);
+    const fileAccountMap = useMemo(
+        () => effectiveFileAccounts(uploadedFiles, explicitAccountMap, lastPickedAccountId),
+        [uploadedFiles, explicitAccountMap, lastPickedAccountId],
+    );
+    // Latest file list for handlers that run after an await or from a sheet
+    // callback, where the closed-over `uploadedFiles` may be stale.
+    const uploadedFilesRef = useRef(uploadedFiles);
+    uploadedFilesRef.current = uploadedFiles;
     // Which uploaded file asked to name the main account, or null when the sheet
     // is closed. The sheet itself is a ScreenOverlay mounted once at the screen
     // root (it fills its parent, so it cannot live inside a picker), but there is
@@ -345,12 +285,30 @@ export function BankImportScreen() {
     } | null>(null);
     /** Score from this user's first-ever scan, or null when we have no baseline. */
     const [firstStatementScore, setFirstStatementScore] = useState<number | null>(null);
+    // Stash Score v2 (docs/score/stash-score-v2-spec.md): the server's result,
+    // when it sent one. It REPLACES the v1 score on screen; absent (an older
+    // server) leaves v1 exactly as it was. Its first-scan baseline lives under
+    // its own key so a v1 baseline is never compared with a v2 score (that
+    // would read as a fake drop).
+    const [scoreV2, setScoreV2] = useState<ScoreV2 | null>(null);
+    const [firstStatementScoreV2, setFirstStatementScoreV2] = useState<number | null>(null);
+    const firstScoreV2Key = user ? `@stashai:first_statement_score_v2:${user.id}` : null;
     /**
      * Window the last analysis actually covered, plus whether that batch was
      * built from screenshots. Screenshot batches are the only ones where "scroll
      * back further" is actionable advice, so the chip is scoped to them.
      */
     const [coverage, setCoverage] = useState<{ from: string; to: string; fromScreenshots: boolean } | null>(null);
+    /** `analysis.coverage` from the server, when it sent one (additive: absent on an older build). */
+    const [serverCoverage, setServerCoverage] = useState<StatementServerCoverage | null>(null);
+    /** `analysis.rows_source`: 'none' means the figures are the AI's estimate, not computed from rows. */
+    const [rowsSource, setRowsSource] = useState<StatementRowsSource | null>(null);
+    /**
+     * ISO time of the scan on screen when it was brought back from the device
+     * (a result the user left the screen on), else null. Drives the one quiet
+     * "Your last scan" line; any new run clears it.
+     */
+    const [restoredScanAt, setRestoredScanAt] = useState<string | null>(null);
     /**
      * Local best-effort evidence that this user has already scanned (or already
      * hit the quota wall). Only gates the "first scans are free" reassurance —
@@ -371,6 +329,48 @@ export function BankImportScreen() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [user?.id]);
     const reviewSheetRef = useRef<BottomSheet>(null);
+    /** The results on screen came from the stashai.co.uk money check, not an upload. */
+    const [webAuditOrigin, setWebAuditOrigin] = useState(false);
+    /** A website audit was just loaded: open the results once the sheet exists. */
+    const [expandWhenReady, setExpandWhenReady] = useState(false);
+    /**
+     * A website audit that was not shown because it is in another currency than
+     * this account's (both codes). Nothing was processed or applied; the line
+     * under the header says to scan a statement here instead.
+     */
+    const [webAuditMismatch, setWebAuditMismatch] = useState<{ audit: string; account: string } | null>(null);
+    /**
+     * Every analysis run (an upload, or a website audit handed over by a link)
+     * takes an id when it starts, and a run that is no longer the latest drops
+     * whatever it still has to say (lib/webAudit.createAnalysisRunTracker). It
+     * also holds the upload reservation a website audit waits for. A ref-like
+     * object, not state: handoff listeners fire synchronously and read it live.
+     */
+    const [analysisRuns] = useState(createAnalysisRunTracker);
+    // Leaving the screen supersedes whatever is in flight: every continuation
+    // already asks "am I still the active run?" before it writes state or raises
+    // an alert, so one bump makes them all go quiet.
+    useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+            analysisRuns.begin();
+        };
+    }, [analysisRuns]);
+    /** The live "look for a handed-over audit" function, present while the handoff effect is subscribed. */
+    const takeWebAuditRef = useRef<(() => void) | null>(null);
+    /**
+     * An upload produced a result while a website audit was held back for it:
+     * that result stays. This is the id (webAuditHandoff.peekWebAuditHandoffId) of
+     * the one handoff left alone for it. The handoff stays in the store, so a
+     * fresh Money Scan (a remount, within its short life) still finds it, but
+     * this mounted screen never takes it: a token refresh re-runs the handoff
+     * effect, and that must not swap the scan's result for the audit. A newer
+     * handoff has another id and loads as usual.
+     */
+    const leftForFreshScanRef = useRef<number | null>(null);
+    /** The upload that is running (or just ran) put a result on screen. */
+    const uploadProducedResultRef = useRef(false);
 
     // Staged checklist (canvas 2026-08-27). Time-based, same honesty as the
     // old cycling text — one server call backs all three, the stages just make
@@ -501,48 +501,77 @@ export function BankImportScreen() {
     };
 
     const handleRemoveFile = (index: number) => {
-        setUploadedFiles(prev => {
-            const next = prev.filter((_, i) => i !== index);
-            const removed = prev[index];
-            if (removed) {
-                // A sheet opened for a file that no longer exists has nowhere to
-                // route its save, so close it rather than let it land elsewhere.
-                setNamingForFile(curr => (curr === removed.name ? null : curr));
-                setFileAccountMap(curr => {
-                    if (!(removed.name in curr)) return curr;
-                    const copy = { ...curr };
-                    delete copy[removed.name];
-                    return copy;
-                });
-            }
-            return next;
-        });
+        const current = uploadedFilesRef.current;
+        const removed = current[index];
+        if (removed) {
+            // A sheet opened for a file that no longer exists has nowhere to
+            // route its save, so close it rather than let it land elsewhere.
+            setNamingForFile(curr => (curr === removed.name ? null : curr));
+            setExplicitAccountMap(curr => {
+                if (!(removed.name in curr)) return curr;
+                const copy = { ...curr };
+                delete copy[removed.name];
+                return copy;
+            });
+            // A re-added file of the same name starts with no pick history.
+            delete filePickSeqRef.current[removed.name];
+            // Removing the last file ends the batch, so its account must not
+            // leak into the next one. While files remain, they keep showing it.
+            setLastPickedAccountId(curr => nextLastPickedAfterRemoval(current.length - 1, curr));
+        }
+        setUploadedFiles(prev => prev.filter((_, i) => i !== index));
     };
 
-    const handlePickAccountForFile = (fileName: string, accountId: string) => {
-        setFileAccountMap(curr => ({ ...curr, [fileName]: accountId }));
+    // Bumped on every applied pick (globally and per file) so a slow account
+    // creation can tell whether the user picked something newer while it awaited.
+    const pickSeqRef = useRef(0);
+    const filePickSeqRef = useRef<Record<string, number>>({});
+
+    const handlePickAccountForFile = (
+        fileName: string,
+        accountId: string,
+        { setAsBatchDefault = true }: { setAsBatchDefault?: boolean } = {},
+    ) => {
+        // Ignore a late pick (account created / sheet saved after an await) for a
+        // file the user has since removed, so it can't leak into the other files.
+        if (!canPickAccountForFile(uploadedFilesRef.current, fileName)) return;
+        pickSeqRef.current += 1;
+        filePickSeqRef.current[fileName] = (filePickSeqRef.current[fileName] ?? 0) + 1;
+        setExplicitAccountMap(curr => ({ ...curr, [fileName]: accountId }));
+        if (setAsBatchDefault) setLastPickedAccountId(accountId);
     };
 
     const handleAccountCreatedForFile = async (fileName: string, accountId: string) => {
+        const fileSeq = filePickSeqRef.current[fileName] ?? 0;
+        const seq = pickSeqRef.current;
         await refreshAccounts();
-        handlePickAccountForFile(fileName, accountId);
+        // Skip entirely if this file was re-picked while we awaited; otherwise the
+        // new account always lands on its own file but only becomes the batch
+        // default if nothing else was picked meanwhile.
+        const { applyToFile, setAsBatchDefault } = createdPickDecision(
+            fileSeq, filePickSeqRef.current[fileName] ?? 0, seq, pickSeqRef.current,
+        );
+        if (applyToFile) handlePickAccountForFile(fileName, accountId, { setAsBatchDefault });
     };
 
-    const handleAnalyse = async () => {
-        // Live Pro check — kept for the UI's own copy, but it no longer gates:
-        // the server grants every user 3 free analyses and answers 402 after
-        // that, which is the ONE place the quota is decided.
-        const { isPro: liveIsPro } = await getSubscriptionStatus({ forceSync: true });
-        setIsPro(liveIsPro);
-        if (uploadedFiles.length === 0 && screenshots.length === 0) {
-            Alert.alert('Nothing to analyse', 'Add a few screenshots of your transactions, or a CSV/PDF statement.');
-            return;
-        }
-
-        track('statement_scan_started', { files: uploadedFiles.length, screenshots: screenshots.length });
-
-        setIsAnalyzing(true);
+    /**
+     * The start of any run that ends in a result on this screen: clear the
+     * previous run's results (a second statement never shows the first one's
+     * numbers) and read the score's delta baseline. Shared by an upload and a
+     * website money check. Returns the storage keys the upload path bumps
+     * afterwards; a website audit never touches them.
+     *
+     * `runId` was claimed from the run tracker by the caller, in the same
+     * tick: a later run can begin while this one is reading storage, and then
+     * this one must not touch the baseline (the caller checks the run is still
+     * active before it does anything else).
+     */
+    const beginAnalysisRun = async (runId: number) => {
+        setWebAuditMismatch(null);
         setCoverage(null);
+        setServerCoverage(null);
+        setRowsSource(null);
+        setRestoredScanAt(null);
         setDuplicateGroups([]); // clear any duplicates from a previous run
         setReconciliation(null);
         // Clear the previous run's backfill offer/result so a second statement
@@ -552,6 +581,7 @@ export function BankImportScreen() {
         setBackfillResult(null);
         setStatementScore(null);
         setScoreEvidence(null);
+        setScoreV2(null);
 
         // Baseline bookkeeping for the score's delta chip. Best-effort: never
         // blocks or fails the analysis if storage is unavailable.
@@ -566,21 +596,290 @@ export function BankImportScreen() {
                 firstScan = false;
             }
         }
+        if (!analysisRuns.isActive(runId)) return { scanCountKey, firstScoreKey };
         // The score from the user's very first scan. This is what licenses the
         // red ring: a 31 that was amber at signup renders red here, so the
         // frame has to be able to say "no change since your first scan" and
         // mean it. Without a baseline we show no chip — and without a chip we
         // don't render red (see the ScoreBlock call below).
         setFirstStatementScore(null);
+        setFirstStatementScoreV2(null);
         if (firstScoreKey && !firstScan) {
             try {
                 const raw = await AsyncStorage.getItem(firstScoreKey);
                 const parsed = raw != null ? Number(raw) : NaN;
-                if (Number.isFinite(parsed)) setFirstStatementScore(parsed);
+                if (Number.isFinite(parsed) && analysisRuns.isActive(runId)) setFirstStatementScore(parsed);
             } catch { /* no baseline — chip and red both stay off */ }
         }
+        if (firstScoreV2Key && !firstScan) {
+            try {
+                const raw = await AsyncStorage.getItem(firstScoreV2Key);
+                const parsed = raw != null ? Number(raw) : NaN;
+                if (Number.isFinite(parsed) && analysisRuns.isActive(runId)) setFirstStatementScoreV2(parsed);
+            } catch { /* no v2 baseline — the v2 chip and red stay off */ }
+        }
+        return { scanCountKey, firstScoreKey };
+    };
+
+    /**
+     * Everything that happens to an analyze-bank-statement response once there
+     * is one: the bills, the duplicate check, the Recent Activity offer, the
+     * grounded budget, the score and the evidence behind it, insights,
+     * warnings, reconciliation and coverage. ONE function, used both by a fresh
+     * upload (handleAnalyse) and by a website money check handed over from
+     * stashai.co.uk (loadWebAuditAnalysis), so the same analysis can never read
+     * differently depending on how it arrived. Returns the score so the upload
+     * path can seed its baseline, or null when `runId` was superseded while it
+     * waited (nothing was written: the caller must not treat that as a result).
+     *
+     * The one await in here comes FIRST and every state write comes after it in
+     * one synchronous stretch, so two runs can never leave half of each on screen.
+     */
+    const processAnalysisResponse = async (
+        data: any,
+        ctx: { files: number; screenshots: number; origin: 'upload' | 'web_audit' | 'restore' },
+        runId: number,
+        opts: {
+            /** The profile the saved result was computed against; absent = read the live one. */
+            profile?: StatementProfile | null;
+            /** Set only for a result brought back from the device: when that scan ran. */
+            restoredAt?: string | null;
+        } = {},
+    ): Promise<{ score: StatementScore | null; scoreV2: ScoreV2 | null; profile: StatementProfile | null } | null> => {
+        // The user's set monthly income and student context, unless the saved
+        // result carries the snapshot it was originally computed against.
+        let profile: StatementProfile | null = opts.profile ?? null;
+        if (!profile) {
+            const { data: fetched } = await supabase
+                .from('profiles')
+                .select('monthly_income, income_sources, living_situation')
+                .eq('id', user!.id)
+                .single();
+            profile = (fetched as StatementProfile | null) ?? null;
+        }
+        // Another run began while the profile was on the wire: its result is the
+        // one to show, this one says nothing.
+        if (!analysisRuns.isActive(runId)) return null;
+
+        // ONE pure function reads the payload (lib/statementResponse): the bills,
+        // the Recent Activity offer, the grounded budget and the score, so a fresh
+        // upload, a website check and a result restored from the device cannot read
+        // differently. Here it is only turned into state.
+        const view = processStatementResponse(data, {
+            profile,
+            currencyCode,
+            currencySymbol,
+            now: new Date(),
+        });
+        const { subs, score } = view;
+        setSubscriptions(subs);
+
+        // Flag duplicate recurring subscriptions — within this statement
+        // and against what the user already tracks — with a heads-up. A restored
+        // result still shows the banner but does not pop the alert again.
+        void runDuplicateCheck(subs, runId, ctx.origin !== 'restore');
+
+        setItemizedLines(view.itemizedLines);
+        setBackfillStatus(view.backfillStatus);
+        setSuggestedBudget(view.budget);
+        setStatementScore(score);
+        // v2 comes from the server, never from the profile's income. It is read
+        // from the same payload (so a restored scan shows what the fresh one
+        // did); a malformed or other-version value is null and v1 shows as before.
+        const parsedV2 = parseScoreV2(data?.score_v2 ?? data?.analysis?.score_v2);
+        setScoreV2(parsedV2);
+        setScoreEvidence(view.scoreEvidence);
+        setInsights(view.insights);
+        setWarnings(view.warnings);
+        setMonthlyIncomeEstimate(view.monthlyIncomeEstimate);
+        setExpandedBucket(null);
+        setReconciliation(view.reconciliation);
+
+        const hadScreenshots = ctx.screenshots > 0;
+        if (view.dateRange) {
+            setCoverage({ from: view.dateRange.from, to: view.dateRange.to, fromScreenshots: hadScreenshots });
+        }
+        setServerCoverage(view.serverCoverage);
+        setRowsSource(view.rowsSource);
+
+        if (ctx.origin === 'upload') {
+            track('statement_scan_completed', {
+                files: ctx.files,
+                screenshots: ctx.screenshots,
+                months_covered: view.scoreEvidence.monthsCovered ?? 0,
+                transaction_count: view.scoreEvidence.transactionCount ?? 0,
+                cached: data?.cached === true,
+            });
+        }
+        setWebAuditOrigin(ctx.origin === 'web_audit');
+        setRestoredScanAt(ctx.origin === 'restore' ? (opts.restoredAt ?? null) : null);
+
+        return { score, scoreV2: parsedV2, profile };
+    };
+
+    /**
+     * The baseline a finished result seeds (once): a v2 result uses the v2 key
+     * and its own number, never the v1 key. A not-eligible v2 result has no
+     * number, so it seeds nothing and the first ELIGIBLE one becomes the origin.
+     */
+    const baselineFor = (
+        processed: { score: StatementScore | null; scoreV2: ScoreV2 | null },
+        firstScoreKey: string | null,
+    ): { firstScoreKey: string | null; score: number | null } =>
+        processed.scoreV2
+            ? { firstScoreKey: firstScoreV2Key, score: processed.scoreV2.score }
+            : { firstScoreKey, score: processed.score?.score ?? null };
+
+    /**
+     * Show a website money check (stashai.co.uk) exactly as a fresh scan would
+     * show it: same processing, same score, same budget, same Recent Activity
+     * offer, same apply step and the same Pro sheet where there is one. What it
+     * never does is upload anything, call analyze-bank-statement or spend one of
+     * the account's scans: the analysis was made on the website. Only the
+     * first-score baseline is seeded (once), because this IS their first score;
+     * the scan counter is left alone.
+     *
+     * Two rules about the pending code (lib/webAudit.ts): it is spent only once
+     * the shared processing has succeeded (a failure keeps it, so the next
+     * launch retries), and an audit in another currency than this account's is
+     * never processed at all. The website always saves GBP and its amounts are
+     * bare numbers, so under a different currency they would be scored and
+     * saved as that currency. That is checked against the same `currencyCode`
+     * the score is computed with, and is terminal: retrying cannot change it.
+     *
+     * A third: it is spent only by the run whose result is the one showing. The
+     * audit is its own run (analysisRuns), and a run that was superseded before
+     * it landed (a newer link, or an upload started meanwhile) says nothing and
+     * spends nothing, so its code stays for the next cold start.
+     */
+    const loadWebAuditAnalysis = async (audit: ClaimedWebAudit) => {
+        if (!user) return;
+        const mismatch = webAuditCurrencyMismatch(audit.payload, currencyCode);
+        if (mismatch) {
+            // This link is the newest: an older audit still loading must not land
+            // (or acknowledge) underneath the notice that says this one was refused.
+            analysisRuns.begin();
+            setWebAuditMismatch(mismatch);
+            void discardWebAudit(audit.code);
+            return;
+        }
+        const runId = analysisRuns.begin();
+        try {
+            const { firstScoreKey } = await beginAnalysisRun(runId);
+            if (!analysisRuns.isActive(runId)) return;
+            const processed = await processAnalysisResponse(responseFromWebAuditPayload(audit.payload), {
+                files: 0,
+                screenshots: 0,
+                origin: 'web_audit',
+            }, runId);
+            if (!processed || !analysisRuns.isActive(runId)) return;
+            // Shown exactly as a scan would show it: the audit is spent.
+            void acknowledgeWebAuditLoaded(audit.code);
+            const webBaseline = baselineFor(processed, firstScoreKey);
+            if (webBaseline.firstScoreKey && webBaseline.score != null) {
+                try {
+                    const existing = await AsyncStorage.getItem(webBaseline.firstScoreKey);
+                    if (existing == null) await AsyncStorage.setItem(webBaseline.firstScoreKey, String(webBaseline.score));
+                } catch {
+                    // Non-critical: no baseline just means no delta chip.
+                }
+            }
+            if (analysisRuns.isActive(runId)) setExpandWhenReady(true);
+        } catch (error) {
+            if (!analysisRuns.isActive(runId)) return;
+            if (__DEV__) console.warn('[Import] web audit load failed:', error);
+            Alert.alert('Analysis Failed', 'There was an error analyzing your statements.');
+        }
+    };
+
+    // Pick up an audit handed over by lib/webAuditNavigation: on mount, and
+    // again whenever one arrives while this tab is already mounted (tab screens
+    // stay mounted, so a second open must not need a remount). Not while the Pro
+    // check still has the screen on its spinner: the handoff simply waits (it is
+    // held for a couple of minutes), so a duplicate-subscription alert never
+    // lands over a spinner and the results sheet exists when it is asked to
+    // open. Nor before the account's currency has been read: it reads as GBP
+    // until then, which would let a non-GBP account's check through the
+    // currency guard. Nor while an upload is analysing: the two would fill the
+    // same state, so the handoff stays where it is (not taken) and handleAnalyse
+    // looks again through takeWebAuditRef once the upload has ended. The audit
+    // must have been claimed by the account showing it (takeWebAuditForAccount).
+    // The subscription reads the latest closure through a ref.
+    const loadWebAuditRef = useRef(loadWebAuditAnalysis);
+    loadWebAuditRef.current = loadWebAuditAnalysis;
+    useEffect(() => {
+        if (!acceptWebAudit || !user?.id || loadingPro || currencyLoading) return;
+        const take = () => {
+            if (!analysisRuns.canStartWebAudit()) return;
+            const heldId = peekWebAuditHandoffId();
+            if (heldId !== null && heldId === leftForFreshScanRef.current) return;
+            // Only this account's own audit: one claimed under another account
+            // is dropped (its pending code stays), never shown here.
+            const audit = takeWebAuditForAccount(user.id);
+            if (audit) void loadWebAuditRef.current(audit);
+        };
+        takeWebAuditRef.current = take;
+        take();
+        const unsubscribe = subscribeWebAuditHandoff(take);
+        return () => {
+            if (takeWebAuditRef.current === take) takeWebAuditRef.current = null;
+            unsubscribe();
+        };
+    }, [acceptWebAudit, user?.id, loadingPro, currencyLoading, analysisRuns]);
+
+    // The results sheet only exists once the Pro check has let the screen
+    // render, so a freshly loaded audit opens it then, after the sheet has laid out.
+    useEffect(() => {
+        if (!expandWhenReady || loadingPro) return;
+        const timer = setTimeout(() => {
+            reviewSheetRef.current?.expand();
+            setExpandWhenReady(false);
+        }, 350);
+        return () => clearTimeout(timer);
+    }, [expandWhenReady, loadingPro]);
+
+    /**
+     * One upload at a time, reserved from the tap on Analyse (before the live
+     * Pro check, which is a network call) until it has fully ended, whichever way
+     * it ends. A website audit that arrives meanwhile is not taken (see the
+     * handoff effect) and stays held. When the upload ends:
+     *  - it failed or produced nothing: the screen has no result, so the held
+     *    audit is looked for again here and lands on its own;
+     *  - it produced a result: that result is what the person is looking at and
+     *    it is kept. The held audit is left alone (leftForFreshScanRef) and its
+     *    code stays pending: a fresh Money Scan or the next cold start loads it.
+     */
+    const handleAnalyse = async () => {
+        if (!analysisRuns.reserveUpload()) return;
+        uploadProducedResultRef.current = false;
+        try {
+            await analyseStatements();
+        } finally {
+            analysisRuns.releaseUpload();
+            if (uploadProducedResultRef.current) leftForFreshScanRef.current = peekWebAuditHandoffId();
+            else takeWebAuditRef.current?.();
+        }
+    };
+
+    const analyseStatements = async () => {
+        // Live Pro check — kept for the UI's own copy, but it no longer gates:
+        // the server grants every user 3 free analyses and answers 402 after
+        // that, which is the ONE place the quota is decided.
+        const { isPro: liveIsPro } = await getSubscriptionStatus({ forceSync: true });
+        setIsPro(liveIsPro);
+        if (uploadedFiles.length === 0 && screenshots.length === 0) {
+            Alert.alert('Nothing to analyse', 'Add a few screenshots of your transactions, or a CSV/PDF statement.');
+            return;
+        }
+
+        track('statement_scan_started', { files: uploadedFiles.length, screenshots: screenshots.length });
+
+        setIsAnalyzing(true);
+        const runId = analysisRuns.begin();
+        const { scanCountKey, firstScoreKey } = await beginAnalysisRun(runId);
 
         try {
+            if (!analysisRuns.isActive(runId)) return;
             // Separate PDFs from text files
             const fileTexts: string[] = [];
             const filePdfs: string[] = []; // base64 encoded
@@ -638,6 +937,25 @@ export function BankImportScreen() {
                 },
             });
 
+            // One id per arrived result: saved with it and used to count it, so the
+            // same scan is never counted twice (fresh, then restored).
+            const scanId = newScanId();
+
+            // The screen was left while the statement was being read. Nothing here
+            // may touch state or raise an alert, but the finished result is kept so
+            // the user gets it back on their next visit. It is saved as UNSEEN: the
+            // baseline and the scan counter belong to a result someone looked at.
+            if (!mountedRef.current) {
+                if (user && data?.analysis) {
+                    void saveLastScan(user.id, { data, profile: null, currencyCode, seen: false, scanId });
+                }
+                return;
+            }
+
+            // A newer run took the screen while this one was on the wire: its
+            // answer is not the one showing, so it raises nothing and changes nothing.
+            if (!analysisRuns.isActive(runId)) return;
+
             if (error) {
                 console.error('Edge Function Error:', error);
                 const parsedError = await parseFunctionInvokeError(error, {
@@ -666,163 +984,28 @@ export function BankImportScreen() {
                     );
                     return;
                 }
-                Alert.alert('Analysis Failed', parsedError.message);
+                Alert.alert('Analysis Failed', analysisFailureMessage(parsedError));
                 return;
             }
 
             if (data?.analysis) {
-                // Snapshot the server payload BEFORE any local reshaping below,
-                // so the score is pure arithmetic over what the server said:
-                // identical analysis + identical income → identical score, on
-                // every surface (onboarding finale included).
-                const rawAnalysis = data.analysis as StatementAnalysisLike;
-                const now = new Date();
-                const subs: SubscriptionMatch[] = (data.analysis.subscriptions || []).map((s: any) => {
-                    const base = {
-                        name: s.name,
-                        amount: Number.isFinite(Number(s.amount)) ? Number(s.amount) : 0,
-                        frequency: s.frequency,
-                        last_transaction_date: s.last_transaction_date ?? null,
-                        next_due_date: s.next_due_date ?? null,
-                        billing_day: typeof s.billing_day === 'number' ? s.billing_day : null,
-                        duplicate_count: typeof s.duplicate_count === 'number' ? s.duplicate_count : null,
-                        // Server says it could NOT confirm recurrence (usually a
-                        // short window). Additive field — an older function build
-                        // omits it, which reads as "confirmed" and behaves exactly
-                        // as before.
-                        provisional: s.provisional === true,
-                    };
-                    // Resolve the real next-billing date up front so the review
-                    // sheet can show it (and the already-passed prompt) instead of
-                    // computing it silently at Apply time.
-                    const schedule = resolveBillingSchedule(base, now);
-                    return {
-                        ...base,
-                        billingDay: schedule.billingDay,
-                        nextBillingDate: schedule.nextBillingDate,
-                        alreadyPassedThisPeriod: schedule.alreadyPassedThisPeriod,
-                        lastOccurrenceDate: schedule.lastOccurrenceDate,
-                        includePassedCharge: false,
-                        // An unconfirmed match is opt-IN: we never quietly add a
-                        // recurring payment we aren't sure recurs.
-                        keep: !base.provisional,
-                        // The analysis response has no per-file attribution, so a
-                        // paying account is only known when every uploaded
-                        // statement maps to the same one — resolved at apply time.
-                        sourceAccountId: null,
-                    };
-                }).filter((sub: SubscriptionMatch) => Number.isFinite(sub.amount) && sub.amount > 0);
-                setSubscriptions(subs);
-
-                // Flag duplicate recurring subscriptions — within this statement
-                // and against what the user already tracks — with a heads-up.
-                void runDuplicateCheck(subs);
-
-                // Recent Activity backfill offer. `itemized_transactions` is an
-                // additive server field — an older function build simply omits
-                // it, which lands here as an empty list (no offer, no error).
-                // Below the threshold we say so plainly rather than offering a
-                // "history" made of three rows.
-                const lines = normalizeItemizedLines(data.analysis.itemized_transactions);
-                setItemizedLines(lines);
-                setBackfillStatus(lines.length >= BACKFILL_MIN_LINES ? 'offer' : 'thin');
-
-                // Fetch user's set monthly income from profile
-                const { data: profile } = await supabase
-                    .from('profiles')
-                    .select('monthly_income, income_sources, living_situation')
-                    .eq('id', user!.id)
-                    .single();
-
-                const userMonthlyIncome = Number(profile?.monthly_income) || 0;
-                const aiIncomeEstimate = Number(data.analysis.monthly_income_estimate) || 0;
-                // Use the user's set income if available, otherwise use AI estimate
-                const effectiveIncome = userMonthlyIncome > 0 ? userMonthlyIncome : aiIncomeEstimate;
-
-                // Ground the server's per-category figures into a budget that
-                // actually helps instead of mirroring spend: keep essentials,
-                // trim discretionary toward a ~15% savings floor, and fit it to
-                // income (lib/spendingAudit.buildBudgetFromAudit). The raw server
-                // budget == current spend, which leaves every category at ~100%
-                // with no headroom and permanent over-budget warnings. This
-                // grounded budget is BOTH previewed here and persisted on Apply,
-                // so the review sheet and the saved budget always match.
-                const rawBudget = data.analysis.suggested_budget;
-                let budget: BudgetLimits = rawBudget || null;
-                if (rawBudget) {
-                    const averages = (['needs', 'wants', 'savings'] as const).flatMap((bucket) =>
-                        Object.entries(rawBudget[bucket]?.categories || {}).map(([category, amount]) => ({
-                            category,
-                            monthly_average: roundMoney(Number(amount) || 0, currencyCode),
-                        })),
-                    );
-                    const audit = auditFromCategoryAverages(averages, { income: effectiveIncome });
-                    // Recurring charges the statement confirmed are a floor, as in
-                    // Edit Budget: the plan can't be cheaper than bills on their way.
-                    const confirmedSubsMonthly = subscriptionsMonthlyTotal(subs.filter((s) => !s.provisional));
-                    budget = stashBudgetToBuckets(
-                        buildBudgetFromAudit(audit, {
-                            currencySymbol,
-                            currencyCode,
-                            committedMonthly: confirmedSubsMonthly > 0 ? { Subscriptions: confirmedSubsMonthly } : undefined,
-                        }),
-                        currencyCode,
-                    );
-                }
-
-                // ONE scoring function, shared with the onboarding finale, so
-                // the same statement cannot score differently on the two
-                // surfaces. The duplicate penalty comes from the STATEMENT
-                // (`duplicate_count`), not from the account's existing
-                // subscriptions — the banner above still compares against the
-                // account, but a score that moved because the database changed
-                // while the statement didn't is exactly the "different score,
-                // same file" complaint. Income falls back to undefined rather
-                // than 0, so the savings pillar goes dashed instead of scoring
-                // against a number we don't have.
-                const score = statementScoreFromAnalysis(rawAnalysis, {
-                    studentContext: profile?.income_sources?.includes('student_loan') || profile?.living_situation === 'Student Housing',
-                    income: effectiveIncome > 0 ? effectiveIncome : undefined,
-                    currencySymbol,
-                    currencyCode,
-                });
-
-                setSuggestedBudget(budget);
-                setStatementScore(score);
-                setScoreEvidence({
-                    monthsCovered: Number(rawAnalysis.months_covered) || null,
-                    transactionCount: Number(rawAnalysis.transaction_count) || null,
-                    accountCount: Number(rawAnalysis.account_count) || null,
-                });
-                setInsights(data.analysis.insights || []);
-                setWarnings(data.analysis.warnings || []);
-                setMonthlyIncomeEstimate(effectiveIncome > 0 ? effectiveIncome : aiIncomeEstimate);
-                setExpandedBucket(null);
-
-                // What the batch actually covered. Additive server field — absent
-                // on an older build, which simply renders no chip.
-                // Balance reconciliation — top-level response field, additive.
-                // Absent on an older function build, which renders no row.
-                const rawReconciliation = (data as { reconciliation?: unknown })?.reconciliation
-                    ?? (data.analysis as { reconciliation?: unknown })?.reconciliation;
-                setReconciliation(
-                    rawReconciliation && typeof rawReconciliation === 'object'
-                        ? (rawReconciliation as StatementReconciliation)
-                        : null,
-                );
-
-                const range = (data.analysis as any).date_range;
-                const hadScreenshots = screenshots.length > 0;
-                if (range && typeof range.from === 'string' && typeof range.to === 'string') {
-                    setCoverage({ from: range.from, to: range.to, fromScreenshots: hadScreenshots });
-                }
-
-                track('statement_scan_completed', {
+                const processed = await processAnalysisResponse(data, {
                     files: uploadedFiles.length,
                     screenshots: screenshots.length,
-                    months_covered: Number(rawAnalysis.months_covered) || 0,
-                    transaction_count: Number(rawAnalysis.transaction_count) || 0,
-                });
+                    origin: 'upload',
+                }, runId);
+                // Left the screen while the profile was on the wire: same as above.
+                if (!processed && !mountedRef.current && user) {
+                    void saveLastScan(user.id, { data, profile: null, currencyCode, seen: false, scanId });
+                }
+                if (!processed) return;
+                uploadProducedResultRef.current = true;
+                // The result is on screen, so it can be brought back if the user
+                // leaves. Kept with the profile it was computed against, so a
+                // restored budget and score are the ones that were shown.
+                if (user) {
+                    void saveLastScan(user.id, { data, profile: processed.profile, currencyCode, seen: true, scanId });
+                }
 
                 // Screenshots are memory-only — drop them (and the picker's
                 // cache copies) the moment the analysis they were picked for
@@ -831,32 +1014,24 @@ export function BankImportScreen() {
                 setScreenshots([]);
                 reviewSheetRef.current?.expand();
 
-                // Increment the local scan counter now that analysis
-                // succeeded. Best-effort, never blocks the UI.
+                // The user has seen this result: count the scan and seed the
+                // baseline the delta chip compares against, once. Best-effort,
+                // never blocks the UI.
                 setScannedBefore(true);
-                if (scanCountKey) {
-                    try {
-                        const raw = await AsyncStorage.getItem(scanCountKey);
-                        const nextCount = (Number(raw) || 0) + 1;
-                        await AsyncStorage.setItem(scanCountKey, String(nextCount));
-                    } catch {
-                        // Non-critical — worst case the baseline seeds a scan late.
-                    }
-                }
-                // Seed the baseline the delta chip compares against, once.
-                if (firstScoreKey && score) {
-                    try {
-                        const existing = await AsyncStorage.getItem(firstScoreKey);
-                        if (existing == null) await AsyncStorage.setItem(firstScoreKey, String(score.score));
-                    } catch {
-                        // Non-critical — no baseline just means no delta chip.
-                    }
-                }
+                const baseline = baselineFor(processed, firstScoreKey);
+                await recordSeenScan({
+                    scanId,
+                    countedKey: user ? countedScansKey(user.id) : null,
+                    scanCountKey,
+                    firstScoreKey: baseline.firstScoreKey,
+                    score: baseline.score,
+                });
             } else {
                 Alert.alert('Analysis Empty', 'No data could be extracted from these documents.');
             }
 
         } catch (error: any) {
+            if (!analysisRuns.isActive(runId)) return;
             console.error('Analysis Error:', error);
             const parsedError = await parseFunctionInvokeError(error, {
                 defaultMessage: 'Failed to analyse the statements.',
@@ -876,12 +1051,14 @@ export function BankImportScreen() {
                     ],
                 );
             } else {
-                Alert.alert('Analysis Failed', parsedError.message);
+                Alert.alert('Analysis Failed', analysisFailureMessage(parsedError));
             }
         } finally {
-            setIsAnalyzing(false);
-            // A scan that landed or hit the 402 wall changes what is left.
-            void refreshFreeTries();
+            if (mountedRef.current) {
+                setIsAnalyzing(false);
+                // A scan that landed or hit the 402 wall changes what is left.
+                void refreshFreeTries();
+            }
         }
     };
 
@@ -891,6 +1068,84 @@ export function BankImportScreen() {
             copy[index].keep = !copy[index].keep;
             return copy;
         });
+    };
+
+    // Bring back the last finished scan. A scan the user left the screen on (or
+    // that finished after they left) is theirs: re-running the statement costs a
+    // scan and a minute, and must never be what they compare it against. It goes
+    // through the SAME processing as a fresh result, against the profile snapshot
+    // it was computed with, so the budget and the score are the ones they saw.
+    // Not when a run (an upload, or a website money check) already owns the
+    // screen, and not in another currency than the one it was computed in.
+    useEffect(() => {
+        if (!user?.id || loadingPro || currencyLoading) return;
+        if (!analysisRuns.isActive(0)) return;
+        const userId = user.id;
+        let cancelled = false;
+        void (async () => {
+            const saved = await loadLastScan(userId);
+            if (cancelled || !saved || !mountedRef.current) return;
+            if (saved.currencyCode !== currencyCode) return;
+            if (!analysisRuns.isActive(0)) return;
+            const runId = analysisRuns.begin();
+            try {
+                const { scanCountKey, firstScoreKey } = await beginAnalysisRun(runId);
+                if (!analysisRuns.isActive(runId)) return;
+                const processed = await processAnalysisResponse(
+                    saved.data,
+                    { files: 0, screenshots: 0, origin: 'restore' },
+                    runId,
+                    { profile: saved.profile, restoredAt: saved.savedAt },
+                );
+                if (!processed || !analysisRuns.isActive(runId)) return;
+                // First time the user sees a result that finished after they left:
+                // only now does it count as a scan and become the baseline.
+                if (!saved.seen) {
+                    // Idempotent per scan id: the counted marker is written (awaited)
+                    // before the counter moves, so a restore can never count it twice.
+                    const baseline = baselineFor(processed, firstScoreKey);
+                    await recordSeenScan({
+                        scanId: saved.scanId,
+                        countedKey: countedScansKey(userId),
+                        scanCountKey,
+                        firstScoreKey: baseline.firstScoreKey,
+                        score: baseline.score,
+                    });
+                    await markLastScanSeen(userId);
+                    if (mountedRef.current) setScannedBefore(true);
+                }
+                if (analysisRuns.isActive(runId)) setExpandWhenReady(true);
+            } catch (error) {
+                // A saved payload that cannot be read is not worth keeping.
+                if (__DEV__) console.warn('[Import] restoring the last scan failed:', error);
+                void clearLastScan(userId);
+            }
+        })();
+        return () => { cancelled = true; };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [user?.id, loadingPro, currencyLoading]);
+
+    /** "Scan a new statement": forget the restored scan and go back to the upload state. */
+    const handleScanNewStatement = () => {
+        reviewSheetRef.current?.close();
+        setRestoredScanAt(null);
+        setSubscriptions([]);
+        setSuggestedBudget(null);
+        setStatementScore(null);
+        setScoreEvidence(null);
+        setScoreV2(null);
+        setInsights([]);
+        setWarnings([]);
+        setDuplicateGroups([]);
+        setReconciliation(null);
+        setCoverage(null);
+        setServerCoverage(null);
+        setRowsSource(null);
+        setItemizedLines([]);
+        setBackfillStatus('none');
+        setBackfillResult(null);
+        setWebAuditOrigin(false);
+        if (user) void clearLastScan(user.id);
     };
 
     const togglePassedCharge = (index: number) => {
@@ -922,7 +1177,7 @@ export function BankImportScreen() {
      * user's already-tracked subscriptions, then surface a heads-up popup. The
      * persistent banner in the review sheet keeps the detail visible.
      */
-    const runDuplicateCheck = async (subs: SubscriptionMatch[]) => {
+    const runDuplicateCheck = async (subs: SubscriptionMatch[], runId: number, alertUser = true) => {
         try {
             let existing: { merchant?: string | null; name?: string | null; amount: number; frequency?: string | null }[] = [];
             if (user) {
@@ -937,6 +1192,9 @@ export function BankImportScreen() {
                     frequency: r.cycle,
                 }));
             }
+            // A newer run owns the screen now: these bills are not the ones
+            // showing, so neither the groups nor the alert belong to it.
+            if (!analysisRuns.isActive(runId)) return;
 
             const groups = collectImportDuplicates(
                 subs.map(s => ({
@@ -949,7 +1207,7 @@ export function BankImportScreen() {
             );
             setDuplicateGroups(groups);
 
-            if (groups.length > 0) {
+            if (alertUser && groups.length > 0) {
                 const top = groups[0];
                 const extra = groups.length > 1
                     ? `\n\nPlus ${groups.length - 1} more possible duplicate${groups.length - 1 > 1 ? 's' : ''} below.`
@@ -1182,7 +1440,9 @@ export function BankImportScreen() {
             // import is from one account — with mixed or unassigned files a
             // blanket default would silently mis-attribute rows the user never
             // assigned. NULL means no linkage — fine for legacy / skipped picker.
-            const fallbackAccountId = uniformImportAccountId(uploadedFiles, fileAccountMap);
+            // webAuditOrigin / restoredScanAt are set on every result that lands (processAnalysisResponse),
+            // so both false means the result on screen came from the staged uploads.
+            const fallbackAccountId = importFallbackAccountId(!webAuditOrigin && !restoredScanAt, uploadedFiles, fileAccountMap);
 
             // 1. Upsert recurring payments — preserve each subscription's
             //    actual billing day, do NOT collapse every row onto the 1st
@@ -1262,6 +1522,8 @@ export function BankImportScreen() {
                 }
 
                 notifySubscriptionsChanged();
+                // The imported bills join the reserve before payday.
+                emitDashboardInvalidate('statement-subscriptions-applied');
                 scheduleAllSubscriptionReminders(currencySymbol).catch(() => {});
 
                 // 1b. Log any already-passed charges the user opted to include,
@@ -1352,8 +1614,12 @@ export function BankImportScreen() {
 
             Alert.alert('Success', 'Profile updated with your imported data!');
             reviewSheetRef.current?.close();
+            // Applied: the saved scan has done its job, so it is not offered back.
+            setRestoredScanAt(null);
+            void clearLastScan(user.id);
             // Clear file → account linkage now that it's persisted.
-            setFileAccountMap({});
+            setExplicitAccountMap({});
+            setLastPickedAccountId(null);
 
             // Importing a statement that found ≥3 subscriptions is a strong
             // "this app is useful" moment — ask for an App Store review.
@@ -1409,6 +1675,47 @@ export function BankImportScreen() {
         return (to.getTime() - from.getTime()) / 86_400_000 < 60;
     })();
 
+    // What the read stands on, from the server's own count and window
+    // (`analysis.coverage`): one line under the score. Each date is one atomic
+    // bidi run, as above. Absent on an older server, which renders nothing here
+    // and keeps the screenshot "Covered" chip as it was.
+    const isolateDate = (iso: string): string => `\u2068${formatBillingDate(iso)}\u2069`;
+    const serverCoverageLine = (() => {
+        if (!serverCoverage) return null;
+        const count = serverCoverage.transactionCount ?? 0;
+        const hasRange = !!serverCoverage.from && !!serverCoverage.to;
+        if (count >= 2 && hasRange) {
+            return translateUiString('From {n} transactions, {from} – {to}')
+                .replace('{n}', count.toLocaleString())
+                .replace('{from}', isolateDate(serverCoverage.from!))
+                .replace('{to}', isolateDate(serverCoverage.to!));
+        }
+        if (count >= 2) return translateUiString('From {n} transactions').replace('{n}', count.toLocaleString());
+        if (hasRange) {
+            return translateUiString('Covered {from} – {to}')
+                .replace('{from}', isolateDate(serverCoverage.from!))
+                .replace('{to}', isolateDate(serverCoverage.to!));
+        }
+        return null;
+    })();
+    // 'none' = no rows were read, so every figure is the AI's estimate.
+    const estimateLine = rowsSource === 'none'
+        ? translateUiString('These figures are estimated. A CSV export gives exact numbers.')
+        : null;
+    const resultNotes = serverCoverageLine || estimateLine ? (
+        <View style={importStyles.resultNotes}>
+            {serverCoverageLine ? <Text style={importStyles.resultNote}>{serverCoverageLine}</Text> : null}
+            {estimateLine ? <Text style={importStyles.resultNote}>{estimateLine}</Text> : null}
+        </View>
+    ) : null;
+    // A scan brought back from the device says when it was run, nothing more.
+    const restoredLine = restoredScanAt && !Number.isNaN(new Date(restoredScanAt).getTime())
+        ? translateUiString('Your last scan, {date}').replace(
+            '{date}',
+            `\u2068${new Date(restoredScanAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}\u2069`,
+        )
+        : null;
+
     // The delta chip is stated only when we genuinely hold a baseline — never
     // inferred from "this isn't the first scan". Onboarding seeds the baseline
     // from its own scan, so a user who scored there gets a chip (and the red
@@ -1416,9 +1723,17 @@ export function BankImportScreen() {
     // scan gets no chip until a second scan gives a real origin to compare to.
     // No baseline → no chip → no red — an unexplained red first read is a
     // verdict, a red WITH "down 4 since your first scan" is information.
+    // The number on screen is v2's when the server sent one, and then it is
+    // compared only with a v2 baseline.
+    const scoreV2View = scoreV2 ? buildScoreV2View(scoreV2, currencySymbol) : null;
+    // A v2 result with no number: the sheet offers one thing (upload another
+    // statement), so the v1 plan, bills and Apply below are not shown.
+    const v2Ineligible = scoreV2View != null && !scoreV2View.eligible;
+    const shownScore = scoreV2View ? scoreV2View.score : (statementScore?.score ?? null);
+    const shownBaseline = scoreV2View ? firstStatementScoreV2 : firstStatementScore;
     const scoreDelta =
-        statementScore && firstStatementScore != null
-            ? statementScore.score - firstStatementScore
+        shownScore != null && shownBaseline != null
+            ? shownScore - shownBaseline
             : null;
     const scoreDeltaLabel =
         scoreDelta == null
@@ -1535,7 +1850,7 @@ export function BankImportScreen() {
     const selectedImportAccounts = accounts.filter((a) => Object.values(fileAccountMap).includes(a.id));
     // Mirrors the apply-time fallback so the "From X" label is only shown when
     // that account will actually be saved for unassigned rows.
-    const importAccountId = uniformImportAccountId(uploadedFiles, fileAccountMap);
+    const importAccountId = importFallbackAccountId(!webAuditOrigin && !restoredScanAt, uploadedFiles, fileAccountMap);
     const importAccount = importAccountId ? accounts.find((a) => a.id === importAccountId) ?? null : null;
 
     // One button, one count — screenshots and files are both just "items" to
@@ -1558,6 +1873,34 @@ export function BankImportScreen() {
                     <Text style={styles.title}>Get your real numbers</Text>
                     <Text style={styles.subtitle}>Two minutes. No bank login needed.</Text>
                 </View>
+
+                {/* Where the results came from, and the way back to them once
+                    the sheet has been closed. Only for a website money check. */}
+                {webAuditOrigin && (statementScore || scoreV2) ? (
+                    <Pressable
+                        style={importStyles.webAuditRow}
+                        onPress={() => reviewSheetRef.current?.expand()}
+                        accessibilityRole="button"
+                        accessibilityLabel={translateUiString('From your money check on stashai.co.uk')}
+                    >
+                        <Text style={importStyles.webAuditRowText}>From your money check on stashai.co.uk</Text>
+                        <ChevronRight color="#10B981" size={16} />
+                    </Pressable>
+                ) : null}
+
+                {/* A scan brought back from the device: one quiet line, and the way
+                    back to its results once the sheet has been closed. */}
+                {restoredLine && !webAuditOrigin && (statementScore || scoreV2) ? (
+                    <Pressable
+                        style={importStyles.webAuditRow}
+                        onPress={() => reviewSheetRef.current?.expand()}
+                        accessibilityRole="button"
+                        accessibilityLabel={restoredLine}
+                    >
+                        <Text style={importStyles.webAuditRowText} translate={false}>{restoredLine}</Text>
+                        <ChevronRight color="#10B981" size={16} />
+                    </Pressable>
+                ) : null}
 
                 <View style={styles.securityCallout}>
                     <Lock color="#10B981" size={16} />
@@ -1599,6 +1942,14 @@ export function BankImportScreen() {
                     </View>
                 ) : (
                     <>
+                        {webAuditMismatch ? (
+                            <Text style={importStyles.webAuditNotice} translate={false}>
+                                {fillWebAuditCurrencyLine(
+                                    translateUiString('This money check was in {0}, but your Stash uses {1}. Scan your statement here instead.'),
+                                    webAuditMismatch,
+                                )}
+                            </Text>
+                        ) : null}
                         {/* ── PRIMARY: screenshots straight from the banking app.
                             No export, no download, no desktop detour — this is
                             the path almost everyone can actually complete. ── */}
@@ -1780,13 +2131,29 @@ export function BankImportScreen() {
             >
                 <BottomSheetScrollView contentContainerStyle={styles.sheetContent}>
                     <Text style={styles.sheetTitle}>Here’s what we found</Text>
+                    {webAuditOrigin && (
+                        <Text style={importStyles.webAuditCaption}>From your money check on stashai.co.uk</Text>
+                    )}
+                    {restoredLine && !webAuditOrigin ? (
+                        <View style={importStyles.restoredRow}>
+                            <Text style={importStyles.restoredText} translate={false}>{restoredLine}</Text>
+                            <Pressable
+                                onPress={handleScanNewStatement}
+                                hitSlop={8}
+                                accessibilityRole="button"
+                                accessibilityLabel={translateUiString('Scan a new statement')}
+                            >
+                                <Text style={importStyles.restoredLink}>Scan a new statement</Text>
+                            </Pressable>
+                        </View>
+                    ) : null}
 
                     {/* Coverage — how wide a window this read stands on, and
                         the one thing the user can do to widen it. Informational
                         only: it never gates applying. */}
-                    {coverageLine && (
+                    {coverageLine && (!serverCoverageLine || coverageIsThin) && (
                         <View style={importStyles.coverageCard}>
-                            <Text style={importStyles.coverageText}>{coverageLine}</Text>
+                            {!serverCoverageLine && <Text style={importStyles.coverageText}>{coverageLine}</Text>}
                             {coverageIsThin && (
                                 <Text style={importStyles.coverageHint}>
                                     Scroll back further in your bank app and rescan to sharpen this.
@@ -1834,7 +2201,7 @@ export function BankImportScreen() {
                     )}
 
                     {/* Recent Activity backfill — opt-in, balance-neutral. */}
-                    {backfillStatus === 'offer' && (
+                    {!v2Ineligible && backfillStatus === 'offer' && (
                         <View style={importStyles.backfillCard}>
                             <Text style={importStyles.backfillTitle}>Add last month to Recent Activity?</Text>
                             <Text style={importStyles.backfillBody}>
@@ -1862,7 +2229,7 @@ export function BankImportScreen() {
                         </View>
                     )}
 
-                    {backfillStatus === 'saving' && (
+                    {!v2Ineligible && backfillStatus === 'saving' && (
                         <View style={importStyles.backfillCard}>
                             <View style={importStyles.backfillSavingRow}>
                                 <ActivityIndicator color="#10B981" />
@@ -1871,7 +2238,7 @@ export function BankImportScreen() {
                         </View>
                     )}
 
-                    {backfillStatus === 'done' && backfillResult && (
+                    {!v2Ineligible && backfillStatus === 'done' && backfillResult && (
                         <View style={importStyles.backfillCard}>
                             <Text style={importStyles.backfillTitle}>Added to Recent Activity</Text>
                             <Text style={importStyles.backfillBody}>
@@ -1885,7 +2252,7 @@ export function BankImportScreen() {
                         </View>
                     )}
 
-                    {backfillStatus === 'thin' && (
+                    {!v2Ineligible && backfillStatus === 'thin' && (
                         <View style={importStyles.backfillCard}>
                             <Text style={importStyles.backfillBody}>
                                 We couldn&apos;t find enough activity in this statement to build history.
@@ -1899,7 +2266,60 @@ export function BankImportScreen() {
                         Same two components as the onboarding reveal, no funnel
                         chrome and no Pro gate: everything in this sheet is
                         already paid for. */}
-                    {statementScore && (
+                    {scoreV2View ? (
+                        <View style={styles.section}>
+                            <Text style={styles.sectionTitle}>Your Spending Score</Text>
+
+                            <View style={importStyles.scoreSection}>
+                                {scoreV2View.eligible ? (
+                                    <>
+                                        {/* Same hero as v1. The delta chip licenses red
+                                            below 45, exactly as it does for v1. */}
+                                        <ScoreBlock
+                                            score={scoreV2View.score}
+                                            colorMode="band"
+                                            allowRed={scoreDeltaLabel != null}
+                                            deltaLabel={scoreDeltaLabel}
+                                            confidence={scoreV2View.confidence}
+                                            accessibilityLabel={translateUiString('Your Spending Score')}
+                                        />
+
+                                        {resultNotes}
+
+                                        {/* FREE, never behind the paywall: this is what
+                                            justifies the number. Caps first, then each
+                                            pillar's points and its evidence. */}
+                                        <PillarStack
+                                            pillars={pillarsFromScoreV2(scoreV2View)}
+                                            colorMode="band"
+                                            capsTitle={scoreV2View.capsTitle}
+                                            capLines={scoreV2View.capLines}
+                                        />
+                                    </>
+                                ) : scoreV2View.ineligible ? (
+                                    <>
+                                        {/* No number at all: the reason, and the one way forward. */}
+                                        <ScoreBlock
+                                            score={null}
+                                            ringGlyph="unreadable"
+                                            title={scoreV2View.ineligible.title}
+                                            subtitle={scoreV2View.ineligible.body}
+                                        />
+                                        <Pressable
+                                            style={importStyles.scoreV2ActionBtn}
+                                            onPress={handleScanNewStatement}
+                                            accessibilityRole="button"
+                                            accessibilityLabel={scoreV2View.ineligible.actionLabel}
+                                        >
+                                            <Text style={importStyles.scoreV2ActionText}>
+                                                {scoreV2View.ineligible.actionLabel}
+                                            </Text>
+                                        </Pressable>
+                                    </>
+                                ) : null}
+                            </View>
+                        </View>
+                    ) : statementScore && (
                         <View style={styles.section}>
                             <Text style={styles.sectionTitle}>Your Spending Score</Text>
                             <Text style={styles.sectionSubtitle}>
@@ -1923,6 +2343,8 @@ export function BankImportScreen() {
                                     accessibilityLabel={translateUiString('Your Spending Score')}
                                 />
 
+                                {resultNotes}
+
                                 <PillarStack pillars={pillarsFromScore(statementScore)} colorMode="band" />
 
                                 {scoreBreakdown && <BreakdownUnlocked groups={scoreBreakdown.allGroups} />}
@@ -1930,10 +2352,13 @@ export function BankImportScreen() {
                         </View>
                     )}
 
+                    {/* No score to hang the notes under: they still say what the plan stands on. */}
+                    {!statementScore && !scoreV2View && resultNotes}
+
                     {/* Your Custom Stash Plan — mirrors the onboarding review UI
                         so the dashboard import shows the same rich per-bucket
                         breakdown of the user's spending, not just totals. */}
-                    {suggestedBudget && (
+                    {!v2Ineligible && suggestedBudget && (
                         <View style={styles.section}>
                             <Text style={styles.sectionTitle}>Your monthly plan</Text>
                             <Text style={styles.sectionSubtitle}>
@@ -1959,6 +2384,7 @@ export function BankImportScreen() {
                     )}
 
                     {/* Subscriptions Section */}
+                    {!v2Ineligible && (
                     <View style={styles.section}>
                         <Text style={styles.sectionTitle}>Found {subscriptions.length} bills</Text>
                         <Text style={styles.sectionSubtitle}>Keep the real ones — they’ll be tracked and reserved for you</Text>
@@ -2038,9 +2464,10 @@ export function BankImportScreen() {
                             ))}
                         </View>
                     </View>
+                    )}
 
                     {/* Insights */}
-                    {insights.length > 0 && (
+                    {!v2Ineligible && insights.length > 0 && (
                         <View style={styles.section}>
                             <Text style={styles.sectionTitle}>Personalised Insights</Text>
                             <Text style={styles.sectionSubtitle}>Based on your actual spending patterns</Text>
@@ -2056,7 +2483,7 @@ export function BankImportScreen() {
                     )}
 
                     {/* Warnings */}
-                    {warnings.length > 0 && (
+                    {!v2Ineligible && warnings.length > 0 && (
                         <View style={styles.section}>
                             <Text style={styles.sectionTitle}>Spending Warnings</Text>
                             <Text style={styles.sectionSubtitle}>Areas where you could cut back</Text>
@@ -2072,10 +2499,14 @@ export function BankImportScreen() {
                     )}
 
                     {/* Apply Button */}
-                    <Pressable style={styles.applyBtn} onPress={handleApplyToProfile}>
-                        <Text style={styles.applyBtnText}>Add this to my plan</Text>
-                    </Pressable>
-                    <Text style={importStyles.applyNote}>You can change any of it later.</Text>
+                    {!v2Ineligible && (
+                        <>
+                            <Pressable style={styles.applyBtn} onPress={handleApplyToProfile}>
+                                <Text style={styles.applyBtnText}>Add this to my plan</Text>
+                            </Pressable>
+                            <Text style={importStyles.applyNote}>You can change any of it later.</Text>
+                        </>
+                    )}
 
                 </BottomSheetScrollView>
             </BottomSheet>
@@ -2636,6 +3067,38 @@ const importStyles = StyleSheet.create({
         marginBottom: 16,
         gap: 4,
     },
+    // One quiet line naming where a preloaded result came from; as a row it is
+    // also the way back to the results sheet once it has been closed.
+    webAuditRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 8,
+        minHeight: 44,
+        marginTop: -12,
+        marginBottom: 16,
+    },
+    webAuditRowText: {
+        flex: 1,
+        fontSize: 13,
+        color: '#10B981',
+        fontFamily: 'Inter_400Regular',
+    },
+    webAuditCaption: {
+        fontSize: 13,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_400Regular',
+        marginTop: -12,
+        marginBottom: 16,
+    },
+    // The one line when a website check was left out for being in another currency.
+    webAuditNotice: {
+        fontSize: 14,
+        lineHeight: 20,
+        color: '#E5E7EB',
+        fontFamily: 'Inter_400Regular',
+        marginBottom: 16,
+    },
     coverageText: {
         fontSize: 13,
         color: '#E5E7EB',
@@ -2854,11 +3317,58 @@ const importStyles = StyleSheet.create({
         marginTop: 8,
         fontStyle: 'italic',
     },
+    // The honest notes under the score: what it was read from, and when it is an estimate.
+    resultNotes: {
+        gap: 4,
+        alignItems: 'center',
+        paddingHorizontal: 8,
+    },
+    resultNote: {
+        fontSize: 12,
+        lineHeight: 17,
+        color: '#9CA3AF',
+        textAlign: 'center',
+        fontFamily: 'Inter_400Regular',
+    },
+    // A scan brought back from the device: the date, and a quiet way to start over.
+    restoredRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 12,
+        minHeight: 44,
+        marginTop: -12,
+        marginBottom: 8,
+    },
+    restoredText: {
+        flex: 1,
+        fontSize: 13,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_400Regular',
+    },
+    restoredLink: {
+        fontSize: 13,
+        color: '#10B981',
+        fontFamily: 'Inter_600SemiBold',
+    },
     // Spending Score section. ScoreBlock, PillarStack and BreakdownUnlocked
     // each bring their own card, so this is just the column that spaces them
     // (14px card gap, matching the onboarding reveal) — no competing container.
     scoreSection: {
         marginTop: 12,
         gap: 14,
+    },
+    // Score v2, not eligible: the one action that replaces the number.
+    scoreV2ActionBtn: {
+        backgroundColor: '#10B981',
+        borderRadius: 12,
+        paddingVertical: 14,
+        alignItems: 'center',
+    },
+    scoreV2ActionText: {
+        color: '#000000',
+        fontSize: 15,
+        fontWeight: '700',
+        fontFamily: 'Inter_700Bold',
     },
 });

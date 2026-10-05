@@ -156,6 +156,7 @@ describe('Analytics event builders never leak amount/merchant/price/email', () =
         expect(props).toEqual({
             template: 'festival',
             weeks_out: '3-8',
+            band_v: 2,
             amount_band: '100-500',
             priority: 'high',
         });
@@ -179,8 +180,18 @@ describe('Analytics event builders never leak amount/merchant/price/email', () =
         const [event, rawProps] = mockCapture.mock.calls[0];
         const props = stripFeatureStamp(rawProps);
         expect(event).toBe('subscription_started');
-        expect(props).toEqual({ product_id: 'pro_monthly', arm: 'default', trigger: 'upgrade', trial_length: null, plan: null });
+        expect(props).toEqual({ product_id: 'pro_monthly', arm: 'default', trigger: 'upgrade', trial_length: null, plan: null, paid_intro: null });
         expect(props).not.toHaveProperty('price');
+    });
+
+    test('subscriptionStarted marks a paid-intro start without sending any price', () => {
+        Analytics.subscriptionStarted({ product_id: 'pro_monthly', price: 3.99, paid_intro: true });
+
+        const [, rawProps] = mockCapture.mock.calls[0];
+        const props = stripFeatureStamp(rawProps);
+        expect(props.paid_intro).toBe(true);
+        expect(props).not.toHaveProperty('price');
+        expect(JSON.stringify(props)).not.toContain('3.99');
     });
 
     test('merchantNudgeShown bands est_saving and carries no merchant name', () => {

@@ -4,7 +4,7 @@ jest.mock('../lib/studentVerification', () => ({
 }));
 import React from 'react';
 import { Platform } from 'react-native';
-import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 
 // ProPaywallModal is the ONLY paywall (the RevenueCat-hosted one was removed on
 // 2026-09-07), and until 2026-09-19 it imported no Platform at all — so Android
@@ -76,6 +76,8 @@ jest.mock('../components/PromoOfferRow', () => ({ PromoOfferRow: () => null }));
 
 import { ProPaywallModal } from '../components/ProPaywallModal';
 import { purchasePackage } from '../lib/subscription';
+import { isolateName } from '../lib/currencyBidi';
+import { setActiveTranslationLanguage, translateUiString } from '../lib/i18n/translationStore';
 
 // A Play option: optional free and paid intro phases, then the base price.
 // RevenueCat's purchasePackage buys the product's defaultOption on Android.
@@ -141,6 +143,7 @@ beforeEach(() => {
     mockEligibilityStatus = 2;
     mockPlayStudentOption = () => null;
     mockStudentStatus.mockResolvedValue({ eligible: false, pricingEnabled: false });
+    setActiveTranslationLanguage('en');
     mockGetCurrentOffering.mockResolvedValue({
         identifier: 'default',
         metadata: {},
@@ -313,5 +316,98 @@ describe('ProPaywallModal — Play student offer', () => {
         expect(await findByText('Get the Student Plan')).toBeTruthy();
         expect(queryAllByText(/free trial/i)).toHaveLength(0);
         expect(queryAllByText(/^Free for/)).toHaveLength(0);
+    });
+});
+
+
+const paidMonthly = {
+    ...monthly,
+    product: { ...monthly.product,
+        introPrice: { price: 3.99, priceString: '£3.99', cycles: 1, periodUnit: 'MONTH', periodNumberOfUnits: 1 },
+    },
+};
+
+describe('ProPaywallModal — paid monthly intro', () => {
+    afterEach(() => { act(() => setActiveTranslationLanguage('en')); });
+
+    it.each(['en', 'ar'] as const)('shows the store prices and renewal terms in %s', async (language) => {
+        setPlatform('ios');
+        setActiveTranslationLanguage(language);
+        mockGetCurrentOffering.mockResolvedValue({ identifier: 'default', availablePackages: [paidMonthly], metadata: {} });
+        const screen = render(<ProPaywallModal visible onClose={() => {}} trigger="upgrade" />);
+        const price = isolateName('£3.99');
+        const renewal = isolateName('£6.99');
+        expect(await screen.findByText(translateUiString('Start for {price}').replace('{price}', price))).toBeTruthy();
+        // Plan row: the intro price, labelled as the first month, then the renewal.
+        expect(screen.getByText(price)).toBeTruthy();
+        expect(screen.getByText(translateUiString('first month'))).toBeTruthy();
+        expect(screen.getByText(translateUiString('Then {price} a month').replace('{price}', renewal))).toBeTruthy();
+        // Terms line under the button and the subscription disclosure.
+        expect(screen.getByText(translateUiString('{first} for the first month, then {price} a month.')
+            .replace('{first}', price).replace('{price}', renewal))).toBeTruthy();
+        expect(screen.getByText(translateUiString('{intro} for the first month, then {price} per month')
+            .replace('{intro}', price).replace('{price}', renewal))).toBeTruthy();
+        expect(screen.queryByText('7-day free trial')).toBeNull();
+        // Isolates protect both price tokens from surrounding Arabic prose.
+        expect([...price].map(c => c.codePointAt(0))).toEqual([0x2068, 0xa3, 0x33, 0x2e, 0x39, 0x39, 0x2069]);
+    });
+
+    it.each([0, 1, 3])('does not offer an intro to an ineligible or unknown purchaser (%s)', async (status) => {
+        setPlatform('ios');
+        mockEligibilityStatus = status;
+        mockGetCurrentOffering.mockResolvedValue({ identifier: 'default', availablePackages: [paidMonthly], metadata: {} });
+        const screen = render(<ProPaywallModal visible onClose={() => {}} trigger="upgrade" />);
+        expect(await screen.findByText('Subscribe for £6.99 a month')).toBeTruthy();
+        expect(screen.getByText('£6.99 per month')).toBeTruthy();
+        expect(screen.queryByText(/Start for/)).toBeNull();
+        expect(screen.queryByText(/for the first month/)).toBeNull();
+    });
+
+    it('shows the paid first month to a referred iOS user too: displayed terms match what Apple charges', async () => {
+        setPlatform('ios');
+        mockGetCurrentOffering.mockResolvedValue({ identifier: 'default', availablePackages: [paidMonthly], metadata: {} });
+        const screen = render(<ProPaywallModal visible onClose={() => {}} trigger="referral" />);
+        expect(await screen.findByText(translateUiString('Start for {price}').replace('{price}', isolateName('£3.99')))).toBeTruthy();
+    });
+
+    it('shows regular local pricing when that storefront has no intro', async () => {
+        setPlatform('ios');
+        mockGetCurrentOffering.mockResolvedValue({ identifier: 'default', metadata: {}, availablePackages: [
+            { ...monthly, product: { ...monthly.product, priceString: '€7.99', introPrice: null } },
+        ] });
+        const screen = render(<ProPaywallModal visible onClose={() => {}} trigger="upgrade" />);
+        expect(await screen.findByText('€7.99 per month')).toBeTruthy();
+        expect(screen.queryByText(/Start for/)).toBeNull();
+        expect(screen.queryByText(/for the first month/)).toBeNull();
+    });
+
+    it('buys the Android package whose default option supplies the advertised price', async () => {
+        setPlatform('android');
+        const phase = (amount: number, formatted: string, recurrenceMode: number) => ({
+            billingPeriod: { unit: 'MONTH', value: 1 }, recurrenceMode, billingCycleCount: null,
+            price: { amountMicros: amount, formatted, currencyCode: 'GBP' },
+        });
+        const selected = { id: 'monthly:monthly-paid-intro-399', isBasePlan: false, tags: ['monthly-paid-intro'],
+            pricingPhases: [phase(3990000, '£3.99', 3), phase(6990000, '£6.99', 1)],
+        };
+        const pkg = { ...monthly, product: { ...monthly.product, introPrice: null, defaultOption: selected,
+            subscriptionOptions: [selected, { ...selected, id: 'developer-promo', tags: ['rc-ignore-offer'] }],
+        } };
+        mockGetCurrentOffering.mockResolvedValue({ identifier: 'default', availablePackages: [pkg], metadata: {} });
+        (purchasePackage as jest.Mock).mockResolvedValue({ success: false });
+        const screen = render(<ProPaywallModal visible onClose={() => {}} trigger="upgrade" />);
+        fireEvent.press(await screen.findByText(`Start for ${isolateName('£3.99')}`));
+        await waitFor(() => expect(purchasePackage).toHaveBeenCalledWith(pkg, null));
+    });
+
+    it('never puts the intro on the yearly plan, even when it also carries an intro price', async () => {
+        setPlatform('ios');
+        const paidAnnual = { ...annual, product: { ...annual.product,
+            introPrice: { price: 9.99, priceString: '£9.99', cycles: 1, periodUnit: 'MONTH', periodNumberOfUnits: 1 } } };
+        mockGetCurrentOffering.mockResolvedValue({ identifier: 'default', availablePackages: [paidAnnual], metadata: {} });
+        const screen = render(<ProPaywallModal visible onClose={() => {}} trigger="upgrade" />);
+        expect(await screen.findByText('Subscribe for £49.99 a year')).toBeTruthy();
+        expect(screen.queryByText(/Start for/)).toBeNull();
+        expect(screen.queryByText(/for the first month/)).toBeNull();
     });
 });

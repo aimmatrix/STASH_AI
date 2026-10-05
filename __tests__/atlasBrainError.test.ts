@@ -101,6 +101,27 @@ describe('getAtlasResponse — voice turns throw a typed error', () => {
 });
 
 describe('getAtlasResponse — text chat is unchanged', () => {
+    it('passes cancellation to the transport and discards a late successful reply without reporting an error', async () => {
+        const controller = new AbortController();
+        invokeMock.mockImplementationOnce(async (_name, options) => {
+            expect(options?.signal).toBe(controller.signal);
+            controller.abort();
+            return { data: { result: JSON.stringify({ type: 'chat', text_reply: 'late reply' }) }, error: null };
+        });
+        await expect(getAtlasResponse([], ctx, 'hi', 'atlas', { signal: controller.signal }))
+            .rejects.toMatchObject({ name: 'AbortError' });
+        expect(captureMock).not.toHaveBeenCalled();
+    });
+
+    it('does not send a cancelled request to the server', async () => {
+        const controller = new AbortController();
+        controller.abort();
+        await expect(getAtlasResponse([], ctx, 'hi', 'atlas', { signal: controller.signal }))
+            .rejects.toMatchObject({ name: 'AbortError' });
+        expect(invokeMock).not.toHaveBeenCalled();
+        expect(captureMock).not.toHaveBeenCalled();
+    });
+
     it('still RETURNS a friendly error reply rather than throwing', async () => {
         failWith('SERVICE_UNAVAILABLE');
         const reply = await getAtlasResponse([], ctx, 'hi', 'atlas');

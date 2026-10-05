@@ -47,6 +47,8 @@ import { QueuedAskFooter } from '../../components/chat/QueuedAskFooter';
 import { SolonVerdictBadge } from '../../components/chat/SolonVerdictBadge';
 import { NEW_CONVERSATION_INACTIVITY_MS, shouldResumeConversation, shouldSkipAdoptionReload, shouldWipeOnConversationChange, withOptimisticSend } from '../../lib/chatSession';
 import { AtlasResponse, getAtlasResponse, isAtlasErrorReply } from '../../lib/gemini_v2';
+import { runCancellableRequest, throwIfRequestCancelled } from '../../lib/requestCancellation';
+import { prepareAtlasSend } from '../../lib/atlasSendFlow';
 import { canUseAtlas, canUseSolonCall, getSubscriptionStatus, ensureStashProSync, canCreateNewConversation, formatTimeUntilReset } from '../../lib/subscription';
 import { Analytics, markActivatedOnce, track } from '../../lib/analytics';
 import { markFirstReadDone } from '../../lib/firstWins';
@@ -54,11 +56,15 @@ import { hasSeenNudge, markNudgeSeen, NUDGE_KEYS } from '../../lib/featureNudges
 import { claimReferrerRewardOnce } from '../../lib/referral';
 import { safeGoBack } from '../../lib/navigation';
 import { supabase } from '../../lib/supabase';
+import { fetchLastCreditedPayday, withLastCreditedPayday } from '../../lib/lastCreditedPayday';
 import { emitDashboardInvalidate } from '../../lib/offlineEvents';
-import { isCountableSpend, isForeignLinkedTxn } from '../../lib/transactionFilters';
+import { chatMonthSpend, chatSpendForModel } from '../../lib/atlasChatSpend';
 import { fetchGoalsForAiContext } from '../../lib/aiGoalsFetch';
-import { deriveLiquidCash, deriveSafeToSpend } from '../../lib/safeToSpend';
-import { loadGoalReserveInputs } from '../../lib/goalReserveLoader';
+import { computeSafeToSpend, loadSafeToSpendInputs, type LoadedSafeToSpendInputs } from '../../lib/safeToSpendInputs';
+import { resolveGoalPriority } from '../../lib/goalPriority';
+import { goalHoldPerDayForAtlas } from '../../lib/goalReserve';
+import { buildAtlasPlansContext, type AtlasPlansContextFields } from '../../lib/atlasPlansContext';
+import { atlasComposerState } from '../../lib/atlasComposerState';
 import { effectiveIncomeMode, incomeModeAiContextLine, type IncomeMode } from '../../lib/incomeMode';
 import { buildCategorySpendingHistory, type CategorySpendingHistory } from '../../lib/categorySpendingHistory';
 import { computeMerchantAverages, type MerchantAverage } from '../../lib/merchantAverages';
@@ -88,7 +94,7 @@ import { requestBudgetModalOpen } from '../../lib/dashboardEvents';
 import { getPayCycle } from '../../utils/payCycle';
 import { hasIncomeEstimate, isIrregularFrequency } from '../../utils/paydayLogic';
 import { ProPaywallModal } from '../../components/ProPaywallModal';
-import { evaluateAffordability } from '../../lib/affordability';
+import { evaluateAffordability, resolveAffordabilityDaily } from '../../lib/affordability';
 import type { AffordabilityResult } from '../../lib/affordability';
 import { getProductSuggestions } from '../../lib/productSuggestions';
 import type { ProductPick } from '../../lib/productSuggestions';
@@ -321,17 +327,60 @@ interface FinancialContext {
     /** The runway line voice already sends (lib/atlasContext.ts); null without a runway. */
     runwayNote?: string | null;
     walletBalance: number;
+    /** What is left today. 0 when `safeToSpendKnown` is false — a placeholder for
+     *  local UI only, NEVER to be presented to the model as a real figure. */
     safeToSpend: number;
+    /** False when the safe-to-spend inputs failed to load and no runway is active:
+     *  `safeToSpend` above is then a placeholder, not "£0 left" (audit B8 #8). */
+    safeToSpendKnown?: boolean;
     /** The day's whole allowance before today's spending; null when unknown. */
     dailyAllowance?: number | null;
+    /** What was already spent today against the allowance (deriveSafeToSpend().todaySpending /
+     *  the runway's everyday spend today); unclamped, so an overspent day carries into the
+     *  affordability pool. null when unknown. */
+    todaySpending?: number | null;
+    /** Days left in the active runway (>= 1), when one is active. The runway's allowance
+     *  is spread over ITS days, not the pay cycle's. */
+    runwayDaysLeft?: number | null;
+    /** deriveSafeToSpend().cycleBudget; null when the figure couldn't be derived
+     *  (runway active / inputs failed). Gates the affordability wallet fallback. */
+    cycleBudget?: number | null;
+    /** deriveSafeToSpend().limitingConstraint; null = the engine could not compute an
+     *  allowance at all (no budget AND cash unknown) — the only case the affordability
+     *  wallet fallback may fire. undefined when there is no derived figure. */
+    limitingConstraint?: 'budget' | 'cash' | null;
+    isStretchMode?: boolean;
+    /** deriveSafeToSpend().startOfDayLiquid: the cash the stretch allowance was
+     *  spread from. Caps the affordability pool in stretch mode (money there IS
+     *  cash). null/undefined when there is no derived figure or cash is unknown. */
+    startOfDayLiquid?: number | null;
     trueSafeToSpend: number;
     monthlyIncome: number;
+    /** 0 when `spentThisMonthKnown` is false — a placeholder for local UI only,
+     *  NEVER to be presented to the model as a real figure. */
     totalSpentThisMonth: number;
+    /** False when the safe-to-spend inputs (the shared loader) failed to load:
+     *  `totalSpentThisMonth` is then a placeholder, not "£0 spent" — even when the
+     *  failing read had nothing to do with spending (bank_accounts, goals, ...). */
+    spentThisMonthKnown?: boolean;
     totalLocked: number;
     totalGoalContributions: number;
     upcomingObligationsTotal: number;
     pots: { name: string; amount_locked: number }[];
-    goals: { name: string; target_amount: number; current_amount: number; target_date?: string | null }[];
+    /** `id` lets the model context match a goal to the engine's hold for it
+     *  (goalHoldPerDay below); gemini_v2 never sends it to the model. */
+    goals: { id?: string; name: string; target_amount: number; current_amount: number; target_date?: string | null; is_shared?: boolean | null; priority?: string | null }[];
+    /** false = opted out of reserving for targets (profiles.sts_reserve_basis). */
+    reserveForTargets: boolean;
+    /** goal id -> the per-day pace the safe-to-spend ENGINE actually holds for
+     *  it, AFTER the cap and the cash-side limit (lib/goalReserve.ts
+     *  goalHoldPerDayForAtlas). Undefined when
+     *  there is no engine result (runway / inputs failed) or the user opted out. */
+    goalHoldPerDay?: Record<string, number>;
+    /** The safe-to-spend plan fields (planned days, the room to plan today, the comeback,
+     *  whether plans exist for this user), built by lib/atlasPlansContext.ts: the same
+     *  builder voice Solon uses. {} when unknown. */
+    plansContext?: AtlasPlansContextFields;
     obligations: { name: string; total_amount: number; next_due_date: string; frequency: string }[];
     upcomingObligations: { name: string; total_amount: number; next_due_date: string }[];
     subscriptions: { merchant: string; amount: number; cycle: string }[];
@@ -550,6 +599,29 @@ export default function Chat() {
     const composerRef = useRef<TextInput | null>(null);
     const [loading, setLoading] = useState(true);
     const [sending, setSending] = useState(false);
+    // "Stop waiting": the controller of the one Atlas/Solon reply in flight.
+    // Set only once the AI request itself is under way (not during the
+    // conversation / user-message saves before it: those settle on their own),
+    // cleared the moment the reply arrives, so the button can never appear
+    // halfway through saving one. activeRequestRef below is registered earlier,
+    // so leaving the screen still aborts the send during those saves.
+    const [cancellableRequest, setCancellableRequest] = useState<AbortController | null>(null);
+    const [cancelledRequestConversationId, setCancelledRequestConversationId] = useState<string | null>(null);
+    const activeRequestRef = useRef<AbortController | null>(null);
+    // Bumped on every send, so a quota re-read from an older send that lands
+    // late cannot overwrite the counter a newer send already set.
+    const requestVersionRef = useRef(0);
+    // False once the screen has unmounted (set in the effect body too, so a
+    // dev StrictMode remount does not leave it false). executeSend refuses to
+    // start when the user left during sendMessage's entitlement preflight.
+    const isMountedRef = useRef(true);
+    useEffect(() => {
+        isMountedRef.current = true;
+        return () => {
+            isMountedRef.current = false;
+            activeRequestRef.current?.abort();
+        };
+    }, []);
     const [context, setContext] = useState<FinancialContext | null>(null);
     // A4 — state (not just a ref) so the empty-state ListEmptyComponent
     // re-renders once the synthesized opener message has landed, instead of
@@ -1036,9 +1108,13 @@ export default function Chat() {
                         // `id` is fetched for the LOCAL goal index only (action
                         // proposals resolve a goal name to a row); it is stripped
                         // before the goals reach the AI context below.
-                        fetchGoalsForAiContext<{ id: string; user_id: string; name: string; target_amount: number; current_amount: number; target_date: string | null }>(
+                        // `priority` is optional (a client can reach a DB that
+                        // predates the column) and `is_shared` decides whether
+                        // it is read from the goal row or the viewer's prefs.
+                        fetchGoalsForAiContext<{ id: string; user_id: string; name: string; target_amount: number; current_amount: number; target_date: string | null; is_shared?: boolean | null; priority?: string | null }>(
                             user.id,
-                            'id, user_id, name, target_amount, current_amount, target_date',
+                            'id, user_id, name, target_amount, current_amount, target_date, is_shared',
+                            ['priority'],
                         ),
                         supabase
                             .from('obligations')
@@ -1203,29 +1279,18 @@ export default function Chat() {
                     // remaining budget across days-until-the-user's-next-payday).
                     const now = new Date();
                     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-                    const payCycle = getPayCycle(profile, now);
-                    const fetchFrom = new Date(
-                        Math.min(startOfMonth.getTime(), payCycle.cycleStart.getTime())
-                    );
 
-                    const [{ data: transactions }, { data: activeSubsRows }] = await Promise.all([
-                        supabase
-                            .from('transactions')
-                            // currency_code + bank_account_id let deriveSafeToSpend drop
-                            // foreign-currency linked-account spend (see homeCurrency).
-                            .select('amount, category, created_at, currency_code, bank_account_id')
-                            .eq('user_id', user.id)
-                            .gte('created_at', fetchFrom.toISOString())
-                            .lt('amount', 0),
-                        // Active subscriptions feed deriveSafeToSpend's upcoming-bill
-                        // reserve — same fetch as the dashboard so Atlas quotes the
-                        // same reserved figure the user sees.
-                        supabase
-                            .from('subscriptions')
-                            .select('amount, cycle, billing_day, next_billing_date, is_active, is_sample, currency_code, is_bnpl, bnpl_installment_count, bnpl_installments_paid')
-                            .eq('user_id', user.id)
-                            .eq('is_active', true),
-                    ]);
+                    // Shared loader (lib/safeToSpendInputs.ts): the SAME transactions
+                    // (full column set), subscriptions (with merchant), visible bank
+                    // accounts and goals the dashboard feeds the engine, so Atlas
+                    // quotes exactly what the hero shows (audit 2026-09-29 B1).
+                    // Fails closed like the dashboard: no inputs = no derived figure.
+                    let stsInputs: LoadedSafeToSpendInputs | null = null;
+                    try {
+                        stsInputs = await loadSafeToSpendInputs(supabase, user.id, { now });
+                    } catch (stsError) {
+                        if (__DEV__) console.warn('fetchContext: safe-to-spend inputs failed:', stsError);
+                    }
 
                     // Internal transfers (Manual Stash / Goal) already reduce
                     // safe-to-spend via totalLocked / goalContributions — never
@@ -1234,13 +1299,11 @@ export default function Chat() {
                     // home-currency total (a €50 charge is NOT £50) — same exclusion
                     // as the dashboard and lib/atlasContext.ts so "spent this month"
                     // can never disagree between text-Atlas, voice-Solon, and the hero.
+                    // The loader throws when ANY of its reads fails, so a null
+                    // `stsInputs` means the month is UNKNOWN, not £0: `spentThisMonthKnown`
+                    // carries that to the model payload (lib/atlasChatSpend.ts).
                     const homeCurrencyCode = (profile as { currency_code?: string })?.currency_code;
-                    const realSpend = (transactions ?? []).filter(
-                        t => isCountableSpend(t) && !isForeignLinkedTxn(t, homeCurrencyCode),
-                    );
-                    const spent = realSpend
-                        .filter(t => new Date(t.created_at) >= startOfMonth)
-                        .reduce((sum, t) => sum + Math.abs(t.amount), 0);
+                    const { spent, known: spentThisMonthKnown } = chatMonthSpend(stsInputs, homeCurrencyCode, startOfMonth);
                     const totalLocked = pots?.reduce((sum, p) => sum + p.amount_locked, 0) ?? 0;
                     // Owned goals only: a shared goal's current_amount includes
                     // co-members' money — counting it would overstate what THIS
@@ -1266,33 +1329,37 @@ export default function Chat() {
                     // (lib/safeToSpend.ts), identical to the dashboard
                     // (useDashboardData) and useChatContext so Atlas can never
                     // report a different figure than the dashboard.
-                    const goalReserveInputs = await loadGoalReserveInputs(user.id);
                     const activeRunway = await loadActiveRunwayState(user.id, true);
-                    const derivedSafe = activeRunway ? null : deriveSafeToSpend({
-                        profile,
-                        transactions: transactions ?? [],
-                        totalLocked,
-                        walletBalance,
-                        now,
-                        homeCurrency: (profile as { currency_code?: string })?.currency_code,
-                        subscriptions: activeSubsRows ?? [],
-                        // Same cash cap as the dashboard (audit F3) — wallet +
-                        // home-currency linked cash; null = unknown, no cap.
-                        liquidCash: deriveLiquidCash({
-                            profile: profile as any,
-                            cashAccounts: cashAccountRows,
-                            homeCurrency: (profile as { currency_code?: string })?.currency_code,
-                        }),
-                        // Priority-weighted target reservation — the same goals and
-                        // priorities the dashboard reserves for (lib/goalReserveLoader.ts),
-                        // so this surface can never quote a different daily figure.
-                        goals: goalReserveInputs.goals,
-                        goalPriorityPrefs: goalReserveInputs.prefs,
-                    });
+                    const derivedSafe = activeRunway || !stsInputs
+                        ? null
+                        : computeSafeToSpend(stsInputs, now);
                     const safeToSpend = activeRunway?.todaySafeToSpend ?? derivedSafe?.safeToSpend ?? 0;
+                    // The loader failed (no derived figure, no runway): the 0 above is
+                    // a placeholder for local UI, not "£0 left today". Carried as an
+                    // explicit flag so nothing downstream mistakes it for a real zero.
+                    const safeToSpendKnown = !!activeRunway || !!derivedSafe;
                     // What is left today is not a per-day rate: send the whole
                     // day's allowance too, so "before payday" counts full days.
                     const dailyAllowance = activeRunway?.dailyAllowance ?? derivedSafe?.dailyAllowance ?? null;
+                    // Same opt-out the engine just honoured (it arrives through the
+                    // shared loader); unknown (loader failed) reads as "reserve".
+                    const reserveForTargets = stsInputs?.reserveForTargets !== false;
+                    // The per-goal pace the ENGINE holds (after the cap, and limited to
+                    // what the headline really loses when cash is short), so Atlas's
+                    // days-to-goal matches the dashboard exactly like voice Solon's
+                    // (lib/atlasContext.ts). Without it gemini_v2 falls back to each
+                    // goal's uncapped legacy line.
+                    const goalHoldPerDay = goalHoldPerDayForAtlas(derivedSafe, reserveForTargets);
+                    // Planned days, the room to plan today, the comeback and whether plans
+                    // exist for this user, from the same engine result: one builder shared
+                    // with voice (lib/atlasPlansContext.ts), so text and voice agree.
+                    const plansContext = buildAtlasPlansContext({
+                        result: derivedSafe,
+                        inputs: stsInputs,
+                        activeRunway: !!activeRunway,
+                        now,
+                        currencyCode: homeCurrencyCode,
+                    });
 
                     // Upcoming obligations (due within 30 days)
                     const todayMidnight = new Date(); todayMidnight.setHours(0, 0, 0, 0);
@@ -1548,10 +1615,18 @@ export default function Chat() {
                         runwayNote: runwayAiContextLine(activeRunway),
                         walletBalance,
                         safeToSpend,
+                        safeToSpendKnown,
                         dailyAllowance,
+                        todaySpending: activeRunway ? activeRunway.everydaySpentToday : (derivedSafe?.todaySpending ?? null),
+                        runwayDaysLeft: activeRunway && activeRunway.daysLeft >= 1 ? activeRunway.daysLeft : null,
+                        cycleBudget: derivedSafe?.cycleBudget ?? null,
+                        limitingConstraint: derivedSafe?.limitingConstraint,
+                        isStretchMode: derivedSafe?.isStretchMode ?? false,
+                        startOfDayLiquid: derivedSafe?.startOfDayLiquid ?? null,
                         trueSafeToSpend,
                         monthlyIncome: income,
                         totalSpentThisMonth: spent,
+                        spentThisMonthKnown,
                         totalLocked,
                         totalGoalContributions: goalContributions,
                         upcomingObligationsTotal: upcomingObsTotal,
@@ -1559,9 +1634,23 @@ export default function Chat() {
                         // Strip user_id — it exists only to split owned vs shared
                         // above; no reason to leak row UUID-keyed fields into the
                         // AI prompt payload.
-                        goals: (goals ?? []).map(({ name, target_amount, current_amount, target_date }) => ({
-                            name, target_amount, current_amount, target_date,
+                        // The RESOLVED priority per goal (viewer's own prefs for
+                        // shared goals, the row otherwise) — the same read the
+                        // list and the reserve use. Without it every goal reached
+                        // the model as "medium".
+                        goals: (goals ?? []).map((g) => ({
+                            // The id only pairs the goal with goalHoldPerDay below.
+                            id: g.id,
+                            name: g.name,
+                            target_amount: g.target_amount,
+                            current_amount: g.current_amount,
+                            target_date: g.target_date,
+                            is_shared: !!g.is_shared,
+                            priority: resolveGoalPriority(g, stsInputs?.goalPriorityPrefs),
                         })),
+                        reserveForTargets,
+                        goalHoldPerDay,
+                        plansContext,
                         obligations: obligationsList,
                         upcomingObligations: upcomingObs,
                         subscriptions: subscriptions.map(s => ({
@@ -2176,6 +2265,7 @@ export default function Chat() {
     // Core send logic — called both by sendMessage and the last-message confirm modal
     const executeSend = async (userMessage: string) => {
         if (!context) { isSendingRef.current = false; return; } // Guard against null context
+        const requestVersion = ++requestVersionRef.current;
         // Consume the roast flag SYNCHRONOUSLY on entry: this turn is (or isn't)
         // a roast, and the next one must not inherit it — even if this send
         // fails, times out, or the user navigates away mid-flight.
@@ -2184,7 +2274,21 @@ export default function Chat() {
         // Heat only exists for a roast turn; undefined everywhere else so the
         // request body omits roast_level entirely (server default = 3).
         const roastLevelForTurn: RoastLevel | undefined = roastTurn ? roastLevelRef.current : undefined;
+        // The user left the screen during sendMessage's entitlement preflight
+        // (RevenueCat sync + quota check): nothing has been written yet, so
+        // there is nothing to do, and above all no AI request to start.
+        if (!isMountedRef.current) { isSendingRef.current = false; return; }
+        // Register the controller FIRST, before any await below. It used to be
+        // created only after the conversation + user-message saves, so an unmount
+        // (activeRequestRef was still null) during those saves could not cancel
+        // anything and the request ran anyway. It is NOT offered as "Stop
+        // waiting" yet (setCancellableRequest below, right before the AI
+        // request): that button promises to stop the reply wait, and a stalled
+        // save would not react to it until the save settled.
+        const requestController = new AbortController();
+        activeRequestRef.current = requestController;
         setSending(true);
+        setCancelledRequestConversationId(null);
         setInputText('');
 
         // A3 — snapshot the "generation" at send time. loadGenRef bumps on
@@ -2214,42 +2318,17 @@ export default function Chat() {
 
         let convId = currentConversationId;
         let newlyCreatedConvId: string | null = null;
-
-        if (!convId) {
-            const newConv = await createNewConversation(userMessage);
-            if (!newConv) {
-                if (stillCurrent()) { setMessages(prev => prev.filter(m => m.id !== optimisticId)); setInputText(userMessage); }
-                setSending(false); isSendingRef.current = false; return;
-            }
-            convId = newConv.id;
-            newlyCreatedConvId = convId;
-        } else {
-            if (messages.length === 0) {
-                const title = userMessage.slice(0, 50) + (userMessage.length > 50 ? '...' : '');
-                await supabase.from('conversations').update({ title }).eq('id', convId);
-                setConversations(prev => prev.map(c => c.id === convId ? { ...c, title } : c));
-            }
-        }
-
-        const savedUserMsg = await saveMessage('user', userMessage, convId!);
-        if (!savedUserMsg) {
-            if (stillCurrent()) {
-                setMessages(prev => prev.map(m =>
-                    m.id === optimisticId ? { ...m, sendFailed: true } : m,
-                ));
-                setInputText(userMessage);
-            }
-            setSending(false);
-            isSendingRef.current = false;
-            if (newlyCreatedConvId && stillCurrent()) { adoptedConversationIdRef.current = newlyCreatedConvId; skipReloadConversationIdRef.current = newlyCreatedConvId; setCurrentConversationId(newlyCreatedConvId); setHasMoreOlder(false); }
-            return;
-        }
-        if (stillCurrent()) setMessages(prev => prev.map(m => (m.id === optimisticId ? savedUserMsg : m)));
+        // Set on the catch's behalf: null until the user message has been saved.
+        let persistedUserMsg: Message | null = null;
+        // True once the AI request itself has been handed to the network, i.e.
+        // from when a chat or the free Nearby try could have been spent.
+        let requestStarted = false;
 
         const reconcileAtlasCounter = async () => {
             if (isPro === true) return;
             try {
                 const check = await canUseAtlas();
+                if (requestVersionRef.current !== requestVersion) return;
                 setAtlasResetAt(check.resetAt);
                 if (check.limit !== Infinity) {
                     setAtlasRemaining(Math.max(0, check.limit - check.used));
@@ -2257,7 +2336,68 @@ export default function Chat() {
             } catch { /* non-fatal */ }
         };
 
+        // Stop pressed, or the screen left, before the reply. Not a failure: no
+        // error bubble, nothing reported.
+        const handleStoppedWait = () => {
+            if (stillCurrent()) setCancelledRequestConversationId(convId);
+            // Re-read the real chat count: sendMessage already dropped it
+            // optimistically. This restores nothing and promises no refund; it
+            // only shows what the server says.
+            void reconcileAtlasCounter();
+            // Only a request that reached the network could have used the free
+            // Nearby try; a stop during the saves spent nothing.
+            if (requestStarted) void refreshFreeTries();
+        };
+
+        // One try/finally for the whole send, saves included: every early return
+        // below (failed save, cancelled, error reply) clears the stop control,
+        // `sending` and the double-tap guard in the `finally` at the end.
         try {
+            const prep = await prepareAtlasSend<Message>({
+                signal: requestController.signal,
+                conversationId: convId,
+                titleExistingThread: messages.length === 0,
+                createConversation: () => createNewConversation(userMessage),
+                titleConversation: async (existingConvId) => {
+                    const title = userMessage.slice(0, 50) + (userMessage.length > 50 ? '...' : '');
+                    await supabase.from('conversations').update({ title }).eq('id', existingConvId);
+                    setConversations(prev => prev.map(c => c.id === existingConvId ? { ...c, title } : c));
+                },
+                saveUserMessage: (savedConvId) => saveMessage('user', userMessage, savedConvId),
+            });
+
+            if (prep.status === 'conversation_failed') {
+                if (stillCurrent()) { setMessages(prev => prev.filter(m => m.id !== optimisticId)); setInputText(userMessage); }
+                return;
+            }
+            convId = prep.convId ?? convId;
+            newlyCreatedConvId = prep.newlyCreatedConvId;
+            if (prep.status === 'save_failed') {
+                if (stillCurrent()) {
+                    setMessages(prev => prev.map(m =>
+                        m.id === optimisticId ? { ...m, sendFailed: true } : m,
+                    ));
+                    setInputText(userMessage);
+                }
+                return;
+            }
+            if (prep.status === 'cancelled') {
+                if (prep.savedUserMsg) {
+                    // The write landed before the stop: the question stays in the thread.
+                    const landed = prep.savedUserMsg;
+                    if (stillCurrent()) setMessages(prev => prev.map(m => (m.id === optimisticId ? landed : m)));
+                } else if (stillCurrent()) {
+                    // Never saved: the message goes back in the box, not into limbo.
+                    setMessages(prev => prev.filter(m => m.id !== optimisticId));
+                    setInputText(userMessage);
+                }
+                handleStoppedWait();
+                return;
+            }
+            const savedUserMsg = prep.savedUserMsg;
+            persistedUserMsg = savedUserMsg;
+            if (stillCurrent()) setMessages(prev => prev.map(m => (m.id === optimisticId ? savedUserMsg : m)));
+
             // Exclude local-only opener messages (id starts with "opener-") — they are
             // never persisted to DB and Gemini requires history to start with a user turn.
             // Also skip sendFailed bubbles: they never saved, so the model must not see them.
@@ -2292,40 +2432,49 @@ export default function Chat() {
                 history = history.slice(1);
             }
 
-            // The location service shares pending fixes and falls back only to
-            // a recent OS fix after checking permission on every send.
-            let nearbyForSend: NearbyCoords | null = null;
-            let nearbyOnForSend = false;
-            // nearbyEnabledRef (not state): this closure is captured by the
-            // sendMessage useCallback, so the state here can be a render stale.
-            if (nearbyEnabledRef.current && persona === 'atlas') {
-                // Pro guard: a device-persisted toggle can survive a Pro→free
-                // transition (or another account on the same device) — a free
-                // user's coords never leave the device unless the server says
-                // they have a free Nearby try left (nearbyFreeTryRef), which
-                // the server spends and re-checks itself.
-                // The captured isPro is trusted only when it's already true;
-                // null (entitlement still resolving — the fast-typer race) or a
-                // stale false get one cheap cached re-check, the same fix
-                // goal-chat's proForNearby got. sendMessage force-synced
-                // RevenueCat moments ago, so this hits the warm cache.
-                const proForNearby = isPro === true
-                    ? true
-                    : (await getSubscriptionStatus().catch(() => ({ isPro: false }))).isPro;
-                if (proForNearby === true || nearbyFreeTryRef.current) {
-                    nearbyOnForSend = true;
-                    nearbyForSend = await getNearbyCoords();
+            // The reply wait starts here: from now "Stop waiting" is real. Set only
+            // after the saves above, so it never shows over a save that would
+            // ignore it.
+            setCancellableRequest(requestController);
+            const atlasResponse = await runCancellableRequest(async (signal) => {
+                // The location service shares pending fixes and falls back only to
+                // a recent OS fix after checking permission on every send.
+                let nearbyForSend: NearbyCoords | null = null;
+                let nearbyOnForSend = false;
+                // nearbyEnabledRef (not state): this closure is captured by the
+                // sendMessage useCallback, so the state here can be a render stale.
+                if (nearbyEnabledRef.current && persona === 'atlas') {
+                    // Pro guard: a device-persisted toggle can survive a Pro→free
+                    // transition (or another account on the same device) — a free
+                    // user's coords never leave the device unless the server says
+                    // they have a free Nearby try left (nearbyFreeTryRef), which
+                    // the server spends and re-checks itself.
+                    // The captured isPro is trusted only when it's already true;
+                    // null (entitlement still resolving — the fast-typer race) or a
+                    // stale false get one cheap cached re-check, the same fix
+                    // goal-chat's proForNearby got. sendMessage force-synced
+                    // RevenueCat moments ago, so this hits the warm cache.
+                    const proForNearby = isPro === true
+                        ? true
+                        : (await getSubscriptionStatus().catch(() => ({ isPro: false }))).isPro;
+                    throwIfRequestCancelled(signal);
+                    if (proForNearby === true || nearbyFreeTryRef.current) {
+                        nearbyOnForSend = true;
+                        nearbyForSend = await getNearbyCoords();
+                    }
                 }
-            }
 
-            const shoppingListSnapshot = persona === 'atlas' && user?.id
-                ? await localShoppingAtlasSnapshot(user.id, shoppingListRef.current)
-                : undefined;
-            const atlasTimeoutPromise = new Promise<never>((_, reject) =>
-                setTimeout(() => reject(new Error('ATLAS_TIMEOUT')), 30000)
-            );
-            const atlasResponse = await Promise.race([
-                getAtlasResponse(
+                throwIfRequestCancelled(signal);
+                const shoppingListSnapshot = persona === 'atlas' && user?.id
+                    ? await localShoppingAtlasSnapshot(user.id, shoppingListRef.current)
+                    : undefined;
+                throwIfRequestCancelled(signal);
+                // Unknown month spend (the loader failed) goes as null and is named in
+                // data_incomplete_fields, never as a fake "£0 spent".
+                const spendForModel = chatSpendForModel(context!);
+                // From here a chat, or the free Nearby try, could be spent.
+                requestStarted = true;
+                return getAtlasResponse(
                     history,
                     {
                         wallet_balance: context!.walletBalance,
@@ -2333,14 +2482,23 @@ export default function Chat() {
                         currency_symbol: context!.currencySymbol,
                         currency_code: context!.currencyCode,
                         region: context!.region,
-                        safe_to_spend_today: context!.safeToSpend,
+                        // Unknown (loader failed, no runway) is OMITTED from the model
+                        // payload, never sent as a fake "£0 left today" (audit B8 #8).
+                        safe_to_spend_today: context!.safeToSpendKnown === false ? null : context!.safeToSpend,
                         daily_allowance: context!.dailyAllowance ?? null,
+                        spent_today_discretionary: context!.todaySpending ?? null,
                         true_safe_to_spend: context!.trueSafeToSpend,
-                        spent_this_month: context!.totalSpentThisMonth,
+                        spent_this_month: spendForModel.spent_this_month,
+                        data_incomplete_fields: spendForModel.data_incomplete_fields,
                         total_locked_in_pots: context!.totalLocked,
                         upcoming_obligations_total: context!.upcomingObligationsTotal,
                         pots: context!.pots,
                         goals: context!.goals,
+                        reserve_for_targets: context!.reserveForTargets,
+                        ...(context!.goalHoldPerDay ? { goal_hold_per_day: context!.goalHoldPerDay } : {}),
+                        // Safe-to-spend plans: planned_days, plan_room_today, usual_daily,
+                        // comeback, plans_supported. Unknown fields are absent, never 0.
+                        ...(context!.plansContext ?? {}),
                         upcoming_obligations: context!.upcomingObligations,
                         all_obligations: context!.obligations,
                         subscriptions: context!.subscriptions,
@@ -2383,6 +2541,7 @@ export default function Chat() {
                     userMessage,
                     persona,
                     {
+                        signal,
                         shoppingListId: persona === 'atlas' ? shoppingListRef.current : undefined,
                         shoppingListSnapshot,
                         nearby: nearbyForSend,
@@ -2391,9 +2550,13 @@ export default function Chat() {
                         roastMode: roastTurn,
                         roastLevel: roastLevelForTurn,
                     },
-                ),
-                atlasTimeoutPromise,
-            ]);
+                );
+            }, requestController);
+            // Once the reply has arrived, commit it normally. Stopping the wait
+            // is offered only while waiting, never halfway through saving a reply.
+            throwIfRequestCancelled(requestController.signal);
+            setCancellableRequest(current => (current === requestController ? null : current));
+            if (activeRequestRef.current === requestController) activeRequestRef.current = null;
 
             // Don't persist transient error fallbacks — they clutter conversation history
             // and appear as stale messages on next reload.
@@ -2551,11 +2714,16 @@ export default function Chat() {
                         let committedBeforePayday = 0;
                         let payFrequency: string | null = null;
 
-                        const { data: profileCycle } = await supabase
-                            .from('profiles')
-                            .select('pay_day, next_payday, working_days_only, pay_frequency, stretch_horizon_days, monthly_income')
-                            .eq('id', user!.id)
-                            .single();
+                        const [{ data: profileCycleRow }, creditedMarker] = await Promise.all([
+                            supabase
+                                .from('profiles')
+                                .select('pay_day, next_payday, working_days_only, pay_frequency, stretch_horizon_days, monthly_income')
+                                .eq('id', user!.id)
+                                .single(),
+                            // Own tolerant query: a pre-migration DB must not fail the select above.
+                            fetchLastCreditedPayday(supabase, user!.id),
+                        ]);
+                        const profileCycle = withLastCreditedPayday(profileCycleRow, creditedMarker);
                         if (profileCycle) {
                             payFrequency = profileCycle.pay_frequency ?? null;
                             const cycle = getPayCycle(profileCycle, new Date());
@@ -2587,31 +2755,43 @@ export default function Chat() {
                             item_label: string | null;
                         } | null | undefined;
 
-                        // Daily discretionary figure. Normally this is the chat
-                        // context's safe-to-spend. But weekly-budget accounts (and
-                        // any profile with monthly_income=0) compute safeToSpend=0
-                        // here, which would collapse the whole engine to £0 and show
-                        // no products. Fall back to a balance-derived discretionary
-                        // estimate (free cash after locked savings + committed bills,
-                        // spread over the days to payday) so the feature degrades
-                        // gracefully instead of uselessly.
-                        const daysForCalc = Math.max(1, daysUntilPayday);
-                        // Fallback: free cash after committed bills spread to
-                        // payday. The wallet is already NET of pot money
-                        // (transfer_to_pot removes it at transfer time), so
-                        // totalLocked is NOT subtracted again (audit F4).
-                        const safeToSpendDaily = context!.hasActiveRunway || context!.safeToSpend > 0
-                            ? context!.safeToSpend
-                            : Math.max(
-                                0,
-                                (context!.walletBalance - committedBeforePayday) / daysForCalc,
-                            );
+                        // Daily figures. The pool is what is LEFT today plus the
+                        // WHOLE-day allowance for each day after it — never
+                        // `safeToSpend × days`: what is left shrinks as the day is
+                        // spent, so it is not a rate (audit 2026-09-29 B3).
+                        // The wallet-based fallback is only for accounts with NO
+                        // budget configured (it used to fire on safeToSpend === 0,
+                        // flipping an overspent day to a rosier verdict).
+                        // An active runway spreads its allowance over ITS days left, not
+                        // the pay cycle's (allowance × days must equal what is left).
+                        const daysForCalc = context!.hasActiveRunway && context!.runwayDaysLeft != null
+                            ? Math.max(1, context!.runwayDaysLeft)
+                            : Math.max(1, daysUntilPayday);
+                        const { dailyRate, leftToday, todaySpending } = resolveAffordabilityDaily({
+                            hasActiveRunway: !!context!.hasActiveRunway,
+                            safeToSpend: context!.safeToSpend,
+                            dailyAllowance: context!.dailyAllowance,
+                            cycleBudget: context!.cycleBudget,
+                            limitingConstraint: context!.limitingConstraint,
+                            isStretchMode: !!context!.isStretchMode,
+                            walletBalance: context!.walletBalance,
+                            committedBeforePayday,
+                            days: daysForCalc,
+                            todaySpending: context!.todaySpending,
+                        });
 
                         const result = evaluateAffordability({
                             price: affData?.price ?? null,
                             balance: context!.walletBalance,
-                            safeToSpendDaily,
+                            safeToSpendDaily: dailyRate,
+                            safeToSpendToday: leftToday,
+                            todaySpending,
                             daysUntilPayday: daysForCalc,
+                            // Stretch's allowance is spread over the horizon, not the
+                            // pay cycle, and its money IS cash: without these the pool
+                            // was allowance × pay-cycle days (audit 2026-09-29).
+                            stretchHorizonDays: context!.isStretchMode ? context!.stretchHorizonDays : null,
+                            startOfDayCash: context!.startOfDayLiquid ?? null,
                             committedBeforePayday,
                             expectedIncome,
                             payFrequency,
@@ -2738,6 +2918,14 @@ export default function Chat() {
             await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
         } catch (error: any) {
+            if (error?.name === 'AbortError' && requestController.signal.aborted) {
+                // The user chose to stop waiting (or left the screen). A request
+                // the server already accepted may still have used a chat or the
+                // free Nearby try, so the real numbers are re-read rather than a
+                // refunded turn being promised (handleStoppedWait).
+                handleStoppedWait();
+                return;
+            }
             if (__DEV__) console.error('Atlas send error:', error);
             if (error?.message === 'ATLAS_QUOTA') {
                 await reconcileAtlasCounter();
@@ -2768,11 +2956,13 @@ export default function Chat() {
                 localOnly: true,
                 // Everything that lands here (timeout, offline, unexpected
                 // throw) is worth one more try.
-                retry: { userMessageId: savedUserMsg.id, text: userMessage },
+                ...(persistedUserMsg ? { retry: { userMessageId: persistedUserMsg.id, text: userMessage } } : {}),
             };
             if (stillCurrent()) setMessages(prev => [localErrMsg, ...prev]);
             await reconcileAtlasCounter();
         } finally {
+            if (activeRequestRef.current === requestController) activeRequestRef.current = null;
+            setCancellableRequest(current => (current === requestController ? null : current));
             setSending(false);
             isSendingRef.current = false;
             if (newlyCreatedConvId && stillCurrent()) { adoptedConversationIdRef.current = newlyCreatedConvId; skipReloadConversationIdRef.current = newlyCreatedConvId; setCurrentConversationId(newlyCreatedConvId); setHasMoreOlder(false); }
@@ -2906,7 +3096,8 @@ export default function Chat() {
             // seed effect gates on it).
             const advice = await requestCheckinAdvice(checkin, items, language, {
                 monthly_income: context?.monthlyIncome,
-                safe_to_spend: context?.safeToSpend,
+                // Unknown stays unknown: no figure beats a fabricated £0.
+                safe_to_spend: context?.safeToSpendKnown === false ? undefined : context?.safeToSpend,
             });
 
             const parts: string[] = [];
@@ -3222,10 +3413,14 @@ export default function Chat() {
 
         // Live Pro check — always re-check RevenueCat on every send
         const { isPro: liveIsPro } = await getSubscriptionStatus({ forceSync: true });
+        // Left the screen during the preflight: send nothing (the `finally`
+        // below releases the double-tap guard). executeSend re-checks too.
+        if (!isMountedRef.current) return;
         setIsPro(liveIsPro);
 
         // Check Atlas message limit for free users
         const atlasCheck = await canUseAtlas();
+        if (!isMountedRef.current) return;
         setAtlasResetAt(atlasCheck.resetAt);
         if (!atlasCheck.allowed) {
             // The per-message cap is the most common paywall trigger; instrument
@@ -4369,7 +4564,40 @@ export default function Chat() {
     // Free user out of daily Atlas messages → composer locked. An armed
     // check-in interview is the one exception: that answer never reaches the
     // chat quota, so the lock would only stop the user replying to Atlas.
-    const quotaLocked = isPro === false && atlasRemaining === 0 && !activeCheckin;
+    // Stop waiting is independent of that lock: sendMessage optimistically drops
+    // atlasRemaining before the request runs, so sending the LAST free chat flips
+    // quotaLocked true while the reply is still pending. The control below is
+    // rendered in BOTH composer branches (lib/atlasComposerState.ts).
+    const { quotaLocked, showStopWaiting, showStoppedNotice } = atlasComposerState({
+        isPro,
+        atlasRemaining,
+        hasActiveCheckin: !!activeCheckin,
+        sending,
+        hasCancellableRequest: !!cancellableRequest,
+        cancelledRequestConversationId,
+        currentConversationId,
+    });
+    const stopWaitingControls = (
+        <>
+            {showStoppedNotice && (
+                <Text style={styles.stopWaitingNotice} accessibilityLiveRegion="polite" testID="atlas-stop-waiting-notice">
+                    {translateUiString('Stopped. You can ask again.')}
+                </Text>
+            )}
+            {showStopWaiting && cancellableRequest && (
+                <Pressable
+                    style={styles.stopWaitingButton}
+                    onPress={() => cancellableRequest.abort()}
+                    accessibilityRole="button"
+                    accessibilityLabel={translateUiString('Stop waiting')}
+                    accessibilityHint={translateUiString('Stop waiting for this reply')}
+                    testID="atlas-stop-waiting"
+                >
+                    <Text style={styles.stopWaitingText}>{translateUiString('Stop waiting')}</Text>
+                </Pressable>
+            )}
+        </>
+    );
 
     return (
         <KeyboardAvoidingView
@@ -4769,6 +4997,12 @@ export default function Chat() {
                 user can always reply to Atlas's own question. */}
             {quotaLocked ? (
                 <>
+                    {/* The last free chat was just sent: the reply is still pending
+                        while the upsell panel is already up, so the wait can still
+                        be stopped from here. */}
+                    {(showStopWaiting || showStoppedNotice) && (
+                        <View style={styles.stopWaitingDock}>{stopWaitingControls}</View>
+                    )}
                     {heldQuestion ? (
                         <View style={styles.heldQuestionWrap} testID="atlas-held-question">
                             <View style={styles.heldQuestionBubble}>
@@ -4800,6 +5034,7 @@ export default function Chat() {
                 </Text>
             )}
             <View style={[styles.inputContainer, { paddingBottom: Math.max(insets.bottom, 10) + 8 }]}>
+            {stopWaitingControls}
             <View style={[styles.composerField, persona !== 'atlas' && styles.composerFieldNoPin]}>
                 {/* Atlas Nearby toggle — atlas persona only. Pro users toggle
                     live-location on/off; free users see a locked pin that opens
@@ -5584,6 +5819,27 @@ const styles = StyleSheet.create({
         color: C.muted,
         fontFamily: 'Inter_400Regular',
         flexShrink: 1,
+    },
+    // "Stop waiting": an outlined secondary action, at least 44pt tall, shown
+    // only while a reply is pending. The composer stays the primary surface.
+    stopWaitingButton: {
+        alignSelf: 'flex-start',
+        minHeight: 44,
+        justifyContent: 'center',
+        paddingHorizontal: 14,
+        paddingVertical: 10,
+        marginBottom: 8,
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: textTok.muted,
+    },
+    stopWaitingText: { color: textTok.primary, fontSize: 14, fontWeight: '600' },
+    stopWaitingNotice: { color: textTok.secondary, fontSize: 14, paddingVertical: 8 },
+    // Where the same controls sit when the Pro panel has taken over the composer.
+    stopWaitingDock: {
+        paddingHorizontal: 16,
+        paddingTop: 8,
+        backgroundColor: surface.screen,
     },
     // One field. No strip behind it: the composer is part of the surface.
     inputContainer: {

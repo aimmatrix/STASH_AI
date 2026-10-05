@@ -126,11 +126,17 @@ jest.mock('../lib/widgetSnapshot', () => ({
 }));
 
 import { act, renderHook, waitFor } from '@testing-library/react-native';
-import { DeviceEventEmitter } from 'react-native';
+import { AppState, DeviceEventEmitter } from 'react-native';
 import { getCachedDashboardData } from '../lib/offlineQueue';
 import { supabase } from '../lib/supabase';
 import { DASHBOARD_INVALIDATE_EVENT } from '../lib/offlineEvents';
-import { DASHBOARD_FETCH_TIMEOUT_MS, useDashboardData } from '../hooks/useDashboardData';
+import {
+    DASHBOARD_FETCH_TIMEOUT_MS,
+    DASHBOARD_FRESHNESS_MS,
+    MIDNIGHT_REFETCH_SLACK_MS,
+    isDashboardFresh,
+    useDashboardData,
+} from '../hooks/useDashboardData';
 
 /** A promise plus its resolver, so a test can hold a pass open deliberately. */
 function deferred<T>() {
@@ -374,5 +380,76 @@ describe('a refetch requested during the last allowed follow-up pass', () => {
         // Exactly one trailing pass: nothing keeps the chain going after it.
         await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
         expect(mockGetSession).toHaveBeenCalledTimes(4 + REALTIME_SESSION_READS);
+    });
+});
+
+// ── 2026-09-29 audit B8a: the figure belongs to a local day ─────────────────
+describe('day roll + foreground (audit B8a)', () => {
+    // Capture the hook's AppState listener so the test can play "app returned".
+    let appStateHandler: ((state: string) => void) | null = null;
+    beforeEach(() => {
+        appStateHandler = null;
+        jest.spyOn(AppState, 'addEventListener').mockImplementation(((_: string, cb: (s: string) => void) => {
+            appStateHandler = cb;
+            return { remove: jest.fn() };
+        }) as never);
+    });
+    afterEach(() => jest.restoreAllMocks());
+
+    const settle = async (result: { current: { loading: boolean } }) => {
+        await waitFor(() => expect(result.current.loading).toBe(false));
+    };
+
+    it('returning to the app inside the freshness window on the same day starts no pass', async () => {
+        const { result } = renderHook(() => useDashboardData());
+        await settle(result);
+        result.current.lastFetchedAtRef.current = Date.now();
+        const before = mockGetSession.mock.calls.length;
+        await act(async () => { appStateHandler?.('active'); await Promise.resolve(); });
+        expect(mockGetSession.mock.calls.length).toBe(before);
+    });
+
+    it('returning after the freshness window starts one silent pass (never the spinner)', async () => {
+        const { result } = renderHook(() => useDashboardData());
+        await settle(result);
+        result.current.lastFetchedAtRef.current = Date.now() - DASHBOARD_FRESHNESS_MS - 1_000;
+        const before = mockGetSession.mock.calls.length;
+        await act(async () => { appStateHandler?.('active'); await Promise.resolve(); });
+        expect(mockGetSession.mock.calls.length).toBeGreaterThan(before);
+        expect(result.current.refreshing).toBe(false);
+    });
+
+    it('a fetch from LAST NIGHT is stale even seconds old: the day rolled', async () => {
+        const { result } = renderHook(() => useDashboardData());
+        await settle(result);
+        const now = new Date(2026, 8, 10, 0, 0, 10).getTime();
+        const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(now);
+        result.current.lastFetchedAtRef.current = new Date(2026, 8, 9, 23, 59, 40).getTime(); // 30s ago
+        const before = mockGetSession.mock.calls.length;
+        await act(async () => { appStateHandler?.('active'); await Promise.resolve(); });
+        nowSpy.mockRestore();
+        expect(mockGetSession.mock.calls.length).toBeGreaterThan(before);
+    });
+
+    it('isDashboardFresh: window AND same local day', () => {
+        const noon = new Date(2026, 8, 9, 12, 0, 0).getTime();
+        expect(isDashboardFresh(null, noon)).toBe(false);
+        expect(isDashboardFresh(noon - 30_000, noon)).toBe(true);
+        expect(isDashboardFresh(noon - DASHBOARD_FRESHNESS_MS - 1, noon)).toBe(false);
+        expect(isDashboardFresh(new Date(2026, 8, 9, 23, 59, 50).getTime(), new Date(2026, 8, 10, 0, 0, 20).getTime())).toBe(false);
+    });
+
+    it('a timer refetches just after local midnight, without creating a second realtime channel', async () => {
+        jest.useFakeTimers({ now: new Date(2026, 8, 9, 23, 58, 0) });
+        const { result } = renderHook(() => useDashboardData());
+        await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+        void result;
+        const channelsBefore = jest.mocked(supabase.channel).mock.calls.length;
+        const before = mockGetSession.mock.calls.length;
+        await act(async () => { jest.advanceTimersByTime(60_000); });           // 23:59:00 — still yesterday
+        expect(mockGetSession.mock.calls.length).toBe(before);
+        await act(async () => { jest.advanceTimersByTime(60_000 + MIDNIGHT_REFETCH_SLACK_MS + 1_000); });
+        expect(mockGetSession.mock.calls.length).toBeGreaterThan(before);
+        expect(jest.mocked(supabase.channel).mock.calls.length).toBe(channelsBefore);
     });
 });

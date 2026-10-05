@@ -178,10 +178,11 @@ describe('notification pre-prompt eligibility', () => {
     });
 });
 
-describe('one primary action until the check-in (plan S4)', () => {
-    it('hides the Add expense button while a plan student\'s check-in is due', () => {
-        expect(HOME).toContain('onCheckInDueChange={setPlanCheckInDue}');
-        expect(HOME).toContain('{!editMode && !planCheckInDue && (');
+describe('plan-account logging and balance check-in', () => {
+    it('never hides Add expense for a plan check-in', () => {
+        expect(HOME).not.toContain('setPlanCheckInDue');
+        expect(HOME).not.toContain('planCheckInDue');
+        expect(HOME).toContain('{!editMode && (');
     });
 
     it('the balance row on the hero opens the daily check-in, not a second balance sheet', () => {

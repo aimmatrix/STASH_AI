@@ -39,6 +39,14 @@
       "destination": "/log-today.html"
     },
     {
+      "source": "/audit",
+      "destination": "/audit.html"
+    },
+    {
+      "source": "/audit/(.*)",
+      "destination": "/audit.html"
+    },
+    {
       "source": "/reset-password",
       "destination": "/reset-password.html"
     },
@@ -56,6 +64,13 @@
     }
   ],
   "headers": [
+    {
+      "source": "/audit/(.*)",
+      "headers": [
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow" },
+        { "key": "Referrer-Policy", "value": "no-referrer" }
+      ]
+    },
     {
       "source": "/.well-known/apple-app-site-association",
       "headers": [

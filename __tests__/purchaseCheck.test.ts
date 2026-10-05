@@ -886,6 +886,59 @@ describe('MM-1: today\'s spend does not shrink the days ahead', () => {
         expect(checkPurchase(partly, purchase({ price: 20000, window: 'until_next_money' }), NOW).daily_allowance).toBe(9000);
     });
 
+    it('S07: an overspent day is carried — £100 a day, £900 spent, £500 before payday is NOT a yes', () => {
+        // Client sent its whole-day allowance (£100 × 10 days = £1,000); £900 is gone.
+        // through(10) must be £100 (allowance × 10 − spent), not 0 + £100 × 9 = £900.
+        const ctx = spentCtx('£0.00', 900, { true_safe_to_spend: '£5000.00', daily_allowance: '£100.00' });
+        const res = checkPurchase(ctx, purchase({ price: 500, currency: 'GBP', window: 'until_next_money' }), NOW);
+        expect(res.ceiling).toBe(100);
+        expect(res.daily_allowance).toBe(100);
+        expect(res.verdict).not.toBe('yes');
+        // The pre-fix maths, for contrast: without the carry the ceiling was 900.
+        const partly = spentCtx('£70.00', 30, { true_safe_to_spend: '£5000.00', daily_allowance: '£100.00' });
+        expect(checkPurchase(partly, purchase({ price: 500, currency: 'GBP', window: 'until_next_money' }), NOW).ceiling).toBe(970);
+    });
+
+    it('S07: a "can I afford £50 today?" on an overspent day waits for the overspend to be covered', () => {
+        // £0 today, overspend £800 → whole days after cover it: (50 − 0 + 800) / 100 = 8.5 → 9 days.
+        const ctx = spentCtx('£0.00', 900, { true_safe_to_spend: '£5000.00', daily_allowance: '£100.00' });
+        const res = checkPurchase(ctx, purchase({ price: 50, currency: 'GBP' }), NOW);
+        expect(res.ceiling).toBe(100);
+        expect(res.verdict).toBe('yes_if');
+        expect(res.wait_until).toBe('2026-10-03');
+    });
+
+    it('S08: a tracked £500 bill today is not "overspend" — £100 allowance, £100 discretionary, £500 bill, 10 days: ceiling £900, a £600 purchase is a yes', () => {
+        // Server-read spent_today = £100 + £500 bill = £600; the engine's drain is £100.
+        const ctx = spentCtx('£0.00', 600, {
+            true_safe_to_spend: '£5000.00', daily_allowance: '£100.00', spent_today_discretionary: '£100.00',
+        });
+        expect(ctx.spent_today_discretionary).toBe(100);
+        const res = checkPurchase(ctx, purchase({ price: 600, currency: 'GBP', window: 'until_next_money' }), NOW);
+        expect(res.ceiling).toBe(900);
+        expect(res.verdict).toBe('yes');
+        // Without the discretionary figure (older build) the server-read £600 is the overspend: ceiling £400.
+        const old = spentCtx('£0.00', 600, { true_safe_to_spend: '£5000.00', daily_allowance: '£100.00' });
+        expect(old.spent_today_discretionary).toBeNull();
+        expect(checkPurchase(old, purchase({ price: 600, currency: 'GBP', window: 'until_next_money' }), NOW).ceiling).toBe(400);
+    });
+
+    it('S08: a genuinely overspent discretionary day still carries when the figure is present (£900 discretionary of a £100 allowance)', () => {
+        const ctx = spentCtx('£0.00', 1400, {
+            true_safe_to_spend: '£5000.00', daily_allowance: '£100.00', spent_today_discretionary: '£900.00',
+        });
+        const res = checkPurchase(ctx, purchase({ price: 500, currency: 'GBP', window: 'until_next_money' }), NOW);
+        expect(res.ceiling).toBe(100);
+        expect(res.verdict).not.toBe('yes');
+    });
+
+    it('S07: without the client\'s allowance an overspent day is not carried (rebuilt guess only)', () => {
+        const ctx = spentCtx('£0.00', 900, { true_safe_to_spend: '£1000.00' });
+        const res = checkPurchase(ctx, purchase({ price: 500, currency: 'GBP', window: 'until_next_money' }), NOW);
+        // Unchanged S01-style rebuild: day capped at pool ÷ days = £100; £100 × 9 = £900 ceiling.
+        expect(res.ceiling).toBe(900);
+    });
+
     it('S05: the stretch block\'s daily figure is the whole daily allowance', () => {
         const ctx = spentCtx('£0.00', 20);
         const res = checkStretch(ctx, { amount: null, days: null }, NOW);

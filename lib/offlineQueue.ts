@@ -11,6 +11,7 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo, { NetInfoState } from '@react-native-community/netinfo';
+import { toAccountMinor } from '../constants/Currencies';
 import {
     emitDashboardInvalidate,
     emitOfflineQueueChanged,
@@ -63,6 +64,13 @@ export interface OfflineTransaction {
      */
     currency_code?: string | null;
     /**
+     * The currency of the `bank_account_id` account (bank_accounts.currency), NOT
+     * the wallet currency above. The flush scales the balance RPC amount with it
+     * (OMR is x1000 baisa, not x100). Rows queued before this field existed lack
+     * it and settle at x100, exactly as they always did.
+     */
+    account_currency?: string | null;
+    /**
      * True once a bank-account row's balance RPC has succeeded during a flush.
      * Persisted BEFORE the row leaves the queue so a retry after a crash (or a
      * lost response → 23505 dedup) never moves the account a second time.
@@ -88,12 +96,6 @@ export interface ParkedTransaction extends OfflineTransaction {
 
 const QUEUE_KEY = '@stashai_offline_queue';
 const DEAD_LETTER_KEY = '@stashai_offline_dead_letter';
-const CACHE_KEY = '@stashai_dashboard_cache';
-const CACHE_TIMESTAMP_KEY = '@stashai_dashboard_cache_ts';
-
-/** Maximum age of cached dashboard data (4 hours) */
-const CACHE_MAX_AGE_MS = 4 * 60 * 60 * 1000;
-
 /**
  * Transient failures get this many tries before the row is parked. A genuinely
  * offline device never burns an attempt — flushQueue only runs when NetInfo
@@ -347,6 +349,31 @@ async function recordAttempt(
 }
 
 /**
+ * The currency a bank account holds its balance in (bank_accounts.currency): the scale of
+ * its balance_minor. ok:false when it cannot be read (error, thrown, or no such row), so
+ * the caller never settles at a guessed scale. A readable account with no currency is
+ * ok with null, which toAccountMinor scales x100 like every call site always did.
+ */
+async function readAccountCurrency(
+    supabase: any,
+    accountId: string,
+): Promise<{ ok: true; currency: string | null } | { ok: false; message: string }> {
+    const unreadable = (detail: string) => ({ ok: false as const, message: `Could not read the account currency (${detail})` });
+    try {
+        const { data, error } = await supabase
+            .from('bank_accounts')
+            .select('currency')
+            .eq('id', accountId)
+            .maybeSingle();
+        if (error) return unreadable(error.message ?? 'read failed');
+        if (!data) return unreadable('account not found');
+        return { ok: true, currency: typeof data.currency === 'string' && data.currency.trim() ? data.currency : null };
+    } catch (err) {
+        return unreadable(err instanceof Error ? err.message : String(err));
+    }
+}
+
+/**
  * Move a queued row's amount on its bank account, mirroring what the live save
  * path does right after the insert: expenses debit via
  * apply_transaction_to_account, income credits via add_income_to_account.
@@ -362,7 +389,22 @@ async function settleBankAccount(
     where: string,
 ): Promise<{ code?: string; message: string } | null> {
     if (!txn.bank_account_id || type === 'transfer' || txn.settled) return null;
-    const amountMinor = Math.round(Math.abs(Number(txn.amount)) * 100);
+    const major = Math.abs(Number(txn.amount));
+    if (!(major > 0)) return null;
+    // The scale is the ACCOUNT's currency. A row queued before `account_currency` existed has
+    // none, and must not be settled at a guessed x100 (an OMR account would drift by 10x for
+    // good): ask the account. If that read fails the row stays queued and is retried (no
+    // balance moves); the insert is already on the server and the retry lands on the dedup path.
+    let accountCurrency = txn.account_currency;
+    if (!accountCurrency) {
+        const found = await readAccountCurrency(supabase, txn.bank_account_id);
+        if (!found.ok) {
+            console.warn(`[OfflineQueue] account currency unreadable (${where}):`, txn.localId, found.message);
+            return { message: found.message };
+        }
+        accountCurrency = found.currency;
+    }
+    const amountMinor = toAccountMinor(major, accountCurrency);
     if (!(amountMinor > 0)) return null;
     const rpc = type === 'expense' ? 'apply_transaction_to_account' : 'add_income_to_account';
     let error: { code?: string; message?: string } | null = null;
@@ -686,37 +728,7 @@ export async function flushQueueSafe(
 }
 
 // ─── Dashboard Cache ─────────────────────────────────────────────────────────
-
-/** Save dashboard data to local cache */
-export async function cacheDashboardData(data: any): Promise<void> {
-    try {
-        await AsyncStorage.setItem(CACHE_KEY, JSON.stringify(data));
-        await AsyncStorage.setItem(CACHE_TIMESTAMP_KEY, Date.now().toString());
-    } catch {
-        // Non-critical — silently fail
-    }
-}
-
-/** Load cached dashboard data. Returns null if cache is stale or empty. */
-export async function getCachedDashboardData(): Promise<any | null> {
-    try {
-        const [raw, ts] = await Promise.all([
-            AsyncStorage.getItem(CACHE_KEY),
-            AsyncStorage.getItem(CACHE_TIMESTAMP_KEY),
-        ]);
-
-        if (!raw || !ts) return null;
-
-        const age = Date.now() - Number(ts);
-        if (age > CACHE_MAX_AGE_MS) return null;
-
-        return JSON.parse(raw);
-    } catch {
-        return null;
-    }
-}
-
-/** Clear the dashboard cache */
-export async function clearDashboardCache(): Promise<void> {
-    await AsyncStorage.multiRemove([CACHE_KEY, CACHE_TIMESTAMP_KEY]);
-}
+// Lives in lib/dashboardCache.ts (light, so AuthContext can clear it on sign-out);
+// re-exported here so existing imports keep working. The cache is per OWNER:
+// getCachedDashboardData(userId) only ever returns that user's own snapshot.
+export { cacheDashboardData, clearDashboardCache, getCachedDashboardData } from './dashboardCache';

@@ -108,9 +108,9 @@ export const SettleUpSheet = forwardRef<SettleUpSheetRef, Props>(function Settle
     const typedAmount = useMemo(() => {
         const trimmed = amountText.trim();
         if (!trimmed) return null;
-        const n = parseMoneyInput(trimmed);
+        const n = parseMoneyInput(trimmed, currency);
         return Number.isFinite(n) ? n : NaN;
-    }, [amountText]);
+    }, [amountText, currency]);
 
     const amountInvalid = typedAmount !== null && (Number.isNaN(typedAmount) || typedAmount <= 0);
     // Clamp for display only — the server clamps authoritatively.

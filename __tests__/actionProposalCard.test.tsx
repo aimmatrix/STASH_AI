@@ -12,8 +12,14 @@ jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
  * finishes only what is missing), a category budget (canonicalised, upserted
  * on user_id + category_name), and delete / edit of one transaction (scoped to
  * id AND user_id, and refused when the row no longer matches the card).
+ *
+ * plan_day: the card prices the plan from a FRESH engine result (lib/planDayCard.ts
+ * loadPlanDayCheck, stubbed here with hand-built checks so the numbers are exact),
+ * writes through lib/spendPlanStore.planBigDay once, and offers "Plan {max}" when
+ * the ask is over the room.
  */
 import React from 'react';
+import { Dimensions, StyleSheet } from 'react-native';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 
 const mockInsert = jest.fn();
@@ -136,10 +142,39 @@ jest.mock('expo-haptics', () => ({
     NotificationFeedbackType: { Success: 'success' },
 }));
 
+// The plan_day card reaches the engine through lib/spendPlans -> lib/safeToSpend,
+// whose pay-cycle helpers import the calendar module (same stub as the engine tests).
+jest.mock('expo-calendar', () => ({
+    requestCalendarPermissionsAsync: jest.fn(),
+    getCalendarsAsync: jest.fn(),
+    getEventsAsync: jest.fn(),
+    EntityTypes: { EVENT: 'event' },
+}));
+const mockPlanBigDay = jest.fn();
+jest.mock('../lib/spendPlanStore', () => ({
+    planBigDay: (...a: unknown[]) => mockPlanBigDay(...a),
+}));
+const mockRequestPlanDaySheet = jest.fn();
+jest.mock('../lib/planDaySheetEvents', () => ({
+    requestPlanDaySheet: (...a: unknown[]) => mockRequestPlanDaySheet(...a),
+}));
+// Only the IO half is stubbed: planDayView / samePlanDayView stay REAL, so the card
+// shows what previewPlannedDay really says for the check below.
+const mockLoadPlanDayCheck = jest.fn();
+jest.mock('../lib/planDayCard', () => ({
+    ...jest.requireActual('../lib/planDayCard'),
+    loadPlanDayCheck: (...a: unknown[]) => mockLoadPlanDayCheck(...a),
+}));
+
 import ActionProposalCard from '../components/chat/ActionProposalCard';
 import type { ActionProposal } from '../lib/api/geminiWrapper';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { __resetAppliedProposalsForTests } from '../lib/appliedProposals';
+import { __resetAppliedProposalsForTests, appliedProposalKey, markProposalApplied } from '../lib/appliedProposals';
+import { formatIsolatedAmount } from '../lib/currencyBidi';
+import { formatMoneyAnyCurrency } from '../constants/Currencies';
+import { pickedDateLabel } from '../lib/planCopy';
+import { dayKeyFromNumber, localDayNumber } from '../utils/calendarDays';
+import type { PlanDayCheck } from '../lib/planDayCard';
 
 const GOALS = [{ id: 'goal-1', name: 'Holiday' }];
 
@@ -461,6 +496,15 @@ describe('Atlas plan actions', () => {
         fireEvent.press(ui.getByLabelText('Confirm'));
         await waitFor(() => expect(ui.getByText('Goal created.')).toBeTruthy());
         expect(mockPlanAction).toHaveBeenCalledWith('atlas_apply_plan_action', { p_reference: 'msg-1', p_action: proposal, p_currency: 'GBP' });
+    });
+    it('creates a goal without any client-side write: priority is set inside the RPC', async () => {
+        mockPlanAction.mockResolvedValue({ data: { id: 'goal-9' }, error: null });
+        const ui = setup({ kind: 'create_goal', name: 'Gig', target_amount: 60, target_date: '2026-10-05' });
+        fireEvent.press(ui.getByLabelText('Confirm'));
+        await waitFor(() => expect(ui.getByText('Goal created.')).toBeTruthy());
+        // The supabase mock throws on any table but the ones the card is allowed
+        // to use, so a client write to `goals` would have failed this card.
+        expect(mockDashboardInvalidate).toHaveBeenCalledWith('atlas-plan-action');
     });
     it('keeps the same receipt reference on a retry after a lost response', async () => {
         mockPlanAction.mockResolvedValueOnce({ error: { message: 'Network error' } });
@@ -798,5 +842,472 @@ describe('ActionProposalCard — edit_transaction', () => {
 
         await waitFor(() => expect(ui.getByText("That didn't work. Try again.")).toBeTruthy());
         expect(ui.onCompleted).not.toHaveBeenCalled();
+    });
+});
+
+describe('ActionProposalCard — plan_day', () => {
+    // £10 a day, 14 days to payday: pool £140. Planning £30 today leaves
+    // (140 − 30) ÷ 13 = £8.46 for each of the other 13 days, and the most that
+    // can be planned is 140 − 13 × (10 ÷ 2) = £75 (no day below half its number).
+    const NOW = new Date(2026, 9, 1, 12, 0, 0);
+    const todayKey = dayKeyFromNumber(localDayNumber(NOW));
+    const dayKey = (offset: number) => dayKeyFromNumber(localDayNumber(NOW) + offset);
+    const money = (n: number) => formatIsolatedAmount('', formatMoneyAnyCurrency(n, 'GBP'));
+
+    const check = (over: Partial<PlanDayCheck> = {}): PlanDayCheck => ({
+        now: NOW,
+        supported: true,
+        unsupportedReason: null,
+        base: { allowanceWithoutPlans: 10, payCycle: { daysRemaining: 14 }, isStretchMode: false },
+        plans: [],
+        minorUnitFactor: 100,
+        homeCurrency: 'GBP',
+        ...over,
+    });
+
+    const proposal = (over: Partial<Extract<ActionProposal, { kind: 'plan_day' }>> = {}): ActionProposal => ({
+        kind: 'plan_day', date: todayKey, amount: 30, label: 'Night out', ...over,
+    });
+
+    beforeEach(() => {
+        mockLoadPlanDayCheck.mockResolvedValue(check());
+        mockPlanBigDay.mockResolvedValue({ ok: true, row: { id: 'plan-1' } });
+    });
+
+    it('shows the day, the amount, the usual number and what every other day becomes', async () => {
+        const { findByText, getByLabelText, queryByText } = setup(proposal());
+
+        expect(await findByText(`Today: ${money(30)} (usually ${money(10)})`)).toBeTruthy();
+        expect(await findByText(`Every other day until payday: ${money(110 / 13)} (13 days)`)).toBeTruthy();
+        expect(getByLabelText('Plan it')).toBeTruthy();
+        expect(getByLabelText('Change amount')).toBeTruthy();
+        expect(getByLabelText('Dismiss suggestion')).toBeTruthy();
+        // Within the limit: no limit line.
+        expect(queryByText(/The most you can plan/)).toBeNull();
+        // Loaded fresh at one `now`, for this user.
+        expect(mockLoadPlanDayCheck).toHaveBeenCalledWith('user-1');
+    });
+
+    it('says Tomorrow, or the date, for another day', async () => {
+        const tomorrow = setup(proposal({ date: dayKey(1), amount: 20 }));
+        expect(await tomorrow.findByText(/^Tomorrow: /)).toBeTruthy();
+        tomorrow.unmount();
+
+        const later = setup(proposal({ date: dayKey(3), amount: 20 }));
+        expect(await later.findByText(new RegExp(`^${pickedDateLabel(dayKey(3))}: `))).toBeTruthy();
+    });
+
+    // Simulator QA 2026-10-01: the card said "Mon, Oct 5" (the US order, from toLocaleDateString in
+    // the bare language 'en') while the plan sheet's chips and the hero said "Wed 14 Oct". One
+    // formatter (lib/planCopy.pickedDateLabel), so the card names a day the way the sheet does.
+    it('names a later day as the plan sheet does, "Mon 5 Oct", never the US "Mon, Oct 5"', async () => {
+        const ui = setup(proposal({ date: '2026-10-05', amount: 20 }));  // NOW is Thu 1 Oct: a Monday, 4 days out
+        expect(await ui.findByText(`Mon 5 Oct: ${money(20)} (usually ${money(10)})`)).toBeTruthy();
+        expect(ui.queryByText(/Oct 5/)).toBeNull();
+        // The same words as the sheet's chip for that day.
+        expect(pickedDateLabel('2026-10-05')).toBe('Mon 5 Oct');
+    });
+
+    it('counts one other day as "1 day", and drops the line when no other day is left', async () => {
+        mockLoadPlanDayCheck.mockResolvedValue(check({ base: { allowanceWithoutPlans: 10, payCycle: { daysRemaining: 2 }, isStretchMode: false } }));
+        const two = setup(proposal({ amount: 10 }));
+        expect(await two.findByText(`Every other day until payday: ${money(10)} (1 day)`)).toBeTruthy();
+        two.unmount();
+
+        // A single day left: the plan IS every day, so there is no "other days" line.
+        mockLoadPlanDayCheck.mockResolvedValue(check({ base: { allowanceWithoutPlans: 10, payCycle: { daysRemaining: 1 }, isStretchMode: false } }));
+        const one = setup(proposal({ amount: 10 }));
+        await one.findByLabelText('Plan it');
+        expect(one.queryByText(/Every other day/)).toBeNull();
+    });
+
+    it('over the limit it says so, states the plan it WILL write, and the button plans the most', async () => {
+        const ui = setup(proposal({ amount: 100 }));
+
+        expect(await ui.findByText(`The most you can plan is ${money(75)}`)).toBeTruthy();
+        // The lines are for the £75 the button writes, never the £100 that was asked.
+        expect(ui.getByText(`Today: ${money(75)} (usually ${money(10)})`)).toBeTruthy();
+        expect(ui.getByText(`Every other day until payday: ${money(5)} (13 days)`)).toBeTruthy();
+        expect(ui.getByLabelText(`Plan ${money(75)}`)).toBeTruthy();
+        expect(ui.queryByLabelText('Plan it')).toBeNull();
+
+        fireEvent.press(ui.getByLabelText(`Plan ${money(75)}`));
+
+        await waitFor(() => expect(ui.getByText('Planned.')).toBeTruthy());
+        expect(mockPlanBigDay).toHaveBeenCalledTimes(1);
+        expect(mockPlanBigDay).toHaveBeenCalledWith(expect.objectContaining({ amount: 75 }));
+    });
+
+    it('confirm writes ONE plan with the card numbers, then shows Planned and tells the screen', async () => {
+        const ui = setup(proposal());
+        await ui.findByLabelText('Plan it');
+
+        fireEvent.press(ui.getByLabelText('Plan it'));
+
+        await waitFor(() => expect(ui.getByText('Planned.')).toBeTruthy());
+        expect(mockPlanBigDay).toHaveBeenCalledTimes(1);
+        const written = mockPlanBigDay.mock.calls[0][0];
+        expect(written).toEqual({
+            day: todayKey,
+            amount: 30,
+            label: 'Night out',
+            currencyCode: 'GBP',
+            dailyAmount: expect.closeTo(110 / 13, 8),
+            normalDaily: 10,
+            source: 'atlas',
+            expectedPlan: null,
+        });
+        expect(ui.onCompleted).toHaveBeenCalledTimes(1);
+        // Planned: the card is finished, nothing left to tap.
+        expect(ui.queryByLabelText('Plan it')).toBeNull();
+        expect(ui.queryByLabelText('Change amount')).toBeNull();
+        // The numbers are re-read at the tap too, not trusted from the first draw.
+        expect(mockLoadPlanDayCheck).toHaveBeenCalledTimes(2);
+    });
+
+
+    it('a home-currency change with unchanged amounts redraws in that currency and writes only after a second tap', async () => {
+        const ui = setup(proposal());
+        await ui.findByLabelText('Plan it');
+        mockLoadPlanDayCheck.mockResolvedValue(check({ homeCurrency: 'USD' }));
+        fireEvent.press(ui.getByLabelText('Plan it'));
+        await ui.findByText('Your numbers just changed. Check the card and tap again.');
+        expect(mockPlanBigDay).not.toHaveBeenCalled();
+        const usd = formatIsolatedAmount('', formatMoneyAnyCurrency(30, 'USD'));
+        expect(ui.getByText(`Today: ${usd} (usually ${formatIsolatedAmount('', formatMoneyAnyCurrency(10, 'USD'))})`)).toBeTruthy();
+        fireEvent.press(ui.getByLabelText('Plan it'));
+        await ui.findByText('Planned.');
+        expect(mockPlanBigDay).toHaveBeenCalledWith(expect.objectContaining({ currencyCode: 'USD' }));
+    });
+
+
+    it('a same-date label edit requires another tap even when every amount is unchanged', async () => {
+        const plan = { id: 'p1', day: todayKey, updated_at: '2026-10-01T09:00:00Z' };
+        mockLoadPlanDayCheck.mockResolvedValue(check({
+            plans: [{ id: 'p1', date: todayKey, amount: 30, label: 'First label' }], planRows: [plan],
+        }));
+        const ui = setup(proposal());
+        await ui.findByLabelText('Plan it');
+        mockLoadPlanDayCheck.mockResolvedValue(check({
+            plans: [{ id: 'p1', date: todayKey, amount: 30, label: 'Changed elsewhere' }],
+            planRows: [{ ...plan, updated_at: '2026-10-01T10:00:00Z' }],
+        }));
+        fireEvent.press(ui.getByLabelText('Plan it'));
+        await ui.findByText('Your numbers just changed. Check the card and tap again.');
+        expect(mockPlanBigDay).not.toHaveBeenCalled();
+        fireEvent.press(ui.getByLabelText('Plan it'));
+        await ui.findByText('Planned.');
+        expect(mockPlanBigDay).toHaveBeenCalledWith(expect.objectContaining({
+            expectedPlan: { id: 'p1', updated_at: '2026-10-01T10:00:00Z' },
+        }));
+    });
+
+    it('prices a plan in the loaded home currency even when the chat currency prop is older', async () => {
+        mockLoadPlanDayCheck.mockResolvedValue(check({ homeCurrency: 'USD' }));
+        const ui = setup(proposal());
+        const usd = (n: number) => formatIsolatedAmount('', formatMoneyAnyCurrency(n, 'USD'));
+        expect(await ui.findByText(`Today: ${usd(30)} (usually ${usd(10)})`)).toBeTruthy();
+    });
+
+    it('two presses in the same frame write exactly once', async () => {
+        const ui = setup(proposal());
+        await ui.findByLabelText('Plan it');
+
+        const button = ui.getByLabelText('Plan it');
+        fireEvent.press(button);
+        fireEvent.press(button);
+
+        await waitFor(() => expect(ui.getByText('Planned.')).toBeTruthy());
+        expect(mockPlanBigDay).toHaveBeenCalledTimes(1);
+    });
+
+    it('a confirmed card that remounts opens as Planned, loads nothing and cannot write again', async () => {
+        markProposalApplied(appliedProposalKey('user-1', 'msg-1'));
+
+        const ui = setup(proposal());
+
+        expect(await ui.findByText('Planned.')).toBeTruthy();
+        expect(ui.queryByLabelText('Plan it')).toBeNull();
+        expect(mockLoadPlanDayCheck).not.toHaveBeenCalled();
+        expect(mockPlanBigDay).not.toHaveBeenCalled();
+    });
+
+    it('a failed write shows the retry message and keeps the button for another try', async () => {
+        mockPlanBigDay.mockResolvedValueOnce({ ok: false, error: 'rls' });
+        const ui = setup(proposal());
+        await ui.findByLabelText('Plan it');
+
+        fireEvent.press(ui.getByLabelText('Plan it'));
+
+        await waitFor(() => expect(ui.getByText("That didn't work. Try again.")).toBeTruthy());
+        expect(ui.onCompleted).not.toHaveBeenCalled();
+
+        fireEvent.press(ui.getByLabelText('Plan it'));
+        await waitFor(() => expect(ui.getByText('Planned.')).toBeTruthy());
+        expect(mockPlanBigDay).toHaveBeenCalledTimes(2);
+    });
+
+    it('refuses to write numbers the user did not see: another plan moved them between draw and tap', async () => {
+        const ui = setup(proposal());
+        await ui.findByLabelText('Plan it');
+        // Meanwhile a £40 day on Friday was planned somewhere else: every other day now reads less.
+        mockLoadPlanDayCheck.mockResolvedValue(check({ plans: [{ date: dayKey(3), amount: 40, label: null }] }));
+
+        fireEvent.press(ui.getByLabelText('Plan it'));
+
+        await waitFor(() => expect(ui.getByText('Your numbers just changed. Check the card and tap again.')).toBeTruthy());
+        expect(mockPlanBigDay).not.toHaveBeenCalled();
+        expect(ui.onCompleted).not.toHaveBeenCalled();
+        // The card now states the fresh numbers: (140 − 30 − 40) ÷ 12 = £5.83.
+        expect(ui.getByText(`Every other day until payday: ${money(70 / 12)} (12 days)`)).toBeTruthy();
+
+        // One more tap writes what it now says.
+        fireEvent.press(ui.getByLabelText('Plan it'));
+        await waitFor(() => expect(ui.getByText('Planned.')).toBeTruthy());
+        expect(mockPlanBigDay).toHaveBeenCalledTimes(1);
+        expect(mockPlanBigDay).toHaveBeenCalledWith(expect.objectContaining({ amount: 30, dailyAmount: expect.closeTo(70 / 12, 8) }));
+    });
+
+    it('another device planned the same date between the tap\'s re-read and the write (the store says "stale"): the card reloads its numbers and asks for another tap, never the generic failure', async () => {
+        const ui = setup(proposal());
+        await ui.findByLabelText('Plan it');
+        // The tap's re-read still matches the card; the store then loses the race to the other device,
+        // so the look after the refusal carries that device's £40 day on Friday.
+        mockPlanBigDay.mockResolvedValueOnce({ ok: false, error: 'stale' });
+        mockLoadPlanDayCheck
+            .mockResolvedValueOnce(check())
+            .mockResolvedValue(check({ plans: [{ date: dayKey(3), amount: 40, label: null }] }));
+
+        fireEvent.press(ui.getByLabelText('Plan it'));
+
+        await waitFor(() => expect(ui.getByText('Your numbers just changed. Check the card and tap again.')).toBeTruthy());
+        expect(ui.queryByText("That didn't work. Try again.")).toBeNull();
+        expect(mockPlanBigDay).toHaveBeenCalledTimes(1);
+        expect(ui.onCompleted).not.toHaveBeenCalled();
+        // The card now states the fresh numbers: (140 - 30 - 40) / 12 = 5.83.
+        await waitFor(() => expect(ui.getByText(`Every other day until payday: ${money(70 / 12)} (12 days)`)).toBeTruthy());
+
+        // One more tap writes what it now says.
+        fireEvent.press(ui.getByLabelText('Plan it'));
+        await waitFor(() => expect(ui.getByText('Planned.')).toBeTruthy());
+        expect(mockPlanBigDay).toHaveBeenCalledTimes(2);
+        expect(mockPlanBigDay).toHaveBeenLastCalledWith(expect.objectContaining({ amount: 30, dailyAmount: expect.closeTo(70 / 12, 8) }));
+    });
+
+    it('a day that has gone by since the card drew falls back to one plain line instead of writing', async () => {
+        const ui = setup(proposal());
+        await ui.findByLabelText('Plan it');
+        // It is now after midnight: the planned day is yesterday.
+        mockLoadPlanDayCheck.mockResolvedValue(check({ now: new Date(2026, 9, 2, 0, 5, 0) }));
+
+        fireEvent.press(ui.getByLabelText('Plan it'));
+
+        await waitFor(() => expect(ui.getByText('Plans only cover the days until payday.')).toBeTruthy());
+        expect(mockPlanBigDay).not.toHaveBeenCalled();
+        expect(ui.queryByLabelText('Plan it')).toBeNull();
+    });
+
+    it('Change amount opens the plan sheet pre-filled, and writes nothing', async () => {
+        const ui = setup(proposal());
+        await ui.findByLabelText('Plan it');
+
+        fireEvent.press(ui.getByLabelText('Change amount'));
+
+        expect(mockRequestPlanDaySheet).toHaveBeenCalledTimes(1);
+        expect(mockRequestPlanDaySheet).toHaveBeenCalledWith({ date: todayKey, amount: 30, label: 'Night out', source: 'atlas' });
+        expect(mockPlanBigDay).not.toHaveBeenCalled();
+    });
+
+    it('Change amount pre-fills the most that fits when the ask was over, and no label when Atlas gave none', async () => {
+        const ui = setup(proposal({ amount: 100, label: 'Bigger day' }));
+        await ui.findByLabelText(`Plan ${money(75)}`);
+
+        fireEvent.press(ui.getByLabelText('Change amount'));
+
+        expect(mockRequestPlanDaySheet).toHaveBeenCalledWith({ date: todayKey, amount: 75, source: 'atlas' });
+    });
+
+    it('Not now dismisses without writing', async () => {
+        const ui = setup(proposal());
+        await ui.findByLabelText('Plan it');
+
+        fireEvent.press(ui.getByLabelText('Dismiss suggestion'));
+
+        expect(ui.onDismiss).toHaveBeenCalled();
+        expect(mockPlanBigDay).not.toHaveBeenCalled();
+        expect(ui.queryByLabelText('Plan it')).toBeNull();
+    });
+
+    describe('when there is nothing to plan, one plain line and no primary button', () => {
+        it('stretch mode: plans need a payday set', async () => {
+            mockLoadPlanDayCheck.mockResolvedValue(check({ supported: false, unsupportedReason: 'stretch', base: null }));
+            const ui = setup(proposal());
+
+            expect(await ui.findByText('Plans need a payday set.')).toBeTruthy();
+            expect(ui.queryByLabelText('Plan it')).toBeNull();
+            expect(ui.queryByLabelText('Change amount')).toBeNull();
+            expect(ui.getByLabelText('Dismiss suggestion')).toBeTruthy();
+        });
+
+        it('an active runway', async () => {
+            mockLoadPlanDayCheck.mockResolvedValue(check({ supported: false, unsupportedReason: 'runway', base: null }));
+            const ui = setup(proposal());
+
+            expect(await ui.findByText("Plans aren't available while you're making your money last.")).toBeTruthy();
+            expect(ui.queryByLabelText('Plan it')).toBeNull();
+        });
+
+        it.each([
+            ['a day that has passed', -1],
+            ['payday itself', 14],
+            ['a day after payday', 20],
+        ])('%s', async (_label, offset) => {
+            const ui = setup(proposal({ date: dayKey(offset) }));
+
+            expect(await ui.findByText('Plans only cover the days until payday.')).toBeTruthy();
+            expect(ui.queryByLabelText('Plan it')).toBeNull();
+            expect(ui.queryByLabelText('Change amount')).toBeNull();
+            expect(mockPlanBigDay).not.toHaveBeenCalled();
+        });
+
+        it('every other day is already at its floor', async () => {
+            // Two £60 days already planned: nothing is left to give a third.
+            mockLoadPlanDayCheck.mockResolvedValue(check({
+                plans: [{ date: dayKey(1), amount: 65, label: null }, { date: dayKey(2), amount: 65, label: null }],
+            }));
+            const ui = setup(proposal({ date: dayKey(3), amount: 30 }));
+
+            expect(await ui.findByText("There's no room for a bigger day right now.")).toBeTruthy();
+            expect(ui.queryByLabelText('Plan it')).toBeNull();
+        });
+    });
+
+    // Simulator QA 2026-10-01 (content size accessibility-extra-extra-extra-large): the action row
+    // squeezed "Plan it" into a 75pt column, a letter to a line, while "Not now" stretched into a
+    // circle beside it. The buttons size to their labels and WRAP; at the large sizes each takes a
+    // row of its own. At ordinary sizes the row is what it always was.
+    describe('the action row at large text sizes', () => {
+        let spy: jest.SpyInstance | null = null;
+        const atFontScale = (fontScale: number) => {
+            spy = jest.spyOn(Dimensions, 'get').mockImplementation(() => ({ width: 402, height: 874, scale: 3, fontScale }));
+        };
+        afterEach(() => { spy?.mockRestore(); spy = null; });
+
+        type TestNode = { parent: TestNode | null; props: Record<string, unknown> };
+        const flat = (node: unknown) => StyleSheet.flatten((node as TestNode).props.style as object) as Record<string, unknown>;
+        const rowOf = (node: unknown): Record<string, unknown> => {
+            for (let at = (node as TestNode).parent; at; at = at.parent) {
+                const style = StyleSheet.flatten(at.props.style as object) as Record<string, unknown> | undefined;
+                if (style?.flexWrap) return style;
+            }
+            throw new Error('no wrapping action row above the button');
+        };
+
+        it.each([1, 3.1])('at font scale %s: the row wraps, and the confirm button is sized by its label (never flex: 1)', async (scale) => {
+            atFontScale(scale);
+            const ui = setup(proposal());
+            const confirm = await ui.findByLabelText('Plan it');
+            expect(rowOf(confirm)).toMatchObject({ flexDirection: 'row', flexWrap: 'wrap' });
+            const style = flat(confirm);
+            // flex: 1 is a zero basis, which never wraps: that was the letter-a-line column.
+            expect(style.flex).toBeUndefined();
+            expect(style).toMatchObject({ flexGrow: 1, flexShrink: 1, flexBasis: 'auto' });
+            // A minimum height and padding, never a fixed height: a bigger label grows the button.
+            expect(style.height).toBeUndefined();
+            expect(style.minHeight).toBe(38);
+            expect(style.paddingVertical).toBeGreaterThanOrEqual(8);
+            expect(flat(ui.getByLabelText('Dismiss suggestion')).height).toBeUndefined();
+        });
+
+        it('largest text sizes: "Not now" grows to fill the row it wraps onto, under a full-width "Plan it"', async () => {
+            atFontScale(3.1);
+            const ui = setup(proposal());
+            await ui.findByLabelText('Plan it');
+            expect(flat(ui.getByLabelText('Dismiss suggestion')).flexGrow).toBe(1);
+        });
+
+        it('ordinary text sizes: "Not now" keeps its own width beside "Plan it", as before', async () => {
+            atFontScale(1);
+            const ui = setup(proposal());
+            await ui.findByLabelText('Plan it');
+            const dismiss = flat(ui.getByLabelText('Dismiss suggestion'));
+            expect(dismiss.flexGrow).toBeUndefined();
+            expect(dismiss.flex).toBeUndefined();
+        });
+
+        it('the "Try again" of a failed read wraps the same way', async () => {
+            atFontScale(3.1);
+            mockLoadPlanDayCheck.mockRejectedValueOnce(new Error('offline'));
+            const ui = setup(proposal());
+            const retry = await ui.findByLabelText('Try again');
+            expect(flat(retry).flexGrow).toBe(1);
+            expect(flat(ui.getByLabelText('Dismiss suggestion')).flexGrow).toBe(1);
+        });
+    });
+
+    describe('while the numbers load, and when they cannot', () => {
+        it('shows no button until the numbers are there', async () => {
+            let release: (c: PlanDayCheck) => void = () => {};
+            mockLoadPlanDayCheck.mockReturnValue(new Promise<PlanDayCheck>((resolve) => { release = resolve; }));
+            const ui = setup(proposal());
+
+            expect(ui.queryByLabelText('Plan it')).toBeNull();
+            expect(ui.getByLabelText('Dismiss suggestion')).toBeTruthy();
+
+            await act(async () => { release(check()); });
+            expect(await ui.findByLabelText('Plan it')).toBeTruthy();
+        });
+
+        it('a failed read shows one retry line, never a button that plans blind, and Try again reloads', async () => {
+            mockLoadPlanDayCheck.mockRejectedValueOnce(new Error('offline'));
+            const ui = setup(proposal());
+
+            expect(await ui.findByText("That didn't work. Try again.")).toBeTruthy();
+            expect(ui.queryByLabelText('Plan it')).toBeNull();
+
+            fireEvent.press(ui.getByLabelText('Try again'));
+
+            expect(await ui.findByLabelText('Plan it')).toBeTruthy();
+            expect(ui.queryByText("That didn't work. Try again.")).toBeNull();
+            expect(mockPlanBigDay).not.toHaveBeenCalled();
+        });
+
+        it('a read that fails at the tap writes nothing and says so', async () => {
+            const ui = setup(proposal());
+            await ui.findByLabelText('Plan it');
+            mockLoadPlanDayCheck.mockRejectedValueOnce(new Error('offline'));
+
+            fireEvent.press(ui.getByLabelText('Plan it'));
+
+            await waitFor(() => expect(ui.getByText("That didn't work. Try again.")).toBeTruthy());
+            expect(mockPlanBigDay).not.toHaveBeenCalled();
+        });
+    });
+});
+
+// The older card kinds share the action row with the plan card: the same wrapping row, the same
+// label-sized confirm button, and at ordinary text sizes the layout they always had.
+describe('ActionProposalCard — the action row of the older kinds', () => {
+    let spy: jest.SpyInstance | null = null;
+    afterEach(() => { spy?.mockRestore(); spy = null; });
+    type TestNode = { parent: TestNode | null; props: Record<string, unknown> };
+    const flat = (node: unknown) => StyleSheet.flatten((node as TestNode).props.style as object) as Record<string, unknown>;
+    const logProposal: ActionProposal = { kind: 'log_transaction', description: 'Coffee at Pret', amount: 4.5, category: 'Food', type: 'expense' };
+
+    it.each([
+        ['ordinary size', 1, undefined],
+        ['the largest accessibility size', 3.1, 1],
+    ])('a log card at %s: Confirm sizes to its label and wraps; "Not now" grows only when the text is huge', (_name, scale, dismissGrow) => {
+        spy = jest.spyOn(Dimensions, 'get').mockImplementation(() => ({ width: 402, height: 874, scale: 3, fontScale: scale }));
+        const ui = setup(logProposal);
+        expect(flat(ui.getByLabelText('Confirm'))).toMatchObject({ flexGrow: 1, flexShrink: 1, flexBasis: 'auto', minHeight: 38 });
+        expect(flat(ui.getByLabelText('Confirm')).flex).toBeUndefined();
+        expect(flat(ui.getByLabelText('Dismiss suggestion')).flexGrow).toBe(dismissGrow);
+        let row: Record<string, unknown> | null = null;
+        for (let at = (ui.getByLabelText('Confirm') as unknown as TestNode).parent; at && !row; at = at.parent) {
+            const style = StyleSheet.flatten(at.props.style as object) as Record<string, unknown> | undefined;
+            if (style?.flexWrap) row = style;
+        }
+        expect(row).toMatchObject({ flexDirection: 'row', flexWrap: 'wrap', gap: 8 });
     });
 });

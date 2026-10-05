@@ -13,6 +13,8 @@ import { Analytics, type ProPlan } from '../lib/analytics';
 import { scheduleTrialEndingReminder } from '../lib/notificationService';
 import { LEGAL_URLS } from '../constants/Legal';
 import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
+import { isolateName } from '../lib/currencyBidi';
+import { firstChargePrice, paidFirstMonthIntro } from '../lib/introOffer';
 import { accent, border, control, radius, surface, text } from '../constants/designTokens';
 import { emitProWelcome } from '../lib/proWelcome';
 import { eligibleTrialProducts, freeTrialDays } from '../lib/trialEligibility';
@@ -51,6 +53,17 @@ function discountedFirstPeriod(option: SubscriptionOption | null): { first: stri
     if (!intro || !full || !(intro.price.amountMicros > 0)) return null;
     if (intro.price.amountMicros === full.price.amountMicros) return null;
     return { first: intro.price.formatted, renewal: full.price.formatted };
+}
+
+/**
+ * The paid first month on the monthly plan ("£3.99 for the first month, then
+ * £6.99 a month"), read from the store product for a confirmed-eligible user.
+ * Same shape as discountedFirstPeriod so the plan row, button and terms line
+ * treat both alike. Prices are bidi-isolated for right-to-left languages.
+ */
+function paidIntroDiscount(pkg: PurchasesPackage, eligible: Set<string>): { first: string; renewal: string } | null {
+    const intro = paidFirstMonthIntro(pkg, eligible);
+    return intro ? { first: isolateName(intro.introPriceString), renewal: isolateName(intro.regularPriceString) } : null;
 }
 
 /**
@@ -395,14 +408,17 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                 const trialEnd = result.trialEndsAt ? Date.parse(result.trialEndsAt) : NaN;
                 const purchasedTrialDays = result.isTrial && Number.isFinite(trialEnd) && trialEnd > Date.now()
                     ? Math.ceil((trialEnd - Date.now()) / 86400000) : undefined;
+                const paidIntro = result.isPaidIntro === true;
                 Analytics.subscriptionStarted({
                     product_id: activePkg.product.identifier,
-                    price: activePkg.product.price,
+                    // The first charge, not the regular price: £3.99 when the store started this on the paid first month.
+                    price: firstChargePrice(activePkg, paidIntro),
                     currency: activePkg.product.currencyCode,
                     arm,
                     trigger,
                     trial_length: purchasedTrialDays,
                     plan,
+                    paid_intro: paidIntro,
                 });
                 // A non-consumable can never carry an introPrice, so the guard
                 // below already excludes Lifetime — it is spelled out anyway so
@@ -473,7 +489,12 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
     const selectedStudentOption = selectedPkg && studentPricing ? playStudentOption(selectedPkg) : null;
     const trialDays = isLifetimeSelected ? null : freeTrialDays(selectedPkg, trialEligible, selectedStudentOption);
     const isAndroid = Platform.OS === 'android';
-    const selectedDiscount = discountedFirstPeriod(selectedStudentOption);
+    // Paid first month on the plain monthly plan, read from the store product
+    // and only for a confirmed-eligible user. Never Student or Lifetime, never
+    // yearly, and never when a Play student offer is what the button buys.
+    const selectedPaidIntro = selectedPkg && isMonthly && !selectedStudentOption && !isStudentPackage(selectedPkg)
+        ? paidIntroDiscount(selectedPkg, trialEligible) : null;
+    const selectedDiscount = discountedFirstPeriod(selectedStudentOption) ?? selectedPaidIntro;
     // The price that renews. The disclosure and the deal line quote it, never
     // a one-off first-period discount.
     const selectedPrice = selectedPkg ? selectedDiscount?.renewal ?? selectedPkg.product.priceString : null;
@@ -491,6 +512,8 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                 ? translateUiString('Get Stash Pro')
                 : trialDays
                     ? fillTokens(translateUiString('Start {days}-day free trial'), { '{days}': days })
+                    : selectedPaidIntro
+                        ? fillTokens(translateUiString('Start for {price}'), { '{price}': selectedPaidIntro.first })
                     : selectedDiscount
                         ? translateUiString('Get the Student Plan')
                         : fillTokens(
@@ -623,8 +646,9 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                                 {[...individualPackages].sort((a, b) => planRank(a) - planRank(b)).map((p) => {
                                     const isAnnual = isAnnualPeriod(p);
                                     const studentOption = studentPricing ? playStudentOption(p) : null;
-                                    const discount = discountedFirstPeriod(studentOption);
                                     const isStudent = isStudentPackage(p) || !!studentOption;
+                                    const discount = discountedFirstPeriod(studentOption)
+                                        ?? (!isStudent && !isAnnual && !isLifetimePackage(p) ? paidIntroDiscount(p, trialEligible) : null);
                                     const isLifetime = isLifetimePackage(p);
                                     const isSelected = selectedPkg?.product.identifier === p.product.identifier;
                                     const badge = isLifetime
@@ -739,7 +763,12 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                                 </Text>
                                 {selectedPrice ? (
                                     <Text style={styles.disclosurePrice}>
-                                        {trialDays
+                                        {selectedPaidIntro
+                                            ? fillTokens(
+                                                translateUiString('{intro} for the first month, then {price} per month'),
+                                                { '{intro}': selectedPaidIntro.first, '{price}': selectedPaidIntro.renewal },
+                                            )
+                                            : trialDays
                                             ? fillTokens(
                                                 translateUiString(isMonthly
                                                     ? '{price} per month after {days}-day free trial'
@@ -793,11 +822,11 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                                 <Text style={styles.legalLink}>{translateUiString('Restore purchase')}</Text>
                             </Pressable>
                             <Text style={styles.legalDot}>·</Text>
-                            <Pressable ph-label="paywall.terms" onPress={() => Linking.openURL(LEGAL_URLS.terms)} hitSlop={8} accessibilityRole="link">
+                            <Pressable ph-label="paywall.terms" onPress={() => Linking.openURL(LEGAL_URLS.terms).catch(() => {})} hitSlop={8} accessibilityRole="link">
                                 <Text style={styles.legalLink}>{translateUiString('Terms')}</Text>
                             </Pressable>
                             <Text style={styles.legalDot}>·</Text>
-                            <Pressable ph-label="paywall.privacy" onPress={() => Linking.openURL(LEGAL_URLS.privacy)} hitSlop={8} accessibilityRole="link">
+                            <Pressable ph-label="paywall.privacy" onPress={() => Linking.openURL(LEGAL_URLS.privacy).catch(() => {})} hitSlop={8} accessibilityRole="link">
                                 <Text style={styles.legalLink}>{translateUiString('Privacy')}</Text>
                             </Pressable>
                         </View>

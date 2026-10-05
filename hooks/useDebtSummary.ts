@@ -53,7 +53,7 @@ export function useDebtSummary(homeCurrency: string): UseDebtSummaryResult {
                     .eq('category', 'Debt Payment'),
                 supabase
                     .from('bank_accounts')
-                    .select('account_type, balance_minor, currency, overdraft_minor, apr')
+                    .select('id, account_name, account_type, balance_minor, currency, overdraft_minor, apr')
                     .eq('user_id', user.id)
                     .eq('is_hidden', false),
             ]);
@@ -111,6 +111,8 @@ export function useDebtSummary(homeCurrency: string): UseDebtSummaryResult {
             // credit balance, and SAVINGS accounts have no overdraft facility.
             const overdraftCost: OverdraftCostSummary | null = summarizeOverdrafts(
                 ((banks.data ?? []) as Array<{
+                    id: string;
+                    account_name: string | null;
                     account_type: string | null;
                     balance_minor: number | null;
                     currency: string | null;
@@ -119,6 +121,9 @@ export function useDebtSummary(homeCurrency: string): UseDebtSummaryResult {
                 }>)
                     .filter(a => a.account_type === 'TRANSACTION')
                     .map(a => ({
+                        // id + name let the overdraft tile open the account that owns it.
+                        id: a.id,
+                        name: a.account_name,
                         balance_minor: Number(a.balance_minor) || 0,
                         overdraft_minor: a.overdraft_minor == null ? null : Number(a.overdraft_minor),
                         apr: a.apr == null ? null : Number(a.apr),

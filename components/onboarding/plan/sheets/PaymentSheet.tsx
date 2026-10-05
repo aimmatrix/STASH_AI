@@ -44,6 +44,8 @@ export interface PaymentSheetProps {
     visible: boolean;
     onClose: () => void;
     currencySymbol: string;
+    /** ISO code of `currencySymbol`; lets a 3-decimal currency (OMR) parse "1,234" correctly. */
+    currencyCode?: string;
     /** YYYY-MM-DD. */
     today: string;
     /** The plan's end date — anything after it is kept but not counted. */
@@ -59,6 +61,7 @@ export function PaymentSheet({
     visible,
     onClose,
     currencySymbol,
+    currencyCode,
     today,
     endDate,
     endShort,
@@ -76,13 +79,14 @@ export function PaymentSheet({
         if (!visible) return;
         setKind(editing?.kind ?? 'rent');
         setName(editing?.name ?? '');
-        setAmount(editing ? String(editing.amount) : '');
+        // A swipe-variant line that still needs its amount arrives as 0.
+        setAmount(editing && editing.amount > 0 ? String(editing.amount) : '');
         setDue(editing?.due ?? null);
         setTried(false);
         setCursor(monthOf(editing?.due ?? today));
     }, [visible, editing, today]);
 
-    const parsedAmount = parseMoneyInput(amount);
+    const parsedAmount = parseMoneyInput(amount, currencyCode);
     const nameMissing = !name.trim() || name.trim().length > 120;
     const amountMissing = !Number.isFinite(parsedAmount) || parsedAmount <= 0 || parsedAmount > 10000000;
     const dueMissing = !due;

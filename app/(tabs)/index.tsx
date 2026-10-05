@@ -1,6 +1,6 @@
 import { ShoppingListsCard } from '../../components/ShoppingListsCard';
 import { requestBalanceCheckInOpen } from '../../lib/balanceCheckInEvents';
-import { syncLoggingReminderOnHome } from '../../lib/loggingReminder';
+import { enableReminderFromPrompt, syncLoggingReminderOnHome } from '../../lib/loggingReminder';
 import { isGoalPastDue } from '../../lib/goalDeadlines';
 import type { RunwayState } from '../../lib/runway';
 import { withDeadline } from '../../lib/withDeadline';
@@ -12,11 +12,10 @@ import { useRouter, type Href } from 'expo-router';
 import { pushSolonCall } from '@/lib/solonCallRoute';
 import { AlertCircle, AlertTriangle, ChevronRight, Coins, CreditCard, FileText, Info, Lock, Pencil, Plus, ScanLine, SlidersHorizontal, Star, Target, Timer, TrendingUp, Upload, Wallet, WifiOff, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, AppState, DeviceEventEmitter, InteractionManager, Modal, RefreshControl, ScrollView, StyleSheet, type GestureResponderEvent, View } from 'react-native';
+import { AccessibilityInfo, Alert, AppState, DeviceEventEmitter, InteractionManager, Modal, RefreshControl, ScrollView, StyleSheet, type GestureResponderEvent, View } from 'react-native';
 // Reanimated drives the edit-mode widget layout/exit transitions per the idiom
 // already used in app/solon-call.tsx.
 import { useSharedValue } from 'react-native-reanimated';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Text } from '../../components/Text';
 import { Pressable, Pressable as StashPressable } from '../../components/Pressable';
 import { ScreenOverlay } from '../../components/ScreenOverlay';
@@ -54,7 +53,6 @@ import { HabitChangeCard } from '../../components/HabitChangeCard';
 import { RecalibrateCard } from '../../components/RecalibrateCard';
 import { MoneyProfileTile } from '../../components/MoneyProfileTile';
 import { BudgetRebalanceCard } from '../../components/BudgetRebalanceCard';
-import ReviewTransactionsBtn from '../../components/ReviewTransactionsBtn';
 import { SolonFlagsCard } from '../../components/SolonFlagsCard';
 import type { SolonTapPayload } from '../../components/SolonFlagsCard';
 import { SolonMethodSheet } from '../../components/SolonMethodSheet';
@@ -74,9 +72,12 @@ import { SubscriptionConfirmModal } from '../../components/SubscriptionConfirmMo
 import { ProPaywallModal } from '../../components/ProPaywallModal';
 import { SubscriptionBilledModal } from '../../components/SubscriptionBilledModal';
 import { SubscriptionToast } from '../../components/SubscriptionToast';
-import SwipeQueue from '../../components/SwipeQueue';
 import { dashboardTutorialSeenKey } from '../../lib/dashboardFirstVisit';
 import { PENDING_CHALLENGE_INVITE_KEY } from '../join-challenge/[code]';
+import { guardWebAuditOpen, runDashboardHandoff } from '../../lib/dashboardHandoff';
+import { consumePendingWebAudit } from '../../lib/webAudit';
+import { openWebAuditInMoneyScan } from '../../lib/webAuditNavigation';
+import { PENDING_SPLIT_INVITE_KEY } from '../join-split/[code]';
 import GetMoneyCard from '../../components/GetMoneyCard';
 import IncomeModeCatchUpCard from '../../components/IncomeModeCatchUpCard';
 import RunwayWidget from '../../components/RunwayWidget';
@@ -84,12 +85,16 @@ import HomeWidgetNudge, { HomeWidgetHowToSheet } from '../../components/HomeWidg
 import { isFeatureInNav } from '../../lib/featureGates';
 import { FirstWinsCard } from '../../components/FirstWinsCard';
 import { PmfSurveyModal, type PmfSurveyResult } from '../../components/PmfSurveyModal';
-import { translateUiString } from '../../lib/i18n/translationStore';
+import { getActiveTranslationLanguage, translateUiString } from '../../lib/i18n/translationStore';
 import { useTranslation } from '../../context/LanguageContext';
 import { useIncomeMode } from '../../hooks/useIncomeMode';
 import { effectiveIncomeMode } from '../../lib/incomeMode';
 import { FeatureTourModal, type FeatureTourCloseReason, type TourSlide } from '../../components/FeatureTourModal';
 import { BankNameSheet } from '../../components/BankNameSheet';
+import { SafeToSpendWhySheet } from '../../components/SafeToSpendWhySheet';
+import { planPagerPages, resolveHeroFigure, runwayZeroState } from '../../lib/heroFigure';
+import { resolveGoalHoldTotal } from '../../lib/heroGoalHold';
+import { setWidgetHeroOverride, widgetHeroOverrideFor } from '../../lib/widgetSnapshot';
 import { buildWhatsStashDoesDeck, buildWhatsStashDoesSlides } from '../../lib/whatsStashDoesSlides';
 import { CreditCardDashboardCard } from '../../components/CreditCardDashboardCard';
 import HomeSkeleton from '../../components/skeletons/HomeSkeleton';
@@ -101,11 +106,18 @@ import { DebtPaidCelebration } from '../../components/DebtPaidCelebration';
 import { SplitBillCard } from '../../components/SplitBillCard';
 import { SolonImpulseModal } from '../../components/SolonImpulseModal';
 import { requestQuickExpenseOpen } from '../../lib/quickExpenseEvents';
+import { setQuickExpensePrefill } from '../../lib/quickExpensePrefill';
+import { heroPlanLine, type HeroPlanLine } from '../../lib/heroPlanLine';
+import { requestPlanDaySheet } from '../../lib/planDaySheetEvents';
+import { requestComebackSheet } from '../../lib/comebackSheetEvents';
+import { markDone as markSpendPlanDone } from '../../lib/spendPlanStore';
 import { DASHBOARD_INVALIDATE_EVENT } from '../../lib/offlineEvents';
 import type { LogSheetEntry } from '../../lib/analytics';
 import { RoastMeModal } from '../../components/RoastMeModal';
 import { CoachStylePrompt } from '../../components/CoachStylePrompt';
 import { PlanHomeSection } from '../../components/plan/PlanHomeSection';
+import { PlanHomeRow, PlanHomeDateSheet } from '../../components/plan/PlanHomeRow';
+import { usePlanWeek } from '../../hooks/usePlanWeek';
 import { readPlanHome } from '../../lib/plan/planHome';
 import { coachStylePromptSeenKey, type CoachIntensityChoice } from '../../lib/coachIntensity';
 import { loadCoachIntensity, useCoachIntensity } from '../../hooks/useCoachIntensity';
@@ -130,10 +142,10 @@ import { currencyMinorUnitFactor, formatMoney, getReviewCurrencyCode, SUPPORTED_
 import { useAuth } from '../../context/AuthContext';
 import { useCurrency } from '../../context/CurrencyContext';
 import { useActivityFeed } from '../../hooks/useActivityFeed';
-import { useDashboardData, DASHBOARD_FRESHNESS_MS } from '../../hooks/useDashboardData';
+import { useDashboardData, isDashboardFresh } from '../../hooks/useDashboardData';
 import { useGoals } from '../../hooks/useGoals';
 import { AddSavingsBottomSheet, AddSavingsBottomSheetRef } from '../../components/AddSavingsBottomSheet';
-import { compareGoalsByPriority, pickSpareMoneyGoal, type GoalPriority } from '../../lib/goalPriority';
+import { compareGoalsForDisplay } from '../../lib/goalPriority';
 import { useUserRegion } from '../../hooks/useUserRegion';
 import { BillingResult, processSubscriptionBilling } from '../../lib/subscriptionBilling';
 import { DetectedSubscription, detectRecurringPayments } from '../../lib/subscriptionDetector';
@@ -144,7 +156,6 @@ import {
   requestPermissionsInteractively,
   rescheduleSavedIncomeNotification,
   scheduleDailyCheckInReminder,
-  scheduleReviewQueueReminder,
 } from '../../lib/notificationService';
 import { scheduleAllSubscriptionReminders } from '../../lib/subscriptionNotifications';
 import { scheduleAllObligationReminders } from '../../lib/obligationNotifications';
@@ -154,7 +165,6 @@ import { clearSampleSubscriptionsIfReal } from '../../lib/onboardingSeed';
 import { useNetwork } from '../../context/NetworkContext';
 import { useProStatus } from '../../context/ProStatusContext';
 import { supabase } from '../../lib/supabase';
-import { fetchReviewQueueCount } from '../../lib/reviewQueue';
 import { getFunctionsErrorInfo } from '../../lib/functionsErrorInfo';
 import { Analytics, track } from '../../lib/analytics';
 import { getLoggingStreak } from '../../lib/loggingStreak';
@@ -363,12 +373,6 @@ export default function DashboardScreen() {
   const { isOnline } = useNetwork();
   const debtSheetRef = useRef<BottomSheet>(null);
   const [runwaySnapshot, setRunwaySnapshot] = useState<{ userId: string; state: RunwayState | null; error: string | null; loading: boolean } | null>(null);
-  // True once PlanHomeSection is drawing its own headline number, so the
-  // runway hero can stand down instead of showing a second one.
-  const [planHomeReady, setPlanHomeReady] = useState(false);
-  // A plan student who has not checked in today: "Update balance" on the week
-  // card is the one primary action, so the Add expense button waits (plan S4).
-  const [planCheckInDue, setPlanCheckInDue] = useState(false);
   const [solonImpulseVisible, setSolonImpulseVisible] = useState(false);
   const aiWhisperRef = useRef<AIWhisperRef>(null);
   const router = useRouter();
@@ -434,7 +438,15 @@ export default function DashboardScreen() {
   // tourVisibleRef/whatsNewVisibleRef so the survey never stacks on another modal.
   const [pmfVisible, setPmfVisible] = useState(false);
   const pmfVisibleRef = useRef(false);
-  const { user } = useAuth();
+  const { user, hasCompletedOnboarding } = useAuth();
+  // The plan reloads when the dashboard data OR the income mode changes: a student
+  // who later adds a salary flips income_mode off 'irregular' without `data` moving.
+  // Memoised, because the hook treats the token as an effect dependency.
+  const planRefreshToken = useMemo(() => ({ data, incomeMode }), [data, incomeMode]);
+  const plan = usePlanWeek(user?.id, planRefreshToken);
+  const [planDateOpen, setPlanDateOpen] = useState(false);
+  const planDateOpenRef = useRef(false);
+  useEffect(() => { planDateOpenRef.current = false; setPlanDateOpen(false); }, [user?.id]);
   const { level: coachLevel, saving: coachSaving, setLevel: setCoachLevel } = useCoachIntensity(user?.id);
   // Quiet first days (D5): accounts under 72h get no tours, roast, coach-style,
   // auto weekly recap, bank-name sheet, shake prompt, giveaway or dashboard
@@ -500,8 +512,6 @@ export default function DashboardScreen() {
   dataRef.current = data;
   const [billingResult, setBillingResult] = useState<BillingResult | null>(null);
   const [billedModalVisible, setBilledModalVisible] = useState(false);
-  const [showSwipeQueue, setShowSwipeQueue] = useState(false);
-  const [pendingReviewCount, setPendingReviewCount] = useState(0);
   const [importModalVisible, setImportModalVisible] = useState(false);
   const [cardAlerts, setCardAlerts] = useState<CardAlert[]>([]);
   const [cashflowSummary, setCashflowSummary] = useState<CashflowSummary | null>(null);
@@ -692,28 +702,66 @@ export default function DashboardScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
 
-  // Redeem a challenge invite that arrived by deep link before the user was
-  // signed in (app/_layout.tsx stashes it). A cold install → signup → land in
-  // the challenge is the invited-friend growth path, and the auth redirect in
-  // the middle of it is what loses the code without this. Fire-and-forget: the
-  // key is cleared before navigating, so a failed route never traps the user in
-  // a redirect loop on every dashboard mount.
-  useEffect(() => {
-    if (!user?.id) return;
+  // Open what was handed to this account while it was signed out, ONE thing at a
+  // time (lib/dashboardHandoff.ts): a split invite, then a challenge invite (both
+  // stashed by app/_layout.tsx), then a website money check (stashai.co.uk: the
+  // link was tapped signed out, the code was typed at sign-up, or a login/
+  // onboarding has just finished). Three effects racing used to push Money Scan
+  // over a join screen after the invite key was already erased. Now an invite
+  // key is never removed here: it stays until its own join screen has handled
+  // it, and each invite is offered once per session, so backing out of one (or
+  // declining it) lets the next destination open the next time Home is focused.
+  // Gated on an ONBOARDED real account, because this screen can mount for a
+  // moment before the auth guard sends a half-onboarded user back to onboarding,
+  // and nothing may open over onboarding. After onboarding completes, its
+  // replace('/(tabs)') mounts this screen, so this is also "the moment
+  // onboarding is done". With nothing pending it reads three storage keys and
+  // stops; a claim already running (the /web-audit/<code> route) wins, and a
+  // code already handed to Money Scan this session is not handed over again (the
+  // pending code stays until Money Scan has loaded it), so nothing opens twice
+  // or loops when this runs again. Losing focus cancels the run: nothing starts
+  // after it. A claim is judged where it LANDS, not where it started: it opens
+  // Money Scan only if Home is focused right now for that same account
+  // (handoffLiveAccountRef), so a claim begun before a quick blur and refocus
+  // still opens, and one that lands while Home is blurred throws instead, which
+  // keeps the pending code for the next focus. Keyed on the id and the flag,
+  // never the user object.
+  const realUserId = user && user.is_anonymous !== true ? user.id : null;
+  const handoffLiveAccountRef = useRef<string | null>(null);
+  useFocusEffect(useCallback(() => {
+    if (!realUserId || hasCompletedOnboarding !== true) return;
     let cancelled = false;
-    (async () => {
-      try {
-        const code = await AsyncStorage.getItem(PENDING_CHALLENGE_INVITE_KEY);
-        if (!code) return;
-        await AsyncStorage.removeItem(PENDING_CHALLENGE_INVITE_KEY);
-        if (cancelled) return;
-        router.push(`/join-challenge/${code}` as Href);
-      } catch {
-        /* a lost invite code is a missed join, not a crash */
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [user?.id, router]);
+    handoffLiveAccountRef.current = realUserId;
+    void runDashboardHandoff({
+      userId: realUserId,
+      keys: { split: PENDING_SPLIT_INVITE_KEY, challenge: PENDING_CHALLENGE_INVITE_KEY },
+      open: {
+        split: (code) => router.push(`/join-split/${code}` as Href),
+        challenge: (code) => router.push(`/join-challenge/${code}` as Href),
+        webAudit: () => consumePendingWebAudit({
+          open: guardWebAuditOpen(
+            () => handoffLiveAccountRef.current === realUserId,
+            (audit) => openWebAuditInMoneyScan(audit, 'push'),
+          ),
+        }).then((outcome) => {
+          // A mistyped or expired code was the student's own input: say so once.
+          if (outcome.kind === 'not_found') {
+            Alert.alert(
+              translateUiString("We couldn't find that money check"),
+              translateUiString('It may have expired (they last 7 days), or the link was cut short. Run it again at stashai.co.uk.'),
+            );
+          }
+          // The outcome goes back to the handoff, which backs off a failed claim.
+          return outcome;
+        }),
+      },
+      isCancelled: () => cancelled,
+    }).catch(() => { /* a missed handoff is retried the next time Home is focused */ });
+    return () => {
+      cancelled = true;
+      handoffLiveAccountRef.current = null;
+    };
+  }, [realUserId, hasCompletedOnboarding, router]));
 
   // Cold-start hydration — render last-known cashflow/net-worth from
   // AsyncStorage immediately (if within 24h) so a fresh app launch doesn't
@@ -800,7 +848,9 @@ export default function DashboardScreen() {
     giveawayCardVisible,
     coachPromptVisible,
     notifPromptPending,
+    planDateSheetVisible: planDateOpen,
   }), [
+    planDateOpen,
     paywallVisible,
     notifPromptVisible,
     notifPromptPending,
@@ -820,6 +870,7 @@ export default function DashboardScreen() {
   const getCurrentDashboardModalState = useCallback(
     (): DashboardModalBlockingState => ({
       ...dashboardModalState,
+      planDateSheetVisible: planDateOpenRef.current,
       tourVisible: tourVisibleRef.current,
       whatsNewVisible: whatsNewVisibleRef.current,
       recapVisible: recapVisibleRef.current,
@@ -1267,7 +1318,7 @@ export default function DashboardScreen() {
     if (user?.id) void clearSampleSubscriptionsIfReal(user.id);
   }, [user]);
 
-  const handleNotifEnable = useCallback(async () => {
+  const handleNotifEnable = useCallback(async (time?: { hour: number; minute: number }) => {
     setNotifPromptVisible(false);
     try { track('notif_preprompt_action', { action: 'enable' }); } catch { /* best-effort */ }
     await recordPrepromptShown();
@@ -1282,6 +1333,11 @@ export default function DashboardScreen() {
     if (canDeliver(state)) {
       registerPushToken(user.id).catch(() => {});
       rescheduleSavedIncomeNotification(user.id).catch(() => {});
+      // The prompt's button said "Remind me at …": make that true, even for an
+      // account past its first days (the daily reminder is otherwise never created there).
+      // Not awaited: the helper stores the preference first and never throws, and
+      // its scheduling must not delay the profile sync below.
+      void enableReminderFromPrompt(user.id, time);
     }
     void syncNotificationStateToProfile(user.id);
   }, [user?.id]);
@@ -1463,31 +1519,16 @@ export default function DashboardScreen() {
   }, [closeRoastPrompt, router]);
 
   const isDashboardStale = useCallback(() => {
-    const ts = lastFetchedAtRef.current;
-    return ts == null || Date.now() - ts >= DASHBOARD_FRESHNESS_MS;
+    // Same rule the hook's fetch gate uses: inside the window AND the same
+    // local day, so a focus after midnight also refetches (audit B8).
+    return !isDashboardFresh(lastFetchedAtRef.current);
   }, [lastFetchedAtRef]);
 
-  const fetchPendingReviewCount = useCallback(async () => {
-    if (!user) return;
-    const pending = await fetchReviewQueueCount(user.id);
-    setPendingReviewCount(pending);
-    // Schedule or cancel the review queue reminder based on count
-    if (pending > 0) {
-      scheduleReviewQueueReminder(pending).catch(() => {});
-    } else {
-      cancelReviewQueueReminder().catch(() => {});
-    }
-  }, [user]);
-
-  useFocusEffect(useCallback(() => {
-    if (isDashboardStale()) void fetchPendingReviewCount();
-  }, [fetchPendingReviewCount, isDashboardStale]));
-
+  // Older builds booked a 9pm "N transactions waiting for your review" local
+  // notification. The queue it points at is gone, so clear any already booked.
   useEffect(() => {
-    return subscribeTransactionChanges(() => {
-      void fetchPendingReviewCount();
-    });
-  }, [subscribeTransactionChanges, fetchPendingReviewCount]);
+    cancelReviewQueueReminder().catch(() => {});
+  }, []);
   useFocusEffect(useCallback(() => {
     if (!user?.id) return;
     // In the first days this also sets up the sign-up default reminder, for an
@@ -1781,28 +1822,14 @@ export default function DashboardScreen() {
     });
   }, [subscribeTransactionChanges]);
 
-  // The goal this dashboard surfaces.
-  //
-  // Priority decides the BAND first: a HIGH goal outranks a medium/low one even
-  // when the latter is starred, because priority is the user's statement about
-  // what matters and the star predates it. Inside the winning band the explicit
-  // "Top goal" star still wins, then the nearest deadline (pickSpareMoneyGoal),
-  // then highest progress as the final tiebreak.
+  // The goal this dashboard surfaces: the first incomplete, not-yet-past goal in
+  // the app's one display order (compareGoalsForDisplay — priority band, nearest
+  // date, then the "Top goal" star), so it is always the goal at the top of the
+  // Goals list.
   const topGoal = useMemo(() => {
     const incompleteGoals = goals.filter(g => g.percentage < 100 && !isGoalPastDue(g));
     if (incompleteGoals.length === 0) return null;
-
-    const bestBand = incompleteGoals.reduce<GoalPriority>(
-      (best, g) => (compareGoalsByPriority(g.priority, best) < 0 ? g.priority : best),
-      'low',
-    );
-    const band = incompleteGoals.filter(g => g.priority === bestBand);
-
-    const markedTopGoal = band.find(g => g.is_top_goal);
-    if (markedTopGoal) return markedTopGoal;
-
-    return pickSpareMoneyGoal(band)
-      ?? [...band].sort((a, b) => b.percentage - a.percentage)[0];
+    return [...incompleteGoals].sort((a, b) => compareGoalsForDisplay(a, b))[0];
   }, [goals]);
 
   // Refresh data when screen comes into focus (skip when dashboard data is fresh)
@@ -1913,7 +1940,6 @@ export default function DashboardScreen() {
     });
   }, []);
   const handleOpenBottomSheet = useCallback(() => openLogSheet('home'), [openLogSheet]);
-  const handlePlanAddSpend = useCallback(() => openLogSheet('plan_card'), [openLogSheet]);
 
   // Quick Expense commits after it closes and tells the dashboard (its data
   // hook listens for the same event). The feed and the subscription card
@@ -1957,7 +1983,6 @@ export default function DashboardScreen() {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     setBudgetModalVisible(true);
   }, []);
-  const handleReviewTransactionsPress = useCallback(() => setShowSwipeQueue(true), []);
   const handleWhisperWeeklyRecap = useCallback(() => openWeeklyRecap(), [openWeeklyRecap]);
   const handleRecalibrateEditBudget = useCallback(() => {
     recalibrateOpenedBudget.current = true;
@@ -2008,24 +2033,127 @@ export default function DashboardScreen() {
   }, [router]);
 
   const activeRunwayState = runwaySnapshot?.userId === user?.id ? runwaySnapshot?.state : null;
-  const runwayUnavailable = runwaySnapshot?.userId === user?.id && !!runwaySnapshot?.error;
+  // "Unavailable" = the runway read failed OR the offline cache handed back a
+  // snapshot from a previous local day (its "left today" is yesterday's — audit
+  // B8c). The hero says "Allowance unavailable / Pull down to retry" rather than
+  // show a stale figure as today's.
+  const runwayReadFailed = runwaySnapshot?.userId === user?.id && !!runwaySnapshot?.error;
+  // (An active runway has its own read and is never served from the dashboard cache.)
+  const runwayUnavailable = runwayReadFailed || (!!data?.heroStale && !activeRunwayState);
   // The runway card draws nothing until its first read settles; the widget tip
   // stacked under it waits for that too (see HomeWidgetNudge `ready`).
   const runwaySettled = runwaySnapshot?.userId === user?.id && runwaySnapshot?.loading === false;
-  const safeToSpendPages = useMemo(() => activeRunwayState || runwayUnavailable ? undefined : data?.safeToSpendPages, [activeRunwayState, runwayUnavailable, data?.safeToSpendPages]);
-  const heroSafeToSpend = useMemo(
-    () => (activeRunwayState ? activeRunwayState.todaySafeToSpend : runwayUnavailable ? 0 : safeToSpendPages?.length ? data?.safeToSpendDisplayTotal ?? 0 : data?.safeToSpend ?? 0),
-    [activeRunwayState, runwayUnavailable, safeToSpendPages, data?.safeToSpendDisplayTotal, data?.safeToSpend],
+  // THE hero figure — one resolver shared with the home-screen widget so the two
+  // can never disagree (audit B5, lib/heroFigure.ts).
+  const heroFigure = useMemo(
+    () => resolveHeroFigure({
+      runway: activeRunwayState,
+      runwayUnavailable,
+      data,
+      pagerShowsTotal: !!data?.safeToSpendPages?.length,
+      plan,
+    }),
+    [activeRunwayState, runwayUnavailable, data, plan],
+  );
+  const planFigure = heroFigure.source === 'plan';
+  const allowanceUnavailable = heroFigure.source === 'unavailable';
+  const safeToSpendPages = useMemo(() => activeRunwayState || allowanceUnavailable
+    ? undefined
+    : planPagerPages(data?.safeToSpendPages, { source: heroFigure.source, safeToSpend: heroFigure.safeToSpend }),
+    [activeRunwayState, allowanceUnavailable, data?.safeToSpendPages, heroFigure.source, heroFigure.safeToSpend]);
+  const heroSafeToSpend = heroFigure.safeToSpend;
+  const dailyBudget = heroFigure.dailyAllowance;
+
+  // The tour's opening scene shows the viewer's own number once it has loaded,
+  // including a real zero or a negative, once the runway read has settled (that
+  // read can change the amount). Until then, or if it failed, it draws a labelled example.
+  // The hero's own resolver decides what "unavailable" is (a failed runway read, a plan
+  // still loading or in error): its 0 there is a placeholder, never the viewer's number.
+  const tourHero = useMemo(
+    () => (runwaySettled && (activeRunwayState || data) && !runwayUnavailable && !allowanceUnavailable
+      && Number.isFinite(heroSafeToSpend)
+      ? { amount: heroSafeToSpend, symbol: currencySymbol }
+      : undefined),
+    [runwaySettled, activeRunwayState, data, runwayUnavailable, allowanceUnavailable, heroSafeToSpend, currencySymbol],
   );
 
-  const dailyBudget = useMemo(() => {
-    if (activeRunwayState) return activeRunwayState.dailyAllowance;
-    if (runwayUnavailable) return 0;
-    if (!data) return 0;
-    const fallbackMonthDays = new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate();
-    return data.dailyAllowance
-      ?? data.monthlyBudget / Math.max(1, data.payCycleDaysRemaining ?? fallbackMonthDays);
-  }, [data, activeRunwayState, runwayUnavailable]);
+  // Mirror the resolved runway / weekly-plan figure onto the widget. Budget
+  // figures keep the dashboard engine's existing write path.
+  useEffect(() => {
+    if (!user?.id) return;
+    setWidgetHeroOverride(user.id, widgetHeroOverrideFor(heroFigure));
+  }, [user?.id, heroFigure]);
+
+  // Plans (2026-10-01): the ONE plan / comeback line under the hero number, built by
+  // the pure lib/heroPlanLine.ts from what useDashboardData derived (planDetail). Not
+  // under a runway hero (plans are not part of it). The language is a dep because the
+  // line is finished, translated copy.
+  const planLineLang = getActiveTranslationLanguage();
+  const planLine = useMemo(
+    () => (!data || activeRunwayState || runwayUnavailable
+      ? null
+      : heroPlanLine({
+          planDetail: data.planDetail,
+          activeComeback: data.activeComeback,
+          yesterdayBigDay: data.yesterdayBigDay,
+          currencyCode,
+          now: new Date(),
+        })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data, activeRunwayState, runwayUnavailable, currencyCode, planLineLang],
+  );
+  const handlePlanLinePress = useCallback((line: HeroPlanLine) => {
+    Haptics.selectionAsync().catch(() => {});
+    if (line.target === 'comeback') {
+      requestComebackSheet({ source: 'hero', view: line.view });
+    } else if (line.target === 'plan') {
+      requestPlanDaySheet({ source: 'hero', planId: line.planId });
+    } else if (line.target === 'checkin') {
+      // "How much did the night out cost?": Quick Expense for YESTERDAY, the plan's
+      // own words as the note, no amount guessed.
+      try { Analytics.planDayCheckinOpened(); } catch { /* best-effort */ }
+      setQuickExpensePrefill({ yesterday: true, ...(line.label ? { description: line.label } : {}) });
+      requestQuickExpenseOpen({ entry: 'plan_checkin' });
+    }
+  }, []);
+
+  // Close a finished comeback — but only AFTER its "Comeback done: 11 of 13 days kept."
+  // morning has been shown: the loader reads ACTIVE rows only, so closing it earlier
+  // would take that line away. Once per comeback per session; a failed close is simply
+  // tried again on the next launch. Never from a snapshot cached on a previous day.
+  const closedComebacksRef = useRef<Set<string>>(new Set());
+  const finishedComeback = data?.activeComeback ?? null;
+  const finishedProgress = data?.planDetail?.comebackProgress ?? null;
+  const comebackReadyToClose = !!finishedComeback && !!finishedProgress && finishedProgress.finished
+    && !finishedProgress.finishedYesterday && !data?.heroStale;
+  useEffect(() => {
+    if (!comebackReadyToClose || !finishedComeback || !finishedProgress) return;
+    if (closedComebacksRef.current.has(finishedComeback.id)) return;
+    closedComebacksRef.current.add(finishedComeback.id);
+    // The tally only rides along when it was really counted: a replay that lacked the comeback's
+    // earlier days withholds it (tallyKnown false), and a made-up "0 of 13" must not reach analytics.
+    void markSpendPlanDone(
+      finishedComeback.id,
+      finishedProgress.tallyKnown === false ? undefined : { kept: finishedProgress.kept, total: finishedProgress.totalDays },
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [comebackReadyToClose, finishedComeback?.id]);
+
+  // "Why this number" sheet — its lines come from the same engine result as the
+  // ring; never opened over a runway hero (the runway figure is not sts).
+  const [whySheetOpen, setWhySheetOpen] = useState(false);
+  // The sheet renders nothing without a breakdown. If it disappears while the
+  // sheet is open (a stale/logged-out snapshot replaces the data, a runway takes
+  // over), a plain `visible` flag would stay true and re-open the sheet the moment
+  // a breakdown returns — so close it with the data.
+  const whyBreakdownPresent = !!data?.allowanceDetail?.breakdown;
+  useEffect(() => {
+    if (!whyBreakdownPresent) setWhySheetOpen(false);
+  }, [whyBreakdownPresent]);
+  const handleExplainAllowance = useCallback(() => {
+    Haptics.selectionAsync().catch(() => {});
+    setWhySheetOpen(true);
+  }, []);
 
   // Start a Solon voice call from the dashboard. Mirrors chat.tsx startCall's
   // gating EXACTLY (Pro = unlimited; a free user gets ONE call in their first 7
@@ -2198,11 +2326,12 @@ export default function DashboardScreen() {
             <Plus color="#000000" size={22} strokeWidth={2.5} />
             <Text style={styles.fabLabel}>Add expense</Text>
           </Pressable>
-          <DebtBottomSheet ref={debtSheetRef} onDebtAdded={handleDebtAdded} currencySymbol={currencySymbol} />
+          <DebtBottomSheet ref={debtSheetRef} onDebtAdded={handleDebtAdded} currencySymbol={currencySymbol} currencyCode={currencyCode} />
           <SolonImpulseModal
             visible={solonImpulseVisible}
             onClose={() => setSolonImpulseVisible(false)}
             currencySymbol={currencySymbol}
+            currencyCode={currencyCode}
           />
       </View>
     </BottomSheetModalProvider>
@@ -2455,15 +2584,6 @@ export default function DashboardScreen() {
       case 'creditCard':
         return creditTileEl ?? <CreditCardDashboardCard currencyCode={currencyCode} />;
 
-      case 'reviewTransactions':
-        return (
-          <ReviewTransactionsBtn
-            ph-label="home.review-transactions"
-            count={pendingReviewCount}
-            onPress={handleReviewTransactionsPress}
-          />
-        );
-
       case 'shoppingLists':
         return user ? <ShoppingListsCard /> : null;
 
@@ -2530,7 +2650,7 @@ export default function DashboardScreen() {
         return (
           <HabitChangeCard
             onOpenDetail={handleOpenHabitDetail}
-            availablePerDay={runwayUnavailable ? undefined : heroSafeToSpend}
+            availablePerDay={allowanceUnavailable ? undefined : heroSafeToSpend}
             daysRemaining={activeRunwayState?.daysLeft ?? d.payCycleDaysRemaining ?? 30}
             currencyCode={currencyCode}
           />
@@ -2698,6 +2818,7 @@ export default function DashboardScreen() {
                   // when new rows arrive, so we don't need to await.
                   void syncAllBankProviders().catch(() => {});
                   refetch();
+                  void plan.refresh();
                   // These two are single-flighted (see their definitions), so a
                   // burst of pulls can't stack duplicate edge-function calls.
                   void fetchCashflowSummary(true).catch(() => {});
@@ -2718,26 +2839,7 @@ export default function DashboardScreen() {
             <UpdateAvailableBanner />
             <PromoBanner />
             {user ? <RemindersOffBanner userId={user.id} hidden={notifPromptVisible || inFirstDays} /> : null}
-            {/* A plan student's week card replaces the hero, and the sliders button
-                lives on the hero, so give it a small row of its own above the card. */}
-            {planHomeReady && !editMode ? (
-              <View style={styles.planCustomizeRow}>
-                <StashPressable
-                  style={styles.heroSideButton}
-                  onPress={() => {
-                    try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); } catch {}
-                    setEditMode(true);
-                  }}
-                  accessible
-                  accessibilityRole="button"
-                  accessibilityLabel={translateUiString('Customize dashboard')}
-                  testID="dashboard-customize-plan"
-                >
-                  <SlidersHorizontal size={18} color="#9CA3AF" strokeWidth={2} />
-                </StashPressable>
-              </View>
-            ) : null}
-            {user ? <PlanHomeSection userId={user.id} onAddSpend={handlePlanAddSpend} refreshToken={data} onReadyChange={setPlanHomeReady} onCheckInDueChange={setPlanCheckInDue} /> : null}
+            {user ? <PlanHomeSection key={user.id} planStatus={plan.status} /> : null}
             {cardAlertsFetchFailed && cardAlerts.length === 0 ? (
               <CardAlertsErrorBanner onRetry={retryCardAlerts} />
             ) : null}
@@ -2753,14 +2855,12 @@ export default function DashboardScreen() {
             ) : null}
 
             {/* Hero Section — Wallet Balance + Safe-to-Spend */}
-            {/* A plan student sees their week card instead of a second money headline. */}
-            {planHomeReady ? null : (
-            <View style={styles.hero}>
+            <View style={[styles.hero, (plan.status === 'ready' || plan.status === 'expired') && styles.planHero]}>
               {/* New Balance Header implementation */}
               <BalanceHeader
-                allowanceUnavailable={runwayUnavailable}
+                allowanceUnavailable={allowanceUnavailable}
                 /* Edit mode: colour swatches right under the ring they recolour. */
-                belowRing={editMode ? <HeroColorRow /> : null}
+                belowRing={editMode ? <HeroColorRow /> : <PlanHomeRow key={user?.id} plan={plan} onSetDate={() => { planDateOpenRef.current = true; setPlanDateOpen(true); }} />}
                 safeToSpend={heroSafeToSpend}
                 walletBalance={data.walletBalance}
                 walletName={walletDisplayName}
@@ -2770,15 +2870,27 @@ export default function DashboardScreen() {
                 onOpenAccount={handleOpenAccount}
                 totalDebt={data.totalDebt}
                 lockedInPots={data.totalLocked}
-                yesterdaySafeToSpend={data.yesterdaySafeToSpend}
-                isStretchMode={data.isStretchMode}
+                yesterdayAllowance={activeRunwayState || planFigure ? undefined : data.yesterdayAllowance}
+                /* Both sides of the trend arrow are plan-neutral (a plan never fakes a trend). */
+                trendAllowance={activeRunwayState || planFigure ? undefined : data.trendAllowance}
+                planLine={planFigure || allowanceUnavailable ? null : planLine}
+                onPlanLinePress={handlePlanLinePress}
+                isStretchMode={!planFigure && data.isStretchMode}
                 stretchHorizonDays={data.stretchHorizonDays}
                 safeToSpendPages={safeToSpendPages}
                 loggingStreak={loggingStreak}
-                projectedTomorrowAllowance={activeRunwayState?.tomorrowAllowance ?? (runwayUnavailable ? null : data.projectedTomorrowAllowance ?? null)}
+                projectedTomorrowAllowance={heroFigure.projectedTomorrowAllowance}
                 payCycleDaysRemaining={data.payCycleDaysRemaining}
-                goalReserveLines={data.goalReserve?.lines}
-                goalReservePerDay={data.goalReserve?.appliedPerDay}
+                goalReserveLines={planFigure ? undefined : data.goalReserve?.lines}
+                goalHoldTotal={planFigure ? null : resolveGoalHoldTotal({
+                  breakdown: data.allowanceDetail?.breakdown,
+                  goalReserve: data.goalReserve,
+                  isStretchMode: data.isStretchMode,
+                })}
+                zeroState={allowanceUnavailable ? null : planFigure ? heroFigure.zeroState : activeRunwayState ? runwayZeroState(activeRunwayState) : data.allowanceDetail?.zero ?? null}
+                beforeBills={!!planFigure && plan.status === 'ready' && plan.beforeBills}
+                onExplainAllowance={activeRunwayState || planFigure || allowanceUnavailable || !data.allowanceDetail ? undefined : handleExplainAllowance}
+                onSetBudget={handleOpenBudgetModal}
                 leftAction={
                   !editMode ? (
                     <StashPressable
@@ -2815,7 +2927,7 @@ export default function DashboardScreen() {
 
               {/* The ring's "of £X/day" caption now covers the daily-budget
                   line, so only the windfall / stretch hints remain here. */}
-              {data.todayWindfall > 0 ? (
+              {planFigure || allowanceUnavailable ? null : data.todayWindfall > 0 ? (
                 <Text style={styles.heroSubtext}>
                   Includes <Text style={{ color: '#FBBF24', fontWeight: '700' }}>{formatMoney(data.todayWindfall, currencyCode)}</Text> windfall
                 </Text>
@@ -2834,7 +2946,6 @@ export default function DashboardScreen() {
                 </View>
               )}
             </View>
-            )}
 
             {/* FLAGSHIP: runway — "days of money left". Fixed directly under the
                 balance hero for EVERY income mode, above the customisable
@@ -3247,10 +3358,16 @@ export default function DashboardScreen() {
 
           </ScrollView>
 
-          {/* One persistent, labelled action for daily logging. Hidden while a
-              plan student's check-in is due: the week card's "Update balance"
-              is then the one primary action, with "Add a spend" right under it. */}
-          {!editMode && !planCheckInDue && (
+          <PlanHomeDateSheet
+            key={user?.id}
+            plan={plan}
+            visible={planDateOpen}
+            onClose={() => { planDateOpenRef.current = false; setPlanDateOpen(false); }}
+            onDateSaved={refetch}
+          />
+
+          {/* One persistent, labelled action for daily logging. */}
+          {!editMode && (
             <Pressable
               ph-label="home.add-expense"
               style={styles.fab}
@@ -3258,15 +3375,9 @@ export default function DashboardScreen() {
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
                 handleOpenBottomSheet();
               }}
-              onLongPress={() => {
-                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
-                setShowSwipeQueue(true);
-              }}
-              delayLongPress={400}
               accessible={true}
               accessibilityRole="button"
               accessibilityLabel="Add expense"
-              accessibilityHint="Hold to open the review queue"
             >
               <Plus color="#000000" size={22} strokeWidth={2.5} />
               <Text style={styles.fabLabel}>Add expense</Text>
@@ -3303,11 +3414,12 @@ export default function DashboardScreen() {
             </View>
           )}
           {/* Debt Bottom Sheet — parallel to Add Transaction. */}
-          <DebtBottomSheet ref={debtSheetRef} onDebtAdded={handleDebtAdded} currencySymbol={currencySymbol} />
+          <DebtBottomSheet ref={debtSheetRef} onDebtAdded={handleDebtAdded} currencySymbol={currencySymbol} currencyCode={currencyCode} />
           <SolonImpulseModal
             visible={solonImpulseVisible}
             onClose={() => setSolonImpulseVisible(false)}
             currencySymbol={currencySymbol}
+            currencyCode={currencyCode}
           />
 
           {/* Bank Import Modal */}
@@ -3360,6 +3472,7 @@ export default function DashboardScreen() {
             visible={addCashVisible}
             onClose={() => setAddCashVisible(false)}
             currencySymbol={currencySymbol}
+            currencyCode={currencyCode}
             onSuccess={handleTransactionAdded}
             walletBalance={data.walletBalance ?? null}
           />
@@ -3406,6 +3519,9 @@ export default function DashboardScreen() {
           <SubscriptionToast
             visible={subToastVisible}
             merchantName={detectedSub?.merchant || ''}
+            amount={detectedSub?.amount ?? 0}
+            cycle={detectedSub?.suggestedCycle ?? 'monthly'}
+            currencyCode={currencyCode}
             onTap={() => {
               setSubToastVisible(false);
               setSubModalVisible(true);
@@ -3468,6 +3584,9 @@ export default function DashboardScreen() {
               mode={tourMode}
               slides={tourSlides ?? undefined}
               taxRoute={regionResolved && isUk ? '/uk-tax' : '/region-tax'}
+              currencySymbol={currencySymbol}
+              hero={tourHero}
+              onLogSpend={handleOpenBottomSheet}
               onClose={handleTourClose}
             />
           )}
@@ -3477,6 +3596,9 @@ export default function DashboardScreen() {
             <FeatureTourModal
               visible
               slides={whatsNewSlides}
+              currencySymbol={currencySymbol}
+              hero={tourHero}
+              onLogSpend={handleOpenBottomSheet}
               onClose={handleWhatsNewClose}
             />
           )}
@@ -3510,6 +3632,17 @@ export default function DashboardScreen() {
             saving={coachSaving}
             onChoose={handleCoachPromptChoose}
             onDismiss={handleCoachPromptDismiss}
+          />
+
+          {/* "Why this number" — in-tree overlay at the screen root (see
+              components/SafeToSpendWhySheet.tsx). */}
+          <SafeToSpendWhySheet
+            visible={whySheetOpen}
+            onClose={() => setWhySheetOpen(false)}
+            breakdown={data?.allowanceDetail?.breakdown ?? null}
+            currencyCode={currencyCode}
+            plansSupported={!!data?.planDetail?.supported && !activeRunwayState && !runwayUnavailable
+              && (data.planDetail.allowanceWithoutPlans > 0)}
           />
 
           {/* One-time "name your bank" sheet — the chosen name replaces "Wallet" */}
@@ -3573,28 +3706,6 @@ export default function DashboardScreen() {
               onDismiss={() => setBilledModalVisible(false)}
             />
           )}
-
-          {/* Swipe Queue Modal — nest SafeAreaProvider so insets resolve inside
-              RN Modal (parent provider doesn't propagate across the modal root). */}
-          <Modal
-            visible={showSwipeQueue}
-            animationType="slide"
-            presentationStyle="fullScreen"
-            onRequestClose={() => setShowSwipeQueue(false)}
-          >
-            <SafeAreaProvider>
-              <View style={styles.swipeQueueModal}>
-                <SwipeQueue
-                  onClose={() => { setShowSwipeQueue(false); fetchPendingReviewCount(); }}
-                  onAddTransaction={() => {
-                    setShowSwipeQueue(false);
-                    setTimeout(() => openLogSheet('review_queue'), 300);
-                  }}
-                  currencySymbol={currencySymbol}
-                />
-              </View>
-            </SafeAreaProvider>
-          </Modal>
 
           {/* Debt payoff celebration — hoisted here so it survives the
               DebtSummaryCard unmounting once the paid-off debt is removed. */}
@@ -4006,6 +4117,7 @@ const styles = StyleSheet.create({
     paddingVertical: 28,
     marginBottom: 20,
   },
+  planHero: { paddingVertical: 0, marginBottom: 0 },
   heroSideButton: {
     width: 40,
     height: 40,
@@ -4018,11 +4130,6 @@ const styles = StyleSheet.create({
   },
   dashboardEditHintWrap: {
     marginBottom: 16,
-  },
-  // Sliders button row above a plan student's week card (no hero to hold it).
-  planCustomizeRow: {
-    alignItems: 'flex-start',
-    marginBottom: 12,
   },
   // Relative container for the edit-mode draggable widget stack — anchors the
   // onLayout coordinate space the drag hit-testing measures against.
@@ -4417,11 +4524,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: '#9CA3AF',
     fontFamily: 'Inter_400Regular',
-  },
-  // Review Queue Trigger Button
-  swipeQueueModal: {
-    flex: 1,
-    backgroundColor: '#111827',
   },
   creditTile: {
     alignSelf: 'stretch',

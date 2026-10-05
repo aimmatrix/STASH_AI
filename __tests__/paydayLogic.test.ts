@@ -70,17 +70,30 @@ describe('calculateNextPayday', () => {
         expect(toDateString(calculateNextPayday(31, false, []))).toBe('2026-02-28');
     });
 
-    it('keeps the working-day-adjusted payday even when the intended day has passed', () => {
-        // 2026-07-25 is a Saturday → adjusted payday is Monday 2026-07-27.
-        // On Sunday the 26th the next payday is still the 27th, not August.
-        setToday('2026-07-26');
-        expect(toDateString(calculateNextPayday(25, true, []))).toBe('2026-07-27');
+    it('counts the working-day-adjusted payday as today, before the intended weekend day', () => {
+        // 2026-07-25 is a Saturday → adjusted payday is Friday 2026-07-24.
+        // On Friday the 24th the next payday is today, not the 25th.
+        setToday('2026-07-24');
+        expect(toDateString(calculateNextPayday(25, true, []))).toBe('2026-07-24');
     });
 
-    it('moves weekend paydays to the next working day when enabled', () => {
+    it('rolls to next month once the adjusted payday has passed', () => {
+        // On Saturday the 25th the Friday payday has gone; next is Tue 25 Aug.
+        setToday('2026-07-25');
+        expect(toDateString(calculateNextPayday(25, true, []))).toBe('2026-08-25');
+    });
+
+    it('moves weekend paydays to the PRECEDING working day when enabled', () => {
         setToday('2026-07-01');
-        expect(toDateString(calculateNextPayday(25, true, []))).toBe('2026-07-27');
+        expect(toDateString(calculateNextPayday(25, true, []))).toBe('2026-07-24');
         expect(toDateString(calculateNextPayday(25, false, []))).toBe('2026-07-25');
+    });
+
+    it('a 1st-of-month payday on a Sunday is paid in the PREVIOUS month (1 Nov 2026 -> Fri 30 Oct)', () => {
+        setToday('2026-10-15');
+        expect(toDateString(calculateNextPayday(1, true, []))).toBe('2026-10-30');
+        setToday('2026-10-31');
+        expect(toDateString(calculateNextPayday(1, true, []))).toBe('2026-12-01');
     });
 });
 

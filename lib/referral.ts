@@ -29,6 +29,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Alert, Share } from 'react-native';
 import { supabase } from './supabase';
+import { withDeadline } from './withDeadline';
 import { Analytics, setPersonProps } from './analytics';
 import { invalidateServerGrantCache } from './serverGrant';
 import { buildAddFriendLinks } from './shareProfile';
@@ -49,12 +50,12 @@ export type ReferralCaptureSource = 'deeplink' | 'typed';
 /**
  * What the referee's redemption earned. 'trial' = the free-week invitation
  * (no Pro granted; the paywall's store trial is the reward). 'pro' = the
- * legacy server grant. Payloads persisted by older builds have no `kind` and
- * read as 'pro'.
+ * legacy server grant. Unscoped payloads from older builds are retired rather
+ * than showing another account's reward.
  */
 export type ReferralGrantedPayload =
-  | { kind: 'trial'; trialDays: number }
-  | { kind: 'pro'; proUntil: string; rewardDays: number };
+  | { kind: 'trial'; trialDays: number; userId: string }
+  | { kind: 'pro'; proUntil: string; rewardDays: number; userId: string };
 
 /** Length of the store free trial the referee is invited to (ASC + Play). */
 export const REFERRAL_TRIAL_DAYS = 7;
@@ -66,7 +67,7 @@ export type ReferralFailedPayload = { reason: ReferralFailureReason };
 // never gets persisted or sent to the server.
 const CODE_RE = /^[A-HJ-KM-NP-Z2-9]{6,16}$/;
 
-const grantedListeners = new Set<(payload: ReferralGrantedPayload) => void>();
+const grantedListeners = new Set<(payload: ReferralGrantedPayload) => boolean | void>();
 const failedListeners = new Set<(payload: ReferralFailedPayload) => void>();
 
 function normaliseCode(raw: string | null | undefined): string | null {
@@ -75,7 +76,7 @@ function normaliseCode(raw: string | null | undefined): string | null {
 }
 
 /** Subscribe to referral grant events (celebration modal). Returns an unsubscribe fn. */
-export function onReferralGranted(cb: (payload: ReferralGrantedPayload) => void): () => void {
+export function onReferralGranted(cb: (payload: ReferralGrantedPayload) => boolean | void): () => void {
   grantedListeners.add(cb);
   return () => { grantedListeners.delete(cb); };
 }
@@ -92,20 +93,12 @@ export function onReferralFailed(cb: (payload: ReferralFailedPayload) => void): 
 }
 
 async function emitReferralGranted(payload: ReferralGrantedPayload): Promise<void> {
-  // Persist ONLY when no live listener will show the celebration now —
-  // otherwise the next ReferralGrantedHost mount replays the same modal.
-  if (grantedListeners.size === 0) {
-    try {
-      await AsyncStorage.setItem(UNSEEN_REFERRAL_GRANTED_KEY, JSON.stringify(payload));
-    } catch {
-      // best-effort persistence for deferred surfacing
-    }
-    return;
+  // A host may be mounted before its auth context is ready. Only retire an
+  // invitation after a listener accepted it; otherwise preserve for replay.
+  for (const listener of grantedListeners) {
+    try { if (listener(payload) !== false) return; } catch { /* try another host */ }
   }
-  // Multiple hosts can be mounted (profile + add-friend); let only the first
-  // registered listener present the modal.
-  const [first] = grantedListeners;
-  try { first(payload); } catch { /* listener must not break grant path */ }
+  try { await AsyncStorage.setItem(UNSEEN_REFERRAL_GRANTED_KEY, JSON.stringify(payload)); } catch { /* best effort */ }
 }
 
 /**
@@ -127,23 +120,66 @@ async function emitReferralFailed(reason: ReferralFailureReason): Promise<void> 
   try { first({ reason }); } catch { /* listener must not break the redeem path */ }
 }
 
+/**
+ * Forget a stored, unseen grant. Called on sign-out (context/AuthContext.tsx):
+ * the key is not scoped to an account, so without this another account's
+ * invitation would sit in storage and every foreground would spend an
+ * auth.getUser() round trip to rediscover that it is not ours.
+ */
+export async function clearUnseenReferralGrant(): Promise<void> {
+  try { await AsyncStorage.removeItem(UNSEEN_REFERRAL_GRANTED_KEY); } catch { /* best effort sign-out cleanup */ }
+}
+
 /** Read + clear the unseen grant payload (for ReferralGrantedHost on mount). */
-export async function consumeUnseenReferralGrant(): Promise<ReferralGrantedPayload | null> {
+export async function consumeUnseenReferralGrant(
+  expectedUserId?: string,
+  canConsume: () => boolean = () => true,
+): Promise<ReferralGrantedPayload | null> {
   try {
     const raw = await AsyncStorage.getItem(UNSEEN_REFERRAL_GRANTED_KEY);
     if (!raw) return null;
-    await AsyncStorage.removeItem(UNSEEN_REFERRAL_GRANTED_KEY);
     const parsed = JSON.parse(raw) as Record<string, unknown> | null;
+    // The signed-in account this stored grant belongs to, or null when it cannot be
+    // used right now. A grant for a DIFFERENT account is dropped: it is not coming
+    // back for this one, and keeping it costs a network call on every foreground.
+    // No answer from auth (offline, not ready) keeps the grant for the next attempt.
+    const ownerIsSignedIn = async (grantUserId: string): Promise<string | null> => {
+      const { data: { user } } = await withDeadline(supabase.auth.getUser(), 4000);
+      if (!user) return null;
+      if (grantUserId !== user.id) {
+        await AsyncStorage.removeItem(UNSEEN_REFERRAL_GRANTED_KEY);
+        return null;
+      }
+      // The caller's own view of the account is stale or ahead of auth: the grant
+      // is still this account's, so keep it for the attempt that agrees.
+      if (expectedUserId && expectedUserId !== user.id) return null;
+      return user.id;
+    };
+    let payload: ReferralGrantedPayload | null = null;
     if (parsed?.kind === 'trial' && typeof parsed.trialDays === 'number') {
-      return { kind: 'trial', trialDays: parsed.trialDays };
+      if (typeof parsed.userId !== 'string') {
+        await AsyncStorage.removeItem(UNSEEN_REFERRAL_GRANTED_KEY);
+        return null; // unscoped legacy invitations cannot be assigned safely
+      }
+      const owner = await ownerIsSignedIn(parsed.userId);
+      if (!owner) return null;
+      payload = { kind: 'trial', trialDays: parsed.trialDays, userId: owner };
+    } else if (typeof parsed?.proUntil === 'string' && typeof parsed.rewardDays === 'number') {
+      if (typeof parsed.userId !== 'string') {
+        await AsyncStorage.removeItem(UNSEEN_REFERRAL_GRANTED_KEY);
+        return null;
+      }
+      const owner = await ownerIsSignedIn(parsed.userId);
+      if (!owner) return null;
+      payload = { kind: 'pro', proUntil: parsed.proUntil, rewardDays: parsed.rewardDays, userId: owner };
     }
-    if (typeof parsed?.proUntil === 'string' && typeof parsed.rewardDays === 'number') {
-      return { kind: 'pro', proUntil: parsed.proUntil, rewardDays: parsed.rewardDays };
-    }
+    if (!canConsume()) return null;
+    await AsyncStorage.removeItem(UNSEEN_REFERRAL_GRANTED_KEY);
+    return payload;
   } catch {
-    // ignore corrupt payload
+    // Auth/storage errors leave the invitation available for the next attempt.
+    return null;
   }
-  return null;
 }
 
 /** Read + clear the first unseen failure flag (one-time low-key banner). */
@@ -328,7 +364,7 @@ export async function redeemPendingReferral(): Promise<void> {
       const trialDays = Number(row?.trial_days ?? REFERRAL_TRIAL_DAYS) || REFERRAL_TRIAL_DAYS;
       Analytics.referralRedeemed({ reward_days: 0, referrer_rewarded: false, source });
       setPersonProps({}, { acquisition_source: 'referral' });
-      await emitReferralGranted({ kind: 'trial', trialDays });
+      await emitReferralGranted({ kind: 'trial', trialDays, userId });
       return;
     }
 
@@ -344,7 +380,7 @@ export async function redeemPendingReferral(): Promise<void> {
       // sets 'creator' outright) wins, as in scripts/metrics/uk_activation_week1.sql.
       // No acquisition_source at all reads as organic.
       setPersonProps({}, { acquisition_source: 'referral' });
-      await emitReferralGranted({ kind: 'pro', proUntil, rewardDays });
+      await emitReferralGranted({ kind: 'pro', proUntil, rewardDays, userId });
     }
   } finally {
     _redeemInFlight = false;
@@ -468,7 +504,7 @@ export async function shareInvite(
   const { webLink } = buildAddFriendLinks(shareUsername, code);
 
   const lead = translateUiString(
-    'Save money together on Stash AI — invite a friend to a shared goal and they get a free week of Pro. \u{1F91D}',
+    'Save money together on Stash AI — join me in a shared goal. 🤝',
   );
   const title = translateUiString('Invite a friend to Stash AI');
   const codeLine = code
@@ -517,7 +553,7 @@ export async function shareSummerInvite(): Promise<void> {
 
   const { webLink } = buildAddFriendLinks(username, code);
   const lead = translateUiString(
-    "I'm doing the Stash AI Summer Challenge — daily challenges on a budget, real prizes. Join me and get a free week of Pro. ☀️",
+    "I'm doing the Stash AI Summer Challenge — daily challenges on a budget, real prizes. Join me. ☀️",
   );
   const title = translateUiString('Join the Stash AI Summer Challenge');
   const codeLine = code
@@ -562,7 +598,7 @@ export async function shareGiveawayInvite(): Promise<void> {
 
   const { webLink } = buildAddFriendLinks(username, code);
   const lead = translateUiString(
-    "I'm in the Stash AI back-to-school giveaway — a MacBook Neo, and every day you log a spend is a ticket. Join with my link and get a free week of Pro. 🎒",
+    "I'm in the Stash AI back-to-school giveaway — a MacBook Neo, and every day you log a spend is a ticket. Join with my link. 🎒",
   );
   const title = translateUiString('Join the Stash AI MacBook Neo giveaway');
   const codeLine = code

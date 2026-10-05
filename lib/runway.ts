@@ -27,8 +27,10 @@
 // figure recomputed from live remaining (which would shrink by only
 // spend÷daysLeft with every purchase and feel broken).
 
-import { roundMoney } from '../constants/Currencies';
+import { currencyMinorUnitFactor, roundMoney } from '../constants/Currencies';
+import { localDayNumber } from '../utils/calendarDays';
 import { isCountableIncome, isCountableSpend, isForeignLinkedTxn } from './transactionFilters';
+import { AUTO_BILLED_MARKER, unloggedDayNumbers } from './unloggedDays';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -449,8 +451,16 @@ export interface RunwayState {
     dailyAllowance: number;
     /** The big number: dailyAllowance − spentToday, floored at 0. */
     todaySafeToSpend: number;
+    /** Everyday spend today (spentToday minus bills paid today) — what
+     *  todaySafeToSpend drains by, UNclamped, so an overspent day's overspend
+     *  can be carried forward (affordability pool). */
+    everydaySpentToday: number;
     /** What tomorrow's allowance becomes if nothing else is spent today. */
     tomorrowAllowance: number;
+    /** The money the days the user did not log are assumed to have cost: steady
+     *  pace × unlogged days (see runwayUnloggedAssumption). Already taken off
+     *  dailyAllowance / tomorrowAllowance; never part of `spent`. */
+    assumedUnloggedSpend: number;
     pace: RunwayPace;
     /** Positive = under the linear pace by this much. */
     paceDelta: number;
@@ -469,6 +479,119 @@ export interface RunwayState {
      * "log what you spent" instead of congratulating them for being ahead.
      */
     hasLoggedToday: boolean;
+}
+
+/**
+ * The unlogged-day assumption for a runway (lib/unloggedDays.ts is the shared
+ * rule; the daily safe-to-spend engine documents it in full). A past day of the
+ * stretch is unlogged when it has no user-logged spend and is before the first
+ * logged day or inside a quiet run of ≥ 3 days. "User-logged" here = countable
+ * spend that is not an auto-billed row — the runway has no subscription list to
+ * match a linked bill charge against, so such a charge reads as logging (kept
+ * simple on purpose).
+ *
+ *   steady   = max(0, available − bills due − bills already posted) ÷ totalDays
+ *   assumed  = steady × unlogged days — but each quiet run is priced at
+ *              min(steady, what was actually left per day when the run began),
+ *              so overspending early and then going quiet can never assume more
+ *              than the pot held (see `assumed` below)
+ *
+ * With nothing logged, assumed = steady × days-so-far, so today's figure is
+ * (pool − steady × elapsed) ÷ daysLeft = pool ÷ totalDays — flat every day. Top-ups
+ * are part of `available`, so a mid-stretch top-up spreads over the WHOLE stretch
+ * rather than only the days left (conservative; the start amount stays immutable).
+ * Returns the assumption for today's view and for tomorrow's (today becomes a past
+ * day). Both 0 once the runway has ended.
+ */
+function runwayUnloggedAssumption(o: {
+    runway: RunwayRecord;
+    txns: RunwayTxn[];
+    now: Date;
+    currency: string;
+    totalDays: number;
+    available: number;
+    spent: number;
+    spentToday: number;
+    reservedForBills: number;
+    paidToday: number;
+}): { assumedToday: number; assumedTomorrow: number } {
+    const none = { assumedToday: 0, assumedTomorrow: 0 };
+    const start = transactionWindowStart(o.runway);
+    const end = parseRunwayDate(o.runway.end_date);
+    if (!start || !end || o.totalDays <= 0) return none;
+    const today = startOfLocalDay(o.now);
+    if (today > end) return none;
+
+    const startNum = localDayNumber(start);
+    const todayNum = localDayNumber(today);
+    const eps = 0.5 / currencyMinorUnitFactor(o.currency);
+    const until = addDays(today, 1);
+
+    const byDay = new Map<number, number>();
+    for (const t of o.txns) {
+        if (!countsTowardRunway(t, o.currency) || !inWindow(t, start, until)) continue;
+        if (AUTO_BILLED_MARKER.test(t.description ?? '')) continue;
+        const dayNum = localDayNumber(new Date(t.created_at as string));
+        byDay.set(dayNum, (byDay.get(dayNum) ?? 0) + Math.abs(num(t.amount)));
+    }
+    const loggedDays = new Set<number>();
+    let userLoggedPast = 0;
+    let userLoggedThroughToday = 0;
+    for (const [dayNum, amount] of byDay) {
+        userLoggedThroughToday += amount;
+        if (dayNum < todayNum) userLoggedPast += amount;
+        if (amount >= eps) loggedDays.add(dayNum);
+    }
+
+    const unloggedNow = unloggedDayNumbers({ loggedDays, startDay: startNum, viewDay: todayNum });
+    const unloggedTomorrow = unloggedDayNumbers({ loggedDays, startDay: startNum, viewDay: todayNum + 1 });
+
+    const spentBefore = Math.max(0, o.spent - o.spentToday);
+    const billsPostedNow = Math.max(0, spentBefore - userLoggedPast) + Math.max(0, o.paidToday);
+    const billsPostedTomorrow = Math.max(0, o.spent - userLoggedThroughToday);
+    const steady = (billsPosted: number) =>
+        Math.max(0, o.available - o.reservedForBills - billsPosted) / o.totalDays;
+
+    // The assumed pace of a quiet run may never exceed what was ACTUALLY left per
+    // day when that run began: a user who spent AHEAD of the straight-line pace
+    // and then went quiet was assumed to keep spending at the (higher) steady
+    // pace, which drained more than the pot held — the hero read 0 from day ~51
+    // of 73 with 40% of the money still there. Each run (consecutive unlogged
+    // days) is priced at min(steady, spendable at the run's start ÷ days left
+    // from it), with earlier runs' assumed spend already taken off. A pot that is
+    // on or behind pace keeps the steady figure, so nothing else moves.
+    const assumed = (billsPosted: number, unloggedDays: number[]): number => {
+        if (unloggedDays.length === 0) return 0;
+        const pace = steady(billsPosted);
+        const pool = Math.max(0, o.available - o.reservedForBills - billsPosted);
+        const loggedDayNums = [...byDay.keys()].sort((a, b) => a - b);
+        const loggedBefore = (day: number) => {
+            let sum = 0;
+            for (const d of loggedDayNums) {
+                if (d >= day) break;
+                sum += byDay.get(d) ?? 0;
+            }
+            return sum;
+        };
+        let total = 0;
+        let i = 0;
+        while (i < unloggedDays.length) {
+            let j = i;
+            while (j + 1 < unloggedDays.length && unloggedDays[j + 1] === unloggedDays[j] + 1) j++;
+            const runStart = unloggedDays[i];
+            const runLength = j - i + 1;
+            const daysLeftAtStart = Math.max(1, o.totalDays - (runStart - startNum));
+            const leftAtStart = Math.max(0, pool - loggedBefore(runStart) - total);
+            total += Math.min(pace, leftAtStart / daysLeftAtStart) * runLength;
+            i = j + 1;
+        }
+        return total;
+    };
+
+    return {
+        assumedToday: assumed(billsPostedNow, unloggedNow),
+        assumedTomorrow: assumed(billsPostedTomorrow, unloggedTomorrow),
+    };
 }
 
 export function computeRunwayState(input: RunwayStateInput): RunwayState {
@@ -492,11 +615,20 @@ export function computeRunwayState(input: RunwayStateInput): RunwayState {
     // Start-of-day remaining: add today's spend back so the allowance is fixed
     // for the day and today's purchases visibly eat into it.
     const startOfDayRemaining = roundMoney(spendableRemaining + everydaySpentToday, currency);
-    const dailyAllowance = dailySafeToSpend(startOfDayRemaining, daysLeft, currency);
+
+    // Days the user did not log are assumed spent at the steady pace, so a runway
+    // with nothing logged shows the flat steady figure instead of "everything left
+    // ÷ days left" (which balloons to the whole pot on the last day).
+    const unlogged = runwayUnloggedAssumption({
+        runway, txns, now, currency, totalDays, available, spent, spentToday,
+        reservedForBills, paidToday: input.billReserve?.paidToday ?? 0,
+    });
+    const dailyAllowance = dailySafeToSpend(startOfDayRemaining - unlogged.assumedToday, daysLeft, currency);
     const todaySafeToSpend = Math.max(0, roundMoney(dailyAllowance - everydaySpentToday, currency));
 
-    // Tomorrow: what's actually left, over one fewer day.
-    const tomorrowAllowance = dailySafeToSpend(spendableRemaining, daysLeft - 1, currency);
+    // Tomorrow: what's actually left, over one fewer day — with today counted as
+    // a past day for the unlogged-day rule.
+    const tomorrowAllowance = dailySafeToSpend(spendableRemaining - unlogged.assumedTomorrow, daysLeft - 1, currency);
 
     const { status: pace, delta: paceDelta } = paceStatus({
         available,
@@ -523,7 +655,9 @@ export function computeRunwayState(input: RunwayStateInput): RunwayState {
         spendableRemaining,
         dailyAllowance,
         todaySafeToSpend,
+        everydaySpentToday,
         tomorrowAllowance,
+        assumedUnloggedSpend: unlogged.assumedToday,
         pace,
         paceDelta,
         isBust,

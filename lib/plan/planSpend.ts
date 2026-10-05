@@ -13,6 +13,7 @@
  */
 
 import type { PlanSpend } from '../../components/onboarding/plan/types';
+import { currencyMinorUnitFactor } from '../../constants/Currencies';
 import type { StarterCategory } from './planBudgetBuilder';
 import { planDate } from '../plannedCashflows';
 import { SCAN_CATEGORIES, type ScannedTransaction } from '../scanParsing';
@@ -27,8 +28,17 @@ const MAX_ID_LENGTH = 80;
 const STARTING_BALANCE_RE = /^starting balance$/i;
 const CATEGORY_SET = new Set<string>(SCAN_CATEGORIES);
 
-function toMinor(amount: number): number {
-    return Math.round(amount * 100);
+/**
+ * Minor units per major unit for the currency the plan is in (OMR 1000, every other
+ * currency 100). Absent = 100, exactly what this module always used, so a caller that
+ * passes no currency (and every 2-decimal currency) is unchanged.
+ */
+export function spendMinorFactor(currency?: string | null): number {
+    return currency ? currencyMinorUnitFactor(currency.trim().toUpperCase()) : 100;
+}
+
+function toMinor(amount: number, factor = 100): number {
+    return Math.round(amount * factor);
 }
 
 /**
@@ -66,7 +76,9 @@ export function scannedToSpends(
     rows: readonly ScannedTransaction[],
     includedIds: ReadonlySet<string>,
     today: string,
+    currency?: string | null,
 ): PlanSpend[] {
+    const factor = spendMinorFactor(currency);
     const out: PlanSpend[] = [];
     for (const row of rows) {
         if (out.length >= MAX_PLAN_SPENDS) break;
@@ -74,7 +86,7 @@ export function scannedToSpends(
         const spend: PlanSpend = {
             id: mintTxnExternalId(),
             merchant: typeof row.merchant === 'string' ? row.merchant.trim().slice(0, MAX_MERCHANT_LENGTH).trim() : '',
-            amount: toMinor(row.amount) / 100,
+            amount: toMinor(row.amount, factor) / factor,
             category: CATEGORY_SET.has(row.category) ? row.category : 'Other',
             dateISO: row.dateISO,
             source: 'scan',
@@ -85,11 +97,19 @@ export function scannedToSpends(
 }
 
 /** A hand-typed spend. `label` is the chip's English label, e.g. 'Food & groceries'. */
-export function typedSpend(i: { amount: number; category: StarterCategory; label: string; today: string }): PlanSpend {
+export function typedSpend(i: {
+    amount: number;
+    category: StarterCategory;
+    label: string;
+    today: string;
+    /** The plan's currency: its minor unit decides the rounding (OMR keeps the third decimal). */
+    currency?: string | null;
+}): PlanSpend {
+    const factor = spendMinorFactor(i.currency);
     return {
         id: mintTxnExternalId(),
         merchant: i.label.trim().slice(0, MAX_MERCHANT_LENGTH),
-        amount: toMinor(i.amount) / 100,
+        amount: toMinor(i.amount, factor) / factor,
         category: i.category,
         dateISO: i.today,
         source: 'typed',
@@ -97,8 +117,9 @@ export function typedSpend(i: { amount: number; category: StarterCategory; label
 }
 
 /** Sum in minor units, so 0.1 + 0.2 is 0.3. */
-export function spendsTotal(spends: readonly PlanSpend[]): number {
-    return spends.reduce((sum, s) => sum + toMinor(s.amount), 0) / 100;
+export function spendsTotal(spends: readonly PlanSpend[], currency?: string | null): number {
+    const factor = spendMinorFactor(currency);
+    return spends.reduce((sum, s) => sum + toMinor(s.amount, factor), 0) / factor;
 }
 
 /**
@@ -108,10 +129,11 @@ export function spendsTotal(spends: readonly PlanSpend[]): number {
 export function spendSummary(
     spends: readonly PlanSpend[],
     today: string,
+    currency?: string | null,
 ): { total: number; label: 'today' | 'since_yesterday' } | null {
     const yesterday = addDaysIso(today, -1);
     const counted = spends.filter(s => s.dateISO === today || s.dateISO === yesterday);
-    const total = spendsTotal(counted);
+    const total = spendsTotal(counted, currency);
     if (total === 0) return null;
     return { total, label: counted.every(s => s.dateISO === today) ? 'today' : 'since_yesterday' };
 }

@@ -21,8 +21,9 @@ import { accent, surface } from '../../constants/designTokens';
 import { useAuth } from '../../context/AuthContext';
 import { useProStatus } from '../../context/ProStatusContext';
 import { Analytics } from '../../lib/analytics';
-import { formatIsolatedAmount } from '../../lib/currencyBidi';
-import { translateUiString } from '../../lib/i18n/translationStore';
+import { formatIsolatedAmount, isolateName } from '../../lib/currencyBidi';
+import { fillTokens, translateUiString } from '../../lib/i18n/translationStore';
+import { firstChargePrice } from '../../lib/introOffer';
 import { scheduleTrialEndingReminder } from '../../lib/notificationService';
 import {
     loadOnboardingOffer,
@@ -82,11 +83,11 @@ function withDeadline<T>(promise: Promise<T>, ms: number): Promise<T | null> {
  * wins over the eligibility read, which can time out and say "no trial" for a
  * viewer who then gets one.
  */
-function startedTrialDays(isTrial: boolean | undefined, endsAt: string | null | undefined, fallback: number | null): number | null {
+function startedTrialDays(isTrial: boolean | undefined, endsAt: string | null | undefined): number | null {
     if (!isTrial) return null;
     const end = endsAt ? Date.parse(endsAt) : NaN;
     if (Number.isFinite(end) && end > Date.now()) return Math.ceil((end - Date.now()) / DAY_MS);
-    return fallback;
+    return null;
 }
 
 export function OfferStep({ planSaved, onFinish }: OfferStepProps) {
@@ -151,11 +152,14 @@ export function OfferStep({ planSaved, onFinish }: OfferStepProps) {
         setBusy(true);
         const result = await purchasePackage(target.pkg);
         if (result.success && result.isPro) {
-            const trialDays = startedTrialDays(result.isTrial, result.trialEndsAt, target.trialDays);
+            const trialDays = startedTrialDays(result.isTrial, result.trialEndsAt);
             try {
+                const paidIntro = result.isPaidIntro === true;
                 Analytics.subscriptionStarted({
                     product_id: target.pkg.product.identifier,
-                    price: target.pkg.product.price,
+                    // The first charge: the intro price when the store started this on the paid first month.
+                    price: firstChargePrice(target.pkg, paidIntro),
+                    paid_intro: paidIntro,
                     currency: target.pkg.product.currencyCode,
                     arm: loaded?.arm ?? undefined,
                     trigger: 'onboarding_offer',
@@ -235,11 +239,21 @@ export function OfferStep({ planSaved, onFinish }: OfferStepProps) {
     const price = formatIsolatedAmount('', offer.price);
     const days = offer.trialDays;
     const trial = days !== null && days > 0;
+    // Paid first month on the regular monthly plan: say what is charged today
+    // and what renews, as the paywall does (lib/introOffer.ts).
+    const intro = !trial && offer.kind === 'regular' ? offer.paidIntro ?? null : null;
     const startLabel = trial
         ? (days === 7 ? translateUiString('Start my free week') : tf('Start {days}-day free trial', { '{days}': String(days) }))
-        : tf('Subscribe for {price} a month', { '{price}': price });
+        : intro
+            ? fillTokens(translateUiString('Start for {price}'), { '{price}': isolateName(intro.introPriceString) })
+            : tf('Subscribe for {price} a month', { '{price}': price });
     const cancelLine = Platform.OS === 'android' ? 'Cancel any time in Google Play.' : 'Cancel any time in App Store settings.';
-    const priceLine = !trial
+    const priceLine = intro
+        ? fillTokens(translateUiString('{first} for the first month, then {price} a month.'), {
+            '{first}': isolateName(intro.introPriceString),
+            '{price}': isolateName(intro.regularPriceString),
+        })
+        : !trial
         ? tf('{price} per month', { '{price}': price })
         : offer.kind === 'student'
             ? tf('Then {price} a month. That’s the student price.', { '{price}': price })
@@ -291,6 +305,7 @@ export function OfferStep({ planSaved, onFinish }: OfferStepProps) {
             </ScrollView>
             <PlanFooter>
                 <PlanButton ph-label="onboarding.offer-start" title={startLabel} rawTitle onPress={start} disabled={busy} />
+                {intro ? <Text style={[p.meta, p.center]} translate={false}>{priceLine}</Text> : null}
                 <Text style={[p.meta, p.center]}>{cancelLine}</Text>
                 <View style={styles.legal}>
                     <Pressable ph-label="onboarding.offer-terms" onPress={() => void Linking.openURL(LEGAL_URLS.terms)} hitSlop={8} accessibilityRole="link">

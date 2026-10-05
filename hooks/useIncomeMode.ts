@@ -42,6 +42,42 @@ interface IncomeModeContextType {
 /** Where an income-mode change was made — becomes the `surface` analytics prop. */
 export type IncomeModeSurface = 'onboarding' | 'profile' | 'catch_up_card';
 
+/**
+ * `loading` only goes false once the mode is KNOWN for the signed-in account (a
+ * successful read, the anonymous scan session, or a sign-out). This is the
+ * bound for the cases that never produce an answer — offline, a signed-out
+ * launch, a read that keeps failing — so nothing waits forever: after this long
+ * `loading` resolves with the mode still 'unset'.
+ *
+ * That fallback is NOT permission to pay anyone: 'unset' behaves as a salary,
+ * and the payday processor reads income_mode from the row itself and refuses
+ * for a mode with no paydays (lib/paydayTrigger.ts). So what waits on this
+ * (BiometricVault) stays safe whichever way it resolves.
+ */
+export const INCOME_MODE_LOADING_FALLBACK_MS = 5000;
+
+/**
+ * Brings the scheduled payday alerts in line with a saved income mode
+ * (lib/notificationService.ts, ID.PAYDAY and ID.HOURLY_HOURS):
+ *   - a mode with no paydays CANCELS the midnight "Payday! ... has landed" push and
+ *     an hourly worker's hours reminder, which were queued for a payday the account
+ *     no longer has;
+ *   - a mode that has paydays REBUILDS them from the saved profile
+ *     (rescheduleSavedIncomeNotification, idempotent: it replaces, never stacks),
+ *     so switching back from 'none' to a salary brings the alert back.
+ * Required on use, like lib/loggingReminder.ts does for the same module: this hook
+ * is imported by most of the app and must not pull the notification module in at
+ * startup.
+ */
+async function syncPaydayAlerts(userId: string, suppressed: boolean): Promise<void> {
+    const notifications = require('../lib/notificationService') as typeof import('../lib/notificationService');
+    if (suppressed) {
+        await Promise.all([notifications.cancelPaydayNotification(), notifications.cancelHourlyHoursNotification()]);
+    } else {
+        await notifications.rescheduleSavedIncomeNotification(userId);
+    }
+}
+
 const DEFAULT_CONTEXT: IncomeModeContextType = {
     incomeMode: 'unset',
     incomeSources: [],
@@ -69,12 +105,18 @@ export const IncomeModeProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const readSeq = React.useRef(0);
     // The account whose mode is on screen; null until a read lands.
     const shownFor = React.useRef<string | null>(null);
+    // Payday-alert updates run one at a time, in save order. A cancel from an
+    // earlier save that is still in flight must not land after the reschedule a
+    // later save asked for (none -> salary in quick succession).
+    const paydayAlertQueue = React.useRef<Promise<void>>(Promise.resolve());
 
     const refresh = useCallback(async () => {
         const seq = ++readSeq.current;
         try {
             // No session here is not a sign-out (getSession can come back empty
-            // for a moment): only the SIGNED_OUT event below resets the mode.
+            // for a moment): only the SIGNED_OUT event below resets the mode. It
+            // is not an answer either, so `loading` is left alone: the mode is
+            // still unknown, and 'unset' behaves as a salary.
             const { data: { session } } = await supabase.auth.getSession();
             const user = session?.user;
             if (!user) return;
@@ -85,6 +127,7 @@ export const IncomeModeProvider: React.FC<{ children: React.ReactNode }> = ({ ch
                 if (seq === readSeq.current) {
                     setIncomeModeState('unset');
                     setIncomeSourcesState([]);
+                    setLoading(false);
                 }
                 return;
             }
@@ -94,7 +137,8 @@ export const IncomeModeProvider: React.FC<{ children: React.ReactNode }> = ({ ch
                 .select('income_mode, income_sources')
                 .eq('id', user.id)
                 .single();
-            // A failed read keeps what's shown.
+            // A failed read keeps what's shown, and is not an answer: `loading`
+            // stays as it was (a later TOKEN_REFRESHED / SIGNED_IN retries it).
             if (error || seq !== readSeq.current) return;
 
             shownFor.current = user.id;
@@ -102,6 +146,8 @@ export const IncomeModeProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             const mode = isIncomeMode(profile?.income_mode) ? profile.income_mode : 'unset';
             setIncomeSourcesState(sources);
             setIncomeModeState(mode);
+            // A real answer for this account.
+            setLoading(false);
             // Person property so every PostHog funnel can be segmented by mode.
             setIncomeModeProperty(user, mode);
             // Session-start copy-register event — which wording this user reads.
@@ -114,15 +160,23 @@ export const IncomeModeProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             }
         } catch (error) {
             // Never block the app on this — 'unset' behaves exactly like today.
+            // Not an answer either: the fallback timer below bounds the wait.
             console.error('Error fetching income mode:', error);
-        } finally {
-            setLoading(false);
         }
     }, []);
 
     useEffect(() => {
         void refresh();
     }, [refresh]);
+
+    // Bounds the wait for an answer (offline launch, signed-out launch, a read
+    // that keeps failing). Armed only while loading, cleared by any answer, and
+    // re-armed when a different account signs in.
+    useEffect(() => {
+        if (!loading) return;
+        const timer = setTimeout(() => setLoading(false), INCOME_MODE_LOADING_FALLBACK_MS);
+        return () => clearTimeout(timer);
+    }, [loading]);
 
     // Reset on sign-out / account switch so a root-mounted provider can't leak the
     // previous account's answer into the next session. TOKEN_REFRESHED fires
@@ -149,6 +203,11 @@ export const IncomeModeProvider: React.FC<{ children: React.ReactNode }> = ({ ch
                 // Someone else signing in over a live session: never show them
                 // the last account's mode, even if their read then fails.
                 if (shownFor.current && shownFor.current !== userId) showUnset();
+                // No answer yet for this account (a sign-in after a sign-out, or
+                // a different account): the mode is unknown again until its read
+                // lands. An account already answered is left alone, so a repeated
+                // SIGNED_IN never flashes loading back on.
+                if (userId && session?.user?.is_anonymous !== true && shownFor.current !== userId) setLoading(true);
                 void refresh();
             } else if (event === 'TOKEN_REFRESHED' && userId && shownFor.current !== userId) {
                 void refresh();
@@ -191,6 +250,16 @@ export const IncomeModeProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             setIncomeModeProperty(user, mode);
             setIncomeSourcesState(normalized);
             setIncomeModeState(mode);
+            // The user's own answer is an answer.
+            setLoading(false);
+            // Cancel the payday alerts for a mode with no paydays, rebuild them for one
+            // that has them. Queued behind any earlier update and best effort: a
+            // failure here never fails the save. A salary's own alert is the bank
+            // credit really landing, so its wording is untouched.
+            const suppressed = suppressesPaydayFeatures(mode);
+            paydayAlertQueue.current = paydayAlertQueue.current
+                .then(() => syncPaydayAlerts(user.id, suppressed))
+                .catch(() => {});
             return true;
         } catch (error) {
             console.error('Error saving income mode:', error);

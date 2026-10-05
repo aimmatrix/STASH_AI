@@ -37,8 +37,8 @@ import { NEARBY_FOOD_TOOL } from '../gemini-proxy/nearby.ts';
 import { inferLegacyCaps, proposalKindsFor, sanitizeCaps, type ProposalKind } from './clientCaps.ts';
 import { classifyAtlasIntent, hasCurrencyIntent, isBudgetSettingRequest, type AtlasIntent } from './atlasIntent.ts';
 import {
-    checkPurchase, checkStretch, extractPurchase, extractSavingPlan, extractStretch, readPurchaseContext,
-    renderNextMoneyLine, renderPurchaseCheckBlock, renderSavingPlanBlock, renderStretchBlock,
+    checkPurchase, checkStretch, extractPurchase, extractSavingPlan, extractStretch, readPlansContext, readPurchaseContext,
+    renderNextMoneyLine, renderPlansBlock, renderPurchaseCheckBlock, renderSavingPlanBlock, renderStretchBlock,
     type CheckResult, type Purchase, type SavingPlanResult, type StretchResult,
 } from './purchaseCheck.ts';
 import { isThinData, renderUserSignalsBlock, type UserSignals } from './userSignals.ts';
@@ -414,6 +414,18 @@ function computedBlocks(input: AtlasTurnInput, d: AtlasTurnDerived): string {
     const currency = input.currencyCode ?? d.purchaseCheck?.currency ?? d.stretch?.currency ?? d.savingPlan?.currency ?? '';
     const signals = renderUserSignalsBlock(input.userSignals ?? null, currency || (input.userSignals?.currency ?? ''), { thinDataRule: d.thinDataCaveat });
     if (signals) parts.push(signals);
+    // The safe-to-spend plans the app sent (planned days, room today, comeback):
+    // only when it sent any, so a build without plans renders exactly what it did.
+    if (!d.roastMode) {
+        const plansContext = readPlansContext(d.enrichedContextJSON);
+        if (plansContext) {
+            const ctx = readPurchaseContext(d.enrichedContextJSON);
+            const plans = renderPlansBlock(plansContext, currency || ctx.currency, ctx.today ?? input.userSignals?.today ?? null, {
+                canPropose: d.allowedKinds.includes('plan_day'),
+            });
+            if (plans) parts.push(plans);
+        }
+    }
     if (d.purchaseCheck) parts.push(renderPurchaseCheckBlock(d.purchaseCheck, currency || undefined, { persona: d.persona }));
     if (d.savingPlan) parts.push(renderSavingPlanBlock(d.savingPlan, currency || undefined));
     if (d.stretch) parts.push(renderStretchBlock(d.stretch, currency || undefined));
@@ -946,7 +958,7 @@ export function atlasResponseSchema(d: AtlasTurnDerived): Record<string, unknown
         const p: Record<string, unknown> = { kind: { type: 'STRING', enum: kinds } };
         const order = ['kind'];
         const add = (key: string, schema: Record<string, unknown>) => { p[key] = nullable(schema); order.push(key); };
-        if (has('log_transaction') || has('create_pot') || has('contribute_to_goal') || has('delete_transaction') || has('edit_transaction')) add('amount', { type: 'NUMBER' });
+        if (has('log_transaction') || has('create_pot') || has('contribute_to_goal') || has('delete_transaction') || has('edit_transaction') || has('plan_day')) add('amount', { type: 'NUMBER' });
         if (has('log_transaction')) add('type', { type: 'STRING', enum: ['income', 'expense'] });
         if (has('log_transaction') || has('delete_transaction') || has('edit_transaction')) add('description', { type: 'STRING' });
         if (has('log_transaction') || has('set_category_budget')) add('category', { type: 'STRING', enum: CATEGORY_ENUM });
@@ -976,7 +988,8 @@ export function atlasResponseSchema(d: AtlasTurnDerived): Record<string, unknown
         if (has('create_pot')) add('initial_amount', { type: 'NUMBER' });
         if (has('contribute_to_goal')) add('goal_name', { type: 'STRING' });
         if (has('delete_transaction') || has('edit_transaction')) add('transaction_id', { type: 'STRING' });
-        if (has('delete_transaction')) add('date', { type: 'STRING' });
+        if (has('delete_transaction') || has('plan_day')) add('date', { type: 'STRING' });
+        if (has('plan_day')) add('label', { type: 'STRING' });
         if (has('edit_transaction')) {
             // Not nullable and required: with a nullable object the model
             // often wrote "changes": null (or left it out) and the edit card

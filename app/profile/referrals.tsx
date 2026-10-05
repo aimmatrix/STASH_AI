@@ -23,7 +23,6 @@ const C = {
     label: '#9CA3AF',
     accent: '#10B981',
     onAccent: '#04140E',
-    note: '#94A3B8',
 } as const;
 
 function formatProUntil(iso: string | null): string | null {
@@ -87,8 +86,6 @@ export default function ReferralsScreen() {
             </View>
 
             <View style={styles.content}>
-                <Text style={styles.note}>Your friend gets a free week of Pro to try when they join. You get your Pro days once they log their first expense.</Text>
-
                 <View style={styles.card}>
                     <View style={[styles.row, styles.rowDivider]}>
                         <Text style={styles.rowLabel}>Your code</Text>
@@ -136,7 +133,6 @@ const styles = StyleSheet.create({
     backBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
     headerTitle: { fontSize: 17, color: C.text, fontFamily: 'Inter_600SemiBold' },
     content: { flex: 1, paddingHorizontal: 20, paddingTop: 24, paddingBottom: 34 },
-    note: { fontSize: 14, lineHeight: 20, color: C.note, fontFamily: 'Inter_400Regular', marginBottom: 16, marginHorizontal: 4 },
     card: { backgroundColor: C.card, borderRadius: 16, paddingHorizontal: 16 },
     row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, minHeight: 52 },
     rowDivider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.divider },

@@ -66,8 +66,6 @@ export const REINFORCEMENT_EXPLAINERS: Record<
 export interface BehaviorState {
   /** Current live logging streak in days (0 if broken). */
   loggingStreakDays: number;
-  /** Uncategorised / flagged transactions waiting for review (>0 ⇒ a nag is live). */
-  reviewQueueCount: number;
   /** Today's remaining safe-to-spend (can be 0 when the day is overspent).
    *  Optional — omit on surfaces that don't compute it (e.g. the Money Profile screen). */
   safeToSpendToday?: number;
@@ -143,16 +141,6 @@ function buildPositive(s: BehaviorState): Reinforcement {
 
 function buildNegative(s: BehaviorState): Reinforcement {
   const base = { type: 'negative' as const, label: REINFORCEMENT_EXPLAINERS.negative.label, accent: NEGATIVE_ACCENT };
-  if (s.reviewQueueCount > 0) {
-    const n = s.reviewQueueCount;
-    return {
-      ...base,
-      active: true,
-      signal: 'review_queue',
-      headline: `Clear your ${n} flagged item${n === 1 ? '' : 's'} and the reminders switch off.`,
-      detail: 'Acting makes the nagging stop — and relief is its own reward.',
-    };
-  }
   if (s.loggingStreakDays >= 1) {
     return {
       ...base,
@@ -236,7 +224,6 @@ export type BehaviorEvent =
   | 'goal_contribution'
   | 'streak_milestone'
   | 'impulse_skipped'
-  | 'review_queue_cleared'
   | 'reminder_silenced'
   | 'budget_exceeded';
 
@@ -252,7 +239,6 @@ export function reinforcementTypeForEvent(event: BehaviorEvent): ReinforcementTy
     case 'streak_milestone':
     case 'impulse_skipped':
       return 'positive';
-    case 'review_queue_cleared':
     case 'reminder_silenced':
       return 'negative';
     case 'budget_exceeded':

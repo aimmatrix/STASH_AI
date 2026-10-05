@@ -36,6 +36,7 @@ import { SPLIT_BILL_TRANSLATIONS } from './splitBillStrings';
 import { SHOPPING_TRANSLATIONS } from './shoppingStrings';
 import { WALLET_NAME_TRANSLATIONS } from './walletNameStrings';
 import { HERO_TRANSLATIONS } from './heroStrings';
+import { SAFE_TO_SPEND_TRANSLATIONS } from './safeToSpendStrings';
 import { SOLON_METHOD_TRANSLATIONS } from './solonMethodStrings';
 import { RECAP_TRANSLATIONS } from './recapStrings';
 import { WEEKLY_REPORT_TRANSLATIONS } from './weeklyReportStrings';
@@ -54,18 +55,32 @@ import { SPLIT_PROOF_TRANSLATIONS } from './splitProofStrings';
 import { CREATOR_PROMO_TRANSLATIONS } from './creatorPromoStrings';
 import { REFERRAL_TRANSLATIONS } from './referralStrings';
 import { ONBOARDING_SPEND_TRANSLATIONS } from './onboardingSpendStrings';
+import { SWIPE_V3_TRANSLATIONS } from './onboardingSwipeV3Strings';
+import { ONBOARDING_SWIPE_TRANSLATIONS } from './onboardingSwipeStrings';
+import { ONBOARDING_WELCOME_TRANSLATIONS } from './onboardingWelcomeStrings';
 import { SCAN_ACCESS_TRANSLATIONS } from './scanAccessStrings';
 import { REMINDER_TRANSLATIONS } from './reminderStrings';
 import { ONBOARDING_OFFER_TRANSLATIONS } from './onboardingOfferStrings';
 import { BALANCE_CHECKIN_TRANSLATIONS } from './balanceCheckInStrings';
 import { LOGGING_PASS_TRANSLATIONS } from './loggingPassStrings';
+import { SUBSCRIPTION_POPUP_TRANSLATIONS } from './subscriptionPopupStrings';
+import { BUDGET_NOTES_TRANSLATIONS } from './budgetNotesStrings';
 import { PAYWALL_SIMPLE_TRANSLATIONS } from './paywallSimpleStrings';
 import { HOME_ACTIVATION_TRANSLATIONS } from './homeActivationStrings';
+import { TOUR_TRANSLATIONS } from './tourStrings';
 import { OPEN_BANKING_HIDE_TRANSLATIONS } from './openBankingHideStrings';
+import { SCORE_V2_TRANSLATIONS } from './scoreV2Strings';
 import { COMPLETED_GOALS_TRANSLATIONS } from './completedGoalsStrings';
 import { WHISPER_TRANSLATIONS } from './whisperStrings';
 import { ATLAS_ACTION_TRANSLATIONS } from './atlasActionStrings';
 import { PRO_UPSELL_TRANSLATIONS } from './proUpsellStrings';
+import { AUDIT_TRANSLATIONS } from './auditStrings';
+import { ATLAS_WAIT_TRANSLATIONS } from './atlasWaitStrings';
+import { GOAL_OPTIONS_TRANSLATIONS } from './goalOptionsStrings';
+import { WEB_AUDIT_TRANSLATIONS } from './webAuditStrings';
+import { STATEMENT_SCAN_TRANSLATIONS } from './statementScanStrings';
+import { SPEND_PLAN_TRANSLATIONS } from './spendPlanStrings';
+import { PAYDAY_CATCH_UP_TRANSLATIONS } from './paydayCatchUpStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -160,6 +175,11 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     const hero = HERO_TRANSLATIONS[code];
     if (hero) Object.assign(table, hero);
 
+    // 12b. "Why this number" sheet, hero zero states, goal-hold footnote
+    // (audit 2026-09-29) — own module, adds new sources only.
+    const safeToSpend = SAFE_TO_SPEND_TRANSLATIONS[code];
+    if (safeToSpend) Object.assign(table, safeToSpend);
+
     // 13. 16-item feedback-batch copy sweep (onboarding, signup, import, reveal) — own module, same reason as the modules above.
     const feedback = FEEDBACK_TRANSLATIONS[code];
     if (feedback) Object.assign(table, feedback);
@@ -234,6 +254,11 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // item.
     // Onboarding spend step, daily-number reveal and save copy (W2).
     Object.assign(table, ONBOARDING_SPEND_TRANSLATIONS[code]);
+    // Swipe variant of the plan onboarding (the default; the swipeOnboarding flag rolls it back).
+    Object.assign(table, ONBOARDING_SWIPE_TRANSLATIONS[code]);
+    Object.assign(table, SWIPE_V3_TRANSLATIONS[code]);
+    // The polished plan-onboarding Welcome (goal pager).
+    Object.assign(table, ONBOARDING_WELCOME_TRANSLATIONS[code]);
     // Free screenshot scan line and the Pro screenshot link (W3).
     Object.assign(table, SCAN_ACCESS_TRANSLATIONS[code]);
     // Sign-up reminder step, reminder notification and settings screen (W4).
@@ -248,6 +273,11 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // Launch logging pass (2026-09-28): optional name + "When" row, the logged
     // toast, Atlas's "Can I afford…" starter, the plan card's week count.
     Object.assign(table, LOGGING_PASS_TRANSLATIONS[code]);
+    // Subscription-detected banner and confirm sheet (2026-09-30).
+    Object.assign(table, SUBSCRIPTION_POPUP_TRANSLATIONS[code]);
+    // Budget editor "Build from spending" notes (2026-09-28): every sentence
+    // the build can explain itself with, the confidence labels, the button hint.
+    Object.assign(table, BUDGET_NOTES_TRANSLATIONS[code]);
     // Simple Stash Pro paywall (2026-09-28): benefit lines, plan rows, the
     // button and the one-line deal under it, the prices-didn't-load state.
     Object.assign(table, PAYWALL_SIMPLE_TRANSLATIONS[code]);
@@ -265,6 +295,38 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // the per-feature PRO_UPSELL_SHEETS title/body/fallback, and the
     // out-of-free-chats panel + "1 free chat left today" counter.
     Object.assign(table, PRO_UPSELL_TRANSLATIONS[code]);
+    // Strategic Audit rebuild (2026-09-29): free-audit offer + confirmation,
+    // upgrade card, score parts and their notes, grade/severity words, payday
+    // banner amount templates, error-card messages.
+    Object.assign(table, AUDIT_TRANSLATIONS[code]);
+    // Atlas / Solon chat "Stop waiting" button, hint and stopped notice
+    // (2026-09-30). Deliberately not the generic "Cancel request", which means
+    // withdrawing a friend request.
+    Object.assign(table, ATLAS_WAIT_TRANSLATIONS[code]);
+    // New goal form "More goal options" row and its Personal Goal summary word
+    // (2026-09-30). "Shared Goal" is already a generic source.
+    Object.assign(table, GOAL_OPTIONS_TRANSLATIONS[code]);
+    // Website money check -> app handoff (2026-09-30): the "From your money
+    // check on stashai.co.uk" line, the save screen's code helper, and the
+    // /web-audit/<code> landing route's states.
+    Object.assign(table, WEB_AUDIT_TRANSLATIONS[code]);
+    // Safe-to-spend plans (2026-10-01): "plan a bigger day", the comeback offer and
+    // tracker, the one hero line, the Why-this-number plan row, the over-today toast.
+    Object.assign(table, SPEND_PLAN_TRANSLATIONS[code]);
+    // Payday modal, catch-up credit (2026-10-01): "Your {amount} from {date} has
+    // been added" for pay from an earlier day, instead of announcing it as landed.
+    Object.assign(table, PAYDAY_CATCH_UP_TRANSLATIONS[code]);
+    // Animated swipe tour (2026-10-01): the new deck copy and the example
+    // scenes drawn above each slide.
+    Object.assign(table, TOUR_TRANSLATIONS[code]);
+    // Money Scan result that survives leaving the screen (2026-10-05): the "Your
+    // last scan" line, the coverage / estimate lines under the score, and the
+    // statement-took-too-long advice.
+    Object.assign(table, STATEMENT_SCAN_TRANSLATIONS[code]);
+    // Stash Score v2 (2026-10-05): the pillar names, the evidence sentences
+    // behind the number, the "Why it can't go higher" caps title and the three
+    // no-score states. "Spending balance" is already a generic source.
+    Object.assign(table, SCORE_V2_TRANSLATIONS[code]);
     return table;
 }
 

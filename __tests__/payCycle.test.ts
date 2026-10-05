@@ -195,15 +195,16 @@ describe('pay cycle helpers', () => {
             expect(cycle.nextPayday).toEqual(new Date(2026, 5, 25));
         });
 
-        it('shifts a weekend payday to Monday when working_days_only is set', () => {
-            // Anchor Saturday 27 June; displayed payday shifts to Monday 29,
-            // but the cadence keeps rolling from the Saturday anchor.
+        it('shifts a weekend payday to the preceding Friday when working_days_only is set', () => {
+            // Anchor Saturday 27 June; the paid payday is Friday 26, and the
+            // cadence keeps rolling from the Saturday anchor (previous cycle
+            // boundary = Saturday 20 June shifted to Friday 19).
             const cycle = getPayCycle(
                 { pay_frequency: 'weekly', next_payday: '2026-06-27', working_days_only: true },
                 MONDAY_22,
             );
-            expect(cycle.nextPayday).toEqual(new Date(2026, 5, 29));
-            expect(cycle.cycleStart).toEqual(new Date(2026, 5, 20));
+            expect(cycle.nextPayday).toEqual(new Date(2026, 5, 26));
+            expect(cycle.cycleStart).toEqual(new Date(2026, 5, 19));
         });
     });
 });

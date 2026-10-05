@@ -149,7 +149,7 @@ export default function CreateSplitBillScreen() {
         })();
     }, []);
 
-    const totalNum = parseMoneyInput(total) || 0;
+    const totalNum = parseMoneyInput(total, currency) || 0;
 
     const computedParticipants = useMemo(() => {
         if (!evenSplit) return participants;
@@ -201,7 +201,7 @@ export default function CreateSplitBillScreen() {
             );
 
             const sumManual = next.reduce(
-                (s, p) => s + (parseMoneyInput(p.amount) || 0),
+                (s, p) => s + (parseMoneyInput(p.amount, currency) || 0),
                 0,
             );
             const remaining = totalNum - sumManual;
@@ -229,7 +229,7 @@ export default function CreateSplitBillScreen() {
             // blank so the user can decide how to redistribute.
             if (!evenSplit && totalNum > 0) {
                 const sumExisting = prev.reduce(
-                    (s, p) => s + (parseMoneyInput(p.amount) || 0),
+                    (s, p) => s + (parseMoneyInput(p.amount, currency) || 0),
                     0,
                 );
                 const remaining = totalNum - sumExisting;
@@ -273,7 +273,7 @@ export default function CreateSplitBillScreen() {
                 .filter((p) => p.contactName.trim())
                 .map((p) => ({
                     contactName: p.contactName.trim(),
-                    amountOwed: parseMoneyInput(p.amount) || 0,
+                    amountOwed: parseMoneyInput(p.amount, currency) || 0,
                     isSelf: p.isSelf === true,
                     userId: p.friendUserId ?? null,
                 }));

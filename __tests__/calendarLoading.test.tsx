@@ -72,6 +72,7 @@ jest.mock('../utils/paydayLogic', () => ({
     getOrdinalSuffix: (n: number) => `${n}th`,
     isIrregularFrequency: () => false,
     parseLocalDate: (s: string) => new Date(s),
+    toAppPayFrequency: (v?: string | null) => v ?? 'monthly',
     toDateString: (d: Date) => d.toISOString().slice(0, 10),
 }));
 

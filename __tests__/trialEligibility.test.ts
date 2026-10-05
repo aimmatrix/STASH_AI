@@ -7,6 +7,7 @@ jest.mock('react-native-purchases', () => ({
 import { Platform } from 'react-native';
 import { eligibleTrialProducts, freeTrialDays, playFreeTrialDays } from '../lib/trialEligibility';
 import type { PurchasesPackage, SubscriptionOption } from 'react-native-purchases';
+import { PLAY_PAID_MONTH_INTRO_TAG } from '../lib/introOffer';
 const pkg = { product: { identifier: 'monthly', introPrice: { price: 0, periodNumberOfUnits: 1, periodUnit: 'WEEK' } } } as PurchasesPackage;
 
 test.each([0, 1, 2, 3])('only confirmed eligibility (status %i) permits free-trial copy', async (status) => {
@@ -20,6 +21,12 @@ test('failed eligibility lookup and paid introductions do not promise a trial', 
     expect(freeTrialDays(pkg, await eligibleTrialProducts([pkg]))).toBeNull();
     const paid = { ...pkg, product: { ...pkg.product, introPrice: { ...pkg.product.introPrice!, price: 1 } } };
     expect(freeTrialDays(paid, new Set(['monthly']))).toBeNull();
+});
+
+test('a paid introductory offer is also checked for eligibility', async () => {
+    mockCheck.mockResolvedValue({ monthly: { status: 2 } });
+    const paid = { ...pkg, product: { ...pkg.product, introPrice: { ...pkg.product.introPrice!, price: 3.99 } } };
+    expect((await eligibleTrialProducts([paid])).has('monthly')).toBe(true);
 });
 
 describe('Google Play', () => {
@@ -72,5 +79,20 @@ describe('Google Play', () => {
         const studentOffer = { freePhase: null, introPhase: { price: { amountMicros: 19_990_000 } } } as unknown as SubscriptionOption;
         expect(freeTrialDays(withTrial, new Set(['yearly']), studentOffer)).toBeNull();
         expect(freeTrialDays(withTrial, new Set(['yearly']), free('P3D'))).toBe(3);
+    });
+
+    test('the Play-selected paid first month is eligible without calling the iOS API', async () => {
+        const option = {
+            isBasePlan: false, tags: [PLAY_PAID_MONTH_INTRO_TAG], freePhase: null, introPhase: null,
+            pricingPhases: [
+                { billingPeriod: { unit: 'MONTH', value: 1 }, recurrenceMode: 2, billingCycleCount: 1,
+                    price: { amountMicros: 3990000, formatted: '£3.99', currencyCode: 'GBP' } },
+                { billingPeriod: { unit: 'MONTH', value: 1 }, recurrenceMode: 1,
+                    price: { amountMicros: 6990000, formatted: '£6.99', currencyCode: 'GBP' } },
+            ],
+        };
+        const paid = playPkg('monthly', option);
+        expect([...await eligibleTrialProducts([paid, playPkg('plain', null)])]).toEqual(['monthly']);
+        expect(mockCheck).not.toHaveBeenCalled();
     });
 });

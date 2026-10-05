@@ -14,6 +14,7 @@ import { confirmSubscription } from './subscriptionDetector';
 import { clampNextBillingDateToFuture } from './subscriptionCycle';
 import { scheduleSubscriptionReminder } from './subscriptionNotifications';
 import { notifySubscriptionsChanged } from './subscriptionEvents';
+import { emitDashboardInvalidate } from './offlineEvents';
 import { dayOfMonthFromISO, type ReconcileSubscription } from './subscriptionReconcile';
 import type { SubscriptionCycle } from './scanParsing';
 
@@ -107,5 +108,7 @@ export async function fixSubscriptionDate(
     scheduleSubscriptionReminder(sub.id, sub.merchant, sub.amount, nextBillingDate.toISOString())
         .catch(() => { /* reminder is non-critical */ });
     notifySubscriptionsChanged();
+    // The billing date decides whether the bill is reserved before payday.
+    emitDashboardInvalidate('subscription-date-fixed');
     return true;
 }

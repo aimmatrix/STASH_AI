@@ -18,7 +18,6 @@ const fmt = (n: number) => `£${n}`;
 function state(overrides: Partial<BehaviorState> = {}): BehaviorState {
   return {
     loggingStreakDays: 0,
-    reviewQueueCount: 0,
     safeToSpendToday: 50,
     dailyBudget: 10,
     weeklyOverspend: 0,
@@ -58,29 +57,17 @@ describe('deriveReinforcements', () => {
 
   // ── Negative ────────────────────────────────────────────────────────────────
 
-  it('negative: a live review queue is active and names the count', () => {
-    const n = deriveReinforcements(state({ reviewQueueCount: 3 }))[1];
-    expect(n.active).toBe(true);
-    expect(n.headline).toContain('3 flagged items');
-    expect(n.signal).toBe('review_queue');
-  });
-
-  it('negative: a single flagged item is not pluralised', () => {
-    const n = deriveReinforcements(state({ reviewQueueCount: 1 }))[1];
-    expect(n.headline).toContain('1 flagged item');
-    expect(n.headline).not.toContain('1 flagged items');
-  });
-
-  it('negative: a clean queue + active streak frames the silence as the reward', () => {
-    const n = deriveReinforcements(state({ reviewQueueCount: 0, loggingStreakDays: 4 }))[1];
+  it('negative: an active streak frames the silence as the reward', () => {
+    const n = deriveReinforcements(state({ loggingStreakDays: 4 }))[1];
     expect(n.active).toBe(true);
     expect(n.signal).toBe('reminders_silent');
     expect(n.headline.toLowerCase()).toContain('silent');
   });
 
-  it('negative: no streak + clean queue falls back to illustrative (active=false)', () => {
-    const n = deriveReinforcements(state({ reviewQueueCount: 0, loggingStreakDays: 0 }))[1];
+  it('negative: no streak falls back to illustrative (active=false)', () => {
+    const n = deriveReinforcements(state({ loggingStreakDays: 0 }))[1];
     expect(n.active).toBe(false);
+    expect(n.signal).toBe('reminders_silent');
   });
 
   // ── Punishment (gentle loss-framing) ─────────────────────────────────────────
@@ -155,7 +142,7 @@ describe('deriveReinforcements', () => {
   // ── Content sanity ───────────────────────────────────────────────────────────
 
   it('every reinforcement carries a label, headline, detail, accent and signal', () => {
-    for (const r of deriveReinforcements(state({ loggingStreakDays: 3, reviewQueueCount: 2, weeklyOverspend: 15 }))) {
+    for (const r of deriveReinforcements(state({ loggingStreakDays: 3, weeklyOverspend: 15 }))) {
       expect(r.label).toBeTruthy();
       expect(r.headline).toBeTruthy();
       expect(r.detail).toBeTruthy();
@@ -181,7 +168,6 @@ describe('reinforcementTypeForEvent', () => {
   });
 
   it('maps aversive-stimulus removal to negative', () => {
-    expect(reinforcementTypeForEvent('review_queue_cleared')).toBe('negative');
     expect(reinforcementTypeForEvent('reminder_silenced')).toBe('negative');
   });
 

@@ -20,6 +20,7 @@
 
 import { Platform } from 'react-native';
 import type { PurchasesPackage } from 'react-native-purchases';
+import { paidFirstMonthIntro, type PaidMonthIntro } from './introOffer';
 import { getStudentStatus, isStudentPackage, type StudentStatus } from './studentVerification';
 import { getOfferingWithStudentPackages, isLifetimePackage } from './subscription';
 import { eligibleTrialProducts, freeTrialDays } from './trialEligibility';
@@ -33,6 +34,13 @@ export interface OnboardingOffer {
     price: string;
     /** Free days this viewer gets, or null when the store says none. */
     trialDays: number | null;
+    /**
+     * The store's paid first month ("£3.99 for the first month, then £6.99")
+     * for a confirmed-eligible viewer on the REGULAR monthly plan with no free
+     * trial. Never set for student plans. The screen must show it: what is
+     * charged today and what renews.
+     */
+    paidIntro?: PaidMonthIntro | null;
 }
 
 /** Monthly by RevenueCat package type or by the store's own period. */
@@ -83,7 +91,14 @@ export async function loadOnboardingOffer(): Promise<LoadedOnboardingOffer | nul
         if (pkgs.length === 0) return null;
         const eligible = await eligibleTrialProducts(pkgs).catch(() => new Set<string>());
         const offer = (kind: OnboardingOfferKind, pkg: PurchasesPackage | null): OnboardingOffer | null =>
-            pkg ? { kind, pkg, price: pkg.product.priceString, trialDays: freeTrialDays(pkg, eligible) } : null;
+            pkg ? {
+                kind,
+                pkg,
+                price: pkg.product.priceString,
+                trialDays: freeTrialDays(pkg, eligible),
+                paidIntro: kind === 'regular' && freeTrialDays(pkg, eligible) === null
+                    ? paidFirstMonthIntro(pkg, eligible) : null,
+            } : null;
         return {
             student: offer('student', picked.student),
             regular: offer('regular', picked.regular),

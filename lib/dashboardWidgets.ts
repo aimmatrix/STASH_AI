@@ -9,7 +9,6 @@ import {
   CreditCard,
   Gem,
   HandCoins,
-  Inbox,
   Landmark,
   ListChecks,
   Phone,
@@ -38,7 +37,6 @@ export type DashboardWidgetId =
   | 'runway'
   | 'getMoney'
   | 'creditCard'
-  | 'reviewTransactions'
   | 'shoppingLists'
   | 'topGoal'
   | 'solonFlags'
@@ -220,14 +218,6 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
     title: 'Credit cards',
     description: 'Overview of your credit card balances, limits, and utilisation.',
     icon: CreditCard,
-    defaultHidden: false,
-  },
-  {
-    id: 'reviewTransactions',
-    automatic: true,
-    title: 'Review transactions',
-    description: 'Uncategorised or suspicious transactions that need your attention.',
-    icon: Inbox,
     defaultHidden: false,
   },
   {

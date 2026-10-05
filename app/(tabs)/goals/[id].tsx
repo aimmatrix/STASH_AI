@@ -40,7 +40,8 @@ import {
 } from '../../../lib/goals';
 import { RetentionInlineRow, RetentionPickerModal } from '../../../components/RetentionPicker';
 import { GoalPrioritySelector } from '../../../components/GoalPrioritySelector';
-import { coerceGoalPriority, type GoalPriority } from '../../../lib/goalPriority';
+import { coerceGoalPriority, resolveGoalPriority, type GoalPriority } from '../../../lib/goalPriority';
+import { useTranslation } from '../../../context/LanguageContext';
 import { buildInviteUrl } from '../../../lib/inviteLinks';
 import { maybeRequestReview } from '../../../lib/reviewPrompt';
 import { shareInvite } from '../../../lib/referral';
@@ -350,6 +351,10 @@ function SharedGoalDetailScreen() {
     // goal_member_prefs, never on the shared row, so one member can't silently
     // re-rank the goal for everyone else.
     const [priority, setPriority] = useState<GoalPriority>('medium');
+    // Set the moment the user picks a priority: a slow initial fetch must not
+    // overwrite what they just chose.
+    const priorityTouchedRef = useRef(false);
+    const { t } = useTranslation();
 
     // Goal's denominated currency, with a safe fallback for stale rows.
     const goalCurrency: CurrencyCode = (goal?.currency_code as CurrencyCode) || viewerCurrency;
@@ -551,36 +556,50 @@ function SharedGoalDetailScreen() {
         await loadRetention();
     }, [goal?.id, loadRetention]);
 
-    // Load the viewer's own priority for this shared goal.
+    // Load the viewer's priority for this shared goal the same way the list,
+    // the reserve and Atlas read it: their own pref row first, falling back to
+    // the goal row's value (a goal the viewer created, then shared, keeps the
+    // priority they picked). The RPC behind this screen doesn't return
+    // `priority`, so the row value is a small sidecar read.
     useEffect(() => {
         let cancelled = false;
         if (!id || !user?.id) return;
-        fetchGoalPriorityPrefs(user.id).then((prefs) => {
-            if (cancelled) return;
-            setPriority(coerceGoalPriority(prefs.get(id)));
-        });
+        (async () => {
+            const readRow = () => supabase
+                .from('goals')
+                .select(withPriorityColumn('id'))
+                .eq('id', id)
+                .maybeSingle();
+            const [rowRes, prefs] = await Promise.all([readRow(), fetchGoalPriorityPrefs(user.id)]);
+            // Pre-migration DB: no column to read; the isMissing check latches it.
+            const rowPriority = isMissingPriorityColumn(rowRes.error)
+                ? null
+                : (rowRes.data as { priority?: string | null } | null)?.priority ?? null;
+            // A choice made while this was loading wins; a late fetch must not
+            // snap the control back.
+            if (cancelled || priorityTouchedRef.current) return;
+            setPriority(resolveGoalPriority({ id, is_shared: true, priority: rowPriority }, prefs));
+        })();
         return () => { cancelled = true; };
     }, [id, user?.id]);
 
     const handlePriorityChange = useCallback(async (next: GoalPriority) => {
         if (!id || !user?.id || next === priority) return;
         const previous = priority;
+        priorityTouchedRef.current = true;
         setPriority(next);
 
         const ok = await setGoalPriority({ id, is_shared: true }, next, user.id);
         if (!ok) {
             setPriority(previous);
-            Alert.alert(
-                translateUiString('Could not update priority'),
-                translateUiString('Please try again.'),
-            );
+            Alert.alert(t('goal_priority_update_failed'));
             return;
         }
 
         Analytics.goalPrioritySet({ priority: next, surface: 'goal_detail', at_creation: false });
         Analytics.goalPriorityChanged({ from: previous, to: next, surface: 'goal_detail' });
         emitGoalsChanged({ reason: 'updated', goalId: id });
-    }, [id, user?.id, priority]);
+    }, [id, user?.id, priority, t]);
 
     // ── Actions ────────────────────────────────────────────────────────────
 
@@ -648,6 +667,7 @@ function SharedGoalDetailScreen() {
                             return;
                         }
                         emitGoalsChanged({ reason: 'deleted', goalId: goal.id });
+                        emitDashboardInvalidate('goal-deleted');
                         router.replace('/(tabs)/goals');
                     },
                 },
@@ -687,7 +707,7 @@ function SharedGoalDetailScreen() {
     };
 
     const handleAddContribution = async () => {
-        const sourceAmt = parseMoneyInput(amount);
+        const sourceAmt = parseMoneyInput(amount, entryCurrency);
         if (isNaN(sourceAmt) || sourceAmt <= 0) {
             Alert.alert('Invalid Amount', 'Please enter an amount greater than zero.');
             return;
@@ -853,7 +873,7 @@ function SharedGoalDetailScreen() {
                     setTimeout(() => {
                         Alert.alert(
                             translateUiString('Goal smashed! 🎉'),
-                            translateUiString("Invite a friend to save towards a goal together — you'll both get 14 days of Pro, free."),
+                            translateUiString("Save towards a goal together."),
                             [
                                 { text: translateUiString('Not now'), style: 'cancel' },
                                 { text: translateUiString('Invite a friend'), onPress: () => { void shareInvite(myUsername, myNickname, 'goal_completed'); } },
@@ -954,7 +974,7 @@ function SharedGoalDetailScreen() {
 
     // Live converted-preview line shown beneath the amount input in the sheet.
     // E.g. typing "100" with USD entry on a GBP goal shows "≈ £73.20 added to goal".
-    const sourceAmtNumeric = parseMoneyInput(amount);
+    const sourceAmtNumeric = parseMoneyInput(amount, entryCurrency);
     const previewGoalAmount = useMemo(() => {
         if (!isCrossCurrency || liveRate === null) return null;
         if (isNaN(sourceAmtNumeric) || sourceAmtNumeric <= 0) return null;
@@ -1086,7 +1106,11 @@ function SharedGoalDetailScreen() {
                     {/* Priority — YOUR read of this shared goal. Every member
                         gets their own, so this row is not owner-gated. */}
                     <View style={styles.prioritySection}>
-                        <GoalPrioritySelector value={priority} onChange={handlePriorityChange} />
+                        <GoalPrioritySelector
+                            value={priority}
+                            onChange={handlePriorityChange}
+                            note={t('goal_priority_shared_note')}
+                        />
                     </View>
 
                     {/* Subtle retention row — owner only. Server enforces ownership
@@ -1492,7 +1516,7 @@ function SharedGoalDetailScreen() {
 
                 {/* Sub-goal create sheet — lifted to root so its absolute */}
                 {/* positioning overlays the screen, not the SubGoalList container. */}
-                <SubGoalBottomSheet ref={subGoalSheetRef} parentGoalId={goal.id} currencySymbol={goalCurrency ?? '£'} />
+                <SubGoalBottomSheet ref={subGoalSheetRef} parentGoalId={goal.id} currencySymbol={goalCurrency ?? '£'} currencyCode={goalCurrency} />
 
                 {/* Done bar lives outside <BottomSheet> so its absolute */}
                 {/* positioning pins to the screen root, not the sheet portal. */}
@@ -1540,6 +1564,7 @@ interface PersonalGoalRow {
 
 function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: () => void }) {
     const { user, username: myUsername, nickname: myNickname } = useAuth();
+    const { t } = useTranslation();
     const router = useRouter();
     const { currencyCode: viewerCurrency } = useCurrency();
     const viewerCurrencyMeta = SUPPORTED_CURRENCIES[viewerCurrency];
@@ -1689,17 +1714,14 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
         const ok = await setGoalPriority({ id: goalRow.id, is_shared: false }, next, user.id);
         if (!ok) {
             setGoalRow((row) => (row ? { ...row, priority: previous } : row));
-            Alert.alert(
-                translateUiString('Could not update priority'),
-                translateUiString('Please try again.'),
-            );
+            Alert.alert(t('goal_priority_update_failed'));
             return;
         }
 
         Analytics.goalPrioritySet({ priority: next, surface: 'goal_detail', at_creation: false });
         Analytics.goalPriorityChanged({ from: previous, to: next, surface: 'goal_detail' });
         emitGoalsChanged({ reason: 'updated', goalId: goalRow.id });
-    }, [goalRow, user?.id]);
+    }, [goalRow, user?.id, t]);
 
     // U1(a): cross-screen change notifications — silent refresh, no spinner flash.
     useEffect(() => {
@@ -1729,7 +1751,7 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
 
     const handleAddSavings = async () => {
         if (!goalRow) return;
-        const value = parseMoneyInput(saveAmount);
+        const value = parseMoneyInput(saveAmount, personalGoalCurrency);
         if (isNaN(value) || value <= 0) {
             Alert.alert('Invalid Amount', 'Please enter an amount greater than zero.');
             return;
@@ -1780,7 +1802,7 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                     setTimeout(() => {
                         Alert.alert(
                             translateUiString('Goal smashed! 🎉'),
-                            translateUiString("Invite a friend to save towards a goal together — you'll both get 14 days of Pro, free."),
+                            translateUiString("Save towards a goal together."),
                             [
                                 { text: translateUiString('Not now'), style: 'cancel' },
                                 { text: translateUiString('Invite a friend'), onPress: () => { void shareInvite(myUsername, myNickname, 'goal_completed'); } },
@@ -1858,6 +1880,7 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                             return;
                         }
                         emitGoalsChanged({ reason: 'deleted', goalId: goalRow.id });
+                        emitDashboardInvalidate('goal-deleted');
                         onBack();
                     },
                 },
@@ -2270,7 +2293,7 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                 </BottomSheet>
 
                 {/* Sub-goal create sheet — lifted to root so it overlays the screen. */}
-                <SubGoalBottomSheet ref={subGoalSheetRef} parentGoalId={goalRow.id} currencySymbol={personalGoalCurrencyMeta.symbol} />
+                <SubGoalBottomSheet ref={subGoalSheetRef} parentGoalId={goalRow.id} currencySymbol={personalGoalCurrencyMeta.symbol} currencyCode={personalGoalCurrency} />
 
                 {/* Shared goals are Pro — "Make shared" above opens this. */}
                 <ProPaywallModal visible={paywallVisible} onClose={() => setPaywallVisible(false)} />

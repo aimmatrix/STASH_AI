@@ -40,6 +40,8 @@ import { planStyles as p } from '../ui/planStyles';
 
 export interface SpendTodayScreenProps {
     currencySymbol: string;
+    /** ISO code of `currencySymbol`: the total is summed in that currency's minor unit (OMR keeps the baisa). */
+    currencyCode?: string;
     languageCode: string;
     /** Local YYYY-MM-DD; decides "Today" / "Yesterday". */
     today: string;
@@ -72,6 +74,7 @@ function spendName(spend: PlanSpend): string {
 
 export function SpendTodayScreen({
     currencySymbol,
+    currencyCode,
     languageCode,
     today,
     spends,
@@ -158,7 +161,7 @@ export function SpendTodayScreen({
                                 })}
                             </View>
                             <Text style={[p.labelPrimary, styles.total]} translate={false}>
-                                {tf('Total {amount}', { '{amount}': formatMoney(spendsTotal(spends), currencySymbol) })}
+                                {tf('Total {amount}', { '{amount}': formatMoney(spendsTotal(spends, currencyCode), currencySymbol) })}
                             </Text>
                         </View>
                     </Rise>

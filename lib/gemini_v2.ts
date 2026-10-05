@@ -10,10 +10,11 @@ import type { CurrencyCode } from '../constants/Currencies';
 import { SUPPORTED_CURRENCIES, currencyFractionDigits, currencyMinorUnitFactor } from '../constants/Currencies';
 import { formatBalance } from './banking/trueLayer';
 import { invokeAuthedFunction } from './functionAuth';
+import { throwIfRequestCancelled } from './requestCancellation';
 import { monthlyAmountOf } from './subscriptionMath';
 import { sanitizeNextStep, sanitizeSubscriptionAlternatives, type SubscriptionAlternative } from './subscriptionAuditParse';
 import { overdraftMonthlyCostMinor } from './overdraftCost';
-import { coerceGoalPriority, compareGoalsByPriority } from './goalPriority';
+import { coerceGoalPriority, compareGoalsForDisplay } from './goalPriority';
 import { computeEventPace } from './goalDeadlines';
 import { isDatedGoal } from './goalEvents';
 import { reserveLineForGoal } from './goalReserve';
@@ -30,9 +31,12 @@ import {
     type ActionProposal,
 } from './api/geminiWrapper';
 import {
+    normalizeUserFacingError,
     parseProxyErrorFields,
     resolveProxyErrorSentinel,
+    USER_FACING_MESSAGES,
 } from './userFacingError';
+import type { AuditFactsV1, AuditWireTransaction } from './auditFacts';
 import {
     buildVerifiedPurchaseVerdict,
     calculateHypotheticalProjection,
@@ -53,7 +57,32 @@ function mapProxyHttpError(
     serverMsg: string,
     reason: string,
     fallbackMsg: string,
+    extra?: { stale?: boolean },
 ): never {
+    // ai_insights: a free account that already spent its ONE free Strategic
+    // Audit gets 402 { error: 'free_audit_used' }. It is a 402 like any other
+    // Pro gate, but the screen must tell the two apart (the try is gone for
+    // good), so it gets its own sentinel instead of PRO_REQUIRED.
+    if (status === 402 && serverMsg === 'free_audit_used') throw new Error('FREE_AUDIT_USED');
+    // Another request is still writing this account's one free audit (a lost
+    // response, or a double tap): "still working, try again shortly", not a failure.
+    if (status === 409 && serverMsg === 'free_audit_in_progress') throw new Error('FREE_AUDIT_IN_PROGRESS');
+    // replay_free_audit found a reservation that never finished (the request
+    // died after the try was spent). `stale` = abandoned, so a use_free_audit
+    // call will resume it; fresh = another request is still writing it.
+    if (status === 409 && serverMsg === 'free_audit_pending') {
+        throw new Error(extra?.stale === true ? 'FREE_AUDIT_PENDING_STALE' : 'FREE_AUDIT_PENDING');
+    }
+    // The free audit was refused BEFORE anything was spent (too many attempts at it in a
+    // day): the try is intact. Its own sentinel, never the generic RATE_LIMIT, so the
+    // screen can say "try again later" without marking the audit spent.
+    if (status === 429 && serverMsg === 'free_audit_rate_limited') throw new Error('FREE_AUDIT_RATE_LIMITED');
+    // The audit was written but could not be stored (twice): the server handed the
+    // try back, saved nothing and marked nothing spent: a plain "try again".
+    if (status === 503 && serverMsg === 'free_audit_not_saved') throw new Error('FREE_AUDIT_NOT_SAVED');
+    // The free audit came back with nothing usable from the model: the server
+    // handed the try back and saved nothing, so this is a plain "try again".
+    if (status === 502 && serverMsg === 'audit_generation_failed') throw new Error('AUDIT_GENERATION_FAILED');
     const sentinel = resolveProxyErrorSentinel(status, serverMsg, reason);
     if (sentinel) {
         if (sentinel === 'SERVICE_UNAVAILABLE' && __DEV__) {
@@ -85,25 +114,30 @@ function mapProxyHttpError(
  * single source of truth so the two never drift. invokeGeminiProxy below is
  * a thin wrapper over this that stays byte-identical to its old behavior.
  */
-export async function invokeGeminiProxyRaw(action: string, payload: object): Promise<{ result: string; data: any }> {
+export async function invokeGeminiProxyRaw(action: string, payload: object, signal?: AbortSignal): Promise<{ result: string; data: any }> {
+    throwIfRequestCancelled(signal);
     const { data, error } = await invokeAuthedFunction('gemini-proxy', {
         body: { action, payload },
+        ...(signal ? { signal } : {}),
     });
+    throwIfRequestCancelled(signal);
     if (error) {
         if (error instanceof FunctionsHttpError) {
             const res = error.context as Response;
             const status = res?.status ?? 0;
             let serverMsg = '';
             let reason = '';
+            let stale = false;
             try {
                 const body = await res.clone().json();
                 const fields = parseProxyErrorFields(body);
                 serverMsg = fields.error;
                 reason = fields.reason;
+                stale = (body as { stale?: unknown } | null)?.stale === true;
             } catch {
                 /* response may not be JSON */
             }
-            mapProxyHttpError(status, serverMsg, reason, error.message);
+            mapProxyHttpError(status, serverMsg, reason, error.message, { stale });
         }
         const status = (error as { context?: { status?: number }; status?: number })?.context?.status
             ?? (error as { status?: number })?.status;
@@ -166,6 +200,8 @@ const NON_REPORTABLE_AI_ERRORS: ReadonlySet<string> = new Set([
     'PRO_REQUIRED',
     'ATLAS_QUOTA',
     'NETWORK',
+    'FREE_AUDIT_USED',
+    'FREE_AUDIT_RATE_LIMITED',
 ]);
 
 function isNonReportableAiError(msg: string): boolean {
@@ -262,6 +298,8 @@ export const ATLAS_CLIENT_CAPS: readonly string[] = [
     'proposal.log_transactions',
     'proposal.delete_transaction', 'proposal.edit_transaction',
     'proposal.set_category_budget',
+    // Safe-to-spend plans (2026-10-01): the card writes through lib/spendPlanStore.
+    'proposal.plan_day',
     'affordability_result.v1',
 ];
 
@@ -519,81 +557,220 @@ function coerceInsight(raw: any, idx: number): AIInsight | null {
     };
 }
 
-const EMPTY_AUDIT: AIAudit = { score: null, grade: null, headline: null, insights: [] };
+/** The wire is a bare `score`; the app's own deterministic score always wins over it. */
+export type AuditFailureKind = 'pro_required' | 'free_audit_used' | 'in_progress' | 'not_saved' | 'rate_limited' | 'failed';
 
-/** Slim tx rows before ai_insights — drops id/user_id/etc. to cut prompt tokens. */
-function slimTransactionForInsights(tx: {
-    merchant?: string | null;
-    description?: string | null;
-    amount?: number | null;
-    category?: string | null;
-    created_at?: string | null;
-}): { merchant: string; amount: number; category: string; date: string } {
-    const date = tx.created_at ? new Date(tx.created_at).toISOString().slice(0, 10) : '';
-    return {
-        merchant: (tx.merchant || tx.description || 'Unknown').trim(),
-        amount: Number(tx.amount) || 0,
-        category: (tx.category || 'Uncategorized').trim(),
-        date,
+export type AuditResult =
+    | {
+        ok: true;
+        audit: AIAudit;
+        /** ISO time a REPLAYED free audit was originally written (server: free_audit_saved_at).
+         *  Absent for a fresh audit (it is written now) and for an older server. */
+        savedAt?: string;
+    }
+    | {
+        ok: false;
+        error: AuditFailureKind;
+        /** Safe to show: never a raw server slug. Translate at render. */
+        message: string;
     };
+
+export interface GenerateAuditInput {
+    /** Everything the words are about, computed in code (lib/auditFacts.ts). */
+    facts: AuditFactsV1;
+    /**
+     * Countable, home-currency, local-dated rows: kept for the server that is
+     * still deployed without the facts prompt. Never raw rows.
+     */
+    transactions: AuditWireTransaction[];
+    /** Liquid cash (deriveLiquidCash), not the manual wallet. */
+    currentBalance: number;
+    currencyCode: CurrencyCode;
+    /** A free account spending its one lifetime audit. Omitted for Pro. */
+    useFreeAudit?: boolean;
+}
+
+/** The audit call may take a while server-side (one model call); past this it is an error, not "thinking". */
+const AUDIT_REQUEST_TIMEOUT_MS = 75_000;
+
+/**
+ * The original write time the server returns with a replayed free audit
+ * (free_audit_saved_at), as a normalised ISO string; undefined when absent or
+ * not a date. A time in the future (device clock behind the server) is clamped
+ * to now, so "Your free audit from <date>" can never show tomorrow.
+ */
+function replayedSavedAt(body: unknown): string | undefined {
+    const v = (body as { free_audit_saved_at?: unknown } | null)?.free_audit_saved_at;
+    if (typeof v !== 'string') return undefined;
+    const ms = Date.parse(v);
+    if (!Number.isFinite(ms)) return undefined;
+    return new Date(Math.min(ms, Date.now())).toISOString();
+}
+
+function withAuditTimeout<T>(promise: Promise<T>): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('timeout')), AUDIT_REQUEST_TIMEOUT_MS);
+    });
+    return Promise.race([promise, timeout]).finally(() => {
+        if (timer) clearTimeout(timer);
+    });
 }
 
 /**
- * Strategic audit for the audit screen. Tolerates the new object shape
- * ({score, grade, headline, insights}) AND the legacy bare array so any
- * cached/old payloads still parse.
+ * The words of an audit from the server's reply string: tolerates the object
+ * shape ({score, grade, headline, insights}) AND a bare insight array. Throws
+ * BAD_AUDIT_REPLY when there is no usable insight, so a broken reply is never
+ * cached or shown as an audit.
  */
-export const generateAIInsights = async (
-    transactions: any[],
-    currentBalance: number,
-    currencyCode: CurrencyCode = 'GBP',
-): Promise<AIAudit> => {
+function parseAuditWords(raw: string): { headline: string | null; insights: AIInsight[] } {
+    let parsed: any;
+    let insights: AIInsight[];
     try {
-        const slimTransactions = transactions.map(slimTransactionForInsights);
-        const raw = await invokeGeminiProxy('ai_insights', { transactions: slimTransactions, currentBalance, currencyCode });
         const jsonStr = raw.replace(/```json?\s*/g, '').replace(/```/g, '').trim();
-        const parsed = JSON.parse(jsonStr);
-
+        parsed = JSON.parse(jsonStr);
         const rawInsights: any[] = Array.isArray(parsed)
             ? parsed
             : Array.isArray(parsed?.insights)
                 ? parsed.insights
                 : [];
-        const insights = rawInsights
+        insights = rawInsights
             .map((r, i) => coerceInsight(r, i + 1))
             .filter((x): x is AIInsight => x !== null);
+    } catch {
+        throw new Error('BAD_AUDIT_REPLY');
+    }
+    if (insights.length === 0) throw new Error('BAD_AUDIT_REPLY');
+    const headline = !Array.isArray(parsed) && typeof parsed?.headline === 'string' && parsed.headline.trim()
+        ? parsed.headline.trim()
+        : null;
+    return { headline, insights };
+}
 
-        const scoreRaw = Array.isArray(parsed) ? NaN : Number(parsed?.score);
-        const score = Number.isFinite(scoreRaw) ? Math.max(0, Math.min(100, Math.round(scoreRaw))) : null;
-        const grade = !Array.isArray(parsed) && typeof parsed?.grade === 'string' ? parsed.grade.trim() : null;
-        const headline = !Array.isArray(parsed) && typeof parsed?.headline === 'string' ? parsed.headline.trim() : null;
+/**
+ * What an audit failure says. The audit's server slugs ('invalid_audit_facts', a
+ * 500's 'Internal server error') read as "already human" to the shared normaliser,
+ * which would put them on screen; anything it can only call generic gets the
+ * generic string instead. A known kind (offline, unavailable, rate limit) keeps its own copy.
+ */
+function auditErrorMessage(error: unknown): string {
+    const n = normalizeUserFacingError(error);
+    return n.kind === 'generic' ? USER_FACING_MESSAGES.generic : n.message;
+}
 
-        return { score, grade, headline, insights };
+/**
+ * Strategic audit words for the audit screen. Tolerates the object shape
+ * ({score, grade, headline, insights}) AND a bare insight array.
+ *
+ * The score and grade in the result are ALWAYS the facts' own (computed in
+ * code), whatever the server returned: the currently deployed server still
+ * invents a score with the model, and the new one echoes the client's. Failures
+ * come back as `{ ok: false }` with a user-safe message. They are never a fake
+ * insight card, so nothing caches or displays an error as if it were an audit.
+ */
+export const generateAIInsights = async (input: GenerateAuditInput): Promise<AuditResult> => {
+    const { facts } = input;
+    try {
+        const { result: raw, data: body } = await withAuditTimeout(invokeGeminiProxyRaw('ai_insights', {
+            transactions: input.transactions,
+            currentBalance: input.currentBalance,
+            currencyCode: input.currencyCode,
+            facts,
+            ...(input.useFreeAudit ? { use_free_audit: true } : {}),
+        }));
+        const words = parseAuditWords(raw);
+        // A replay (the one free audit, already written) carries when it was written.
+        const savedAt = body?.free_audit_replayed === true ? replayedSavedAt(body) : undefined;
+
+        return {
+            ok: true,
+            audit: { score: facts.score.total, grade: facts.score.grade, headline: words.headline, insights: words.insights },
+            ...(savedAt ? { savedAt } : {}),
+        };
     } catch (error: any) {
         const msg = error?.message ?? '';
-        if (msg === 'PRO_REQUIRED') {
-            // Expected for free accounts — ai_insights is Pro-gated server-side
-            // (402 from requireProUser), so this is the designed free path, not
-            // a failure. Keep id 'error' so audit.tsx never caches this card,
-            // and mention "Pro" in the summary so its stale-entitlement retry
-            // (summary.includes('pro')) can detect the paywall.
-            if (__DEV__) console.log('[Atlas] Strategic audit is Pro-gated for this account');
+        if (msg === 'PRO_REQUIRED' || msg === 'FREE_AUDIT_USED') {
+            // Expected product states (a free account, or its one try spent), not defects.
+            if (__DEV__) console.log(`[Atlas] Strategic audit refused: ${msg}`);
             return {
-                ...EMPTY_AUDIT,
-                insights: [{
-                    id: 'error',
-                    icon: '⭐',
-                    title: 'Stash Pro required',
-                    summary: 'The live Strategic Audit requires a Pro subscription.',
-                    severity: 'watch',
-                }],
+                ok: false,
+                error: msg === 'FREE_AUDIT_USED' ? 'free_audit_used' : 'pro_required',
+                message: normalizeUserFacingError(new Error('PRO_REQUIRED')).message,
             };
         }
+        if (msg === 'FREE_AUDIT_IN_PROGRESS') {
+            // Expected, transient: the audit is being written. Nothing spent, nothing saved.
+            if (__DEV__) console.log('[Atlas] Strategic audit still being written');
+            // Source string: audit.tsx renders (and constants/i18n/auditStrings.ts translates) it.
+            return { ok: false, error: 'in_progress', message: 'Your audit is still being written. Try again in a moment.' };
+        }
+        if (msg === 'FREE_AUDIT_RATE_LIMITED') {
+            // Refused before anything was spent: the try is intact and must NOT be marked spent.
+            // Source string: audit.tsx renders (and constants/i18n/auditStrings.ts translates) it.
+            if (__DEV__) console.log('[Atlas] Strategic audit rate limited');
+            return { ok: false, error: 'rate_limited', message: 'Too many attempts. Try again later.' };
+        }
+        if (msg === 'FREE_AUDIT_NOT_SAVED') {
+            // The audit was written but never stored, so the server handed the try back
+            // and saved nothing. Nothing spent, nothing saved: "Try again". A real
+            // failure worth seeing in Sentry (the store failed twice), so it IS reported.
+            reportAiError(error, { action: 'ai_insights', code: msg });
+            return { ok: false, error: 'not_saved', message: "We couldn't save your audit. Try again." };
+        }
         if (__DEV__) console.error('[Atlas] Failed to generate/parse strategic audit:', msg);
-        return {
-            ...EMPTY_AUDIT,
-            insights: [{ id: 'error', icon: '\u{1f916}', title: 'Thinking…', summary: 'Atlas is analyzing your data.' }],
-        };
+        reportAiError(error, { action: 'ai_insights', code: msg || 'UNKNOWN' });
+        return { ok: false, error: 'failed', message: auditErrorMessage(error) };
+    }
+};
+
+/** What the server holds for this account's one free audit (replay_free_audit). */
+export type StoredFreeAudit =
+    /** Written and stored: the words. */
+    | {
+        status: 'done';
+        audit: { headline: string | null; insights: AIInsight[] };
+        /** ISO time the audit was originally written (server: free_audit_saved_at); absent from an older server. */
+        savedAt?: string;
+    }
+    /** The try is spent but the audit never finished (the request died). `stale` =
+     *  abandoned, so "Finish my free audit" resumes it; fresh = still being written. */
+    | { status: 'pending'; stale: boolean }
+    /** Nothing stored (a legacy spend, or never started): the upgrade path. */
+    | { status: 'none' }
+    /** Could not ask (offline, timeout, server trouble): keep a retry, do not assume "none". */
+    | { status: 'error' };
+
+/**
+ * A free account's stored audit, from the server's durable copy: for the phone
+ * that lost its local copy (reinstall, new device) or never received the reply
+ * (the response was lost after the server finished). Read-only on the server:
+ * it never spends the try and never calls the model. Reports each outcome
+ * distinctly (done / pending / none / error) so the screen can offer the right
+ * next step. Never throws.
+ */
+export const fetchStoredFreeAudit = async (): Promise<StoredFreeAudit> => {
+    try {
+        const { result: raw, data: body } = await withAuditTimeout(invokeGeminiProxyRaw('ai_insights', { replay_free_audit: true }));
+        // Only a stored audit the server SAYS it replayed is one. Any other 200 (a server that
+        // fell through to generating one, which this client would then keep for good as the
+        // account's audit) is not: nothing to restore.
+        if (body?.free_audit_replayed !== true) return { status: 'none' };
+        const savedAt = replayedSavedAt(body);
+        return { status: 'done', audit: parseAuditWords(raw), ...(savedAt ? { savedAt } : {}) };
+    } catch (error: any) {
+        const msg = error?.message ?? '';
+        if (msg === 'FREE_AUDIT_PENDING' || msg === 'FREE_AUDIT_PENDING_STALE') {
+            return { status: 'pending', stale: msg === 'FREE_AUDIT_PENDING_STALE' };
+        }
+        // A 404 (nothing stored, or an older server that reads a pending row as 404) and
+        // a stored reply that cannot be read (retrying would never change it): the
+        // upgrade path, not an endless retry.
+        // A server that predates the free audit answers a replay with its plain Pro gate (402):
+        // the normal state for a free account, not a failed check.
+        if (msg === 'free_audit_not_found' || msg === 'BAD_AUDIT_REPLY' || msg === 'PRO_REQUIRED' || msg === 'FREE_AUDIT_USED') {
+            return { status: 'none' };
+        }
+        return { status: 'error' };
     }
 };
 
@@ -726,16 +903,21 @@ export function detectCurrencyQuery(msg: string): { from: string; to: string; am
  * Returns a formatted string to inject into Atlas context, or null on failure.
  */
 async function fetchLiveExchangeRate(
-    from: string, to: string, amount: number,
+    from: string, to: string, amount: number, signal?: AbortSignal,
 ): Promise<string | null> {
     try {
         const { data, error } = await invokeAuthedFunction('gemini-proxy', {
             body: { action: 'fetch_exchange_rate', payload: { from, to, amount } },
+            ...(signal ? { signal } : {}),
         });
+        // A stopped wait is not a failed lookup: surface it instead of
+        // reporting the rate as missing.
+        throwIfRequestCancelled(signal);
         if (error || data?.error) return null;
         const r = JSON.parse(data.result as string);
         return `LIVE_EXCHANGE_RATE: ${r.amount} ${r.from} = ${r.converted} ${r.to} (rate: 1 ${r.from} = ${r.rate} ${r.to}, as of ${r.date})`;
-    } catch {
+    } catch (error) {
+        if ((error as { name?: string } | null)?.name === 'AbortError') throw error;
         return null;
     }
 }
@@ -961,16 +1143,53 @@ export interface AtlasFinancialContext {
     currency_symbol: string;
     currency_code: string;
     region: string;
-    safe_to_spend_today: number;
+    /** What is LEFT today. null = unknown (loader/runway read failed): the key is
+     *  then OMITTED from the model payload — never sent as a fake £0 (audit B8 #8). */
+    safe_to_spend_today: number | null;
     true_safe_to_spend: number;
-    spent_this_month: number;
+    /** Calendar-month spend. null = unknown (the spend inputs failed to load): the key is
+     *  then OMITTED from the model payload and named in data_incomplete_fields — never
+     *  sent as a fake "£0.00 spent". */
+    spent_this_month: number | null;
     total_locked_in_pots: number;
     upcoming_obligations_total: number;
     pots: { name: string; amount_locked: number }[];
+    /**
+     * false = the user opted out of reserving for targets (sts_reserve_basis), so
+     * nothing is held back for any goal and no reservation pace may be quoted.
+     * Omitted / true = reserve (the default).
+     */
+    reserve_for_targets?: boolean;
     // `priority` is the user's own high/medium/low ranking, already resolved for
     // this viewer (shared goals read their goal_member_prefs row). Atlas leads
     // with HIGH goals and must not nag about LOW ones.
-    goals: { name: string; target_amount: number; current_amount: number; target_date?: string | null; is_shared?: boolean | null; priority?: string | null; kind?: string | null }[];
+    goals: { id?: string; name: string; target_amount: number; current_amount: number; target_date?: string | null; is_shared?: boolean | null; priority?: string | null; kind?: string | null }[];
+    /**
+     * goal id -> the per-day pace the safe-to-spend ENGINE actually holds for
+     * that goal (lib/goalReserve.ts goalHoldPerDayForAtlas: holdTotal / cycleDays
+     * in budget mode, the legacy per-day line in stretch mode, scaled by the cap
+     * and limited to what the headline really loses). 0 = nothing is held.
+     * Atlas quotes days_to_goal_at_current_pace from THIS so it
+     * matches the dashboard. Absent (a builder without the engine result) falls
+     * back to the legacy per-day line.
+     */
+    goal_hold_per_day?: Record<string, number>;
+    /**
+     * Safe-to-spend plans (2026-10-01), derived ONCE for text and voice by
+     * lib/atlasPlansContext.ts from the same engine result the hero shows. Every
+     * field is optional and OMITTED when unknown, never sent as 0 / false: the
+     * server reads a missing field as "not sent" and a 0 as a real zero.
+     *   planned_days     the days they have planned from today on (major units).
+     *   plan_room_today  the most they can plan for today, in total.
+     *   usual_daily      their daily number with no plan in it.
+     *   comeback         the comeback they started: day `day` of `of`, `kept` held.
+     *   plans_supported  false for stretch mode / an active runway (no plan entry).
+     */
+    planned_days?: { date: string; label: string | null; amount: number }[];
+    plan_room_today?: number | null;
+    usual_daily?: number | null;
+    comeback?: { day: number; of: number; kept: number; daily_amount?: number | null } | null;
+    plans_supported?: boolean;
     upcoming_obligations: { name: string; total_amount: number; next_due_date: string }[];
     all_obligations: { name: string; total_amount: number; next_due_date: string; frequency: string }[];
     subscriptions?: { merchant: string; amount: number; cycle: string }[];
@@ -979,6 +1198,12 @@ export interface AtlasFinancialContext {
     // runway dailyAllowance). safe_to_spend_today is what is LEFT today, so the
     // server needs this to count the days ahead. Omitted when unknown.
     daily_allowance?: number | null;
+    // What was spent today against that allowance: the engine's DISCRETIONARY
+    // todaySpending (tracked subscription charges excluded, as the allowance
+    // excludes them) or the runway's everydaySpentToday. The server's own read
+    // of today's spend includes bills, so the purchase check pairs THIS with
+    // daily_allowance when carrying an overspent day. Omitted when unknown.
+    spent_today_discretionary?: number | null;
     // Irregular-income flags so Atlas adjusts framing
     is_irregular_income?: boolean;
     has_income_estimate?: boolean;
@@ -1149,6 +1374,39 @@ export interface AtlasFinancialContext {
 // Lives in lib/nearbyTypes.ts so the goal-chat hook can validate persisted
 // places_data rows without importing this module's Gemini surface.
 
+/**
+ * The safe-to-spend plan fields of the atlas_chat context: ONLY what the caller
+ * knew, money as plain numbers in the currency's own decimals (the server's
+ * readPlansContext reads them with parseMoneyValue). A field that is unknown is
+ * left out, never 0 / false / [], because the server reads a missing field as
+ * "not sent" and a zero as a real zero (supabase/functions/_shared/purchaseCheck.ts).
+ * Text turns and voice calls both go through here, so their payloads match.
+ */
+function plansPayload(context: AtlasFinancialContext, moneyDp: number): Record<string, unknown> {
+    const round = (n: number) => Number(n.toFixed(moneyDp));
+    const money = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? round(v) : null);
+    const out: Record<string, unknown> = {};
+    if (Array.isArray(context.planned_days)) {
+        out.planned_days = context.planned_days.flatMap(d => (
+            d && typeof d.date === 'string' && typeof d.amount === 'number' && Number.isFinite(d.amount) && d.amount > 0
+                ? [{ date: d.date, label: d.label ?? null, amount: round(d.amount) }]
+                : []
+        ));
+    }
+    const room = money(context.plan_room_today);
+    if (room !== null) out.plan_room_today = room;
+    const usual = money(context.usual_daily);
+    if (usual !== null) out.usual_daily = usual;
+    const cb = context.comeback;
+    if (cb && Number.isInteger(cb.day) && Number.isInteger(cb.of) && Number.isInteger(cb.kept)
+        && cb.day >= 1 && cb.day <= cb.of && cb.kept >= 0 && cb.kept <= cb.day) {
+        const daily = money(cb.daily_amount);
+        out.comeback = { day: cb.day, of: cb.of, kept: cb.kept, ...(daily !== null ? { daily_amount: daily } : {}) };
+    }
+    if (typeof context.plans_supported === 'boolean') out.plans_supported = context.plans_supported;
+    return out;
+}
+
 export const getAtlasResponse = async (
     history: { role: string; parts: { text: string }[] }[],
     context: AtlasFinancialContext,
@@ -1159,6 +1417,10 @@ export const getAtlasResponse = async (
     // Solon voice turn through the free-call gate (consume_solon_call) instead of
     // the Atlas daily cap, so a multi-turn call doesn't burn the 5/day quota.
     opts?: {
+        // Lets the caller stop waiting. Checked before every network hop; a
+        // stopped request throws AbortError, is never reported as a failure,
+        // and a reply that lands after the abort is discarded.
+        signal?: AbortSignal;
         voiceCall?: boolean;
         shoppingListId?: string;
         shoppingListSnapshot?: ShoppingListSnapshot;
@@ -1193,6 +1455,7 @@ export const getAtlasResponse = async (
         roastLevel?: RoastLevel;
     },
 ): Promise<AtlasReply> => {
+    throwIfRequestCancelled(opts?.signal);
     const cs = context.currency_symbol;
     // Money in contextJSON keeps the currency's own decimals (OMR has 3), so
     // the server never quotes a rounded baisa figure back (review MM-10).
@@ -1217,6 +1480,10 @@ export const getAtlasResponse = async (
     const noteMissing = (field: string) => {
         if (!missingFields.includes(field)) missingFields.push(field);
     };
+    // Unknown spend is omitted from the payload below; say so here rather than
+    // let the model read the absent key as "nothing spent".
+    const spentThisMonthKnown = typeof context.spent_this_month === 'number' && Number.isFinite(context.spent_this_month);
+    if (!spentThisMonthKnown) noteMissing('spent_this_month');
 
     // Learned financial personality — use what the caller passed, else lazily
     // fetch (cached) so both the text chat and voice paths get it without each
@@ -1236,9 +1503,11 @@ export const getAtlasResponse = async (
     // data_incomplete_fields rather than silently answered around.
     const exchangeQuery = detectCurrencyQuery(userMessage);
     let exchangeRateNote: string | null = null;
+    throwIfRequestCancelled(opts?.signal);
     if (exchangeQuery) {
         exchangeRateNote = await fetchLiveExchangeRate(
             exchangeQuery.from, exchangeQuery.to, exchangeQuery.amount,
+            opts?.signal,
         );
         if (!exchangeRateNote) noteMissing('exchange_rate');
     }
@@ -1289,11 +1558,21 @@ export const getAtlasResponse = async (
         ...(typeof context.daily_allowance === 'number' && Number.isFinite(context.daily_allowance)
             ? { daily_allowance: `${cs}${Math.max(0, context.daily_allowance).toFixed(moneyDp)}` }
             : {}),
+        ...(typeof context.spent_today_discretionary === 'number' && Number.isFinite(context.spent_today_discretionary)
+            ? { spent_today_discretionary: `${cs}${Math.max(0, context.spent_today_discretionary).toFixed(moneyDp)}` }
+            : {}),
+        // Safe-to-spend plans (see AtlasFinancialContext). Plain numbers in the
+        // currency's own decimals; an unknown field is left OUT, never 0 / false.
+        ...plansPayload(context, moneyDp),
         currency: context.currency_code,
         region: context.region,
-        safe_to_spend_today: `${cs}${context.safe_to_spend_today.toFixed(moneyDp)}`,
+        ...(typeof context.safe_to_spend_today === 'number' && Number.isFinite(context.safe_to_spend_today)
+            ? { safe_to_spend_today: `${cs}${context.safe_to_spend_today.toFixed(moneyDp)}` }
+            : {}),
         true_safe_to_spend: `${cs}${context.true_safe_to_spend.toFixed(moneyDp)}`,
-        spent_this_month: `${cs}${context.spent_this_month.toFixed(moneyDp)}`,
+        ...(spentThisMonthKnown
+            ? { spent_this_month: `${cs}${(context.spent_this_month as number).toFixed(moneyDp)}` }
+            : {}),
         total_locked_in_pots: `${cs}${context.total_locked_in_pots.toFixed(moneyDp)}`,
         upcoming_obligations_30d: context.upcoming_obligations.map(o => ({
             name: o.name,
@@ -1313,14 +1592,12 @@ export const getAtlasResponse = async (
             name: p.name,
             saved: `${cs}${p.amount_locked.toFixed(moneyDp)}`,
         })),
-        // Sorted HIGH → MEDIUM → LOW so the model reads the goals that matter
-        // first; `priority` is stated explicitly so it can say "your HIGH-priority
-        // concert fund" and leave LOW goals alone.
+        // Sorted in the app's one display order (priority band, then nearest
+        // date) so the model reads the goals that matter first; `priority` is
+        // stated explicitly so it can say "your HIGH-priority concert fund" and
+        // leave LOW goals alone. Priority is already resolved for this viewer.
         goals: [...context.goals]
-            .sort((a, b) => compareGoalsByPriority(
-                coerceGoalPriority(a.priority),
-                coerceGoalPriority(b.priority),
-            ))
+            .sort((a, b) => compareGoalsForDisplay(a, b))
             .map(g => ({
                 name: g.name,
                 priority: coerceGoalPriority(g.priority),
@@ -1353,10 +1630,18 @@ export const getAtlasResponse = async (
                         ? `${cs}${(Math.max(0, g.target_amount - g.current_amount) / (pace.daysLeft / 7)).toFixed(moneyDp)}`
                         : null;
                     // days_to_goal_at_current_pace: how many days until the goal is
-                    // fully funded at the priority-weighted daily reservation pace.
-                    // Uses reserveLineForGoal (same math the dashboard applies) so
-                    // the number Atlas quotes matches what safe-to-spend actually holds.
+                    // fully funded at the pace the engine actually holds for it
+                    // (goal_hold_per_day: the per-CYCLE hold spread over the cycle
+                    // in budget mode), so the number Atlas quotes matches what
+                    // safe-to-spend holds. Without the engine's figure (a context
+                    // built elsewhere) it falls back to the legacy per-day line.
                     const reservedPerDay = (() => {
+                        // Opted out of reserving: no pace is held back for any goal.
+                        if (context.reserve_for_targets === false) return 0;
+                        if (context.goal_hold_per_day) {
+                            const held = g.id ? context.goal_hold_per_day[g.id] : undefined;
+                            return Number.isFinite(held) ? (held as number) : 0;
+                        }
                         const line = reserveLineForGoal(g as Parameters<typeof reserveLineForGoal>[0], {
                             priority: coerceGoalPriority(g.priority),
                             homeCurrency: context.currency_code,
@@ -1755,7 +2040,7 @@ export const getAtlasResponse = async (
             ...(opts?.voiceCall !== true ? { client_caps: [...ATLAS_CLIENT_CAPS] } : {}),
             // Telemetry only; the server never gates on it.
             client_build: currentClientBuild(),
-        });
+        }, opts?.signal);
 
         // Robustly extract JSON — handles code fences, leading/trailing text, and nested braces
         let jsonStr = raw.replace(/```json?\s*/g, '').replace(/```/g, '').trim();
@@ -1884,6 +2169,9 @@ export const getAtlasResponse = async (
             affordability_result: parsed.affordability_result ?? null,
         };
     } catch (error: any) {
+        // A stopped wait is the caller's decision, not a failure: no friendly
+        // error reply, no Sentry report.
+        throwIfRequestCancelled(opts?.signal);
         if (__DEV__) console.warn(`[${persona === 'solon' ? 'Solon' : 'Atlas'}] Error: ${error.message}`);
         const msg = error.message ?? '';
         // Quota is a control-flow signal the caller unwinds on, not a failure.

@@ -267,8 +267,7 @@ export const FirstWinsCard = React.memo(function FirstWinsCard({ userId, hasLogg
         if (goalDone) return;
         Haptics.selectionAsync();
         Analytics.firstWinsRowTapped({ row: 'goal' });
-        // The new-goal screen is where priority is picked, so this lands the
-        // user on the exact step the win describes.
+        // Done as soon as the user has any goal (hasGoal); priority plays no part.
         router.push('/goals/new' as never);
     }, [goalDone]);
 
@@ -347,7 +346,7 @@ export const FirstWinsCard = React.memo(function FirstWinsCard({ userId, hasLogg
                             icon={goalDone
                                 ? <Check size={14} color={COLORS.bg} strokeWidth={3} />
                                 : <Target size={14} color={COLORS.textMuted} strokeWidth={2.5} />}
-                            label={t('first_wins_goal_priority')}
+                            label={t('first_wins_set_goal')}
                             onPress={onGoalPress}
                         />
                     ) : null}

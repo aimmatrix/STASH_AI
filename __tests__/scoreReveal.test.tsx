@@ -38,7 +38,8 @@ import { ScoreBlock } from '../components/score/ScoreBlock';
 import { PillarStack, type Pillar } from '../components/score/PillarStack';
 import { BreakdownLocked } from '../components/score/BreakdownLocked';
 import { SCORE_BAND_COLORS } from '../lib/scoreBands';
-import { pillarsFromScore } from '../lib/scorePillars';
+import { pillarsFromScore, pillarsFromScoreV2 } from '../lib/scorePillars';
+import { buildScoreV2View, parseScoreV2 } from '../lib/scoreV2';
 import { buildScoreBreakdown, confidenceLine, isProvisionalScan } from '../lib/scoreBreakdown';
 import { computeStatementScore } from '../lib/statementScore';
 import { observedSpendingFromAnalysis, statementScoreFromAnalysis } from '../lib/statementAnalysis';
@@ -376,5 +377,51 @@ describe('pillarsFromScore — one mapping for both surfaces', () => {
         expect(rows[2].detail).toBe('4 · no duplicates');
         // The other two absorb the savings weight.
         expect(rows.reduce((sum, r) => sum + (r.weightPct ?? 0), 0)).toBe(100);
+    });
+});
+
+describe('PillarStack — score v2 rows', () => {
+    const v2 = buildScoreV2View(
+        parseScoreV2({
+            version: 'stash-score-v2',
+            eligible: true,
+            daysCovered: 31,
+            score: 44,
+            band: 'rebuild',
+            pillars: [
+                { key: 'means', points: 10, max: 35, evidence: [{ kind: 'kept_of_income', amount: 312, amount2: 1980, pct: 16 }] },
+                { key: 'risk', points: 0, max: 20, evidence: [{ kind: 'gambling_spend', amount: 420, merchant: 'bet365', pct: 18 }] },
+            ],
+            caps: [{ kind: 'gambling', cap: 44, evidence: { kind: 'gambling_spend', amount: 420, merchant: 'bet365', pct: 18 } }],
+        })!,
+        '£',
+    );
+
+    it('renders points / max, the evidence under each bar, and the caps first', () => {
+        const { getByText, queryAllByText, toJSON } = render(
+            <PillarStack
+                pillars={pillarsFromScoreV2(v2)}
+                colorMode="band"
+                capsTitle={v2.capsTitle}
+                capLines={v2.capLines}
+            />,
+        );
+        expect(getByText('Living within your means')).toBeTruthy();
+        expect(getByText(/10\/35/)).toBeTruthy();
+        expect(getByText(/0\/20/)).toBeTruthy();
+        expect(getByText(/Kept .*312.* of .*1,980.* coming in \(16%\) · target 20%/)).toBeTruthy();
+        // The cap sentence appears once (in the caps block), not again under Risky money.
+        expect(queryAllByText(/on gambling/)).toHaveLength(1);
+        const tree = JSON.stringify(toJSON());
+        expect(tree.indexOf(`Why it can't go higher`)).toBeGreaterThan(-1);
+        expect(tree.indexOf(`Why it can't go higher`)).toBeLessThan(tree.indexOf('Living within your means'));
+    });
+
+    it('leaves v1 rows alone: no caps block and no evidence lines when none are passed', () => {
+        const { queryByText } = render(
+            <PillarStack pillars={[{ label: 'Savings rate', detail: '8% kept · target 20%', score: 40, weightPct: 40 }]} />,
+        );
+        expect(queryByText(`Why it can't go higher`)).toBeNull();
+        expect(queryByText('Savings rate')).toBeTruthy();
     });
 });

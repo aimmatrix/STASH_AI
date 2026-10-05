@@ -24,6 +24,21 @@ const DIRS = ['app', 'components', 'context', 'hooks', 'lib'];
 
 /** Tables whose writes move money or what safe-to-spend reads. */
 const MONEY_TABLES = new Set(['transactions', 'bank_accounts']);
+/**
+ * Tables whose rows the safe-to-spend figure reads (2026-09-29 audit B8): a
+ * goal's target/date/priority sets the goal hold, a subscription's amount and
+ * billing date set the bill reserve. Adding, editing or deleting one moves
+ * today's number, so the same rule applies as for a transaction. A planned day
+ * (spend_plans, 2026-10-01) moves it the same way: it re-spreads the cycle's days.
+ */
+const FIGURE_TABLES = new Set(['goals', 'subscriptions', 'goal_member_prefs', 'spend_plans']);
+/**
+ * RPCs that add or remove a goal for this user (joining a shared goal, accepting
+ * an invite): they change the goal hold, so the same emit rule applies. So does
+ * starting a comeback (2026-10-01): it re-spreads the cycle's days, and it is an RPC
+ * (one transaction: close the older comeback, insert the new one), not a table write.
+ */
+const FIGURE_RPCS = new Set(['join_shared_goal', 'respond_to_goal_invite', 'start_spend_comeback']);
 const WRITE_METHODS = new Set(['insert', 'update', 'delete', 'upsert']);
 /** RPCs that move a wallet, account, pot or goal balance. */
 const BALANCE_RPCS = new Set([
@@ -45,15 +60,13 @@ const COVERED_FILES: Record<string, string> = {
     'lib/plan/planPersist.ts': 'runs in onboarding, before the dashboard mounts and does its initial fetch',
     'lib/solonTrigger.ts': 'only writes the solon_* flag columns, which safe-to-spend never reads',
     'components/SolonFlagsCard.tsx': 'only writes solon_status, which safe-to-spend never reads',
-    'lib/reviewQueue.ts': 'only sets is_verified (and a blank category to Other), neither of which changes counted spend',
     'context/CurrencyContext.tsx': 'a conversion bumps conversionVersion, which the dashboard turns into refetch()',
     'lib/subscriptionBilling.ts': 'bill_subscription runs only from the dashboard focus effect, which refetches when anything billed',
+    'lib/onboardingSeed.ts': 'first-run sample subscriptions (is_sample) never count toward the bill reserve, and seeding runs before the dashboard mounts',
 };
 
 /** Single functions (`file:function`) the dashboard hears about another way. */
 const COVERED_FUNCTIONS: Record<string, string> = {
-    'components/SwipeQueue.tsx:SwipeQueue > onSwipeRight': 'only sets is_verified, which safe-to-spend never reads',
-    'components/SwipeQueue.tsx:SwipeQueue > handleSaveEdit': 'writes only is_verified itself; the amount edit goes through editTransactionAmount, which emits',
     'lib/splitBill.ts:rejectParticipantProof': 'reject_proof only resets the participant\'s proof status on the server; no transaction or wallet moves',
     'lib/transactionEdit.ts:applyWalletAmountEdit': 'a step of editTransactionAmount, which emits once the whole edit has landed',
     'lib/transactionEdit.ts:editTransactionAmount > rollbackRow': 'puts the row back after a failed balance step, so nothing the dashboard shows has changed',
@@ -62,9 +75,10 @@ const COVERED_FUNCTIONS: Record<string, string> = {
     'components/DebtBottomSheet.tsx:DebtBottomSheet > handleSubmit': 'onDebtAdded: the dashboard passes a refetch, the debts screen passes refresh, which calls notifyDebtsChanged (the dashboard subscribes)',
     'components/EditDebtModal.tsx:EditDebtModal > handleSave': 'onSaved reaches DebtsList onUpdate: a dashboard refetch, or the debts screen refresh (notifyDebtsChanged)',
     'components/EditDebtModal.tsx:EditDebtModal > handleDelete > onPress': 'onDeleted reaches DebtsList onUpdate, like handleSave',
+    'hooks/useGoals.tsx:useGoalsStore > setTopGoal': 'only flips is_top_goal, which safe-to-spend never reads (priority and target changes go through setGoalPriority / deleteGoal, which emit)',
 };
 
-type WriteSite = { file: string; unit: string; what: string; unitNode: ts.Node };
+type WriteSite = { file: string; unit: string; what: string; unitNode: ts.Node; figure: boolean };
 
 function sourceFiles(dir: string): string[] {
     return readdirSync(dir).flatMap(name => {
@@ -102,7 +116,7 @@ function moneyWrite(call: ts.CallExpression): string | null {
     if (!name) return null;
     if (name === 'rpc') {
         const rpc = stringArg(call);
-        return rpc && BALANCE_RPCS.has(rpc) ? `rpc ${rpc}` : null;
+        return rpc && (BALANCE_RPCS.has(rpc) || FIGURE_RPCS.has(rpc)) ? `rpc ${rpc}` : null;
     }
     if (name === 'invoke') {
         const fn = stringArg(call);
@@ -110,7 +124,7 @@ function moneyWrite(call: ts.CallExpression): string | null {
     }
     if (WRITE_METHODS.has(name) && ts.isPropertyAccessExpression(call.expression)) {
         const table = tableOf(call.expression.expression);
-        if (table && MONEY_TABLES.has(table)) return `${name} ${table}`;
+        if (table && (MONEY_TABLES.has(table) || FIGURE_TABLES.has(table))) return `${name} ${table}`;
         const payload = call.arguments[0];
         if (table === 'pots') {
             if (name === 'delete') return 'delete pots';
@@ -177,7 +191,8 @@ const sites: WriteSite[] = files.flatMap(({ file, sf }) => {
             const what = moneyWrite(n);
             if (what) {
                 const unit = enclosingUnit(n);
-                found.push({ file, unit: unit.name, what, unitNode: unit.node });
+                const table = what.split(' ')[1];
+                found.push({ file, unit: unit.name, what, unitNode: unit.node, figure: FIGURE_TABLES.has(table) || FIGURE_RPCS.has(table) });
             }
         }
         ts.forEachChild(n, visit);
@@ -186,7 +201,11 @@ const sites: WriteSite[] = files.flatMap(({ file, sf }) => {
     return found;
 });
 
-const writers = files.filter(({ file }) => sites.some(s => s.file === file));
+// The half-write guard below is about ORPHANED MONEY (a bill deleted but its
+// wallet credit not reversed). A goal's date or a subscription's amount can't be
+// orphaned that way, so files that write only those are out of its scope — they
+// are covered by the emit rule above.
+const writers = files.filter(({ file }) => sites.some(s => s.file === file && !s.figure));
 
 describe('money writers and the home dashboard', () => {
     it('finds the writers it is meant to guard', () => {
@@ -196,6 +215,21 @@ describe('money writers and the home dashboard', () => {
             'lib/wallet.ts:moveMoneyToPot',
             'hooks/useGoalWithdrawals.ts:useGoalWithdrawals > withdrawFree',
             'lib/splitBill.ts:markParticipantPaid',
+            // 2026-09-29 (audit B8): goal and subscription writes move the hold / reserve.
+            'lib/goals.ts:setGoalPriority',
+            'lib/subscriptionEdit.ts:saveSubscriptionEdit',
+            'lib/subscriptionEdit.ts:removeSubscription',
+            'hooks/useGoals.tsx:useGoalsStore > deleteGoal',
+            'app/(tabs)/goals/new.tsx:NewGoalScreen > handleCreate > insertGoal',
+            // Joining a shared goal / accepting an invite adds a goal hold.
+            'hooks/useGoalInvites.ts:respondToGoalInvite',
+            'components/JoinGoalSheet.tsx:JoinGoalSheet > handleJoin',
+            'app/join-goal/[code].tsx:JoinGoalScreen > handleJoin',
+            // 2026-10-01: planned days and the comeback re-spread the cycle's days.
+            'lib/spendPlanStore.ts:planBigDay',
+            'lib/spendPlanStore.ts:startComeback',
+            'lib/spendPlanStore.ts:cancelPlan',
+            'lib/spendPlanStore.ts:markDone',
         ]));
     });
 

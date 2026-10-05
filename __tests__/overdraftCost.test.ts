@@ -12,7 +12,10 @@
 import {
     monthlyEquivalentRate,
     overdraftMonthlyCostMinor,
+    overdraftTarget,
+    overdraftTargetHref,
     summarizeOverdrafts,
+    type OverdraftCostSummary,
 } from '../lib/overdraftCost';
 
 const account = (
@@ -199,5 +202,146 @@ describe('summarizeOverdrafts', () => {
         const withLimit = summarizeOverdrafts([account(-25000, 19.9, 'GBP', 150_000)], 'GBP');
         const withoutLimit = summarizeOverdrafts([account(-25000, 19.9, 'GBP', null)], 'GBP');
         expect(withLimit!.totalMonthlyCostMinor).toBe(withoutLimit!.totalMonthlyCostMinor);
+    });
+});
+
+describe('summarizeOverdrafts accounts', () => {
+    const withId = (
+        id: string,
+        balance_minor: number,
+        apr: number | null,
+        currency = 'GBP',
+        name: string | null = null,
+    ) => ({ id, name, balance_minor, apr, currency, overdraft_minor: null });
+
+    it('lists the overdrawn accounts with their id, name and overdrawn amount', () => {
+        const summary = summarizeOverdrafts(
+            [withId('a', -25_000, 19.9, 'GBP', 'Monzo'), withId('b', 50_000, 39.9)],
+            'GBP',
+        );
+        expect(summary!.accounts).toEqual([
+            { id: 'a', name: 'Monzo', overdrawnMinor: 25_000, rateKnown: true },
+        ]);
+    });
+
+    it('puts a rate-unknown account first, then the largest overdraft first', () => {
+        const summary = summarizeOverdrafts(
+            [
+                withId('small-known', -1_000, 19.9),
+                withId('big-known', -90_000, 19.9),
+                withId('small-unknown', -2_000, null),
+                withId('big-unknown', -40_000, null),
+                withId('free-zero', -70_000, 0),
+            ],
+            'GBP',
+        );
+        expect(summary!.accounts!.map(a => a.id)).toEqual([
+            'big-unknown',
+            'small-unknown',
+            'big-known',
+            'free-zero',
+            'small-known',
+        ]);
+        // A 0% EAR is a KNOWN rate.
+        expect(summary!.accounts!.find(a => a.id === 'free-zero')!.rateKnown).toBe(true);
+    });
+
+    it('keeps the original order between equal accounts', () => {
+        const summary = summarizeOverdrafts(
+            [withId('first', -5_000, 19.9), withId('second', -5_000, 19.9), withId('third', -5_000, 19.9)],
+            'GBP',
+        );
+        expect(summary!.accounts!.map(a => a.id)).toEqual(['first', 'second', 'third']);
+    });
+
+    it('leaves out skipped foreign-currency accounts, and reports converted ones in the display currency', () => {
+        const skipped = summarizeOverdrafts(
+            [withId('gbp', -25_000, 19.9), withId('eur', -90_000, 39.9, 'EUR')],
+            'GBP',
+        );
+        expect(skipped!.accounts!.map(a => a.id)).toEqual(['gbp']);
+
+        const convert = (minor: number, from: string, to: string) =>
+            from === 'EUR' && to === 'GBP' ? minor * 0.85 : null;
+        const converted = summarizeOverdrafts(
+            [withId('gbp', -25_000, 19.9), withId('eur', -100_000, 19.9, 'EUR')],
+            'GBP',
+            convert,
+        );
+        // 100000 EUR at 0.85, NOT the raw 100000.
+        expect(converted!.accounts!.find(a => a.id === 'eur')!.overdrawnMinor).toBe(85_000);
+    });
+
+    it('omits an overdrawn account that has no id, and is [] when none has one', () => {
+        const noIds = summarizeOverdrafts([account(-25_000, 19.9)], 'GBP');
+        expect(noIds!.accounts).toEqual([]);
+        expect(noIds!.overdrawnCount).toBe(1);
+        const mixed = summarizeOverdrafts([account(-25_000, 19.9), withId('a', -1_000, null)], 'GBP');
+        expect(mixed!.accounts!.map(a => a.id)).toEqual(['a']);
+    });
+
+    it('does not change the cost maths', () => {
+        const rows = [account(-25_000, 19.9), account(-40_000, null)];
+        const plain = summarizeOverdrafts(rows, 'GBP')!;
+        const identified = summarizeOverdrafts(
+            rows.map((r, i) => ({ ...r, id: `id-${i}`, name: `n${i}` })),
+            'GBP',
+        )!;
+        expect(identified.accounts).toHaveLength(2);
+        expect({ ...identified, accounts: undefined }).toEqual({ ...plain, accounts: undefined });
+    });
+});
+
+describe('overdraftTargetHref', () => {
+    const base: OverdraftCostSummary = {
+        currency: 'GBP',
+        totalOverdrawnMinor: 25_000,
+        totalMonthlyCostMinor: 381,
+        overdrawnCount: 1,
+        hasUnknownRate: false,
+        skippedForeignCurrency: false,
+    };
+    const ref = (id: string, rateKnown: boolean) => ({ id, name: null, overdrawnMinor: 1_000, rateKnown });
+
+    it('opens the account list when there is no summary at all', () => {
+        expect(overdraftTargetHref(null)).toBe('/connected-accounts');
+        expect(overdraftTargetHref(undefined)).toBe('/connected-accounts');
+    });
+
+    it('opens the account list for a stale cached summary with no accounts field', () => {
+        // Snapshots written before `accounts` existed. Never a dead tap.
+        expect(overdraftTargetHref(base)).toBe('/connected-accounts');
+        expect(overdraftTargetHref({ ...base, accounts: [] })).toBe('/connected-accounts');
+    });
+
+    it('opens the overdraft editor of the account with no rate set', () => {
+        expect(overdraftTargetHref({ ...base, accounts: [ref('acc-1', false)] })).toBe(
+            '/bank-account/acc-1?edit=overdraft',
+        );
+        // The first rate-unknown account wins, even with several overdrawn.
+        expect(
+            overdraftTargetHref({
+                ...base,
+                overdrawnCount: 3,
+                accounts: [ref('unknown-a', false), ref('unknown-b', false), ref('known', true)],
+            }),
+        ).toBe('/bank-account/unknown-a?edit=overdraft');
+    });
+
+    it('opens the account itself when exactly one is overdrawn and its rate is known', () => {
+        expect(overdraftTargetHref({ ...base, accounts: [ref('acc-1', true)] })).toBe('/bank-account/acc-1');
+    });
+
+    it('opens the account list when several are overdrawn and every rate is known', () => {
+        expect(
+            overdraftTargetHref({ ...base, overdrawnCount: 2, accounts: [ref('a', true), ref('b', true)] }),
+        ).toBe('/connected-accounts');
+    });
+
+    it('names what the tap opens', () => {
+        expect(overdraftTarget(null).kind).toBe('accounts');
+        expect(overdraftTarget({ ...base, accounts: [ref('a', false)] }).kind).toBe('rate');
+        expect(overdraftTarget({ ...base, accounts: [ref('a', true)] }).kind).toBe('account');
+        expect(overdraftTarget({ ...base, accounts: [ref('a', true), ref('b', true)] }).kind).toBe('accounts');
     });
 });

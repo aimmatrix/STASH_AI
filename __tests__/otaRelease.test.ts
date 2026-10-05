@@ -53,6 +53,20 @@ describe('OTA release gate', () => {
     expect(() => publish(dir, 'Fix', env, execute)).toThrow('changed');
     expect(execute).not.toHaveBeenCalled();
   });
+  it.each(['1', undefined])('blocks changing or removing the tested rollback switch: %s', next => {
+    env.STASH_SWIPE_ONBOARDING = '0';
+    seal(dir, env);
+    if (next === undefined) delete env.STASH_SWIPE_ONBOARDING;
+    else env.STASH_SWIPE_ONBOARDING = next;
+    const execute = jest.fn();
+    expect(() => publish(dir, 'Rollback', env, execute)).toThrow('changed');
+    expect(execute).not.toHaveBeenCalled();
+  });
+  it('the optional swipe switch is not a required production secret', () => {
+    delete env.STASH_SWIPE_ONBOARDING;
+    expect(() => seal(dir, env)).not.toThrow();
+    expect(() => verifyReceipt(dir, env)).not.toThrow();
+  });
   it('rejects an unverified export and a missing launch bundle', () => {
     expect(() => verifyReceipt(dir, env)).toThrow();
     fs.unlinkSync(path.join(dir, bundle));

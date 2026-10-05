@@ -13,7 +13,7 @@
 // `useSafeAreaInsets()` would double-pad the bottom.
 
 import React from 'react';
-import { KeyboardAvoidingView, ScrollView, StyleSheet, View } from 'react-native';
+import { KeyboardAvoidingView, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { border, surface, text as textToken } from '../../../../constants/designTokens';
 import { Pressable } from '../../../Pressable';
 import {
@@ -31,9 +31,11 @@ export interface PlanSheetProps {
     /** Sheet heading. Passed through the translation path like any other label. */
     title?: string;
     children: React.ReactNode;
+    /** Optional fixed controls below the scrolling content. */
+    footer?: React.ReactNode;
 }
 
-export function PlanSheet({ visible, onClose, title, children }: PlanSheetProps) {
+export function PlanSheet({ visible, onClose, title, children, footer }: PlanSheetProps) {
     return (
         <ScreenOverlay
             visible={visible}
@@ -41,14 +43,18 @@ export function PlanSheet({ visible, onClose, title, children }: PlanSheetProps)
             animationType="fade"
             accessibilityLabel={title}
         >
-            <PlanSheetBody onClose={onClose} title={title}>{children}</PlanSheetBody>
+            <PlanSheetBody onClose={onClose} title={title} footer={footer}>{children}</PlanSheetBody>
         </ScreenOverlay>
     );
 }
 
-function PlanSheetBody({ onClose, title, children }: Omit<PlanSheetProps, 'visible'>) {
+function PlanSheetBody({ onClose, title, children, footer }: Omit<PlanSheetProps, 'visible'>) {
     const insets = useScreenOverlaySafeInsets();
     const frame = useScreenOverlayFrame();
+    const window = useWindowDimensions();
+    // A fixed footer needs a definite bound: percentage maxHeight on an
+    // auto-sized sheet can leave its controls below the overlay on small phones.
+    const fixedHeight = (frame.measured ? frame.height : window.height) * 0.92;
     return (
         <View style={styles.root}>
             {/* Backdrop. Tapping it dismisses; every sheet also has an explicit
@@ -71,11 +77,13 @@ function PlanSheetBody({ onClose, title, children }: Omit<PlanSheetProps, 'visib
                 <View
                     style={[
                         styles.sheet,
+                        footer ? { height: fixedHeight, maxHeight: fixedHeight } : null,
                         { paddingBottom: Math.max(insets.bottom, FOOTER_BOTTOM) },
                     ]}
                 >
                     <View style={styles.grabber} />
                     <ScrollView
+                        style={footer ? styles.scrollWithFooter : undefined}
                         contentContainerStyle={styles.content}
                         keyboardShouldPersistTaps="handled"
                         showsVerticalScrollIndicator={false}
@@ -83,6 +91,7 @@ function PlanSheetBody({ onClose, title, children }: Omit<PlanSheetProps, 'visib
                         {title ? <Text style={styles.title}>{title}</Text> : null}
                         {children}
                     </ScrollView>
+                    {footer ? <View style={styles.footer}>{footer}</View> : null}
                     <KeyboardDone />
                 </View>
             </KeyboardAvoidingView>
@@ -117,6 +126,8 @@ const styles = StyleSheet.create({
         flexDirection: 'column',
         gap: 16,
     },
+    scrollWithFooter: { flex: 1 },
+    footer: { paddingHorizontal: 24, paddingTop: 16, gap: 12, flexShrink: 0 },
     title: { fontSize: 20, lineHeight: 26, fontWeight: '700', color: textToken.primary },
 });
 

@@ -1,3 +1,5 @@
+import { useMemo } from 'react';
+import { resolveHeroFigure } from '../lib/heroFigure';
 /**
  * __tests__/usePlanWeek.test.ts
  *
@@ -100,7 +102,7 @@ describe('usePlanWeek', () => {
         // The card's number: floor(£1,200 ÷ 28 days) to the penny, as the reveal showed it.
         expect(r.current.daily).toBe(42.85);
         expect(r.current.nextPayment).toBeNull();
-        expect(r.current.supportLine.template).toContain('nothing needs paying');
+        expect(r.current.beforeBills).toBe(false);
         expect(r.current.currencySymbol).toBe('£');
     });
 
@@ -127,7 +129,7 @@ describe('usePlanWeek', () => {
         expect(r.current.weekly).toBe(145); // (1200 − 620) ÷ 4
         expect(r.current.daily).toBe(20.71); // floor(580 ÷ 28) to the penny
         expect(r.current.nextPayment).toEqual({ name: 'Rent', amount: 600, due });
-        expect(r.current.supportLine.template).toContain('payments you added');
+        expect(r.current.beforeBills).toBe(false);
         expect(r.current.ticks).toHaveLength(2);
     });
 
@@ -243,7 +245,7 @@ test('skipped bills stay labelled before bills on home', async () => {
     mockMarker.value = { ...MARKER, paymentsMode: 'later' };
     const r = await load();
     expect(r.current.weekly).toBe(300);
-    expect(r.current.supportLine.template).toContain('Before rent and bills');
+    expect(r.current.beforeBills).toBe(true);
 });
 
 test('dated commitments reserve overdue rent but release matched payments', async () => {
@@ -278,4 +280,120 @@ test('keeps the reserve out of Home and reduces the allowance after spending', a
     mockProfile.row = profile({ manual_wallet_balance: 900, next_payday: addDaysIso(todayIso(), 14) });
     await act(async () => { await r.current.refresh(); });
     expect(r.current.weekly).toBe(150);
+});
+
+
+it('the loaded profile balance and payments feed the circle unchanged when no budget exists', async () => {
+    mockProfile.row = profile({ manual_wallet_balance: 1000, next_payday: addDaysIso(todayIso(), 28) });
+    mockRecurring.rows = [{ name: 'Rent', amount: 220, next_due_date: addDaysIso(todayIso(), 7) }];
+    const r = await load();
+    expect(r.current.daily).toBe(27.85);
+    const figure = resolveHeroFigure({ runway: null, data: { monthlyBudget: 0, safeToSpend: 3.3 }, plan: r.current });
+    expect(figure.safeToSpend).toBe(r.current.daily);
+});
+
+it('a switched account cannot inherit the previous account\'s plan number before its read finishes', async () => {
+    const hook = renderHook<ReturnType<typeof usePlanWeek>, { id: string }>(({ id }) => usePlanWeek(id), { initialProps: { id: 'user-1' } });
+    await waitFor(() => expect(hook.result.current.status).toBe('ready'));
+    hook.rerender({ id: 'other-user' });
+    expect(hook.result.current.daily).toBeNull();
+    await waitFor(() => expect(hook.result.current.status).toBe('none'));
+});
+
+
+describe('the refresh token Home hands the hook ({ data, incomeMode }, memoised)', () => {
+    // The same shape app/(tabs)/index.tsx builds: one object per (data, incomeMode) pair,
+    // because the hook uses the token as an effect dependency.
+    const useHomePlan = ({ data, incomeMode }: { data: object; incomeMode: string }) => {
+        const token = useMemo(() => ({ data, incomeMode }), [data, incomeMode]);
+        return usePlanWeek('user-1', token);
+    };
+    const { recoverPlanHome } = jest.requireMock('../lib/plan/planRecovery') as { recoverPlanHome: jest.Mock };
+    const loads = () => recoverPlanHome.mock.calls.length;
+    const settle = () => act(async () => { await new Promise<void>(resolve => setTimeout(resolve, 0)); });
+
+    it('an income-mode change reloads the plan, so a plan that stopped being the owner\'s leaves Home', async () => {
+        const data = {};
+        const hook = renderHook(useHomePlan, { initialProps: { data, incomeMode: 'irregular' } });
+        await waitFor(() => expect(hook.result.current.status).toBe('ready'));
+        expect(hook.result.current.daily).toBe(42.85);
+
+        // The sheet saved salary: profiles.income_mode moved, the dashboard data did not.
+        mockProfile.row = profile({ income_mode: 'salary' });
+        hook.rerender({ data, incomeMode: 'salary' });
+        await waitFor(() => expect(hook.result.current.status).toBe('none'));
+        expect(hook.result.current.daily).toBeNull();
+        expect(resolveHeroFigure({ runway: null, data: { monthlyBudget: 0, safeToSpend: 3.3 }, plan: hook.result.current }).source)
+            .toBe('budget');
+    });
+
+    it('each real change loads once; unchanged data and mode never reload, so there is no render loop', async () => {
+        const data = {};
+        recoverPlanHome.mockClear();
+        const hook = renderHook(useHomePlan, { initialProps: { data, incomeMode: 'irregular' } });
+        await waitFor(() => expect(hook.result.current.status).toBe('ready'));
+        expect(loads()).toBe(1);
+
+        // A parent re-render with the same data and mode builds no new token.
+        hook.rerender({ data, incomeMode: 'irregular' });
+        hook.rerender({ data, incomeMode: 'irregular' });
+        await settle();
+        expect(loads()).toBe(1);
+
+        // Mode change: one more load. New dashboard data: one more load.
+        hook.rerender({ data, incomeMode: 'student' });
+        await settle();
+        expect(loads()).toBe(2);
+        hook.rerender({ data: {}, incomeMode: 'student' });
+        await settle();
+        expect(loads()).toBe(3); // a fresh data object is a fresh payload, as before
+    });
+});
+
+test.each(['later', 'none', 'added'] as const)('exposes beforeBills only for skipped payments (%s)', async paymentsMode => {
+    mockMarker.value = { ...MARKER, paymentsMode };
+    const r = await load();
+    expect(r.current.beforeBills).toBe(paymentsMode === 'later');
+    expect(r.current.daily).toBe(42.85);
+});
+
+test('adding a payment completes a previously before-bills plan', async () => {
+    mockMarker.value = { ...MARKER, paymentsMode: 'later' };
+    const r = await load();
+    expect(r.current.beforeBills).toBe(true);
+    mockRecurring.rows = [{ name: 'Rent', amount: 600, next_due_date: addDaysIso(todayIso(), 3) }];
+    await act(async () => { await r.current.refresh(); });
+    expect(r.current.beforeBills).toBe(false);
+    expect(r.current.daily).toBe(21.42);
+});
+
+test('idle and expired plans do not claim to be before bills', async () => {
+    const hook = renderHook(() => usePlanWeek(null));
+    expect(hook.result.current.beforeBills).toBe(false);
+    mockMarker.value = { ...MARKER, paymentsMode: 'later' };
+    mockProfile.row = profile({ next_payday: addDaysIso(todayIso(), -1) });
+    const r = await load();
+    expect(r.current.status).toBe('expired');
+    expect(r.current.beforeBills).toBe(false);
+});
+
+test.each([
+    [0, 1500, 'bills'],
+    [1500, 0, 'protected_money'],
+    [1500, 20, 'bills'],
+] as const)('carries the shortfall cause from counted payments (protected %s, bills %s)', async (protectedAmount, bill, cause) => {
+    mockMarker.value = { ...MARKER, protectedAmount };
+    mockRecurring.rows = bill ? [{ name: 'Rent', amount: bill, next_due_date: addDaysIso(todayIso(), 3) }] : [];
+    const r = await load();
+    expect(r.current.kind).toBe('shortfall');
+    expect(r.current.shortfallCause).toBe(cause);
+    const figure = resolveHeroFigure({ runway: null, data: { monthlyBudget: 0, safeToSpend: 3 }, plan: r.current });
+    expect(figure.zeroState?.kind).toBe(cause === 'bills' ? 'plan_shortfall' : 'no_cash');
+});
+
+test('payments beyond the plan end do not turn a protected-money shortfall into a bills warning', async () => {
+    mockMarker.value = { ...MARKER, protectedAmount: 1500 };
+    mockRecurring.rows = [{ name: 'Future rent', amount: 600, next_due_date: addDaysIso(todayIso(), 35) }];
+    const r = await load();
+    expect(r.current.shortfallCause).toBe('protected_money');
 });

@@ -10,6 +10,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '../../context/AuthContext';
 import { useBiometricUnlock } from '../../context/BiometricUnlockContext';
 import { emitGoalsChanged } from '../../lib/goals';
+import { emitDashboardInvalidate } from '../../lib/offlineEvents';
 import { supabase } from '../../lib/supabase';
 
 // Key used to hand off a pending invite code across the auth flow
@@ -152,6 +153,9 @@ export default function JoinGoalScreen() {
                 setState('preview');
                 return;
             }
+
+            // A joined goal adds its hold to safe-to-spend: tell the dashboard.
+            if (data?.success || data?.error === 'already_member') emitDashboardInvalidate('goal-joined');
 
             switch (data?.error) {
                 case 'invalid_code':

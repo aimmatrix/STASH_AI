@@ -177,7 +177,7 @@ export async function loadLoggingReminder(userId: string): Promise<LoggingRemind
  * The reminder's words in the current app language. A scheduled notification
  * keeps the words it was scheduled with, so restore compares against this.
  */
-function reminderWords(): { title: string; body: string } {
+export function reminderWords(): { title: string; body: string } {
     return {
         // v3 (2026-09-27): the tap opens the balance check-in, so the words
         // ask for the balance, not a list of purchases.
@@ -224,6 +224,58 @@ export async function saveLoggingReminder(
     opts?: { prompt?: boolean },
 ): Promise<void> {
     await persistReminder(userId, value, { prompt: opts?.prompt ?? true, track: true });
+}
+
+/**
+ * The notification pre-prompt promises "Remind me at 8:30pm", so once the
+ * device can deliver, store and schedule the daily reminder at `time` (the one
+ * the sheet showed), else the stored time, else the 20:30 default; on even if
+ * it was stored off. Never prompts (the OS prompt has just been answered) and
+ * never throws. Returns whether the reminder was saved AND scheduled; nothing
+ * is saved when the device cannot deliver.
+ * The preference is stored before scheduling (enabled, same key and format
+ * restoreLoggingReminder reads), so a scheduling failure, or the app being
+ * killed mid-schedule, is picked up by the next Home focus.
+ * `source` is 'settings': the user chose this reminder here. It only reaches
+ * local storage and an analytics property, never a DB column.
+ */
+export async function enableReminderFromPrompt(
+    userId: string,
+    time?: { hour: number; minute: number },
+): Promise<boolean> {
+    try {
+        if (!canDeliver(await getNotificationPermissionState())) return false;
+    } catch {
+        return false;
+    }
+    let hour: number = DEFAULT_REMINDER.hour;
+    let minute: number = DEFAULT_REMINDER.minute;
+    if (time) ({ hour, minute } = time);
+    else {
+        try {
+            const stored = await loadLoggingReminder(userId);
+            if (stored) ({ hour, minute } = stored);
+        } catch {
+            // an unreadable stored time falls back to the default
+        }
+    }
+    const value: LoggingReminder = { enabled: true, hour, minute, source: 'settings' };
+    // Store the preference FIRST (the key and format restoreLoggingReminder
+    // reads). Scheduling awaits a server read with no deadline and can throw, and
+    // the pre-prompt never shows again once permission is granted, so an app
+    // killed or failing in there must still find the reminder on the next Home
+    // focus. persistReminder always reschedules and rewrites, whatever is stored.
+    try {
+        await AsyncStorage.setItem(key(userId), JSON.stringify(value));
+    } catch {
+        // scheduling below may still work
+    }
+    try {
+        await saveLoggingReminder(userId, value, { prompt: false });
+        return true;
+    } catch {
+        return false;
+    }
 }
 
 /**

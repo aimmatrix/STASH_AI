@@ -6,7 +6,9 @@
  * which left users deciding between "a goal" and "an event" before they had
  * typed anything — a choice the product never actually needed them to make.
  *
- * So: one form. Name, amount, priority, and a single "this has a date" toggle.
+ * So: one form. Name, amount, and a single "this has a date" toggle. Priority is
+ * not asked for here: it is set quietly from the date (defaultGoalPriority) and
+ * can be changed on the goal itself.
  * Toggle on and the row becomes what an event was (kind='event', target_date
  * set, countdown, per-week gap, recap card once the day passes) plus the
  * optional quick-pick templates; toggle off and it is a plain open-ended goal.
@@ -20,6 +22,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Platform, ScrollView, Share, StyleSheet, Switch, View } from 'react-native';
 import { Pressable } from '../../../components/Pressable';
 import { TextInput } from '../../../components/TextInput';
+import { Disclosure } from '../../../components/ui/Disclosure';
 import { Text } from '../../../components/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ProPaywallModal } from '../../../components/ProPaywallModal';
@@ -31,13 +34,11 @@ import { supabase } from '../../../lib/supabase';
 import { Analytics, markActivatedOnce } from '../../../lib/analytics';
 import { claimReferrerRewardOnce } from '../../../lib/referral';
 import { emitGoalsChanged, generateInviteCodeFallback, isMissingPriorityColumn, setGoalPriority } from '../../../lib/goals';
-import { DEFAULT_GOAL_PRIORITY, type GoalPriority } from '../../../lib/goalPriority';
-import { GoalPrioritySelector } from '../../../components/GoalPrioritySelector';
 import { buildInviteUrl } from '../../../lib/inviteLinks';
 import { parseMoneyInput } from '../../../lib/parseMoneyInput';
 import { computeEventPace } from '../../../lib/goalDeadlines';
 import {
-    defaultPriorityForEvent,
+    defaultGoalPriority,
     eventCountdownParts,
     EVENT_TEMPLATES,
     getEventTemplate,
@@ -48,8 +49,10 @@ import {
 } from '../../../lib/goalEvents';
 import { translateUiString } from '../../../lib/i18n/translationStore';
 import { formatMoney, type CurrencyCode } from '../../../constants/Currencies';
-import { loadDayPulseInputs } from '../../../lib/moneyFormPulseLoader';
+import { loadDayPulseInputs, previewDailyAllowanceWithGoal } from '../../../lib/moneyFormPulseLoader';
+import type { ReservableGoal } from '../../../lib/goalReserve';
 import { buildTargetReserveNotice, type TargetReserveNotice } from '../../../lib/targetReserveNotice';
+import { emitDashboardInvalidate } from '../../../lib/offlineEvents';
 import { TargetReserveNoticeModal } from '../../../components/TargetReserveNoticeModal';
 import { fillTemplate } from '../../../lib/runway';
 import {
@@ -105,9 +108,6 @@ export default function NewGoalScreen() {
     /** Quick-pick applied, if any. Drives the emoji, the name and the cost hint. */
     const [templateId, setTemplateId] = useState<EventTemplateId | null>(null);
     const [isShared, setIsShared] = useState(false);
-    const [priority, setPriority] = useState<GoalPriority>(DEFAULT_GOAL_PRIORITY);
-    /** True once the user picks a priority by hand — stops the date overriding them. */
-    const [priorityTouched, setPriorityTouched] = useState(false);
     const [createdInviteCode, setCreatedInviteCode] = useState<string | null>(null);
     const [createdGoalId, setCreatedGoalId] = useState<string | null>(null);
 
@@ -153,17 +153,11 @@ export default function NewGoalScreen() {
     const pendingAfterNotice = useRef<(() => void) | null>(null);
     const scrollViewRef = useRef<ScrollView>(null);
 
-    // Priority follows the date until the user says otherwise: HIGH inside eight
-    // weeks, MEDIUM beyond (defaultPriorityForEvent). Re-derived whenever the
-    // date changes so moving it from December to next week actually changes what
-    // it means. Undated goals keep the plain default — with nothing to count
-    // down to there is no proximity to judge.
-    useEffect(() => {
-        if (priorityTouched) return;
-        setPriority(hasDate && targetDate
-            ? defaultPriorityForEvent(targetDate)
-            : DEFAULT_GOAL_PRIORITY);
-    }, [hasDate, targetDate, priorityTouched]);
+    // Priority is never asked for on this form. It follows the date: HIGH inside
+    // eight weeks, MEDIUM beyond, MEDIUM for an undated goal
+    // (defaultGoalPriority — the same rule the quick-add sheet and Atlas use).
+    // The user can change it on the goal's own screen.
+    const priority = defaultGoalPriority(hasDate ? targetDate : null);
 
     const handlePickTemplate = (id: EventTemplateId) => {
         const picked = getEventTemplate(id);
@@ -259,7 +253,7 @@ export default function NewGoalScreen() {
             return;
         }
 
-        const amount = parseMoneyInput(targetAmount);
+        const amount = parseMoneyInput(targetAmount, currencyCode);
         if (isNaN(amount) || amount <= 0) {
             setAmountError('Please enter a valid target amount');
             return;
@@ -293,9 +287,9 @@ export default function NewGoalScreen() {
             // Snapshot the daily allowance BEFORE this target exists — the
             // notice has to quote what the number WAS in order to say what it
             // becomes. Read after the insert it would already include this
-            // target's own reservation. `goalReservePerDay` is added back so we
-            // judge against the pre-reservation allowance, and passed on as
-            // `existingReservePerDay` so other targets' claims still count.
+            // target's own reservation. The engine's pre-hold allowance is used so
+            // we judge against the allowance with NO goal held back, and the other
+            // targets' claims are passed on as `existingReservePerDay`.
             // Best-effort: a failed read downgrades the flag path to "we can't
             // tell", never a false "this is unreachable".
             const pulse = (hasDate && targetDate)
@@ -337,11 +331,17 @@ export default function NewGoalScreen() {
                 insertPayload.target_date = targetDate;
             }
 
-            const insertGoal = () => supabase
-                .from('goals')
-                .insert(insertPayload)
-                .select('id, invite_code')
-                .single();
+            const insertGoal = async () => {
+                const inserted = await supabase
+                    .from('goals')
+                    .insert(insertPayload)
+                    .select('id, invite_code')
+                    .single();
+                // A new dated target moves the goal hold, hence today's figure
+                // (audit B8b).
+                if (!inserted.error) emitDashboardInvalidate('goal-created');
+                return inserted;
+            };
 
             let { data: insertedGoal, error } = await insertGoal();
 
@@ -402,7 +402,6 @@ export default function NewGoalScreen() {
                     priority,
                 });
             }
-            Analytics.goalPrioritySet({ priority, surface: 'create', at_creation: true });
             // Creating a goal is a core activation action — mark it so goal-only
             // users count as activated (the PMF activation definition). No-ops if
             // already activated.
@@ -424,22 +423,45 @@ export default function NewGoalScreen() {
             // (B) + (C): tell the user what just happened to their daily number,
             // or flag the target as unreachable with the real figures. Undated
             // targets reserve nothing, so they get no interruption.
+            const noticeGoal: ReservableGoal = {
+                id: insertedGoal.id,
+                name: goalName.trim(),
+                target_amount: amount,
+                current_amount: 0,
+                target_date: targetDate,
+                is_shared: isShared,
+                currency_code: currencyCode,
+                // Holds from today: the cycle hold counts a goal created
+                // mid-cycle only from its creation day.
+                created_at: new Date().toISOString(),
+            };
+            // A Runway user's hero is the Runway's figure, which goals never touch,
+            // so there is no daily number to promise them (nor a budget figure to
+            // judge the target against): quote the target only.
+            const budgetPulse = pulse && pulse.source === 'budget' ? pulse : null;
             const notice = (hasDate && targetDate)
                 ? buildTargetReserveNotice({
-                    goal: {
-                        id: insertedGoal.id,
-                        name: goalName.trim(),
-                        target_amount: amount,
-                        current_amount: 0,
-                        target_date: targetDate,
-                        is_shared: isShared,
-                        currency_code: currencyCode,
-                    },
+                    goal: noticeGoal,
                     priority,
-                    allowancePerDay: pulse
-                        ? pulse.dailyAllowance + pulse.goalReservePerDay
+                    // Pre-hold allowance straight from the engine
+                    // (allowanceBeforeGoalHold): `dailyAllowance + goalReservePerDay`
+                    // stopped reconstructing it when the hold became a per-CYCLE
+                    // amount (audit A2, 2026-09-29).
+                    allowancePerDay: budgetPulse ? budgetPulse.allowanceBeforeGoalHold : null,
+                    existingReservePerDay: budgetPulse?.existingHoldPerDay ?? 0,
+                    cycle: budgetPulse?.cycle ?? null,
+                    // The promised numbers come from the REAL engine re-run with
+                    // this goal added, so "your new daily" equals the headline the
+                    // ring shows next (the closed form disagreed under the pool cap
+                    // and the cash limit).
+                    engine: budgetPulse
+                        ? {
+                            dailyAllowanceBefore: budgetPulse.engineDailyAllowance,
+                            dailyAllowanceAfter: previewDailyAllowanceWithGoal(budgetPulse, noticeGoal, priority),
+                        }
                         : null,
-                    existingReservePerDay: pulse?.goalReservePerDay ?? 0,
+                    // Opted out of reserving: nothing is held back, so no notice.
+                    reserveForTargets: pulse?.reserveForTargets,
                     homeCurrency: currencyCode,
                     formatMoney: (v) => formatMoney(v, currencyCode as CurrencyCode),
                     formatDate: (iso) => {
@@ -476,7 +498,7 @@ export default function NewGoalScreen() {
     // Live preview of the number a dated goal will lead with, so the amount/date
     // pair is answerable ("£15/week — yeah, that's fine") before anything saves.
     const template = templateId ? getEventTemplate(templateId) : null;
-    const previewAmount = parseMoneyInput(targetAmount);
+    const previewAmount = parseMoneyInput(targetAmount, currencyCode);
     const datePace = hasDate && targetDate && Number.isFinite(previewAmount) && previewAmount > 0
         ? computeEventPace({
             target_amount: previewAmount,
@@ -682,25 +704,6 @@ export default function NewGoalScreen() {
                         </Pressable>
                     )}
 
-                    {/* Emoji Picker */}
-                    <View style={styles.section}>
-                        <Text style={styles.label}>Choose an Emoji</Text>
-                        <View style={styles.emojiGrid}>
-                            {EMOJI_OPTIONS.map((emoji) => (
-                                <Pressable
-                                    key={emoji}
-                                    style={[
-                                        styles.emojiButton,
-                                        selectedEmoji === emoji && styles.emojiButtonSelected,
-                                    ]}
-                                    onPress={() => setSelectedEmoji(emoji)}
-                                >
-                                    <Text style={styles.emoji}>{emoji}</Text>
-                                </Pressable>
-                            ))}
-                        </View>
-                    </View>
-
                     {/* Goal Name Input */}
                     <View style={styles.section}>
                         <Text style={styles.label}>Goal Name</Text>
@@ -865,49 +868,67 @@ export default function NewGoalScreen() {
                         )}
                     </View>
 
-                    {/* Priority — decides where spare money goes first, so it
-                        sits right after the amount/deadline it competes on. */}
-                    <View style={styles.section}>
-                        <GoalPrioritySelector
-                            value={priority}
-                            onChange={(next) => {
-                                setPriorityTouched(true);
-                                setPriority(next);
-                            }}
-                        />
-                    </View>
-
-                    {/* Shared Goal Toggle */}
-                    <View style={styles.section}>
-                        <View style={styles.toggleRow}>
-                            <View style={styles.toggleLabelGroup}>
-                                <View style={styles.toggleTitleRow}>
-                                    <Users color="#10B981" size={16} />
-                                    <Text style={styles.label}>Shared Goal</Text>
-                                    <View style={styles.proBadge}>
-                                        <Text style={styles.proBadgeText}>PRO</Text>
-                                    </View>
-                                </View>
-                                <Text style={styles.toggleHint}>
-                                    Invite friends to contribute together
-                                </Text>
+                    {/* Optional choices stay behind one quiet row: the name, amount
+                        and date above are all a goal needs. Field state lives in
+                        this screen, so collapsing never discards a pick. Priority
+                        is not asked for here (see the header comment). */}
+                    <Disclosure
+                        title={translateUiString('More goal options')}
+                        summary={`${selectedEmoji} · ${translateUiString(isShared ? 'Shared Goal' : 'Personal Goal')}`}
+                    >
+                        {/* Emoji Picker */}
+                        <View style={styles.section}>
+                            <Text style={styles.label}>Choose an Emoji</Text>
+                            <View style={styles.emojiGrid}>
+                                {EMOJI_OPTIONS.map((emoji) => (
+                                    <Pressable
+                                        key={emoji}
+                                        style={[
+                                            styles.emojiButton,
+                                            selectedEmoji === emoji && styles.emojiButtonSelected,
+                                        ]}
+                                        onPress={() => setSelectedEmoji(emoji)}
+                                    >
+                                        <Text style={styles.emoji}>{emoji}</Text>
+                                    </Pressable>
+                                ))}
                             </View>
-                            <Switch
-                                value={isShared}
-                                onValueChange={handleSharedToggle}
-                                trackColor={{ false: '#374151', true: '#10B981' }}
-                                thumbColor={isShared ? '#FFFFFF' : '#9CA3AF'}
-                                ios_backgroundColor="#374151"
-                            />
                         </View>
-                        {isShared && (
-                            <View style={styles.trackingBanner}>
-                                <Text style={styles.trackingBannerText}>
-                                    📊 For tracking purposes only — contributions won't move real money. Virtual wallet coming soon.
-                                </Text>
+
+                        {/* Shared Goal Toggle */}
+                        <View style={styles.section}>
+                            <View style={styles.toggleRow}>
+                                <View style={styles.toggleLabelGroup}>
+                                    <View style={styles.toggleTitleRow}>
+                                        <Users color="#10B981" size={16} />
+                                        <Text style={styles.label}>Shared Goal</Text>
+                                        <View style={styles.proBadge}>
+                                            <Text style={styles.proBadgeText}>PRO</Text>
+                                        </View>
+                                    </View>
+                                    <Text style={styles.toggleHint}>
+                                        Invite friends to contribute together
+                                    </Text>
+                                </View>
+                                <Switch
+                                    value={isShared}
+                                    onValueChange={handleSharedToggle}
+                                    trackColor={{ false: '#374151', true: '#10B981' }}
+                                    thumbColor={isShared ? '#FFFFFF' : '#9CA3AF'}
+                                    ios_backgroundColor="#374151"
+                                />
                             </View>
-                        )}
-                    </View>
+                        </View>
+                    </Disclosure>
+                    {/* Outside the disclosure: when a goal is shared this must be
+                        seen even with the options collapsed. */}
+                    {isShared && (
+                        <View style={styles.trackingBanner}>
+                            <Text style={styles.trackingBannerText}>
+                                📊 For tracking purposes only — contributions won't move real money. Virtual wallet coming soon.
+                            </Text>
+                        </View>
+                    )}
 
                     {/* Preview */}
                     <View style={styles.preview}>
@@ -1280,7 +1301,9 @@ const styles = StyleSheet.create({
         letterSpacing: 0.5,
     },
     trackingBanner: {
-        marginTop: 10,
+        // Sits after the "More goal options" disclosure, which brings its own
+        // bottom gap; this one separates it from the preview below.
+        marginBottom: 24,
         backgroundColor: '#1E3A2F',
         borderRadius: 10,
         paddingHorizontal: 14,

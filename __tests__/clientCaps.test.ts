@@ -78,3 +78,39 @@ describe('resolveClientCaps', () => {
         expect(proposalKindsFor(caps)).toEqual(['log_transaction', 'create_pot', 'contribute_to_goal']);
     });
 });
+
+describe('proposal.plan_day (safe-to-spend plans)', () => {
+    const PLAN_CAPS = [...MAIN_V2, 'proposal.plan_day'];
+
+    it('is offered only to a client that declares it, last in kind order', () => {
+        const { caps, declared } = resolveClientCaps('atlas_chat', { client_caps: PLAN_CAPS, persona: 'atlas' });
+        expect(declared).toBe(true);
+        expect(proposalKindsFor(caps)).toEqual([
+            'log_transaction', 'create_pot', 'contribute_to_goal', 'update_budget', 'create_goal', 'shopping_list',
+            'log_transactions', 'delete_transaction', 'edit_transaction', 'set_category_budget', 'plan_day',
+        ]);
+    });
+
+    it('is never offered to a build that declares the older v2 set', () => {
+        const { caps } = resolveClientCaps('atlas_chat', { client_caps: MAIN_V2, persona: 'atlas' });
+        expect(proposalKindsFor(caps)).not.toContain('plan_day');
+    });
+
+    it('is never inferred for a build that declares nothing, whatever it sends', () => {
+        for (const payload of [
+            { persona: 'atlas' },
+            { persona: 'atlas', affordability: true, nearby_supported: true },
+            { persona: 'atlas', shopping_list_id: '6a0e3a52-0000-4000-8000-000000000001' },
+            { persona: 'solon' },
+        ]) {
+            expect(proposalKindsFor(inferLegacyCaps('atlas_chat', payload))).not.toContain('plan_day');
+            expect(inferLegacyCaps('atlas_chat', payload).has('proposal.plan_day')).toBe(false);
+        }
+    });
+
+    it('is not carried by a malformed declaration', () => {
+        const { caps, declared } = resolveClientCaps('atlas_chat', { client_caps: ['plan_day', 'proposal.Plan_Day', 'proposal.plan_day.'], persona: 'atlas' });
+        expect(declared).toBe(false);
+        expect(proposalKindsFor(caps)).not.toContain('plan_day');
+    });
+});

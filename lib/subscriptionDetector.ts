@@ -7,6 +7,8 @@ import {
 } from './subscriptionNotifications';
 import { supabase } from './supabase';
 import { Analytics } from './analytics';
+import { getNextBillingDate } from './nextBillingDate';
+import { emitDashboardInvalidate } from './offlineEvents';
 
 /** Join the paying bank account so lists and reminders can say "from Monzo". */
 export const SUBSCRIPTION_WITH_SOURCE_SELECT =
@@ -308,6 +310,8 @@ export async function confirmSubscription(
     if (__DEV__) console.log(`[SubDetector] ✅ Subscription confirmed: ${merchant}${trialActive ? ' (free trial)' : ''}`);
 
     Analytics.subscriptionDetected();
+    // A new bill joins the reserve, so today's figure moves.
+    emitDashboardInvalidate('subscription-added');
 
     // Schedule notification 48h before billing
     if (insertedData?.id) {
@@ -385,50 +389,4 @@ export async function getUpcomingSubscriptions(withinDays: number = 7): Promise<
 export async function getUpcomingSubscriptionTotal(withinDays: number = 7): Promise<number> {
     const upcoming = await getUpcomingSubscriptions(withinDays);
     return upcoming.reduce((sum, sub) => sum + Number(sub.amount), 0);
-}
-
-function getNextBillingDate(billingDay: number, cycle: 'weekly' | 'biweekly' | 'monthly' | 'yearly'): Date {
-    const now = new Date();
-
-    if (cycle === 'weekly') {
-        // Next occurrence of the same weekday
-        const target = new Date(now);
-        target.setDate(target.getDate() + 7);
-        return target;
-    }
-
-    if (cycle === 'biweekly') {
-        const target = new Date(now);
-        target.setDate(target.getDate() + 14);
-        return target;
-    }
-
-    if (cycle === 'yearly') {
-        // Same day + month, next year (or this year if not yet passed)
-        const currentMonth = now.getMonth();
-        const currentYear = now.getFullYear();
-        const lastDay = new Date(currentYear, currentMonth + 1, 0).getDate();
-        const clampedDay = Math.min(billingDay, lastDay);
-        let target = new Date(currentYear, currentMonth, clampedDay);
-        if (target <= now) {
-            target = new Date(currentYear + 1, currentMonth, clampedDay);
-        }
-        return target;
-    }
-
-    // Monthly: next occurrence of `billingDay`
-    const currentMonth = now.getMonth();
-    const currentYear = now.getFullYear();
-    const lastDay = new Date(currentYear, currentMonth + 1, 0).getDate();
-    const clampedDay = Math.min(billingDay, lastDay);
-
-    let target = new Date(currentYear, currentMonth, clampedDay);
-    if (target <= now) {
-        const nextMonth = currentMonth + 1;
-        const nextYear = nextMonth > 11 ? currentYear + 1 : currentYear;
-        const nextLastDay = new Date(nextYear, (nextMonth % 12) + 1, 0).getDate();
-        target = new Date(nextYear, nextMonth % 12, Math.min(billingDay, nextLastDay));
-    }
-
-    return target;
 }

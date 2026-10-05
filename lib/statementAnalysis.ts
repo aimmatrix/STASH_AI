@@ -195,6 +195,12 @@ export function scoringIncomeForAnalysis(
     return Math.max(0, Number(analysis?.monthly_income_estimate) || 0);
 }
 
+/** Months the statement spans: fractional kept, never below 1, 1 when absent or unreadable. */
+export function monthsCoveredFromAnalysis(analysis: StatementAnalysisLike | null | undefined): number {
+    const months = Number(analysis?.months_covered);
+    return Number.isFinite(months) && months > 1 ? months : 1;
+}
+
 /** The grounded audit the score, the breakdown and the suggested plan all read from. */
 export function auditFromAnalysis(
     analysis: StatementAnalysisLike | null | undefined,
@@ -203,7 +209,11 @@ export function auditFromAnalysis(
     const currencyCode = opts.currencyCode ?? 'GBP';
     return auditFromCategoryAverages(observedSpendingFromAnalysis(analysis, currencyCode), {
         income: scoringIncomeForAnalysis(analysis, opts.income),
-        monthsCovered: Math.max(1, Math.round(Number(analysis?.months_covered) || 1)),
+        // Fractional months are kept: 1.97 is not 2 and 1.4 is not 1. Rounding
+        // here moved the "enough history" (>= 3 months) line and any per-month
+        // figure derived from it. Floor of 1 only: a window shorter than a month
+        // is still read as one month, never as a fraction that inflates a total.
+        monthsCovered: monthsCoveredFromAnalysis(analysis),
         currencySymbol: opts.currencySymbol,
     });
 }

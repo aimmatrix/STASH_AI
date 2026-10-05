@@ -24,6 +24,7 @@ import { DeviceEventEmitter } from 'react-native';
 
 import { DASHBOARD_INVALIDATE_EVENT } from '../lib/offlineEvents';
 import { checkAndProcessPayday, computeMissedPaydays, submitHourlyHours } from '../lib/paydayTrigger';
+import { parseLocalDate } from '../utils/paydayLogic';
 
 jest.mock('../lib/supabase', () => ({
   supabase: {
@@ -294,7 +295,9 @@ describe('checkAndProcessPayday', () => {
     expect(result.status).toBe('success');
     expect(captureUpdate.value).not.toBeNull();
 
-    const nextPayday = new Date(captureUpdate.value.next_payday);
+    // A stored 'YYYY-MM-DD' is a LOCAL calendar day: new Date(str) parses it as UTC
+    // midnight, which is the previous day in every UTC-negative zone.
+    const nextPayday = parseLocalDate(captureUpdate.value.next_payday);
     expect(nextPayday.getFullYear()).toBe(2025);
     expect(nextPayday.getMonth()).toBe(3);  // April (0-indexed)
     expect(nextPayday.getDate()).toBe(15);
@@ -324,7 +327,9 @@ describe('checkAndProcessPayday', () => {
 
     expect(result.status).toBe('success');
 
-    const nextPayday = new Date(captureUpdate.value.next_payday);
+    // A stored 'YYYY-MM-DD' is a LOCAL calendar day: new Date(str) parses it as UTC
+    // midnight, which is the previous day in every UTC-negative zone.
+    const nextPayday = parseLocalDate(captureUpdate.value.next_payday);
     expect(nextPayday.getFullYear()).toBe(2025);
     expect(nextPayday.getMonth()).toBe(1);  // February (0-indexed)
     expect(nextPayday.getDate()).toBe(28);  // clamped to Feb 28
@@ -368,7 +373,9 @@ describe('checkAndProcessPayday', () => {
     expect(captureCredit.value).toEqual({ p_user_id: 'user-1', p_delta: 3000 });
 
     // next_payday advances past "today" (April 15, 2025).
-    const nextPayday = new Date(captureUpdate.value.next_payday);
+    // A stored 'YYYY-MM-DD' is a LOCAL calendar day: new Date(str) parses it as UTC
+    // midnight, which is the previous day in every UTC-negative zone.
+    const nextPayday = parseLocalDate(captureUpdate.value.next_payday);
     expect(nextPayday.getFullYear()).toBe(2025);
     expect(nextPayday.getMonth()).toBe(3); // April
     expect(nextPayday.getDate()).toBe(15);
@@ -385,6 +392,42 @@ describe('checkAndProcessPayday', () => {
     expect(new Date(captureInsert.value[0].created_at).getMonth()).toBe(0); // Jan
     expect(new Date(captureInsert.value[1].created_at).getMonth()).toBe(1); // Feb
     expect(new Date(captureInsert.value[2].created_at).getMonth()).toBe(2); // Mar
+  });
+
+  it('credits ONE salary (not two) for pay_day 1 + working_days_only when 1 Nov 2026 (Sunday) is paid Fri 30 Oct', async () => {
+    // Regression (audit 2026-09-29): stored Fri 30 Oct is NOVEMBER's payday.
+    // The old advance re-derived it from October and returned 30 Oct AND 2 Nov.
+    for (const run of [new Date(2026, 9, 30), new Date(2026, 9, 31), new Date(2026, 10, 1), new Date(2026, 10, 2)]) {
+      jest.clearAllMocks();
+      jest.useFakeTimers();
+      jest.setSystemTime(run);
+      supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'user-1' } } });
+      const captureUpdate = { value: null as any };
+      const captureCredit = { value: null as any };
+      const captureInsert = { value: null as any };
+      setupSuccessfulPayday({
+        profile: {
+          next_payday: '2026-10-30',
+          monthly_income: 2500,
+          currency_symbol: '£',
+          last_income_processed_at: null,
+          pay_day: 1,
+          working_days_only: true,
+        },
+        captureUpdate,
+        captureCredit,
+        captureInsert,
+      });
+
+      const result = await checkAndProcessPayday();
+
+      expect(result.status).toBe('success');
+      if (result.status === 'success') expect(result.amount).toBe(2500);
+      expect(captureCredit.value).toEqual({ p_user_id: 'user-1', p_delta: 2500 });
+      expect(captureInsert.value).toHaveLength(1);
+      expect(captureUpdate.value.next_payday).toBe('2026-12-01');
+      jest.useRealTimers();
+    }
   });
 
   // ── Concurrency claim (M3 lost-update fix) ─────────────────────────────
@@ -1223,10 +1266,10 @@ describe('computeMissedPaydays', () => {
     expect(finalNextPayday.getMonth()).toBe(0); // Jan 2021
   });
 
-  it('adjusts for working-days-only, skipping weekends on each advanced cycle', () => {
-    // Jan 15, 2025 is a Wednesday; pick a payDay that lands on a weekend in
-    // a subsequent month to verify the working-day roll-forward still applies
-    // during catch-up (payDay 1: Feb 1 2025 is a Saturday -> rolls to Feb 3).
+  it('adjusts for working-days-only: a weekend payday is paid on the PRECEDING Friday', () => {
+    // Jan 1, 2025 is a Wednesday. Feb 1, 2025 is a Saturday, so February's
+    // payday is paid Fri 31 Jan (owner rule 2026-09-29: preceding working day,
+    // never the following Monday) — still inside the catch-up window.
     const nextPayday = new Date(2025, 0, 1); // Jan 1, 2025 (Wednesday)
     const now = new Date(2025, 1, 10); // Feb 10, 2025
 
@@ -1235,14 +1278,11 @@ describe('computeMissedPaydays', () => {
       workingDaysOnly: true,
     });
 
-    expect(missed.length).toBe(2); // Jan 1 and Feb 1 (rolled from Sat to Mon Feb 3)
+    expect(missed.length).toBe(2); // Jan 1 and February's payday (Fri Jan 31)
     expect(missed[0].getTime()).toBe(new Date(2025, 0, 1).getTime());
-    expect(missed[1].getTime()).toBe(new Date(2025, 1, 3).getTime()); // rolled Sat->Mon
+    expect(missed[1].getTime()).toBe(new Date(2025, 0, 31).getTime()); // Sat -> Fri
 
-    // finalNextPayday should be March, also weekend-adjusted, and in the future.
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    expect(finalNextPayday.getTime()).toBeGreaterThan(today.getTime());
-    expect(finalNextPayday.getDay()).not.toBe(0);
-    expect(finalNextPayday.getDay()).not.toBe(6);
+    // March 1, 2025 is also a Saturday -> Fri Feb 28, in the future.
+    expect(finalNextPayday.getTime()).toBe(new Date(2025, 1, 28).getTime());
   });
 });

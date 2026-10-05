@@ -20,6 +20,7 @@ import { translateUiString } from '../lib/i18n/translationStore';
 import { buildSubscriptionAlternativeAskSeed, type InsightAction } from '../lib/insightActions';
 import { isForeignCurrencyRow, monthlyAmountOf, monthlyTotalInDisplayCurrency } from '../lib/subscriptionMath';
 import { supabase } from '../lib/supabase';
+import { emitDashboardInvalidate } from '../lib/offlineEvents';
 
 // v4 = cycle-normalized totals plus named cheaper-option rows
 const AUDIT_CACHE_KEY = 'sub_audit_cache_v4';
@@ -230,6 +231,8 @@ export function SubscriptionAuditCard({ currencySymbol, currencyCode, refreshKey
                                     .update({ is_active: false })
                                     .eq('id', subId);
                             }
+                            // A removed bill leaves the reserve, so today's figure moves.
+                            emitDashboardInvalidate('subscription-removed');
                             // Clear all cached audit data so next fetch is fresh
                             const keys = await AsyncStorage.getAllKeys();
                             const auditKeys = keys.filter(k => k.startsWith(AUDIT_CACHE_KEY));

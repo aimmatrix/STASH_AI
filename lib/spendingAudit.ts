@@ -125,14 +125,15 @@ export interface BudgetBuildOptions {
    */
   committedMonthly?: Partial<Record<string, number>>;
   /**
-   * Rebalance: a saved limit is where the plan starts, and logging less than
-   * it never cuts it (most spending here is logged by hand). Each line starts
-   * at the larger of what they set and what we saw them spend (with sparse
-   * data, a gradual step toward what we saw). The part above tracked spending
-   * gives way only when income can't cover the plan and its promised savings,
-   * and it goes first; the gradual savings step touches logged wants only.
-   * Build from spending leaves this off: there they asked for lines that
-   * follow their spending.
+   * A saved limit is where the plan starts, and logging less than it never
+   * cuts it (most spending here is logged by hand). Each line starts at the
+   * larger of what they set and what we saw them spend (with sparse data, a
+   * gradual step toward what we saw), and rises to any signed-up subscription
+   * cost. The part above tracked spending gives way only when income can't
+   * cover the plan and its promised savings, and it goes first; the gradual
+   * savings step touches logged wants only. Rebalance and Build from spending
+   * both turn this on whenever there is a saved plan; with no saved plan there
+   * is nothing to keep and the lines follow the spending.
    */
   keepSavedLimits?: boolean;
 }
@@ -236,6 +237,18 @@ const robustMonthly = (values: number[]): number => {
   return median(values);
 };
 
+// A partial month is scaled up to a full one by days in month / days observed,
+// never past this. The first tracked month needs at least MIN_FIRST_MONTH_DAYS
+// observed days to count at all.
+const MAX_PARTIAL_SCALE = 2.5;
+const MIN_FIRST_MONTH_DAYS = 10;
+// Single-entry spike: fewer than SPIKE_MIN_MONTHS months of a category's own
+// spending, one entry >= SPIKE_SHARE of its total and >= SPIKE_TYPICAL_MULTIPLE
+// times the typical (median) purchase goes to the one-off reserve.
+const SPIKE_MIN_MONTHS = 2;
+const SPIKE_SHARE = 0.8;
+const SPIKE_TYPICAL_MULTIPLE = 3;
+
 const daysInUtcMonth = (d: Date): number =>
   new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
 
@@ -272,8 +285,15 @@ export function auditSpending(
   // full-window baseline instead of being lost in a clamped negative month.
   const byCategoryMonth = new Map<string, Map<string, number>>();
   const refundsByCategoryMonth = new Map<string, Map<string, number>>();
+  // Regular refunds one by one, so a purchase later moved to the one-off reserve
+  // can take back the refunds that reversed it.
+  const regularRefunds: { category: string; merchant: string; month: string; amount: number }[] = [];
   const oneOffTotals = new Map<string, number>();
   const spendMonthKeys = new Set<string>();
+  // Every regular (non one-off) entry, so a one-time spike can be told apart
+  // from spending that repeats once the sampled months are known.
+  // `left` is what remains after refunds allocated to that purchase.
+  const regularEntries: { id: number; category: string; amount: number; left: number; key: string; time: number; row: AuditTransaction }[] = [];
 
   const addMonthly = (
     target: Map<string, Map<string, number>>,
@@ -301,8 +321,13 @@ export function auditSpending(
     if (key === 'unknown') continue;
     addMonthly(byCategoryMonth, category, key, amount);
     spendMonthKeys.add(key);
+    regularEntries.push({ id: regularEntries.length, category, amount, left: amount, key, time: new Date(t.created_at).getTime(), row: t });
   }
-  for (const t of refunds) {
+  // Oldest refund first, so allocation does not depend on input order.
+  const orderedRefunds = [...refunds].sort(
+    (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime(),
+  );
+  for (const t of orderedRefunds) {
     const canonical = canonicalizeTransactionCategory(t.category || 'Other');
     const category = canonical === 'Other'
       ? matchingExpenseCategory(t, expenseMerchantKeys) ?? canonical
@@ -312,10 +337,72 @@ export function auditSpending(
     if (key && oneOffMerchantKeys.has(`${category}:${key}`)) {
       oneOffTotals.set(category, Math.max(0, (oneOffTotals.get(category) ?? 0) - amount));
     } else {
-      const refundMonth = monthKey(t.created_at);
-      if (refundMonth !== 'unknown') {
-        addMonthly(refundsByCategoryMonth, category, refundMonth, amount);
+      // A refund reverses the purchase it came from, in THAT purchase's month:
+      // allocate it to earlier regular purchases from the same merchant (latest
+      // first) before any month is selected, excluded or prorated, so the
+      // purchase and its refund are always weighted alike. Only what no
+      // purchase can absorb stays netted in the month the refund posted.
+      let unallocated = amount;
+      if (key) {
+        const refundTime = new Date(t.created_at).getTime();
+        const purchases = regularEntries
+          .filter((e) => e.category === category && e.left > 0 && e.time <= refundTime && merchantKey(e.row) === key)
+          .sort((a, b) => b.time - a.time);
+        const apply = (purchase: (typeof purchases)[number]) => {
+          const take = Math.min(purchase.left, unallocated);
+          const months = byCategoryMonth.get(category);
+          months?.set(purchase.key, Math.max(0, (months.get(purchase.key) ?? 0) - take));
+          purchase.left -= take;
+          unallocated -= take;
+        };
+        // A refund of exactly a purchase's amount reverses THAT purchase, not
+        // merely the latest one: prefer an exact match (within one minor unit,
+        // latest first), then fall back to latest-first partial allocation.
+        const minorUnit = 1 / currencyMinorUnitFactor(opts.currencyCode ?? 'GBP');
+        const exact = purchases.find((e) => Math.abs(e.left - unallocated) <= minorUnit + 1e-9);
+        if (exact) {
+          apply(exact);
+          if (unallocated <= minorUnit + 1e-9) unallocated = 0; // rounding dust
+        }
+        for (const purchase of purchases) {
+          if (unallocated <= 0) break;
+          if (purchase.left > 0) apply(purchase);
+        }
       }
+      const refundMonth = monthKey(t.created_at);
+      if (unallocated > 0 && refundMonth !== 'unknown') {
+        addMonthly(refundsByCategoryMonth, category, refundMonth, unallocated);
+        regularRefunds.push({ category, merchant: key, month: refundMonth, amount: unallocated });
+      }
+    }
+  }
+
+  // Once-a-month payments (rent, a subscription) are not scaled up when a month
+  // is only partly observed: a payment already made in a half-tracked month is
+  // the whole month's payment. A (category, merchant) is recurring when it has
+  // live spending (net of allocated refunds) in two or more distinct months of
+  // the tracked window and never more than one entry in any of them; weekly
+  // shops at one merchant are variable spending and still scale. Entries with
+  // no merchant are never recurring.
+  const recurringByCategoryMonth = new Map<string, Map<string, number>>();
+  {
+    const perPayee = new Map<string, Map<string, { count: number; amount: number }>>();
+    for (const e of regularEntries) {
+      if (e.left <= 0.005) continue;
+      const merchant = merchantKey(e.row);
+      if (!merchant) continue;
+      const payee = `${e.category}:${merchant}`;
+      let months = perPayee.get(payee);
+      if (!months) { months = new Map(); perPayee.set(payee, months); }
+      const cell = months.get(e.key) ?? { count: 0, amount: 0 };
+      cell.count += 1;
+      cell.amount += e.left;
+      months.set(e.key, cell);
+    }
+    for (const [payee, months] of perPayee) {
+      if (months.size < 2 || [...months.values()].some((cell) => cell.count > 1)) continue;
+      const category = payee.slice(0, payee.indexOf(':'));
+      for (const [key, cell] of months) addMonthly(recurringByCategoryMonth, category, key, cell.amount);
     }
   }
 
@@ -324,7 +411,16 @@ export function auditSpending(
     ? monthKey(analysisEnd.toISOString())
     : null;
   const useCalendarBaselines = !!analysisEnd && Number.isFinite(analysisEnd.getTime());
+  // Complete calendar months from the configured start. Used for income only:
+  // pay logged before the first purchase is still real income evidence.
   const completeMonthKeys: string[] = [];
+  // Months that are evidence of SPENDING. They start when tracking did (the
+  // first regular expense, or the configured start if that is later): months
+  // before it are not months of spending nothing, they are months nobody was
+  // logging, and counting them as £0 dragged every median to nothing.
+  const baselineMonthKeys: string[] = [];
+  let firstMonth: { key: string; scale: number } | null = null;
+  let trackedStart: Date | null = null;
   if (useCalendarBaselines && analysisEnd) {
     const configuredStart = opts.analysisStart ? new Date(opts.analysisStart) : null;
     const observedTimes = txns
@@ -341,17 +437,112 @@ export function auditSpending(
       completeMonthKeys.push(monthKey(cursor.toISOString()));
       cursor.setUTCMonth(cursor.getUTCMonth() + 1);
     }
+
+    const regularTimes = regularEntries.map((e) => new Date(e.row.created_at).getTime());
+    const firstRegular = regularTimes.length > 0 ? Math.min(...regularTimes) : null;
+    trackedStart = firstRegular !== null && firstRegular > start.getTime()
+      ? new Date(firstRegular)
+      : start;
+    const baseCursor = new Date(Date.UTC(trackedStart.getUTCFullYear(), trackedStart.getUTCMonth(), 1));
+    if (trackedStart.getUTCDate() > 1) {
+      // Tracking began mid-month. That month counts only when enough of it was
+      // observed, scaled up like the current partial month.
+      const observedDays = daysInUtcMonth(trackedStart) - trackedStart.getUTCDate() + 1;
+      if (baseCursor < endMonth && observedDays >= MIN_FIRST_MONTH_DAYS) {
+        const key = monthKey(baseCursor.toISOString());
+        baselineMonthKeys.push(key);
+        firstMonth = { key, scale: clamp(daysInUtcMonth(trackedStart) / observedDays, 1, MAX_PARTIAL_SCALE) };
+      }
+      baseCursor.setUTCMonth(baseCursor.getUTCMonth() + 1);
+    }
+    while (baseCursor < endMonth) {
+      baselineMonthKeys.push(monthKey(baseCursor.toISOString()));
+      baseCursor.setUTCMonth(baseCursor.getUTCMonth() + 1);
+    }
   }
   const completeMonthSet = new Set(completeMonthKeys);
+  const baselineMonthSet = new Set(baselineMonthKeys);
   const currentRegularCount = currentMonthKey
     ? expenses.filter((t) => t.is_one_off !== true && monthKey(t.created_at) === currentMonthKey).length
     : 0;
-  const canProjectCurrent = !!analysisEnd && currentRegularCount >= 12 && analysisEnd.getUTCDate() >= 7;
+  // Days of the current month actually tracked: if tracking began this month,
+  // only from that day.
+  const currentObservedDays = analysisEnd
+    ? analysisEnd.getUTCDate() - (trackedStart && monthKey(trackedStart.toISOString()) === currentMonthKey
+      ? trackedStart.getUTCDate() - 1
+      : 0)
+    : 0;
+  const canProjectCurrent = !!analysisEnd && currentRegularCount >= 12 && currentObservedDays >= 7;
   const usedPartialMonth = useCalendarBaselines && canProjectCurrent;
+  const currentScale = analysisEnd
+    ? clamp(daysInUtcMonth(analysisEnd) / Math.max(1, currentObservedDays), 1, MAX_PARTIAL_SCALE)
+    : 1;
+
+  // A single big entry is not a habit. With under two months of a category's
+  // own spending, one entry that is most of its total and far larger than a
+  // typical purchase goes to the one-off reserve instead of the baseline, so
+  // one logged £450 can't become a permanent £250-£450 a month floor.
+  const movedEntries = new Set<AuditTransaction>();
+  if (useCalendarBaselines) {
+    // Only sampled months feed the baseline, so only they can supply the spike
+    // candidate. With no qualifying sample at all nothing is sampled.
+    const sampledKeys = (key: string): boolean => (baselineMonthKeys.length > 0
+      ? baselineMonthSet.has(key) || (usedPartialMonth && key === currentMonthKey)
+      : usedPartialMonth && key === currentMonthKey);
+    const live = regularEntries.filter((e) => e.left > 0.005);
+    const sampled = live.filter((e) => sampledKeys(e.key));
+    const typical = median(sampled.map((e) => e.left));
+    const perCategory = new Map<string, typeof sampled>();
+    for (const e of sampled) {
+      const list = perCategory.get(e.category);
+      if (list) list.push(e); else perCategory.set(e.category, [e]);
+    }
+    // Recurrence is different: a bill paid in two months is a habit even when
+    // one of those months is too sparse to project, so it counts every regular
+    // entry in the tracked window, sampled or not.
+    const monthsWithSpend = new Map<string, Set<string>>();
+    for (const e of live) {
+      const set = monthsWithSpend.get(e.category);
+      if (set) set.add(e.key); else monthsWithSpend.set(e.category, new Set([e.key]));
+    }
+    for (const [category, entries] of perCategory) {
+      if ((monthsWithSpend.get(category)?.size ?? 0) >= SPIKE_MIN_MONTHS) continue;
+      const total = entries.reduce((s, e) => s + e.left, 0);
+      const biggest = entries.reduce((a, b) => (b.left > a.left ? b : a));
+      if (biggest.left < total * SPIKE_SHARE || biggest.left < typical * SPIKE_TYPICAL_MULTIPLE) continue;
+      const months = byCategoryMonth.get(category);
+      if (!months) continue;
+      months.set(biggest.key, Math.max(0, (months.get(biggest.key) ?? 0) - biggest.left));
+      // Refunds matched to this purchase were already taken off it (`left`), so
+      // a fully refunded spike never gets here. Any refund still unallocated
+      // (posted before the purchase) that names the same merchant is reconciled
+      // here so it isn't netted twice.
+      let unrefunded = biggest.left;
+      const merchant = merchantKey(biggest.row);
+      if (merchant) {
+        for (const refund of regularRefunds) {
+          if (unrefunded <= 0) break;
+          if (refund.category !== category || refund.merchant !== merchant || refund.amount <= 0) continue;
+          const take = Math.min(refund.amount, unrefunded);
+          const refundMonths = refundsByCategoryMonth.get(category);
+          refundMonths?.set(refund.month, Math.max(0, (refundMonths.get(refund.month) ?? 0) - take));
+          refund.amount -= take;
+          unrefunded -= take;
+        }
+      }
+      oneOffTotals.set(category, (oneOffTotals.get(category) ?? 0) + unrefunded);
+      movedEntries.add(biggest.row);
+    }
+    // Months whose only spend was a moved spike no longer count as spend months.
+    spendMonthKeys.clear();
+    for (const months of byCategoryMonth.values()) {
+      for (const [key, amount] of months) if (amount > 0) spendMonthKeys.add(key);
+    }
+  }
 
   // Legacy callers without an explicit observation range retain duration-based
   // averaging. The dashboard builder passes a range and therefore uses stable,
-  // complete calendar-month samples.
+  // calendar-month samples.
   const expenseDates = expenses
     .map((t) => new Date(t.created_at).getTime())
     .filter((n) => Number.isFinite(n));
@@ -360,7 +551,7 @@ export function auditSpending(
     : 0;
   const durationMonths = Math.max(1, Math.round(spanDays / 30.44));
   const monthsCovered = useCalendarBaselines
-    ? Math.max(1, completeMonthKeys.length + (usedPartialMonth ? 1 : 0))
+    ? Math.max(1, baselineMonthKeys.length + (usedPartialMonth ? 1 : 0))
     : durationMonths;
 
   // Income: profile estimate wins. Otherwise use the median of complete
@@ -384,7 +575,7 @@ export function auditSpending(
   }
 
   const oneOffWindowMonths = useCalendarBaselines
-    ? Math.max(1, completeMonthKeys.length + (currentMonthKey ? 1 : 0))
+    ? Math.max(1, baselineMonthKeys.length + (currentMonthKey ? 1 : 0))
     : monthsCovered;
   let oneOffMonthlyReserve = 0;
   const categories = new Set([
@@ -400,21 +591,48 @@ export function auditSpending(
     let regularAverage = 0;
     let sampleMonths = 0;
 
-    if (useCalendarBaselines && completeMonthKeys.length > 0) {
-      const samples = completeMonthKeys.map((key) =>
-        (monthMap.get(key) ?? 0) - (refundMonthMap.get(key) ?? 0));
-      if (usedPartialMonth && currentMonthKey && analysisEnd) {
-        const currentNet = (monthMap.get(currentMonthKey) ?? 0) - (refundMonthMap.get(currentMonthKey) ?? 0);
-        const scale = clamp(daysInUtcMonth(analysisEnd) / analysisEnd.getUTCDate(), 1, 2.5);
-        samples.push(currentNet * scale);
+    if (useCalendarBaselines && baselineMonthKeys.length > 0) {
+      // Raw net per month, then a refund that outweighs its own month is carried
+      // back to the earlier spend it reverses BEFORE any partial month is scaled
+      // up, so scaling a purchase can't outgrow the refund that cancels it.
+      const nets = baselineMonthKeys.map((key) => (monthMap.get(key) ?? 0) - (refundMonthMap.get(key) ?? 0));
+      if (usedPartialMonth && currentMonthKey) {
+        nets.push((monthMap.get(currentMonthKey) ?? 0) - (refundMonthMap.get(currentMonthKey) ?? 0));
       }
+      for (let i = nets.length - 1; i >= 1; i--) {
+        if (nets[i] < 0) {
+          nets[i - 1] += nets[i];
+          nets[i] = 0;
+        }
+      }
+      nets[0] = Math.max(0, nets[0]);
+      const recurring = recurringByCategoryMonth.get(category);
+      // Scale only the non-recurring part of a partial month; the recurring
+      // part (already paid once) counts at face value.
+      const scaleMonth = (net: number, key: string, scale: number) => {
+        const face = Math.min(Math.max(0, net), recurring?.get(key) ?? 0);
+        return face + (net - face) * scale;
+      };
+      const samples = nets.map((net, i) => {
+        if (usedPartialMonth && currentMonthKey && i === nets.length - 1) {
+          return scaleMonth(net, currentMonthKey, currentScale);
+        }
+        return firstMonth && i === 0 ? scaleMonth(net, firstMonth.key, firstMonth.scale) : net;
+      });
       regularAverage = robustMonthly(samples);
       sampleMonths = samples.length;
     } else if (usedPartialMonth && currentMonthKey && analysisEnd) {
       const current = (monthMap.get(currentMonthKey) ?? 0) - (refundMonthMap.get(currentMonthKey) ?? 0);
-      const scale = clamp(daysInUtcMonth(analysisEnd) / analysisEnd.getUTCDate(), 1, 2.5);
-      regularAverage = current * scale;
+      const face = Math.min(Math.max(0, current), recurringByCategoryMonth.get(category)?.get(currentMonthKey) ?? 0);
+      regularAverage = face + (current - face) * currentScale;
       sampleMonths = 1;
+    } else if (useCalendarBaselines) {
+      // Calendar mode with no qualifying sample (the first tracked month was too
+      // short and the current month too sparse to project): no observation, not
+      // a fallback to gross-window averaging that would restore the rejected
+      // evidence. Saved limits are then kept by the no-observation rule.
+      regularAverage = 0;
+      sampleMonths = 0;
     } else {
       const gross = [...monthMap.values()].reduce((s, n) => s + n, 0);
       const refunded = [...refundMonthMap.values()].reduce((s, n) => s + n, 0);
@@ -444,12 +662,13 @@ export function auditSpending(
   byCategory.sort((a, b) => b.monthlyAvg - a.monthlyAvg);
 
   const completeSpendMonths = useCalendarBaselines
-    ? [...spendMonthKeys].filter((key) => completeMonthSet.has(key)).length
+    ? [...spendMonthKeys].filter((key) => baselineMonthSet.has(key)).length
     : spendMonthKeys.size;
   const confidenceTransactions = useCalendarBaselines
     ? expenses.filter((t) => {
+      if (movedEntries.has(t)) return false;
       const key = monthKey(t.created_at);
-      return completeMonthSet.has(key) || (usedPartialMonth && key === currentMonthKey);
+      return baselineMonthSet.has(key) || (usedPartialMonth && key === currentMonthKey);
     }).length
     : transactionCount;
   const confidenceMonths = useCalendarBaselines
@@ -541,15 +760,72 @@ export function auditSpending(
 }
 
 /**
+ * Every note "Build from spending" can show in the budget editor. Fixed English
+ * sources: the editor translates each one, then fills its {tokens} (a filled-in
+ * string never matches a translation key). constants/i18n/budgetNotesStrings.ts
+ * translates them all.
+ */
+export const BUILD_FROM_SPENDING_NOTES = {
+  noHistory: 'No spending history yet. Log or import some transactions, then try again.',
+  needMoreHistoryOne: 'I need a little more history before replacing your budget safely. You have 1 tracked purchase; keep logging and try again after a few weeks.',
+  needMoreHistory: 'I need a little more history before replacing your budget safely. You have {count} tracked purchases; keep logging and try again after a few weeks.',
+  failed: 'Could not analyse your spending right now. Please try again.',
+  builtFromOneMonth: 'Built from 1 month and {count} purchases ({confidence}).',
+  builtFromMonths: 'Built from {months} months and {count} purchases ({confidence}).',
+  overIncome: "Your essentials and the bills you've signed up for come to about {amount} more than comes in, so this needs a manual review before saving.",
+  noIncome: 'Add a rough monthly figure for what comes in to get a safe savings target; for now this keeps the spending pattern only.',
+  essentialsAndCommittedStay: "Essentials and the {amount} you've signed up for each month stay as they are.",
+  essentialsStay: 'Essentials stay as they are.',
+  committedStays: "The {amount} you've signed up for each month stays as it is.",
+  trimToSave: 'To save {amount} a month ({pct}%), this plans about {trimmed} less spending; the biggest change is {category} {from} → {to}.',
+  trimOverspend: "Spending is more than what's left after essentials, so this plans about {trimmed} less; the biggest change is {category} {from} → {to}.",
+  firstStep: 'That is a first step toward saving {amount} a month.',
+  fits: 'Your spending already fits with {amount} saved ({pct}%).',
+  spare: 'That leaves {amount} a month spare: keep it as a buffer or move it to a goal.',
+  raisedBySubscriptions: "{category} goes up from {from} to {to} to cover the subscriptions you're signed up for.",
+  raisedByPayments: "{category} goes up from {from} to {to} to cover the payments you're signed up for.",
+  raisedToMatchSpend: '{category} goes up from {from} to {to} to match what you actually spend.',
+  keptLimits: 'Kept the limits you set.',
+} as const;
+
+/** The audit's confidence, as the first note sentence names it. */
+export const BUILD_CONFIDENCE_LABELS: Record<SpendingConfidence, string> = {
+  high: 'high confidence',
+  medium: 'growing confidence',
+  low: 'early estimate',
+};
+
+/** One sentence of a "Build from spending" note. */
+export interface BuildNotePart {
+  text: (typeof BUILD_FROM_SPENDING_NOTES)[keyof typeof BUILD_FROM_SPENDING_NOTES];
+  /** Filled as given: amounts, counts. */
+  tokens?: Record<string, string>;
+  /** Values that are English sources themselves (a category, a confidence
+   *  label): translated before they are filled. */
+  sourceTokens?: Record<string, string>;
+}
+
+/** The note as one string. `translate` defaults to English; the editor passes
+ *  translateUiString. */
+export function fillBuildNote(parts: BuildNotePart[], translate: (source: string) => string = (s) => s): string {
+  return parts.map((part) => {
+    const values: Record<string, string> = { ...part.tokens };
+    for (const [token, source] of Object.entries(part.sourceTokens ?? {})) values[token] = translate(source);
+    return Object.entries(values).reduce((text, [token, value]) => text.split(token).join(value), translate(part.text));
+  }).join(' ');
+}
+
+/**
  * Build a budget GROUNDED in the audit: keep essentials at roughly what they
  * actually cost, trim excess discretionary toward a savings floor, and only
  * scale everything down if the person is already spending beyond their income.
- * Returns the same StashBudgetResponse shape the rest of the app persists.
+ * Returns the same StashBudgetResponse shape the rest of the app persists, plus
+ * the advice as translatable sentences (`advice` is the English fill).
  */
 export function buildBudgetFromAudit(
   audit: SpendingAudit,
   opts: BudgetBuildOptions = {},
-): StashBudgetResponse {
+): StashBudgetResponse & { adviceParts: BuildNotePart[] } {
   const sym = opts.currencySymbol ?? '';
   const ccy = opts.currencyCode ?? 'GBP';
   const minorFactor = currencyMinorUnitFactor(ccy);
@@ -758,43 +1034,73 @@ export function buildBudgetFromAudit(
   const pct = (n: number) => Math.round((n / denom) * 100);
 
   const fmt = (n: number) => `${sym}${money(n).toLocaleString()}`;
-  const confidenceLabel = audit.confidence === 'high'
-    ? 'high confidence'
-    : audit.confidence === 'medium'
-      ? 'growing confidence'
-      : 'early estimate';
-  let advice = `Built from ${audit.monthsCovered} month${audit.monthsCovered === 1 ? '' : 's'} and ${audit.transactionCount} purchases (${confidenceLabel}). `;
+  const N = BUILD_FROM_SPENDING_NOTES;
+  const parts: BuildNotePart[] = [{
+    text: audit.monthsCovered === 1 ? N.builtFromOneMonth : N.builtFromMonths,
+    tokens: { '{months}': String(audit.monthsCovered), '{count}': String(audit.transactionCount) },
+    sourceTokens: { '{confidence}': BUILD_CONFIDENCE_LABELS[audit.confidence] },
+  }];
   const committedTotal = Object.values(committed).reduce((sum, n) => sum + n, 0);
   const leftOver = income > 0 ? money(income - needsTotal - wantsTotal - savingsTotal) : 0;
+  // What changed against the plan they saved, in plain words: the biggest
+  // rise (signed-up costs first, then real spending), else that it was kept.
+  const finalLine = new Map<string, number>();
+  for (const line of [...needsBreakdown, ...wantsBreakdown]) {
+    finalLine.set(line.category, (finalLine.get(line.category) ?? 0) + line.amount);
+  }
+  const raises = Object.entries(current)
+    .filter(([category, saved]) => category !== 'Savings' && saved > 0)
+    .map(([category, saved]) => ({ category, saved, now: finalLine.get(category) ?? 0 }))
+    .filter((r) => r.now - r.saved >= 1)
+    .sort((a, b) => (b.now - b.saved) - (a.now - a.saved));
+  const hasSavedPlan = Object.entries(current).some(([category, saved]) => category !== 'Savings' && saved > 0);
+  const raisedBySubscriptions = raises.find((r) => (committed[r.category] ?? 0) > r.saved + 0.5);
+  const raise = raisedBySubscriptions ?? raises[0];
+  const changeNote: BuildNotePart | null = raise
+    ? {
+      text: raisedBySubscriptions
+        ? (raise.category === 'Subscriptions' ? N.raisedBySubscriptions : N.raisedByPayments)
+        : N.raisedToMatchSpend,
+      tokens: { '{from}': fmt(raise.saved), '{to}': fmt(raise.now) },
+      sourceTokens: { '{category}': raise.category },
+    }
+    : null;
   if (income > 0 && needsTotal + wantsTotal > income + 0.01) {
-    advice += `Your essentials and the bills you've signed up for come to about ${fmt(needsTotal + wantsTotal - income)} more than comes in, so this needs a manual review before saving.`;
+    parts.push({ text: N.overIncome, tokens: { '{amount}': fmt(needsTotal + wantsTotal - income) } });
   } else if (income <= 0) {
-    advice += 'Add a rough monthly figure for what comes in to get a safe savings target; for now this keeps the spending pattern only.';
+    parts.push({ text: N.noIncome });
   } else {
+    if (changeNote) parts.push(changeNote);
     // Needs give way too now (a limit above what was logged), so only say they
     // stay when none moved.
     const needsMoved = needsCats.some((c) => proposedBefore(c.category) - c.monthlyAvg > 0.5);
     if (!needsMoved) {
-      advice += committedTotal > 0
-        ? `Essentials and the ${fmt(committedTotal)} you've signed up for each month stay as they are. `
-        : 'Essentials stay as they are. ';
+      if (!changeNote && !(hasSavedPlan && trimmed <= 0.5)) {
+        parts.push(committedTotal > 0
+          ? { text: N.essentialsAndCommittedStay, tokens: { '{amount}': fmt(committedTotal) } }
+          : { text: N.essentialsStay });
+      }
     } else if (committedTotal > 0) {
-      advice += `The ${fmt(committedTotal)} you've signed up for each month stays as it is. `;
+      parts.push({ text: N.committedStays, tokens: { '{amount}': fmt(committedTotal) } });
     }
     if (trimmed > 0.5) {
       const biggest = [...needsCats, ...wantsCats]
         .map((c) => ({ c, cut: proposedBefore(c.category) - c.monthlyAvg }))
         .sort((a, b) => b.cut - a.cut)[0];
-      const change = `${biggest.c.category} ${fmt(proposedBefore(biggest.c.category))} → ${fmt(biggest.c.monthlyAvg)}`;
-      advice += savingsTotal > 0.5
-        ? `To save ${fmt(savingsTotal)} a month (${pct(savingsTotal)}%), this plans about ${fmt(trimmed)} less spending; the biggest change is ${change}.`
-        : `Spending is more than what's left after essentials, so this plans about ${fmt(trimmed)} less; the biggest change is ${change}.`;
+      const change = {
+        tokens: { '{trimmed}': fmt(trimmed), '{from}': fmt(proposedBefore(biggest.c.category)), '{to}': fmt(biggest.c.monthlyAvg) },
+        sourceTokens: { '{category}': biggest.c.category },
+      };
+      parts.push(savingsTotal > 0.5
+        ? { text: N.trimToSave, ...change, tokens: { ...change.tokens, '{amount}': fmt(savingsTotal), '{pct}': String(pct(savingsTotal)) } }
+        : { text: N.trimOverspend, ...change });
       if (savingsTotal + 0.5 < savingsTarget) {
-        advice += ` That is a first step toward saving ${fmt(savingsTarget)} a month.`;
+        parts.push({ text: N.firstStep, tokens: { '{amount}': fmt(savingsTarget) } });
       }
     } else {
-      advice += `Your spending already fits with ${fmt(savingsTotal)} saved (${pct(savingsTotal)}%).`;
-      if (leftOver >= 1) advice += ` That leaves ${fmt(leftOver)} a month spare: keep it as a buffer or move it to a goal.`;
+      if (hasSavedPlan && !changeNote) parts.push({ text: N.keptLimits });
+      parts.push({ text: N.fits, tokens: { '{amount}': fmt(savingsTotal), '{pct}': String(pct(savingsTotal)) } });
+      if (leftOver >= 1) parts.push({ text: N.spare, tokens: { '{amount}': fmt(leftOver) } });
     }
   }
 
@@ -802,7 +1108,8 @@ export function buildBudgetFromAudit(
     needs: { amount: needsTotal, percentage: pct(needsTotal), breakdown: needsBreakdown },
     wants: { amount: wantsTotal, percentage: pct(wantsTotal), breakdown: wantsBreakdown },
     savings: { amount: savingsTotal, percentage: pct(savingsTotal), breakdown: savingsBreakdown },
-    advice,
+    advice: fillBuildNote(parts),
+    adviceParts: parts,
   };
 }
 
