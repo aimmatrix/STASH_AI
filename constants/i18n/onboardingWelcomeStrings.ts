@@ -4,11 +4,11 @@
 // WelcomeScreen.tsx, the goal pager ui/GoalIllustration.tsx). English-source-
 // keyed like every other module here (autoStrings.ts merges them): the English
 // string in the code IS the lookup key, so these stay byte-identical to what
-// the components render, including the newlines inside the multi-line
-// descriptions and the upper-case eyebrows. "Build my plan", "Make my money
-// last", "Keep some money aside", "Feel in control", "Log in", "Already have an
-// account?" and "Language and currency" already live in earlier modules and are
-// deliberately NOT repeated (a feature module may only add its own sources,
+// the components render, including the upper-case eyebrows. There are no forced
+// line breaks: long translations wrap by themselves. "Build my plan", "Make my
+// money last", "Keep some money aside", "Feel in control", "Log in", "Already
+// have an account?" and "Language and currency" already live in earlier modules
+// and are deliberately NOT repeated (a feature module may only add its own sources,
 // __tests__/i18nFeatureModuleGenericKeys.test.ts). Informal register throughout
 // (tu, du, tú, je, sen); machine-translated: flag for human review.
 
@@ -17,11 +17,11 @@ import type { LanguageCode } from './languages';
 /** Every English source string this module translates. */
 export const ONBOARDING_WELCOME_UI_STRINGS = [
   "A LITTLE PLAN. A LIGHTER MIND.",
-  "Good things start\nwith a little plan.",
+  "Good things start with a little plan.",
   "WHAT WOULD FEEL GOOD RIGHT NOW?",
-  "See what you can spend each day.\nAdd your bills for a truer number.",
-  "Know what you can spend each day,\nso the rest can stay put.",
-  "Get your money and bills in one place.\nKnow what’s coming. Enjoy what’s left.",
+  "See what you can spend each day. Add your bills for a truer number.",
+  "Know what you can spend each day, so the rest can stay put.",
+  "Get your money and bills in one place. Know what’s coming. Enjoy what’s left.",
   "Previous goal",
   "Next goal",
   "Swipe to explore · Pick what feels like you",
@@ -38,11 +38,11 @@ export const ONBOARDING_WELCOME_UI_STRINGS = [
 export const ONBOARDING_WELCOME_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   ar: {
     "A LITTLE PLAN. A LIGHTER MIND.": "خطة صغيرة. ذهن أخفّ.",
-    "Good things start\nwith a little plan.": "الأشياء الجميلة تبدأ\nبخطة صغيرة.",
+    "Good things start with a little plan.": "الأشياء الجميلة تبدأ بخطة صغيرة.",
     "WHAT WOULD FEEL GOOD RIGHT NOW?": "ما الذي سيريحك الآن؟",
-    "See what you can spend each day.\nAdd your bills for a truer number.": "اعرف كم يمكنك أن تنفق كل يوم.\nأضف فواتيرك لرقم أدق.",
-    "Know what you can spend each day,\nso the rest can stay put.": "اعرف كم يمكنك أن تنفق كل يوم،\nوليبقَ الباقي في مكانه.",
-    "Get your money and bills in one place.\nKnow what’s coming. Enjoy what’s left.": "اجمع أموالك وفواتيرك في مكان واحد.\nاعرف ما هو قادم. واستمتع بما تبقّى.",
+    "See what you can spend each day. Add your bills for a truer number.": "اعرف كم يمكنك أن تنفق كل يوم. أضف فواتيرك لرقم أدق.",
+    "Know what you can spend each day, so the rest can stay put.": "اعرف كم يمكنك أن تنفق كل يوم، وليبقَ الباقي في مكانه.",
+    "Get your money and bills in one place. Know what’s coming. Enjoy what’s left.": "اجمع أموالك وفواتيرك في مكان واحد. اعرف ما هو قادم. واستمتع بما تبقّى.",
     "Previous goal": "الهدف السابق",
     "Next goal": "الهدف التالي",
     "Swipe to explore · Pick what feels like you": "اسحب للاستكشاف · اختر ما يشبهك",
@@ -57,11 +57,11 @@ export const ONBOARDING_WELCOME_TRANSLATIONS: Partial<Record<LanguageCode, Recor
   },
   de: {
     "A LITTLE PLAN. A LIGHTER MIND.": "EIN KLEINER PLAN. EIN LEICHTERER KOPF.",
-    "Good things start\nwith a little plan.": "Gute Dinge beginnen\nmit einem kleinen Plan.",
+    "Good things start with a little plan.": "Gute Dinge beginnen mit einem kleinen Plan.",
     "WHAT WOULD FEEL GOOD RIGHT NOW?": "WAS WÜRDE SICH JETZT GUT ANFÜHLEN?",
-    "See what you can spend each day.\nAdd your bills for a truer number.": "Sieh, wie viel du jeden Tag ausgeben kannst.\nFüge deine Rechnungen für eine genauere Zahl hinzu.",
-    "Know what you can spend each day,\nso the rest can stay put.": "Finde heraus, wie viel du jeden Tag ausgeben kannst,\ndamit der Rest bleibt, wo er ist.",
-    "Get your money and bills in one place.\nKnow what’s coming. Enjoy what’s left.": "Dein Geld und deine Rechnungen an einem Ort.\nWisse, was kommt. Genieße, was übrig bleibt.",
+    "See what you can spend each day. Add your bills for a truer number.": "Sieh, wie viel du jeden Tag ausgeben kannst. Füge deine Rechnungen für eine genauere Zahl hinzu.",
+    "Know what you can spend each day, so the rest can stay put.": "Finde heraus, wie viel du jeden Tag ausgeben kannst, damit der Rest bleibt, wo er ist.",
+    "Get your money and bills in one place. Know what’s coming. Enjoy what’s left.": "Dein Geld und deine Rechnungen an einem Ort. Wisse, was kommt. Genieße, was übrig bleibt.",
     "Previous goal": "Vorheriges Ziel",
     "Next goal": "Nächstes Ziel",
     "Swipe to explore · Pick what feels like you": "Wische zum Entdecken · Wähle, was zu dir passt",
@@ -76,11 +76,11 @@ export const ONBOARDING_WELCOME_TRANSLATIONS: Partial<Record<LanguageCode, Recor
   },
   fr: {
     "A LITTLE PLAN. A LIGHTER MIND.": "UN PETIT PLAN. L’ESPRIT PLUS LÉGER.",
-    "Good things start\nwith a little plan.": "Les belles choses commencent\npar un petit plan.",
+    "Good things start with a little plan.": "Les belles choses commencent par un petit plan.",
     "WHAT WOULD FEEL GOOD RIGHT NOW?": "QU’EST-CE QUI TE FERAIT DU BIEN MAINTENANT ?",
-    "See what you can spend each day.\nAdd your bills for a truer number.": "Vois combien tu peux dépenser chaque jour.\nAjoute tes factures pour un chiffre plus juste.",
-    "Know what you can spend each day,\nso the rest can stay put.": "Découvre combien tu peux dépenser chaque jour,\npour que le reste ne bouge pas.",
-    "Get your money and bills in one place.\nKnow what’s coming. Enjoy what’s left.": "Ton argent et tes factures au même endroit.\nSache ce qui arrive. Profite de ce qui reste.",
+    "See what you can spend each day. Add your bills for a truer number.": "Vois combien tu peux dépenser chaque jour. Ajoute tes factures pour un chiffre plus juste.",
+    "Know what you can spend each day, so the rest can stay put.": "Découvre combien tu peux dépenser chaque jour, pour que le reste ne bouge pas.",
+    "Get your money and bills in one place. Know what’s coming. Enjoy what’s left.": "Ton argent et tes factures au même endroit. Sache ce qui arrive. Profite de ce qui reste.",
     "Previous goal": "Objectif précédent",
     "Next goal": "Objectif suivant",
     "Swipe to explore · Pick what feels like you": "Balaie pour explorer · Choisis ce qui te ressemble",
@@ -95,11 +95,11 @@ export const ONBOARDING_WELCOME_TRANSLATIONS: Partial<Record<LanguageCode, Recor
   },
   es: {
     "A LITTLE PLAN. A LIGHTER MIND.": "UN PEQUEÑO PLAN. UNA MENTE MÁS LIGERA.",
-    "Good things start\nwith a little plan.": "Las cosas buenas empiezan\ncon un pequeño plan.",
+    "Good things start with a little plan.": "Las cosas buenas empiezan con un pequeño plan.",
     "WHAT WOULD FEEL GOOD RIGHT NOW?": "¿QUÉ TE HARÍA SENTIR BIEN AHORA MISMO?",
-    "See what you can spend each day.\nAdd your bills for a truer number.": "Mira cuánto puedes gastar cada día.\nAñade tus facturas para un número más exacto.",
-    "Know what you can spend each day,\nso the rest can stay put.": "Averigua cuánto puedes gastar cada día,\npara que el resto se quede donde está.",
-    "Get your money and bills in one place.\nKnow what’s coming. Enjoy what’s left.": "Tu dinero y tus facturas en un solo lugar.\nEntérate de lo que viene. Disfruta lo que queda.",
+    "See what you can spend each day. Add your bills for a truer number.": "Mira cuánto puedes gastar cada día. Añade tus facturas para un número más exacto.",
+    "Know what you can spend each day, so the rest can stay put.": "Averigua cuánto puedes gastar cada día, para que el resto se quede donde está.",
+    "Get your money and bills in one place. Know what’s coming. Enjoy what’s left.": "Tu dinero y tus facturas en un solo lugar. Entérate de lo que viene. Disfruta lo que queda.",
     "Previous goal": "Objetivo anterior",
     "Next goal": "Siguiente objetivo",
     "Swipe to explore · Pick what feels like you": "Desliza para explorar · Elige lo que va contigo",
@@ -114,11 +114,11 @@ export const ONBOARDING_WELCOME_TRANSLATIONS: Partial<Record<LanguageCode, Recor
   },
   it: {
     "A LITTLE PLAN. A LIGHTER MIND.": "UN PICCOLO PIANO. UNA MENTE PIÙ LEGGERA.",
-    "Good things start\nwith a little plan.": "Le cose belle iniziano\ncon un piccolo piano.",
+    "Good things start with a little plan.": "Le cose belle iniziano con un piccolo piano.",
     "WHAT WOULD FEEL GOOD RIGHT NOW?": "COSA TI FAREBBE STARE BENE ADESSO?",
-    "See what you can spend each day.\nAdd your bills for a truer number.": "Scopri quanto puoi spendere ogni giorno.\nAggiungi le tue bollette per un numero più preciso.",
-    "Know what you can spend each day,\nso the rest can stay put.": "Scopri quanto puoi spendere ogni giorno,\ncosì il resto resta al suo posto.",
-    "Get your money and bills in one place.\nKnow what’s coming. Enjoy what’s left.": "I tuoi soldi e le tue bollette in un unico posto.\nScopri cosa sta per arrivare. Goditi quello che resta.",
+    "See what you can spend each day. Add your bills for a truer number.": "Scopri quanto puoi spendere ogni giorno. Aggiungi le tue bollette per un numero più preciso.",
+    "Know what you can spend each day, so the rest can stay put.": "Scopri quanto puoi spendere ogni giorno, così il resto resta al suo posto.",
+    "Get your money and bills in one place. Know what’s coming. Enjoy what’s left.": "I tuoi soldi e le tue bollette in un unico posto. Scopri cosa sta per arrivare. Goditi quello che resta.",
     "Previous goal": "Obiettivo precedente",
     "Next goal": "Obiettivo successivo",
     "Swipe to explore · Pick what feels like you": "Scorri per esplorare · Scegli ciò che ti somiglia",
@@ -133,11 +133,11 @@ export const ONBOARDING_WELCOME_TRANSLATIONS: Partial<Record<LanguageCode, Recor
   },
   nl: {
     "A LITTLE PLAN. A LIGHTER MIND.": "EEN KLEIN PLAN. EEN LICHTER HOOFD.",
-    "Good things start\nwith a little plan.": "Goede dingen beginnen\nmet een klein plan.",
+    "Good things start with a little plan.": "Goede dingen beginnen met een klein plan.",
     "WHAT WOULD FEEL GOOD RIGHT NOW?": "WAT ZOU NU FIJN VOELEN?",
-    "See what you can spend each day.\nAdd your bills for a truer number.": "Zie hoeveel je elke dag kunt uitgeven.\nVoeg je rekeningen toe voor een nauwkeuriger getal.",
-    "Know what you can spend each day,\nso the rest can stay put.": "Weet hoeveel je elke dag kunt uitgeven,\nzodat de rest blijft staan.",
-    "Get your money and bills in one place.\nKnow what’s coming. Enjoy what’s left.": "Je geld en je rekeningen op één plek.\nWeet wat eraan komt. Geniet van wat overblijft.",
+    "See what you can spend each day. Add your bills for a truer number.": "Zie hoeveel je elke dag kunt uitgeven. Voeg je rekeningen toe voor een nauwkeuriger getal.",
+    "Know what you can spend each day, so the rest can stay put.": "Weet hoeveel je elke dag kunt uitgeven, zodat de rest blijft staan.",
+    "Get your money and bills in one place. Know what’s coming. Enjoy what’s left.": "Je geld en je rekeningen op één plek. Weet wat eraan komt. Geniet van wat overblijft.",
     "Previous goal": "Vorig doel",
     "Next goal": "Volgend doel",
     "Swipe to explore · Pick what feels like you": "Veeg om te ontdekken · Kies wat bij je past",
@@ -152,11 +152,11 @@ export const ONBOARDING_WELCOME_TRANSLATIONS: Partial<Record<LanguageCode, Recor
   },
   tr: {
     "A LITTLE PLAN. A LIGHTER MIND.": "KÜÇÜK BİR PLAN. DAHA HAFİF BİR ZİHİN.",
-    "Good things start\nwith a little plan.": "Güzel şeyler küçük bir\nplanla başlar.",
+    "Good things start with a little plan.": "Güzel şeyler küçük bir planla başlar.",
     "WHAT WOULD FEEL GOOD RIGHT NOW?": "ŞU AN SENİ NE İYİ HİSSETTİRİR?",
-    "See what you can spend each day.\nAdd your bills for a truer number.": "Her gün ne kadar harcayabileceğini gör.\nDaha doğru bir sayı için faturalarını ekle.",
-    "Know what you can spend each day,\nso the rest can stay put.": "Her gün ne kadar harcayabileceğini bil,\nböylece geri kalanı yerinde dursun.",
-    "Get your money and bills in one place.\nKnow what’s coming. Enjoy what’s left.": "Paran ve faturaların tek bir yerde.\nNelerin geleceğini bil. Geriye kalanın tadını çıkar.",
+    "See what you can spend each day. Add your bills for a truer number.": "Her gün ne kadar harcayabileceğini gör. Daha doğru bir sayı için faturalarını ekle.",
+    "Know what you can spend each day, so the rest can stay put.": "Her gün ne kadar harcayabileceğini bil, böylece geri kalanı yerinde dursun.",
+    "Get your money and bills in one place. Know what’s coming. Enjoy what’s left.": "Paran ve faturaların tek bir yerde. Nelerin geleceğini bil. Geriye kalanın tadını çıkar.",
     "Previous goal": "Önceki hedef",
     "Next goal": "Sonraki hedef",
     "Swipe to explore · Pick what feels like you": "Keşfetmek için kaydır · Sana uyanı seç",

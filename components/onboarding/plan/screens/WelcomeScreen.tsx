@@ -18,9 +18,9 @@ import { useReducedMotion } from '../ui/useReducedMotion';
 const GOALS: { goal: PlanGoal; title: string; description: string }[] = [
     // The plan gives ONE number, a daily one, and the flow no longer asks how much to
     // keep aside (the budget question was removed), so neither is promised here.
-    { goal: 'last', title: 'Make my money last', description: 'See what you can spend each day.\nAdd your bills for a truer number.' },
-    { goal: 'aside', title: 'Keep some money aside', description: 'Know what you can spend each day,\nso the rest can stay put.' },
-    { goal: 'control', title: 'Feel in control', description: 'Get your money and bills in one place.\nKnow what’s coming. Enjoy what’s left.' },
+    { goal: 'last', title: 'Make my money last', description: 'See what you can spend each day. Add your bills for a truer number.' },
+    { goal: 'aside', title: 'Keep some money aside', description: 'Know what you can spend each day, so the rest can stay put.' },
+    { goal: 'control', title: 'Feel in control', description: 'Get your money and bills in one place. Know what’s coming. Enjoy what’s left.' },
 ];
 
 /**
@@ -90,7 +90,7 @@ export function WelcomeScreen({ localeLabel, onOpenLocale, onStart, onLogIn, onT
             <ScrollView style={p.scroll} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
                 {fontScale <= 1.5 && <Rise style={styles.intro}>
                     <Text style={styles.kicker}>A LITTLE PLAN. A LIGHTER MIND.</Text>
-                    <Text style={styles.heading}>{'Good things start\nwith a little plan.'}</Text>
+                    <Text style={styles.heading}>Good things start with a little plan.</Text>
                 </Rise>}
                 {fontScale <= 1.8 && <View style={{ width, alignSelf: 'center' }}>
                     <Animated.ScrollView
