@@ -18,7 +18,10 @@ test('six habits keep their intended order and stop at the first unanswered card
     expect(habitCount(draft().swipeAnswers)).toBe(6);
 });
 
-test.each([[1, 1], [31, 1], [32, 2], [62, 2], [63, 3], [182, 6]])('%i days reserves %i payments for each bill', (days, count) => {
+// TODAY is the 3rd, so a bill due on the 3rd falls on BOTH ends of a 31-day, 62-day or 182-day
+// window (today and the payday count: unpaid commitments stay reserved). That is the worst case
+// the plan reserves for; see swipePaymentWindow.test.ts for every window shape.
+test.each([[1, 1], [31, 2], [32, 2], [62, 3], [63, 3], [182, 7]])('%i days reserves %i payments for each bill', (days, count) => {
     const rows = habitRows(draft(days), TODAY);
     for (const row of rows.filter(row => row.card.kind === 'payment')) {
         expect(row.count).toBe(count);
