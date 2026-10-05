@@ -190,7 +190,7 @@ export default function GoalsScreen() {
         if (!allowed) {
             Alert.alert(
                 'Goal Limit Reached',
-                `Free users can create up to ${FREE_LIMITS.goals} goals. Upgrade to Pro for unlimited goals.`,
+                `Free users can have up to ${FREE_LIMITS.goals} goals in progress. Reached goals don't count. Upgrade to Pro for unlimited goals.`,
                 [
                     { text: 'Not Now', style: 'cancel' },
                     { text: 'Upgrade to Pro', onPress: () => setPaywallVisible(true) },
