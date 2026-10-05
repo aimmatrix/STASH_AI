@@ -220,6 +220,22 @@ function isBehindEventPace(input: EventPaceInput, now: Date): boolean {
     return current < target * expectedFraction * 0.98;
 }
 
+/** A goal that has reached its target. Same rule the goal card's completed variant uses. */
+export function isGoalCompleted(goal: { target_amount: number; current_amount: number }): boolean {
+    return goal.target_amount > 0 && goal.current_amount >= goal.target_amount;
+}
+
+/**
+ * Which goals the Goals tab lists. Reached goals are hidden unless asked for
+ * (the server auto-archives them later); past-dated ones likewise.
+ */
+export function filterGoalsForList<G extends { target_date?: string | null; target_amount: number; current_amount: number }>(
+    goals: readonly G[],
+    opts: { showPast: boolean; showCompleted: boolean },
+): G[] {
+    return goals.filter(g => (opts.showCompleted || !isGoalCompleted(g)) && (opts.showPast || !isGoalPastDue(g)));
+}
+
 /** Past targets leave active planning, but their money/history remain recoverable. */
 export function isGoalPastDue(goal: { target_date?: string | null; target_amount: number; current_amount: number }, now = new Date()): boolean {
     if (!goal.target_date || goal.current_amount >= goal.target_amount) return false;
