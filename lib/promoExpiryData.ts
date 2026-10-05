@@ -11,7 +11,9 @@ import { PACKAGE_TYPE } from 'react-native-purchases';
 import { supabase } from './supabase';
 import { getCurrentOffering } from './subscription';
 import { readServerGrantedProWindow } from './serverGrant';
-import { promoIntroPriceString, type PromoLossSignals } from './promo';
+import { confirmedPaidIntroPriceString } from './introOffer';
+import type { PromoLossSignals } from './promo';
+import { eligibleTrialProducts } from './trialEligibility';
 
 export interface PromoExpiryData {
     /** auth.users.created_at — null when unauthenticated or unreadable. */
@@ -25,7 +27,11 @@ export interface PromoExpiryData {
      */
     grantedProUntil: Date | null;
     signals: PromoLossSignals;
-    /** e.g. "£2.99" when an introductory price is configured in ASC; else null. */
+    /**
+     * e.g. "£3.99" only when the store confirms THIS user is eligible for the paid first
+     * month (lib/introOffer.confirmedPaidIntroPriceString); null when ineligible, unknown
+     * or not configured, and the banner then says plain "Keep Pro".
+     */
     introPriceString: string | null;
 }
 
@@ -74,7 +80,13 @@ export async function loadPromoExpiryData(): Promise<PromoExpiryData> {
                 p => p.packageType === PACKAGE_TYPE.MONTHLY || p.packageType === PACKAGE_TYPE.ANNUAL,
             )
             : [];
-    const introPriceString = promoIntroPriceString(eligiblePackages);
+    // Eligibility is the store's answer, never the mere presence of an intro price: a user who
+    // already used it would be told "from £3.99" and charged the regular price. An unreadable
+    // answer (offline, SDK error, timeout) is "unknown", which advertises nothing.
+    const confirmedEligible = eligiblePackages.length
+        ? await eligibleTrialProducts(eligiblePackages).catch(() => new Set<string>())
+        : new Set<string>();
+    const introPriceString = confirmedPaidIntroPriceString(eligiblePackages, confirmedEligible);
     const openEndedPro = grant.status === 'fulfilled' && grant.value.isPro && grant.value.expiresAt === null;
     // Fails closed like the two account facts above: an unreadable grant reads
     // as "no window", which shows the countdown rather than silently hiding it.

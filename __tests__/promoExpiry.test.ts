@@ -3,7 +3,6 @@ import {
     PROMO_COUNTDOWN_DAYS,
     PROMO_EXPIRED_GRACE_DAYS,
     promoCountdownTitle,
-    promoIntroPriceString,
     promoLossLines,
     promoPhase,
     shouldShowPromoExpiryBanner,
@@ -63,32 +62,6 @@ describe('promoLossLines', () => {
         expect(lines.map(l => l.vars['{count}'])).toEqual(['42', '118']);
         expect(lines[0].template).toContain('Atlas');
         expect(lines[1].template).toContain('screenshots');
-    });
-});
-
-describe('promoIntroPriceString', () => {
-    const pkg = (price: number, intro?: { price: number; priceString: string } | null) => ({
-        product: { price, introPrice: intro },
-    });
-
-    it('returns null with no packages or no intro price', () => {
-        expect(promoIntroPriceString(null)).toBeNull();
-        expect(promoIntroPriceString([pkg(6.99)])).toBeNull();
-        expect(promoIntroPriceString([pkg(6.99, null)])).toBeNull();
-    });
-
-    it('ignores free trials and intro prices that are not a discount', () => {
-        expect(promoIntroPriceString([pkg(6.99, { price: 0, priceString: '£0.00' })])).toBeNull();
-        expect(promoIntroPriceString([pkg(6.99, { price: 6.99, priceString: '£6.99' })])).toBeNull();
-    });
-
-    it('returns the cheapest real intro price across packages', () => {
-        expect(
-            promoIntroPriceString([
-                pkg(69.99, { price: 39.99, priceString: '£39.99' }),
-                pkg(6.99, { price: 2.99, priceString: '£2.99' }),
-            ]),
-        ).toBe('£2.99');
     });
 });
 

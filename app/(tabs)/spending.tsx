@@ -916,7 +916,7 @@ export default function SpendingScreen() {
                 />
 
                 {/* Pot Bottom Sheet */}
-                <PotBottomSheet ref={bottomSheetRef} onPotAdded={handlePotAdded} currencySymbol={currencySymbol} />
+                <PotBottomSheet ref={bottomSheetRef} onPotAdded={handlePotAdded} currencySymbol={currencySymbol} currencyCode={currencyCode} />
 
                 {/* Amount keypad sheet — no system keyboard, so no inputAccessoryView. */}
                 <BottomSheet

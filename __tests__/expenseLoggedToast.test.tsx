@@ -10,6 +10,7 @@
 import React from 'react';
 import { Alert, DeviceEventEmitter, StyleSheet } from 'react-native';
 import { act, fireEvent, render, screen, userEvent, waitFor } from '@testing-library/react-native';
+import { rememberHomeAllowance, resetHomeAllowanceMemo } from '../lib/homeAllowanceMemo';
 import { ExpenseLoggedToast, LOGGED_TOAST_MS } from '../components/ExpenseLoggedToast';
 import { EXPENSE_LOGGED_EVENT } from '../lib/expenseLoggedEvents';
 import { deleteTransaction } from '../lib/transactionEdit';
@@ -85,6 +86,7 @@ const OVER_OFFER = { over: 15, unplannedDaily: 8.85, normalDaily: 10, cut: null 
 beforeEach(() => {
     jest.useFakeTimers();
     jest.clearAllMocks();
+    resetHomeAllowanceMemo();
     mockLoadSnapshot.mockResolvedValue(snapshot());
     mockUsePlanWeek.mockReturnValue({ status: 'loading' });
     mockUnlocked = true;
@@ -447,5 +449,62 @@ describe('ExpenseLoggedToast: over today', () => {
         await settle();
         expect(mockLoadSnapshot).toHaveBeenCalledTimes(1);
         expect(mockLoadSnapshot).toHaveBeenCalledWith('u7');
+    });
+});
+
+describe('ExpenseLoggedToast: the plan snapshot is only read when it can matter', () => {
+    // A fixed midday, so "a minute ago" can never straddle local midnight.
+    beforeEach(() => { jest.setSystemTime(new Date(2026, 9, 5, 12, 0, 0)); });
+    const settle = async () => { await act(async () => { await Promise.resolve(); await Promise.resolve(); }); };
+    // Home's own figures for the user, from a fetch that started a minute ago: £5 spent of a £20 day.
+    const homeFigures = (over: Partial<Parameters<typeof rememberHomeAllowance>[0]> = {}) =>
+        rememberHomeAllowance({
+            userId: 'u1', startedAt: Date.now() - 60_000, dailyAllowance: 20, todaySpending: 5,
+            currencySymbol: '£', isStretchMode: false, ...over,
+        });
+
+    it('does not read it when the expense cannot take today over its number', async () => {
+        homeFigures();
+        render(<ExpenseLoggedToast />);
+        emit({ amount: 3.2 }); // 5 + 3.2 < 20
+        await settle();
+        expect(mockLoadSnapshot).not.toHaveBeenCalled();
+        expect(screen.queryByTestId('expense-logged-comeback-line')).toBeNull();
+    });
+
+    it('reads it, and shows the comeback line, when the expense takes today over (unchanged)', async () => {
+        homeFigures({ todaySpending: 18 }); // 18 + 3.2 >= 20
+        mockLoadSnapshot.mockResolvedValue(snapshot({ comebackOffer: OVER_OFFER }));
+        render(<ExpenseLoggedToast />);
+        emit({ amount: 3.2 });
+        await settle();
+        expect(mockLoadSnapshot).toHaveBeenCalledWith('u1');
+        expect(stripIsolates(screen.getByText(/over today/).props.children)).toBe('£15 over today. Tap for your comeback plan.');
+    });
+
+    it('reads it when Home has no figures yet (nothing proves it cannot matter)', async () => {
+        render(<ExpenseLoggedToast />);
+        emit();
+        await settle();
+        expect(mockLoadSnapshot).toHaveBeenCalledTimes(1);
+    });
+
+    it('reads it when the figures are another account\'s', async () => {
+        homeFigures({ userId: 'someone-else' });
+        render(<ExpenseLoggedToast />);
+        emit({ amount: 1 });
+        await settle();
+        expect(mockLoadSnapshot).toHaveBeenCalledTimes(1);
+    });
+
+    it('reads it for a second quick log, whose figures predate the first', async () => {
+        homeFigures();
+        render(<ExpenseLoggedToast />);
+        emit({ amount: 1 });
+        await settle();
+        expect(mockLoadSnapshot).not.toHaveBeenCalled();
+        emit({ id: 'txn-2', amount: 1 });
+        await settle();
+        expect(mockLoadSnapshot).toHaveBeenCalledTimes(1);
     });
 });

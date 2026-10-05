@@ -124,7 +124,7 @@ function NewComplaintScreenInner() {
     }
     setValidationError(null);
 
-    const amount = amountRaw.trim() ? parseMoneyInput(amountRaw) : null;
+    const amount = amountRaw.trim() ? parseMoneyInput(amountRaw, currencyCode) : null;
     const issue = COMPLAINT_ISSUES.find((i) => i.type === issueType)!;
 
     try {
@@ -206,7 +206,7 @@ function NewComplaintScreenInner() {
   const handleSave = useCallback(async () => {
     setSavingComplaint(true);
     try {
-      const amount = amountRaw.trim() ? parseMoneyInput(amountRaw) : null;
+      const amount = amountRaw.trim() ? parseMoneyInput(amountRaw, currencyCode) : null;
       await saveComplaint({
         issueType,
         merchant: merchant.trim() || null,

@@ -522,7 +522,7 @@ export default function FamilyScreen() {
             Alert.alert('Add a title', 'Give the chore a short title.');
             return;
         }
-        const amount = parseMoneyInput(choreAmount);
+        const amount = parseMoneyInput(choreAmount, currencyCode);
         if (!Number.isFinite(amount) || amount <= 0) {
             Alert.alert('Add an amount', 'Enter how much this chore pays.');
             return;
@@ -564,7 +564,7 @@ export default function FamilyScreen() {
             Alert.alert('Pick a family member', 'Choose who to send money to.');
             return;
         }
-        const amount = parseMoneyInput(sendAmount);
+        const amount = parseMoneyInput(sendAmount, currencyCode);
         if (!Number.isFinite(amount) || amount <= 0) {
             Alert.alert('Add an amount', 'Enter how much to send.');
             return;
@@ -619,7 +619,7 @@ export default function FamilyScreen() {
             Alert.alert('Pick a parent', 'Choose who to ask.');
             return;
         }
-        const amount = parseMoneyInput(requestAmount);
+        const amount = parseMoneyInput(requestAmount, requestCurrencyCode);
         if (!Number.isFinite(amount) || amount <= 0) {
             Alert.alert('Add an amount', 'Enter how much to ask for.');
             return;

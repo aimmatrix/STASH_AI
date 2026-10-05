@@ -90,7 +90,7 @@ export default function MoneyPlanScreen() {
 
     const save = async () => {
         if (!user || busy || !draft) return;
-        const amount = draft.amount.trim() ? parseMoneyInput(draft.amount) : null;
+        const amount = draft.amount.trim() ? parseMoneyInput(draft.amount, currencyCode) : null;
         if (!draft.label.trim() || !draft.due || (amount != null && (!Number.isFinite(amount) || amount <= 0)) || (draft.direction === 'expense' && amount == null)) {
             Alert.alert(tr('Check your date'), tr('Add a name, a date and a positive amount. An amount for money coming in can be left blank until you know it.')); return;
         }

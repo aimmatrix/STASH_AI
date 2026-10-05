@@ -108,15 +108,15 @@ export const DebtPaymentSheet = forwardRef<DebtPaymentSheetRef, DebtPaymentSheet
         }, [onClose]);
 
         const canSubmit = useMemo(() => {
-            const n = parseMoneyInput(amount);
+            const n = parseMoneyInput(amount, currencyCode);
             return (
                 !submitting && Number.isFinite(n) && n > 0 && !!debt && (debt.balance ?? 0) > 0
             );
-        }, [amount, submitting, debt]);
+        }, [amount, submitting, debt, currencyCode]);
 
         const handleSubmit = useCallback(async () => {
             if (!user?.id || !debt || submitting) return;
-            const n = parseMoneyInput(amount);
+            const n = parseMoneyInput(amount, currencyCode);
             if (!Number.isFinite(n) || n <= 0) return;
 
             // Money-moving action: await payDebt before closing the sheet or

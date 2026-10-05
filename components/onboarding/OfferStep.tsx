@@ -23,6 +23,7 @@ import { useProStatus } from '../../context/ProStatusContext';
 import { Analytics } from '../../lib/analytics';
 import { formatIsolatedAmount, isolateName } from '../../lib/currencyBidi';
 import { fillTokens, translateUiString } from '../../lib/i18n/translationStore';
+import { firstChargePrice } from '../../lib/introOffer';
 import { scheduleTrialEndingReminder } from '../../lib/notificationService';
 import {
     loadOnboardingOffer,
@@ -153,9 +154,12 @@ export function OfferStep({ planSaved, onFinish }: OfferStepProps) {
         if (result.success && result.isPro) {
             const trialDays = startedTrialDays(result.isTrial, result.trialEndsAt);
             try {
+                const paidIntro = result.isPaidIntro === true;
                 Analytics.subscriptionStarted({
                     product_id: target.pkg.product.identifier,
-                    price: target.pkg.product.price,
+                    // The first charge: the intro price when the store started this on the paid first month.
+                    price: firstChargePrice(target.pkg, paidIntro),
+                    paid_intro: paidIntro,
                     currency: target.pkg.product.currencyCode,
                     arm: loaded?.arm ?? undefined,
                     trigger: 'onboarding_offer',

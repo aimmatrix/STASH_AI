@@ -28,7 +28,7 @@ import { planDate } from '../plannedCashflows';
 import { savePlanHomeToServer } from './planRecovery';
 import { swipeCategoryBudget } from './swipeCards';
 import { habitCategoryBudget, habitCount, habitRows, isHabitDraft, syncHabitPayments } from './swipeV3';
-import { MAX_PLAN_SPENDS, isValidPlanSpend, spendsTotal } from './planSpend';
+import { MAX_PLAN_SPENDS, isValidPlanSpend, spendMinorFactor, spendsTotal } from './planSpend';
 import { STATEMENT_SCAN_SOURCE } from '../transactionSource';
 import { TXN_EXTERNAL_ID_PREFIX, isDuplicateTxnInsertError } from '../txnIdempotency';
 
@@ -54,13 +54,13 @@ export async function savePlan(
         if (isHabitDraft(draft)) {
             if (habitCount(draft.swipeAnswers) !== 6 || !draft.currencyConfirmed ||
                 habitRows(draft, today).some(row => row.unit === null || !Number.isFinite(row.unit) || row.unit < 0 || row.unit > 10_000_000) ||
-                daysBetweenIso(today, draft.endDate) > 182 || parseMoneyInput(draft.balanceText) < 0 || parseMoneyInput(draft.balanceText) > 10_000_000) throw new Error('plan_save_failed');
+                daysBetweenIso(today, draft.endDate) > 182 || parseMoneyInput(draft.balanceText, draft.currencyCode) < 0 || parseMoneyInput(draft.balanceText, draft.currencyCode) > 10_000_000) throw new Error('plan_save_failed');
             draft = { ...draft, payments: syncHabitPayments(draft, today), paymentsMode: 'added' };
         }
         // Locale-aware: "1.234,56" is 1234.56, not 1. An unparseable non-empty
         // balance means the draft is corrupt — never flush a guessed wallet.
-        const balance = parseMoneyInput(draft.balanceText);
-        const budget = parsePlanBudget(draft.budgetText, balance);
+        const balance = parseMoneyInput(draft.balanceText, draft.currencyCode);
+        const budget = parsePlanBudget(draft.budgetText, balance, draft.currencyCode);
         if (budget === null) throw new Error('plan_save_failed');
         const protectedAmount = moneyKeptAside(balance, budget);
         const days = daysBetweenIso(today, draft.endDate);
@@ -141,7 +141,9 @@ export async function savePlan(
         // D1 = A: balance + spends, so after the spends below the ledger ends
         // at the typed balance. Backdated to the earliest spend's day so it
         // sorts before them in Activity.
-        const startingAmount = Math.round((balance + spendsTotal(spends)) * 100) / 100;
+        // In the plan's minor unit (OMR keeps the baisa; every 2-decimal currency rounds to the penny as before).
+        const minorFactor = spendMinorFactor(draft.currencyCode);
+        const startingAmount = Math.round((balance + spendsTotal(spends, draft.currencyCode)) * minorFactor) / minorFactor;
         const earliestSpendDate = spends.reduce<string | null>(
             (min, s) => (min === null || s.dateISO < min ? s.dateISO : min), null);
         const startingRow = {

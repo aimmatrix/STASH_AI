@@ -118,7 +118,7 @@ export const GoalBottomSheet = forwardRef<BottomSheet, GoalBottomSheetProps>(
         };
 
         const handleSubmit = async () => {
-            const target = parseMoneyInput(targetAmount);
+            const target = parseMoneyInput(targetAmount, currencyCode);
             if (isNaN(target) || target <= 0) {
                 Alert.alert('Invalid Amount', 'Please enter a target amount greater than 0.');
                 return;

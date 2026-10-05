@@ -490,7 +490,6 @@ export default function SplitBillsHubScreen() {
                 <Pressable
                     onPress={() => safeGoBack('/(tabs)')}
                     hitSlop={12}
-                    unstable_pressDelay={0}
                     style={{ minWidth: 44, minHeight: 44, justifyContent: 'center' }}
                     accessibilityRole="button"
                     accessibilityLabel={translateUiString('Back')}

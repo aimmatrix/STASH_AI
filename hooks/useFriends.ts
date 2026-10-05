@@ -4,7 +4,7 @@
 // incoming pending, outgoing pending); mutations refetch the overview so the
 // UI stays in sync without optimistic plumbing.
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { trackFriendRequestSent, type FriendRequestSendSource } from '../lib/friendsTracking';
 import { useInstanceTopic } from '../lib/realtimeTopic';
@@ -41,8 +41,12 @@ export function useFriends() {
     const [data, setData] = useState<FriendsOverview>(EMPTY);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
+    // Only the latest request may touch state: refreshes overlap (mount, realtime,
+    // app resume, after a mutation) and an older response can land last.
+    const latest = useRef(0);
 
     const refresh = useCallback(async () => {
+        const seq = ++latest.current;
         if (!user?.id) {
             setData(EMPTY);
             setLoading(false);
@@ -51,6 +55,7 @@ export function useFriends() {
         setLoading(true);
         try {
             const { data: res, error: err } = await supabase.rpc('list_friends_overview');
+            if (seq !== latest.current) return;
             if (err || !res) {
                 setError(err?.message ?? 'Could not load friends');
                 setData(EMPTY);
@@ -66,10 +71,11 @@ export function useFriends() {
                 });
             }
         } catch (e) {
+            if (seq !== latest.current) return;
             setError(e instanceof Error ? e.message : 'Network error');
             setData(EMPTY);
         } finally {
-            setLoading(false);
+            if (seq === latest.current) setLoading(false);
         }
     }, [user?.id]);
 

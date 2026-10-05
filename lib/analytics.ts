@@ -701,13 +701,18 @@ export const Analytics = {
   /** Restore Purchases finished. `result` says whether it found an active Pro entitlement. */
   purchasesRestored: (props: { surface: RestoreSurface; result: 'restored' | 'nothing_to_restore' | 'error' }) =>
     track('purchases_restored', props),
-  subscriptionStarted: (props: { product_id: string; price: number; currency?: string; arm?: string; trigger?: string; trial_length?: number; plan?: ProPlan }) => {
+  // `price` is the FIRST CHARGE (lib/introOffer.firstChargePrice): the £3.99 intro price when
+  // the store started the purchase on the paid first month, else the regular price. It goes to
+  // AppsFlyer only. `paid_intro` (2026-10-05) is the PostHog-safe marker for that case, so
+  // intro and regular conversions can be told apart without a price in PostHog.
+  subscriptionStarted: (props: { product_id: string; price: number; currency?: string; arm?: string; trigger?: string; trial_length?: number; plan?: ProPlan; paid_intro?: boolean }) => {
     track('subscription_started', {
       product_id: props.product_id,
       arm: props.arm ?? null,
       trigger: props.trigger ?? null,
       trial_length: props.trial_length ?? null,
       plan: props.plan ?? null,
+      paid_intro: props.paid_intro ?? null,
     });
     // AppsFlyer is the one destination that DOES get the price: ROAS is the
     // whole point of attribution, and af_revenue has nowhere else to come

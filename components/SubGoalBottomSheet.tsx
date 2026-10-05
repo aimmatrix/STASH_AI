@@ -12,6 +12,8 @@ import { parseMoneyInput } from '../lib/parseMoneyInput';
 interface SubGoalBottomSheetProps {
     parentGoalId: string;
     currencySymbol?: string;
+    /** ISO code of `currencySymbol`; lets a 3-decimal currency (OMR) parse "1,234" correctly. */
+    currencyCode?: string;
     onCreated?: (subGoalId: string) => void;
 }
 
@@ -21,7 +23,7 @@ export interface SubGoalBottomSheetRef {
 }
 
 export const SubGoalBottomSheet = forwardRef<SubGoalBottomSheetRef, SubGoalBottomSheetProps>(
-    function SubGoalBottomSheet({ parentGoalId, currencySymbol = '£', onCreated }, ref) {
+    function SubGoalBottomSheet({ parentGoalId, currencySymbol = '£', currencyCode, onCreated }, ref) {
         const sheetRef = useRef<BottomSheet>(null);
         const { create } = useSubGoals(parentGoalId);
 
@@ -51,7 +53,7 @@ export const SubGoalBottomSheet = forwardRef<SubGoalBottomSheetRef, SubGoalBotto
 
             let parsedTarget: number | null = null;
             if (targetAmount.trim() !== '') {
-                const v = parseMoneyInput(targetAmount);
+                const v = parseMoneyInput(targetAmount, currencyCode);
                 if (isNaN(v) || v < 0) {
                     Alert.alert('Invalid target', 'Target must be a number greater than or equal to 0.');
                     return;

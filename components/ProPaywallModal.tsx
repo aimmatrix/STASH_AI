@@ -14,7 +14,7 @@ import { scheduleTrialEndingReminder } from '../lib/notificationService';
 import { LEGAL_URLS } from '../constants/Legal';
 import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 import { isolateName } from '../lib/currencyBidi';
-import { paidFirstMonthIntro } from '../lib/introOffer';
+import { firstChargePrice, paidFirstMonthIntro } from '../lib/introOffer';
 import { accent, border, control, radius, surface, text } from '../constants/designTokens';
 import { emitProWelcome } from '../lib/proWelcome';
 import { eligibleTrialProducts, freeTrialDays } from '../lib/trialEligibility';
@@ -408,14 +408,17 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                 const trialEnd = result.trialEndsAt ? Date.parse(result.trialEndsAt) : NaN;
                 const purchasedTrialDays = result.isTrial && Number.isFinite(trialEnd) && trialEnd > Date.now()
                     ? Math.ceil((trialEnd - Date.now()) / 86400000) : undefined;
+                const paidIntro = result.isPaidIntro === true;
                 Analytics.subscriptionStarted({
                     product_id: activePkg.product.identifier,
-                    price: activePkg.product.price,
+                    // The first charge, not the regular price: £3.99 when the store started this on the paid first month.
+                    price: firstChargePrice(activePkg, paidIntro),
                     currency: activePkg.product.currencyCode,
                     arm,
                     trigger,
                     trial_length: purchasedTrialDays,
                     plan,
+                    paid_intro: paidIntro,
                 });
                 // A non-consumable can never carry an introPrice, so the guard
                 // below already excludes Lifetime — it is spelled out anyway so

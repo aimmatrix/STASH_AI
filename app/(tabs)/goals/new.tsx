@@ -253,7 +253,7 @@ export default function NewGoalScreen() {
             return;
         }
 
-        const amount = parseMoneyInput(targetAmount);
+        const amount = parseMoneyInput(targetAmount, currencyCode);
         if (isNaN(amount) || amount <= 0) {
             setAmountError('Please enter a valid target amount');
             return;
@@ -498,7 +498,7 @@ export default function NewGoalScreen() {
     // Live preview of the number a dated goal will lead with, so the amount/date
     // pair is answerable ("£15/week — yeah, that's fine") before anything saves.
     const template = templateId ? getEventTemplate(templateId) : null;
-    const previewAmount = parseMoneyInput(targetAmount);
+    const previewAmount = parseMoneyInput(targetAmount, currencyCode);
     const datePace = hasDate && targetDate && Number.isFinite(previewAmount) && previewAmount > 0
         ? computeEventPace({
             target_amount: previewAmount,

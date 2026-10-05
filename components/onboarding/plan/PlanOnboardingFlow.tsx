@@ -472,11 +472,11 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
 
     const balance = useMemo(() => {
         if (!draft || draft.balanceText.trim() === '') return null;
-        const parsed = parseMoneyInput(draft.balanceText);
+        const parsed = parseMoneyInput(draft.balanceText, draft.currencyCode);
         return Number.isFinite(parsed) ? parsed : null;
     }, [draft]);
 
-    const budget = draft ? parsePlanBudget(draft.budgetText, balance) : null;
+    const budget = draft ? parsePlanBudget(draft.budgetText, balance, draft.currencyCode) : null;
     const protectedAmount = balance !== null && budget !== null ? moneyKeptAside(balance, budget) : 0;
 
     const result = useMemo(() => {
@@ -863,7 +863,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     const addScannedSpends = useCallback(() => {
         if (!draft) return;
         patch({
-            spends: mergeSpends(draft.spends ?? [], scannedToSpends(spendRows, spendIncluded, today), 'replace_scanned'),
+            spends: mergeSpends(draft.spends ?? [], scannedToSpends(spendRows, spendIncluded, today, draft.currencyCode), 'replace_scanned'),
             pendingSpendRows: undefined,
         });
         setSpendMessage(null);
@@ -1028,7 +1028,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
 
     // The reveal's lines around the daily number. D1 = A: the balance was typed
     // after today's spending, so what they spent is shown, never subtracted.
-    const spent = spendSummary(spends, today);
+    const spent = spendSummary(spends, today, draft.currencyCode);
     const spentLabel = spent
         ? tf(spent.label === 'today' ? 'You spent {amount} today' : 'You spent {amount} since yesterday', {
             '{amount}': formatMoney(spent.total, draft.currencySymbol),
@@ -1077,7 +1077,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                 code={draft.currencyCode} symbol={draft.currencySymbol} onChoose={() => setSheet('locale')}
                 onBack={() => { const answers = { ...draft.swipeAnswers }; delete answers[HABIT_CARDS[5].id]; patch({ swipeAnswers: answers, screen: 'swipe' }); }}
                 onNext={() => patch({ currencyConfirmed: true, screen: 'money' })} />}
-            {swipeV3 && draft.screen === 'money' && <SwipeBalanceScreen value={draft.balanceText} symbol={draft.currencySymbol}
+            {swipeV3 && draft.screen === 'money' && <SwipeBalanceScreen value={draft.balanceText} symbol={draft.currencySymbol} currencyCode={draft.currencyCode}
                 onChange={balanceText => patch({ balanceText })} onBack={() => goTo('currency')} onNext={() => goTo('date')} />}
             {swipeV3 && draft.screen === 'date' && <SwipePaydayScreen draft={draft} today={today}
                 onPick={endDate => patch({ endDate, dateMode: 'date' })} onBack={() => goTo('money')}
@@ -1185,6 +1185,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
             {draft.screen === 'spend' ? (
                 <SpendTodayScreen
                     currencySymbol={draft.currencySymbol}
+                    currencyCode={draft.currencyCode}
                     languageCode={draft.languageCode}
                     today={today}
                     spends={spends}
@@ -1251,7 +1252,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
             ) : null}
 
             {draft.screen === 'budget' && result.kind === 'estimate' && balance !== null && budget !== null ? (
-                <BuildBudgetScreen currencySymbol={draft.currencySymbol} balance={balance} budget={budget}
+                <BuildBudgetScreen currencySymbol={draft.currencySymbol} currencyCode={draft.currencyCode} balance={balance} budget={budget}
                     bills={result.dueCounted} beforeBills={result.beforeBills} days={result.days} endShort={endShort}
                     initialAmounts={draft.categoryBudget} onBack={() => goTo('reveal')} onEditBills={() => goTo('payments')}
                     onAccept={(amounts) => patch({ categoryBudget: amounts,
@@ -1339,6 +1340,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                 visible={sheet === 'addup'}
                 onClose={() => setSheet(null)}
                 currencySymbol={draft.currencySymbol}
+                currencyCode={draft.currencyCode}
                 onUseTotal={(total) => {
                     patch({ balanceText: String(total) });
                     setSheet(null);
@@ -1359,6 +1361,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                 visible={sheet === 'payment'}
                 onClose={() => setSheet(null)}
                 currencySymbol={draft.currencySymbol}
+                currencyCode={draft.currencyCode}
                 today={today}
                 endDate={draft.endDate}
                 endShort={endShort}
@@ -1411,6 +1414,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                 visible={sheet === 'swipeamount'}
                 onClose={() => setSheet(null)}
                 currencySymbol={draft.currencySymbol}
+                currencyCode={draft.currencyCode}
                 title={amountCard?.title ?? ''}
                 initialAmount={amountCard ? draft.swipeAnswers?.[amountCard.id]?.amount ?? null : null}
                 onSave={(amount) => {
@@ -1465,9 +1469,10 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                 visible={sheet === 'typespend'}
                 onClose={() => setSheet(null)}
                 currencySymbol={draft.currencySymbol}
+                currencyCode={draft.currencyCode}
                 onAdd={({ amount, category, label }) => {
                     patch({
-                        spends: mergeSpends(spends, [typedSpend({ amount, category, label, today })], 'append'),
+                        spends: mergeSpends(spends, [typedSpend({ amount, category, label, today, currency: draft.currencyCode })], 'append'),
                     });
                     try { Analytics.onboardingSpendTyped(); } catch { /* best-effort */ }
                     setSpendMessage(null);

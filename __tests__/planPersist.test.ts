@@ -24,6 +24,11 @@ const mockState = {
     insertCalls: 0,
 };
 
+// The device's decimal key decides "1,234" for a 3-decimal currency (OMR). The real module will not
+// load here, so the device locale is supplied; it defaults to a dot-decimal device.
+let mockDecimalKey: string | null = '.';
+jest.mock('expo-localization', () => ({ getLocales: () => [{ decimalSeparator: mockDecimalKey }] }));
+
 const DUP = { code: '23505', message: 'duplicate key value violates unique constraint "idx_transactions_user_external_id"' };
 
 jest.mock('../lib/supabase', () => {
@@ -109,6 +114,7 @@ jest.mock('../lib/supabase', () => {
 import { setActiveTranslationLanguage } from '../lib/i18n/translationStore';
 import { suggestCategoryBudget } from '../lib/plan/planBudgetBuilder';
 import { savePlan } from '../lib/plan/planPersist';
+import { typedSpend } from '../lib/plan/planSpend';
 import { subscribeToProfileChanges } from '../lib/profileEvents';
 import { computePlan } from '../lib/plan/planMath';
 import { syncSwipePayments } from '../lib/plan/swipeCards';
@@ -741,5 +747,55 @@ describe('six-habit plan persistence', () => {
         expect(inserted.filter(row => row.merchant === 'Starting Balance')).toHaveLength(0);
         expect(updated.find(row => row.table === 'profiles')).toMatchObject({ manual_wallet_balance: 0 });
         expect(updated.find(row => row.table === 'profiles')).toMatchObject({ currency_code: 'EUR' });
+    });
+});
+
+describe('savePlan in the plan currency\'s minor unit', () => {
+    const spendDraft = (currencyCode: string, spendAmount: number): PlanDraft => ({
+        ...draftWith('5.5'),
+        currencyCode,
+        spends: [typedSpend({ amount: spendAmount, category: 'Food', label: 'Food & groceries', today: TODAY, currency: currencyCode })],
+    });
+
+    it('OMR: the Starting Balance and the spend keep the baisa (5.5 + 1.234 = 6.734)', async () => {
+        await savePlan('user-1', spendDraft('OMR', 1.234), { today: TODAY });
+        expect(inserted[0]).toMatchObject({ category: 'Initial Setup', amount: 6.734 });
+        expect(inserted.find(r => r.category === 'Food')).toMatchObject({ amount: -1.234 });
+    });
+
+    it('a 2-decimal currency is unchanged: the spend was pennied to 1.23, so 5.5 + 1.23 = 6.73', async () => {
+        await savePlan('user-1', spendDraft('EUR', 1.234), { today: TODAY });
+        expect(inserted[0]).toMatchObject({ category: 'Initial Setup', amount: 6.73 });
+        expect(inserted.find(r => r.category === 'Food')).toMatchObject({ amount: -1.23 });
+    });
+});
+
+
+describe('the six-habit plan reads money in the plan\'s own currency (OMR)', () => {
+    const v3Omr = (balanceText: string): PlanDraft => ({
+        ...draftWith(balanceText), variant: 'swipe', swipeVersion: 3, currencyCode: 'OMR', currencySymbol: 'OMR', currencyConfirmed: true,
+        swipeStartDate: TODAY, paymentsMode: 'added',
+        swipeAnswers: Object.fromEntries(['going_out', 'groceries', 'transport', 'subscriptions', 'bills', 'rent'].map(id => [id, { yes: true, amount: 1 }])),
+    });
+    afterEach(() => { mockDecimalKey = '.'; });
+
+    it('a comma-decimal keyboard\'s 1,234 is 1.234 rials: the Starting Balance and the wallet keep the baisa', async () => {
+        mockDecimalKey = ',';
+        expect(await savePlan('user-omr', v3Omr('1,234'), { today: TODAY })).toBe(true);
+        expect(updated.find(row => row.table === 'profiles')).toMatchObject({ manual_wallet_balance: 1.234, currency_code: 'OMR' });
+        expect(inserted.find(row => row.merchant === 'Starting Balance')).toMatchObject({ amount: 1.234 });
+    });
+
+    it('on a dot-decimal device the same text is a thousands separator, as before', async () => {
+        mockDecimalKey = '.';
+        expect(await savePlan('user-omr', v3Omr('1,234'), { today: TODAY })).toBe(true);
+        expect(updated.find(row => row.table === 'profiles')).toMatchObject({ manual_wallet_balance: 1234 });
+    });
+
+    it('the save-time range check reads the balance in the same currency: 10000,001 is 10000.001 rials on a comma device, 10000001 is over the top', async () => {
+        mockDecimalKey = ',';
+        await expect(savePlan('user-omr', v3Omr('10000,001'), { today: TODAY })).resolves.toBe(true);
+        mockDecimalKey = '.';
+        await expect(savePlan('user-omr2', v3Omr('10000001'), { today: TODAY })).rejects.toThrow('plan_save_failed');
     });
 });

@@ -23,6 +23,7 @@ import { CopyButton, DeleteButton, ShareButton } from '../../components/ui/Actio
 import * as Clipboard from 'expo-clipboard';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { safeGoBack } from '../../lib/navigation';
+import { noteSplitPaidBackForReview } from '../../lib/reviewMoments';
 import { confirmAction } from '../../lib/webConfirm';
 import { useSplitBills, useSplitBillClaims } from '../../hooks/useSplitBills';
 import {
@@ -484,6 +485,7 @@ export default function SplitBillDetailScreen() {
                         setActingId(p.id);
                         try {
                             await markParticipantPaid({ participantId: p.id, method });
+                            if (bill?.direction === 'owed_to_me') noteSplitPaidBackForReview(viewerId);
                             await refresh();
                         } catch (err) {
                             Alert.alert('Failed', err instanceof Error ? err.message : 'Try again.');
@@ -663,6 +665,7 @@ export default function SplitBillDetailScreen() {
                 idempotencyKey: `proof-confirm:${p.id}:${p.amount_paid ?? 0}:${p.pending_amount ?? 'remaining'}`,
             });
             Analytics.settleConfirmed();
+            if (bill?.direction === 'owed_to_me') noteSplitPaidBackForReview(viewerId);
             await refresh();
             await loadPayments();
         } catch (err) {
@@ -670,7 +673,7 @@ export default function SplitBillDetailScreen() {
         } finally {
             setActingId(null);
         }
-    }, [refresh, loadPayments]);
+    }, [bill?.direction, viewerId, refresh, loadPayments]);
 
     // The screenshot opens in the app's own viewer, never the browser.
     const handleViewProof = useCallback((p: SplitBillParticipant) => {

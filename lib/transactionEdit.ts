@@ -13,6 +13,7 @@
 // Wallet rows update the manual wallet. Manual-card rows update their app-owned
 // bank account balance via the same row-locked account RPC used on insert.
 
+import { toAccountMinor } from '../constants/Currencies';
 import { emitDashboardInvalidate } from './offlineEvents';
 import { supabase } from './supabase';
 
@@ -28,19 +29,25 @@ function isStatementImport(source: unknown): boolean {
 }
 
 /**
+ * Whether the row's account is app-owned (manual), and the account's own
+ * currency — the scale its balance_minor is held in (OMR is x1000, not x100).
+ * `currency` is null for a wallet row or when the account has none.
+ *
  * null when the account couldn't be read. Callers must stop then: treating an
  * unreadable manual card as linked skips a balance step that is owed, and a
  * retry would see a delta of 0 and report success.
  */
-async function isManualAccount(accountId: string | null | undefined): Promise<boolean | null> {
-    if (!accountId) return false;
+async function readBalanceAccount(
+    accountId: string | null | undefined,
+): Promise<{ isManual: boolean; currency: string | null } | null> {
+    if (!accountId) return { isManual: false, currency: null };
     const { data, error } = await supabase
         .from('bank_accounts')
-        .select('is_manual')
+        .select('is_manual, currency')
         .eq('id', accountId)
         .maybeSingle();
     if (error) return null;
-    return !!data?.is_manual;
+    return { isManual: !!data?.is_manual, currency: data?.currency ?? null };
 }
 
 const ACCOUNT_UNREADABLE = 'Could not read the account for this transaction';
@@ -55,18 +62,22 @@ const ACCOUNT_UNREADABLE = 'Could not read the account for this transaction';
  *    → apply_transaction_to_account (debits balance_minor)
  * Returns null for zero/non-finite deltas (nothing to apply).
  */
-export function accountDeltaRpcForSignedDelta(signedDeltaMajor: number):
+export function accountDeltaRpcForSignedDelta(signedDeltaMajor: number, accountCurrency?: string | null):
     { rpc: 'add_income_to_account' | 'apply_transaction_to_account'; amountMinor: number } | null {
     if (!Number.isFinite(signedDeltaMajor) || signedDeltaMajor === 0) return null;
-    const amountMinor = Math.round(Math.abs(signedDeltaMajor) * 100);
+    const amountMinor = toAccountMinor(Math.abs(signedDeltaMajor), accountCurrency);
     if (amountMinor === 0) return null;
     return signedDeltaMajor > 0
         ? { rpc: 'add_income_to_account', amountMinor }
         : { rpc: 'apply_transaction_to_account', amountMinor };
 }
 
-async function applyManualAccountDelta(accountId: string, signedDeltaMajor: number): Promise<{ error?: unknown }> {
-    const route = accountDeltaRpcForSignedDelta(signedDeltaMajor);
+async function applyManualAccountDelta(
+    accountId: string,
+    signedDeltaMajor: number,
+    accountCurrency?: string | null,
+): Promise<{ error?: unknown }> {
+    const route = accountDeltaRpcForSignedDelta(signedDeltaMajor, accountCurrency);
     if (!route) return {};
 
     // A failure leaves the prior balance — and is surfaced to the caller, never
@@ -311,15 +322,16 @@ export async function editTransactionAmount(opts: {
             return { error: walletErr };
         }
     } else {
-        const manual = await isManualAccount(bankAccountId);
-        if (manual === null) {
+        const account = await readBalanceAccount(bankAccountId);
+        if (account === null) {
             await rollbackRow();
             return { error: new Error(ACCOUNT_UNREADABLE) };
         }
-        if (manual) {
+        if (account.isManual) {
             const { error: acctErr } = await applyManualAccountDelta(
                 bankAccountId,
                 walletDeltaForAmountEdit(oldSignedAmount, opts.newSignedAmount),
+                account.currency,
             );
             if (acctErr) {
                 await rollbackRow();
@@ -349,9 +361,10 @@ export async function deleteTransaction(opts: {
     if (fetchErr || !row) return { error: fetchErr ?? new Error('Transaction not found') };
 
     const bankAccountId = (row as { bank_account_id?: string | null }).bank_account_id;
-    const isManual = bankAccountId ? await isManualAccount(bankAccountId) : false;
+    const account = await readBalanceAccount(bankAccountId);
     // Before anything moves: an unreadable account would skip an owed reversal.
-    if (isManual === null) return { error: new Error(ACCOUNT_UNREADABLE) };
+    if (account === null) return { error: new Error(ACCOUNT_UNREADABLE) };
+    const isManual = account.isManual;
     // Nothing to reverse for statement-import history: no balance was applied on
     // insert, so a reversal here would CREATE drift rather than undo it.
     const skipBalance = isStatementImport((row as { source?: string | null }).source);
@@ -375,7 +388,7 @@ export async function deleteTransaction(opts: {
         // Same zero-guard as the wallet path above: a statement-import row has
         // reverseDelta 0, and there is no balance op to make for it.
         if (reverseDelta !== 0) {
-            const { error: acctErr } = await applyManualAccountDelta(bankAccountId, reverseDelta);
+            const { error: acctErr } = await applyManualAccountDelta(bankAccountId, reverseDelta, account.currency);
             if (acctErr) return { error: acctErr };
         }
     }
@@ -398,7 +411,7 @@ export async function deleteTransaction(opts: {
             }
         } else if (isManual) {
             if (reverseDelta !== 0) {
-                await applyManualAccountDelta(bankAccountId, -reverseDelta);
+                await applyManualAccountDelta(bankAccountId, -reverseDelta, account.currency);
             }
         }
         return { error: deleteErr };

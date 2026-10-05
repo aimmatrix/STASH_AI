@@ -28,9 +28,9 @@ import {
     friendRequestAgeHours,
     isFriendRequestGone,
     respondToFriendRequest,
-    useFriends,
     type PendingRow,
 } from '../../hooks/useFriends';
+import { useSharedFriendsOverview } from '../../hooks/useSharedFriendsOverview';
 import { Analytics } from '../../lib/analytics';
 import { QUIET } from './QuietCard';
 
@@ -59,8 +59,10 @@ export function FriendRequestHomeCard({ visible, count, refreshCount }: {
     /** Home is the focused tab and no blocking prompt covers it. "Shown" is
      *  recorded only then: Home also mounts under a push that opens Friends. */
     visible: boolean;
-    /** Pending incoming requests (FriendsHomeSection's head-only count query);
-     *  the full friends overview loads only once there is something to show. */
+    /** Pending incoming requests (FriendsHomeSection's head-only count query).
+     *  The card itself mounts only while this is above zero; the overview it
+     *  reads is shared with the Friends tile (hooks/useSharedFriendsOverview),
+     *  so showing it costs no extra fetch or realtime channel. */
     count: number;
     refreshCount: () => Promise<void> | void;
 }) {
@@ -96,7 +98,7 @@ function PendingFriendRequest({ visible, onSettled }: {
     visible: boolean;
     onSettled: (message: string | null) => void;
 }) {
-    const { data, refresh } = useFriends();
+    const { data, refresh } = useSharedFriendsOverview();
     const c = useFriendsCopy();
     const [busyId, setBusyId] = useState<string | null>(null);
     // Hidden the moment they're answered, before the refetch lands, so a

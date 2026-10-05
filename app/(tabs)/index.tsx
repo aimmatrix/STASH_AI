@@ -2326,11 +2326,12 @@ export default function DashboardScreen() {
             <Plus color="#000000" size={22} strokeWidth={2.5} />
             <Text style={styles.fabLabel}>Add expense</Text>
           </Pressable>
-          <DebtBottomSheet ref={debtSheetRef} onDebtAdded={handleDebtAdded} currencySymbol={currencySymbol} />
+          <DebtBottomSheet ref={debtSheetRef} onDebtAdded={handleDebtAdded} currencySymbol={currencySymbol} currencyCode={currencyCode} />
           <SolonImpulseModal
             visible={solonImpulseVisible}
             onClose={() => setSolonImpulseVisible(false)}
             currencySymbol={currencySymbol}
+            currencyCode={currencyCode}
           />
       </View>
     </BottomSheetModalProvider>
@@ -3413,11 +3414,12 @@ export default function DashboardScreen() {
             </View>
           )}
           {/* Debt Bottom Sheet — parallel to Add Transaction. */}
-          <DebtBottomSheet ref={debtSheetRef} onDebtAdded={handleDebtAdded} currencySymbol={currencySymbol} />
+          <DebtBottomSheet ref={debtSheetRef} onDebtAdded={handleDebtAdded} currencySymbol={currencySymbol} currencyCode={currencyCode} />
           <SolonImpulseModal
             visible={solonImpulseVisible}
             onClose={() => setSolonImpulseVisible(false)}
             currencySymbol={currencySymbol}
+            currencyCode={currencyCode}
           />
 
           {/* Bank Import Modal */}
@@ -3470,6 +3472,7 @@ export default function DashboardScreen() {
             visible={addCashVisible}
             onClose={() => setAddCashVisible(false)}
             currencySymbol={currencySymbol}
+            currencyCode={currencyCode}
             onSuccess={handleTransactionAdded}
             walletBalance={data.walletBalance ?? null}
           />

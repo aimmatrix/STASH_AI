@@ -1,4 +1,4 @@
-import { paidFirstMonthIntro, playPaidFirstMonthIntro, PLAY_PAID_MONTH_INTRO_TAG, type IntroPackageLike } from '../lib/introOffer';
+import { firstChargePrice, paidFirstMonthIntro, playPaidFirstMonthIntro, PLAY_PAID_MONTH_INTRO_TAG, type IntroPackageLike } from '../lib/introOffer';
 import { Platform } from 'react-native';
 import type { SubscriptionOption } from 'react-native-purchases';
 import { getAutoTranslations } from '../constants/i18n/autoStrings';
@@ -86,5 +86,31 @@ describe('paid intro i18n', () => {
             expect(typeof t[k]).toBe('string');
             for (const tok of k.match(/\{\w+\}/g) ?? []) expect(t[k]).toContain(tok);
         }
+    });
+});
+
+describe('firstChargePrice', () => {
+    it('is the intro price when the store started the purchase on the paid first month', () => {
+        expect(firstChargePrice(base(paid), true)).toBe(3.99);
+    });
+    it('is the regular price when the store did not start it on an intro', () => {
+        expect(firstChargePrice(base(paid), false)).toBe(6.99);
+        expect(firstChargePrice(base(null), false)).toBe(6.99);
+    });
+    it('falls back to the regular price when an intro is claimed but the product has none or an unexpected shape', () => {
+        expect(firstChargePrice(base(null), true)).toBe(6.99);
+        expect(firstChargePrice(base({ ...paid, periodNumberOfUnits: 3 }), true)).toBe(6.99);
+        expect(firstChargePrice(base({ ...paid, price: 6.99 }), true)).toBe(6.99);
+        expect(firstChargePrice(base({ ...paid, price: 0, priceString: '£0.00' }), true)).toBe(6.99);
+    });
+    it('reads the Play acquisition offer price on Android', () => {
+        jest.replaceProperty(Platform, 'OS', 'android');
+        try {
+            const pkg: IntroPackageLike = { product: { ...base(null).product, defaultOption: playOption } };
+            expect(firstChargePrice(pkg, true)).toBe(3.99);
+            expect(firstChargePrice(pkg, false)).toBe(6.99);
+            const untagged: IntroPackageLike = { product: { ...base(null).product, defaultOption: { ...playOption, tags: [] } as SubscriptionOption } };
+            expect(firstChargePrice(untagged, true)).toBe(6.99);
+        } finally { jest.restoreAllMocks(); }
     });
 });

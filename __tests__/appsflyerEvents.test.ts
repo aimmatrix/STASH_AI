@@ -112,6 +112,21 @@ describe('subscription revenue', () => {
         });
     });
 
+    test('a paid intro start reports the first charge (the intro price) as the revenue', () => {
+        Analytics.subscriptionStarted({
+            product_id: 'stash_pro_monthly',
+            price: 3.99,
+            currency: 'GBP',
+            paid_intro: true,
+        });
+        expect(mockLog).toHaveBeenCalledWith('af_subscribe', {
+            af_revenue: 3.99,
+            af_currency: 'GBP',
+            af_content_id: 'stash_pro_monthly',
+            af_quantity: 1,
+        });
+    });
+
     test('price still never reaches PostHog', () => {
         Analytics.subscriptionStarted({ product_id: 'stash_pro_monthly', price: 4.99, currency: 'GBP' });
         const [, props] = mockPosthog.capture.mock.calls[0];

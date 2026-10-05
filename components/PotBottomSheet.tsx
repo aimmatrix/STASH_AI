@@ -23,12 +23,14 @@ import { ProPaywallModal } from './ProPaywallModal';
 interface PotBottomSheetProps {
     onPotAdded: () => void;
     currencySymbol?: string;
+    /** ISO code of `currencySymbol`; lets a 3-decimal currency (OMR) parse "1,234" correctly. */
+    currencyCode?: string;
     initialName?: string;
     initialAmount?: string;
 }
 
 export const PotBottomSheet = forwardRef<BottomSheet, PotBottomSheetProps>(
-    function PotBottomSheet({ onPotAdded, currencySymbol = '$', initialName, initialAmount }, ref) {
+    function PotBottomSheet({ onPotAdded, currencySymbol = '$', currencyCode, initialName, initialAmount }, ref) {
         const [name, setName] = useState(initialName || '');
         const [amount, setAmount] = useState(initialAmount || '');
         const [loading, setLoading] = useState(false);
@@ -65,7 +67,7 @@ export const PotBottomSheet = forwardRef<BottomSheet, PotBottomSheetProps>(
             setNameError(null);
             setAmountError(null);
 
-            const amountValue = parseMoneyInput(amount);
+            const amountValue = parseMoneyInput(amount, currencyCode);
             if (isNaN(amountValue) || amountValue <= 0) {
                 setAmountError('Please enter a valid amount');
                 return;

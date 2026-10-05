@@ -117,6 +117,7 @@ export default function DebtsScreen() {
                 ref={sheetRef}
                 onDebtAdded={refresh}
                 currencySymbol={currencySymbol}
+                currencyCode={currencyCode}
             />
         </SafeAreaView>
     );

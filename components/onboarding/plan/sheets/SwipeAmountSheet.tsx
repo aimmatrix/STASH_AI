@@ -23,6 +23,8 @@ export interface SwipeAmountSheetProps {
     visible: boolean;
     onClose: () => void;
     currencySymbol: string;
+    /** ISO code of `currencySymbol`; lets a 3-decimal currency (OMR) parse "1,234" correctly. */
+    currencyCode?: string;
     /** English source of the line's name (a card title); shown as the heading. */
     title: string;
     /** The current amount, or null when the line has none yet. */
@@ -30,7 +32,7 @@ export interface SwipeAmountSheetProps {
     onSave: (amount: number) => void;
 }
 
-export function SwipeAmountSheet({ visible, onClose, currencySymbol, title, initialAmount, onSave }: SwipeAmountSheetProps) {
+export function SwipeAmountSheet({ visible, onClose, currencySymbol, currencyCode, title, initialAmount, onSave }: SwipeAmountSheetProps) {
     const [amountText, setAmountText] = useState('');
     const [focused, setFocused] = useState(false);
     const [refused, setRefused] = useState(false);
@@ -41,7 +43,7 @@ export function SwipeAmountSheet({ visible, onClose, currencySymbol, title, init
         setRefused(false);
     }, [visible, initialAmount]);
 
-    const amount = typedSpendAmount(amountText);
+    const amount = typedSpendAmount(amountText, currencyCode);
     const bad = amount === null && refused;
 
     return (

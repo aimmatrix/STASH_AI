@@ -197,7 +197,7 @@ export default function ScanReceiptScreen() {
 
     // ─── Derived ───────────────────────────────────────────────────────────────
 
-    const statedTotalNum = parseMoneyInput(statedTotal) || 0;
+    const statedTotalNum = parseMoneyInput(statedTotal, billCurrency) || 0;
     const symbol = useMemo(() => currencySymbolFrom(billCurrency), [billCurrency]);
     const billDigits = currencyFractionDigits(billCurrency);
     const reconcile = useMemo(
@@ -397,7 +397,7 @@ export default function ScanReceiptScreen() {
         (direction: 'dropped' | 'missing') => {
             const amount = direction === 'dropped' ? droppedTax : missingTax;
             const correction = applyTaxOnceRef.current({
-                parsedTotal: parseMoneyInput(statedTotal),
+                parsedTotal: parseMoneyInput(statedTotal, billCurrency),
                 amount,
                 direction,
                 currency: billCurrency,
@@ -936,7 +936,7 @@ export default function ScanReceiptScreen() {
                                             style={styles.itemSmallInput}
                                             value={item.unitPrice.toFixed(billDigits)}
                                             onChangeText={(v) => {
-                                                const n = parseMoneyInput(v);
+                                                const n = parseMoneyInput(v, billCurrency);
                                                 if (n !== null) updateItem(item.id, { unitPrice: n });
                                             }}
                                             placeholder="price"

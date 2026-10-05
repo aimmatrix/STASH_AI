@@ -12,6 +12,12 @@ export type BankAccountOption = {
     account_name: string | null;
     account_type: string | null;
     card_name: string | null;
+    /**
+     * The account's own currency (bank_accounts.currency). Its balance_minor is
+     * in this currency's minor units, so any balance RPC amount must be scaled
+     * with it (toAccountMinor), not with the user's display currency.
+     */
+    currency?: string | null;
 };
 
 export function accountKindLabel(accountType: string | null): string {
@@ -64,7 +70,7 @@ export async function fetchBankAccountOptions(
 ): Promise<BankAccountOption[]> {
     let query = supabase
         .from('bank_accounts')
-        .select('id, account_name, account_type, card_name')
+        .select('id, account_name, account_type, card_name, currency')
         .eq('user_id', userId)
         .eq('is_hidden', false);
     if (manualOnly) query = query.eq('is_manual', true);
