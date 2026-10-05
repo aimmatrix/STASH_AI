@@ -1,0 +1,18 @@
+{
+  "candidate": "/Users/ammad/Downloads/Projects/STASH_AI-231-ota/dist/ota-FtX1rl",
+  "commit": "cee2772a",
+  "platform": "ios simulator",
+  "nativeConfiguration": "Release",
+  "nativeHost": "clone of 2.3.0/140 Release host (9e5f4276) with version plists patched to 2.3.1/143",
+  "nativeVersion": "2.3.1",
+  "nativeBuild": "143",
+  "runtimeVersion": "2.3.1",
+  "embeddedBundleSHA256": "4cc99a2bb9139b9a695aa233ff215fc5cc7fb0c363ab508a4dbfb7b0a789624a",
+  "copiedAssets": 75,
+  "manifestId": "df8351b1-dcff-4f9b-a41e-552040cddd0e",
+  "limitations": [
+    "Local simulator host, not the shipped App Store binary",
+    "Exact OTA launch bundle embedded; OTA fetch/apply path not exercised",
+    "Automatic update checks disabled and a local channel set in this test host only"
+  ]
+}
