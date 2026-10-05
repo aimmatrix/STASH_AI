@@ -9,7 +9,7 @@
 import fs from 'fs';
 import path from 'path';
 import React from 'react';
-import { fireEvent, render } from '@testing-library/react-native';
+import { act, fireEvent, render } from '@testing-library/react-native';
 
 const mockPush = jest.fn();
 const mockTrackOpened = jest.fn();
@@ -18,17 +18,12 @@ const mockTrackSent = jest.fn();
 const mockRpc = jest.fn();
 const mockCardProps = jest.fn();
 let mockCount = 0;
-let mockFriends: { friends: unknown[]; loading: boolean; error: string | null } = { friends: [], loading: false, error: null };
 
-const mockRefresh = jest.fn();
-const mockRefreshPending = jest.fn();
-let mockFocusCbs: (() => void)[] = [];
+let mockFocus: (() => void) | null = null;
 jest.mock('expo-router', () => ({
     router: { push: (...args: unknown[]) => mockPush(...args) },
-    useFocusEffect: (cb: () => void) => {
-        // eslint-disable-next-line @typescript-eslint/no-require-imports
-        require('react').useEffect(() => { mockFocusCbs.push(cb); cb(); }, [cb]);
-    },
+    // Keeps the latest focus callback so a test can fire each focus by hand.
+    useFocusEffect: (cb: () => void) => { mockFocus = cb; },
 }));
 jest.mock('expo-haptics', () => ({
     impactAsync: jest.fn().mockResolvedValue(undefined),
@@ -43,16 +38,7 @@ jest.mock('../lib/i18n/translationStore', () => ({
     subscribeActiveLanguage: () => () => { },
 }));
 jest.mock('../hooks/usePendingFriendRequestCount', () => ({
-    usePendingFriendRequestCount: () => ({ count: mockCount, refresh: mockRefreshPending }),
-}));
-jest.mock('../hooks/useFriends', () => ({
-    ...jest.requireActual('../hooks/useFriends'),
-    useFriends: () => ({
-        data: { friends: mockFriends.friends, incoming_pending: [], outgoing_pending: [] },
-        loading: mockFriends.loading,
-        error: mockFriends.error,
-        refresh: mockRefresh,
-    }),
+    usePendingFriendRequestCount: () => ({ count: mockCount, refresh: jest.fn() }),
 }));
 jest.mock('../components/dashboard/FriendRequestHomeCard', () => ({
     FriendRequestHomeCard: (props: unknown) => { mockCardProps(props); return null; },
@@ -69,6 +55,9 @@ jest.mock('../lib/supabase', () => ({
     supabase: {
         rpc: (...args: unknown[]) => mockRpc(...args),
         functions: { invoke: jest.fn().mockResolvedValue({}) },
+        // The Home tile loads the friends list, which listens for changes.
+        channel: () => { const channel: any = { on: () => channel, subscribe: () => channel }; return channel; },
+        removeChannel: jest.fn(),
     },
 }));
 jest.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: { id: 'me' } }) }));
@@ -78,94 +67,25 @@ jest.mock('../components/VerifiedBadge', () => ({ VerifiedBadge: () => null }));
 
 import { FriendsHomeCard, FriendsHomeSection } from '../components/dashboard/FriendsHomeSection';
 import * as friendsHooks from '../hooks/useFriends';
+import { resetSharedFriendsOverviewForTests } from '../hooks/useSharedFriendsOverview';
 import { FRIENDS_OPEN_SOURCES, friendsRoute, friendsUseArea, parseFriendsOpenSource } from '../lib/friendsTracking';
 
 const { trackFriendsUsed } = jest.requireActual('../lib/friendsTracking') as typeof import('../lib/friendsTracking');
 
 beforeEach(() => {
     jest.clearAllMocks();
+    resetSharedFriendsOverviewForTests();
     mockCount = 0;
-    mockFocusCbs = [];
-    mockFriends = { friends: [], loading: false, error: null };
+    mockFocus = null;
 });
 
-const friendRows = (n: number) => Array.from({ length: n }, (_, i) => ({ request_id: `r${i}`, user_id: `u${i}`, username: `u${i}` }));
-
 describe('Friends on Home', () => {
-    it('is always there, and opens Friends saying it came from Home', () => {
-        const { getByTestId, getByText } = render(<FriendsHomeCard />);
+    it('is always there, and opens Friends saying it came from Home', async () => {
+        mockRpc.mockResolvedValue({ data: { friends: [], incoming_pending: [], outgoing_pending: [] }, error: null });
+        const { getByTestId, getByText, findByTestId } = render(<FriendsHomeCard />);
+        await findByTestId('home-friends-empty');
         expect(getByText('Friends')).toBeTruthy();
         fireEvent.press(getByTestId('home-friends-row'));
-        expect(mockPush).toHaveBeenCalledWith('/(tabs)/friends?from=home');
-    });
-
-    it('says how many friends you have, in words', () => {
-        mockFriends = { friends: friendRows(3), loading: false, error: null };
-        expect(render(<FriendsHomeCard />).getByText('3 friends')).toBeTruthy();
-    });
-
-    it('re-reads friends and pending requests on every focus, the first included', () => {
-        mockFriends = { friends: friendRows(3), loading: false, error: null };
-        mockCount = 1;
-        const { getByText, queryByText, queryByTestId, rerender } = render(<FriendsHomeCard />);
-        expect(getByText('3 friends')).toBeTruthy();
-        expect(getByText('1 friend request')).toBeTruthy();
-        expect(mockRefresh).toHaveBeenCalledTimes(1);
-        expect(mockRefreshPending).toHaveBeenCalledTimes(1);
-        // A friend is removed and a request withdrawn (DELETEs, no realtime), then Home refocuses.
-        mockFriends = { friends: friendRows(2), loading: false, error: null };
-        mockCount = 0;
-        mockFocusCbs[mockFocusCbs.length - 1]();
-        expect(mockRefresh).toHaveBeenCalledTimes(2);
-        expect(mockRefreshPending).toHaveBeenCalledTimes(2);
-        rerender(<FriendsHomeCard />);
-        expect(getByText('2 friends')).toBeTruthy();
-        expect(queryByText(/friend request/)).toBeNull();
-        expect(queryByTestId('home-friends-badge')).toBeNull();
-    });
-
-    it('says "1 friend" for one', () => {
-        mockFriends = { friends: friendRows(1), loading: false, error: null };
-        const { getByText, queryByText } = render(<FriendsHomeCard />);
-        expect(getByText('1 friend')).toBeTruthy();
-        expect(queryByText('1 friends')).toBeNull();
-    });
-
-    it('keeps the old line, and never flashes "0 friends", with none or while loading', () => {
-        for (const state of [
-            { friends: [], loading: false, error: null },
-            { friends: [], loading: true, error: null },
-            { friends: [], loading: false, error: 'offline' },
-        ]) {
-            mockFriends = state;
-            const { getByText, queryByText, unmount } = render(<FriendsHomeCard />);
-            expect(getByText('Split bills & share goals')).toBeTruthy();
-            expect(queryByText(/friends$/)).toBeNull();
-            unmount();
-        }
-    });
-
-    it('shows a red count badge and a green request line only while someone is waiting', () => {
-        mockFriends = { friends: friendRows(2), loading: false, error: null };
-        mockCount = 1;
-        const one = render(<FriendsHomeCard />);
-        expect(one.getByTestId('home-friends-badge')).toBeTruthy();
-        expect(one.getByText('1 friend request')).toBeTruthy();
-        expect(one.getByTestId('home-friends-row').props.accessibilityLabel)
-            .toBe('Friends, 2 friends, 1 friend request');
-        one.unmount();
-
-        mockCount = 4;
-        const many = render(<FriendsHomeCard />);
-        expect(many.getByText('4 friend requests')).toBeTruthy();
-        many.unmount();
-
-        mockCount = 0;
-        const none = render(<FriendsHomeCard />);
-        expect(none.queryByTestId('home-friends-badge')).toBeNull();
-        expect(none.queryByText(/friend request/)).toBeNull();
-        expect(none.getByTestId('home-friends-row').props.accessibilityLabel).toBe('Friends, 2 friends');
-        fireEvent.press(none.getByTestId('home-friends-row'));
         expect(mockPush).toHaveBeenCalledWith('/(tabs)/friends?from=home');
     });
 
@@ -174,8 +94,112 @@ describe('Friends on Home', () => {
         jest.spyOn(require('../hooks/usePendingFriendRequestCount'), 'usePendingFriendRequestCount')
             .mockReturnValue({ count: 2, refresh });
         const { queryByText } = render(<FriendsHomeSection visible={false} />);
+        // "Friends 2" would read as "you have 2 friends".
         expect(queryByText('2')).toBeNull();
         expect(mockCardProps).toHaveBeenLastCalledWith({ visible: false, count: 2, refreshCount: refresh });
+    });
+});
+
+const person = (n: number, extra: Record<string, unknown> = {}) => ({
+    request_id: `r${n}`, user_id: `u${n}`, username: `friend${n}`, full_name: `Friend ${n}`, nickname: null, avatar_url: null, ...extra,
+});
+const overview = (friends: number, incoming: unknown[] = []) => ({
+    data: {
+        friends: Array.from({ length: friends }, (_, i) => person(i + 1)),
+        incoming_pending: incoming,
+        outgoing_pending: [],
+    },
+    error: null,
+});
+const waiting = (n: number, createdAt: string) => person(n, { created_at: createdAt });
+
+describe('Friends tile on Home: what it says', () => {
+    it('says how many friends you have as a number, and opens Friends from Home', async () => {
+        mockRpc.mockResolvedValue(overview(3));
+        const { findByTestId, getByTestId } = render(<FriendsHomeCard />);
+        expect((await findByTestId('home-friends-count')).props.children).toBe('3');
+        expect(getByTestId('home-friends-row').props.accessibilityLabel).toBe('Friends, 3');
+        fireEvent.press(getByTestId('home-friends-row'));
+        expect(mockPush).toHaveBeenCalledWith('/(tabs)/friends?from=home');
+    });
+
+    it('shows one friend as "1", never a plural word', async () => {
+        mockRpc.mockResolvedValue(overview(1));
+        const { findByTestId, getByTestId, queryByText } = render(<FriendsHomeCard />);
+        expect((await findByTestId('home-friends-count')).props.children).toBe('1');
+        expect(getByTestId('home-friends-row').props.accessibilityLabel).toBe('Friends, 1');
+        expect(queryByText(/friends?$/)).toBeNull();
+    });
+
+    it('re-reads friends on a later focus (a removed friend or withdrawn request is a DELETE, no realtime), not the first', async () => {
+        mockRpc.mockResolvedValue(overview(3, [waiting(7, '2026-10-03T10:00:00Z')]));
+        const { findByTestId, getByTestId, queryByTestId } = render(<FriendsHomeCard />);
+        await findByTestId('home-friends-request');
+        expect(getByTestId('home-friends-count').props.children).toBe('3');
+        expect(mockRpc).toHaveBeenCalledTimes(1);
+
+        // Home first takes focus: the mount fetch is enough.
+        await act(async () => { mockFocus!(); });
+        expect(mockRpc).toHaveBeenCalledTimes(1);
+
+        // Then a friend is removed and the request withdrawn; Home refocuses.
+        mockRpc.mockResolvedValue(overview(2));
+        await act(async () => { mockFocus!(); });
+        expect(mockRpc).toHaveBeenCalledTimes(2);
+        await findByTestId('home-friends-avatars');
+        expect(getByTestId('home-friends-count').props.children).toBe('2');
+        expect(queryByTestId('home-friends-request')).toBeNull();
+        expect(queryByTestId('home-friends-badge')).toBeNull();
+    });
+
+    it('keeps the old line, and never says "No friends yet", while loading', () => {
+        mockRpc.mockReturnValue(new Promise(() => { }));
+        const { getByText, queryByText, queryByTestId } = render(<FriendsHomeCard />);
+        expect(getByText('Split bills & share goals')).toBeTruthy();
+        expect(queryByText('No friends yet')).toBeNull();
+        expect(queryByTestId('home-friends-count')).toBeNull();
+    });
+
+    it('says it could not load after a failed load, still opens Friends, and never reads as "No friends yet"', async () => {
+        mockRpc.mockResolvedValue({ data: null, error: { message: 'offline' } });
+        const { findByTestId, getByTestId, getByText, queryByText } = render(<FriendsHomeCard />);
+        await findByTestId('home-friends-error');
+        expect(getByText("Couldn't load")).toBeTruthy();
+        expect(queryByText('No friends yet')).toBeNull();
+        expect(queryByText('Split bills & share goals')).toBeNull();
+        // The tap also refreshes behind the navigation, so let that settle.
+        await act(async () => { fireEvent.press(getByTestId('home-friends-row')); });
+        expect(mockPush).toHaveBeenCalledWith('/(tabs)/friends?from=home');
+        expect(mockRpc).toHaveBeenCalledTimes(2);
+    });
+
+    it('with none yet, says so; with a request waiting, shows a green count badge and who is waiting, only then', async () => {
+        mockRpc.mockResolvedValue(overview(0));
+        const none = render(<FriendsHomeCard />);
+        await none.findByTestId('home-friends-empty');
+        expect(none.getByText('No friends yet')).toBeTruthy();
+        expect(none.queryByTestId('home-friends-badge')).toBeNull();
+        expect(none.queryByTestId('home-friends-request')).toBeNull();
+        none.unmount();
+
+        resetSharedFriendsOverviewForTests();
+        mockRpc.mockResolvedValue(overview(2, [waiting(7, '2026-10-03T10:00:00Z')]));
+        const one = render(<FriendsHomeCard />);
+        await one.findByTestId('home-friends-request');
+        expect(one.getByTestId('home-friends-badge')).toBeTruthy();
+        expect(one.getByText('Friend')).toBeTruthy();
+        expect(one.getByText('Wants to be friends')).toBeTruthy();
+        expect(one.getByTestId('home-friends-row').props.accessibilityLabel)
+            .toBe('Friends, 2, Friend, Wants to be friends');
+        one.unmount();
+
+        resetSharedFriendsOverviewForTests();
+        mockRpc.mockResolvedValue(overview(2, [1, 2, 3, 4].map((n) => waiting(n, `2026-10-0${n}T10:00:00Z`))));
+        const many = render(<FriendsHomeCard />);
+        await many.findByTestId('home-friends-request');
+        expect(many.getByText('4')).toBeTruthy();
+        // The friends count stays the friends count.
+        expect(many.getByTestId('home-friends-count').props.children).toBe('2');
     });
 });
 
