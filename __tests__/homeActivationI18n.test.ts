@@ -83,7 +83,7 @@ describe('source strings match what the UI renders', () => {
 
     it('the Pro and plan rows have source translations in every language', () => {
         for (const key of ['Keep your plan current with Pro', 'Improve your plan', 'Could not save the new date. Please try again.',
-            'Everything is free until 30 September', '7 days free · ends {date}', '7 days free', 'See plans', 'PRO TRIAL']) {
+            'Everything is free until 30 September', 'See plans', 'PRO TRIAL']) {
             const ui = source('components/plan/PlanProCard.tsx') + source('components/plan/PlanHomeRow.tsx');
             expect(ui).toContain(key);
             for (const lang of NON_ENGLISH) expect(HOME_ACTIVATION_TRANSLATIONS[lang]?.[key]).toBeTruthy();

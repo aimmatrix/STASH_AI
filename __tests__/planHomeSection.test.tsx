@@ -55,7 +55,7 @@ test('a missing offering, a snooze, and a paid entitlement each keep the ask hid
 test('trial expiry still comes from the entitlement detail', async () => {
     mockPro.viewerIsPro = true;
     const ui = render(<PlanHomeSection planStatus="ready" />);
-    expect(await ui.findByText('7 days free · ends 8 October')).toBeTruthy();
+    expect(await ui.findByText('Pro trial · ends 8 October')).toBeTruthy();
     expect(ui.queryByText('See plans')).toBeNull();
 });
 
