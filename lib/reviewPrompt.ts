@@ -137,6 +137,28 @@ export async function getPendingReviewTrigger(userId: string | null | undefined)
     }
 }
 
+/**
+ * Keep a WIN as the pending one for `userId`: asked after the next qualifying success event
+ * (lib/reviewMoments), dropped after PENDING_MAX_AGE_MS. One slot. The same win held again
+ * keeps its ORIGINAL timestamp, so holding it repeatedly never extends its life; a different
+ * trigger replaces it (the newest win is the one worth asking for). Used when a win is skipped
+ * as too_new and when its delayed ask finds the user has moved on to another screen. Never throws.
+ */
+export async function holdPendingReviewTrigger(trigger: ReviewTrigger, userId: string | null | undefined): Promise<void> {
+    if (!userId || !WIN_TRIGGERS.has(trigger)) return;
+    try {
+        let at = Date.now();
+        try {
+            const prevRaw = await AsyncStorage.getItem(PENDING_KEY);
+            const prev = prevRaw ? JSON.parse(prevRaw) : null;
+            if (prev?.trigger === trigger && prev?.userId === userId && Number.isFinite(Number(prev?.at)) && Number(prev.at) > 0) at = Number(prev.at);
+        } catch { /* a malformed previous value is simply replaced */ }
+        await AsyncStorage.setItem(PENDING_KEY, JSON.stringify({ trigger, userId, at }));
+    } catch {
+        // best effort
+    }
+}
+
 // Single-flight: two concurrent asks (any triggers) must not both reach
 // StoreReview.requestReview().
 let inFlight = false;
@@ -155,15 +177,7 @@ export async function maybeRequestReview(trigger: ReviewTrigger): Promise<'asked
         // (asked or an intentional no) settles the pending slot for this trigger.
         try {
             if (outcome === 'too_new' && WIN_TRIGGERS.has(trigger)) {
-                const owner = await getActiveAccountId();
-                // The same win skipped again keeps its ORIGINAL timestamp, so retrying never extends its life.
-                let at = Date.now();
-                try {
-                    const prevRaw = await AsyncStorage.getItem(PENDING_KEY);
-                    const prev = prevRaw ? JSON.parse(prevRaw) : null;
-                    if (prev?.trigger === trigger && prev?.userId === owner && Number.isFinite(Number(prev?.at)) && Number(prev.at) > 0) at = Number(prev.at);
-                } catch { /* a malformed previous value is simply replaced */ }
-                await AsyncStorage.setItem(PENDING_KEY, JSON.stringify({ trigger, userId: owner, at }));
+                await holdPendingReviewTrigger(trigger, await getActiveAccountId());
             } else {
                 const raw = await AsyncStorage.getItem(PENDING_KEY);
                 let pendingTrigger: unknown = null;
