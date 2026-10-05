@@ -36,8 +36,8 @@ export const MAX_TYPED_SPEND = 10_000_000;
  * would otherwise pass as above 0 and be stored as a 0 spend that
  * isValidPlanSpend (and so the save) drops.
  */
-export function typedSpendAmount(raw: string): number | null {
-    const amount = parseMoneyInput(raw);
+export function typedSpendAmount(raw: string, currency?: string): number | null {
+    const amount = parseMoneyInput(raw, currency);
     if (!Number.isFinite(amount)) return null;
     const minor = Math.round(amount * 100);
     return minor >= 1 && minor <= MAX_TYPED_SPEND * 100 ? minor / 100 : null;
@@ -47,11 +47,13 @@ export interface TypeSpendSheetProps {
     visible: boolean;
     onClose: () => void;
     currencySymbol: string;
+    /** ISO code of `currencySymbol`; lets a 3-decimal currency (OMR) parse "1,234" correctly. */
+    currencyCode?: string;
     /** `label` is the chip's English label, stored as the spend's merchant. */
     onAdd: (entry: { amount: number; category: StarterCategory; label: string }) => void;
 }
 
-export function TypeSpendSheet({ visible, onClose, currencySymbol, onAdd }: TypeSpendSheetProps) {
+export function TypeSpendSheet({ visible, onClose, currencySymbol, currencyCode, onAdd }: TypeSpendSheetProps) {
     const [amountText, setAmountText] = useState('');
     const [category, setCategory] = useState<StarterCategory>('Food');
     const [focused, setFocused] = useState(false);
@@ -66,7 +68,7 @@ export function TypeSpendSheet({ visible, onClose, currencySymbol, onAdd }: Type
         setRefused(false);
     }, [visible]);
 
-    const amount = typedSpendAmount(amountText);
+    const amount = typedSpendAmount(amountText, currencyCode);
     const bad = amount === null && refused;
     const chosen = STARTER_CATEGORIES.find((c) => c.category === category) ?? STARTER_CATEGORIES[0];
 

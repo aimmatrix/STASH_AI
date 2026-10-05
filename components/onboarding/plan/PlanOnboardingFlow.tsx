@@ -375,11 +375,11 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
 
     const balance = useMemo(() => {
         if (!draft || draft.balanceText.trim() === '') return null;
-        const parsed = parseMoneyInput(draft.balanceText);
+        const parsed = parseMoneyInput(draft.balanceText, draft.currencyCode);
         return Number.isFinite(parsed) ? parsed : null;
     }, [draft]);
 
-    const budget = draft ? parsePlanBudget(draft.budgetText, balance) : null;
+    const budget = draft ? parsePlanBudget(draft.budgetText, balance, draft.currencyCode) : null;
     const protectedAmount = balance !== null && budget !== null ? moneyKeptAside(balance, budget) : 0;
 
     const result = useMemo(() => {
@@ -966,7 +966,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
             ) : null}
 
             {draft.screen === 'budget' && result.kind === 'estimate' && balance !== null && budget !== null ? (
-                <BuildBudgetScreen currencySymbol={draft.currencySymbol} balance={balance} budget={budget}
+                <BuildBudgetScreen currencySymbol={draft.currencySymbol} currencyCode={draft.currencyCode} balance={balance} budget={budget}
                     bills={result.dueCounted} beforeBills={result.beforeBills} days={result.days} endShort={endShort}
                     initialAmounts={draft.categoryBudget} onBack={() => goTo('reveal')} onEditBills={() => goTo('payments')}
                     onAccept={(amounts) => patch({ categoryBudget: amounts,
@@ -1054,6 +1054,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                 visible={sheet === 'addup'}
                 onClose={() => setSheet(null)}
                 currencySymbol={draft.currencySymbol}
+                currencyCode={draft.currencyCode}
                 onUseTotal={(total) => {
                     patch({ balanceText: String(total) });
                     setSheet(null);
@@ -1074,6 +1075,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                 visible={sheet === 'payment'}
                 onClose={() => setSheet(null)}
                 currencySymbol={draft.currencySymbol}
+                currencyCode={draft.currencyCode}
                 today={today}
                 endDate={draft.endDate}
                 endShort={endShort}
@@ -1141,6 +1143,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                 visible={sheet === 'typespend'}
                 onClose={() => setSheet(null)}
                 currencySymbol={draft.currencySymbol}
+                currencyCode={draft.currencyCode}
                 onAdd={({ amount, category, label }) => {
                     patch({
                         spends: mergeSpends(spends, [typedSpend({ amount, category, label, today })], 'append'),

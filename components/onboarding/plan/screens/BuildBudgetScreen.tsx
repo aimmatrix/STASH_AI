@@ -15,6 +15,8 @@ import { planStyles as p } from '../ui/planStyles';
 
 interface Props {
     currencySymbol: string;
+    /** ISO code of `currencySymbol`; lets a 3-decimal currency (OMR) parse "1,234" correctly. */
+    currencyCode?: string;
     balance: number;
     budget: number;
     bills: number;
@@ -29,21 +31,21 @@ interface Props {
 
 const asText = (amounts: StarterAmounts) => Object.fromEntries(Object.entries(amounts).map(([key, value]) => [key, String(value)]));
 
-export function BuildBudgetScreen({ currencySymbol, balance, budget, bills, beforeBills, days, endShort, initialAmounts, onBack, onEditBills, onAccept }: Props) {
+export function BuildBudgetScreen({ currencySymbol, currencyCode, balance, budget, bills, beforeBills, days, endShort, initialAmounts, onBack, onEditBills, onAccept }: Props) {
     const insets = useSafeAreaInsets();
     const [style, setStyle] = useState<BudgetStyle | null>(initialAmounts ? null : 'balanced');
     const [reserveText, setReserveText] = useState(String(moneyKeptAside(balance, budget)));
     const [texts, setTexts] = useState(() => asText(initialAmounts ?? suggestCategoryBudget(budget - bills)));
-    const reserve = reserveText.trim() === '' ? 0 : parseMoneyInput(reserveText);
+    const reserve = reserveText.trim() === '' ? 0 : parseMoneyInput(reserveText, currencyCode);
     const reserveValid = Number.isFinite(reserve) && reserve >= 0 && reserve <= Math.max(0, balance - bills);
-    const amounts = Object.fromEntries(STARTER_CATEGORIES.map(({ category }) => [category, texts[category]?.trim() ? parseMoneyInput(texts[category]) : NaN])) as StarterAmounts;
+    const amounts = Object.fromEntries(STARTER_CATEGORIES.map(({ category }) => [category, texts[category]?.trim() ? parseMoneyInput(texts[category], currencyCode) : NaN])) as StarterAmounts;
     const validAmounts = Object.values(amounts).every(amount => Number.isFinite(amount) && amount >= 0);
     const total = validAmounts ? categoryBudgetTotal(amounts) : 0;
     const spareMinor = Math.round((balance - bills) * 100) - Math.round(total * 100);
     const canAccept = validAmounts && reserveValid && spareMinor >= Math.round(reserve * 100);
 
     const regenerate = (nextStyle: BudgetStyle, raw: string) => {
-        const kept = raw.trim() === '' ? 0 : parseMoneyInput(raw);
+        const kept = raw.trim() === '' ? 0 : parseMoneyInput(raw, currencyCode);
         if (Number.isFinite(kept) && kept >= 0 && kept <= Math.max(0, balance - bills)) {
             setTexts(asText(suggestCategoryBudget(Math.max(0, balance - bills - kept), nextStyle)));
         }

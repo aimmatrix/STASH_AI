@@ -51,8 +51,8 @@ export async function savePlan(
         const { today } = opts;
         // Locale-aware: "1.234,56" is 1234.56, not 1. An unparseable non-empty
         // balance means the draft is corrupt — never flush a guessed wallet.
-        const balance = parseMoneyInput(draft.balanceText);
-        const budget = parsePlanBudget(draft.budgetText, balance);
+        const balance = parseMoneyInput(draft.balanceText, draft.currencyCode);
+        const budget = parsePlanBudget(draft.budgetText, balance, draft.currencyCode);
         if (budget === null) throw new Error('plan_save_failed');
         const protectedAmount = moneyKeptAside(balance, budget);
         const days = daysBetweenIso(today, draft.endDate);

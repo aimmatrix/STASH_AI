@@ -30,11 +30,13 @@ export interface AddUpSheetProps {
     visible: boolean;
     onClose: () => void;
     currencySymbol: string;
+    /** ISO code of `currencySymbol`; lets a 3-decimal currency (OMR) parse "1,234" correctly. */
+    currencyCode?: string;
     /** Writes the total back to Q1 as raw text and closes the sheet. */
     onUseTotal: (total: number) => void;
 }
 
-export function AddUpSheet({ visible, onClose, currencySymbol, onUseTotal }: AddUpSheetProps) {
+export function AddUpSheet({ visible, onClose, currencySymbol, currencyCode, onUseTotal }: AddUpSheetProps) {
     const [rows, setRows] = useState<Row[]>(INITIAL_ROWS);
 
     // Reset the scratch rows every time the sheet is opened.
@@ -43,7 +45,7 @@ export function AddUpSheet({ visible, onClose, currencySymbol, onUseTotal }: Add
     }, [visible]);
 
     const total = rows.reduce((sum, row) => {
-        const parsed = parseMoneyInput(row.value);
+        const parsed = parseMoneyInput(row.value, currencyCode);
         return sum + (Number.isNaN(parsed) ? 0 : parsed);
     }, 0);
 
