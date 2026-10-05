@@ -12,6 +12,7 @@ import {
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { ReferralGrantedModal } from './ReferralGrantedModal';
 import { watchOfferCodeRedemption } from '../../lib/referralOfferRedeem';
+import { useAuth } from '../../context/AuthContext';
 import { useProStatus } from '../../context/ProStatusContext';
 
 function failureMessage(reason: ReferralFailureReason): string {
@@ -30,21 +31,23 @@ function failureMessage(reason: ReferralFailureReason): string {
  * Mount once near the app root — profile.tsx is the deferred surfacing point.
  */
 export function ReferralGrantedHost() {
+    const { user } = useAuth();
     const [grantPayload, setGrantPayload] = useState<ReferralGrantedPayload | null>(null);
     const [grantVisible, setGrantVisible] = useState(false);
     const [failureBanner, setFailureBanner] = useState<string | null>(null);
 
     const showGrant = useCallback((payload: ReferralGrantedPayload) => {
+        if (payload.kind === 'trial' && payload.userId !== user?.id) return;
         setGrantPayload(payload);
         setGrantVisible(true);
-    }, []);
+    }, [user?.id]);
 
     const dismissGrant = useCallback(() => {
         setGrantVisible(false);
         setGrantPayload(null);
     }, []);
 
-    const { openPaywall, refreshProStatus, viewerIsPro } = useProStatus();
+    const { openPaywall, refreshProStatus, viewerIsPro, proStatusLoading } = useProStatus();
     const startTrial = useCallback(() => {
         dismissGrant();
         openPaywall('referral');
@@ -60,12 +63,21 @@ export function ReferralGrantedHost() {
     const refreshRef = useRef(refreshProStatus);
     refreshRef.current = refreshProStatus;
     const offerCodeOpened = useCallback(() => {
+        if (proStatusLoading) return false;
         cancelWatch.current?.();
         cancelWatch.current = null;
         awaitingRedeem.current = true;
         wasProAtOpen.current = viewerIsPro;
-        dismissGrant();
-    }, [dismissGrant, viewerIsPro]);
+        // Keep the invitation available if Apple cancels/rejects redemption.
+        // Only a confirmed trial or an explicit dismiss consumes the action.
+        return true;
+    }, [proStatusLoading, viewerIsPro]);
+
+    const offerCodeFailed = useCallback(() => {
+        awaitingRedeem.current = false;
+        cancelWatch.current?.();
+        cancelWatch.current = null;
+    }, []);
 
     useEffect(() => {
         const sub = AppState.addEventListener('change', (state) => {
@@ -73,14 +85,18 @@ export function ReferralGrantedHost() {
             awaitingRedeem.current = false;
             if (wasProAtOpen.current) { refreshRef.current(); return; }
             cancelWatch.current?.();
-            cancelWatch.current = watchOfferCodeRedemption(() => refreshRef.current());
+            cancelWatch.current = watchOfferCodeRedemption(() => {
+                dismissGrant();
+                refreshRef.current();
+            }, user?.id);
         });
         return () => {
             sub.remove();
+            awaitingRedeem.current = false;
             cancelWatch.current?.();
             cancelWatch.current = null;
         };
-    }, []);
+    }, [dismissGrant, user?.id]);
 
     useEffect(() => {
         let alive = true;
@@ -120,10 +136,12 @@ export function ReferralGrantedHost() {
         <>
             <ReferralGrantedModal
                 visible={grantVisible}
-                payload={grantPayload}
+                payload={grantPayload?.kind === 'trial' && grantPayload.userId !== user?.id ? null : grantPayload}
                 onDismiss={dismissGrant}
                 onStartTrial={startTrial}
                 onOfferCodeOpened={offerCodeOpened}
+                onOfferCodeFailed={offerCodeFailed}
+                offerLoading={proStatusLoading}
             />
             {failureBanner ? (
                 <View style={styles.failureBanner} pointerEvents="none">

@@ -1,0 +1,21 @@
+import fs from 'fs';
+import path from 'path';
+import { getAutoTranslations } from '../constants/i18n/autoStrings';
+import { SUPPORTED_LANGUAGE_CODES } from '../constants/i18n/languages';
+
+const source = fs.readFileSync(path.join(__dirname, '../components/referral/ReferralGrantedModal.tsx'), 'utf8');
+const keys = [...source.matchAll(/translateUiString\((['"])((?:\\.|(?!\1).)*)\1\)/g)].map(m => m[2]);
+// Existing shared offer copy also supplies the Android button and renewal line.
+keys.push('Try Pro free for {days} days', 'Then {price} a year. Cancel anytime.', 'Then {price} a month. Cancel anytime.');
+it('extracts the new referral copy', () => {
+    expect(keys).toContain('View Pro plans');
+    expect(keys).toContain("Thanks for joining with a friend's invite!");
+});
+it.each(SUPPORTED_LANGUAGE_CODES.filter(c => c !== 'en'))('translates referral invitation copy in %s', lang => {
+    const table = getAutoTranslations(lang) ?? {};
+    for (const key of keys) {
+        expect(table[key]?.trim()).toBeTruthy();
+        expect(table[key]).not.toBe(key);
+        for (const token of key.match(/\{[a-z]+\}/g) ?? []) expect(table[key]).toContain(token);
+    }
+});

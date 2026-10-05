@@ -53,7 +53,7 @@ export type ReferralCaptureSource = 'deeplink' | 'typed';
  * read as 'pro'.
  */
 export type ReferralGrantedPayload =
-  | { kind: 'trial'; trialDays: number }
+  | { kind: 'trial'; trialDays: number; userId: string }
   | { kind: 'pro'; proUntil: string; rewardDays: number };
 
 /** Length of the store free trial the referee is invited to (ASC + Play). */
@@ -135,7 +135,9 @@ export async function consumeUnseenReferralGrant(): Promise<ReferralGrantedPaylo
     await AsyncStorage.removeItem(UNSEEN_REFERRAL_GRANTED_KEY);
     const parsed = JSON.parse(raw) as Record<string, unknown> | null;
     if (parsed?.kind === 'trial' && typeof parsed.trialDays === 'number') {
-      return { kind: 'trial', trialDays: parsed.trialDays };
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user || parsed.userId !== user.id) return null;
+      return { kind: 'trial', trialDays: parsed.trialDays, userId: user.id };
     }
     if (typeof parsed?.proUntil === 'string' && typeof parsed.rewardDays === 'number') {
       return { kind: 'pro', proUntil: parsed.proUntil, rewardDays: parsed.rewardDays };
@@ -328,7 +330,7 @@ export async function redeemPendingReferral(): Promise<void> {
       const trialDays = Number(row?.trial_days ?? REFERRAL_TRIAL_DAYS) || REFERRAL_TRIAL_DAYS;
       Analytics.referralRedeemed({ reward_days: 0, referrer_rewarded: false, source });
       setPersonProps({}, { acquisition_source: 'referral' });
-      await emitReferralGranted({ kind: 'trial', trialDays });
+      await emitReferralGranted({ kind: 'trial', trialDays, userId });
       return;
     }
 

@@ -1,5 +1,9 @@
+import { useEffect, useState } from 'react';
+import { loadProOffer } from '../../lib/proOfferLoad';
+import type { ProOffer } from '../../lib/proOfferCopy';
+import { proOfferCopy } from '../../lib/proOfferCopy';
 import { Gift, X } from 'lucide-react-native';
-import { Linking, Platform, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Linking, Platform, StyleSheet, View } from 'react-native';
 import { ScreenOverlay } from '../ScreenOverlay';
 import { Pressable } from '../Pressable';
 import { Text } from '../Text';
@@ -14,7 +18,9 @@ interface Props {
     /** Trial invitation only: open the paywall on the store free trial (Android, or iOS with no offer code). */
     onStartTrial?: () => void;
     /** iOS trial invitation: the App Store redemption sheet was opened. */
-    onOfferCodeOpened?: () => void;
+    onOfferCodeOpened?: () => boolean | void;
+    offerLoading?: boolean;
+    onOfferCodeFailed?: () => void;
 }
 
 function formatProUntil(iso: string): string {
@@ -29,31 +35,63 @@ function formatProUntil(iso: string): string {
     }
 }
 
-export function ReferralGrantedModal({ visible, payload, onDismiss, onStartTrial, onOfferCodeOpened }: Props) {
+export function ReferralGrantedModal({ visible, payload, onDismiss, onStartTrial, onOfferCodeOpened, onOfferCodeFailed, offerLoading = false }: Props) {
+    const [androidOffer, setAndroidOffer] = useState<ProOffer | null>(null);
+    useEffect(() => {
+        setAndroidOffer(null);
+        if (!visible || payload?.kind !== 'trial' || Platform.OS !== 'android') return;
+        let alive = true;
+        // Fresh, account-specific read of the same default package and free
+        // phase as the paywall. Unknown/loading/failed reads promise no trial.
+        void loadProOffer().then(offer => {
+            if (alive) setAndroidOffer(offer);
+        }).catch(() => {});
+        return () => { alive = false; };
+    }, [visible, payload]);
     if (!payload) return null;
 
     // Since 2026-09-28 the referee's reward is the store free trial (card up
     // front, nothing charged until it ends), not server-granted Pro.
     const isTrial = payload.kind === 'trial';
-    const title = payload.kind === 'trial'
+    const androidInvitation = isTrial && Platform.OS === 'android';
+    const androidCopy = proOfferCopy(androidOffer);
+    const title = androidInvitation
+        ? translateUiString("Thanks for joining with a friend's invite!")
+        : payload.kind === 'trial'
         ? translateUiString('Your friend sent you a free week of Pro 🎁')
         : translateUiString("You've unlocked {days} days of Pro 🎉 — until {date}")
             .replace('{days}', String(payload.rewardDays))
             .replace('{date}', formatProUntil(payload.proUntil));
-    const body = payload.kind === 'trial'
+    const body = androidInvitation
+        ? androidOffer?.trialDays
+            ? androidCopy.priceLine
+            : translateUiString('Your friend gets their Pro days once you log your first expense.')
+        : payload.kind === 'trial'
         ? translateUiString("Start your {days}-day free trial. You won't be charged until it ends, and you can cancel any time before then.")
             .replace('{days}', String(payload.trialDays))
         : translateUiString('Your friend gets their Pro days once you log your first expense.');
-    const primaryLabel = isTrial ? translateUiString('Start my free week') : translateUiString('Awesome');
+    const primaryLabel = androidInvitation
+        ? androidOffer?.trialDays ? androidCopy.cta : translateUiString('View Pro plans')
+        : isTrial ? translateUiString('Start my free week') : translateUiString('Awesome');
     // iOS: the free week is an App Store offer code, redeemed in Apple's own
     // sheet. Everywhere else (Android, or no code configured) it is the paywall.
     const redeemUrl = isTrial && referralOfferEnabled(Platform.OS) ? buildOfferCodeRedeemUrl() : null;
-    const onPrimary = redeemUrl
-        ? () => {
-            onOfferCodeOpened?.();
-            Linking.openURL(redeemUrl).catch(() => { onStartTrial?.(); });
-        }
-        : isTrial && onStartTrial ? onStartTrial : onDismiss;
+    const openOfferCode = () => {
+        if (!redeemUrl) return;
+        if (offerLoading || onOfferCodeOpened?.() === false) return;
+        Linking.openURL(redeemUrl).catch(() => {
+            onOfferCodeFailed?.();
+            Alert.alert(
+                translateUiString("Couldn't open the App Store"),
+                translateUiString('Please try again to redeem your free week.'),
+                [
+                    { text: translateUiString('Cancel'), style: 'cancel' },
+                    { text: translateUiString('Try again'), onPress: openOfferCode },
+                ],
+            );
+        });
+    };
+    const onPrimary = redeemUrl ? openOfferCode : isTrial && onStartTrial ? onStartTrial : onDismiss;
 
     return (
         <ScreenOverlay visible={visible} animationType="fade" onRequestClose={onDismiss}>
@@ -79,9 +117,12 @@ export function ReferralGrantedModal({ visible, payload, onDismiss, onStartTrial
                     <Pressable
                         style={styles.primaryBtn}
                         onPress={onPrimary}
+                        disabled={!!redeemUrl && offerLoading}
+                        accessibilityState={{ disabled: !!redeemUrl && offerLoading, busy: !!redeemUrl && offerLoading }}
                         accessibilityRole="button"
                         accessibilityLabel={primaryLabel}
                     >
+                        {!!redeemUrl && offerLoading ? <ActivityIndicator color="#000000" /> : null}
                         <Text style={styles.primaryBtnText}>{primaryLabel}</Text>
                     </Pressable>
                 </View>

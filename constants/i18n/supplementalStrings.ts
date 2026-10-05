@@ -9,6 +9,10 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    "Couldn't open the App Store": "تعذّر فتح App Store",
+    "Please try again to redeem your free week.": "حاول مرة أخرى لاسترداد أسبوعك المجاني.",
+    "Thanks for joining with a friend's invite!": "شكرًا لانضمامك بدعوة من صديق!",
+    "View Pro plans": "عرض خطط Pro",
     // Free tries: Atlas Nearby pin + map-mode pill (app/assistant/[id]) — 2026-09-28
     "1 free try": "تجربة مجانية واحدة",
     "Nearby recommendations, 1 free try": "توصيات قريبة، تجربة مجانية واحدة",
@@ -3305,6 +3309,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "أنت مدين بمبلغ {amount}",
   },
   "de": {
+    "Couldn't open the App Store": "Der App Store konnte nicht geöffnet werden",
+    "Please try again to redeem your free week.": "Versuche es erneut, um deine kostenlose Woche einzulösen.",
+    "Thanks for joining with a friend's invite!": "Danke, dass du über die Einladung eines Freundes dabei bist!",
+    "View Pro plans": "Pro-Tarife ansehen",
     // Free tries: Atlas Nearby pin + map-mode pill (app/assistant/[id]) — 2026-09-28
     "1 free try": "1 Gratis-Versuch",
     "Nearby recommendations, 1 free try": "Empfehlungen in der Nähe, 1 Gratis-Versuch",
@@ -6606,6 +6614,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Du schuldest {amount}",
   },
   "fr": {
+    "Couldn't open the App Store": "Impossible d’ouvrir l’App Store",
+    "Please try again to redeem your free week.": "Réessaie pour profiter de ta semaine gratuite.",
+    "Thanks for joining with a friend's invite!": "Merci de nous avoir rejoints grâce à l’invitation d’un ami !",
+    "View Pro plans": "Voir les offres Pro",
     // Free tries: Atlas Nearby pin + map-mode pill (app/assistant/[id]) — 2026-09-28
     "1 free try": "1 essai gratuit",
     "Nearby recommendations, 1 free try": "Recommandations à proximité, 1 essai gratuit",
@@ -9908,6 +9920,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Tu dois {amount}",
   },
   "es": {
+    "Couldn't open the App Store": "No se pudo abrir el App Store",
+    "Please try again to redeem your free week.": "Inténtalo de nuevo para canjear tu semana gratis.",
+    "Thanks for joining with a friend's invite!": "¡Gracias por unirte con la invitación de un amigo!",
+    "View Pro plans": "Ver planes Pro",
     // Free tries: Atlas Nearby pin + map-mode pill (app/assistant/[id]) — 2026-09-28
     "1 free try": "1 prueba gratis",
     "Nearby recommendations, 1 free try": "Recomendaciones cercanas, 1 prueba gratis",
@@ -13210,6 +13226,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Debes {amount}",
   },
   "it": {
+    "Couldn't open the App Store": "Impossibile aprire l’App Store",
+    "Please try again to redeem your free week.": "Riprova per riscattare la tua settimana gratuita.",
+    "Thanks for joining with a friend's invite!": "Grazie per esserti unito con l’invito di un amico!",
+    "View Pro plans": "Vedi i piani Pro",
     // Free tries: Atlas Nearby pin + map-mode pill (app/assistant/[id]) — 2026-09-28
     "1 free try": "1 prova gratuita",
     "Nearby recommendations, 1 free try": "Consigli nelle vicinanze, 1 prova gratuita",
@@ -16511,6 +16531,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Devi {amount}",
   },
   "nl": {
+    "Couldn't open the App Store": "Kan de App Store niet openen",
+    "Please try again to redeem your free week.": "Probeer het opnieuw om je gratis week te verzilveren.",
+    "Thanks for joining with a friend's invite!": "Bedankt dat je via de uitnodiging van een vriend meedoet!",
+    "View Pro plans": "Bekijk Pro-abonnementen",
     // Free tries: Atlas Nearby pin + map-mode pill (app/assistant/[id]) — 2026-09-28
     "1 free try": "1 keer gratis",
     "Nearby recommendations, 1 free try": "Aanbevelingen in de buurt, 1 keer gratis",
@@ -19813,6 +19837,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You owe {amount}": "Je moet {amount} betalen",
   },
   "tr": {
+    "Couldn't open the App Store": "App Store açılamadı",
+    "Please try again to redeem your free week.": "Ücretsiz haftanı kullanmak için lütfen tekrar dene.",
+    "Thanks for joining with a friend's invite!": "Bir arkadaşının davetiyle katıldığın için teşekkürler!",
+    "View Pro plans": "Pro planlarını gör",
     // Free tries: Atlas Nearby pin + map-mode pill (app/assistant/[id]) — 2026-09-28
     "1 free try": "1 ücretsiz deneme",
     "Nearby recommendations, 1 free try": "Yakındaki öneriler, 1 ücretsiz deneme",
