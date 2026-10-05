@@ -224,6 +224,40 @@ describe('OfferStep, paid first month on the regular monthly', () => {
         expect(Analytics.freeTrialStarted).not.toHaveBeenCalled();
     });
 
+    // A monthly package priced at £6.99 with the £3.99 paid first month (the shared offer() fixture is priced at £3.99).
+    const withRealIntroPackage = () => {
+        const pkg = {
+            product: {
+                identifier: 'stash_ai_pro_monthly', price: 6.99, currencyCode: 'GBP', priceString: '£6.99',
+                introPrice: { price: 3.99, priceString: '£3.99', cycles: 1, periodUnit: 'MONTH', periodNumberOfUnits: 1 },
+            },
+        } as never;
+        load.mockResolvedValue(catalogue({
+            student: null,
+            regular: { ...offer('regular', '£6.99', null), pkg, paidIntro: paid },
+        }));
+    };
+
+    it('logs the first charge: the £3.99 intro, not the regular price, when the store started the paid first month', async () => {
+        withRealIntroPackage();
+        buy.mockResolvedValue({ success: true, isPro: true, isTrial: false, isPaidIntro: true });
+        const { findByText, onFinish } = await renderStep();
+        const start = await findByText('Start for £3.99', N);
+        await act(async () => { fireEvent.press(start); });
+        await waitFor(() => expect(onFinish).toHaveBeenCalled());
+        expect(Analytics.subscriptionStarted).toHaveBeenCalledWith(expect.objectContaining({ price: 3.99, paid_intro: true }));
+    });
+
+    it('logs the regular price when the store did not start it on a paid intro', async () => {
+        withRealIntroPackage();
+        buy.mockResolvedValue({ success: true, isPro: true, isTrial: false, isPaidIntro: false });
+        const { findByText, onFinish } = await renderStep();
+        const start = await findByText('Start for £3.99', N);
+        await act(async () => { fireEvent.press(start); });
+        await waitFor(() => expect(onFinish).toHaveBeenCalled());
+        expect(Analytics.subscriptionStarted).toHaveBeenCalledWith(expect.objectContaining({ price: 6.99, paid_intro: false }));
+    });
+
     it('shows the regular price while the catalogue is still loading, never the intro', async () => {
         load.mockReturnValue(new Promise(() => {}));
         const { queryByText } = await renderStep();
