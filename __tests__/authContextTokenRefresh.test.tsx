@@ -46,6 +46,7 @@ import { posthog } from '../lib/posthog';
 import { isPasswordRecoveryInProgress } from '../lib/recoveryFlow';
 import { cancelAllPendingReviewAsks } from '../lib/reviewMoments';
 import { clearPlanChangedMarkers } from '../lib/planChangedMarker';
+import { clearDashboardCache } from '../lib/dashboardCache';
 
 type TestSession = {
     access_token: string;
@@ -161,6 +162,7 @@ jest.mock('../lib/plan/planHome', () => ({ clearPlanHome: jest.fn(async () => un
 jest.mock('../lib/firstDaysGate', () => ({ recordActiveDay: jest.fn(async () => undefined) }));
 jest.mock('../lib/reviewMoments', () => ({ cancelAllPendingReviewAsks: jest.fn() }));
 jest.mock('../lib/planChangedMarker', () => ({ clearPlanChangedMarkers: jest.fn(async () => undefined) }));
+jest.mock('../lib/dashboardCache', () => ({ clearDashboardCache: jest.fn(async () => undefined) }));
 jest.mock('../lib/notificationPermission', () => ({
     syncNotificationStateToProfile: jest.fn(async () => undefined),
 }));
@@ -584,5 +586,26 @@ describe('AuthContext and the "this device changed the plans at …" markers', (
         await emit('TOKEN_REFRESHED', sessionFor('user-a', 'token-2'));
         await emit('SIGNED_IN', sessionFor('user-a', 'token-3'));
         expect(clearPlanChangedMarkers).not.toHaveBeenCalled();
+    });
+});
+
+describe('AuthContext and the offline Home snapshot', () => {
+    it('clears it when the account signs out (it is the previous account\'s money)', async () => {
+        mockOnboarded['user-a'] = true;
+        await renderSignedIn('user-a');
+        jest.mocked(clearDashboardCache).mockClear();
+
+        await emit('SIGNED_OUT', null);
+        expect(clearDashboardCache).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps it through token refreshes and repeat sign-in events', async () => {
+        mockOnboarded['user-a'] = true;
+        await renderSignedIn('user-a');
+        jest.mocked(clearDashboardCache).mockClear();
+
+        await emit('TOKEN_REFRESHED', sessionFor('user-a', 'token-2'));
+        await emit('SIGNED_IN', sessionFor('user-a', 'token-3'));
+        expect(clearDashboardCache).not.toHaveBeenCalled();
     });
 });

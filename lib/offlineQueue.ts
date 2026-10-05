@@ -23,7 +23,6 @@ import { maybeSweepRoundup } from './roundupSweep';
 import type { TransactionSource } from './transactionSource';
 import { isDuplicateTxnInsertError, txnExternalIdForLocalId } from './txnIdempotency';
 import { knownWalletCurrency, normalizeCurrencyCode, resolveWalletCurrency } from './walletCurrency';
-import { isSameLocalDay } from './localDay';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -97,12 +96,6 @@ export interface ParkedTransaction extends OfflineTransaction {
 
 const QUEUE_KEY = '@stashai_offline_queue';
 const DEAD_LETTER_KEY = '@stashai_offline_dead_letter';
-const CACHE_KEY = '@stashai_dashboard_cache';
-const CACHE_TIMESTAMP_KEY = '@stashai_dashboard_cache_ts';
-
-/** Maximum age of cached dashboard data (4 hours) */
-const CACHE_MAX_AGE_MS = 4 * 60 * 60 * 1000;
-
 /**
  * Transient failures get this many tries before the row is parked. A genuinely
  * offline device never burns an attempt — flushQueue only runs when NetInfo
@@ -695,46 +688,7 @@ export async function flushQueueSafe(
 }
 
 // ─── Dashboard Cache ─────────────────────────────────────────────────────────
-
-/** Save dashboard data to local cache */
-export async function cacheDashboardData(data: any): Promise<void> {
-    try {
-        await AsyncStorage.setItem(CACHE_KEY, JSON.stringify(data));
-        await AsyncStorage.setItem(CACHE_TIMESTAMP_KEY, Date.now().toString());
-    } catch {
-        // Non-critical — silently fail
-    }
-}
-
-/** Load cached dashboard data. Returns null if cache is stale or empty. */
-export async function getCachedDashboardData(): Promise<any | null> {
-    try {
-        const [raw, ts] = await Promise.all([
-            AsyncStorage.getItem(CACHE_KEY),
-            AsyncStorage.getItem(CACHE_TIMESTAMP_KEY),
-        ]);
-
-        if (!raw || !ts) return null;
-
-        const age = Date.now() - Number(ts);
-        if (age > CACHE_MAX_AGE_MS) return null;
-
-        const cached = JSON.parse(raw);
-        // The safe-to-spend figure belongs to one LOCAL day. A snapshot written
-        // yesterday (00:00–04:00 is inside the 4h window) is still good for the
-        // wallet, activity and budgets, but its "left today" is yesterday's:
-        // flag it so the hero says "Allowance unavailable" instead of showing
-        // it as today's number (audit B8c).
-        if (cached && typeof cached === 'object' && !isSameLocalDay(Number(ts), Date.now())) {
-            return { ...cached, heroStale: true };
-        }
-        return cached;
-    } catch {
-        return null;
-    }
-}
-
-/** Clear the dashboard cache */
-export async function clearDashboardCache(): Promise<void> {
-    await AsyncStorage.multiRemove([CACHE_KEY, CACHE_TIMESTAMP_KEY]);
-}
+// Lives in lib/dashboardCache.ts (light, so AuthContext can clear it on sign-out);
+// re-exported here so existing imports keep working. The cache is per OWNER:
+// getCachedDashboardData(userId) only ever returns that user's own snapshot.
+export { cacheDashboardData, clearDashboardCache, getCachedDashboardData } from './dashboardCache';

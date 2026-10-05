@@ -524,11 +524,13 @@ export function useDashboardData() {
             setLoading(false);
             setError(baseDataRef.current ? null : 'Data is taking too long to load. Pull down to refresh.');
             // No usable cache → the snapshot we hold may be yesterday's.
-            void getCachedDashboardData().then(async (cached) => {
+            // The cache is per account: only THIS user's own snapshot comes back (lib/dashboardCache).
+            const guardUserId = currentUserIdRef.current;
+            void getCachedDashboardData(guardUserId).then(async (cached) => {
                 if (fetchSettled || !isCurrent()) return;
-                if (cached && currentUserIdRef.current) {
-                    const restored = await flagIfPlansChangedSince(cached, currentUserIdRef.current);
-                    if (fetchSettled || !isCurrent() || !currentUserIdRef.current) return;
+                if (cached && guardUserId && currentUserIdRef.current === guardUserId) {
+                    const restored = await flagIfPlansChangedSince(cached, guardUserId);
+                    if (fetchSettled || !isCurrent() || currentUserIdRef.current !== guardUserId) return;
                     replaceBaseSnapshot(restored);
                     await applyLatestBaseOverlay();
                     if (!fetchSettled && isCurrent()) setError(null);
@@ -1457,7 +1459,7 @@ export function useDashboardData() {
             // re-apply never double-counts pending rows. isCurrent() drops the
             // reply from a pass that already timed out and was superseded.
             if (currentUserIdRef.current !== user.id || !isCurrent()) return;
-            cacheDashboardData(dashboardPayload).catch(() => {});
+            cacheDashboardData(dashboardPayload, user.id).catch(() => {});
             // What the toast after a logged expense checks before reading the plan state (in memory, per user).
             rememberHomeAllowance({
                 userId: user.id,
@@ -1504,13 +1506,16 @@ export function useDashboardData() {
             if (fetchUserId && currentUserIdRef.current !== fetchUserId) return;
             if (!isCurrent()) return;
             // On network failure, try to load cached data
-            const cached = await getCachedDashboardData();
+            // Only THIS account's own snapshot comes back: the cache records its owner, so a
+            // previous user's dashboard is never restored for the next one on a shared phone.
+            const restoreUserId = currentUserIdRef.current;
+            const cached = await getCachedDashboardData(restoreUserId);
             if (!isCurrent()) return;
-            if (cached && currentUserIdRef.current) {
+            if (cached && restoreUserId && currentUserIdRef.current === restoreUserId) {
                 // A plan saved on this device after the cache was computed makes it stale for the
                 // allowance: apply it heroStale instead of as current (see flagIfPlansChangedSince).
-                const restored = await flagIfPlansChangedSince(cached, currentUserIdRef.current);
-                if (!isCurrent() || !currentUserIdRef.current) return;
+                const restored = await flagIfPlansChangedSince(cached, restoreUserId);
+                if (!isCurrent() || currentUserIdRef.current !== restoreUserId) return;
                 replaceBaseSnapshot(restored);
                 await applyLatestBaseOverlay();
                 setError(null);

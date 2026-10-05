@@ -27,26 +27,26 @@ afterEach(() => jest.useRealTimers());
 describe('getCachedDashboardData across local midnight', () => {
     it('same day: served as-is, no flag', async () => {
         jest.useFakeTimers({ now: new Date(2026, 8, 9, 20, 0, 0) });
-        await cacheDashboardData({ safeToSpend: 12, walletBalance: 100 });
+        await cacheDashboardData({ safeToSpend: 12, walletBalance: 100 }, 'u1');
         jest.setSystemTime(new Date(2026, 8, 9, 22, 30, 0));
-        const cached = await getCachedDashboardData();
+        const cached = await getCachedDashboardData('u1');
         expect(cached).toEqual({ safeToSpend: 12, walletBalance: 100 });
         expect(cached.heroStale).toBeUndefined();
     });
 
     it('written yesterday, still inside the 4h window: served WITH heroStale so the hero says unavailable', async () => {
         jest.useFakeTimers({ now: new Date(2026, 8, 9, 23, 30, 0) });
-        await cacheDashboardData({ safeToSpend: 12, walletBalance: 100 });
+        await cacheDashboardData({ safeToSpend: 12, walletBalance: 100 }, 'u1');
         jest.setSystemTime(new Date(2026, 8, 10, 1, 0, 0));
-        const cached = await getCachedDashboardData();
+        const cached = await getCachedDashboardData('u1');
         expect(cached).toMatchObject({ safeToSpend: 12, walletBalance: 100, heroStale: true });
     });
 
     it('older than 4 hours is still dropped outright', async () => {
         jest.useFakeTimers({ now: new Date(2026, 8, 9, 12, 0, 0) });
-        await cacheDashboardData({ safeToSpend: 12 });
+        await cacheDashboardData({ safeToSpend: 12 }, 'u1');
         jest.setSystemTime(new Date(2026, 8, 9, 17, 0, 0));
-        expect(await getCachedDashboardData()).toBeNull();
+        expect(await getCachedDashboardData('u1')).toBeNull();
     });
 });
 

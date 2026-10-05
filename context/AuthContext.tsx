@@ -17,6 +17,7 @@ import { touchLastActive } from '../lib/lastActive';
 import { recordActiveDay } from '../lib/firstDaysGate';
 import { cancelAllPendingReviewAsks } from '../lib/reviewMoments';
 import { clearPlanChangedMarkers } from '../lib/planChangedMarker';
+import { clearDashboardCache } from '../lib/dashboardCache';
 import { syncNotificationStateToProfile } from '../lib/notificationPermission';
 import { posthog } from '../lib/posthog';
 import { registerDeviceMarket } from '../lib/analyticsTraits';
@@ -500,6 +501,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                     // The "this device changed the plans at …" markers are per user and
                     // must not outlive the sign-out (lib/planChangedMarker).
                     void clearPlanChangedMarkers();
+                    void clearDashboardCache(); // the offline Home snapshot is the previous account's money
                     try {
                         // A review ask scheduled for the account that just left
                         // (10th expense, split paid back) must not show its sheet
