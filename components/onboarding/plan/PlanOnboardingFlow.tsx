@@ -216,6 +216,9 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
 
     const finished = useRef(false);
     const [draft, setDraft] = useState<PlanDraft | null>(null);
+    /** The draft as last drawn, for handlers that outlive the render that created them. */
+    const draftRef = useRef<PlanDraft | null>(null);
+    draftRef.current = draft;
     const [today, setToday] = useState(() => todayIso());
 
     useEffect(() => {
@@ -954,7 +957,17 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
         void runSave(userId);
     }, [draft, userId, isAnonymous, runSave]);
 
-    const handleBeforeAuth = useCallback(async () => {
+    const handleBeforeAuth = useCallback(async (outcome?: { creatorCode: string }) => {
+        // The save screen has just sorted the code field (a website or referral code is
+        // cleared) and calls this before React has re-rendered with it, so this closure
+        // and the draft it holds still carry the code. Take the field from the outcome
+        // and the rest from the latest draft, put both in state, and persist the result
+        // in ONE awaited write before sign-in opens: a flow remounted by that sign-in
+        // resumes with the code gone, never reading an already-captured code as a
+        // creator offer that blocks the automatic save.
+        const latest = draftRef.current;
+        const draft = latest && outcome ? { ...latest, creatorCode: outcome.creatorCode } : latest;
+        if (outcome) patch({ creatorCode: outcome.creatorCode });
         // Persist before opening external auth; a fast background/kill must not
         // outrun the debounced draft write.
         if (draft) await writePlanDraft({ ...draft, screen: 'save', autoSaveOnSignIn: true });
@@ -967,7 +980,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
             const { error } = await supabase.auth.signOut({ scope: 'local' });
             if (error) throw error;
         }
-    }, [isAnonymous, draft, patch]);
+    }, [isAnonymous, patch]);
 
     /* ------------------------------------------------------------ rendering */
 
