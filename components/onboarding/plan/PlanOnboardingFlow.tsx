@@ -628,23 +628,26 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     // Idle = no sheet open and nothing typed yet. A late-arriving audit must not
     // replace a sheet the student opened, or pile onto rows they are entering.
     const offerIdle = sheet === null && (draft?.payments.length ?? 0) === 0;
-    useEffect(() => {
-        if (!webAudit || offerScreen !== 'payments' || webAuditOffered.current || !offerIdle) return;
-        webAuditOffered.current = true;
+
+    /** The audit's regular payments as an ordinary statement review (null = nothing to offer). */
+    const auditOffer = useMemo(() => {
+        if (!webAudit) return null;
         const audit = webAudit.payload;
-        // A statement already read (a resumed draft) is not replaced unasked.
-        if (offerHasStatement) return;
         // Amounts are in the audit's currency; never show them under another
         // symbol. An audit that names no currency is GBP (the website only ever
         // saves GBP), and a plan with none reads as GBP too, so a missing
         // currency can never pass for "the plan's".
-        if (webAuditCurrencyMismatch(audit, offerCurrency)) return;
+        if (webAuditCurrencyMismatch(audit, offerCurrency)) return null;
         const offered = statementScanResultFromResponse(responseFromWebAuditPayload(audit), {
             today,
             endDate: offerEndDate,
             fileName: WEB_AUDIT_SOURCE_NAME,
         });
-        if (offered.found.length === 0) return;
+        return offered.found.length > 0 ? offered : null;
+    }, [webAudit, offerCurrency, offerEndDate, today]);
+
+    /** Open the statement review sheet on the audit's rows (the only thing that writes them). */
+    const openAuditReview = useCallback((offered: StatementScanResult) => {
         setScanResult(offered);
         setScanSelectedIds(offered.found.filter((row) => row.selected).map((row) => row.id));
         setUseClosingBalance(false);
@@ -653,8 +656,29 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
         setScanFromWebAudit(true);
         setScanPhase('review');
         setSheet('scan');
+    }, []);
+
+    // Questions: the moment is "Add rent or bills" (the payments step). The sheet
+    // opens by itself, once.
+    useEffect(() => {
+        if (!webAudit || offerScreen !== 'payments' || webAuditOffered.current || !offerIdle) return;
+        webAuditOffered.current = true;
+        // A statement already read (a resumed draft) is not replaced unasked.
+        if (offerHasStatement) return;
+        if (!auditOffer) return;
+        openAuditReview(auditOffer);
         try { Analytics.webAudit({ stage: 'prefill_offered' }); } catch { /* best-effort */ }
-    }, [webAudit, offerScreen, offerIdle, offerEndDate, offerCurrency, offerHasStatement, today]);
+    }, [webAudit, offerScreen, offerIdle, offerHasStatement, auditOffer, openAuditReview]);
+
+    // Swipe: there is no payments step, so the plan screen carries the same offer as
+    // one quiet row. Pressing it opens the same review; nothing is added before that,
+    // and the row is only a button, never a sheet that opens over the plan.
+    const swipeAuditShown = swipeV3 && offerScreen === 'reveal' && !!auditOffer;
+    useEffect(() => {
+        if (!swipeAuditShown || webAuditOffered.current) return;
+        webAuditOffered.current = true;
+        try { Analytics.webAudit({ stage: 'prefill_offered' }); } catch { /* best-effort */ }
+    }, [swipeAuditShown]);
 
     /* ---------------------------------------------------------- swipe path */
 
@@ -1042,6 +1066,11 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                 onPick={endDate => patch({ endDate, dateMode: 'date' })} onBack={() => goTo('money')}
                 onMake={() => patch({ swipeStartDate: today, paymentsMode: 'added', screen: 'reveal', swipeAnswers: draft.swipeAnswers })} />}
             {swipeV3 && draft.screen === 'reveal' && <SwipePlanScreen draft={draft} today={today} result={result}
+                moneyCheck={auditOffer ? {
+                    found: auditOffer.found.length,
+                    added: draft.statement?.fileName === WEB_AUDIT_SOURCE_NAME ? draft.statement.addedCount : null,
+                    onReview: () => openAuditReview(auditOffer),
+                } : undefined}
                 onTune={(id, amount) => patch({ swipeAnswers: { ...draft.swipeAnswers, [id]: { yes: true, amount } } })}
                 onBack={() => goTo('date')} onSave={() => { if (!habitRows(draft, today).some(row => row.unit === null)) goTo('save'); }} />}
 
