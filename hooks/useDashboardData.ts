@@ -21,6 +21,7 @@ import {
     type OfflineOverlayServerTxn,
 } from '../lib/offlineOverlay';
 import { cacheDashboardData, getCachedDashboardData, getQueue } from '../lib/offlineQueue';
+import { rememberHomeAllowance } from '../lib/homeAllowanceMemo';
 import { getUpcomingSubscriptionTotal } from '../lib/subscriptionDetector';
 import { supabase } from '../lib/supabase';
 import { orderByTransactionDate } from '../lib/activityFilter';
@@ -1437,6 +1438,15 @@ export function useDashboardData() {
             // reply from a pass that already timed out and was superseded.
             if (currentUserIdRef.current !== user.id || !isCurrent()) return;
             cacheDashboardData(dashboardPayload).catch(() => {});
+            // What the toast after a logged expense checks before reading the plan state (in memory, per user).
+            rememberHomeAllowance({
+                userId: user.id,
+                startedAt: now.getTime(),
+                dailyAllowance,
+                todaySpending,
+                currencySymbol,
+                isStretchMode: !!isStretchMode,
+            });
             const serverTxns: OfflineOverlayServerTxn[] = allTransactions.map((t: any) => ({
                 id: t.id,
                 amount: t.amount,
