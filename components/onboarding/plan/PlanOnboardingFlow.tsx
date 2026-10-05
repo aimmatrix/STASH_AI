@@ -671,7 +671,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     const addScannedSpends = useCallback(() => {
         if (!draft) return;
         patch({
-            spends: mergeSpends(draft.spends ?? [], scannedToSpends(spendRows, spendIncluded, today), 'replace_scanned'),
+            spends: mergeSpends(draft.spends ?? [], scannedToSpends(spendRows, spendIncluded, today, draft.currencyCode), 'replace_scanned'),
             pendingSpendRows: undefined,
         });
         setSpendMessage(null);
@@ -826,7 +826,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
 
     // The reveal's lines around the daily number. D1 = A: the balance was typed
     // after today's spending, so what they spent is shown, never subtracted.
-    const spent = spendSummary(spends, today);
+    const spent = spendSummary(spends, today, draft.currencyCode);
     const spentLabel = spent
         ? tf(spent.label === 'today' ? 'You spent {amount} today' : 'You spent {amount} since yesterday', {
             '{amount}': formatMoney(spent.total, draft.currencySymbol),
@@ -901,6 +901,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
             {draft.screen === 'spend' ? (
                 <SpendTodayScreen
                     currencySymbol={draft.currencySymbol}
+                    currencyCode={draft.currencyCode}
                     languageCode={draft.languageCode}
                     today={today}
                     spends={spends}
@@ -1146,7 +1147,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                 currencyCode={draft.currencyCode}
                 onAdd={({ amount, category, label }) => {
                     patch({
-                        spends: mergeSpends(spends, [typedSpend({ amount, category, label, today })], 'append'),
+                        spends: mergeSpends(spends, [typedSpend({ amount, category, label, today, currency: draft.currencyCode })], 'append'),
                     });
                     try { Analytics.onboardingSpendTyped(); } catch { /* best-effort */ }
                     setSpendMessage(null);

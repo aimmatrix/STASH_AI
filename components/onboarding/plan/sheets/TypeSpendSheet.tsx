@@ -19,6 +19,7 @@ import { StyleSheet, View } from 'react-native';
 import { moneyFont, text as textToken } from '../../../../constants/designTokens';
 import { STARTER_CATEGORIES, type StarterCategory } from '../../../../lib/plan/planBudgetBuilder';
 import { parseMoneyInput } from '../../../../lib/parseMoneyInput';
+import { spendMinorFactor } from '../../../../lib/plan/planSpend';
 import { Text } from '../../../Text';
 import { TextInput } from '../../../TextInput';
 import { Chip } from '../ui/Chip';
@@ -31,16 +32,18 @@ import { planStyles as p } from '../ui/planStyles';
 export const MAX_TYPED_SPEND = 10_000_000;
 
 /**
- * A typed amount the plan will accept, rounded to the penny the way typedSpend
- * stores it: at least 0.01 and at most 10,000,000 AFTER rounding. "0.004"
- * would otherwise pass as above 0 and be stored as a 0 spend that
- * isValidPlanSpend (and so the save) drops.
+ * A typed amount the plan will accept, rounded to the currency's minor unit the way
+ * typedSpend stores it (the penny; the baisa for OMR): at least one minor unit and at most
+ * 10,000,000 AFTER rounding. "0.004" would otherwise pass as above 0 and be stored as a 0
+ * spend that isValidPlanSpend (and so the save) drops. With no currency, or a 2-decimal
+ * one, this is exactly the penny rule it always was.
  */
 export function typedSpendAmount(raw: string, currency?: string): number | null {
     const amount = parseMoneyInput(raw, currency);
     if (!Number.isFinite(amount)) return null;
-    const minor = Math.round(amount * 100);
-    return minor >= 1 && minor <= MAX_TYPED_SPEND * 100 ? minor / 100 : null;
+    const factor = spendMinorFactor(currency);
+    const minor = Math.round(amount * factor);
+    return minor >= 1 && minor <= MAX_TYPED_SPEND * factor ? minor / factor : null;
 }
 
 export interface TypeSpendSheetProps {
