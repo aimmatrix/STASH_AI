@@ -36,6 +36,11 @@ export function ReferralGrantedHost() {
     const [grantPayload, setGrantPayload] = useState<ReferralGrantedPayload | null>(null);
     const [grantVisible, setGrantVisible] = useState(false);
     const [redemptionEnded, setRedemptionEnded] = useState(false);
+    // True from the moment the App Store redemption sheet is opened until it is
+    // resolved. A Pro status that turns true inside this window is the free week
+    // THIS invitation just started (the card is about to close with it), not an
+    // account that was already Pro.
+    const [redeemInFlight, setRedeemInFlight] = useState(false);
     const [failureBanner, setFailureBanner] = useState<string | null>(null);
 
     const showGrant = useCallback((payload: ReferralGrantedPayload) => {
@@ -49,6 +54,7 @@ export function ReferralGrantedHost() {
     const dismissGrant = useCallback(() => {
         setGrantVisible(false);
         setGrantPayload(null);
+        setRedeemInFlight(false);
     }, []);
 
     const { openPaywall, refreshProStatus, viewerIsPro, proStatusLoading } = useProStatus();
@@ -75,6 +81,7 @@ export function ReferralGrantedHost() {
         cancelWatch.current?.();
         cancelWatch.current = null;
         awaitingRedeem.current = true;
+        setRedeemInFlight(true);
         wasProAtOpen.current = viewerIsPro;
         // Keep the invitation available if Apple cancels/rejects redemption.
         // Only a confirmed trial or an explicit dismiss consumes the action.
@@ -84,6 +91,7 @@ export function ReferralGrantedHost() {
     const offerCodeFailed = useCallback(() => {
         if (user?.id) void clearPendingRedemption(user.id);
         awaitingRedeem.current = false;
+        setRedeemInFlight(false);
         cancelWatch.current?.();
         cancelWatch.current = null;
     }, [user?.id]);
@@ -104,6 +112,7 @@ export function ReferralGrantedHost() {
             }, user?.id, () => {
                 // Keep the ten-minute flag for a cold retry if receipt sync was slow/offline.
                 setRedemptionEnded(true);
+                setRedeemInFlight(false);
                 refreshRef.current();
             });
         });
@@ -166,6 +175,7 @@ export function ReferralGrantedHost() {
                 onOfferCodeFailed={offerCodeFailed}
                 offerLoading={proStatusLoading}
                 redemptionEnded={redemptionEnded}
+                viewerIsPro={!proStatusLoading && viewerIsPro && !redeemInFlight}
             />
             {failureBanner ? (
                 <View style={styles.failureBanner} pointerEvents="none">

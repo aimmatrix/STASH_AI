@@ -129,3 +129,48 @@ describe('ReferralGrantedModal trial primary action', () => {
         alert.mockRestore();
     });
 });
+
+describe('ReferralGrantedModal for a viewer who already has Pro', () => {
+    let open: jest.SpyInstance;
+    beforeEach(() => { offering.mockReset(); offering.mockResolvedValue(null); open = jest.spyOn(Linking, 'openURL').mockResolvedValue(true as never); });
+    afterEach(() => open.mockRestore());
+
+    it('iOS gets a plain thank-you: no free-week promise, no offer code, no paywall', async () => {
+        setPlatform('ios');
+        const onDismiss = jest.fn();
+        const onStartTrial = jest.fn();
+        const onOfferCodeOpened = jest.fn();
+        const screen = render(
+            <ReferralGrantedModal visible viewerIsPro payload={trial} onDismiss={onDismiss} onStartTrial={onStartTrial} onOfferCodeOpened={onOfferCodeOpened} />,
+        );
+        expect(screen.getByText("Thanks for joining with a friend's invite!")).toBeTruthy();
+        expect(screen.queryByText(/free week|free trial|Try Pro free|Start my free week|View Pro plans/)).toBeNull();
+        fireEvent.press(screen.getByText('Awesome'));
+        expect(onDismiss).toHaveBeenCalledTimes(1);
+        expect(onStartTrial).not.toHaveBeenCalled();
+        expect(onOfferCodeOpened).not.toHaveBeenCalled();
+        expect(open).not.toHaveBeenCalled();
+    });
+
+    it('Android gets the same thank-you and never reads the store offer', async () => {
+        setPlatform('android');
+        offering.mockResolvedValue({ availablePackages: [pkg('ANNUAL', 7)] });
+        const onDismiss = jest.fn();
+        const onStartTrial = jest.fn();
+        const screen = render(<ReferralGrantedModal visible viewerIsPro payload={trial} onDismiss={onDismiss} onStartTrial={onStartTrial} />);
+        expect(screen.getByText("Thanks for joining with a friend's invite!")).toBeTruthy();
+        expect(screen.queryByText(/Try Pro free|View Pro plans|free week/)).toBeNull();
+        fireEvent.press(screen.getByText('Awesome'));
+        expect(onDismiss).toHaveBeenCalledTimes(1);
+        expect(onStartTrial).not.toHaveBeenCalled();
+        expect(offering).not.toHaveBeenCalled();
+    });
+
+    it('a viewer without Pro still gets the unchanged free-week invitation', async () => {
+        setPlatform('ios');
+        const screen = render(<ReferralGrantedModal visible viewerIsPro={false} payload={trial} onDismiss={jest.fn()} />);
+        expect(screen.getByText('Your friend sent you a free week of Pro 🎁')).toBeTruthy();
+        expect(screen.getByText('Start my free week')).toBeTruthy();
+        expect(screen.queryByText('Awesome')).toBeNull();
+    });
+});

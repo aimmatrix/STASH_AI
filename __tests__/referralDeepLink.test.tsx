@@ -93,7 +93,7 @@ it('keeps the invitation retryable after an opened Apple sheet returns without a
     open.mockRestore(); listener.mockRestore();
 });
 
-it('waits for the Pro baseline and never celebrates an existing trial after cancellation', async () => {
+it('waits for the Pro baseline: a viewer who then loads as Pro gets a plain thank-you and nothing is redeemed', async () => {
     platform('ios');
     mockProLoading = true;
     const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(true as never);
@@ -107,8 +107,13 @@ it('waits for the Pro baseline and never celebrates an existing trial after canc
     expect(open).not.toHaveBeenCalled();
     mockProLoading = false; mockIsPro = true;
     screen.rerender(<AddFriendScreen />);
-    await act(async () => { fireEvent.press(screen.getByText('Start my free week')); });
-    expect(open).toHaveBeenCalledTimes(1);
+    // Already Pro once loaded: the App Store free-week code is for new subscribers only,
+    // so the card says thanks and offers no redemption (and never a paywall).
+    expect(screen.queryByText(/free week|Start my free week/)).toBeNull();
+    expect(screen.getByText("Thanks for joining with a friend's invite!")).toBeTruthy();
+    fireEvent.press(screen.getByText('Awesome'));
+    expect(open).not.toHaveBeenCalled();
+    expect(mockOpenPaywall).not.toHaveBeenCalled();
     act(() => appState('active'));
     expect(watchOfferCodeRedemption).not.toHaveBeenCalled();
     open.mockRestore(); listener.mockRestore();
