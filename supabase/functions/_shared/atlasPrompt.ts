@@ -100,8 +100,10 @@ export interface AtlasTurnInput {
     /** profiles.solon_character; 'solon' when the turn never asked. */
     solonCharacter: SolonCharacter;
     /**
-     * The swearing TEST switch (owner request 2026-09-30): gemini-proxy sets it
-     * true only for an auth user id on the SOLON_ROAST_SWEAR_USER_IDS allowlist.
+     * The opt-in swearing switch: gemini-proxy sets it true only when the
+     * caller's own profile holds solon_swearing_confirmed_at ("Let Solon swear",
+     * confirmed 18+) or their auth id is on the SOLON_ROAST_SWEAR_USER_IDS test
+     * allowlist (roastSwearingFor).
      * The Solon builder ANDs it with the roast tone, so it is ignored on every
      * other tone, and absent / false (the default, for every real user) yields the
      * exact roast prompt that has always been built. Pure data: the builders

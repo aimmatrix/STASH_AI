@@ -118,6 +118,7 @@ import { RoastHeatSheet } from '../../components/RoastHeatSheet';
 import { SolonCharacterPickerSheet } from '../../components/SolonCharacterPicker';
 import { ShareSolonSheet, type SolonShareTarget } from '../../components/share/ShareCardSolon';
 import { useCoachIntensity } from '../../hooks/useCoachIntensity';
+import { useSolonSwearing } from '../../hooks/useSolonSwearing';
 import { useSolonCharacter } from '../../hooks/useSolonCharacter';
 import { COACH_INTENSITY_META } from '../../lib/coachIntensity';
 import {
@@ -737,6 +738,7 @@ export default function Chat() {
     // below; only 'roast' (Roast me) gets a 🔥 on the header chip — a legacy
     // stored 'direct' is blunt but never insulting, so it gets none.
     const { level: coachLevel, setLevel: setCoachLevel } = useCoachIntensity(user?.id);
+    const { on: solonSwearing, saving: solonSwearingSaving, setOn: setSolonSwearing } = useSolonSwearing(user?.id);
     // The roast sheet is presentational, so it edits this pending copy and the
     // commit happens on confirm — a dismissed sheet must change nothing.
     const [pendingCharacter, setPendingCharacter] = useState<SolonCharacter>(solonCharacter);
@@ -5205,6 +5207,9 @@ export default function Chat() {
                 onSelect={(next) => { void setSolonCharacter(next, 'chat'); }}
                 style={coachLevel}
                 onStyleChange={(level) => { void setCoachLevel(level, 'chat'); }}
+                swearing={solonSwearing}
+                swearingSaving={solonSwearingSaving}
+                onSwearingChange={(on) => { void setSolonSwearing(on); }}
                 onDismiss={() => setCharacterSheetVisible(false)}
             />
 

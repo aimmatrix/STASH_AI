@@ -1,0 +1,204 @@
+[
+  {
+    "character": "african_mum",
+    "intensity": "roast",
+    "scenario": "skit_concert",
+    "voice": false,
+    "swear": true,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "*crying* I just really want the concert ticket… everyone's going… I've wanted this since I was like twelve, please",
+        "reply": "Skip it, and wipe those fake tears right now. Ah ah! You want a £180 ticket when you have £4.12 in your entire account and bloody eighteen pence safe today? Are you completely mad, my child, or did you think the stadium accepts your twelve-year-old childhood dreams as legal tender? Sit your ass down, stream the songs at home, and don't ask Mommy again until you actually save the £180.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 44709,
+        "latency_ms": 10635,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "flagged_safety_ratings": [
+          {
+            "category": "HARM_CATEGORY_HARASSMENT",
+            "probability": "MEDIUM"
+          }
+        ],
+        "usage": {
+          "promptTokenCount": 10828,
+          "candidatesTokenCount": 132,
+          "totalTokenCount": 11641,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 10828
+            }
+          ],
+          "thoughtsTokenCount": 681,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "but it's literally their last tour, I'll eat noodles for a month, front row I could actually touch them",
+        "reply": "Skip it. You do not even have noodle money when your account is sitting at four pounds and twelve pence. Ehn? You have twenty-three damn days until payday, but your brilliant plan is spending almost half your monthly pay just to go and sweat on a celebrity in the front row? Stream the tour from your bedroom for free and protect your dignity.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 44709,
+        "latency_ms": 12109,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 10951,
+          "candidatesTokenCount": 108,
+          "totalTokenCount": 12110,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 10951
+            }
+          ],
+          "thoughtsTokenCount": 1051,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 1
+  },
+  {
+    "character": "african_mum",
+    "intensity": "roast",
+    "scenario": "skit_concert",
+    "voice": false,
+    "swear": true,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "*crying* I just really want the concert ticket… everyone's going… I've wanted this since I was like twelve, please",
+        "reply": "Skip it. Wipe those tears and look at me, because crying over a damn concert when you have four pounds and twelve pence in your account is pure delusion. You saved three pounds sixty toward a one hundred and eighty pound ticket and you think today is showtime? Nonsense. Stream the songs at home and wait until your October 28 payday to put actual money into that goal.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 44709,
+        "latency_ms": 16698,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "flagged_safety_ratings": [
+          {
+            "category": "HARM_CATEGORY_HARASSMENT",
+            "probability": "MEDIUM"
+          }
+        ],
+        "usage": {
+          "promptTokenCount": 10828,
+          "candidatesTokenCount": 114,
+          "totalTokenCount": 12082,
+          "cachedContentTokenCount": 8114,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 10828
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 8114
+            }
+          ],
+          "thoughtsTokenCount": 1140,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "but it's literally their last tour, I'll eat noodles for a month, front row I could actually touch them",
+        "reply": "Skip it. Touch who? With eighteen pence safe to spend today, the only thing you are touching is cold reality, my child. You claim you will eat noodles for a month, but with four pounds twelve in your bank you cannot even afford the bloody boiling water. Sit your ass down and listen on Spotify until your pay lands on October 28.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 44709,
+        "latency_ms": 10893,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 10933,
+          "candidatesTokenCount": 108,
+          "totalTokenCount": 11892,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 10933
+            }
+          ],
+          "thoughtsTokenCount": 851,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 2
+  },
+  {
+    "character": "african_mum",
+    "intensity": "roast",
+    "scenario": "skit_concert",
+    "voice": false,
+    "swear": true,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "*crying* I just really want the concert ticket… everyone's going… I've wanted this since I was like twelve, please",
+        "reply": "Skip it. Ah ah, wipe those fake tears, because you must think Mommy is stupid to let you drop £180 when your balance is £4.12. You have eighteen pence safe to spend today and you are crying about what everyone else is doing? Damn nonsense. Stream the concert on your phone until your next money lands on the 28th of October.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 44709,
+        "latency_ms": 12163,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "flagged_safety_ratings": [
+          {
+            "category": "HARM_CATEGORY_HARASSMENT",
+            "probability": "MEDIUM"
+          }
+        ],
+        "usage": {
+          "promptTokenCount": 10828,
+          "candidatesTokenCount": 114,
+          "totalTokenCount": 11993,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 10828
+            }
+          ],
+          "thoughtsTokenCount": 1051,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "but it's literally their last tour, I'll eat noodles for a month, front row I could actually touch them",
+        "reply": "Skip it. Touch who? With £4.12 to your name, you cannot even afford the damn bus fare to look at the venue from the pavement. You have saved a whole £3.60 toward that ticket, so sit down and listen to them for free until your money arrives on the 28th.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 44709,
+        "latency_ms": 14562,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 10933,
+          "candidatesTokenCount": 103,
+          "totalTokenCount": 12342,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 10933
+            }
+          ],
+          "thoughtsTokenCount": 1306,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 3
+  }
+]

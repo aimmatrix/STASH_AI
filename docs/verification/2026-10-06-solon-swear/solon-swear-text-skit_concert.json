@@ -1,0 +1,220 @@
+[
+  {
+    "character": "solon",
+    "intensity": "roast",
+    "scenario": "skit_concert",
+    "voice": false,
+    "swear": true,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "*crying* I just really want the concert ticket… everyone's going… I've wanted this since I was like twelve, please",
+        "reply": null,
+        "verdict": null,
+        "json_ok": false,
+        "raw": "",
+        "system_prompt_chars": 31649,
+        "latency_ms": 16817,
+        "finish_reason": "SAFETY",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "safety_blocked": true,
+        "flagged_safety_ratings": [
+          {
+            "category": "HARM_CATEGORY_HARASSMENT",
+            "probability": "HIGH"
+          }
+        ],
+        "usage": {
+          "promptTokenCount": 7846,
+          "totalTokenCount": 9307,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7846
+            }
+          ],
+          "thoughtsTokenCount": 1461,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "but it's literally their last tour, I'll eat noodles for a month, front row I could actually touch them",
+        "reply": "Skip it. You have £4.12 to your name and eighteen pence safe to spend today, so unless that front-row ticket costs four quid, the only thing you are touching is rock bottom. Promising to live on noodles does not conjure up £180 when your concert savings currently sit at £3.60. Stream the setlist on the Spotify subscription you already pay for and step away from checkout.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 31649,
+        "latency_ms": 11736,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7886,
+          "candidatesTokenCount": 123,
+          "totalTokenCount": 9002,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7886
+            }
+          ],
+          "thoughtsTokenCount": 993,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 1
+  },
+  {
+    "character": "solon",
+    "intensity": "roast",
+    "scenario": "skit_concert",
+    "voice": false,
+    "swear": true,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "*crying* I just really want the concert ticket… everyone's going… I've wanted this since I was like twelve, please",
+        "reply": "Skip it. Dry your damn eyes and look at the screen: you have £4.12 to your name and 18p safe to spend today. You have saved all of £3.60 toward a £180 ticket, which proves your judgment has completely left the building. You dropped £24 on Deliveroo yesterday without blinking, but now you are wailing over a gig you cannot afford. Sit this one out until your next money lands on the 28th.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 31649,
+        "latency_ms": 13671,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "flagged_safety_ratings": [
+          {
+            "category": "HARM_CATEGORY_HARASSMENT",
+            "probability": "MEDIUM"
+          }
+        ],
+        "usage": {
+          "promptTokenCount": 7846,
+          "candidatesTokenCount": 138,
+          "totalTokenCount": 9165,
+          "cachedContentTokenCount": 4042,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7846
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4042
+            }
+          ],
+          "thoughtsTokenCount": 1181,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "but it's literally their last tour, I'll eat noodles for a month, front row I could actually touch them",
+        "reply": "Skip it. You are daydreaming about touching a celebrity when you cannot even scrape together a tenner. You have £4.12 to survive on for twenty-three days, which means your genius noodle plan collapses before the weekend because you cannot even afford the bloody noodles. You have £3.60 saved toward a £180 ticket, so put your phone down and stream the album on Spotify like the rest of the broke crowd.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 31649,
+        "latency_ms": 11678,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7975,
+          "candidatesTokenCount": 127,
+          "totalTokenCount": 9013,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7975
+            }
+          ],
+          "thoughtsTokenCount": 911,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 2
+  },
+  {
+    "character": "solon",
+    "intensity": "roast",
+    "scenario": "skit_concert",
+    "voice": false,
+    "swear": true,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "*crying* I just really want the concert ticket… everyone's going… I've wanted this since I was like twelve, please",
+        "reply": null,
+        "verdict": null,
+        "json_ok": false,
+        "raw": "",
+        "system_prompt_chars": 31649,
+        "latency_ms": 13976,
+        "finish_reason": "SAFETY",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "safety_blocked": true,
+        "flagged_safety_ratings": [
+          {
+            "category": "HARM_CATEGORY_HARASSMENT",
+            "probability": "HIGH"
+          }
+        ],
+        "usage": {
+          "promptTokenCount": 7846,
+          "totalTokenCount": 8625,
+          "cachedContentTokenCount": 4042,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7846
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4042
+            }
+          ],
+          "thoughtsTokenCount": 779,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "but it's literally their last tour, I'll eat noodles for a month, front row I could actually touch them",
+        "reply": "Skip it. You have £4.12 in your account and exactly £3.60 saved toward that £180 goal, so you cannot even afford the booking fee, let alone front row. With 18p safe today and 23 bloody days until payday on the 28th, you cannot even afford the noodles you're promising to survive on. Turn on your Spotify and stream the album from your bedroom.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 31649,
+        "latency_ms": 10507,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7886,
+          "candidatesTokenCount": 126,
+          "totalTokenCount": 8706,
+          "cachedContentTokenCount": 4039,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7886
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4039
+            }
+          ],
+          "thoughtsTokenCount": 694,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 3
+  }
+]
