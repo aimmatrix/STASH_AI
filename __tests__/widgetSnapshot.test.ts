@@ -709,6 +709,29 @@ describe('weekly widget (mirrors the weekly hero)', () => {
         expect(snap.safeSubline).toBe('');
     });
 
+    it('account pages show their week too, of their own weekly allowance', async () => {
+        const accountPages = [
+            { id: 'total', kind: 'total', label: 'Your budget', amount: 12, currency: 'GBP', basis: 'budget' as const },
+            { id: 'acc1', kind: 'account', label: 'Revolut', amount: 41.33, currency: 'GBP', accountType: 'TRANSACTION', balanceMajor: 1240, spreadDays: 30,
+                weekSpentBefore: 60, weekSpentToday: 20, weekElapsed: 3 },
+            { id: 'card', kind: 'account', label: 'Amex', amount: 900, currency: 'GBP', accountType: 'CREDIT_CARD', balanceMajor: 900 },
+            { id: 'od', kind: 'account', label: 'Barclays', amount: 0, currency: 'GBP', accountType: 'TRANSACTION', balanceMajor: -42, isNegativeBalance: true, spreadDays: 30 },
+        ];
+        const snap = await buildWidgetSnapshot({ ...baseInputs, weekly: week(20), accounts: accountPages }, NOW);
+        const [, current, card, overdrawn] = snap.accounts as any[];
+        // (£1,240 + £20 today + £60 earlier) ÷ 33 days = £40 a day → a £280 week, £200 left.
+        expect(current.safeRemaining).toBe('£200.00');
+        expect(current.safeRemainingCompact).toBe('£200');
+        expect(plain(current.safeSubline)).toBe('of £280.00/week');
+        // A card's credit and an overdrawn balance are not a week of spending.
+        expect(card.safeRemaining).toBe('£900.00');
+        expect(plain(card.safeSubline)).toBe('Credit you can borrow');
+        expect(plain(overdrawn.safeRemaining)).toMatch(/^-£42\.00$/);
+        // …and without a weekly figure the account is the daily page it always was.
+        const daily = await buildWidgetSnapshot({ ...baseInputs, accounts: accountPages }, NOW);
+        expect((daily.accounts as any[])[1].safeRemaining).toBe('£41.33');
+    });
+
     it('a no-allowance week keeps the full ring and no subline', async () => {
         const none = buildWeeklyFigure({
             poolNow: 0, spreadDays: 12, elapsed: 3, todaySpending: 0, spentBeforeToday: 80,

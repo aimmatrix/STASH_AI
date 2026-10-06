@@ -135,21 +135,101 @@ describe('weekly hero', () => {
 
 describe('with linked accounts', () => {
     const total = { id: 'total', kind: 'total' as const, label: 'Budget', amount: 12, currency: 'GBP' };
-    const account = (id: string, label: string, amount: number) => ({
+    const account = (id: string, label: string, amount: number, balanceMajor = 1240) => ({
         id, kind: 'account' as const, label, amount, currency: 'GBP',
-        accountType: 'TRANSACTION' as const, balanceMajor: 1240, spreadDays: 30,
+        accountType: 'TRANSACTION' as const, balanceMajor, spreadDays: 30 as number | undefined,
+        isNegativeBalance: false,
     });
 
-    it('two accounts: the budget page is the week; an account page keeps its own balance meaning', () => {
-        const pages = [total, account('acc1', 'Revolut', 41.33), account('acc2', 'Monzo', 17.5)];
+    it('two accounts: the budget page is the week, and so is every current account page', () => {
+        const pages = [total, account('acc1', 'Revolut', 41.33), account('acc2', 'Monzo', 17.5, 525)];
         const ui = render(<BalanceHeader {...base} weekly={week(20)} safeToSpendPages={pages} />);
         expect(ui.getAllByText('£160.00').length).toBeGreaterThan(0);
         expect(ui.getAllByText('Left this week', hidden).length).toBeGreaterThan(0);
-        // The accounts' per-day spreads are untouched, and the weekly line speaks only for the budget page.
-        expect(ui.getAllByText('£41.33').length).toBeGreaterThan(0);
-        expect(ui.getByTestId('weekly-daily-average')).toBeTruthy();
+        // Each account: its old day rate over the 4 days left this week (£1,240 ÷ 30 × 4, £525 ÷ 30 × 4).
+        expect(ui.getAllByText('£165.33').length).toBeGreaterThan(0);
+        expect(ui.getAllByText('£70.00').length).toBeGreaterThan(0);
+        expect(ui.queryByText('£41.33')).toBeNull();
+        expect(ui.getByTestId('weekly-daily-average').props.accessibilityLabel).toBe('About £40.00 a day until Sunday');
         // The daily "÷ days" footnote does not caption the weekly figure.
         expect(ui.queryByText(/Budget left after bills/)).toBeNull();
+    });
+
+    it('swiping to an account: the same title, its week, and its own "about £X a day" line', () => {
+        const onExplain = jest.fn();
+        const pages = [total, account('acc1', 'Revolut', 41.33), account('acc2', 'Monzo', 17.5, 525)];
+        const ui = render(<BalanceHeader {...base} weekly={week(20)} safeToSpendPages={pages} onExplainAllowance={onExplain} />);
+        fireEvent.press(ui.getByLabelText('Show Revolut'));
+        expect(ui.getByText('Weekly Safe to Spend')).toBeTruthy();
+        expect(ui.queryByText('Daily Safe to Spend')).toBeNull();
+        expect(ui.getByLabelText('Revolut, £165.33 of £165.33 left this week, page 2 of 3')).toBeTruthy();
+        expect(ui.getAllByText(iso('of £165.33/week'), hidden).length).toBeGreaterThan(0);
+        const pill = ui.getByTestId('weekly-daily-average');
+        expect(pill.props.accessibilityLabel).toBe('About £41.33 a day until Sunday');
+        // "Why this number" explains the budget's week, so the account's line is not a button.
+        expect(pill.props.accessibilityRole).not.toBe('button');
+        fireEvent.press(pill);
+        expect(onExplain).not.toHaveBeenCalled();
+        expect(ui.queryByText(/Balance ÷/)).toBeNull();
+    });
+
+    it('an account that has spent this week: a fixed allowance, left, a draining ring and the daily average', () => {
+        // (£1,240 now + £20 today + £60 earlier this week) ÷ (30 + 3 days) = £40 a day → £280 for the week.
+        const spent = { ...account('acc1', 'Revolut', 41.33), weekSpentBefore: 60, weekSpentToday: 20, weekElapsed: 3 };
+        const ui = render(<BalanceHeader {...base} weekly={week(20)} safeToSpendPages={[total, spent, account('acc2', 'Monzo', 17.5, 525)]} />);
+        fireEvent.press(ui.getByLabelText('Show Revolut'));
+        expect(ui.getAllByText('£200.00').length).toBeGreaterThan(0);
+        expect(ui.getAllByText(iso('of £280.00/week'), hidden).length).toBeGreaterThan(0);
+        expect(ui.getByLabelText('Revolut, £200.00 of £280.00 left this week, page 2 of 3')).toBeTruthy();
+        expect(ui.getByTestId('weekly-daily-average').props.accessibilityLabel).toBe('About £50.00 a day until Sunday');
+    });
+
+    it('an account over its week: a signed red figure, spoken as over, and where next week starts', () => {
+        const over = { ...account('acc1', 'Revolut', 6.67, 200), weekSpentBefore: 900, weekElapsed: 3 };
+        const ui = render(<BalanceHeader {...base} weekly={week(20)} safeToSpendPages={[total, over, account('acc2', 'Monzo', 17.5, 525)]} />);
+        fireEvent.press(ui.getByLabelText('Show Revolut'));
+        expect(ui.getByLabelText(/^Revolut, over this week by £[\d,.]+, page 2 of 3$/)).toBeTruthy();
+        expect(ui.getByTestId('weekly-daily-average').props.accessibilityLabel).toMatch(/^Next week starts at £\d/);
+    });
+
+    it('an account page in another currency says its week in that currency', () => {
+        const eur = { ...account('acc1', 'N26', 10), currency: 'EUR', balanceMajor: 300 };
+        const ui = render(<BalanceHeader {...base} weekly={week(20)} safeToSpendPages={[total, eur, account('acc2', 'Monzo', 17.5, 525)]} />);
+        fireEvent.press(ui.getByLabelText('Show N26'));
+        expect(ui.getAllByText(/^40,00\s€$/).length).toBeGreaterThan(0);
+        expect(ui.getByTestId('weekly-daily-average').props.accessibilityLabel).toMatch(/^About 10,00\s€ a day until Sunday$/);
+    });
+
+    it('cards, savings and an overdrawn account keep their own figures', () => {
+        const card = { ...account('c1', 'Amex', 900), accountType: 'CREDIT_CARD' as const, balanceMajor: 900, spreadDays: undefined };
+        const savings = { ...account('s1', 'ISA', 5000), accountType: 'SAVINGS' as const, balanceMajor: 5000, spreadDays: undefined };
+        const overdrawn = { ...account('o1', 'Barclays', 0), balanceMajor: -42, isNegativeBalance: true };
+        const ui = render(<BalanceHeader {...base} weekly={week(20)} safeToSpendPages={[total, card, savings, overdrawn]} />);
+        expect(ui.getAllByText('£900.00').length).toBeGreaterThan(0);
+        expect(ui.getAllByText('£5,000.00').length).toBeGreaterThan(0);
+        expect(ui.getAllByText(/^[-−]£42\.00$/).length).toBeGreaterThan(0);
+        fireEvent.press(ui.getByLabelText('Show Amex'));
+        expect(ui.getByText('Available Credit')).toBeTruthy();
+        expect(ui.queryByTestId('weekly-daily-average')).toBeNull();
+        fireEvent.press(ui.getByLabelText('Show ISA'));
+        expect(ui.getByText('Balance')).toBeTruthy();
+        expect(ui.queryByTestId('weekly-daily-average')).toBeNull();
+        fireEvent.press(ui.getByLabelText('Show Barclays'));
+        expect(ui.queryByTestId('weekly-daily-average')).toBeNull();
+    });
+
+    it('an empty account shows £0.00 and no "until Monday" promise', () => {
+        const ui = render(<BalanceHeader {...base} weekly={week(20)} safeToSpendPages={[total, account('acc1', 'Revolut', 0, 0), account('acc2', 'Monzo', 17.5, 525)]} />);
+        fireEvent.press(ui.getByLabelText('Show Revolut'));
+        expect(ui.queryByTestId('weekly-daily-average')).toBeNull();
+    });
+
+    it('without a weekly figure the account pages are the daily ones they always were', () => {
+        const ui = render(<BalanceHeader {...base} safeToSpendPages={[total, account('acc1', 'Revolut', 41.33), account('acc2', 'Monzo', 17.5, 525)]} />);
+        expect(ui.getAllByText('£41.33').length).toBeGreaterThan(0);
+        fireEvent.press(ui.getByLabelText('Show Revolut'));
+        expect(ui.getByText('Daily Safe to Spend')).toBeTruthy();
+        expect(ui.getByText('Balance ÷ 30 days remaining')).toBeTruthy();
     });
 
     it('one account: its per-day spread no longer takes the ring, the week does', () => {

@@ -276,3 +276,69 @@ describe('deriveSafeToSpend().weekly', () => {
         });
     });
 });
+
+describe('accountWeekFigure: a current account page in weekly mode', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { accountWeekFigure } = require('../lib/weeklySafeToSpend');
+    const page = { kind: 'account', accountType: 'TRANSACTION', amount: 50, balanceMajor: 1000, spreadDays: 20 };
+    const sunday = { daysLeft: 4, endsAtPayday: false, cycleDaysAfter: 16 };
+
+    it('nothing spent, Monday: its share of the balance, of that same weekly allowance', () => {
+        const w = accountWeekFigure(page, sunday);
+        expect(w.left).toBeCloseTo(1000 * 4 / 20, 6);
+        expect(w.total).toBeCloseTo(200, 6);
+        expect(w.perDay).toBeCloseTo(50, 6);
+        expect(w.progress).toBe(1);
+    });
+
+    it('with spend this week: a fixed allowance, and left = allowance − spent (the budget week\'s own maths)', () => {
+        // £1,000 now after £20 today; £60 earlier this week; Thursday (3 days gone).
+        const w = accountWeekFigure({ ...page, weekSpentBefore: 60, weekSpentToday: 20, weekElapsed: 3 }, sunday);
+        const rate = (1000 + 20 + 60) / (20 + 3);
+        expect(w.total).toBeCloseTo(rate * 7, 6);
+        expect(w.spent).toBeCloseTo(80, 6);
+        expect(w.left).toBeCloseTo(rate * 7 - 80, 6);
+        expect(w.progress).toBeCloseTo(w.left / w.total, 6);
+        // Spending more today drains left by the same amount and leaves the allowance alone.
+        const more = accountWeekFigure({ ...page, balanceMajor: 990, weekSpentBefore: 60, weekSpentToday: 30, weekElapsed: 3 }, sunday);
+        expect(more.total).toBeCloseTo(w.total, 6);
+        expect(more.left).toBeCloseTo(w.left - 10, 6);
+    });
+
+    it('over the week: signed, an empty ring and where next week starts', () => {
+        const w = accountWeekFigure({ ...page, balanceMajor: 200, spreadDays: 10, weekSpentBefore: 400, weekElapsed: 3 },
+            { daysLeft: 4, endsAtPayday: false, cycleDaysAfter: 6 });
+        expect(w.left).toBeLessThan(0);
+        expect(w.progress).toBe(0);
+        expect(w.nextWeek).toBeCloseTo(200, 6);
+    });
+
+    it('is the whole balance when the week runs to payday and nothing was spent', () => {
+        const w = accountWeekFigure({ ...page, spreadDays: 3 }, { daysLeft: 3, endsAtPayday: true, cycleDaysAfter: 0 });
+        expect(w.left).toBeCloseTo(1000, 6);
+        expect(w.endsAtPayday).toBe(true);
+    });
+
+    it('never counts more days than the balance is spread over', () => {
+        expect(accountWeekFigure({ ...page, spreadDays: 2 }, { daysLeft: 6, endsAtPayday: true, cycleDaysAfter: 0 }).left).toBeCloseTo(1000, 6);
+    });
+
+    it('stretch mode (no cycle) rolls its horizon', () => {
+        const w = accountWeekFigure({ ...page, spreadDays: 30, weekSpentBefore: 60, weekElapsed: 3 },
+            { daysLeft: 4, endsAtPayday: false, cycleDaysAfter: null });
+        expect(w.total).toBeCloseTo(((1000 + 60) / 30) * 7, 6);
+        expect(w.nextWeek).toBeNull();
+    });
+
+    it('an empty account has no allowance (no fake week)', () => {
+        expect(accountWeekFigure({ ...page, amount: 0, balanceMajor: 0 }, sunday)).toMatchObject({ left: 0, total: 0, noAllowance: true });
+    });
+
+    it('is null for cards, savings, an overdrawn account, the budget page and a page without spreadDays', () => {
+        expect(accountWeekFigure({ ...page, accountType: 'CREDIT_CARD' }, sunday)).toBeNull();
+        expect(accountWeekFigure({ ...page, accountType: 'SAVINGS' }, sunday)).toBeNull();
+        expect(accountWeekFigure({ ...page, balanceMajor: -42, isNegativeBalance: true }, sunday)).toBeNull();
+        expect(accountWeekFigure({ ...page, kind: 'total' }, sunday)).toBeNull();
+        expect(accountWeekFigure({ ...page, spreadDays: undefined }, sunday)).toBeNull();
+    });
+});

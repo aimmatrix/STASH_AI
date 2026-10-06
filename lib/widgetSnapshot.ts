@@ -20,7 +20,7 @@ import { getLoggingStreak } from './loggingStreak';
 import { getActiveTranslationLanguage, translateUiString } from './i18n/translationStore';
 import { clearWidgetReveal, getWidgetPrivateMode } from './widgetPrivacy';
 import { localDayKey } from './localDay';
-import type { WeeklySafeToSpend } from './weeklySafeToSpend';
+import { accountWeekFigure, type WeeklySafeToSpend } from './weeklySafeToSpend';
 
 export const WIDGET_APP_GROUP = 'group.com.ammadd04.stashai';
 export const WIDGET_SNAPSHOT_KEY = 'widget_snapshot_v1';
@@ -97,6 +97,15 @@ function applyHeroOverride(inputs: WidgetSnapshotInputs): WidgetSnapshotInputs {
     return { ...inputs, ...heroOverride.figure, isStretchMode: false, weekly: undefined };
 }
 
+/** The line under a weekly figure, budget or account: "of £X/week", or once over, where next week starts. */
+function weekSubline(week: WeeklySafeToSpend | null, money: (n: number) => string): string {
+    if (!week || week.noAllowance) return '';
+    if (week.left < 0) {
+        return week.nextWeek != null ? translateUiString('Next week starts at {amount}').replace('{amount}', money(week.nextWeek)) : '';
+    }
+    return week.total > 0 ? translateUiString('of {amount}/week').replace('{amount}', money(week.total)) : '';
+}
+
 export interface WidgetSubscription {
     merchant?: string | null;
     amount?: number | string | null;
@@ -117,6 +126,10 @@ export interface WidgetAccountInput {
     isNegativeBalance?: boolean;
     spreadDays?: number;
     basis?: 'budget' | 'cash';
+    /** The account's own spend this week (lib/weeklySafeToSpend.ts accountWeekFigure). */
+    weekSpentBefore?: number;
+    weekSpentToday?: number;
+    weekElapsed?: number;
 }
 
 export interface WidgetSnapshotInputs {
@@ -209,15 +222,7 @@ export async function buildWidgetSnapshot(
         : !isStretchMode && dailyAllowance > 0
             ? translateUiString('of {amount}/day').replace('{amount}', iso(dailyAllowance))
             : '';
-    const weeklySubline = !wk || wk.noAllowance
-        ? ''
-        : wk.left < 0
-            ? (wk.nextWeek != null
-                ? translateUiString('Next week starts at {amount}').replace('{amount}', iso(wk.nextWeek))
-                : '')
-            : wk.total > 0
-                ? translateUiString('of {amount}/week').replace('{amount}', iso(wk.total))
-                : '';
+    const weeklySubline = weekSubline(wk, iso);
     const safeSubline = wk ? weeklySubline : dailySubline;
 
     let scoreValue = -1;
@@ -286,8 +291,13 @@ export async function buildWidgetSnapshot(
         }
         const overdrawn = !!p.isNegativeBalance;
         const isCard = p.accountType === 'CREDIT_CARD';
-        const display = overdrawn ? (p.balanceMajor ?? 0) : p.amount;
-        const subline = overdrawn
+        // Weekly hero: a current account's page shows its week, as the hero pager does
+        // (lib/weeklySafeToSpend.ts accountWeekFigure), with the same "of £X/week" line.
+        const accountWeek = wk ? accountWeekFigure(p, wk) : null;
+        const display = accountWeek ? accountWeek.left : overdrawn ? (p.balanceMajor ?? 0) : p.amount;
+        const subline = accountWeek
+            ? weekSubline(accountWeek, n => formatIsolatedAmount('', formatMoneyAnyCurrency(n, p.currency)))
+            : overdrawn
             ? translateUiString(isCard ? 'Over limit' : 'Overdrawn')
             : isCard
                 ? translateUiString('Credit you can borrow')
