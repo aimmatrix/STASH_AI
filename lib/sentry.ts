@@ -41,6 +41,23 @@ function sentryStripUrl(url: unknown): string | undefined {
   return sentryRedact(cut) ?? cut;
 }
 
+// context/NetworkContext.tsx HEADs `<supabase>/rest/v1/` (no table, no apikey,
+// so Supabase answers 401 and the probe counts that as "reachable") every second
+// for ~3s after each foreground. That is by design, but each probe leaves an
+// xhr + http breadcrumb that crowd real ones out of the 100-entry buffer and
+// read like auth failures. Only the bare REST root is matched: supabase-js
+// always hits a table or rpc path, so real API breadcrumbs are never dropped.
+const REST_ROOT_URL = /^https?:\/\/[^/?#]+\/rest\/v1\/?$/i;
+
+export function isConnectivityProbeBreadcrumb(breadcrumb: any): boolean {
+  const data = breadcrumb?.data;
+  const url = data?.url;
+  if (typeof url !== 'string' || !REST_ROOT_URL.test(url.split(/[?#]/)[0])) return false;
+  // The native http breadcrumb carries no method; the JS xhr/fetch ones do.
+  const method = data?.method;
+  return method === undefined || (typeof method === 'string' && method.toUpperCase() === 'HEAD');
+}
+
 // Strip URL/query fields off a request object in place (shared by error + txn).
 function sentryScrubRequest(request: any): void {
   if (!request) return;
@@ -66,6 +83,7 @@ if (SENTRY_DSN) {
         // Console breadcrumbs capture app console.warn/error text (auth + bank
         // flow messages) — drop them wholesale.
         if (breadcrumb?.category === 'console') return null;
+        if (isConnectivityProbeBreadcrumb(breadcrumb)) return null;
         if (breadcrumb?.message) breadcrumb.message = sentryRedact(breadcrumb.message) ?? breadcrumb.message;
         if (breadcrumb?.data?.url) breadcrumb.data.url = sentryStripUrl(breadcrumb.data.url) ?? breadcrumb.data.url;
         return breadcrumb;
