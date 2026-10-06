@@ -1133,11 +1133,11 @@ const BalanceHeaderImpl = ({
                     <Pressable
                         onPress={() => onPlanLinePress(planLine)}
                         hitSlop={8}
-                        style={styles.zeroReasonRow}
+                        style={styles.zeroReasonPill}
                         accessibilityRole="button"
                         testID="sts-plan-line"
                     >
-                        <Text translate={false} style={[styles.zeroReason, styles.zeroReasonTap, reasonLineHeight]}>{planLine.text}</Text>
+                        <Text translate={false} style={[styles.zeroReason, styles.zeroReasonTap, styles.zeroReasonPillText, reasonLineHeight]}>{planLine.text}</Text>
                         <ChevronRight size={14} color="#34D399" />
                     </Pressable>
                 ) : (
@@ -1152,11 +1152,11 @@ const BalanceHeaderImpl = ({
                     <Pressable
                         onPress={zeroReasonPress}
                         hitSlop={8}
-                        style={styles.zeroReasonRow}
+                        style={styles.zeroReasonPill}
                         accessibilityRole="button"
                         testID="sts-zero-reason"
                     >
-                        <Text translate={false} style={[styles.zeroReason, styles.zeroReasonTap, reasonLineHeight]}>{zeroReasonText}</Text>
+                        <Text translate={false} style={[styles.zeroReason, styles.zeroReasonTap, styles.zeroReasonPillText, reasonLineHeight]}>{zeroReasonText}</Text>
                         <ChevronRight size={14} color="#34D399" />
                     </Pressable>
                 ) : (
@@ -1628,6 +1628,25 @@ const styles = StyleSheet.create({
         textAlign: 'center',
     },
     zeroReasonTap: { color: '#34D399' },
+    // Tappable reason: a soft emerald pill so it reads as a button (design rule 3).
+    zeroReasonPill: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        alignSelf: 'center',
+        gap: 6,
+        maxWidth: '88%',
+        minHeight: 40,
+        paddingVertical: 8,
+        paddingLeft: 16,
+        paddingRight: 10,
+        marginTop: 4,
+        marginBottom: 8,
+        borderRadius: 20,
+        borderWidth: 1,
+        borderColor: 'rgba(52,211,153,0.28)',
+        backgroundColor: 'rgba(52,211,153,0.10)',
+    },
+    zeroReasonPillText: { color: '#A7F3D0' },
     captionButton: {
         flexDirection: 'row',
         alignItems: 'center',
