@@ -185,6 +185,7 @@ import { fetchGiveawayStatus, type GiveawayStatus } from '../../lib/giveaway';
 import { shareGiveawayInvite } from '../../lib/referral';
 import { isSolonFreeCallEligible } from '../../lib/solonFreeCall';
 import { currentAppVersion, isWhatsNewDue, markWhatsNewSeen } from '../../lib/whatsNew';
+import { buildWeeklyStsIntroSlides, hasSeenWeeklyStsIntro, isWeeklyStsIntroAudience, markWeeklyStsIntroSeen } from '../../lib/weeklyStsIntro';
 import { formatBalance } from '../../lib/banking/trueLayer';
 import { syncAllBankProviders } from '../../lib/banking/enableBanking';
 import { clearImportHistoryOpenRequest, subscribeToImportHistoryRequests, consumeBudgetModalOpenRequest, subscribeBudgetModalOpen } from '../../lib/dashboardEvents';
@@ -429,6 +430,10 @@ export default function DashboardScreen() {
   // two ever shows on a given mount.
   const [whatsNewSlides, setWhatsNewSlides] = useState<TourSlide[] | null>(null);
   const whatsNewVisibleRef = useRef(false);
+  // Which deck that slot is showing: the per-release one, or the one-time
+  // "Goodbye daily, hello weekly" deck (lib/weeklyStsIntro.ts). They share the
+  // slot so every other prompt waits for either in the same way.
+  const whatsNewKindRef = useRef<'release' | 'weekly_intro'>('release');
   const [paywallVisible, setPaywallVisible] = useState(false);
   // Solon flag tap → "Call or text?" chooser. Non-null = sheet open for that
   // flagged item; only set when no contact preference is stored
@@ -1005,6 +1010,7 @@ export default function DashboardScreen() {
         openTimer = setTimeout(() => {
           if (cancelled || !isFocusedRef.current || AppState.currentState !== 'active') return;
           if (deferSecondaryPrompts()) return;
+          whatsNewKindRef.current = 'release';
           whatsNewVisibleRef.current = true;
           setWhatsNewSlides(slides);
           Analytics.whatsNewShown({ version });
@@ -1233,6 +1239,20 @@ export default function DashboardScreen() {
   const handleWhatsNewClose = useCallback((reason: FeatureTourCloseReason, meta?: { slideId?: string; route?: string }) => {
     whatsNewVisibleRef.current = false;
     setWhatsNewSlides(null);
+    if (whatsNewKindRef.current === 'weekly_intro') {
+      whatsNewKindRef.current = 'release';
+      // Once per user. An interruption (focus moved under the launch overlay)
+      // keeps it due, so it comes back on the next dashboard focus.
+      if (reason !== 'interrupted') {
+        void markWeeklyStsIntroSeen(user?.id, reason === 'skipped' ? 'dismissed' : 'acted');
+      }
+      Analytics.weeklyStsIntroClosed({
+        reason,
+        slide_id: meta?.slideId ?? null,
+        route: meta?.route ?? null,
+      });
+      return;
+    }
     // Always stamp the current version seen — this deck shouldn't reappear
     // until the next update, whether they finished it, skipped, or tapped in.
     // A focus interruption is different: the deck may still be underneath the
@@ -1244,7 +1264,7 @@ export default function DashboardScreen() {
       slide_id: meta?.slideId ?? null,
       route: meta?.route ?? null,
     });
-  }, []);
+  }, [user?.id]);
 
   // Notification permission pre-prompt — the first prompt after the first-run
   // stamp, ahead of everything else. In the quiet first days it also waits
@@ -2083,6 +2103,34 @@ export default function DashboardScreen() {
       : undefined),
     [runwaySettled, activeRunwayState, data, runwayUnavailable, allowanceUnavailable, heroSafeToSpend, heroWeekly, currencySymbol],
   );
+
+  // "Goodbye daily, hello weekly" (lib/weeklyStsIntro.ts): once, for an account
+  // that had the daily headline, as soon as its hero has loaded as the weekly
+  // figure. It opens after the tour's 900ms slot and never stacks on another
+  // prompt: if anything is up it skips and tries again on the next focus.
+  const weeklyIntroReady = !!heroWeekly && isWeeklyStsIntroAudience(user?.created_at, inFirstDays);
+  useEffect(() => {
+    if (!tourUserId || !isFocused || !weeklyIntroReady) return;
+    let cancelled = false;
+    let openTimer: ReturnType<typeof setTimeout> | null = null;
+    (async () => {
+      if ((await hasSeenWeeklyStsIntro(tourUserId)) || cancelled) return;
+      openTimer = setTimeout(() => {
+        if (cancelled || !isFocusedRef.current || AppState.currentState !== 'active') return;
+        if (tourVisibleRef.current || whatsNewVisibleRef.current || deferSecondaryPrompts()) return;
+        whatsNewKindRef.current = 'weekly_intro';
+        whatsNewVisibleRef.current = true;
+        setWhatsNewSlides(buildWeeklyStsIntroSlides());
+        Analytics.weeklyStsIntroShown();
+      }, 1500);
+    })().catch(() => {
+      // Never block the dashboard on this.
+    });
+    return () => {
+      cancelled = true;
+      if (openTimer) clearTimeout(openTimer);
+    };
+  }, [tourUserId, isFocused, weeklyIntroReady, deferSecondaryPrompts]);
 
   // Mirror the resolved runway / weekly-plan figure onto the widget. Budget
   // figures keep the dashboard engine's existing write path.

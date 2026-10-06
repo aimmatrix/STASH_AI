@@ -77,6 +77,9 @@ export const NUDGE_KEYS = {
     // strip. The highest-leverage advice in the student research; the point is
     // learning it exists, so one-shot is correct.
     rentRetimeV1: 'rentRetimeV1',
+    // "Goodbye daily, hello weekly" swipe deck (lib/weeklyStsIntro.ts), shown once
+    // to accounts that had the daily headline before the weekly hero shipped.
+    weeklyStsIntroV1: 'weeklyStsIntroV1',
 } as const;
 
 export type NudgeKey = typeof NUDGE_KEYS[keyof typeof NUDGE_KEYS];

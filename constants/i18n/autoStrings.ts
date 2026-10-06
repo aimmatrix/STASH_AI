@@ -71,6 +71,7 @@ import { TOUR_TRANSLATIONS } from './tourStrings';
 import { OPEN_BANKING_HIDE_TRANSLATIONS } from './openBankingHideStrings';
 import { SCORE_V2_TRANSLATIONS } from './scoreV2Strings';
 import { WEEKLY_SAFE_TO_SPEND_TRANSLATIONS } from './weeklySafeToSpendStrings';
+import { WEEKLY_STS_INTRO_TRANSLATIONS } from './weeklyStsIntroStrings';
 import { COMPLETED_GOALS_TRANSLATIONS } from './completedGoalsStrings';
 import { WHISPER_TRANSLATIONS } from './whisperStrings';
 import { ATLAS_ACTION_TRANSLATIONS } from './atlasActionStrings';
@@ -332,6 +333,9 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // daily-average line, and the tour scene that shows it. "Why this number",
     // "Sunday" and "Monday" are already generic sources.
     Object.assign(table, WEEKLY_SAFE_TO_SPEND_TRANSLATIONS[code]);
+    // "Goodbye daily, hello weekly" swipe deck (2026-10-06, lib/weeklyStsIntro.ts).
+    // "Ask Atlas" is already a generic source.
+    Object.assign(table, WEEKLY_STS_INTRO_TRANSLATIONS[code]);
     return table;
 }
 

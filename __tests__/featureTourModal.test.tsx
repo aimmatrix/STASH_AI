@@ -168,6 +168,7 @@ describe('FeatureTourModal dashboard freeze regression', () => {
         expect(dashboard).toContain("AppState.currentState !== 'active'");
         expect(dashboard).toContain('!isFocusedRef.current');
         expect(dashboard).toContain('clearTimeout(openTimer)');
-        expect(dashboard.match(/reason !== 'interrupted'/g)).toHaveLength(2);
+        // The tour, What's New and the one-time weekly deck each keep an interrupted deck due.
+        expect(dashboard.match(/reason !== 'interrupted'/g)).toHaveLength(3);
     });
 });
