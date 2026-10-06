@@ -9,7 +9,7 @@
 jest.mock('../lib/supabase', () => ({ supabase: {} }));
 
 import { defaultLayout, resolveOrder, sanitizeHidden } from '../lib/dashboardLayout';
-import { DASHBOARD_WIDGETS, DEFAULT_WIDGET_ORDER } from '../lib/dashboardWidgets';
+import { arrangeHomeStack, DASHBOARD_WIDGETS, DEFAULT_WIDGET_ORDER, HOME_STACK_LEAD, PINNED_WIDGET_IDS } from '../lib/dashboardWidgets';
 import type { DashboardWidgetId } from '../lib/dashboardWidgets';
 
 // ── resolveOrder ──────────────────────────────────────────────────────────────
@@ -22,14 +22,14 @@ describe('resolveOrder', () => {
 
   it('drops ids that are not in the registry', () => {
     const input: DashboardWidgetId[] = [
-      'aiWhisper',
+      'shoppingLists',
       'staleWidget' as DashboardWidgetId, // unknown / removed
       'topGoal',
     ];
     const result = resolveOrder(input);
     expect(result).not.toContain('staleWidget');
     // Still has the known ones in input order
-    expect(result.indexOf('aiWhisper')).toBeLessThan(result.indexOf('topGoal'));
+    expect(result.indexOf('shoppingLists')).toBeLessThan(result.indexOf('topGoal'));
   });
 
   it('preserves user order for known ids', () => {
@@ -44,7 +44,7 @@ describe('resolveOrder', () => {
 
   it('appends missing registry ids that are absent from saved order', () => {
     // Give only 3 ids from the beginning of the canon list
-    const partial: DashboardWidgetId[] = ['aiWhisper', 'firstWins', 'categoryBudgets'];
+    const partial: DashboardWidgetId[] = ['shoppingLists', 'firstWins', 'categoryBudgets'];
     const result = resolveOrder(partial);
     // Must contain every known id exactly once
     expect(result.length).toBe(DEFAULT_WIDGET_ORDER.length);
@@ -53,8 +53,8 @@ describe('resolveOrder', () => {
     }
     // Existing ids must keep their original RELATIVE order (newer canonical
     // widgets may be inserted between them at their canonical position).
-    expect(result[0]).toBe('aiWhisper');
-    expect(result.indexOf('aiWhisper')).toBeLessThan(result.indexOf('categoryBudgets'));
+    expect(result[0]).toBe('shoppingLists');
+    expect(result.indexOf('shoppingLists')).toBeLessThan(result.indexOf('categoryBudgets'));
     expect(result).not.toContain('firstWins');
   });
 
@@ -75,8 +75,8 @@ describe('resolveOrder', () => {
   it('removes duplicates, keeping the first occurrence', () => {
     const withDupes = [
       'categoryBudgets',
-      'aiWhisper',
-      'aiWhisper', // duplicate
+      'shoppingLists',
+      'shoppingLists', // duplicate
       'topGoal',
       'categoryBudgets',  // duplicate
     ] as DashboardWidgetId[];
@@ -84,9 +84,9 @@ describe('resolveOrder', () => {
     // No duplicates
     const unique = new Set(result);
     expect(unique.size).toBe(result.length);
-    // categoryBudgets appears first, then aiWhisper, then topGoal (first-occurrence order)
-    expect(result.indexOf('categoryBudgets')).toBeLessThan(result.indexOf('aiWhisper'));
-    expect(result.indexOf('aiWhisper')).toBeLessThan(result.indexOf('topGoal'));
+    // categoryBudgets appears first, then shoppingLists, then topGoal (first-occurrence order)
+    expect(result.indexOf('categoryBudgets')).toBeLessThan(result.indexOf('shoppingLists'));
+    expect(result.indexOf('shoppingLists')).toBeLessThan(result.indexOf('topGoal'));
   });
 
   it('handles an empty saved order by returning the full canonical order', () => {
@@ -98,9 +98,9 @@ describe('resolveOrder', () => {
   // for every income mode (fixedHero in lib/dashboardWidgets), so it is not
   // orderable and must never appear in a resolved order. solonCall was retired
   // from the dashboard on 2026-09-28.
-  it('leads with aiWhisper for an empty saved order, with no runway or solonCall', () => {
+  it('keeps the pinned insight out of the order, with no runway or solonCall', () => {
     const result = resolveOrder([]);
-    expect(result[0]).toBe('aiWhisper');
+    expect(result).not.toContain('aiWhisper');
     expect(result).not.toContain('runway');
     expect(result).not.toContain('solonCall');
   });
@@ -236,4 +236,28 @@ it('cleans the removed reviewTransactions widget out of a saved layout', () => {
     const stale = ['aiWhisper', 'reviewTransactions', 'topGoal'] as unknown as DashboardWidgetId[];
     expect(resolveOrder(stale)).not.toContain('reviewTransactions');
     expect(sanitizeHidden(stale)).not.toContain('reviewTransactions');
+});
+
+// ── arrangeHomeStack ─────────────────────────────────────────────────────────
+
+describe('arrangeHomeStack', () => {
+  it('puts the goal and shopping lists first, in that order, and keeps the rest', () => {
+    const scrambled: DashboardWidgetId[] = ['categoryBudgets', 'shoppingLists', 'topGoal'];
+    expect(arrangeHomeStack(scrambled)).toEqual(['topGoal', 'shoppingLists', 'categoryBudgets']);
+  });
+
+  it('keeps the rest in the order it was given', () => {
+    const order = ['categoryBudgets', 'shoppingLists', 'cashflow', 'topGoal'] as DashboardWidgetId[];
+    expect(arrangeHomeStack(order)).toEqual(['topGoal', 'shoppingLists', 'categoryBudgets', 'cashflow']);
+  });
+
+  it('does not invent a card the order does not have', () => {
+    expect(arrangeHomeStack(['categoryBudgets', 'shoppingLists'])).toEqual(['shoppingLists', 'categoryBudgets']);
+  });
+
+  it('leaves the insight out of the group: it is pinned under the accounts instead', () => {
+    expect(HOME_STACK_LEAD).toEqual(['topGoal', 'shoppingLists']);
+    expect(PINNED_WIDGET_IDS).toContain('aiWhisper');
+    expect(DEFAULT_WIDGET_ORDER).not.toContain('aiWhisper');
+  });
 });

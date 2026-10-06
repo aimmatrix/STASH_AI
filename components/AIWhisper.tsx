@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from '@react-navigation/native';
 import { router } from 'expo-router';
-import { ArrowRight, AudioLines, ChevronRight, Flame, RefreshCw } from 'lucide-react-native';
+import { ArrowRight, ChevronRight, Flame, RefreshCw } from 'lucide-react-native';
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { Animated, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
@@ -18,6 +18,7 @@ import { getFinancialAdvice, isGeminiClientErrorText, WHISPER_CLIENT_CAPS } from
 import {
     buildStandardPrompt,
     parseWhisperReply,
+    restoreCurrencySymbol,
     serializeWhisperReply,
     type WhisperAction,
     type WhisperReply,
@@ -613,16 +614,12 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
         // eslint-disable-next-line react-hooks/exhaustive-deps -- fetchInsight is a plain function recreated each render; it reads current state at call time, so the cooldown is the only input that matters
     }, [refreshCooldownSec]);
 
-    const markColor = fetchFailed ? '#9CA3AF' : '#34D399';
     // The recap hint only when nothing else sits under the insight.
     const showFooter = !!onPress && !showUpgradePrompt && !showAskCta && !actionButton;
 
     const cardBody = (
         <>
             <View style={styles.header}>
-                <View style={[styles.mark, fetchFailed && styles.markMuted]}>
-                    <AudioLines size={14} color={markColor} strokeWidth={2} />
-                </View>
                 <Text style={[styles.headerText, fetchFailed && styles.headerTextMuted]}>AI Whisper</Text>
                 {streakDays >= 2 ? (
                     <View
@@ -669,7 +666,7 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
                         backgroundLoading && { opacity: pulseAnim },
                     ]}
                 >
-                    {insight != null ? translateUiString(insight) : insight}
+                    {insight != null ? restoreCurrencySymbol(translateUiString(insight), currencySymbol) : insight}
                 </Animated.Text>
             )}
 
@@ -721,7 +718,7 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
                         <Text style={styles.askCtaText}>
                             {translateUiString(actionButton.label ?? DEFAULT_ACTION_LABEL[actionButton.kind])}
                         </Text>
-                        <ArrowRight size={15} color="#04261C" strokeWidth={2.5} />
+                        <ArrowRight size={15} color="#34D399" strokeWidth={2.5} />
                     </Pressable>
                 ) : null}
 
@@ -750,7 +747,7 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
                         accessibilityLabel={translateUiString('Get your first money read from your coach')}
                     >
                         <Text style={styles.askCtaText}>{translateUiString('Get your first money read')}</Text>
-                        <ArrowRight size={15} color="#04261C" strokeWidth={2.5} />
+                        <ArrowRight size={15} color="#34D399" strokeWidth={2.5} />
                     </Pressable>
                 ) : null}
             </View>
@@ -769,41 +766,28 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
 }));
 
 const styles = StyleSheet.create({
+    // No side padding: the dashboard's scroll content already insets every
+    // card by 20, so adding it here made this one narrower than its neighbours.
     container: {
-        paddingHorizontal: 20,
         marginBottom: 20,
     },
     card: {
-        // Sits ABOVE the #111827 dashboard rather than below it — the old
-        // #0a0a0a fill read as a hole punched in the page. No emerald glow:
-        // the hairline border does the separating.
-        backgroundColor: '#161F30',
+        // The same surface as the runway, goal and quiet cards around it: one
+        // fill, no border, no glow.
+        backgroundColor: '#1F2937',
         borderRadius: 16,
         padding: 16,
-        borderWidth: 1,
-        borderColor: 'rgba(148,163,184,0.12)',
     },
     header: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 9,
-        marginBottom: 12,
-    },
-    mark: {
-        width: 26,
-        height: 26,
-        borderRadius: 8,
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: 'rgba(16,185,129,0.12)',
-    },
-    markMuted: {
-        backgroundColor: 'rgba(148,163,184,0.10)',
+        marginBottom: 8,
     },
     headerText: {
         fontSize: 13,
         fontWeight: '600',
-        color: '#E5E7EB',
+        color: '#9CA3AF',
         letterSpacing: -0.1,
         fontFamily: 'Inter_600SemiBold',
     },
@@ -904,23 +888,20 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_600SemiBold',
         fontWeight: '600',
     },
+    // A quiet text link: the dashboard's one green button is the goal's
+    // "Add money", so this never competes with it.
     askCta: {
         flexDirection: 'row',
         alignItems: 'center',
-        justifyContent: 'center',
-        gap: 8,
-        marginTop: 14,
+        gap: 6,
+        marginTop: 8,
         minHeight: 44,
-        // The dashboard's green primary button.
-        backgroundColor: '#10B981',
-        borderRadius: 12,
-        paddingVertical: 13,
-        paddingHorizontal: 16,
+        alignSelf: 'flex-start',
     },
     askCtaText: {
         fontSize: 15,
-        fontWeight: '700',
-        color: '#04261C',
-        fontFamily: 'Inter_700Bold',
+        fontWeight: '600',
+        color: '#34D399',
+        fontFamily: 'Inter_600SemiBold',
     },
 });

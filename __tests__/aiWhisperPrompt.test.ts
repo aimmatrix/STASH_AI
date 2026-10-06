@@ -2,6 +2,7 @@ import {
     buildStandardPrompt,
     parseWhisperAction,
     parseWhisperReply,
+    restoreCurrencySymbol,
     serializeWhisperReply,
 } from '../lib/aiWhisperPrompt';
 
@@ -157,6 +158,32 @@ describe('aiWhisperPrompt', () => {
             // No action → stored as plain text, byte-identical to the old cache format.
             expect(serializeWhisperReply({ text: 'On track.', action: null })).toBe('On track.');
             expect(parseWhisperReply('On track.')).toEqual({ text: 'On track.', action: null });
+        });
+    });
+    describe('restoreCurrencySymbol', () => {
+        it('puts the symbol back on amounts the model wrote bare', () => {
+            expect(restoreCurrencySymbol(
+                'You have 57.27 left for today and £0 spent so far this week, leaving your pace wide open to push another 20.00 into your Interrail fund.',
+                '£',
+            )).toBe('You have £57.27 left for today and £0 spent so far this week, leaving your pace wide open to push another £20.00 into your Interrail fund.');
+        });
+
+        it('handles thousands separators and per-day rates', () => {
+            expect(restoreCurrencySymbol('1,234.50 to go, about 57.27/day', '£')).toBe('£1,234.50 to go, about £57.27/day');
+        });
+
+        it('leaves amounts that already have a symbol or a code alone', () => {
+            expect(restoreCurrencySymbol('£57.27 and $20.00 and €5.10', '£')).toBe('£57.27 and $20.00 and €5.10');
+            expect(restoreCurrencySymbol('Spent GBP 57.27 so far', '£')).toBe('Spent GBP 57.27 so far');
+        });
+
+        it('leaves percentages, whole numbers and version-like numbers alone', () => {
+            expect(restoreCurrencySymbol('You are 57.27% there with 5 days left', '£')).toBe('You are 57.27% there with 5 days left');
+            expect(restoreCurrencySymbol('Version 2.3.10 is out', '£')).toBe('Version 2.3.10 is out');
+        });
+
+        it('does nothing without a symbol', () => {
+            expect(restoreCurrencySymbol('You have 57.27 left', '')).toBe('You have 57.27 left');
         });
     });
 });
