@@ -51,7 +51,7 @@ export function buildWeeklyStsIntroSlides(): WhatsNewSlide[] {
             tint: '#10B981',
             kicker: 'Plan the week',
             title: 'Spend the week your way',
-            body: 'Save on a quiet day and spend it at the weekend. Go over, and Stash takes it from the weeks ahead a little at a time, not all at once. Atlas can tell you what fits this week.',
+            body: 'Save on a quiet day, spend it at the weekend. Go over, and Stash takes it back from coming weeks.',
             route: `/assistant/atlas?ask=${encodeURIComponent(WEEKLY_STS_INTRO_ATLAS_QUESTION)}`,
             ctaLabel: 'Ask Atlas',
         },
