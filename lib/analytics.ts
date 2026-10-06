@@ -444,6 +444,10 @@ export const Analytics = {
     track('runway_widget_viewed', props),
   subscriptionDetected: () => track('subscription_detected'),
 
+  /** "Ask Atlas about this" on the Why-this-number sheet; pairs with atlas_message_sent.
+   *  `weekly`: the sheet led with the week block. No amounts. */
+  stsWhyAtlasOpened: (props: { weekly: boolean }) => track('sts_why_atlas_opened', props),
+
   // Safe-to-spend plans (lib/spendPlanStore.ts, 2026-10-01): a bigger day the
   // user plans ("going out tonight") and the comeback after an overspend. Sources
   // and counts only — no amount, banded or otherwise, and never the user's label.
