@@ -92,6 +92,8 @@ export function buildExtractionPrompt(opts: {
     screenshotGuidance: string;
     /** Raw / unparsed statement text, or ''. */
     text: string;
+    /** Set when the attached PDF is only some pages of the statement (pdfChunks.ts). */
+    pagesNote?: string;
 }): string {
     return `Extract EVERY transaction line from ${opts.subject}.
 
@@ -114,7 +116,7 @@ RULES:
 
 RESPOND IN VALID JSON ONLY, exactly this shape — an array per row, no objects, no other keys:
 {"opening_balance":1234.56,"closing_balance":987.65,"rows":[["2026-03-15","Tesco",42.10,"e","Food"],["2026-03-14","Acme Ltd Salary",2100.00,"i","Income"],["2026-03-13","To Savings Pot",500.00,"to","Other"]],"period_start":"2026-03-01","period_end":"2026-03-31"}
-${opts.hasPdf ? '\nThe bank statement PDF is attached as inline data — read the transaction rows directly from it.' : ''}${opts.screenshotGuidance}
+${opts.hasPdf ? '\nThe bank statement PDF is attached as inline data — read the transaction rows directly from it.' : ''}${opts.pagesNote ? `\n${opts.pagesNote}` : ''}${opts.screenshotGuidance}
 ${opts.text ? `\nTRANSACTION DATA (text):\n${opts.text}` : ''}`;
 }
 

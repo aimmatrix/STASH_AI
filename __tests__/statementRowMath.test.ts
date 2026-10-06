@@ -537,8 +537,9 @@ describe('buildGeminiError', () => {
 describe('index.ts wiring', () => {
     it('extracts every row per file in parallel with 16k output, and truncation decides rows_source', () => {
         expect(SOURCE).toMatch(/EXTRACTION_MAX_OUTPUT_TOKENS/);
-        expect(SOURCE).toMatch(/filePdfs\.map\(\(data, index\): ExtractionJob/);
-        expect(SOURCE).toMatch(/Promise\.all\(extractionJobs\.map\(runExtraction\)\)/);
+        expect(SOURCE).toMatch(/const wholePdfJob = \(data: string, index: number\): ExtractionJob/);
+        expect(SOURCE).toMatch(/Promise\.all\(jobs\.map\(runExtraction\)\)/);
+        expect(SOURCE).toMatch(/mergeChunkedOutcomes\(jobs, outcomes\)/);
         expect(SOURCE).toMatch(/resolveExtractedRows\(\s*csvScoreFiles,\s*extractionOutcomes/);
         expect(SOURCE).toMatch(/const rowsSource: 'extracted' \| 'none' = assessment\.complete \? 'extracted' : 'none'/);
         expect(SOURCE).not.toMatch(/needItemizedCall/);
@@ -688,7 +689,10 @@ describe('index.ts: extraction rescue when the main analysis call fails', () => 
     it('awaiting extractionPromise cannot throw: every job is caught inside runExtraction', () => {
         const run = SOURCE.slice(SOURCE.indexOf('const runExtraction'), SOURCE.indexOf('const extractionPromise'));
         expect(run).toMatch(/try \{[\s\S]*await callGemini\([\s\S]*\} catch \(err\) \{[\s\S]*return \{ label: job\.label, ok: false/);
-        expect(SOURCE).toMatch(/const extractionPromise: Promise<ExtractionOutcome\[\]> = Promise\.all\(extractionJobs\.map\(runExtraction\)\)/);
+        expect(SOURCE).toMatch(/const extractionPromise: Promise<ExtractionOutcome\[\]> = buildExtractionJobs\(\)\.then\(async \(jobs\) => \{\s*const outcomes = await Promise\.all\(jobs\.map\(runExtraction\)\)/);
+        // Building the jobs (cutting a PDF) must not be able to reject either.
+        const build = SOURCE.slice(SOURCE.indexOf('const buildPdfExtractionJobs'), SOURCE.indexOf('const buildExtractionJobs'));
+        expect(build).toMatch(/try \{[\s\S]*\} catch \(err\) \{[\s\S]*return filePdfs\.map\(wholePdfJob\)/);
     });
 });
 
@@ -866,7 +870,7 @@ describe('index.ts: mixed uploads and the verified flag', () => {
         expect(parseLoop).toMatch(/if \(text\.trim\(\)\.length > 0\) \{[\s\S]{0,200}unreadTextFiles\+\+;\s*extractionTextBlocks\.push\(raw\)/);
         expect(parseLoop).toMatch(/if \(text\.trim\(\)\.length > 50\) allReadableTexts\.push\(raw\)/);
         expect(parseLoop).toMatch(/if \(parsed\.transactions\.length === 0\) \{\s*extractionTextBlocks\.push\(readable\)/);
-        expect(SOURCE).toMatch(/if \(extractionTextBlocks\.length > 0\) \{\s*extractionJobs\.push\(\{\s*label: 'text'/);
+        expect(SOURCE).toMatch(/if \(extractionTextBlocks\.length > 0\) \{\s*jobs\.push\(\{\s*label: 'text'/);
     });
 
     it('the CSV-only fallback after a provider failure is never presented as a complete parse', () => {

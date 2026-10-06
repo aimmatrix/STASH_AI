@@ -5,6 +5,7 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { GoogleGenerativeAI } from 'npm:@google/generative-ai';
+import { PDFDocument } from 'npm:pdf-lib@1.17.1';
 import { reconcileProEntitlement } from '../_shared/auth.ts';
 import { assertUserRateLimit } from '../_shared/userRateLimit.ts';
 import { clientIpFrom, deriveIpSalt, hashIpForRateLimit, rateLimitKeyForIp } from '../_shared/clientIp.ts';
@@ -24,6 +25,8 @@ import {
     refundFreeStatementScan,
 } from './freeScan.ts';
 import { maybeSaveWebAudit, type SavedWebAudit } from './webAuditPayload.ts';
+import { chunkPagesNote, chunkSubject, mergeChunkedOutcomes, planOnePdf } from './pdfChunks.ts';
+import { openPdfForSplit } from './pdfSplit.ts';
 import {
     buildExtractionPrompt,
     dedupeAcrossFiles,
@@ -249,6 +252,10 @@ interface ExtractionJob {
     text: string;
     /** The text was cut to fit its caps, so its rows are not the whole statement. */
     inputTruncated: boolean;
+    /** Set on every page-range chunk of one PDF ('pdf:1'); the chunks merge back into one outcome. */
+    group?: string;
+    /** Prompt line telling the model which pages this chunk holds. */
+    pagesNote?: string;
 }
 
 /**
@@ -2172,49 +2179,102 @@ RESPOND IN VALID JSON ONLY. No markdown, no code fences, no explanatory text. Ke
   ]
 }${languageDirective(await getProfileLanguage())}`;
 
-        // ── 6a. Row extraction (one call per file, in parallel with the analysis) ──
+        // ── 6a. Row extraction (one call per file or PDF page range, in parallel with the analysis) ──
         // The budget is computed from these rows IN CODE (buildDeterministicAnalysis,
         // the same builder the CSV path uses); the model only reads rows here and
         // writes prose in the analysis call. One call per PDF, one for all
         // screenshots together (they overlap), one for unparsed raw text — each
-        // gets only its own media, so no single call carries a whole upload's
+        // gets only its own media (a long PDF is cut into page ranges, see
+        // pdfChunks.ts, and merged back into one outcome), so no single call carries a whole upload's
         // worth of rows and runs into the output cap (the old shared itemised call
         // hit MAX_TOKENS at 8 182 tokens on every 3-statement run).
-        const extractionJobs: ExtractionJob[] = [
-            ...filePdfs.map((data, index): ExtractionJob => ({
-                label: `pdf:${index + 1}`,
-                subject: 'this bank statement',
-                media: [{ data, mimeType: 'application/pdf' }],
-                hasPdf: true,
-                screenshots: false,
-                text: '',
-                inputTruncated: false,
-            })),
-        ];
-        if (fileImages.length > 0) {
-            extractionJobs.push({
-                label: 'screenshots',
-                subject: fileImages.length > 1
-                    ? `these ${fileImages.length} phone screenshots of a banking app's transaction list`
-                    : "this phone screenshot of a banking app's transaction list",
-                media: fileImages,
-                hasPdf: false,
-                screenshots: true,
-                text: '',
-                inputTruncated: false,
+        const wholePdfJob = (data: string, index: number): ExtractionJob => ({
+            label: `pdf:${index + 1}`,
+            subject: 'this bank statement',
+            media: [{ data, mimeType: 'application/pdf' }],
+            hasPdf: true,
+            screenshots: false,
+            text: '',
+            inputTruncated: false,
+        });
+        /**
+         * One job per PDF, or several page-range jobs for a long one. A PDF over
+         * ~5 pages is cut into ranges so each call stays inside its output
+         * budget (pdfChunks.ts); anything that cannot be cut (encrypted, too big,
+         * unreadable, or STATEMENT_PDF_CHUNKING=off) is read whole, as before.
+         * Never throws.
+         */
+        const buildPdfExtractionJobs = async (): Promise<ExtractionJob[]> => {
+            if (filePdfs.length === 0) return [];
+            if (Deno.env.get('STATEMENT_PDF_CHUNKING') === 'off') return filePdfs.map(wholePdfJob);
+            const startedAt = Date.now();
+            const jobs: ExtractionJob[] = [];
+            let chunkedPdfs = 0;
+            try {
+                for (let i = 0; i < filePdfs.length; i++) {
+                    const opened = await openPdfForSplit(PDFDocument, filePdfs[i]);
+                    const ranges = opened ? planOnePdf(opened.pageCount, filePdfs.length) : [];
+                    const parts = opened && ranges.length > 0 ? await opened.split(ranges) : null;
+                    if (!opened || !parts) {
+                        jobs.push(wholePdfJob(filePdfs[i], i));
+                        continue;
+                    }
+                    chunkedPdfs += 1;
+                    parts.forEach((data, k) => {
+                        jobs.push({
+                            label: `pdf:${i + 1}.${k + 1}`,
+                            group: `pdf:${i + 1}`,
+                            subject: chunkSubject(ranges[k], opened.pageCount),
+                            pagesNote: chunkPagesNote(ranges[k], opened.pageCount),
+                            media: [{ data, mimeType: 'application/pdf' }],
+                            hasPdf: true,
+                            screenshots: false,
+                            text: '',
+                            inputTruncated: false,
+                        });
+                    });
+                }
+            } catch (err) {
+                console.warn('[analyze-bank-statement] pdf chunking failed (non-fatal), reading whole:', logSafeError(err));
+                return filePdfs.map(wholePdfJob);
+            }
+            // Content-free: counts and timing only.
+            console.log('[analyze-bank-statement] pdf chunking', {
+                pdfs: filePdfs.length,
+                chunkedPdfs,
+                calls: jobs.length,
+                ms: Date.now() - startedAt,
             });
-        }
-        if (extractionTextBlocks.length > 0) {
-            extractionJobs.push({
-                label: 'text',
-                subject: 'this bank statement text',
-                media: [],
-                hasPdf: false,
-                screenshots: false,
-                text: extractionTextBlocks.join('\n\n'),
-                inputTruncated: extractionTextTruncated,
-            });
-        }
+            return jobs;
+        };
+        const buildExtractionJobs = async (): Promise<ExtractionJob[]> => {
+            const jobs = await buildPdfExtractionJobs();
+            if (fileImages.length > 0) {
+                jobs.push({
+                    label: 'screenshots',
+                    subject: fileImages.length > 1
+                        ? `these ${fileImages.length} phone screenshots of a banking app's transaction list`
+                        : "this phone screenshot of a banking app's transaction list",
+                    media: fileImages,
+                    hasPdf: false,
+                    screenshots: true,
+                    text: '',
+                    inputTruncated: false,
+                });
+            }
+            if (extractionTextBlocks.length > 0) {
+                jobs.push({
+                    label: 'text',
+                    subject: 'this bank statement text',
+                    media: [],
+                    hasPdf: false,
+                    screenshots: false,
+                    text: extractionTextBlocks.join('\n\n'),
+                    inputTruncated: extractionTextTruncated,
+                });
+            }
+            return jobs;
+        };
         const runExtraction = async (job: ExtractionJob): Promise<ExtractionOutcome> => {
             const extractionPrompt = buildExtractionPrompt({
                 todayIso,
@@ -2223,6 +2283,7 @@ RESPOND IN VALID JSON ONLY. No markdown, no code fences, no explanatory text. Ke
                 hasPdf: job.hasPdf,
                 screenshotGuidance: job.screenshots ? screenshotGuidance : '',
                 text: job.text,
+                pagesNote: job.pagesNote,
             });
             try {
                 const result = await callGemini(extractionPrompt, job.media, EXTRACTION_MAX_OUTPUT_TOKENS, {
@@ -2258,12 +2319,17 @@ RESPOND IN VALID JSON ONLY. No markdown, no code fences, no explanatory text. Ke
             pdfCount: filePdfs.length,
             imageCount: fileImages.length,
             mediaByteCount: geminiMedia.reduce((a, m) => a + Math.floor(m.data.length * 0.75), 0),
-            extractionCalls: extractionJobs.length,
         });
         let rawResponse: string;
         // Never rejects (runExtraction catches), so an analysis failure that
         // throws before this is awaited cannot leave an unhandled rejection.
-        const extractionPromise: Promise<ExtractionOutcome[]> = Promise.all(extractionJobs.map(runExtraction));
+        // Building the jobs (cutting long PDFs) runs inside this promise, so it
+        // overlaps the analysis call instead of delaying it. The chunks of one
+        // PDF merge back into ONE outcome before anything downstream sees them.
+        const extractionPromise: Promise<ExtractionOutcome[]> = buildExtractionJobs().then(async (jobs) => {
+            const outcomes = await Promise.all(jobs.map(runExtraction));
+            return mergeChunkedOutcomes(jobs, outcomes);
+        });
         /**
          * Last resort when the main analysis call (or its simplified retry)
          * fails: if the parallel per-file extraction produced a COMPLETE row set,

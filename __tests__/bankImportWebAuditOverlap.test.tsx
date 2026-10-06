@@ -146,17 +146,18 @@ const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0))
 async function mountScreen() {
     const ui = render(<BankImportScreen acceptWebAudit />);
     // The Pro check and the currency read settle, then the handoff effect is live.
-    await waitFor(() => expect(ui.queryByText('Add screenshots')).toBeTruthy());
+    await waitFor(() => expect(ui.queryByText('Add statement')).toBeTruthy());
     await flush();
     return ui;
 }
 
-/** Add one screenshot and press Analyse: the upload is now past its first await. */
+/** Add one photo and press Read my statement: the upload is now past its first await. */
 async function startUpload(ui: ReturnType<typeof render>) {
     mockPick.mockResolvedValueOnce([{ uri: 'file:///shot.png', base64: 'AAAA', mimeType: 'image/png' }]);
-    fireEvent.press(ui.getByText('Add screenshots'));
-    await waitFor(() => expect(ui.queryByText('Analyse 1 item')).toBeTruthy());
-    fireEvent.press(ui.getByText('Analyse 1 item'));
+    fireEvent.press(ui.getByText('Add statement'));
+    fireEvent.press(ui.getByTestId('statement-source-photos'));
+    await waitFor(() => expect(ui.queryByText('Read my statement')).toBeTruthy());
+    fireEvent.press(ui.getByText('Read my statement'));
 }
 
 // The screen's updates land in async continuations (that is what is under test),
@@ -315,9 +316,10 @@ describe('an upload is analysing when a website audit link arrives', () => {
         const ui = await mountScreen();
         mockInvoke.mockReturnValue(new Promise(() => undefined));
         mockPick.mockResolvedValueOnce([{ uri: 'file:///shot.png', base64: 'AAAA', mimeType: 'image/png' }]);
-        fireEvent.press(ui.getByText('Add screenshots'));
-        await waitFor(() => expect(ui.queryByText('Analyse 1 item')).toBeTruthy());
-        const analyse = ui.getByText('Analyse 1 item');
+        fireEvent.press(ui.getByText('Add statement'));
+    fireEvent.press(ui.getByTestId('statement-source-photos'));
+        await waitFor(() => expect(ui.queryByText('Read my statement')).toBeTruthy());
+        const analyse = ui.getByText('Read my statement');
         fireEvent.press(analyse);
         fireEvent.press(analyse);
         await waitFor(() => expect(mockInvoke).toHaveBeenCalledTimes(1));
