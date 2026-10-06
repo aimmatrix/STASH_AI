@@ -276,3 +276,43 @@ describe('deriveSafeToSpend().weekly', () => {
         });
     });
 });
+
+describe('accountWeekFigure: a current account page in weekly mode', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { accountWeekFigure } = require('../lib/weeklySafeToSpend');
+    const page = { kind: 'account', accountType: 'TRANSACTION', amount: 41.33, balanceMajor: 1240, spreadDays: 30 };
+    const sunday = { daysLeft: 4, endsAtPayday: false };
+
+    it('is its day rate over the days left this week', () => {
+        const w = accountWeekFigure(page, sunday);
+        expect(w.left).toBeCloseTo(1240 * 4 / 30, 6);
+        expect(w.perDay).toBe(41.33);
+        expect(w).toMatchObject({ daysLeft: 4, endsAtPayday: false });
+    });
+
+    it('is the whole balance when the week runs to payday', () => {
+        const w = accountWeekFigure({ ...page, spreadDays: 3, amount: 1240 / 3 }, { daysLeft: 3, endsAtPayday: true });
+        expect(w.left).toBeCloseTo(1240, 6);
+        expect(w.endsAtPayday).toBe(true);
+    });
+
+    it('never counts more days than the balance is spread over', () => {
+        expect(accountWeekFigure({ ...page, spreadDays: 2 }, { daysLeft: 6, endsAtPayday: false }).left).toBeCloseTo(1240, 6);
+    });
+
+    it('falls back to the page figure without a balance', () => {
+        expect(accountWeekFigure({ ...page, balanceMajor: undefined }, sunday).left).toBeCloseTo(41.33 * 4, 6);
+    });
+
+    it('an empty account is £0 with no day rate', () => {
+        expect(accountWeekFigure({ ...page, amount: 0, balanceMajor: 0 }, sunday)).toMatchObject({ left: 0, perDay: 0 });
+    });
+
+    it('is null for cards, savings, an overdrawn account, the budget page and a page without spreadDays', () => {
+        expect(accountWeekFigure({ ...page, accountType: 'CREDIT_CARD' }, sunday)).toBeNull();
+        expect(accountWeekFigure({ ...page, accountType: 'SAVINGS' }, sunday)).toBeNull();
+        expect(accountWeekFigure({ ...page, balanceMajor: -42, isNegativeBalance: true }, sunday)).toBeNull();
+        expect(accountWeekFigure({ ...page, kind: 'total' }, sunday)).toBeNull();
+        expect(accountWeekFigure({ ...page, spreadDays: undefined }, sunday)).toBeNull();
+    });
+});

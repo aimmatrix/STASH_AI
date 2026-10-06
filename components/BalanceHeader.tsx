@@ -18,7 +18,7 @@ import type { GoalReserveLine } from '../lib/goalReserve';
 import { allowanceTrend } from '../lib/allowanceTrend';
 import type { HeroZeroState } from '../lib/safeToSpendBreakdown';
 import type { HeroPlanLine } from '../lib/heroPlanLine';
-import type { WeeklySafeToSpend } from '../lib/weeklySafeToSpend';
+import { accountWeekFigure, type WeeklySafeToSpend } from '../lib/weeklySafeToSpend';
 import { C, MONO } from './chat/chatTokens';
 
 // Re-exported for tests + widget parity (the source of truth is the lib).
@@ -359,7 +359,8 @@ const BalanceHeaderImpl = ({
     weekly,
 }: BalanceHeaderProps) => {
     const [isBalanceHidden, setIsBalanceHidden] = useState(false);
-    // The weekly figure headlines the budget page; account pages keep their own meaning.
+    // The weekly figure headlines the budget page; a current account's page shows its own
+    // week (accountWeekFigure), cards and savings keep their own meaning.
     const weeklyMode = !!weekly && !allowanceUnavailable;
     // The plan / zero-reason line (styles.zeroReason) has a fixed 18pt line height. From the larger
     // accessibility text sizes up, iOS measures such a wrapping line one way and paints it another
@@ -377,9 +378,9 @@ const BalanceHeaderImpl = ({
         [safeToSpendPages, walletName],
     );
     // A single account uses the same account presentation, without swipe dots, and its
-    // per-day spread stands in for the budget page. The weekly figure has no such
-    // account-level version (it is the budget's), so a lone account never takes the
-    // ring from it: the ring is the week, and the account stays a row in the card.
+    // per-day spread stands in for the budget page. In weekly mode a lone account never
+    // takes the ring from the budget's week: the ring is the week, and the account stays
+    // a row in the card.
     const loneAccountPager = weeklyMode && accountPages?.length === 1 && accountPages[0].kind === 'account';
     const pagerActive = !allowanceUnavailable && !!accountPages?.length && !loneAccountPager;
     const pages = pagerActive ? accountPages : null;
@@ -460,6 +461,14 @@ const BalanceHeaderImpl = ({
     const current = pagerActive && pages ? pages[pageIdx] ?? pages[0] : null;
     const currentKind: 'total' | 'account' = current?.kind ?? 'total';
     const weeklyOnPage = weeklyMode && currentKind === 'total';
+    // A current account's page says its week too (owner request 2026-10-06): the same
+    // day rate it always showed, over the days left this week. Cards, savings and an
+    // overdrawn account keep their own figure (accountWeekFigure returns null).
+    const currentAccountWeek = weeklyMode && weekly && currentKind === 'account' && current
+        ? accountWeekFigure(current, weekly)
+        : null;
+    // The page's title follows: every page that shows money to spend says "Weekly".
+    const weeklyTitle = weeklyOnPage || (weeklyMode && currentKind === 'account');
     // Over the week's allowance the figure is negative and the ring empty (red), like an
     // overspent day: the sign says it, the pill says what happens next.
     const weeklyTopCaption = weekly && weekly.left < 0 ? 'Over this week' : 'Left this week';
@@ -503,7 +512,8 @@ const BalanceHeaderImpl = ({
     const pageAmountColor = (p: SafeToSpendPage): string => {
         if (p.kind === 'account') {
             if (p.isNegativeBalance) return RING_OVERDRAWN;
-            return p.amount === 0 ? '#9CA3AF' : '#E8EDF4';
+            const shown = weeklyMode && weekly ? accountWeekFigure(p, weekly)?.left ?? p.amount : p.amount;
+            return shown === 0 ? '#9CA3AF' : '#E8EDF4';
         }
         return amountColorFor(weeklyMode && weekly ? weekly.left : p.amount);
     };
@@ -534,6 +544,13 @@ const BalanceHeaderImpl = ({
             }
             if (p.isNegativeBalance) {
                 return `${say('{label}, overdrawn by {amount}', { '{amount}': amountSpoken })}${position}`;
+            }
+            // Weekly mode: a current account speaks its week, like the budget page.
+            const accountWeek = weeklyMode && weekly ? accountWeekFigure(p, weekly) : null;
+            if (accountWeek) {
+                return `${say('{label}, {amount} left this week', {
+                    '{amount}': formatMoneyAnyCurrency(accountWeek.left, p.currency),
+                })}${position}`;
             }
             const spreadDays = p.spreadDays ?? 1;
             return `${spreadDays === 1
@@ -783,7 +800,26 @@ const BalanceHeaderImpl = ({
     // when there is no allowance (the zero reasons below say why). Translated as whole
     // templates, then split at {amount} so the figure can be set in a heavier weight.
     let weeklyPill: { head: string; amount: string | null; tail: string } | null = null;
-    if (weeklyOnPage && weekly && !isBalanceHidden && !weekly.noAllowance) {
+    // An account page's line is the same sentence over its own day rate, in its own
+    // currency. Nothing when the account is empty: "Nothing left until Monday" would
+    // promise a refill a balance does not get.
+    if (currentAccountWeek && current && !isBalanceHidden && currentAccountWeek.left > 0) {
+        const template = currentAccountWeek.daysLeft <= 1
+            ? (currentAccountWeek.endsAtPayday
+                ? translateUiString('Last day before payday')
+                : translateUiString('Last day of this week'))
+            : currentAccountWeek.endsAtPayday
+                ? translateUiString('About {amount} a day until payday')
+                : translateUiString('About {amount} a day until Sunday');
+        const at = template.indexOf('{amount}');
+        weeklyPill = at < 0
+            ? { head: template, amount: null, tail: '' }
+            : {
+                head: template.slice(0, at),
+                amount: formatIsolatedAmount('', formatMoneyAnyCurrency(currentAccountWeek.perDay, current.currency)),
+                tail: template.slice(at + '{amount}'.length),
+            };
+    } else if (weeklyOnPage && weekly && !isBalanceHidden && !weekly.noAllowance) {
         const money = (v: number) => formatIsolatedAmount('', formatMoney(v, currencyCode as CurrencyCode));
         let template: string;
         let figure: string | null = null;
@@ -815,7 +851,10 @@ const BalanceHeaderImpl = ({
             ? { head: template, amount: null, tail: '' }
             : { head: template.slice(0, at), amount: figure, tail: template.slice(at + '{amount}'.length) };
     }
-    const weeklyDot = ringTone === 'ok' ? okTone.text : RING_TONE_COLORS[ringTone].text;
+    // An account page's dot matches its solid identity ring.
+    const weeklyDot = ringSolid ?? (ringTone === 'ok' ? okTone.text : RING_TONE_COLORS[ringTone].text);
+    // "Why this number" explains the budget's week, so only the budget page's line opens it.
+    const pillExplains = !!onExplainAllowance && !currentAccountWeek;
     const renderWeeklyPill = () => {
         if (!weeklyPill) return null;
         const body = (
@@ -828,11 +867,11 @@ const BalanceHeaderImpl = ({
                         : null}
                     {weeklyPill.tail}
                 </Text>
-                {onExplainAllowance ? <ChevronRight size={14} color="#6B7280" strokeWidth={2} /> : null}
+                {pillExplains ? <ChevronRight size={14} color="#6B7280" strokeWidth={2} /> : null}
             </>
         );
         const spoken = stripIsolates(`${weeklyPill.head}${weeklyPill.amount ?? ''}${weeklyPill.tail}`);
-        return onExplainAllowance ? (
+        return pillExplains ? (
             <Pressable
                 onPress={onExplainAllowance}
                 hitSlop={8}
@@ -867,7 +906,7 @@ const BalanceHeaderImpl = ({
                             // them out), so the page shows the balance itself.
                             : current?.kind === 'account' && current.accountType === 'SAVINGS'
                                 ? 'Balance'
-                                : weeklyOnPage ? 'Weekly Safe to Spend'
+                                : weeklyTitle ? 'Weekly Safe to Spend'
                                 : isStretchMode ? 'Stretch / day' : 'Daily Safe to Spend'}
                     </Text>
                     {loggingStreak != null && loggingStreak >= 2 ? (
@@ -935,9 +974,12 @@ const BalanceHeaderImpl = ({
                                 const overdrawn = !isTot && !!p.isNegativeBalance;
                                 // A savings page is its balance, whatever shape a
                                 // cached page from before 2026-09-28 still has.
+                                const accountWeek = !isTot && weeklyMode && weekly ? accountWeekFigure(p, weekly) : null;
                                 const displayValue = isTot && weeklyMode && weekly
                                     ? weekly.left
-                                    : overdrawn || p.accountType === 'SAVINGS' ? (p.balanceMajor ?? 0) : p.amount;
+                                    : accountWeek
+                                        ? accountWeek.left
+                                        : overdrawn || p.accountType === 'SAVINGS' ? (p.balanceMajor ?? 0) : p.amount;
                                 // NON-NEGOTIABLE: account pages format in their OWN
                                 // currency; only the Total uses the home currency.
                                 const formatted = isTot
@@ -1015,7 +1057,7 @@ const BalanceHeaderImpl = ({
                         instead of repeating it on every page. The budget total
                         says where it comes from, so it never reads as the sum
                         of the account pages. */}
-                    {!weeklyOnPage && pagerFootnote(current, isBalanceHidden) ? (
+                    {!weeklyOnPage && !currentAccountWeek && pagerFootnote(current, isBalanceHidden) ? (
                         <Text translate={false} style={styles.pagerFootnote} numberOfLines={1}>
                             {pagerFootnote(current, isBalanceHidden)}
                         </Text>

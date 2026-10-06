@@ -20,7 +20,7 @@ import { getLoggingStreak } from './loggingStreak';
 import { getActiveTranslationLanguage, translateUiString } from './i18n/translationStore';
 import { clearWidgetReveal, getWidgetPrivateMode } from './widgetPrivacy';
 import { localDayKey } from './localDay';
-import type { WeeklySafeToSpend } from './weeklySafeToSpend';
+import { accountWeekFigure, type AccountWeek, type WeeklySafeToSpend } from './weeklySafeToSpend';
 
 export const WIDGET_APP_GROUP = 'group.com.ammadd04.stashai';
 export const WIDGET_SNAPSHOT_KEY = 'widget_snapshot_v1';
@@ -95,6 +95,16 @@ function applyHeroOverride(inputs: WidgetSnapshotInputs): WidgetSnapshotInputs {
     // A runway is not stretch mode: the hero shows its "of £X/day" caption. A runway or
     // weekly plan also has no weekly figure: the widget mirrors the hero, which is daily then.
     return { ...inputs, ...heroOverride.figure, isStretchMode: false, weekly: undefined };
+}
+
+/** An account page's line under its weekly figure: the hero pager's own sentence. */
+function accountWeekSubline(week: AccountWeek, currency: string): string {
+    if (week.left <= 0) return '';
+    if (week.daysLeft <= 1) {
+        return translateUiString(week.endsAtPayday ? 'Last day before payday' : 'Last day of this week');
+    }
+    return translateUiString(week.endsAtPayday ? 'About {amount} a day until payday' : 'About {amount} a day until Sunday')
+        .replace('{amount}', formatIsolatedAmount('', formatMoneyAnyCurrency(week.perDay, currency)));
 }
 
 export interface WidgetSubscription {
@@ -286,8 +296,13 @@ export async function buildWidgetSnapshot(
         }
         const overdrawn = !!p.isNegativeBalance;
         const isCard = p.accountType === 'CREDIT_CARD';
-        const display = overdrawn ? (p.balanceMajor ?? 0) : p.amount;
-        const subline = overdrawn
+        // Weekly hero: a current account's page shows its week, as the hero pager does
+        // (lib/weeklySafeToSpend.ts accountWeekFigure), with the same "about £X a day" line.
+        const accountWeek = wk ? accountWeekFigure(p, wk) : null;
+        const display = accountWeek ? accountWeek.left : overdrawn ? (p.balanceMajor ?? 0) : p.amount;
+        const subline = accountWeek
+            ? accountWeekSubline(accountWeek, p.currency)
+            : overdrawn
             ? translateUiString(isCard ? 'Over limit' : 'Overdrawn')
             : isCard
                 ? translateUiString('Credit you can borrow')

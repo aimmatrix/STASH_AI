@@ -296,3 +296,50 @@ export function weeklyPayload(week: WeeklyAiFigures | null | undefined, currency
         },
     };
 }
+
+/**
+ * A current account's page in weekly mode (owner request 2026-10-06: every account
+ * page says the week, the same way the budget page does).
+ *
+ * An account page has no allowance of its own: its daily figure is the balance spread
+ * evenly over the days left (lib/accountPagerPages.ts accountPageFigure). Its week is
+ * that same day rate over the days left in THIS week (cut at payday, like the budget
+ * week), so the page's "about £X a day" is exactly the daily figure it used to show,
+ * and the two can never disagree. When the week runs to payday it is the whole balance.
+ *
+ * null for anything that is not money spread over days: a card's credit, a savings
+ * balance, an overdrawn account (its page shows the real signed balance), or a page
+ * cached before spreadDays existed.
+ */
+export interface AccountWeek {
+    /** This week's share of the balance, in the ACCOUNT's own currency, never negative. */
+    left: number;
+    /** The day rate (the page's old daily figure). */
+    perDay: number;
+    daysLeft: number;
+    endsAtPayday: boolean;
+}
+
+export function accountWeekFigure(
+    page: { kind?: string; accountType?: string; amount: number; balanceMajor?: number; isNegativeBalance?: boolean; spreadDays?: number },
+    week: Pick<WeeklySafeToSpend, 'daysLeft' | 'endsAtPayday'>,
+): AccountWeek | null {
+    if (page.kind !== 'account' || page.isNegativeBalance) return null;
+    if (page.accountType === 'CREDIT_CARD' || page.accountType === 'SAVINGS') return null;
+    const spread = Math.round(Number(page.spreadDays));
+    if (!Number.isFinite(spread) || spread < 1) return null;
+    const daysLeft = Math.max(1, Math.min(Math.round(week.daysLeft) || 1, spread));
+    const perDay = Math.max(0, Number(page.amount) || 0);
+    // From the balance itself where we have it, so a whole-balance week is not off by
+    // the per-day rounding; the page's own figure otherwise.
+    const balance = Number(page.balanceMajor);
+    const left = Number.isFinite(balance) ? Math.max(0, (balance * daysLeft) / spread) : perDay * daysLeft;
+    return {
+        left: Math.abs(left) < PENNY ? 0 : left,
+        perDay: left < PENNY ? 0 : perDay,
+        daysLeft,
+        // Budget mode spreads over the same cycle the week is cut at, so the budget
+        // week's ending is the account's too.
+        endsAtPayday: week.endsAtPayday,
+    };
+}

@@ -62,6 +62,8 @@ disagree with the ring:
 | Surface | What changed |
 | --- | --- |
 | Home hero | the week: left, "of £X/week", one daily-average line |
+| Home hero, account pages (owner request, 6 Oct) | every current account (and the main account) says "Weekly Safe to Spend": its day rate (balance ÷ days to payday) × the days left this week, in its own currency, with the same "About £X a day until Sunday" line (not a button: "Why this number" is the budget's). The whole balance when the week runs to payday. Solid identity ring, as before (no allowance to drain against). Cards ("Available Credit"), savings ("Balance") and an overdrawn account (its signed balance) are not money spread over days and keep their figure. `accountWeekFigure` in lib/weeklySafeToSpend.ts |
+| Widget account picker | the same account week and line (JS snapshot, works on shipped builds) |
 | "Why this number" | week block first, then "How today's amount adds up" |
 | Home-screen widget (JS snapshot, works on shipped builds) | `safeRemaining` = week left (signed), "of £X/week" / "Next week starts at £X", ring = week progress, labels "Left this week" / "Over this week" |
 | Widget (native, next build) | Edit Widget picker "Safe to spend this week" (+ 7 languages), fallbacks |
@@ -83,4 +85,4 @@ disagree with the ring:
   the hero, widget, Siri and statement stay per-day for them (`heroFigure.source !== 'budget'`).
 - Onboarding plan flow ("Show my daily number", "£X a day until DATE"), comeback / big-day
   plans, the goal-reserve notice ("held back per day"), challenge daily caps, the Solon
-  impulse rules, the purchase check's "can I spend today" arithmetic, per-account pager pages.
+  impulse rules, the purchase check's "can I spend today" arithmetic.
