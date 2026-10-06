@@ -1,6 +1,8 @@
 import {
     computeSharedRefundCredit,
     contributionAmountLabel,
+    mergeHistoryNewestFirst,
+    parseSharedGoalWithdrawals,
     sharedWithdrawAvailable,
 } from '../lib/sharedGoalWithdraw';
 
@@ -48,5 +50,71 @@ describe('computeSharedRefundCredit', () => {
 
     it('returns 0 for a non-finite withdrawn amount', () => {
         expect(computeSharedRefundCredit(NaN, 'GBP', 'GBP', 1)).toBe(0);
+    });
+});
+
+describe('parseSharedGoalWithdrawals', () => {
+    const good = {
+        id: 'w1',
+        withdrawer_id: 'u1',
+        display_name: 'Sam',
+        is_creator: false,
+        amount: '200',
+        created_at: '2026-10-06T16:17:14.177678+00:00',
+    };
+
+    it('keeps well-formed rows and coerces the numeric string Postgres returns', () => {
+        expect(parseSharedGoalWithdrawals([good])).toEqual([
+            { ...good, amount: 200, is_creator: false },
+        ]);
+    });
+
+    it('returns an empty list for null, an error object, or a non-array payload', () => {
+        expect(parseSharedGoalWithdrawals(null)).toEqual([]);
+        expect(parseSharedGoalWithdrawals({ message: 'function does not exist' })).toEqual([]);
+        expect(parseSharedGoalWithdrawals('nope')).toEqual([]);
+    });
+
+    it('drops rows that would render a nonsense line instead of showing them', () => {
+        const rows = [
+            { ...good, id: 'zero', amount: 0 },
+            { ...good, id: 'nan', amount: 'abc' },
+            { ...good, id: 'no-time', created_at: 'not a date' },
+            { ...good, withdrawer_id: undefined },
+            null,
+            good,
+        ];
+        expect(parseSharedGoalWithdrawals(rows).map((r) => r.id)).toEqual(['w1']);
+    });
+
+    it('treats a negative amount as its magnitude and tolerates a missing name', () => {
+        const [row] = parseSharedGoalWithdrawals([{ ...good, amount: -15, display_name: null }]);
+        expect(row.amount).toBe(15);
+        expect(row.display_name).toBe('');
+    });
+});
+
+describe('mergeHistoryNewestFirst', () => {
+    const dep = (id: string, at: string) => ({ id, created_at: at });
+
+    it('interleaves withdrawals with deposits, newest first', () => {
+        const merged = mergeHistoryNewestFirst(
+            [dep('d2', '2026-10-05T10:00:00Z'), dep('d1', '2026-10-01T10:00:00Z')],
+            [dep('w1', '2026-10-03T10:00:00Z'), dep('w2', '2026-10-06T10:00:00Z')],
+        );
+        expect(merged.map((r) => r.id)).toEqual(['w2', 'd2', 'w1', 'd1']);
+    });
+
+    it('puts a deposit above a withdrawal made at the same instant', () => {
+        const merged = mergeHistoryNewestFirst(
+            [dep('d', '2026-10-05T10:00:00Z')],
+            [dep('w', '2026-10-05T10:00:00Z')],
+        );
+        expect(merged.map((r) => r.id)).toEqual(['d', 'w']);
+    });
+
+    it('returns the deposits untouched when nobody has withdrawn', () => {
+        const deposits = [dep('d2', '2026-10-05T10:00:00Z'), dep('d1', '2026-10-01T10:00:00Z')];
+        expect(mergeHistoryNewestFirst(deposits, [])).toEqual(deposits);
     });
 });

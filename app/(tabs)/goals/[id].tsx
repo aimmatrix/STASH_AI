@@ -49,7 +49,13 @@ import { translateUiString } from '../../../lib/i18n/translationStore';
 import { promptConvertToShared } from '../../../lib/goalSharing';
 import { ProPaywallModal } from '../../../components/ProPaywallModal';
 import { parseMoneyInput } from '../../../lib/parseMoneyInput';
-import { contributionAmountLabel, sharedWithdrawAvailable } from '../../../lib/sharedGoalWithdraw';
+import {
+    contributionAmountLabel,
+    mergeHistoryNewestFirst,
+    sharedWithdrawAvailable,
+    type SharedGoalWithdrawal,
+} from '../../../lib/sharedGoalWithdraw';
+import { fetchSharedGoalWithdrawals } from '../../../lib/sharedGoalWithdrawals';
 import { Analytics } from '../../../lib/analytics';
 import { supabase } from '../../../lib/supabase';
 import { emitDashboardInvalidate } from '../../../lib/offlineEvents';
@@ -305,6 +311,9 @@ function SharedGoalDetailScreen() {
     // Filled by the same get_member_profiles RPC the chat screens use.
     const [memberAvatars, setMemberAvatars] = useState<Record<string, string | null>>({});
     const [contributions, setContributions] = useState<Contribution[]>([]);
+    // Member withdrawals, shown in the same history list as deposits so the group
+    // can see why the pot went down. get_shared_goal_detail only carries deposits.
+    const [withdrawals, setWithdrawals] = useState<SharedGoalWithdrawal[]>([]);
     const [callerIsCreator, setCallerIsCreator] = useState(false);
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
@@ -420,9 +429,12 @@ function SharedGoalDetailScreen() {
         }
 
         try {
-            const { data, error } = await supabase.rpc('get_shared_goal_detail', {
-                p_goal_id: id,
-            });
+            // Withdrawals load alongside the detail but can never fail the screen:
+            // fetchSharedGoalWithdrawals resolves to [] on any error.
+            const [{ data, error }, withdrawalRows] = await Promise.all([
+                supabase.rpc('get_shared_goal_detail', { p_goal_id: id }),
+                fetchSharedGoalWithdrawals(id),
+            ]);
 
             if (error || !data || data.error) {
                 if (silent) return;
@@ -439,6 +451,7 @@ function SharedGoalDetailScreen() {
             setGoal(data.goal);
             setContributors(data.contributors || []);
             setContributions(data.contributions || []);
+            setWithdrawals(withdrawalRows);
             setCallerIsCreator(data.caller_is_creator);
         } catch {
             if (silent) return;
@@ -987,6 +1000,28 @@ function SharedGoalDetailScreen() {
         ? Math.min(goal?.current_amount ?? 0, sharedWithdrawAvailable(myContributions, user.id))
         : 0;
 
+    // Deposits and withdrawals as one newest-first history. A withdrawal is a
+    // negative-amount row, which the list below already draws as "−£X withdrawn".
+    const history = useMemo<Contribution[]>(() => {
+        if (withdrawals.length === 0) return contributions;
+        const badges = new Map(contributors.map((c) => [c.user_id, c]));
+        const withdrawalRows: Contribution[] = withdrawals.map((w) => ({
+            id: `withdrawal:${w.id}`,
+            contributor_id: w.withdrawer_id,
+            display_name: w.display_name,
+            is_creator: w.is_creator,
+            is_pro: badges.get(w.withdrawer_id)?.is_pro ?? false,
+            is_verified: badges.get(w.withdrawer_id)?.is_verified ?? false,
+            amount: -w.amount,
+            source_amount: -w.amount,
+            source_currency: goalCurrency,
+            exchange_rate: 1,
+            note: null,
+            created_at: w.created_at,
+        }));
+        return mergeHistoryNewestFirst(contributions, withdrawalRows);
+    }, [contributions, withdrawals, contributors, goalCurrency]);
+
     // ── Loading state ──────────────────────────────────────────────────────
 
     if (loading) {
@@ -1210,7 +1245,7 @@ function SharedGoalDetailScreen() {
                             <Text style={styles.sectionTitle}>Contributions</Text>
                         </View>
 
-                        {contributions.length === 0 ? (
+                        {history.length === 0 ? (
                             <View style={styles.emptyHistory}>
                                 <Text style={styles.emptyHistoryText}>
                                     No contributions yet.{'\n'}Be the first to add to this goal!
@@ -1218,7 +1253,7 @@ function SharedGoalDetailScreen() {
                             </View>
                         ) : (
                             <View style={styles.historyList}>
-                                {contributions.map((c) => {
+                                {history.map((c) => {
                                     // Show "(typed $100)" sub-line whenever the contributor
                                     // entered the value in a different currency than the goal.
                                     const isWithdrawal = c.amount < 0;
