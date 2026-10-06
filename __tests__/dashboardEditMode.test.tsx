@@ -104,9 +104,30 @@ describe('the sliders button enters edit mode', () => {
     });
 
     it('hides the automatic cards, the friend-request card and the Add expense button while editing', () => {
-        expect(HOME).toContain('{!editMode && AUTOMATIC_WIDGET_IDS.map(');
+        expect(HOME).toMatch(/\{!editMode && AUTOMATIC_WIDGET_IDS\.filter\([^)]*\)\.map\(/);
         expect(HOME).toMatch(/\{!editMode && \(\s*<FriendsHomeSection/);
         expect(HOME).toContain('{!editMode && (');
+    });
+
+    it('draws the insight right under the accounts, then the goal, rebalance and shopping lists as one group', () => {
+        const accountsNote = HOME.indexOf('Log income via Add Cash when received');
+        const insight = HOME.indexOf("renderDashboardWidget('aiWhisper')");
+        const runway = HOME.indexOf('<RunwayWidget userId={user.id}', insight);
+        const group = HOME.indexOf('style={styles.homeCluster}');
+        const goal = HOME.indexOf("renderDashboardWidget('topGoal')", group);
+        const rebalance = HOME.indexOf("renderDashboardWidget('budgetRebalance')", group);
+        const shopping = HOME.indexOf("renderDashboardWidget('shoppingLists')", group);
+        expect(accountsNote).toBeGreaterThan(-1);
+        expect(insight).toBeGreaterThan(accountsNote);
+        expect(runway).toBeGreaterThan(insight);
+        expect(group).toBeGreaterThan(runway);
+        expect(goal).toBeGreaterThan(group);
+        expect(rebalance).toBeGreaterThan(goal);
+        expect(shopping).toBeGreaterThan(rebalance);
+        // The insight is not drawn again in the stack, and rebalance lives in
+        // the group, not in the automatic cards above it.
+        expect(HOME.split("renderDashboardWidget('aiWhisper')").length - 1).toBe(1);
+        expect(HOME).toContain("AUTOMATIC_WIDGET_IDS.filter(id => id !== 'budgetRebalance')");
     });
 
     it('does not bring back the nudge cards', () => {

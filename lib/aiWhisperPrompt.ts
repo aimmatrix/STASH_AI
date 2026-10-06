@@ -101,6 +101,27 @@ export function buildStandardPrompt(input: StandardPromptInput): PromptResult {
     return { context, prompt };
 }
 
+/**
+ * The model sometimes writes an amount without its currency symbol ("57.27 left
+ * for today", "push another 20.00") even though the prompt asks for it. An
+ * amount with exactly two decimals is money in this card, so put the symbol
+ * back. Left alone: amounts that already carry a symbol or currency code,
+ * percentages, rates ("57.27/day" is still money, so it IS fixed), and anything
+ * glued to a word or a longer number (versions, dates, "1.234.56").
+ */
+const BARE_AMOUNT = /\d{1,3}(?:,\d{3})*\.\d{2}(?![\d%])|\d+\.\d{2}(?![\d%])/g;
+const SYMBOL_BEFORE = /[\p{Sc}\d.,\p{L}-]$/u;
+const CODE_BEFORE = /\b[A-Z]{3}\s$/;
+
+export function restoreCurrencySymbol(text: string, currencySymbol: string): string {
+    if (!text || !currencySymbol) return text;
+    return text.replace(BARE_AMOUNT, (amount, offset: number) => {
+        const before = text.slice(0, offset);
+        if (SYMBOL_BEFORE.test(before) || CODE_BEFORE.test(before)) return amount;
+        return `${currencySymbol}${amount}`;
+    });
+}
+
 // ── Whisper v2 reply ─────────────────────────────────────────────────────────
 //
 // A client that sends client_caps ["whisper.v2"] may get back a JSON string

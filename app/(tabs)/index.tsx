@@ -10,7 +10,7 @@ import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
 import { useRouter, type Href } from 'expo-router';
 import { pushSolonCall } from '@/lib/solonCallRoute';
-import { AlertCircle, AlertTriangle, ChevronRight, Coins, CreditCard, FileText, Info, Lock, Pencil, Plus, ScanLine, SlidersHorizontal, Star, Target, Timer, TrendingUp, Upload, Wallet, WifiOff, X } from 'lucide-react-native';
+import { AlertCircle, AlertTriangle, ChevronRight, Coins, CreditCard, FileText, Info, Lock, Pencil, Plus, ScanLine, SlidersHorizontal, Target, Timer, TrendingUp, Upload, Wallet, WifiOff, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Alert, AppState, DeviceEventEmitter, InteractionManager, Modal, RefreshControl, ScrollView, StyleSheet, type GestureResponderEvent, View } from 'react-native';
 // Reanimated drives the edit-mode widget layout/exit transitions per the idiom
@@ -32,7 +32,7 @@ import { AddCashModal } from '../../components/AddCashModal';
 import { useDashboardLayout } from '../../hooks/useDashboardLayout';
 import { useFeatureNudge } from '../../hooks/useFeatureNudge';
 import { NUDGE_KEYS } from '../../lib/featureNudges';
-import { AUTOMATIC_WIDGET_IDS, getWidgetMeta } from '../../lib/dashboardWidgets';
+import { arrangeHomeStack, AUTOMATIC_WIDGET_IDS, getWidgetMeta, HOME_STACK_LEAD } from '../../lib/dashboardWidgets';
 import type { DashboardWidgetId } from '../../lib/dashboardWidgets';
 import { DashboardEditRow } from '../../components/DashboardEditRow';
 // NOTE (bug-244): a single GestureHandlerRootView already wraps the whole app
@@ -574,7 +574,7 @@ export default function DashboardScreen() {
   }, []);
 
   const handleDragBegin = useCallback((id: string) => {
-    const snapshot = [...orderRef.current];
+    const snapshot = arrangeHomeStack(orderRef.current);
     dragOrderRef.current = snapshot;
     setDragOrder(snapshot);
     setDraggingIdJS(id);
@@ -2641,35 +2641,19 @@ export default function DashboardScreen() {
         return creditTileEl ?? <CreditCardDashboardCard currencyCode={currencyCode} />;
 
       case 'shoppingLists':
-        return user ? <ShoppingListsCard /> : null;
+        return user ? <ShoppingListsCard style={styles.homeClusterMember} /> : null;
 
       case 'topGoal':
         return topGoal && topGoal.percentage < 100 ? (
           <Pressable ph-label="home.top-goal" style={styles.topGoalCard} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/goals'); }} accessible={true} accessibilityRole="button" accessibilityLabel={`${translateUiString('Top goal:')} ${topGoal.name}, ${topGoal.percentage.toFixed(0)}${translateUiString('% complete. Tap to view goals')}`}>
-            {/* Identity: emoji · name · 🔥 · star · % — the goals-tab card's
-                anatomy, on the dashboard's own surface. */}
+            {/* Emoji · name · % — nothing else in the header. The card IS the
+                top goal, so the star and flame said what the position already
+                does. */}
             <View style={styles.topGoalHeader}>
               <View style={styles.topGoalEmojiTile}>
                 <Text style={styles.topGoalEmoji} translate={false}>{topGoal.emoji}</Text>
               </View>
-              <View style={styles.topGoalNameRow}>
-                <Text style={styles.topGoalName} numberOfLines={1} translate={false}>{topGoal.name}</Text>
-                {topGoal.priority === 'high' && (
-                  <Text
-                    style={styles.topGoalFlame}
-                    translate={false}
-                    accessible={true}
-                    accessibilityLabel={translateUiString('High priority')}
-                  >
-                    🔥
-                  </Text>
-                )}
-                {/* Filled star = top goal, the same mark the goals list uses.
-                    Static here: the list is where you change which one it is. */}
-                <View style={styles.topGoalStar} accessible={true} accessibilityLabel={translateUiString('Top goal')}>
-                  <Star color="#34D399" size={17} fill="#34D399" strokeWidth={1.8} />
-                </View>
-              </View>
+              <Text style={styles.topGoalName} numberOfLines={1} translate={false}>{topGoal.name}</Text>
               <Text style={styles.topGoalPercent} translate={false}>{topGoal.percentage.toFixed(0)}%</Text>
             </View>
 
@@ -2677,28 +2661,28 @@ export default function DashboardScreen() {
               <View style={[styles.topGoalBarFill, { width: `${topGoal.percentage}%` }]} />
             </View>
 
-            {/* Money the card never used to show, and one `+` that opens the
-                same add-savings sheet the goals list uses. */}
-            <View style={styles.topGoalAmountsRow}>
-              <Text style={styles.topGoalAmounts} numberOfLines={1} translate={false}>
-                <Text style={styles.topGoalSaved} translate={false}>
-                  {formatMoney(topGoal.current_amount, (topGoal.currency_code ?? currencyCode) as CurrencyCode)}
-                </Text>
-                <Text style={styles.topGoalTarget} translate={false}>
-                  {' '}{translateUiString('of')} {formatMoney(topGoal.target_amount, (topGoal.currency_code ?? currencyCode) as CurrencyCode)}
-                </Text>
+            <Text style={styles.topGoalAmounts} numberOfLines={1} translate={false}>
+              <Text style={styles.topGoalSaved} translate={false}>
+                {formatMoney(topGoal.current_amount, (topGoal.currency_code ?? currencyCode) as CurrencyCode)}
               </Text>
-              <Pressable
-                ph-label="home.top-goal-add"
-                style={styles.topGoalAddBtn}
-                onPress={(e) => { e.stopPropagation(); addSavingsRef.current?.open(topGoal); }}
-                accessible={true}
-                accessibilityRole="button"
-                accessibilityLabel={`${translateUiString('Add money to')} ${topGoal.name}`}
-              >
-                <Plus color="#04140D" size={18} strokeWidth={2.4} />
-              </Pressable>
-            </View>
+              <Text style={styles.topGoalTarget} translate={false}>
+                {' '}{translateUiString('of')} {formatMoney(topGoal.target_amount, (topGoal.currency_code ?? currencyCode) as CurrencyCode)}
+              </Text>
+            </Text>
+
+            {/* The card's one action, labelled: opens the same add-savings
+                sheet the goals list uses. */}
+            <Pressable
+              ph-label="home.top-goal-add"
+              style={styles.topGoalAddBtn}
+              onPress={(e) => { e.stopPropagation(); addSavingsRef.current?.open(topGoal); }}
+              accessible={true}
+              accessibilityRole="button"
+              accessibilityLabel={`${translateUiString('Add money to')} ${topGoal.name}`}
+            >
+              <Plus color="#04140D" size={18} strokeWidth={2.4} />
+              <Text style={styles.topGoalAddBtnText}>Add money</Text>
+            </Pressable>
           </Pressable>
         ) : null;
 
@@ -2741,6 +2725,7 @@ export default function DashboardScreen() {
             goals={goals}
             currencySymbol={currencySymbol}
             onApply={handleBudgetRebalanceApply}
+            style={styles.homeClusterMember}
           />
         );
 
@@ -3004,6 +2989,12 @@ export default function DashboardScreen() {
               )}
             </View>
 
+            {/* The AI insight is the second thing on the screen: right under what
+                you can spend and what you have (the ring and the accounts above),
+                before anything else. Pinned in the registry, so it has no place
+                in the reorderable stack; hiding it is still the user's call. */}
+            {!dashboardLayout.isHidden('aiWhisper') ? <View>{renderDashboardWidget('aiWhisper')}</View> : null}
+
             {/* FLAGSHIP: runway — "days of money left". Fixed directly under the
                 balance hero for EVERY income mode, above the customisable
                 stack, and deliberately unconditional: it is the one number the
@@ -3047,7 +3038,8 @@ export default function DashboardScreen() {
               ))}
             </ScrollView>
 
-            {!editMode && AUTOMATIC_WIDGET_IDS.map(id => <View key={id}>{renderDashboardWidget(id)}</View>)}
+            {/* Budget rebalance is drawn inside the goal group below, not here. */}
+            {!editMode && AUTOMATIC_WIDGET_IDS.filter(id => id !== 'budgetRebalance').map(id => <View key={id}>{renderDashboardWidget(id)}</View>)}
 
             {/* The friend-request card, only while one waits. The Friends tile
                 itself sits in the grid next to Split Bills; see the file. */}
@@ -3083,14 +3075,28 @@ export default function DashboardScreen() {
                 monthlyReview, cashflow, netWorth are defaultHidden=true). */}
             {/* NON-EDIT: plain stack, byte-identical to before — no wrapper
                 chrome, no layout animation on data churn. */}
-            {!editMode &&
-              displayOrder.map((id) => {
-                const widgetEl = renderDashboardWidget(id);
-                if (!widgetEl) return null;
-                return (
-                  <View key={id}>{widgetEl}</View>
-                );
-              })}
+            {!editMode && (
+              <>
+                {/* Goal, budget rebalance and Shopping lists are one group: same
+                    surface, 8pt apart, in that order. Rebalance and a hidden
+                    card draw nothing and leave no gap. */}
+                <View style={styles.homeCluster}>
+                  {displayOrder.includes('topGoal') ? renderDashboardWidget('topGoal') : null}
+                  {renderDashboardWidget('budgetRebalance')}
+                  {displayOrder.includes('shoppingLists') ? renderDashboardWidget('shoppingLists') : null}
+                </View>
+
+                {displayOrder
+                  .filter((id) => !HOME_STACK_LEAD.includes(id))
+                  .map((id) => {
+                    const widgetEl = renderDashboardWidget(id);
+                    if (!widgetEl) return null;
+                    return (
+                      <View key={id}>{widgetEl}</View>
+                    );
+                  })}
+              </>
+            )}
 
             {/* EDIT MODE: the map covers the FULL order — hidden widgets render
                 in place as low-opacity "ghosts" with a "+" add badge, visible
@@ -3112,7 +3118,7 @@ export default function DashboardScreen() {
                 drag is active lets siblings slide via LinearTransition. */}
             {editMode && (
               <View style={styles.editStack}>
-                {(dragOrder ?? dashboardLayout.order).map((id) => {
+                {(dragOrder ?? arrangeHomeStack(dashboardLayout.order)).map((id) => {
                   const isGhost = dashboardLayout.isHidden(id);
                   const meta = getWidgetMeta(id);
                   // A retired widget (solonCall, family, ...) can never be listed or added.
@@ -4440,13 +4446,19 @@ const styles = StyleSheet.create({
     fontFamily: 'Inter_400Regular',
   },
   // Top Goal Styles
+  // Spacing between the goal, Rebalance and Shopping lists is the group's job
+  // (homeCluster), so the cards carry no margin of their own.
   topGoalCard: {
     backgroundColor: '#1F2937',
     borderRadius: 16,
     padding: 16,
+  },
+  homeCluster: {
+    gap: 8,
     marginBottom: 20,
-    borderWidth: 1,
-    borderColor: '#374151',
+  },
+  homeClusterMember: {
+    marginBottom: 0,
   },
   // ── Top goal card ──
   // Same anatomy and metrics as components/GoalProgressCard (emoji tile, 8px
@@ -4462,8 +4474,6 @@ const styles = StyleSheet.create({
     height: 42,
     borderRadius: 12,
     backgroundColor: 'rgba(255,255,255,0.05)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.07)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -4471,28 +4481,12 @@ const styles = StyleSheet.create({
     fontSize: 21,
     lineHeight: 26,
   },
-  topGoalNameRow: {
+  topGoalName: {
     flex: 1,
     minWidth: 0,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  topGoalName: {
-    flexShrink: 1,
     fontSize: 16.5,
     color: '#FFFFFF',
     fontFamily: 'Inter_700Bold',
-  },
-  topGoalFlame: {
-    fontSize: 12,
-    lineHeight: 16,
-  },
-  topGoalStar: {
-    width: 22,
-    height: 22,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   topGoalPercent: {
     fontSize: 20,
@@ -4514,14 +4508,8 @@ const styles = StyleSheet.create({
     backgroundColor: '#10B981',
     borderRadius: 999,
   },
-  topGoalAmountsRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    gap: 10,
-  },
   topGoalAmounts: {
-    flexShrink: 1,
+    marginBottom: 16,
   },
   topGoalSaved: {
     fontSize: 15,
@@ -4534,12 +4522,18 @@ const styles = StyleSheet.create({
     fontFamily: 'JetBrainsMono_500Medium',
   },
   topGoalAddBtn: {
-    width: 44,
-    height: 44,
+    minHeight: 48,
     borderRadius: 12,
     backgroundColor: '#10B981',
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 8,
+  },
+  topGoalAddBtnText: {
+    fontSize: 15,
+    color: '#04140D',
+    fontFamily: 'Inter_700Bold',
   },
   // Metrics Row Styles
   // Import button + section header
