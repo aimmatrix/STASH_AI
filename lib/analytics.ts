@@ -635,6 +635,13 @@ export const Analytics = {
     slide_id?: string | null;
     route?: string | null;
   }) => track('whats_new_closed', props),
+  // "Goodbye daily, hello weekly" deck (lib/weeklyStsIntro.ts), shown once.
+  weeklyStsIntroShown: () => track('weekly_sts_intro_shown'),
+  weeklyStsIntroClosed: (props: {
+    reason: string;
+    slide_id?: string | null;
+    route?: string | null;
+  }) => track('weekly_sts_intro_closed', props),
 
   // "Ask your coach" example prompts on the coach's empty thread — the aha
   // driver and the long-run habit. `chip` is the stable ENGLISH text (not the

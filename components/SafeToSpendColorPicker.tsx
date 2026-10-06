@@ -24,7 +24,7 @@ export function SafeToSpendColorPicker({ value, onChange }: SafeToSpendColorPick
                 accessibilityRole="button"
                 accessibilityState={{ selected: value === null }}
                 accessibilityLabel={translateUiString('Emerald (default)')}
-                accessibilityHint={translateUiString('Sets the colour of your daily safe-to-spend figure')}
+                accessibilityHint={translateUiString('Sets the colour of your safe-to-spend figure')}
             >
                 {value === null ? <Check size={14} color="#0B1220" strokeWidth={3} /> : null}
             </Pressable>
@@ -38,7 +38,7 @@ export function SafeToSpendColorPicker({ value, onChange }: SafeToSpendColorPick
                         accessibilityRole="button"
                         accessibilityState={{ selected: active }}
                         accessibilityLabel={translateUiString(s.label)}
-                        accessibilityHint={translateUiString('Sets the colour of your daily safe-to-spend figure')}
+                        accessibilityHint={translateUiString('Sets the colour of your safe-to-spend figure')}
                     >
                         {active ? <Check size={14} color="#0B1220" strokeWidth={3} /> : null}
                     </Pressable>

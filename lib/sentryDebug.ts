@@ -90,3 +90,43 @@ export async function verifySentryNow(): Promise<VerifyResult> {
             'Synthetic exception + message sent. Open Sentry → Issues, filter by environment "debug-verify-dev" or "debug-verify-prod". They appear within ~30s.',
     };
 }
+
+export interface ReleaseTestResult {
+    sent: boolean;
+    eventId: string | null;
+    detail: string;
+}
+
+/**
+ * Release-safe Sentry check, used by the hidden long-press on Profile → Terms of
+ * service. Unlike verifySentryNow it does NOT call Sentry.init again: that would
+ * replace the app's client (and its token/email scrubbing in lib/sentry.ts) for the
+ * rest of the session. It sends one info message through the real client, tagged
+ * debug_verify so it can be filtered out of alerts, and returns the event id to look up.
+ */
+export async function sendReleaseSentryTest(): Promise<ReleaseTestResult> {
+    const client = Sentry.getClient();
+    if (!client) {
+        return { sent: false, eventId: null, detail: 'Sentry is not initialised (no DSN in this build).' };
+    }
+    if (client.getOptions().enabled === false) {
+        return { sent: false, eventId: null, detail: 'Sentry is disabled in this build (development), so nothing was sent.' };
+    }
+    try {
+        const eventId = Sentry.withScope((scope) => {
+            scope.setTag('debug_verify', 'true');
+            scope.setLevel('info');
+            return Sentry.captureMessage(`[release test] Sentry check at ${new Date().toISOString()}`);
+        });
+        const flushed = await Sentry.flush();
+        return {
+            sent: flushed,
+            eventId: eventId ?? null,
+            detail: flushed
+                ? 'Sent. Look for the tag debug_verify:true in Sentry; it shows up within about a minute.'
+                : 'Queued but not confirmed sent (no network?). It will go when the phone is online.',
+        };
+    } catch (e) {
+        return { sent: false, eventId: null, detail: `Failed: ${e instanceof Error ? e.message : String(e)}` };
+    }
+}

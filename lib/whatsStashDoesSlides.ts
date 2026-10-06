@@ -142,7 +142,7 @@ export function buildWhatsStashDoesDeck(opts?: { includeFreeCall?: boolean }): W
             body: 'Swipe through and tap in — each card takes you straight to trying the feature for yourself.',
             art: 'hero',
         };
-    // The deck ends on the one habit that keeps the daily number true. It has no
+    // The deck ends on the one habit that keeps the weekly number true. It has no
     // route: the tour opens the expense form itself (FeatureTourModal onLogSpend),
     // and without that handler the slide simply closes the tour.
     const logIt: WhatsNewSlide = {
@@ -151,7 +151,7 @@ export function buildWhatsStashDoesDeck(opts?: { includeFreeCall?: boolean }): W
         tint: '#34D399',
         kicker: 'The one habit',
         title: 'Log it. Ten seconds.',
-        body: 'Every spend you log keeps your daily number true.',
+        body: 'Every spend you log keeps your weekly number true.',
         ctaLabel: "Log today's spend",
         art: 'log',
         action: 'log',

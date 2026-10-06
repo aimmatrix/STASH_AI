@@ -61,6 +61,7 @@ import { emitDashboardInvalidate } from '../../lib/offlineEvents';
 import { chatMonthSpend, chatSpendForModel } from '../../lib/atlasChatSpend';
 import { fetchGoalsForAiContext } from '../../lib/aiGoalsFetch';
 import { computeSafeToSpend, loadSafeToSpendInputs, type LoadedSafeToSpendInputs } from '../../lib/safeToSpendInputs';
+import { weeklyAiFigures, type WeeklyAiFigures } from '../../lib/weeklySafeToSpend';
 import { resolveGoalPriority } from '../../lib/goalPriority';
 import { goalHoldPerDayForAtlas } from '../../lib/goalReserve';
 import { buildAtlasPlansContext, type AtlasPlansContextFields } from '../../lib/atlasPlansContext';
@@ -335,6 +336,8 @@ interface FinancialContext {
     safeToSpendKnown?: boolean;
     /** The day's whole allowance before today's spending; null when unknown. */
     dailyAllowance?: number | null;
+    /** The week the home hero headlines (lib/weeklySafeToSpend.ts); null with a runway or when unknown. */
+    safeToSpendWeek?: WeeklyAiFigures | null;
     /** What was already spent today against the allowance (deriveSafeToSpend().todaySpending /
      *  the runway's everyday spend today); unclamped, so an overspent day carries into the
      *  affordability pool. null when unknown. */
@@ -1341,6 +1344,8 @@ export default function Chat() {
                     // What is left today is not a per-day rate: send the whole
                     // day's allowance too, so "before payday" counts full days.
                     const dailyAllowance = activeRunway?.dailyAllowance ?? derivedSafe?.dailyAllowance ?? null;
+                    // The week the home hero headlines (a runway hero is per day: no week).
+                    const safeToSpendWeek = weeklyAiFigures(derivedSafe?.weekly);
                     // Same opt-out the engine just honoured (it arrives through the
                     // shared loader); unknown (loader failed) reads as "reserve".
                     const reserveForTargets = stsInputs?.reserveForTargets !== false;
@@ -1617,6 +1622,7 @@ export default function Chat() {
                         safeToSpend,
                         safeToSpendKnown,
                         dailyAllowance,
+                        safeToSpendWeek,
                         todaySpending: activeRunway ? activeRunway.everydaySpentToday : (derivedSafe?.todaySpending ?? null),
                         runwayDaysLeft: activeRunway && activeRunway.daysLeft >= 1 ? activeRunway.daysLeft : null,
                         cycleBudget: derivedSafe?.cycleBudget ?? null,
@@ -2084,6 +2090,7 @@ export default function Chat() {
 
         const sym = context.currencySymbol;
         const safe = context.safeToSpend;
+        const week = context.safeToSpendWeek ?? null;
         const name = context.firstName;
         // Build a plain-text opener from context — no AI call to avoid simulation
         // format errors. Each static clause is run through translateUiString (with
@@ -2097,6 +2104,11 @@ export default function Chat() {
         // the user had said anything; it made every fresh chat feel like a report.
         const opener = persona === 'solon'
             ? `🦉 ${personalPrefix}${translateUiString("Tell me what you're eyeing and I'll tell you straight.")}`
+            : week
+                // The home hero headlines the week, so that is the number Atlas opens with.
+                ? (week.left > 0
+                    ? `👋 ${personalPrefix}${fill("Your safe-to-spend this week is {amount}.", { '{amount}': `${sym}${week.left.toFixed(2)}` })}`
+                    : `👋 ${personalPrefix}${translateUiString('Ask me anything — budgeting, saving goals, subscriptions, or just "how am I doing?"')}`)
             : safe > 0
                 ? `👋 ${personalPrefix}${fill("Your safe-to-spend today is {amount}.", { '{amount}': `${sym}${safe.toFixed(2)}` })}`
                 : `👋 ${personalPrefix}${translateUiString('Ask me anything — budgeting, saving goals, subscriptions, or just "how am I doing?"')}`;
@@ -2485,6 +2497,7 @@ export default function Chat() {
                         // Unknown (loader failed, no runway) is OMITTED from the model
                         // payload, never sent as a fake "£0 left today" (audit B8 #8).
                         safe_to_spend_today: context!.safeToSpendKnown === false ? null : context!.safeToSpend,
+                        safe_to_spend_week: context!.safeToSpendWeek ?? null,
                         daily_allowance: context!.dailyAllowance ?? null,
                         spent_today_discretionary: context!.todaySpending ?? null,
                         true_safe_to_spend: context!.trueSafeToSpend,

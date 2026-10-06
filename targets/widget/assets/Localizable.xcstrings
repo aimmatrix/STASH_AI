@@ -139,48 +139,48 @@
         }
       }
     },
-    "Safe to spend today": {
+    "Safe to spend this week": {
       "localizations": {
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "الآمن للإنفاق اليوم"
+            "value": "الآمن للإنفاق هذا الأسبوع"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Heute sicher ausgebbar"
+            "value": "Diese Woche sicher ausgebbar"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dépensable aujourd'hui"
+            "value": "Dépensable cette semaine"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Disponible para gastar hoy"
+            "value": "Disponible para gastar esta semana"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Spendibile oggi"
+            "value": "Spendibile questa settimana"
           }
         },
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Vandaag veilig te besteden"
+            "value": "Deze week veilig te besteden"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bugün harcanabilir"
+            "value": "Bu hafta harcanabilir"
           }
         }
       }

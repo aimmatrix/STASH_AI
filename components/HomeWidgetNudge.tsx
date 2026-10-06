@@ -1,6 +1,6 @@
 // components/HomeWidgetNudge.tsx
 //
-// "Put today's number on your Home Screen" — the dashboard's pointer to the
+// "Put this week's number on your Home Screen" — the dashboard's pointer to the
 // iOS widget extension (targets/widget/index.swift, fed by lib/widgetSnapshot.ts).
 // A widget is the cheapest daily re-engagement we have: the safe-to-spend
 // figure shows up without opening the app, and tapping it deep-links back in.
@@ -159,7 +159,7 @@ function WidgetTile() {
 const STEPS = [
     'Touch and hold an empty spot on your Home Screen until the apps wiggle.',
     'Tap the + (or Edit → Add Widget), then search for Stash.',
-    "Choose what it shows: today's safe to spend, your score, your streak or the next bill.",
+    "Choose what it shows: this week's safe to spend, your score, your streak or the next bill.",
 ] as const;
 
 /**
@@ -206,7 +206,7 @@ function SheetBody({ onClose }: { onClose: () => void }) {
                 <View style={styles.sheetIntro}>
                     <WidgetTile />
                     <Text style={styles.sheetIntroText}>
-                        Add the Stash widget and see today's number without opening the app.
+                        Add the Stash widget and see this week's number without opening the app.
                     </Text>
                 </View>
 
@@ -284,7 +284,7 @@ export default function HomeWidgetNudge({ supported = homeWidgetNudgeSupported()
     return (
         <QuietNotice
             icon={LayoutGrid}
-            title="Put today's number on your Home Screen"
+            title="Put this week's number on your Home Screen"
             action={translateUiString('Show me how')}
             onPress={open}
             onDismiss={dismiss}

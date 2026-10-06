@@ -1,4 +1,5 @@
 import { MAIN_ACCOUNT_ID } from './statementAccountSelection';
+import { isCountableSpend } from './transactionFilters';
 
 /**
  * A lone account's page can stand in for the combined page only when it
@@ -121,4 +122,32 @@ export function totalPageNaming(
     if (limitingConstraint === 'cash') return { label: 'All accounts', basis: 'cash', spreadDays: days };
     if (!hasBudget) return { label: 'All accounts' };
     return { label: 'Your budget', basis: 'budget', spreadDays: days };
+}
+
+/**
+ * Each account's countable spend this week, for its weekly allowance
+ * (lib/weeklySafeToSpend.ts accountWeekFigure): split into before today and today,
+ * keyed by bank account id. Rows with no account are the main account's (an expense
+ * comes off its balance). The same countable-spend rule as the budget, and no FX: a
+ * linked account's rows are in its own currency.
+ */
+export function weekSpendByAccount(
+    rows: readonly { amount: number | string; created_at: string; bank_account_id?: string | null; category?: string | null }[],
+    weekStart: Date,
+    now: Date,
+): Map<string, { before: number; today: number }> {
+    const start = weekStart.getTime();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const out = new Map<string, { before: number; today: number }>();
+    for (const t of rows) {
+        if (!isCountableSpend(t as Parameters<typeof isCountableSpend>[0])) continue;
+        const at = new Date(t.created_at).getTime();
+        if (!(at >= start)) continue;
+        const key = t.bank_account_id ?? MAIN_ACCOUNT_PAGE_ID;
+        const bucket = out.get(key) ?? { before: 0, today: 0 };
+        if (at >= todayStart) bucket.today += Math.abs(Number(t.amount));
+        else bucket.before += Math.abs(Number(t.amount));
+        out.set(key, bucket);
+    }
+    return out;
 }

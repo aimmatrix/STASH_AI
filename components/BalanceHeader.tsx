@@ -18,6 +18,7 @@ import type { GoalReserveLine } from '../lib/goalReserve';
 import { allowanceTrend } from '../lib/allowanceTrend';
 import type { HeroZeroState } from '../lib/safeToSpendBreakdown';
 import type { HeroPlanLine } from '../lib/heroPlanLine';
+import { accountWeekFigure, type WeeklySafeToSpend } from '../lib/weeklySafeToSpend';
 import { C, MONO } from './chat/chatTokens';
 
 // Re-exported for tests + widget parity (the source of truth is the lib).
@@ -190,6 +191,11 @@ export interface SafeToSpendPage {
     /** Bank-native pots folded under this current account (same-connection
      *  SAVINGS sub-accounts, e.g. Monzo pots). */
     potsNote?: { amount: number; count: number; currency: string };
+    /** Current accounts: this account's spend this week (before today, today) and the
+     *  days of the week gone, which size its weekly allowance (accountWeekFigure). */
+    weekSpentBefore?: number;
+    weekSpentToday?: number;
+    weekElapsed?: number;
     /** @deprecated no longer rendered — kept for back-compat. */
     sublabel?: string;
 }
@@ -270,6 +276,12 @@ interface BalanceHeaderProps {
      *  plan-neutral too (lib/safeToSpendTrend.ts). Omit to compare `dailyBudget` (no
      *  plans, or an older cached snapshot). */
     trendAllowance?: number;
+    /** The same allowance over the rest of the calendar week (lib/weeklySafeToSpend.ts).
+     *  When set, the budget page headlines THIS (left this week, signed) and the daily
+     *  average drops to one quiet line under the ring. Omit for a runway / weekly-plan
+     *  hero, an unavailable allowance, or a snapshot cached before it existed: the
+     *  hero then reads exactly as the daily one always did. */
+    weekly?: WeeklySafeToSpend | null;
 }
 
 const MAX_OTHER_ACCOUNT_ROWS = 3;
@@ -349,8 +361,12 @@ const BalanceHeaderImpl = ({
     planLine,
     onPlanLinePress,
     trendAllowance,
+    weekly,
 }: BalanceHeaderProps) => {
     const [isBalanceHidden, setIsBalanceHidden] = useState(false);
+    // The weekly figure headlines the budget page; a current account's page shows its own
+    // week (accountWeekFigure), cards and savings keep their own meaning.
+    const weeklyMode = !!weekly && !allowanceUnavailable;
     // The plan / zero-reason line (styles.zeroReason) has a fixed 18pt line height. From the larger
     // accessibility text sizes up, iOS measures such a wrapping line one way and paints it another
     // (simulator QA 2026-10-01 at the largest size: "comeback pla|n", the last word cut mid-word, a
@@ -366,8 +382,12 @@ const BalanceHeaderImpl = ({
             page.id === MAIN_ACCOUNT_PAGE_ID ? { ...page, label: walletName } : page)),
         [safeToSpendPages, walletName],
     );
-    // A single account uses the same account presentation, without swipe dots.
-    const pagerActive = !allowanceUnavailable && !!accountPages?.length;
+    // A single account uses the same account presentation, without swipe dots, and its
+    // per-day spread stands in for the budget page. In weekly mode a lone account never
+    // takes the ring from the budget's week: the ring is the week, and the account stays
+    // a row in the card.
+    const loneAccountPager = weeklyMode && accountPages?.length === 1 && accountPages[0].kind === 'account';
+    const pagerActive = !allowanceUnavailable && !!accountPages?.length && !loneAccountPager;
     const pages = pagerActive ? accountPages : null;
     const pageIds = JSON.stringify(pages?.map(page => page.id) ?? []);
     useEffect(() => {
@@ -398,7 +418,7 @@ const BalanceHeaderImpl = ({
     // amount LEFT today with a bare-formula yesterday, so it was permanently red
     // for anyone with a goal or a cash cap. Wallet-only users only (the pager
     // hides it), never stretch, never while a figure is unavailable.
-    const trend = !pagerActive && !isStretchMode && !allowanceUnavailable
+    const trend = !pagerActive && !isStretchMode && !allowanceUnavailable && !weeklyMode
         ? allowanceTrend(trendAllowance ?? dailyBudget ?? 0, yesterdayAllowance)
         : null;
     const TrendIcon = trend === 'up' ? TrendingUp : trend === 'down' ? TrendingDown : Minus;
@@ -445,6 +465,22 @@ const BalanceHeaderImpl = ({
     //   • Balance hidden → flat grey ring so colour can't leak state.
     const current = pagerActive && pages ? pages[pageIdx] ?? pages[0] : null;
     const currentKind: 'total' | 'account' = current?.kind ?? 'total';
+    const weeklyOnPage = weeklyMode && currentKind === 'total';
+    // Every current account's page says its own week too (owner request 2026-10-06):
+    // left this week, of its weekly allowance, the same draining ring and the same line
+    // under it as the budget page, in its own currency (accountWeekFigure). Cards,
+    // savings and an overdrawn account keep their own figure (it returns null).
+    const pageWeek = (p: SafeToSpendPage): WeeklySafeToSpend | null =>
+        !weeklyMode || !weekly ? null : p.kind === 'account' ? accountWeekFigure(p, weekly) : weekly;
+    const currentAccountWeek = currentKind === 'account' && current ? pageWeek(current) : null;
+    // The week on show: the budget's, or the current account's.
+    const shownWeek: WeeklySafeToSpend | null = weeklyOnPage ? weekly ?? null : currentAccountWeek;
+    // The page's title follows: every page that shows money to spend says "Weekly".
+    const weeklyTitle = weeklyOnPage || (weeklyMode && currentKind === 'account');
+    // Over the week's allowance the figure is negative and the ring empty (red), like an
+    // overspent day: the sign says it, the pill says what happens next.
+    const weekTopCaption = (w: WeeklySafeToSpend | null | undefined) => w && w.left < 0 ? 'Over this week' : 'Left this week';
+    const weeklyTopCaption = weekTopCaption(weekly);
 
     let ringProgress: number;
     let ringTone: RingTone = 'ok';
@@ -452,7 +488,7 @@ const BalanceHeaderImpl = ({
     if (isBalanceHidden) {
         ringProgress = 1;
         ringSolid = RING_HIDDEN;
-    } else if (currentKind === 'account' && current) {
+    } else if (currentKind === 'account' && current && !currentAccountWeek) {
         ringProgress = 1;
         ringSolid = current.isNegativeBalance
             ? RING_OVERDRAWN
@@ -464,8 +500,11 @@ const BalanceHeaderImpl = ({
         // so the gauge reads "what's left of today" in every mode. (A full,
         // static ring here was the pre-allowance stretch behaviour and left
         // the hero looking empty.)
-        const amt = current?.amount ?? safeToSpend;
-        if (amt < 0) {
+        const amt = shownWeek ? shownWeek.left : current?.amount ?? safeToSpend;
+        if (shownWeek && amt > 0) {
+            ringProgress = shownWeek.progress;
+            ringTone = ringToneFor(ringProgress, false);
+        } else if (amt < 0) {
             ringProgress = 0;
             ringTone = 'low';
         } else if (amt === 0) {
@@ -482,9 +521,11 @@ const BalanceHeaderImpl = ({
     const pageAmountColor = (p: SafeToSpendPage): string => {
         if (p.kind === 'account') {
             if (p.isNegativeBalance) return RING_OVERDRAWN;
+            const week = pageWeek(p);
+            if (week) return week.noAllowance ? RING_TONE_COLORS.zero.text : totalTextColor(week.left, week.total, okTone.text);
             return p.amount === 0 ? '#9CA3AF' : '#E8EDF4';
         }
-        return amountColorFor(p.amount);
+        return amountColorFor(weeklyMode && weekly ? weekly.left : p.amount);
     };
 
     // Full spoken description of a page (audit F14): VoiceOver/TalkBack users
@@ -514,10 +555,34 @@ const BalanceHeaderImpl = ({
             if (p.isNegativeBalance) {
                 return `${say('{label}, overdrawn by {amount}', { '{amount}': amountSpoken })}${position}`;
             }
+            // Weekly mode: a current account speaks its week, like the budget page.
+            const accountWeek = pageWeek(p);
+            if (accountWeek) {
+                const money = (v: number) => formatMoneyAnyCurrency(v, p.currency);
+                return `${accountWeek.left < 0
+                    ? say('{label}, over this week by {amount}', { '{amount}': money(Math.abs(accountWeek.left)) })
+                    : accountWeek.total > 0
+                        ? say('{label}, {amount} of {limit} left this week', { '{amount}': money(accountWeek.left), '{limit}': money(accountWeek.total) })
+                        : say('{label}, {amount} left this week', { '{amount}': money(accountWeek.left) })}${position}`;
+            }
             const spreadDays = p.spreadDays ?? 1;
             return `${spreadDays === 1
                 ? say('{label}, {amount} per day, balance spread over 1 remaining day', { '{amount}': amountSpoken })
                 : say('{label}, {amount} per day, balance spread over {days} remaining days', { '{amount}': amountSpoken, '{days}': String(spreadDays) })}${position}`;
+        }
+        if (weeklyMode && weekly) {
+            if (weekly.left < 0) {
+                return `${fillTokens(translateUiString('Over this week by {amount}'), {
+                    '{amount}': formatMoney(Math.abs(weekly.left), currencyCode as CurrencyCode),
+                })}${position}`;
+            }
+            const spokenLeft = formatMoney(weekly.left, currencyCode as CurrencyCode);
+            return `${weekly.total > 0
+                ? fillTokens(translateUiString('Weekly safe to spend, {amount} of {limit} this week'), {
+                    '{amount}': spokenLeft,
+                    '{limit}': formatMoney(weekly.total, currencyCode as CurrencyCode),
+                })
+                : fillTokens(translateUiString('Weekly safe to spend, {amount}'), { '{amount}': spokenLeft })}${position}`;
         }
         const amountSpoken = formatMoney(p.amount, currencyCode as CurrencyCode);
         const withLimit = (dailyBudget ?? 0) > 0;
@@ -569,7 +634,7 @@ const BalanceHeaderImpl = ({
         scrollRef.current?.scrollTo({ x: clamped * pageWidth, animated: true });
     };
 
-    const displayedAmount = current?.amount ?? safeToSpend;
+    const displayedAmount = weeklyOnPage && weekly ? weekly.left : current?.amount ?? safeToSpend;
 
     // Spent-out day → quiet forward-looking note. This replaced the blocking
     // "you went over" alert: the allowance auto-rebases (deriveSafeToSpend),
@@ -588,6 +653,7 @@ const BalanceHeaderImpl = ({
         !showPlanLine &&
         !allowanceUnavailable &&
         !isBalanceHidden &&
+        !weeklyMode &&
         onEnvelopePage &&
         safeToSpend <= 0 &&
         (dailyBudget ?? 0) > 0 &&
@@ -631,7 +697,9 @@ const BalanceHeaderImpl = ({
     if (showZeroReason && staticZero) {
         switch (staticZero.kind) {
             case 'set_budget':
-                zeroReasonText = translateUiString('Set a monthly budget to see your daily amount');
+                zeroReasonText = weeklyMode
+                    ? translateUiString('Set a monthly budget to see your weekly amount')
+                    : translateUiString('Set a monthly budget to see your daily amount');
                 zeroReasonPress = onSetBudget;
                 break;
             case 'budget_used_up': {
@@ -689,16 +757,21 @@ const BalanceHeaderImpl = ({
     // neutral grey (matching the empty ring) rather than the amber/red ramp.
     // (Judged on the reason itself, not on whether a plan line took its slot: a £0 with
     // a stated reason stays neutral grey either way.)
-    const zeroNeutral = zeroReasonApplies && (current?.amount ?? safeToSpend) === 0;
+    const zeroNeutral = zeroReasonApplies && (weeklyOnPage && weekly ? weekly.left : current?.amount ?? safeToSpend) === 0;
     const amountColorFor = (amount: number): string =>
-        zeroNeutral ? RING_TONE_COLORS.zero.text : totalTextColor(amount, dailyBudget ?? 0, okTone.text);
+        zeroNeutral ? RING_TONE_COLORS.zero.text : totalTextColor(amount, weeklyMode && weekly ? weekly.total : dailyBudget ?? 0, okTone.text);
 
     // The caption under the amount. A skipped-bills plan replaces "of £X/day"
     // (which restates the same number) with "Before rent and bills". Tappable
     // (with an info glyph) when a breakdown exists; plain text otherwise.
     // Pre-translated as one template: the old split {'of '}{money}{'/day'}
     // could never match a translation key (audit B12).
-    const allowanceCaption = beforeBills && !isBalanceHidden && onEnvelopePage
+    const allowanceCaption = weeklyMode && weekly
+        ? (weekly.total > 0 && !isBalanceHidden
+            ? translateUiString('of {amount}/week').replace(
+                '{amount}', formatIsolatedAmount('', formatMoney(weekly.total, currencyCode as CurrencyCode)))
+            : null)
+        : beforeBills && !isBalanceHidden && onEnvelopePage
         ? translateUiString('Before rent and bills')
         : (dailyBudget ?? 0) > 0 && !isBalanceHidden
         ? translateUiString('of {amount}/day').replace(
@@ -706,7 +779,8 @@ const BalanceHeaderImpl = ({
         : null;
     const renderAllowanceCaption = (hideFromA11y: boolean) => {
         if (!allowanceCaption) return null;
-        if (!onExplainAllowance) {
+        // Weekly: the caption names the week; the daily average line below opens the explainer.
+        if (!onExplainAllowance || weeklyMode) {
             return (
                 <Text
                     translate={false}
@@ -733,6 +807,84 @@ const BalanceHeaderImpl = ({
         );
     };
 
+    // The daily average, demoted to one quiet line under the weekly ring (weekly mode,
+    // budget page). One sentence per state, and only the figure that helps: what a day
+    // averages while money is left, what next week starts at once over, nothing at all
+    // when there is no allowance (the zero reasons below say why). Translated as whole
+    // templates, then split at {amount} so the figure can be set in a heavier weight.
+    let weeklyPill: { head: string; amount: string | null; tail: string } | null = null;
+    // An account page's line is the same sentence over its own week, in its own currency.
+    if (shownWeek && !isBalanceHidden && !shownWeek.noAllowance) {
+        const weekly = shownWeek;
+        const money = (v: number) => formatIsolatedAmount('', currentAccountWeek && current
+            ? formatMoneyAnyCurrency(v, current.currency)
+            : formatMoney(v, currencyCode as CurrencyCode));
+        let template: string;
+        let figure: string | null = null;
+        if (weekly.left < 0) {
+            if (weekly.nextWeek != null) {
+                template = translateUiString('Next week starts at {amount}');
+                figure = money(weekly.nextWeek);
+            } else {
+                template = weekly.endsAtPayday
+                    ? translateUiString('A fresh start on payday')
+                    : translateUiString('Next week will be a little lower');
+            }
+        } else if (weekly.left === 0) {
+            template = weekly.endsAtPayday
+                ? translateUiString('Nothing left until payday')
+                : translateUiString('Nothing left until Monday');
+        } else if (weekly.daysLeft <= 1) {
+            template = weekly.endsAtPayday
+                ? translateUiString('Last day before payday')
+                : translateUiString('Last day of this week');
+        } else {
+            template = weekly.endsAtPayday
+                ? translateUiString('About {amount} a day until payday')
+                : translateUiString('About {amount} a day until Sunday');
+            figure = money(weekly.perDay);
+        }
+        const at = template.indexOf('{amount}');
+        weeklyPill = figure == null || at < 0
+            ? { head: template, amount: null, tail: '' }
+            : { head: template.slice(0, at), amount: figure, tail: template.slice(at + '{amount}'.length) };
+    }
+    const weeklyDot = ringTone === 'ok' ? okTone.text : RING_TONE_COLORS[ringTone].text;
+    // "Why this number" explains the budget's week, so only the budget page's line opens it.
+    const pillExplains = !!onExplainAllowance && !currentAccountWeek;
+    const renderWeeklyPill = () => {
+        if (!weeklyPill) return null;
+        const body = (
+            <>
+                <View style={[styles.weeklyPillDot, { backgroundColor: weeklyDot }]} />
+                <Text translate={false} style={styles.weeklyPillText} numberOfLines={2}>
+                    {weeklyPill.head}
+                    {weeklyPill.amount != null
+                        ? <Text translate={false} style={styles.weeklyPillStrong}>{weeklyPill.amount}</Text>
+                        : null}
+                    {weeklyPill.tail}
+                </Text>
+                {pillExplains ? <ChevronRight size={14} color="#6B7280" strokeWidth={2} /> : null}
+            </>
+        );
+        const spoken = stripIsolates(`${weeklyPill.head}${weeklyPill.amount ?? ''}${weeklyPill.tail}`);
+        return pillExplains ? (
+            <Pressable
+                onPress={onExplainAllowance}
+                hitSlop={8}
+                style={styles.weeklyPill}
+                accessibilityRole="button"
+                accessibilityLabel={spoken}
+                accessibilityHint={translateUiString('Why this number')}
+                testID="weekly-daily-average"
+            >
+                {body}
+            </Pressable>
+        ) : (
+            <View style={styles.weeklyPill} accessible accessibilityLabel={spoken} testID="weekly-daily-average">{body}</View>
+        );
+    };
+
     return (
         <View style={styles.container}>
             <View style={styles.safeToSpendRow}>
@@ -751,6 +903,7 @@ const BalanceHeaderImpl = ({
                             // them out), so the page shows the balance itself.
                             : current?.kind === 'account' && current.accountType === 'SAVINGS'
                                 ? 'Balance'
+                                : weeklyTitle ? 'Weekly Safe to Spend'
                                 : isStretchMode ? 'Stretch / day' : 'Daily Safe to Spend'}
                     </Text>
                     {loggingStreak != null && loggingStreak >= 2 ? (
@@ -818,7 +971,12 @@ const BalanceHeaderImpl = ({
                                 const overdrawn = !isTot && !!p.isNegativeBalance;
                                 // A savings page is its balance, whatever shape a
                                 // cached page from before 2026-09-28 still has.
-                                const displayValue = overdrawn || p.accountType === 'SAVINGS' ? (p.balanceMajor ?? 0) : p.amount;
+                                const accountWeek = isTot ? null : pageWeek(p);
+                                const displayValue = isTot && weeklyMode && weekly
+                                    ? weekly.left
+                                    : accountWeek
+                                        ? accountWeek.left
+                                        : overdrawn || p.accountType === 'SAVINGS' ? (p.balanceMajor ?? 0) : p.amount;
                                 // NON-NEGOTIABLE: account pages format in their OWN
                                 // currency; only the Total uses the home currency.
                                 const formatted = isTot
@@ -834,7 +992,7 @@ const BalanceHeaderImpl = ({
                                         accessible={true}
                                         accessibilityLabel={pageA11yLabel(p, pageIndex)}
                                     >
-                                        <Text style={styles.pageCaption} numberOfLines={1} translate={p.id === MAIN_ACCOUNT_PAGE_ID ? false : undefined}>{p.label}</Text>
+                                        <Text style={styles.pageCaption} numberOfLines={1} translate={p.id === MAIN_ACCOUNT_PAGE_ID ? false : undefined}>{isTot && weeklyMode && weekly ? weeklyTopCaption : p.label}</Text>
                                         {isBalanceHidden ? (
                                             <View style={styles.hiddenInRing}>
                                                 <HiddenAmount currencyCode={currencyCode} variant="hero" />
@@ -842,7 +1000,7 @@ const BalanceHeaderImpl = ({
                                         ) : (
                                             <Animated.Text
                                                 style={[
-                                                    isTot ? styles.safeToSpendAmount : styles.pageAmountAccount,
+                                                    isTot || accountWeek ? styles.safeToSpendAmount : styles.pageAmountAccount,
                                                     { color: pageAmountColor(p) },
                                                 ]}
                                                 numberOfLines={1}
@@ -854,6 +1012,22 @@ const BalanceHeaderImpl = ({
                                         )}
                                         {isTot ? (
                                             renderAllowanceCaption(false)
+                                        ) : accountWeek ? (
+                                            <>
+                                                {/* The account's week, read exactly like the budget page's:
+                                                    what is left, "of" its weekly allowance. */}
+                                                {accountWeek.total > 0 && !isBalanceHidden ? (
+                                                    <Text translate={false} style={styles.ringCaption} numberOfLines={1}>
+                                                        {translateUiString('of {amount}/week').replace(
+                                                            '{amount}', formatIsolatedAmount('', formatMoneyAnyCurrency(accountWeek.total, p.currency)))}
+                                                    </Text>
+                                                ) : null}
+                                                {p.potsNote ? (
+                                                    <Text style={styles.potsNote} numberOfLines={1}>
+                                                        {`+${formatMoneyAnyCurrency(p.potsNote.amount, p.potsNote.currency)} set aside in ${p.potsNote.count} pot${p.potsNote.count === 1 ? '' : 's'}`}
+                                                    </Text>
+                                                ) : null}
+                                            </>
                                         ) : (
                                             <>
                                                 <View style={styles.pageChipRow}>
@@ -896,7 +1070,7 @@ const BalanceHeaderImpl = ({
                         instead of repeating it on every page. The budget total
                         says where it comes from, so it never reads as the sum
                         of the account pages. */}
-                    {pagerFootnote(current, isBalanceHidden) ? (
+                    {!weeklyOnPage && !currentAccountWeek && pagerFootnote(current, isBalanceHidden) ? (
                         <Text translate={false} style={styles.pagerFootnote} numberOfLines={1}>
                             {pagerFootnote(current, isBalanceHidden)}
                         </Text>
@@ -907,14 +1081,14 @@ const BalanceHeaderImpl = ({
                     {/* Stretch mode has no pager label above the amount, so
                         name what the number is — the pager's total page gets
                         the same three-line stack from its own caption. */}
-                    {isStretchMode && !isBalanceHidden ? (
+                    {(weeklyMode || isStretchMode) && !isBalanceHidden ? (
                         <Text
                             style={styles.ringTopCaption}
                             numberOfLines={1}
                             accessibilityElementsHidden
                             importantForAccessibility="no-hide-descendants"
                         >
-                            Left today
+                            {weeklyMode && weekly ? weeklyTopCaption : 'Left today'}
                         </Text>
                     ) : null}
                     {isBalanceHidden ? (
@@ -942,6 +1116,8 @@ const BalanceHeaderImpl = ({
                     {renderAllowanceCaption(true)}
                 </SafeToSpendRing>
             )}
+
+            {renderWeeklyPill()}
 
             {adjustedNoteText ? (
                 <Animated.Text
@@ -990,7 +1166,7 @@ const BalanceHeaderImpl = ({
                 )
             ) : null}
 
-            {isStretchMode && !allowanceUnavailable && !zeroReasonText && stretchLineFits(current) && (
+            {isStretchMode && !weeklyMode && !allowanceUnavailable && !zeroReasonText && stretchLineFits(current) && (
                 <Text style={styles.stretchSubtitle}>
                     {translateUiString('Spend this much today so the rest lasts {days} days.')
                         .replace('{days}', String(stretchHorizonDays))}
@@ -1349,6 +1525,37 @@ const styles = StyleSheet.create({
         letterSpacing: -0.5,
         maxWidth: RING_INNER_WIDTH - 8,
         textAlign: 'center',
+    },
+    // Weekly mode: the daily average, one quiet pill under the ring (same surface and
+    // radius language as the wallet card, so it reads as part of the dashboard).
+    weeklyPill: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        alignSelf: 'center',
+        gap: 8,
+        marginTop: 6,
+        marginBottom: 6,
+        paddingVertical: 8,
+        paddingHorizontal: 14,
+        borderRadius: 999,
+        backgroundColor: '#1F2937',
+        maxWidth: '92%',
+    },
+    weeklyPillDot: {
+        width: 6,
+        height: 6,
+        borderRadius: 3,
+    },
+    weeklyPillText: {
+        flexShrink: 1,
+        color: '#9CA3AF',
+        fontSize: 13,
+        lineHeight: 18,
+        fontFamily: 'Inter_500Medium',
+    },
+    weeklyPillStrong: {
+        color: '#F9FAFB',
+        fontFamily: 'Inter_600SemiBold',
     },
     ringWrap: {
         width: RING_SIZE,

@@ -179,6 +179,17 @@ describe('applyOfflineQueueOverlay', () => {
         expect(result.safeToSpendPages?.find(p => p.id === 'cash-1')?.amount).toBe(31);
     });
 
+    it('an offline expense today counts against the main account\'s week too', () => {
+        const data = baseData();
+        data.safeToSpendPages = [
+            ...data.safeToSpendPages!,
+            { id: MAIN_ACCOUNT_PAGE_ID, label: 'Chase', amount: 20, balanceMajor: 200, spreadDays: 10, weekSpentToday: 5 },
+        ];
+        const result = applyOfflineQueueOverlay(data, [queued()], { now: NOW, userId: 'user-1' });
+        // queued() is a £12.50 wallet-funded spend today: the balance falls and the week's spend rises by it.
+        expect(result.safeToSpendPages?.find(p => p.id === MAIN_ACCOUNT_PAGE_ID)).toMatchObject({ balanceMajor: 187.5, weekSpentToday: 17.5 });
+    });
+
     it('does not double-count when server already has the synced row', () => {
         const q = queued({
             amount: -10,
