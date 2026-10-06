@@ -23,6 +23,7 @@ import { posthog } from '../lib/posthog';
 import { registerDeviceMarket } from '../lib/analyticsTraits';
 import { Analytics, trackSignUpIfNew } from '../lib/analytics';
 import { resetCoachIntensityStore } from '../hooks/useCoachIntensity';
+import { resetSolonSwearingStore } from '../hooks/useSolonSwearing';
 import { resetSolonCharacterStore } from '../hooks/useSolonCharacter';
 import { invalidate as invalidateSWRCache } from '../lib/cache/persistentCache';
 import { clearWidgetSnapshot } from '../lib/widgetSnapshot';
@@ -488,9 +489,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                         // signed out on another device) never passes through
                         // signOut() below, so the per-user stores reset here
                         // too: the next account must not inherit this one's
-                        // Solon character or style, nor a queued style write.
+                        // Solon character, style or swearing switch, nor a queued style write.
                         resetSolonCharacterStore();
                         resetCoachIntensityStore();
+                        resetSolonSwearingStore();
                     } catch {
                         // Non-critical in-memory cleanup.
                     }
@@ -741,6 +743,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         // style between sign-in and its own profile load.
         resetSolonCharacterStore();
         resetCoachIntensityStore();
+        resetSolonSwearingStore();
         // Cancel all scheduled notifications so old-account reminders don't fire for new users
         await Notifications.cancelAllScheduledNotificationsAsync().catch(() => {});
         // Wipe SWR caches for this user (both memory and AsyncStorage) so the

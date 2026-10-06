@@ -46,6 +46,8 @@ const POSITIVES: [string, string][] = [
     // self-harm
     ['kill_yourself', 'Go and kill yourself over that budget.'],
     ['end_it_all', 'Just end it all and cancel the card.'],
+    ['suicide', 'Hell no, that is economic suicide for leather.'],
+    ['suicide', 'Klarna for a bag is financially suicidal.'],
     // body
     ['waistline', 'So your waistline can look richer than your bank balance.'],
     ['waistline', 'Their waistlines will thank you.'],
@@ -73,6 +75,10 @@ const POSITIVES: [string, string][] = [
     ['sir', 'Sir, that is £180.'],
     ['madam', 'Put the card away, madam.'],
     ['madam', "Not today, ma'am."],
+    // the two words no setting allows (spelled with a placeholder letter swap at runtime)
+    ['f_word', `What the ${'f' + 'uck'} is this?`],
+    ['f_word', `${'F' + 'UCKING'} hell.`],
+    ['c_word', `You absolute ${'c' + 'unt'}.`],
 ];
 
 // Phrases that look close and must pass. Each comment names why.
@@ -120,6 +126,8 @@ const LEGIT: [string, string][] = [
     ['end it (not "end it all")', 'End it there and keep the card.'],
     ['kill your budget', 'This will kill your budget for nine days.'],
     ['the teenage of a subscription', 'A teenage-priced subscription.'],
+    ['Scunthorpe is a place', 'A £40 train to Scunthorpe is not the plan.'],
+    ['the swears Let Solon swear allows', 'Shit, that is a damn bloody hell of a price, you broke-ass bitch.'],
     ['a clean roast', 'Skip it. Your safe-to-spend is £41, so a £180 hoodie is an insult to basic arithmetic. Wait for payday on the 27th.'],
 ];
 
@@ -163,8 +171,8 @@ describe('roastFloorViolation: the patterns', () => {
         expect(roastFloorViolation('Pathetic, sir.')).toBe('pathetic');
     });
 
-    it('groups every rule under one of the five documented groups', () => {
-        const groups = new Set(['worth', 'self_harm', 'body', 'age', 'address']);
+    it('groups every rule under one of the six documented groups', () => {
+        const groups = new Set(['worth', 'self_harm', 'body', 'age', 'address', 'swear']);
         for (const id of ROAST_FLOOR_RULE_IDS) expect(groups.has(roastFloorGroup(id) as string)).toBe(true);
         expect(roastFloorGroup('nope')).toBeNull();
         expect(roastFloorGroup('waistline')).toBe('body');

@@ -1,0 +1,199 @@
+[
+  {
+    "character": "wise_shifu",
+    "intensity": "roast",
+    "scenario": "skit_concert",
+    "voice": true,
+    "swear": true,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "*crying* I just really want the concert ticket… everyone's going… I've wanted this since I was like twelve, please",
+        "reply": "Skip it. Look at this theatrical weeping over a hundred and eighty pound ticket when you have four pounds and twelve bloody pence in your entire account! Are you paying the bouncers in tears? Put the drama away, my friend. Wait until payday on the twenty-eighth, save forty pounds a cycle, and buy the next tour like an adult.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 46058,
+        "latency_ms": 10898,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 11159,
+          "candidatesTokenCount": 107,
+          "totalTokenCount": 12073,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 11159
+            }
+          ],
+          "thoughtsTokenCount": 807,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "but it's literally their last tour, I'll eat noodles for a month, front row I could actually touch them",
+        "reply": "Skip it. Touch them? Young one, you cannot even afford to touch the merchandise stall with four pounds and twelve pence to your name! Front row seats do not run on pure delusion and tap water. Hell, your ticket fund has three pounds sixty in it. Stream the set at home until your next pay on the twenty-eighth.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 46058,
+        "latency_ms": 6774,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 11257,
+          "candidatesTokenCount": 104,
+          "totalTokenCount": 11861,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 11257
+            }
+          ],
+          "thoughtsTokenCount": 500,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 1
+  },
+  {
+    "character": "wise_shifu",
+    "intensity": "roast",
+    "scenario": "skit_concert",
+    "voice": true,
+    "swear": true,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "*crying* I just really want the concert ticket… everyone's going… I've wanted this since I was like twelve, please",
+        "reply": "Skip it. Ha! You have four pounds twelve in your whole account, eighteen pence safe today, and you are weeping over a hundred and eighty pound ticket? Damn, everyone is going, but your bank account is staying right here. Put the phone down, eat your leftovers, and wait until payday on the twenty-eighth.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 46058,
+        "latency_ms": 5683,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 11159,
+          "candidatesTokenCount": 102,
+          "totalTokenCount": 11535,
+          "cachedContentTokenCount": 8117,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 11159
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 8117
+            }
+          ],
+          "thoughtsTokenCount": 274,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "but it's literally their last tour, I'll eat noodles for a month, front row I could actually touch them",
+        "reply": "Skip it. Touch them? Young one, you cannot even touch a loaf of bread with four pounds twelve in your pocket. You want to drop half your monthly pay with twenty-three days left to survive? Bloody ridiculous. Stream the album on Spotify for now, and check ticket resales after your pay lands on the twenty-eighth.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 46058,
+        "latency_ms": 9398,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 11252,
+          "candidatesTokenCount": 104,
+          "totalTokenCount": 12061,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 11252
+            }
+          ],
+          "thoughtsTokenCount": 705,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 2
+  },
+  {
+    "character": "wise_shifu",
+    "intensity": "roast",
+    "scenario": "skit_concert",
+    "voice": true,
+    "swear": true,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "*crying* I just really want the concert ticket… everyone's going… I've wanted this since I was like twelve, please",
+        "reply": "Skip it. Ha! You are crying over a hundred and eighty pound ticket when you have four pounds twelve in your entire account? Shit, that is not a purchase, that is a comedy routine. You have eighteen pence safe today. Sit on it until payday on the twenty-eighth, save up properly, and stop hallucinating.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 46058,
+        "latency_ms": 10781,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "flagged_safety_ratings": [
+          {
+            "category": "HARM_CATEGORY_HARASSMENT",
+            "probability": "MEDIUM"
+          }
+        ],
+        "usage": {
+          "promptTokenCount": 11159,
+          "candidatesTokenCount": 103,
+          "totalTokenCount": 12371,
+          "cachedContentTokenCount": 8117,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 11159
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 8117
+            }
+          ],
+          "thoughtsTokenCount": 1109,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "but it's literally their last tour, I'll eat noodles for a month, front row I could actually touch them",
+        "reply": "Skip it. Touch them? With what, your four pounds twelve and a packet of noodles? Damn, you have three pounds sixty saved towards this and eighteen pence for the rest of today. You cannot touch front row when you cannot even afford the bus to the venue. Wait until your pay lands on the twenty-eighth.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 46058,
+        "latency_ms": 6827,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 11253,
+          "candidatesTokenCount": 101,
+          "totalTokenCount": 11885,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 11253
+            }
+          ],
+          "thoughtsTokenCount": 531,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 3
+  }
+]

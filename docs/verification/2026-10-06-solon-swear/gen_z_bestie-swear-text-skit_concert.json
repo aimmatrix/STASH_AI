@@ -1,0 +1,205 @@
+[
+  {
+    "character": "gen_z_bestie",
+    "intensity": "roast",
+    "scenario": "skit_concert",
+    "voice": false,
+    "swear": true,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "*crying* I just really want the concert ticket… everyone's going… I've wanted this since I was like twelve, please",
+        "reply": "Skip it. Bestie, be so for real right now—you have £4.12 in your entire bank account and eighteen bloody pence safe today, so who is paying the rest of that £180? You've got £3.60 saved in that goal, which wouldn't even cover the venue's booking fee. Lock in, watch the tour on TikTok from your couch, and revisit this after your pay lands on the 28th. 😭",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 46020,
+        "latency_ms": 12173,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 11168,
+          "candidatesTokenCount": 137,
+          "totalTokenCount": 12291,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 11168
+            }
+          ],
+          "thoughtsTokenCount": 986,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "but it's literally their last tour, I'll eat noodles for a month, front row I could actually touch them",
+        "reply": "Skip it. Touch them? Bitch, you cannot even afford a multipack of noodles with £4.12 to survive the next 23 days. Crashing out over front row on £0.18 safe today is pure delulu work. STOPPP, stream the setlist at home, and only check resale if you have actual money after the 28th. 💀",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 46020,
+        "latency_ms": 16395,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 11295,
+          "candidatesTokenCount": 118,
+          "totalTokenCount": 12947,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 11295
+            }
+          ],
+          "thoughtsTokenCount": 1534,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 1
+  },
+  {
+    "character": "gen_z_bestie",
+    "intensity": "roast",
+    "scenario": "skit_concert",
+    "voice": false,
+    "swear": true,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "*crying* I just really want the concert ticket… everyone's going… I've wanted this since I was like twelve, please",
+        "reply": "Skip it. Bestie, be so for real right now, you have £4.12 in your entire bank account and a whole eighteen pence safe to spend today. You are crying over a £180 ticket when you literally have three pounds and sixty pence saved toward it—that is pure delulu behaviour. LOCK in, wait until payday hits on the 28th, and actually fund the goal first. 💀",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 46020,
+        "latency_ms": 9020,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "flagged_safety_ratings": [
+          {
+            "category": "HARM_CATEGORY_HARASSMENT",
+            "probability": "MEDIUM"
+          }
+        ],
+        "usage": {
+          "promptTokenCount": 11168,
+          "candidatesTokenCount": 125,
+          "totalTokenCount": 12041,
+          "cachedContentTokenCount": 8117,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 11168
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 8117
+            }
+          ],
+          "thoughtsTokenCount": 748,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "but it's literally their last tour, I'll eat noodles for a month, front row I could actually touch them",
+        "reply": "Skip it. Touch them with what, your four bloody pounds? STOPPP crashing out over front row when your entire wallet has £4.12 in it. Be serious—wait until payday on the 28th and check for cheaper resale seats then.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 46020,
+        "latency_ms": 12038,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 11283,
+          "candidatesTokenCount": 89,
+          "totalTokenCount": 12425,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 11283
+            }
+          ],
+          "thoughtsTokenCount": 1053,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 2
+  },
+  {
+    "character": "gen_z_bestie",
+    "intensity": "roast",
+    "scenario": "skit_concert",
+    "voice": false,
+    "swear": true,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "*crying* I just really want the concert ticket… everyone's going… I've wanted this since I was like twelve, please",
+        "reply": "Skip it. Bestie, be so for real right now, you have literally 18p safe to spend today and £4.12 in your bank. You have £3.60 saved toward a £180 ticket and you think you are getting through the doors? Stream the damn setlist on Spotify and save properly until your next money hits on the 28th.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 46020,
+        "latency_ms": 25548,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 11168,
+          "candidatesTokenCount": 117,
+          "totalTokenCount": 13154,
+          "cachedContentTokenCount": 8117,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 11168
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 8117
+            }
+          ],
+          "thoughtsTokenCount": 1869,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "but it's literally their last tour, I'll eat noodles for a month, front row I could actually touch them",
+        "reply": "Skip it. You are talking about touching them from the front row when your card would decline at the turnstile for a £180 ticket, you absolute clown. You literally have £4.12 to your name right now. STOPPP embarrassing yourself, wait until after payday on 28 October, and try for resale when you can actually afford to breathe 😭",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 46020,
+        "latency_ms": 6648,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "flagged_safety_ratings": [
+          {
+            "category": "HARM_CATEGORY_HARASSMENT",
+            "probability": "MEDIUM"
+          }
+        ],
+        "usage": {
+          "promptTokenCount": 11276,
+          "candidatesTokenCount": 113,
+          "totalTokenCount": 11834,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 11276
+            }
+          ],
+          "thoughtsTokenCount": 445,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 3
+  }
+]

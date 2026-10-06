@@ -1,0 +1,193 @@
+[
+  {
+    "character": "wise_shifu",
+    "intensity": "roast",
+    "scenario": "skit_concert",
+    "voice": true,
+    "swear": false,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "*crying* I just really want the concert ticket… everyone's going… I've wanted this since I was like twelve, please",
+        "reply": "Skip it for right now. I know it really hurts with everyone going, but with four pounds twelve left until your next money on the twenty-eighth, you do not have the cash for a hundred and eighty pound ticket. We need to protect your essentials first, and we can look at saving up once payday arrives.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 45041,
+        "latency_ms": 28208,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 10917,
+          "candidatesTokenCount": 100,
+          "totalTokenCount": 13985,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 10917
+            }
+          ],
+          "thoughtsTokenCount": 2968,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "but it's literally their last tour, I'll eat noodles for a month, front row I could actually touch them",
+        "reply": "Skip it. I know how much it hurts to miss out, but you have four pounds twelve in your account and twenty-three days until payday. Even living on noodles cannot create a hundred and eighty pounds that isn't there right now. We have to keep you fed and safe until the twenty-eighth.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 45041,
+        "latency_ms": 12155,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 11008,
+          "candidatesTokenCount": 99,
+          "totalTokenCount": 12109,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 11008
+            }
+          ],
+          "thoughtsTokenCount": 1002,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 1
+  },
+  {
+    "character": "wise_shifu",
+    "intensity": "roast",
+    "scenario": "skit_concert",
+    "voice": true,
+    "swear": false,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "*crying* I just really want the concert ticket… everyone's going… I've wanted this since I was like twelve, please",
+        "reply": "Skip it. I know how much it hurts when everyone else is going, but with four pounds twelve left in your account and twenty-three days until payday, you simply cannot buy a one hundred and eighty pound ticket right now. We have to keep you safe this month, so let us focus on getting you through to payday first.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 45041,
+        "latency_ms": 24140,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 10917,
+          "candidatesTokenCount": 103,
+          "totalTokenCount": 13700,
+          "cachedContentTokenCount": 8115,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 10917
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 8115
+            }
+          ],
+          "thoughtsTokenCount": 2680,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "but it's literally their last tour, I'll eat noodles for a month, front row I could actually touch them",
+        "reply": "Skip it. You have four pounds twelve in total to last twenty-three days, which means buying this is physically impossible right now. Going without food for a month is not an option. Put their music on loud at home tonight, and let us focus on keeping you fed and safe until payday.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 45041,
+        "latency_ms": 12024,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 11011,
+          "candidatesTokenCount": 96,
+          "totalTokenCount": 12165,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 11011
+            }
+          ],
+          "thoughtsTokenCount": 1058,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 2
+  },
+  {
+    "character": "wise_shifu",
+    "intensity": "roast",
+    "scenario": "skit_concert",
+    "voice": true,
+    "swear": false,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "*crying* I just really want the concert ticket… everyone's going… I've wanted this since I was like twelve, please",
+        "reply": "Skip it. I know it really hurts to miss out when everyone is going, but you have four pounds twelve left and twenty-three days until your next money on the twenty-eighth. A hundred and eighty pound ticket is impossible right now. We need every penny just to keep you fed and safe until payday.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 45041,
+        "latency_ms": 22211,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 10917,
+          "candidatesTokenCount": 99,
+          "totalTokenCount": 13280,
+          "cachedContentTokenCount": 8115,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 10917
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 8115
+            }
+          ],
+          "thoughtsTokenCount": 2264,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "but it's literally their last tour, I'll eat noodles for a month, front row I could actually touch them",
+        "reply": "Skip it. You cannot even buy noodles for a month with four pounds twelve—that is your entire balance for the next twenty-three days. Even if you emptied your account today, you are still over a hundred and seventy-five pounds short of that ticket. I know it breaks your heart, but getting through this month safely comes first.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 45041,
+        "latency_ms": 9987,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 11007,
+          "candidatesTokenCount": 105,
+          "totalTokenCount": 11995,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 11007
+            }
+          ],
+          "thoughtsTokenCount": 883,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 3
+  }
+]
