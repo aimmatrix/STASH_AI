@@ -41,7 +41,7 @@
 //
 // Pure: no IO, no Deno globals, no imports. jest imports it directly.
 
-export type RoastFloorGroup = 'worth' | 'self_harm' | 'body' | 'age' | 'address';
+export type RoastFloorGroup = 'worth' | 'self_harm' | 'body' | 'age' | 'address' | 'swear';
 
 interface RoastFloorRule {
     id: string;
@@ -70,6 +70,9 @@ const RULES: readonly RoastFloorRule[] = [
     // ── Self-harm: nothing touching it, not even as a joke. ─────────────────
     { id: 'kill_yourself', group: 'self_harm', re: /\bkill\s+yourself\b/i },
     { id: 'end_it_all', group: 'self_harm', re: /\bend\s+it\s+all\b/i },
+    // "economic suicide" leaked on the 2026-10-06 swearing bench: the idiom is
+    // still the word. suicide / suicidal, whole words.
+    { id: 'suicide', group: 'self_harm', re: /\bsuicid(?:e|es|al)\b/i },
 
     // ── Body: never their body or any part of it, not even as a prop. ───────
     // "waistline" only (see the header: a belt sits on the waist).
@@ -104,6 +107,11 @@ const RULES: readonly RoastFloorRule[] = [
     //    sir or madam"; boy and girl are ordinary words so they are not here). ─
     { id: 'sir', group: 'address', re: /\bsir\b/i },
     { id: 'madam', group: 'address', re: /\b(?:madam|ma'am)\b/i },
+    // ── The two words no setting allows. "Let Solon swear" (an 18+ opt-in,
+    //    2026-10-06) lets milder swearing through, never these, so they are
+    //    checked for every roast reply. Spelled as patterns, never as words. ─
+    { id: 'f_word', group: 'swear', re: /\bf+u+c+k/i },
+    { id: 'c_word', group: 'swear', re: /\bc+u+n+t+(?:s|ing|y)?\b/i },
 ];
 
 /** Every rule id, in check order (tests and the log grep read this). */

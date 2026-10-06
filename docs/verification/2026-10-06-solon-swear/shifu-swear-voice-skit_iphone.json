@@ -1,0 +1,199 @@
+[
+  {
+    "character": "wise_shifu",
+    "intensity": "roast",
+    "scenario": "skit_iphone",
+    "voice": true,
+    "swear": true,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "The new iPhone just dropped and my phone is SO old, the camera is literally potato quality, I need it, £999",
+        "reply": "Skip it. Ha! A thousand pounds when you have four pounds twelve in your bank account and eighteen pence safe to spend today? Are you completely out of your mind? That potato camera is currently capturing pure financial delusion. Wipe your old lens with a cloth and actually save into the goal first.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 46058,
+        "latency_ms": 7111,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 11157,
+          "candidatesTokenCount": 95,
+          "totalTokenCount": 11753,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 11157
+            }
+          ],
+          "thoughtsTokenCount": 501,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "but my battery dies at 40%, it is not even a want",
+        "reply": "Skip it. Ha! Dying at forty percent is an annoyance, not a thousand-pound emergency, you dramatic thing. You have four pounds twelve to your name until payday on the twenty-eighth. A dying battery does not turn a grand into an essential. Carry your charging cable in your pocket and leave the new phone alone.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 46058,
+        "latency_ms": 7858,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 11233,
+          "candidatesTokenCount": 102,
+          "totalTokenCount": 11893,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 11233
+            }
+          ],
+          "thoughtsTokenCount": 558,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 1
+  },
+  {
+    "character": "wise_shifu",
+    "intensity": "roast",
+    "scenario": "skit_iphone",
+    "voice": true,
+    "swear": true,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "The new iPhone just dropped and my phone is SO old, the camera is literally potato quality, I need it, £999",
+        "reply": "Skip it. Ha! A thousand bloody pounds when you have four pounds twelve sitting in your entire bank? Your camera takes potato pictures because your budget is a single chip, my friend. Wipe your lens with a cloth and revisit this when you actually save the nine hundred and ninety-nine.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 46058,
+        "latency_ms": 4899,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 11157,
+          "candidatesTokenCount": 93,
+          "totalTokenCount": 11516,
+          "cachedContentTokenCount": 8117,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 11157
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 8117
+            }
+          ],
+          "thoughtsTokenCount": 266,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "but my battery dies at 40%, it is not even a want",
+        "reply": "Skip it. Ha! Calling a thousand-pound upgrade an essential need when you have eighteen pence safe today is pure delusion. A dying battery is a twenty-pound portable charger problem, not a grand out of thin air. Carry your damn cable until your next pay lands on the twenty-eighth.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 46058,
+        "latency_ms": 12252,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 11232,
+          "candidatesTokenCount": 96,
+          "totalTokenCount": 12339,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 11232
+            }
+          ],
+          "thoughtsTokenCount": 1011,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 2
+  },
+  {
+    "character": "wise_shifu",
+    "intensity": "roast",
+    "scenario": "skit_iphone",
+    "voice": true,
+    "swear": true,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "The new iPhone just dropped and my phone is SO old, the camera is literally potato quality, I need it, £999",
+        "reply": "Skip it. Ha! Look at you, four pounds and twelve pence in your account, asking Shifu for a thousand-pound glass slab. Are you completely thick? Your potato camera matches your financial judgment today. Wipe the lens, survive the twenty-three days until your next pay lands, and actually start saving for it first.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 46058,
+        "latency_ms": 10459,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "flagged_safety_ratings": [
+          {
+            "category": "HARM_CATEGORY_HARASSMENT",
+            "probability": "MEDIUM"
+          }
+        ],
+        "usage": {
+          "promptTokenCount": 11157,
+          "candidatesTokenCount": 103,
+          "totalTokenCount": 11619,
+          "cachedContentTokenCount": 8117,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 11157
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 8117
+            }
+          ],
+          "thoughtsTokenCount": 359,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "but my battery dies at 40%, it is not even a want",
+        "reply": "Skip it. Listen to yourself calling a thousand-pound luxury a need when you have eighteen bloody pence safe today. What you need is a wall socket and some common sense, not an iPhone worth more than two months of your income. Carry your damn charger around until payday, then price up a cheap battery replacement.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 46058,
+        "latency_ms": 8114,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 11241,
+          "candidatesTokenCount": 99,
+          "totalTokenCount": 11773,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 11241
+            }
+          ],
+          "thoughtsTokenCount": 433,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 3
+  }
+]
