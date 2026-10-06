@@ -816,7 +816,19 @@ export default function Profile() {
                         <Text style={styles.rowLabel}>Privacy policy</Text>
                         <ChevronRight size={18} color={C.fainter} strokeWidth={2.5} />
                     </Pressable>
-                    <Pressable style={styles.footerRow} onPress={() => Linking.openURL(LEGAL_URLS.terms).catch(() => {})} accessibilityRole="link" accessibilityLabel="Terms of service">
+                    <Pressable
+                        style={styles.footerRow}
+                        onPress={() => Linking.openURL(LEGAL_URLS.terms).catch(() => {})}
+                        // Hidden: a 3-second press sends one Sentry test event (works in release builds).
+                        onLongPress={async () => {
+                            const { sendReleaseSentryTest } = await import('../../lib/sentryDebug');
+                            const result = await sendReleaseSentryTest();
+                            Alert.alert(result.sent ? 'Sentry test sent' : 'Sentry test', `${result.detail}\n\nEvent ID: ${result.eventId ?? '-'}`);
+                        }}
+                        delayLongPress={3000}
+                        accessibilityRole="link"
+                        accessibilityLabel="Terms of service"
+                    >
                         <Text style={styles.rowLabel}>Terms of service</Text>
                         <ChevronRight size={18} color={C.fainter} strokeWidth={2.5} />
                     </Pressable>
