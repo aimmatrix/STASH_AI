@@ -283,6 +283,8 @@
     "feature_tour_shown": "nudges",
     "feature_tour_closed": "nudges",
     "whats_new_shown": "nudges",
+    "weekly_sts_intro_shown": "nudges",
+    "weekly_sts_intro_closed": "nudges",
     "whats_new_closed": "nudges",
     "first_wins_card_shown": "nudges",
     "first_wins_row_tapped": "nudges",

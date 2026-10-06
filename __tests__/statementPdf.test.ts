@@ -127,6 +127,29 @@ describe('buildStatementHtml', () => {
         expect(html).toMatch(/sts-amount">— <span class="avail">AVAILABLE TODAY/);
     });
 
+    it('prints the WEEK as the safe to spend when the hero headlines the week', () => {
+        const html = buildStatementHtml({ ...baseData, weeklySafeToSpend: 160 });
+        expect(html).toContain('WEEKLY SAFE SPEND');
+        expect(html).toContain('WEEKLY SAFE TO SPEND');
+        expect(html).toMatch(/cover-sts-value">£160\.00<span class="per-day"> \/week/);
+        expect(html).toMatch(/sts-amount">£160\.00 <span class="avail">LEFT THIS WEEK/);
+        expect(html).not.toContain('DAILY SAFE');
+        expect(html).not.toContain('AVAILABLE TODAY');
+    });
+
+    it('an overspent week prints a negative figure and says "over"', () => {
+        const html = buildStatementHtml({ ...baseData, weeklySafeToSpend: -24.6 });
+        expect(html).toMatch(/cover-sts-value">-£24\.60<span/);
+        expect(html).toMatch(/sts-amount">-£24\.60 <span class="avail">OVER THIS WEEK/);
+    });
+
+    it('without a weekly figure (a Runway hero) it stays the daily statement', () => {
+        const html = buildStatementHtml(baseData);
+        expect(html).toContain('DAILY SAFE SPEND');
+        expect(html).toMatch(/cover-sts-value">£29\.20<span class="per-day"> \/day/);
+        expect(html).not.toContain('WEEKLY SAFE');
+    });
+
     it('escapes user-controlled strings', () => {
         const html = buildStatementHtml({
             ...baseData,

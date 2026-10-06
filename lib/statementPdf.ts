@@ -5,8 +5,8 @@
 // docs/pdf-statement-redesign-prompt.md). Pure imports only: this module must
 // stay free of expo/react-native dependencies so the jest suite can load it.
 //
-// Page 1: dark cover — period, total liquidity, net position, daily safe spend.
-// Page 2: daily safe-to-spend + cycle progress + accounts ledger + analyst note.
+// Page 1: dark cover — period, total liquidity, net position, weekly safe spend (daily under a Runway).
+// Page 2: weekly safe-to-spend (daily under a Runway) + cycle progress + accounts ledger + analyst note.
 // Page 3: inflows/outflows/net, category weights, subscriptions, transactions.
 
 import { isCountableSpend } from './transactionFilters';
@@ -61,6 +61,11 @@ export interface StatementData {
     /** The hero's figure (lib/heroFigure.ts). Null = unavailable (a Runway read
      *  failed): printed as a dash, never a budget figure the hero would not show. */
     dailySafeToSpend: number | null;
+    /** The hero's WEEKLY figure (signed: negative = over), when the hero headlines the week
+     *  (lib/weeklySafeToSpend.ts). When set the statement prints it as THE safe to spend, so
+     *  the PDF says what the app says; absent (a Runway hero, an unavailable read) the
+     *  daily figure above is printed as before. */
+    weeklySafeToSpend?: number | null;
     /** Null for stretch-mode users (no scheduled payday). */
     daysUntilPayday: number | null;
     /** Stretch-mode horizon, shown instead of the payday countdown. */
@@ -195,6 +200,13 @@ export function buildStatementHtml(data: StatementData): string {
     const titleHtml = data.titleLines
         .map(line => `<div>${escapeHtml(line.toUpperCase())}</div>`)
         .join('');
+
+    // The headline safe to spend: the week's (signed) when the hero headlines the week, else
+    // the daily figure; a dash when it is unavailable.
+    const weekly = typeof data.weeklySafeToSpend === 'number' && Number.isFinite(data.weeklySafeToSpend);
+    const weeklyOver = weekly && (data.weeklySafeToSpend as number) < 0;
+    const headlineValue = weekly ? (data.weeklySafeToSpend as number) : data.dailySafeToSpend;
+    const stsHeadline = headlineValue == null ? '—' : formatMoney(headlineValue, sym);
 
     const netClass = data.netPosition >= 0 ? 'emerald' : 'red';
     const cyclePct = Math.round(Math.min(1, Math.max(0, data.cycleProgress)) * 100);
@@ -431,8 +443,8 @@ export function buildStatementHtml(data: StatementData): string {
   </div>
 
   <div class="cover-sts">
-    <div class="micro">DAILY SAFE SPEND</div>
-    <div class="cover-sts-value">${data.dailySafeToSpend == null ? '—' : formatMoney(data.dailySafeToSpend, sym)}<span class="per-day"> /day</span></div>
+    <div class="micro">${weekly ? 'WEEKLY SAFE SPEND' : 'DAILY SAFE SPEND'}</div>
+    <div class="cover-sts-value">${stsHeadline}<span class="per-day"> ${weekly ? '/week' : '/day'}</span></div>
   </div>
 
   <div class="cover-spacer"></div>
@@ -474,8 +486,8 @@ export function buildStatementHtml(data: StatementData): string {
 
     <div class="main">
       <div class="sts-box">
-        <div class="micro">DAILY SAFE TO SPEND</div>
-        <div class="sts-amount">${data.dailySafeToSpend == null ? '—' : formatMoney(data.dailySafeToSpend, sym)} <span class="avail">AVAILABLE TODAY</span></div>
+        <div class="micro">${weekly ? 'WEEKLY SAFE TO SPEND' : 'DAILY SAFE TO SPEND'}</div>
+        <div class="sts-amount">${stsHeadline} <span class="avail">${weekly ? (weeklyOver ? 'OVER THIS WEEK' : 'LEFT THIS WEEK') : 'AVAILABLE TODAY'}</span></div>
         <div class="cycle">
           <div class="cycle-head">
             <span class="micro steel">CYCLE PROGRESS</span>

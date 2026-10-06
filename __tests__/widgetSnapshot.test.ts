@@ -336,7 +336,7 @@ describe('widget chrome localization (audit R4)', () => {
         const catalog = JSON.parse(fs.readFileSync(
             path.join(__dirname, '..', 'targets', 'widget', 'assets', 'Localizable.xcstrings'), 'utf8'));
         // The Edit Widget picker labels must be present for all 7 locales.
-        for (const key of ['Safe to spend today', 'Money health score', 'Logging streak', 'Next bill']) {
+        for (const key of ['Safe to spend this week', 'Money health score', 'Logging streak', 'Next bill']) {
             const locs = catalog.strings[key]?.localizations ?? {};
             expect(Object.keys(locs).sort()).toEqual(['ar', 'de', 'es', 'fr', 'it', 'nl', 'tr']);
         }
@@ -651,5 +651,95 @@ describe('weekly-plan widget / circle parity', () => {
         setWidgetHeroOverride('other-user', widgetHeroOverrideFor(resolveHeroFigure({ runway: null, data, plan })));
         await flush();
         expect(stripIsolates(last().safeRemaining)).toContain('3.30');
+    });
+});
+
+// 2026-10-06 — the widget mirrors the hero, and the hero headlines the WEEK.
+describe('weekly widget (mirrors the weekly hero)', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { buildWeeklyFigure } = require('../lib/weeklySafeToSpend');
+    /** Thursday of a full week at £30 a day: a £210 week. */
+    const week = (today: number) => buildWeeklyFigure({
+        poolNow: 690, spreadDays: 21, elapsed: 3, todaySpending: today, spentBeforeToday: 30,
+        window: { daysLeft: 4, endsAtPayday: false, cycleDaysAfter: 17 },
+    });
+    const plain = (s: unknown) => stripIsolates(String(s));
+
+    it('headlines what is left this week, "of £X/week", with the week ring and labels', async () => {
+        const snap = await buildWidgetSnapshot({ ...baseInputs, weekly: week(20) }, NOW);
+        expect(snap.safeRemaining).toBe('£160.00');
+        expect(snap.safeRemainingCompact).toBe('£160');
+        expect(plain(snap.safeSubline)).toBe('of £210.00/week');
+        expect(snap.ringFraction).toBeCloseTo(160 / 210);
+        expect(snap.labelLeftToday).toBe('Left this week');
+        expect(snap.labelOpenStashSub).toBe("to refresh this week's number");
+    });
+
+    it('over the week: a signed figure, "Over this week", an empty ring and what next week starts at', async () => {
+        const snap = await buildWidgetSnapshot({ ...baseInputs, safeToSpend: 0, weekly: week(250) }, NOW);
+        expect(plain(snap.safeRemaining)).toMatch(/^-£70\.00$/);
+        expect(snap.labelLeftToday).toBe('Over this week');
+        expect(snap.ringFraction).toBe(0);
+        expect(plain(snap.safeSubline)).toMatch(/^Next week starts at £\d+\.\d{2}$/);
+    });
+
+    it('with no weekly figure (a runway or plan hero) it is the daily widget it always was', async () => {
+        const snap = await buildWidgetSnapshot(baseInputs, NOW);
+        expect(snap.safeRemaining).toBe('£38.20');
+        expect(snap.labelLeftToday).toBe('Left today');
+        expect(plain(snap.safeSubline)).toBe('of £45.00/day');
+    });
+
+    it('a hero override (runway / plan) drops the weekly figure from the write', async () => {
+        const setBefore = setCalls.length;
+        setWidgetHeroOverride('user-1', widgetHeroOverrideFor(resolveHeroFigure({
+            runway: { todaySafeToSpend: 12, dailyAllowance: 20, tomorrowAllowance: 20 }, data: null,
+        })));
+        await writeWidgetSnapshot({ ...baseInputs, weekly: week(20) });
+        const written = JSON.parse(String(setCalls[setCalls.length - 1].value));
+        expect(setCalls.length).toBeGreaterThan(setBefore);
+        expect(written.safeRemaining).toBe('£12.00');
+        expect(written.labelLeftToday).toBe('Left today');
+    });
+
+    it('hidden balance masks the weekly figure exactly as it masks the daily one', async () => {
+        await AsyncStorage.setItem('balance_hidden', 'true');
+        const snap = await buildWidgetSnapshot({ ...baseInputs, weekly: week(20) }, NOW);
+        expect(snap.safeRemaining).toBe('••••');
+        expect(snap.safeSubline).toBe('');
+    });
+
+    it('account pages show their week too, of their own weekly allowance', async () => {
+        const accountPages = [
+            { id: 'total', kind: 'total', label: 'Your budget', amount: 12, currency: 'GBP', basis: 'budget' as const },
+            { id: 'acc1', kind: 'account', label: 'Revolut', amount: 41.33, currency: 'GBP', accountType: 'TRANSACTION', balanceMajor: 1240, spreadDays: 30,
+                weekSpentBefore: 60, weekSpentToday: 20, weekElapsed: 3 },
+            { id: 'card', kind: 'account', label: 'Amex', amount: 900, currency: 'GBP', accountType: 'CREDIT_CARD', balanceMajor: 900 },
+            { id: 'od', kind: 'account', label: 'Barclays', amount: 0, currency: 'GBP', accountType: 'TRANSACTION', balanceMajor: -42, isNegativeBalance: true, spreadDays: 30 },
+        ];
+        const snap = await buildWidgetSnapshot({ ...baseInputs, weekly: week(20), accounts: accountPages }, NOW);
+        const [, current, card, overdrawn] = snap.accounts as any[];
+        // (£1,240 + £20 today + £60 earlier) ÷ 33 days = £40 a day → a £280 week, £200 left.
+        expect(current.safeRemaining).toBe('£200.00');
+        expect(current.safeRemainingCompact).toBe('£200');
+        expect(plain(current.safeSubline)).toBe('of £280.00/week');
+        // A card's credit and an overdrawn balance are not a week of spending.
+        expect(card.safeRemaining).toBe('£900.00');
+        expect(plain(card.safeSubline)).toBe('Credit you can borrow');
+        expect(plain(overdrawn.safeRemaining)).toMatch(/^-£42\.00$/);
+        // …and without a weekly figure the account is the daily page it always was.
+        const daily = await buildWidgetSnapshot({ ...baseInputs, accounts: accountPages }, NOW);
+        expect((daily.accounts as any[])[1].safeRemaining).toBe('£41.33');
+    });
+
+    it('a no-allowance week keeps the full ring and no subline', async () => {
+        const none = buildWeeklyFigure({
+            poolNow: 0, spreadDays: 12, elapsed: 3, todaySpending: 0, spentBeforeToday: 80,
+            window: { daysLeft: 4, endsAtPayday: false, cycleDaysAfter: 5 },
+        });
+        const snap = await buildWidgetSnapshot({ ...baseInputs, safeToSpend: 0, dailyAllowance: 0, weekly: none }, NOW);
+        expect(snap.ringFraction).toBe(1);
+        expect(snap.safeSubline).toBe('');
+        expect(snap.safeRemaining).toBe('£0.00');
     });
 });

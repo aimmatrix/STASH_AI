@@ -70,6 +70,8 @@ import { HOME_ACTIVATION_TRANSLATIONS } from './homeActivationStrings';
 import { TOUR_TRANSLATIONS } from './tourStrings';
 import { OPEN_BANKING_HIDE_TRANSLATIONS } from './openBankingHideStrings';
 import { SCORE_V2_TRANSLATIONS } from './scoreV2Strings';
+import { WEEKLY_SAFE_TO_SPEND_TRANSLATIONS } from './weeklySafeToSpendStrings';
+import { WEEKLY_STS_INTRO_TRANSLATIONS } from './weeklyStsIntroStrings';
 import { COMPLETED_GOALS_TRANSLATIONS } from './completedGoalsStrings';
 import { STATEMENT_UPLOAD_TRANSLATIONS } from './statementUploadStrings';
 import { WHISPER_TRANSLATIONS } from './whisperStrings';
@@ -330,6 +332,13 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // behind the number, the "Why it can't go higher" caps title and the three
     // no-score states. "Spending balance" is already a generic source.
     Object.assign(table, SCORE_V2_TRANSLATIONS[code]);
+    // Weekly safe to spend (2026-10-06): the home hero's weekly headline, its
+    // daily-average line, and the tour scene that shows it. "Why this number",
+    // "Sunday" and "Monday" are already generic sources.
+    Object.assign(table, WEEKLY_SAFE_TO_SPEND_TRANSLATIONS[code]);
+    // "Goodbye daily, hello weekly" swipe deck (2026-10-06, lib/weeklyStsIntro.ts).
+    // "Ask Atlas" is already a generic source.
+    Object.assign(table, WEEKLY_STS_INTRO_TRANSLATIONS[code]);
     return table;
 }
 

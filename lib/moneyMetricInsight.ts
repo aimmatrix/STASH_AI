@@ -142,7 +142,7 @@ export function buildFormInsight(input: {
 
 // ── Today ───────────────────────────────────────────────────────────────────
 
-const TODAY_WHAT_ALLOWANCE = 'Today is a live read on how the current day is holding up against your daily limit — the same figure behind your safe-to-spend ring on the dashboard.';
+const TODAY_WHAT_ALLOWANCE = "Today is a live read on how the current day is holding up against your daily limit — the daily slice of the week's safe to spend on your dashboard.";
 // Deliberately does NOT tell the user to set a budget: this reference is also
 // what a budgeted user falls back to once the cycle's allowance reaches zero
 // (deriveSafeToSpend floors it at 0), and telling them to set a budget they

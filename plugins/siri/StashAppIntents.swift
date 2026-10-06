@@ -128,9 +128,12 @@ struct NextSubscriptionAppIntent: AppIntent {
 }
 
 @available(iOS 16.0, *)
+// The type keeps its old name on purpose: a Shortcut a user already made is stored against
+// it. Since the home screen headlines the WEEK, the intent now reads the week's figure and
+// the daily average it works out to (the answer text comes from the app, app/siri-action.tsx).
 struct DailySafeToSpendAppIntent: AppIntent {
-  static var title: LocalizedStringResource = "Daily Safe to Spend"
-  static var description = IntentDescription("Read how much is left to safely spend today, after today's spending.")
+  static var title: LocalizedStringResource = "Weekly Safe to Spend"
+  static var description = IntentDescription("Read how much is left to safely spend this week, and about how much that is a day.")
   static var openAppWhenRun: Bool = true
   static var authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
   @MainActor
@@ -221,11 +224,14 @@ struct StashAIAppShortcuts: AppShortcutsProvider {
       "Call African mum in \(.applicationName)"
     ], shortTitle: "Call Solon", systemImageName: "phone.fill")
     AppShortcut(intent: DailySafeToSpendAppIntent(), phrases: [
+      "What's my weekly safe to spend in \(.applicationName)",
+      "What's my safe to spend this week in \(.applicationName)",
+      "How much do I have left to spend this week in \(.applicationName)",
+      "How much can I spend this week in \(.applicationName)",
+      // The phrases people already use keep working; they get the week and its daily average.
       "What's my daily safe to spend in \(.applicationName)",
-      "What's my daily safe to spend for today in \(.applicationName)",
-      "How much do I have left in my daily safe to spend in \(.applicationName)",
       "How much can I spend today in \(.applicationName)"
-    ], shortTitle: "Daily Safe to Spend", systemImageName: "sterlingsign.circle")
+    ], shortTitle: "Weekly Safe to Spend", systemImageName: "sterlingsign.circle")
     AppShortcut(intent: QuickExpenseAppIntent(), phrases: [
       "Quick expense in \(.applicationName)",
       "Open quick expense in \(.applicationName)"
