@@ -17,6 +17,69 @@ export function sharedWithdrawAvailable(
         }, 0);
 }
 
+/**
+ * One member withdrawal on a shared goal, as returned by
+ * `get_shared_goal_withdrawals`. `amount` is positive and in the goal's currency.
+ */
+export interface SharedGoalWithdrawal {
+    id: string;
+    withdrawer_id: string;
+    display_name: string;
+    is_creator: boolean;
+    amount: number;
+    created_at: string;
+}
+
+/**
+ * Normalises the RPC payload. Anything malformed (null, an error object, a row
+ * without an id/time, a zero or non-numeric amount) is dropped rather than shown,
+ * so a bad row can never put "withdrew NaN" in front of the group.
+ */
+export function parseSharedGoalWithdrawals(raw: unknown): SharedGoalWithdrawal[] {
+    if (!Array.isArray(raw)) return [];
+    const out: SharedGoalWithdrawal[] = [];
+    for (const row of raw) {
+        if (!row || typeof row !== 'object') continue;
+        const r = row as Record<string, unknown>;
+        const amount = Math.abs(Number(r.amount));
+        if (typeof r.id !== 'string' || typeof r.withdrawer_id !== 'string') continue;
+        if (typeof r.created_at !== 'string' || Number.isNaN(Date.parse(r.created_at))) continue;
+        if (!Number.isFinite(amount) || amount <= 0) continue;
+        out.push({
+            id: r.id,
+            withdrawer_id: r.withdrawer_id,
+            display_name: typeof r.display_name === 'string' ? r.display_name : '',
+            is_creator: r.is_creator === true,
+            amount,
+            created_at: r.created_at,
+        });
+    }
+    return out;
+}
+
+/**
+ * Interleaves withdrawals into a deposit history, newest first. Withdrawals
+ * arrive already shaped like history rows (negative `amount`), so the existing
+ * "−£X withdrawn" rendering applies. Ties keep deposits above withdrawals so a
+ * same-instant pair never reads as if money left before it arrived.
+ */
+export function mergeHistoryNewestFirst<T extends { created_at: string }>(
+    deposits: T[],
+    withdrawalRows: T[],
+): T[] {
+    const tagged = [
+        ...deposits.map((row, i) => ({ row, rank: 0, i })),
+        ...withdrawalRows.map((row, i) => ({ row, rank: 1, i })),
+    ];
+    tagged.sort((a, b) => {
+        const dt = Date.parse(b.row.created_at) - Date.parse(a.row.created_at);
+        if (dt !== 0) return dt;
+        if (a.rank !== b.rank) return a.rank - b.rank;
+        return a.i - b.i;
+    });
+    return tagged.map((t) => t.row);
+}
+
 export function contributionAmountLabel(amount: number, formattedAbsAmount: string): string {
     return amount < 0
         ? `−${formattedAbsAmount} withdrawn`

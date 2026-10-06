@@ -47,6 +47,7 @@ import { MessageAttachments } from '../../components/chat/MessageAttachments';
 import { MembersSheet, type MemberRow, type MemberFriendStatus } from '../../components/chat/MembersSheet';
 import { MessageAvatar } from '../../components/chat/MessageAvatar';
 import { MoneyMoment } from '../../components/chat/MoneyMoment';
+import { fetchSharedGoalWithdrawals } from '../../lib/sharedGoalWithdrawals';
 import { sendFriendRequest } from '../../hooks/useFriends';
 import { C, GROUP_WINDOW_MS, MONO, RADIUS, dayDividerLabel, formatMoney, sameDayLocal, symbolForCurrency, timeLabel } from '../../components/chat/chatTokens';
 import { pickHeadlineAmount } from '../../lib/chatAmounts';
@@ -84,14 +85,17 @@ type Contributor = {
     joined_at?: string;
 };
 
-// A contribution as the chat renders it. Read straight from goal_contributions
-// (CHECK amount > 0 there, so these are always deposits — withdrawals live in
-// their own goal_withdrawals ledger and are deliberately not surfaced here).
+// A money event as the chat renders it. Deposits are read straight from
+// goal_contributions (CHECK amount > 0 there, so `amount` is always positive).
+// Withdrawals can't live in that table, so they come from the member-visible
+// get_shared_goal_withdrawals RPC; `amount` is still positive and `kind` says
+// which way the money moved.
 type ContribEvent = {
     id: string;
     amount: number;
     created_at: string;
     contributor_id: string;
+    kind: 'deposit' | 'withdrawal';
 };
 
 /**
@@ -297,7 +301,7 @@ export default function GoalChatScreen() {
         if (!goalId) return;
         let alive = true;
         void (async () => {
-            const [goalRes, contribRes] = await Promise.all([
+            const [goalRes, contribRes, withdrawalRows] = await Promise.all([
                 supabase
                     .from('goals')
                     .select('name, emoji, current_amount, target_amount, currency_code')
@@ -309,6 +313,8 @@ export default function GoalChatScreen() {
                     .eq('goal_id', goalId)
                     .order('created_at', { ascending: false })
                     .limit(50),
+                // Resolves to [] on any failure, so it can't hold up the goal header.
+                fetchSharedGoalWithdrawals(goalId),
             ]);
             if (!alive) return;
             const meta = (goalRes?.data ?? null) as GoalMeta | null;
@@ -316,9 +322,24 @@ export default function GoalChatScreen() {
                 setGoalName((meta.name as string) || 'Goal');
                 setGoalMeta(meta);
             }
-            const rows = (contribRes?.data ?? []) as ContribEvent[];
+            const deposits: ContribEvent[] = (
+                (contribRes?.data ?? []) as Omit<ContribEvent, 'kind'>[]
+            )
+                .filter((r) => r && r.id && typeof r.amount === 'number' && r.created_at)
+                .map((r) => ({ ...r, kind: 'deposit' as const }));
+            const withdrawals: ContribEvent[] = withdrawalRows.map((w) => ({
+                id: `withdrawal:${w.id}`,
+                amount: w.amount,
+                created_at: w.created_at,
+                contributor_id: w.withdrawer_id,
+                kind: 'withdrawal' as const,
+            }));
+            // Newest first: the feed treats the first row as the latest event,
+            // the only one whose resulting pot total is known exactly.
             setContribEvents(
-                rows.filter((r) => r && r.id && typeof r.amount === 'number' && r.created_at),
+                [...deposits, ...withdrawals].sort(
+                    (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
+                ),
             );
         })();
         return () => {
@@ -1291,6 +1312,7 @@ export default function GoalChatScreen() {
                         {divider}
                         <MoneyMoment
                             who={who}
+                            kind={ev.kind === 'withdrawal' ? 'withdrew' : 'added'}
                             amount={formatMoney(ev.amount, currencySymbol)}
                             symbol={currencySymbol}
                             potLine={
