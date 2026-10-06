@@ -9,12 +9,19 @@
 // direct child of the screen root, after the scroll content (an overlay nested
 // in the hero would be boxed into it). User-tapped, but the overlay costs
 // nothing and can never be orphaned as a native window.
+//
+// "Ask Atlas about this" (2026-10-07): a quiet link above the one action. It
+// hands the sheet's own lines to Atlas as the first message, so the chat is
+// about exactly these figures (Atlas's context has the daily amount, not how
+// it is built) and the user can talk through why, and what they could change.
 
 import React, { useEffect } from 'react';
 import { ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { router } from 'expo-router';
 import Svg, { Defs, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { currencyMinorUnitFactor, formatMoney, type CurrencyCode } from '../constants/Currencies';
-import { formatIsolatedAmount, isolateName } from '../lib/currencyBidi';
+import { Analytics } from '../lib/analytics';
+import { formatIsolatedAmount, isolateName, stripIsolates } from '../lib/currencyBidi';
 import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 import { fillPlanTokens, planDayLabel } from '../lib/planCopy';
 import { requestPlanDaySheet } from '../lib/planDaySheetEvents';
@@ -28,6 +35,12 @@ import { Text } from './Text';
 // Row-dot / bar-segment colours: what each deduction is, at a glance.
 const DOT: Record<string, string> = { bills: '#f59e0b', assumed: '#66748c', goals: '#a78bfa' };
 const SKY = '#38BDF8';
+
+// The message "Ask Atlas about this" sends: these two around the sheet's lines. Worded so
+// Atlas's purchase / stretch / saving checks don't read it as "can I spend £x a day?" (they
+// did for "safe-to-spend" and would for an amount plus a "?"): no spend wording, no "?".
+export const ATLAS_ASK_INTRO = 'This is how my daily amount adds up:';
+export const ATLAS_ASK_QUESTION = "Walk me through why it's this number, and what I could change to make it work better for me.";
 
 interface Props {
     visible: boolean;
@@ -110,6 +123,49 @@ export function SafeToSpendWhySheet({ visible, onClose, breakdown, currencyCode,
             { key: 'spread', size: spread, color: accent.base },
         ].filter(seg => seg.size > 0)
         : [];
+
+    // The "÷ days" line: its label, and the per-day figure it prints (with a plan, the
+    // plan-less figure, then the plan row, then the daily amount: every line adds up).
+    const daysLabel = breakdown?.days === 1
+        ? translateUiString('÷ 1 day')
+        : translateUiString('÷ {days} days').replace('{days}', String(breakdown?.days ?? 0));
+    const dividedPerDay = !breakdown ? 0
+        : breakdown.basis === 'stretch' ? breakdown.perDayBeforeHold
+            : plan && shown?.perDayBeforePlan != null ? shown.perDayBeforePlan : breakdown.perDay;
+    const tomorrowLine = breakdown?.tomorrow != null && breakdown.tomorrow > 0
+        ? translateUiString('From tomorrow: {amount}/day').replace('{amount}', money(breakdown.tomorrow))
+        : null;
+
+    // Every line the sheet shows, top to bottom, in the user's language, sent as the
+    // user's first message. Bidi isolates are display-only and never go to a model.
+    const askAtlas = () => {
+        if (!breakdown) return;
+        const line = (label: string, amount: string) => `${label}: ${amount}`;
+        const lines: string[] = [];
+        if (breakdown.basis === 'cash') lines.push(translateUiString('Limited by the cash in your accounts'));
+        if (breakdown.pacing === 'no_logging') lines.push(translateUiString("You haven't logged spending this cycle, so we're assuming your usual pace"));
+        if (breakdown.overBudget > 0) {
+            lines.push(translateUiString("You're {amount} over budget this cycle").replace('{amount}', money(breakdown.overBudget)));
+        }
+        if (week) {
+            lines.push(line(translateUiString('Allowance this week'), money(week.total)));
+            lines.push(line(translateUiString('Spent so far'), money(-week.spent)));
+            lines.push(line(translateUiString('Left this week'), money(week.left)));
+            if (weekAverage) lines.push(weekAverage);
+            lines.push('', translateUiString("How today's amount adds up"));
+        }
+        for (const row of rows) lines.push(line(rowLabel(row.label, row.goalName), money(row.amount)));
+        lines.push(line(translateUiString('Available to spread'), money(spread)));
+        lines.push(line(daysLabel, perDay(dividedPerDay)));
+        if (plan) lines.push(line(planRowLabel(plan), signedPerDay(plan.amount)));
+        if (breakdown.basis === 'stretch') lines.push(line(translateUiString('Held for your goals'), perDay(-breakdown.perDayHold)));
+        lines.push(line(translateUiString('Your daily amount'), perDay(daily)));
+        if (tomorrowLine) lines.push(tomorrowLine);
+        const ask = stripIsolates([translateUiString(ATLAS_ASK_INTRO), lines.join('\n'), translateUiString(ATLAS_ASK_QUESTION)].join('\n\n'));
+        Analytics.stsWhyAtlasOpened({ weekly: !!week });
+        onClose();
+        router.push(`/assistant/atlas?ask=${encodeURIComponent(ask)}` as never);
+    };
 
     const renderRow = (row: BreakdownRow, first: boolean) => (
         <View key={row.key}>
@@ -246,29 +302,11 @@ export function SafeToSpendWhySheet({ visible, onClose, breakdown, currencyCode,
                             </View>
                         </View>
 
-                        <View style={styles.arrow} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-                            <View style={styles.arrowDisc}>
-                                <Svg width={12} height={12} viewBox="0 0 12 12" fill="none" stroke={text.muted} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
-                                    <Path d="M6 2v8M2.5 6.5L6 10l3.5-3.5" />
-                                </Svg>
-                            </View>
-                        </View>
-
                         {/* Spread over the days left. */}
-                        <View style={[styles.card, styles.cardAfterArrow]}>
+                        <View style={[styles.card, styles.cardAfterFirst]}>
                             <View style={[rowStyle, styles.listRow]}>
-                                <Text translate={false} style={styles.rowLabel}>
-                                    {breakdown.days === 1
-                                        ? translateUiString('÷ 1 day')
-                                        : translateUiString('÷ {days} days').replace('{days}', String(breakdown.days))}
-                                </Text>
-                                <Text translate={false} style={styles.rowAmount}>
-                                    {perDay(breakdown.basis === 'stretch'
-                                        ? breakdown.perDayBeforeHold
-                                        // With a plan, ÷ days prints the plan-less figure, then the plan row, then
-                                        // the daily amount: every printed line adds up.
-                                        : plan && shown?.perDayBeforePlan != null ? shown.perDayBeforePlan : breakdown.perDay)}
-                                </Text>
+                                <Text translate={false} style={styles.rowLabel}>{daysLabel}</Text>
+                                <Text translate={false} style={styles.rowAmount}>{perDay(dividedPerDay)}</Text>
                             </View>
                             {plan ? (
                                 <>
@@ -298,11 +336,24 @@ export function SafeToSpendWhySheet({ visible, onClose, breakdown, currencyCode,
                             </View>
                         </View>
 
-                        {breakdown.tomorrow != null && breakdown.tomorrow > 0 ? (
-                            <Text translate={false} style={styles.tomorrow}>
-                                {translateUiString('From tomorrow: {amount}/day').replace('{amount}', money(breakdown.tomorrow))}
-                            </Text>
-                        ) : null}
+                        {tomorrowLine ? <Text translate={false} style={styles.tomorrow}>{tomorrowLine}</Text> : null}
+
+                        {/* A quiet way to talk the number through, above the one action. */}
+                        <Pressable
+                            onPress={askAtlas}
+                            style={styles.atlasLink}
+                            testID="sts-why-atlas"
+                            accessibilityRole="button"
+                            accessibilityLabel={translateUiString('Ask Atlas about this')}
+                        >
+                            <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke={accent.light} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+                                <Path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" />
+                            </Svg>
+                            <Text style={styles.atlasLinkText}>Ask Atlas about this</Text>
+                            <Svg width={14} height={14} viewBox="0 0 16 16" fill="none" stroke={accent.light} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+                                <Path d="M6 3l5 5-5 5" />
+                            </Svg>
+                        </Pressable>
 
                         {/* One action. With plans it is "Plan a bigger day"; otherwise a quiet Close. */}
                         {plansSupported ? (
@@ -367,7 +418,7 @@ const styles = StyleSheet.create({
     calloutAmber: { backgroundColor: 'rgba(245,158,11,0.09)', borderColor: 'rgba(245,158,11,0.26)' },
     calloutAmberText: { color: '#fde68a', fontSize: 14, lineHeight: 19, fontFamily: 'Inter_500Medium' },
     card: { borderRadius: radius.panel, backgroundColor: surface.card, borderWidth: 1, borderColor: border.hairline, overflow: 'hidden' },
-    cardAfterArrow: { marginTop: -12 },
+    cardAfterFirst: { marginTop: 12 },
     sourceBlock: { paddingHorizontal: 16, paddingTop: 16, paddingBottom: 14 },
     sourceLabel: { flexShrink: 1, color: text.secondary, fontSize: 14, lineHeight: 20, fontFamily: 'Inter_400Regular' },
     sourceAmount: { color: text.bright, fontSize: 20, fontFamily: moneyFont, letterSpacing: -0.4 },
@@ -399,14 +450,14 @@ const styles = StyleSheet.create({
     },
     stripLabel: { flexShrink: 1, color: text.primary, fontSize: 14, lineHeight: 20, fontFamily: 'Inter_600SemiBold' },
     stripAmount: { color: accent.light, fontSize: 16, fontFamily: moneyFont, letterSpacing: -0.2 },
-    arrow: { alignItems: 'center', zIndex: 1, marginVertical: -2 },
-    arrowDisc: { width: 28, height: 28, borderRadius: 14, backgroundColor: surface.panel, borderWidth: 1, borderColor: 'rgba(148,163,184,0.16)', alignItems: 'center', justifyContent: 'center' },
     tomorrow: { color: SKY, fontSize: 13, fontFamily: 'Inter_500Medium', textAlign: 'center', marginTop: 14 },
-    primaryWrap: { marginTop: 20 },
+    atlasLink: { marginTop: 12, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+    atlasLinkText: { flexShrink: 1, color: accent.light, fontSize: 15, lineHeight: 20, fontFamily: 'Inter_600SemiBold', textAlign: 'center' },
+    primaryWrap: { marginTop: 8 },
     primary: { minHeight: 52, borderRadius: radius.control, backgroundColor: accent.base, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
     primaryText: { color: accent.onAccent, fontSize: 17, lineHeight: 22, fontFamily: 'Inter_600SemiBold', letterSpacing: -0.1 },
     closeBtn: {
-        marginTop: 20, minHeight: 52, borderRadius: radius.control, alignItems: 'center', justifyContent: 'center',
+        marginTop: 8, minHeight: 52, borderRadius: radius.control, alignItems: 'center', justifyContent: 'center',
         backgroundColor: surface.subtle, borderWidth: 1, borderColor: 'rgba(148,163,184,0.16)',
     },
     closeText: { color: text.primary, fontSize: 17, lineHeight: 22, fontFamily: 'Inter_600SemiBold' },
