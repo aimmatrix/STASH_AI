@@ -151,16 +151,17 @@ const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0))
 
 async function mountScreen() {
     const ui = render(<BankImportScreen />);
-    await waitFor(() => expect(ui.queryByText('Add screenshots')).toBeTruthy());
+    await waitFor(() => expect(ui.queryByText('Add statement')).toBeTruthy());
     await flush();
     return ui;
 }
 
 async function startUpload(ui: ReturnType<typeof render>) {
     mockPick.mockResolvedValueOnce([{ uri: 'file:///shot.png', base64: 'AAAA', mimeType: 'image/png' }]);
-    fireEvent.press(ui.getByText('Add screenshots'));
-    await waitFor(() => expect(ui.queryByText('Analyse 1 item')).toBeTruthy());
-    fireEvent.press(ui.getByText('Analyse 1 item'));
+    fireEvent.press(ui.getByText('Add statement'));
+    fireEvent.press(ui.getByTestId('statement-source-photos'));
+    await waitFor(() => expect(ui.queryByText('Read my statement')).toBeTruthy());
+    fireEvent.press(ui.getByText('Read my statement'));
 }
 
 /** The plan's bucket amounts as rendered ("£1160" ...), in order: the budget the user sees. */
@@ -228,7 +229,7 @@ describe('a scan the user left the screen on comes back as it was', () => {
 
         expect(ui.queryByText('Your Spending Score')).toBeNull();
         expect(ui.queryAllByText(/^Your last scan, /)).toHaveLength(0);
-        expect(ui.queryByText('Add screenshots')).toBeTruthy();
+        expect(ui.queryByText('Add statement')).toBeTruthy();
         expect(await AsyncStorage.getItem(lastScanKey(USER))).toBeNull();
 
         ui.unmount();

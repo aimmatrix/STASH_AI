@@ -351,7 +351,7 @@ describe('the migration', () => {
 describe('index.ts wiring', () => {
     const lookupAt = INDEX.indexOf('lookupStatementCache(serviceClient, userId, statementCacheId)');
     const gateAt = INDEX.indexOf('reconcileProEntitlement(serviceClient, userId)');
-    const firstGeminiAt = INDEX.indexOf('Promise.all(extractionJobs.map(runExtraction))');
+    const firstGeminiAt = INDEX.indexOf('Promise.all(jobs.map(runExtraction))');
     const parsedAt = INDEX.indexOf('const csvTransactions: ParsedTransaction[] = [];');
 
     it('looks up AFTER body validation and parsing, BEFORE the free-scan gate and every Gemini call', () => {

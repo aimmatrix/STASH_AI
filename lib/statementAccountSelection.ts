@@ -77,3 +77,34 @@ export function statementAccountSourcePatch(
     if (!(selectedId ?? fallbackId)) return {};
     return { source_bank_account_id: statementSourceBankAccountId(selectedId, fallbackId) };
 }
+
+/**
+ * The unified batch asks ONE account question for everything staged (files and
+ * photos alike), so a pick lands on every staged file at once. Files added
+ * later inherit it through the batch default (effectiveFileAccounts).
+ */
+export function batchPickMap(
+    uploadedFiles: { name: string }[],
+    accountId: string,
+): Record<string, string> {
+    const out: Record<string, string> = {};
+    for (const f of uploadedFiles) out[f.name] = accountId;
+    return out;
+}
+
+/**
+ * The account for rows that carry none of their own, for a batch that may be
+ * photos only. With files staged it is the files' shared account (the existing
+ * rule); with none — a photos-only batch has no file names to key a pick on —
+ * it is the batch's own pick. A website check or restored scan never uses it.
+ */
+export function batchImportAccountId(
+    resultFromUploads: boolean,
+    uploadedFiles: { name: string }[],
+    fileAccountMap: Record<string, string>,
+    lastPickedAccountId: string | null,
+): string | null {
+    if (!resultFromUploads) return null;
+    if (uploadedFiles.length === 0) return lastPickedAccountId;
+    return uniformImportAccountId(uploadedFiles, fileAccountMap);
+}
