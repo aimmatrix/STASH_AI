@@ -1,4 +1,4 @@
-import { MAIN_ACCOUNT_ID, canPickAccountForFile, createdPickDecision, effectiveFileAccounts, importFallbackAccountId, nextLastPickedAfterRemoval, statementAccountSourcePatch, statementSourceBankAccountId, uniformImportAccountId } from '../lib/statementAccountSelection';
+import { MAIN_ACCOUNT_ID, batchImportAccountId, batchPickMap, canPickAccountForFile, createdPickDecision, effectiveFileAccounts, importFallbackAccountId, nextLastPickedAfterRemoval, statementAccountSourcePatch, statementSourceBankAccountId, uniformImportAccountId } from '../lib/statementAccountSelection';
 
 const files = [{ name: 'july.pdf' }, { name: 'august.pdf' }];
 
@@ -105,5 +105,29 @@ describe('importFallbackAccountId', () => {
         expect(importFallbackAccountId(true, files, { 'july.pdf': 'bank-1', 'august.pdf': 'bank-2' })).toBeNull();
         expect(importFallbackAccountId(true, files, {})).toBeNull();
         expect(importFallbackAccountId(true, [], {})).toBeNull();
+    });
+});
+
+describe('batch account (one question for files and photos)', () => {
+    const files = [{ name: 'a.pdf' }, { name: 'b.csv' }];
+
+    it('batchPickMap puts one pick on every staged file', () => {
+        expect(batchPickMap(files, 'bank-1')).toEqual({ 'a.pdf': 'bank-1', 'b.csv': 'bank-1' });
+        expect(batchPickMap([], 'bank-1')).toEqual({});
+    });
+
+    it('with files, the shared file account wins, as before', () => {
+        expect(batchImportAccountId(true, files, { 'a.pdf': 'bank-1', 'b.csv': 'bank-1' }, 'bank-1')).toBe('bank-1');
+        expect(batchImportAccountId(true, files, { 'a.pdf': 'bank-1', 'b.csv': 'bank-2' }, 'bank-2')).toBeNull();
+    });
+
+    it('a photos-only batch uses the batch pick', () => {
+        expect(batchImportAccountId(true, [], {}, 'bank-3')).toBe('bank-3');
+        expect(batchImportAccountId(true, [], {}, null)).toBeNull();
+    });
+
+    it('a website check or restored scan never takes the staged account', () => {
+        expect(batchImportAccountId(false, [], {}, 'bank-3')).toBeNull();
+        expect(batchImportAccountId(false, files, { 'a.pdf': 'bank-1', 'b.csv': 'bank-1' }, 'bank-1')).toBeNull();
     });
 });

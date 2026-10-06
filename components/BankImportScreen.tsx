@@ -3,12 +3,11 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import LottieView from 'lottie-react-native';
-import { AlertTriangle, Camera, Check, ChevronDown, ChevronRight, FileText, FolderOpen, Lightbulb, Lock, Plus, Smartphone, Sparkles, UploadCloud, X } from 'lucide-react-native';
+import { AlertTriangle, Check, ChevronDown, ChevronRight, Lightbulb, Sparkles } from 'lucide-react-native';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Image, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { ActivityIndicator, Alert, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
-import { DeleteButton } from './ui/ActionButtons';
 import { formatMoney } from '../constants/Currencies';
 import { useAuth } from '../context/AuthContext';
 import { useCurrency } from '../context/CurrencyContext';
@@ -19,12 +18,13 @@ import { notifySubscriptionsChanged } from '../lib/subscriptionEvents';
 import { scheduleAllSubscriptionReminders } from '../lib/subscriptionNotifications';
 import { shortAccountName } from '../lib/accountOptions';
 import { getWalletDisplayName, useWalletDisplayName } from '../lib/walletName';
-import { MAIN_ACCOUNT_ID, canPickAccountForFile, createdPickDecision, effectiveFileAccounts, importFallbackAccountId, nextLastPickedAfterRemoval, statementAccountSourcePatch, uniformImportAccountId } from '../lib/statementAccountSelection';
+import { MAIN_ACCOUNT_ID, batchImportAccountId, batchPickMap, effectiveFileAccounts, nextLastPickedAfterRemoval, statementAccountSourcePatch } from '../lib/statementAccountSelection';
+import { MAX_STATEMENT_FILES, addableSources } from '../lib/statementBatch';
 import { supabase } from '../lib/supabase';
 import { emitDashboardInvalidate } from '../lib/offlineEvents';
 import { currencyCodeField, resolveWalletCurrency } from '../lib/walletCurrency';
 import { uint8ArrayToBase64 } from '../lib/base64';
-import { deletePickerCacheCopies, MAX_SCAN_SCREENSHOTS, pickTransactionScreenshots, type PickedScreenshot } from '../lib/scanTransactions';
+import { deletePickerCacheCopies, MAX_SCAN_SCREENSHOTS, pickTransactionScreenshots, readCapturedScreenshots, type PickedScreenshot } from '../lib/scanTransactions';
 import { track } from '../lib/analytics';
 import {
     acknowledgeWebAuditLoaded,
@@ -45,6 +45,9 @@ import { BankNameSheet } from './BankNameSheet';
 import { useProUpsellSheet } from './ProUpsellSheet';
 import { ProPaywallModal } from './ProPaywallModal';
 import { StatementAccountPicker, type ImportableBankAccount } from './StatementAccountPicker';
+import { useStashCamera } from './StashCamera';
+import { StatementCapture } from './statement/StatementCapture';
+import { StatementSourceSheet } from './statement/StatementSourceSheet';
 import type { StatementReconciliation } from '../lib/statementAnalysis';
 import {
     processStatementResponse,
@@ -114,8 +117,6 @@ const BUCKET_LABELS: Record<BucketKey, string> = {
     savings: 'Savings',
 };
 
-const MAX_FILES = 3;
-
 // Note: Savings is a goal/target, not a spending ceiling, so it never becomes
 // a category_budgets card (foldBudgetLinesToCanonical excludeSavings) — and
 // monthly_budget (needs + wants) already excludes it.
@@ -183,7 +184,7 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
     const [analysisStage, setAnalysisStage] = useState(0);
 
     // Multi-file state
-    const [uploadedFiles, setUploadedFiles] = useState<{ name: string; uri: string }[]>([]);
+    const [uploadedFiles, setUploadedFiles] = useState<{ name: string; uri: string; size?: number | null }[]>([]);
 
     // Screenshot-first capture. These are held in MEMORY ONLY for the length of
     // one analysis — never uploaded to storage, never written to disk — the
@@ -221,12 +222,12 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
     // callback, where the closed-over `uploadedFiles` may be stale.
     const uploadedFilesRef = useRef(uploadedFiles);
     uploadedFilesRef.current = uploadedFiles;
-    // Which uploaded file asked to name the main account, or null when the sheet
-    // is closed. The sheet itself is a ScreenOverlay mounted once at the screen
-    // root (it fills its parent, so it cannot live inside a picker), but there is
-    // one picker per file — so the requesting file's name IS the routing key, and
-    // a save is applied to that file and no other.
-    const [namingForFile, setNamingForFile] = useState<string | null>(null);
+    // The "Name your main account" sheet, raised by the batch's account picker.
+    // Mounted once at the screen root: ScreenOverlay is absolute against its
+    // parent, so inside the ScrollView or the picker it would be boxed in.
+    const [namingMain, setNamingMain] = useState(false);
+    const [sourceSheetOpen, setSourceSheetOpen] = useState(false);
+    const { open: openCamera, cameraElement } = useStashCamera();
     const [accountsLoading, setAccountsLoading] = useState(false);
 
     const refreshAccounts = async () => {
@@ -431,70 +432,116 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
         proSheet.open('statementScan');
     };
 
+    /** True when nothing is staged, so the next thing added starts a fresh batch. */
+    const startsFreshBatch = () => screenshots.length === 0 && uploadedFilesRef.current.length === 0;
+
+    /** A new batch never inherits the account the previous run was read with. */
+    const resetBatchAccount = () => {
+        setExplicitAccountMap({});
+        setLastPickedAccountId(null);
+    };
+
     /**
-     * Screenshot picker. Appends to whatever is already staged (deduped by uri)
-     * and caps the batch at MAX_SCAN_SCREENSHOTS, mirroring how handleAddFile
-     * caps files. The picker already size-caps each image's base64.
+     * Stage photos from the library or the camera. Appends to whatever is
+     * already staged (deduped by uri) and caps the batch at MAX_SCAN_SCREENSHOTS.
+     * The sheet only offers photos while there is room, so a cut here means two
+     * picker sessions overlapped.
      */
-    const handleAddScreenshots = async () => {
-        if (screenshots.length >= MAX_SCAN_SCREENSHOTS) {
-            Alert.alert('Maximum screenshots reached', `You can add up to ${MAX_SCAN_SCREENSHOTS} screenshots at once.`);
-            return;
+    const stagePhotos = (picked: PickedScreenshot[]) => {
+        if (picked.length === 0) return;
+        // Computed against the current render's state, NOT inside the
+        // setState updater — updaters run lazily at re-render, so any
+        // `added` counter mutated in there reads 0 here. Re-picking the
+        // same shot dedupes silently; only a genuine cap cut alerts.
+        const seen = new Set(screenshots.map(s => s.uri));
+        const fresh = picked.filter(s => !seen.has(s.uri));
+        const room = MAX_SCAN_SCREENSHOTS - screenshots.length;
+        const toAdd = fresh.slice(0, Math.max(0, room));
+        if (toAdd.length > 0) {
+            if (startsFreshBatch()) resetBatchAccount();
+            // Re-clamp inside the updater too: if two picker sessions ever
+            // overlap, `room` was computed from a stale snapshot and the
+            // server would silently drop extras past its own cap of 6.
+            setScreenshots(prev => [...prev, ...toAdd].slice(0, MAX_SCAN_SCREENSHOTS));
+            track('statement_screenshots_added', { count: toAdd.length });
         }
+        // Copies that were not added are never shown or sent.
+        void deletePickerCacheCopies(fresh.slice(toAdd.length).map(s => s.uri));
+        if (fresh.length > toAdd.length) {
+            Alert.alert('Maximum screenshots reached', `You can add up to ${MAX_SCAN_SCREENSHOTS} photos at once.`);
+        }
+    };
+
+    const handlePickLibrary = async () => {
+        if (screenshots.length >= MAX_SCAN_SCREENSHOTS) return;
         try {
-            const picked = await pickTransactionScreenshots();
-            if (picked.length === 0) return;
-            // Computed against the current render's state, NOT inside the
-            // setState updater — updaters run lazily at re-render, so any
-            // `added` counter mutated in there reads 0 here. Re-picking the
-            // same shot dedupes silently; only a genuine cap cut alerts.
-            const seen = new Set(screenshots.map(s => s.uri));
-            const fresh = picked.filter(s => !seen.has(s.uri));
-            const room = MAX_SCAN_SCREENSHOTS - screenshots.length;
-            const toAdd = fresh.slice(0, Math.max(0, room));
-            if (toAdd.length > 0) {
-                // Re-clamp inside the updater too: if two picker sessions ever
-                // overlap, `room` was computed from a stale snapshot and the
-                // server would silently drop extras past its own cap of 6.
-                setScreenshots(prev => [...prev, ...toAdd].slice(0, MAX_SCAN_SCREENSHOTS));
-                track('statement_screenshots_added', { count: toAdd.length });
-            }
-            // Copies that were not added are never shown or sent.
-            void deletePickerCacheCopies(fresh.slice(toAdd.length).map(s => s.uri));
-            if (fresh.length > toAdd.length) {
-                Alert.alert('Maximum screenshots reached', `You can add up to ${MAX_SCAN_SCREENSHOTS} screenshots at once.`);
-            }
+            stagePhotos(await pickTransactionScreenshots());
         } catch (e: any) {
             Alert.alert('Error', e?.message || 'Could not read those screenshots.');
+        }
+    };
+
+    const handleTakePhoto = async () => {
+        const room = MAX_SCAN_SCREENSHOTS - screenshots.length;
+        if (room <= 0) return;
+        let shots: { uri: string }[] = [];
+        try {
+            shots = await openCamera({
+                mode: 'statement',
+                subject: 'Statement',
+                maxShots: room,
+                footnote: 'Photos are read, then discarded — never stored',
+            });
+            if (shots.length === 0) return;
+            stagePhotos(await readCapturedScreenshots(shots));
+        } catch (e: any) {
+            void deletePickerCacheCopies(shots.map(shot => shot.uri));
+            Alert.alert('Error', e?.message || 'Could not read that photo.');
         }
     };
 
     const handleRemoveScreenshot = (index: number) => {
         const removed = screenshots[index];
         if (removed) void deletePickerCacheCopies([removed.uri]);
+        // Removing the last thing staged ends the batch, so its account must
+        // not leak into the next one.
+        setLastPickedAccountId(curr => nextLastPickedAfterRemoval(
+            screenshots.length - 1 + uploadedFilesRef.current.length, curr,
+        ));
         setScreenshots(prev => prev.filter((_, i) => i !== index));
     };
 
     const handleAddFile = async () => {
-        if (uploadedFiles.length >= MAX_FILES) {
-            Alert.alert('Maximum files reached', `You can upload up to ${MAX_FILES} statements at once.`);
-            return;
-        }
+        const room = MAX_STATEMENT_FILES - uploadedFilesRef.current.length;
+        if (room <= 0) return;
 
         try {
             const result = await DocumentPicker.getDocumentAsync({
                 type: ['text/csv', 'text/plain', 'application/pdf', 'public.comma-separated-values-text', 'public.plain-text'],
                 copyToCacheDirectory: true,
-                multiple: false,
+                multiple: true,
             });
             if (result.canceled) return;
-            const file = result.assets[0];
-            // Avoid duplicates
-            if (uploadedFiles.some(f => f.name === file.name)) {
+            const current = uploadedFilesRef.current;
+            // Avoid duplicates, and never take more than the batch has room for.
+            const names = new Set(current.map(f => f.name));
+            const fresh = result.assets.filter(a => {
+                if (names.has(a.name)) return false;
+                names.add(a.name);
+                return true;
+            });
+            if (fresh.length === 0) {
                 Alert.alert('Already added', 'This file is already in your list.');
                 return;
             }
-            setUploadedFiles(prev => [...prev, { name: file.name, uri: file.uri }]);
+            if (startsFreshBatch()) resetBatchAccount();
+            setUploadedFiles(prev => [
+                ...prev,
+                ...fresh.slice(0, room).map(a => ({ name: a.name, uri: a.uri, size: a.size })),
+            ].slice(0, MAX_STATEMENT_FILES));
+            if (fresh.length > room) {
+                Alert.alert('Maximum files reached', `You can add up to ${MAX_STATEMENT_FILES} files at once.`);
+            }
         } catch {
             Alert.alert('Error', 'Failed to pick the file.');
         }
@@ -504,54 +551,40 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
         const current = uploadedFilesRef.current;
         const removed = current[index];
         if (removed) {
-            // A sheet opened for a file that no longer exists has nowhere to
-            // route its save, so close it rather than let it land elsewhere.
-            setNamingForFile(curr => (curr === removed.name ? null : curr));
             setExplicitAccountMap(curr => {
                 if (!(removed.name in curr)) return curr;
                 const copy = { ...curr };
                 delete copy[removed.name];
                 return copy;
             });
-            // A re-added file of the same name starts with no pick history.
-            delete filePickSeqRef.current[removed.name];
-            // Removing the last file ends the batch, so its account must not
-            // leak into the next one. While files remain, they keep showing it.
-            setLastPickedAccountId(curr => nextLastPickedAfterRemoval(current.length - 1, curr));
+            // Removing the last thing staged ends the batch, so its account must
+            // not leak into the next one. While anything remains, it keeps showing it.
+            setLastPickedAccountId(curr => nextLastPickedAfterRemoval(current.length - 1 + screenshots.length, curr));
         }
         setUploadedFiles(prev => prev.filter((_, i) => i !== index));
     };
 
-    // Bumped on every applied pick (globally and per file) so a slow account
-    // creation can tell whether the user picked something newer while it awaited.
+    // Bumped on every applied pick so a slow account creation can tell whether
+    // the user picked something newer while it awaited.
     const pickSeqRef = useRef(0);
-    const filePickSeqRef = useRef<Record<string, number>>({});
 
-    const handlePickAccountForFile = (
-        fileName: string,
-        accountId: string,
-        { setAsBatchDefault = true }: { setAsBatchDefault?: boolean } = {},
-    ) => {
-        // Ignore a late pick (account created / sheet saved after an await) for a
-        // file the user has since removed, so it can't leak into the other files.
-        if (!canPickAccountForFile(uploadedFilesRef.current, fileName)) return;
+    /**
+     * The batch's one account question. A pick lands on every staged file at
+     * once; files added later inherit it as the batch default, and a
+     * photos-only batch has no file names, so the default alone carries it.
+     */
+    const handlePickBatchAccount = (accountId: string) => {
         pickSeqRef.current += 1;
-        filePickSeqRef.current[fileName] = (filePickSeqRef.current[fileName] ?? 0) + 1;
-        setExplicitAccountMap(curr => ({ ...curr, [fileName]: accountId }));
-        if (setAsBatchDefault) setLastPickedAccountId(accountId);
+        setExplicitAccountMap(batchPickMap(uploadedFilesRef.current, accountId));
+        setLastPickedAccountId(accountId);
     };
 
-    const handleAccountCreatedForFile = async (fileName: string, accountId: string) => {
-        const fileSeq = filePickSeqRef.current[fileName] ?? 0;
+    const handleBatchAccountCreated = async (accountId: string) => {
         const seq = pickSeqRef.current;
         await refreshAccounts();
-        // Skip entirely if this file was re-picked while we awaited; otherwise the
-        // new account always lands on its own file but only becomes the batch
-        // default if nothing else was picked meanwhile.
-        const { applyToFile, setAsBatchDefault } = createdPickDecision(
-            fileSeq, filePickSeqRef.current[fileName] ?? 0, seq, pickSeqRef.current,
-        );
-        if (applyToFile) handlePickAccountForFile(fileName, accountId, { setAsBatchDefault });
+        // The new account becomes the pick only if nothing was picked while we
+        // awaited; otherwise it just joins the list.
+        if (pickSeqRef.current === seq) handlePickBatchAccount(accountId);
     };
 
     /**
@@ -1442,7 +1475,7 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
             // assigned. NULL means no linkage — fine for legacy / skipped picker.
             // webAuditOrigin / restoredScanAt are set on every result that lands (processAnalysisResponse),
             // so both false means the result on screen came from the staged uploads.
-            const fallbackAccountId = importFallbackAccountId(!webAuditOrigin && !restoredScanAt, uploadedFiles, fileAccountMap);
+            const fallbackAccountId = batchImportAccountId(!webAuditOrigin && !restoredScanAt, uploadedFiles, fileAccountMap, lastPickedAccountId);
 
             // 1. Upsert recurring payments — preserve each subscription's
             //    actual billing day, do NOT collapse every row onto the 1st
@@ -1847,17 +1880,26 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
         );
     }
 
-    const selectedImportAccounts = accounts.filter((a) => Object.values(fileAccountMap).includes(a.id));
+    // Files carry their own (uniform) pick; a photos-only batch has no file
+    // names, so the batch pick itself is the account.
+    const selectedImportAccountIds = uploadedFiles.length > 0
+        ? Object.values(fileAccountMap)
+        : lastPickedAccountId ? [lastPickedAccountId] : [];
+    const selectedImportAccounts = accounts.filter((a) => selectedImportAccountIds.includes(a.id));
     // Mirrors the apply-time fallback so the "From X" label is only shown when
     // that account will actually be saved for unassigned rows.
-    const importAccountId = importFallbackAccountId(!webAuditOrigin && !restoredScanAt, uploadedFiles, fileAccountMap);
+    const importAccountId = batchImportAccountId(!webAuditOrigin && !restoredScanAt, uploadedFiles, fileAccountMap, lastPickedAccountId);
     const importAccount = importAccountId ? accounts.find((a) => a.id === importAccountId) ?? null : null;
 
-    // One button, one count — screenshots and files are both just "items" to
-    // analyse, so the label never has to spell out a mixed batch.
-    const totalInputs = uploadedFiles.length + screenshots.length;
-    const analyseLabel = translateUiString(totalInputs === 1 ? 'Analyse {n} item' : 'Analyse {n} items')
-        .replace('{n}', String(totalInputs));
+    // What the one picker sheet can still take, and the one account the whole
+    // batch is read with (the first file's, else the batch pick for photos only).
+    const addable = addableSources(
+        { files: uploadedFiles.length, photos: screenshots.length },
+        { files: MAX_STATEMENT_FILES, photos: MAX_SCAN_SCREENSHOTS },
+    );
+    const batchAccountId = uploadedFiles.length > 0
+        ? fileAccountMap[uploadedFiles[0].name] ?? null
+        : lastPickedAccountId;
     // Same words as the screenshot scanner's free-scan line (app/scan-expenses.tsx).
     const freeScansLeft = freeTries?.statementScan ?? 0;
     const freeScanLabel = freeScansLeft === 1
@@ -1902,13 +1944,6 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
                     </Pressable>
                 ) : null}
 
-                <View style={styles.securityCallout}>
-                    <Lock color="#10B981" size={16} />
-                    <Text style={styles.securityCalloutText}>
-                        End-to-end TLS encrypted in transit, parsed in-memory by Atlas, then discarded. We never store the source file.
-                    </Text>
-                </View>
-
                 {/* Analysing overlay */}
                 {isAnalyzing ? (
                     <View style={styles.analyzingCard}>
@@ -1950,145 +1985,35 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
                                 )}
                             </Text>
                         ) : null}
-                        {/* ── PRIMARY: screenshots straight from the banking app.
-                            No export, no download, no desktop detour — this is
-                            the path almost everyone can actually complete. ── */}
-                        <View style={styles.scanCard}>
-                            <Text style={styles.scanTitle}>Screenshot your banking app</Text>
-                            <Text style={styles.scanSubtitle}>
-                                Screenshot it in your banking app — no exports, no downloads
-                            </Text>
-
-                            <Pressable style={styles.scanBtn} onPress={handleAddScreenshots}>
-                                <Camera color="#000000" size={20} />
-                                <Text style={styles.scanBtnText}>Add screenshots</Text>
-                            </Pressable>
-
-                            {screenshots.length > 0 ? (
-                                <View style={styles.thumbRow}>
-                                    {screenshots.map((shot, idx) => (
-                                        <View key={shot.uri} style={styles.thumbWrap}>
-                                            <Image source={{ uri: shot.uri }} style={styles.thumb} />
-                                            <Pressable
-                                                style={styles.thumbRemove}
-                                                onPress={() => handleRemoveScreenshot(idx)}
-                                                hitSlop={8}
-                                                accessibilityRole="button"
-                                                accessibilityLabel={translateUiString('Remove screenshot')}
-                                            >
-                                                <X color="#FFFFFF" size={12} />
-                                            </Pressable>
-                                        </View>
-                                    ))}
-                                </View>
-                            ) : (
-                                /* Coaching only while the tray is empty — once
-                                   there are thumbnails the user has clearly got it. */
-                                <View style={styles.coachList}>
-                                    <View style={styles.coachRow}>
-                                        <Smartphone color="#10B981" size={14} />
-                                        <Text style={styles.coachText}>Open your banking app</Text>
-                                    </View>
-                                    <View style={styles.coachRow}>
-                                        <Camera color="#10B981" size={14} />
-                                        <Text style={styles.coachText}>
-                                            Open your statement and screenshot it — scroll and take a few
-                                        </Text>
-                                    </View>
-                                    <View style={styles.coachRow}>
-                                        <FolderOpen color="#10B981" size={14} />
-                                        <Text style={styles.coachText}>
-                                            They&apos;re in your Photos &apos;Screenshots&apos; album
-                                        </Text>
-                                    </View>
-                                </View>
-                            )}
-                        </View>
-
-                        {/* ── SECONDARY: the CSV/PDF path, intact but quieter ── */}
-                        <View style={styles.altSection}>
-                            <Text style={styles.altHeading}>Have a CSV or PDF statement?</Text>
-
-                            {/* File list */}
-                            {uploadedFiles.length > 0 && (
-                                <View style={styles.fileList}>
-                                    {uploadedFiles.map((file, idx) => (
-                                        <View key={file.name} style={styles.fileBlock}>
-                                            <View style={styles.fileRow}>
-                                                <FileText color="#10B981" size={20} />
-                                                <Text style={styles.fileName} numberOfLines={1}>
-                                                    {file.name}
-                                                </Text>
-                                                <DeleteButton
-                                                    onPress={() => handleRemoveFile(idx)}
-                                                    variant="bare"
-                                                    iconSize={18}
-                                                    style={styles.removeBtn}
-                                                    accessibilityLabel={`Remove ${file.name}`}
-                                                />
-                                            </View>
-                                            {user ? (
-                                                <View style={styles.filePickerRow}>
-                                                    <StatementAccountPicker
-                                                        accounts={accounts}
-                                                        selectedAccountId={fileAccountMap[file.name] ?? null}
-                                                        onSelect={(id) => handlePickAccountForFile(file.name, id)}
-                                                        onAccountCreated={(id) => { void handleAccountCreatedForFile(file.name, id); }}
-                                                        onRequestNameMainAccount={() => setNamingForFile(file.name)}
-                                                        userId={user.id}
-                                                        defaultCurrency={currencyCode}
-                                                        label="Statement is from"
-                                                    />
-                                                </View>
-                                            ) : null}
-                                        </View>
-                                    ))}
+                        {/* One door for PDF, CSV and photos: a single list, one
+                            account question, one button. The pickers live in the
+                            sheet below (StatementSourceSheet). */}
+                        <StatementCapture
+                            files={uploadedFiles}
+                            photos={screenshots}
+                            sources={addable}
+                            onAdd={() => setSourceSheetOpen(true)}
+                            onRemoveFile={handleRemoveFile}
+                            onRemovePhoto={handleRemoveScreenshot}
+                            onRead={handleAnalyse}
+                            accountSlot={user ? (
+                                <>
+                                    <StatementAccountPicker
+                                        accounts={accounts}
+                                        selectedAccountId={batchAccountId}
+                                        onSelect={handlePickBatchAccount}
+                                        onAccountCreated={(id) => { void handleBatchAccountCreated(id); }}
+                                        onRequestNameMainAccount={() => setNamingMain(true)}
+                                        userId={user.id}
+                                        defaultCurrency={currencyCode}
+                                        label="Statement is from"
+                                    />
                                     {accountsLoading ? (
                                         <Text style={styles.accountsLoading}>Loading accounts…</Text>
                                     ) : null}
-                                </View>
-                            )}
-
-                            {/* Add Statement button */}
-                            <Pressable
-                                style={[
-                                    styles.addFileBtn,
-                                    uploadedFiles.length >= MAX_FILES && styles.addFileBtnDisabled
-                                ]}
-                                onPress={handleAddFile}
-                                disabled={uploadedFiles.length >= MAX_FILES}
-                            >
-                                <Plus
-                                    color={uploadedFiles.length >= MAX_FILES ? '#555555' : '#6B7280'}
-                                    size={18}
-                                />
-                                <Text style={[
-                                    styles.addFileBtnText,
-                                    uploadedFiles.length >= MAX_FILES && styles.addFileBtnTextDisabled
-                                ]}>
-                                    {uploadedFiles.length === 0
-                                        ? 'Add Bank Statement (CSV or PDF)'
-                                        : uploadedFiles.length >= MAX_FILES
-                                            ? 'Maximum 3 statements reached'
-                                            : `Add Another Statement (${uploadedFiles.length}/${MAX_FILES})`}
-                                </Text>
-                            </Pressable>
-
-                            <Text style={styles.uploadHint}>
-                                Upload up to 3 bank statements. CSV files work best. PDF is also supported when the statement has selectable text.
-                            </Text>
-                        </View>
-
-                        {/* Analyse button — counts BOTH input kinds. */}
-                        {totalInputs > 0 && (
-                            <Pressable
-                                style={styles.analyseBtn}
-                                onPress={handleAnalyse}
-                            >
-                                <UploadCloud color="#000000" size={20} />
-                                <Text style={styles.analyseBtnText}>{analyseLabel}</Text>
-                            </Pressable>
-                        )}
+                                </>
+                            ) : null}
+                        />
 
                         {/* The quota lives on the server. When it can say how many
                             free scans are left, say exactly that (nothing at 0).
@@ -2108,17 +2033,26 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
 
             </ScrollView>
 
-            {/* "Name your main account", raised by whichever file's picker asked.
+            {/* "Name your main account", raised by the batch's account picker.
                 Mounted here at the screen root because ScreenOverlay is absolute
-                against its parent — inside the ScrollView or a picker it would be
-                boxed in. Saving selects the main account for THAT file only. */}
+                against its parent — inside the ScrollView or the picker it would
+                be boxed in. Saving selects the main account for the whole batch. */}
             <BankNameSheet
-                visible={namingForFile !== null}
-                onClose={() => setNamingForFile(null)}
-                onSaved={() => {
-                    if (namingForFile) handlePickAccountForFile(namingForFile, MAIN_ACCOUNT_ID);
-                }}
+                visible={namingMain}
+                onClose={() => setNamingMain(false)}
+                onSaved={() => handlePickBatchAccount(MAIN_ACCOUNT_ID)}
             />
+
+            {/* "Where is your statement?" — the one door behind Add statement. */}
+            <StatementSourceSheet
+                visible={sourceSheetOpen}
+                onClose={() => setSourceSheetOpen(false)}
+                sources={addable}
+                onPickFile={() => { void handleAddFile(); }}
+                onPickLibrary={() => { void handlePickLibrary(); }}
+                onTakePhoto={() => { void handleTakePhoto(); }}
+            />
+            {cameraElement}
 
             {/* Review Analysis Sheet */}
             <BottomSheet
@@ -2550,26 +2484,6 @@ const styles = StyleSheet.create({
         color: '#666666',
         fontFamily: 'Inter_400Regular',
     },
-    securityCallout: {
-        flexDirection: 'row',
-        alignItems: 'flex-start',
-        gap: 10,
-        backgroundColor: 'rgba(16, 185, 129, 0.08)',
-        borderColor: 'rgba(16, 185, 129, 0.25)',
-        borderWidth: 1,
-        borderRadius: 12,
-        paddingVertical: 10,
-        paddingHorizontal: 12,
-        marginTop: 12,
-        marginBottom: 20,
-    },
-    securityCalloutText: {
-        flex: 1,
-        fontSize: 12,
-        lineHeight: 17,
-        color: '#A7F3D0',
-        fontFamily: 'Inter_400Regular',
-    },
     analyzingContainer: {
         alignItems: 'center',
         justifyContent: 'center',
@@ -2684,104 +2598,6 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_400Regular',
         marginTop: 8,
     },
-    // ── Primary screenshot card ──
-    scanCard: {
-        backgroundColor: '#1F2937',
-        borderRadius: 20,
-        borderWidth: 1,
-        borderColor: 'rgba(16, 185, 129, 0.35)',
-        padding: 20,
-        marginBottom: 24,
-    },
-    scanTitle: {
-        fontSize: 20,
-        fontWeight: '700',
-        color: '#FFFFFF',
-        fontFamily: 'Inter_700Bold',
-        marginBottom: 6,
-    },
-    scanSubtitle: {
-        fontSize: 14,
-        lineHeight: 20,
-        color: '#9CA3AF',
-        fontFamily: 'Inter_400Regular',
-        marginBottom: 16,
-    },
-    scanBtn: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: '#10B981',
-        borderRadius: 14,
-        padding: 16,
-        gap: 10,
-    },
-    scanBtnText: {
-        fontSize: 16,
-        color: '#000000',
-        fontWeight: '700',
-        fontFamily: 'Inter_700Bold',
-    },
-    // Thumbnail tray. Wraps rather than scrolling horizontally — a nested
-    // horizontal ScrollView inside this screen's vertical one swallows drags.
-    thumbRow: {
-        flexDirection: 'row',
-        flexWrap: 'wrap',
-        gap: 10,
-        marginTop: 16,
-    },
-    thumbWrap: {
-        width: 56,
-        height: 72,
-    },
-    thumb: {
-        width: 56,
-        height: 72,
-        borderRadius: 8,
-        backgroundColor: '#111827',
-    },
-    thumbRemove: {
-        position: 'absolute',
-        top: -6,
-        right: -6,
-        width: 20,
-        height: 20,
-        borderRadius: 10,
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: '#111827',
-        borderWidth: 1,
-        borderColor: '#374151',
-    },
-    coachList: {
-        marginTop: 16,
-        gap: 10,
-    },
-    coachRow: {
-        flexDirection: 'row',
-        alignItems: 'flex-start',
-        gap: 10,
-    },
-    coachText: {
-        flex: 1,
-        fontSize: 13,
-        lineHeight: 18,
-        color: '#9CA3AF',
-        fontFamily: 'Inter_400Regular',
-    },
-    // ── Secondary CSV/PDF section, deliberately quieter than the card above ──
-    altSection: {
-        borderTopWidth: 1,
-        borderTopColor: '#2D3748',
-        paddingTop: 20,
-    },
-    altHeading: {
-        fontSize: 14,
-        color: '#9CA3AF',
-        fontWeight: '600',
-        fontFamily: 'Inter_600SemiBold',
-        marginBottom: 12,
-    },
     freeScanNote: {
         fontSize: 13,
         color: '#9CA3AF',
@@ -2789,94 +2605,12 @@ const styles = StyleSheet.create({
         textAlign: 'center',
         marginTop: 12,
     },
-    fileList: {
-        backgroundColor: '#1F2937',
-        borderRadius: 16,
-        overflow: 'hidden',
-        marginBottom: 12,
-        borderWidth: 1,
-        borderColor: '#2D3748',
-    },
-    fileBlock: {
-        borderBottomWidth: 1,
-        borderBottomColor: '#2D3748',
-        paddingHorizontal: 14,
-        paddingVertical: 12,
-        gap: 8,
-    },
-    fileRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 10,
-    },
-    filePickerRow: {
-        // wrapper to give the picker its own horizontal padding alignment
-    },
     accountsLoading: {
         textAlign: 'center',
         paddingVertical: 8,
         color: '#9CA3AF',
         fontSize: 12,
         fontFamily: 'Inter_400Regular',
-    },
-    fileName: {
-        flex: 1,
-        fontSize: 14,
-        color: '#FFFFFF',
-        fontFamily: 'Inter_400Regular',
-    },
-    removeBtn: {
-        padding: 4,
-    },
-    // Secondary now: no green, no dashed emphasis — the screenshot card above
-    // is the primary action and has to stay visually louder than this.
-    addFileBtn: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        borderWidth: 1,
-        borderColor: '#374151',
-        borderRadius: 12,
-        padding: 14,
-        gap: 8,
-        backgroundColor: 'transparent',
-    },
-    addFileBtnDisabled: {
-        borderColor: '#333333',
-        backgroundColor: 'transparent',
-    },
-    addFileBtnText: {
-        fontSize: 14,
-        color: '#9CA3AF',
-        fontWeight: '600',
-        fontFamily: 'Inter_600SemiBold',
-    },
-    addFileBtnTextDisabled: {
-        color: '#555555',
-    },
-    uploadHint: {
-        fontSize: 13,
-        color: '#666666',
-        fontFamily: 'Inter_400Regular',
-        textAlign: 'center',
-        marginTop: 12,
-        lineHeight: 19,
-    },
-    analyseBtn: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: '#10B981',
-        borderRadius: 14,
-        padding: 18,
-        marginTop: 16,
-        gap: 10,
-    },
-    analyseBtnText: {
-        fontSize: 16,
-        color: '#000000',
-        fontWeight: '700',
-        fontFamily: 'Inter_700Bold',
     },
     // Insights / warnings
     insightsList: {
