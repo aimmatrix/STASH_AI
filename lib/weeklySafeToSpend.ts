@@ -299,47 +299,64 @@ export function weeklyPayload(week: WeeklyAiFigures | null | undefined, currency
 
 /**
  * A current account's page in weekly mode (owner request 2026-10-06: every account
- * page says the week, the same way the budget page does).
+ * page says the week, with its allowance, exactly the way the budget page does).
  *
- * An account page has no allowance of its own: its daily figure is the balance spread
- * evenly over the days left (lib/accountPagerPages.ts accountPageFigure). Its week is
- * that same day rate over the days left in THIS week (cut at payday, like the budget
- * week), so the page's "about £X a day" is exactly the daily figure it used to show,
- * and the two can never disagree. When the week runs to payday it is the whole balance.
+ * The account's pool is its balance: the same money the page used to spread evenly
+ * over the days left (lib/accountPagerPages.ts accountPageFigure). It goes through
+ * buildWeeklyFigure, the budget week's own maths, with the account's own spend:
+ *
+ *     pool at the start of today = balance + spent from it today
+ *     rate      = (that pool + spent from it earlier this week) ÷ (days left + days of the week gone)
+ *     allowance = rate × days in the week          ← "of £X/week", fixed for the week
+ *     left      = allowance − spent from it this week
+ *
+ * So an account that spends nothing reads its whole share of the week, and one that
+ * has spent sees the same draining ring, "Over this week" and "Next week starts at"
+ * as the budget page. All in the ACCOUNT's own currency.
+ *
+ * The spend comes from the dashboard (hooks/useDashboardData.ts: the account's
+ * countable spending since the week began). A page cached before it existed has none:
+ * its week is then simply its share of the balance, of that same share.
  *
  * null for anything that is not money spread over days: a card's credit, a savings
- * balance, an overdrawn account (its page shows the real signed balance), or a page
- * cached before spreadDays existed.
+ * balance, an overdrawn account (its page shows the real signed balance), the budget
+ * page, or a page cached before spreadDays existed.
  */
-export interface AccountWeek {
-    /** This week's share of the balance, in the ACCOUNT's own currency, never negative. */
-    left: number;
-    /** The day rate (the page's old daily figure). */
-    perDay: number;
-    daysLeft: number;
-    endsAtPayday: boolean;
+export interface AccountWeekPage {
+    kind?: string;
+    accountType?: string;
+    amount: number;
+    balanceMajor?: number;
+    isNegativeBalance?: boolean;
+    spreadDays?: number;
+    /** The account's countable spend this week before today, today, and how many days of the week are gone. */
+    weekSpentBefore?: number;
+    weekSpentToday?: number;
+    weekElapsed?: number;
 }
 
 export function accountWeekFigure(
-    page: { kind?: string; accountType?: string; amount: number; balanceMajor?: number; isNegativeBalance?: boolean; spreadDays?: number },
-    week: Pick<WeeklySafeToSpend, 'daysLeft' | 'endsAtPayday'>,
-): AccountWeek | null {
+    page: AccountWeekPage,
+    week: Pick<WeeklySafeToSpend, 'daysLeft' | 'endsAtPayday' | 'cycleDaysAfter'>,
+): WeeklySafeToSpend | null {
     if (page.kind !== 'account' || page.isNegativeBalance) return null;
     if (page.accountType === 'CREDIT_CARD' || page.accountType === 'SAVINGS') return null;
     const spread = Math.round(Number(page.spreadDays));
     if (!Number.isFinite(spread) || spread < 1) return null;
     const daysLeft = Math.max(1, Math.min(Math.round(week.daysLeft) || 1, spread));
-    const perDay = Math.max(0, Number(page.amount) || 0);
-    // From the balance itself where we have it, so a whole-balance week is not off by
-    // the per-day rounding; the page's own figure otherwise.
-    const balance = Number(page.balanceMajor);
-    const left = Number.isFinite(balance) ? Math.max(0, (balance * daysLeft) / spread) : perDay * daysLeft;
-    return {
-        left: Math.abs(left) < PENNY ? 0 : left,
-        perDay: left < PENNY ? 0 : perDay,
-        daysLeft,
-        // Budget mode spreads over the same cycle the week is cut at, so the budget
-        // week's ending is the account's too.
-        endsAtPayday: week.endsAtPayday,
-    };
+    const balance = Number.isFinite(Number(page.balanceMajor))
+        ? Number(page.balanceMajor)
+        : (Number(page.amount) || 0) * spread;
+    const today = Math.max(0, Number(page.weekSpentToday) || 0);
+    // Stretch mode has no pay cycle (cycleDaysAfter null): its horizon rolls.
+    const rolling = week.cycleDaysAfter == null;
+    return buildWeeklyFigure({
+        poolNow: Math.max(0, balance) + today,
+        spreadDays: spread,
+        rolling,
+        elapsed: Math.max(0, Number(page.weekElapsed) || 0),
+        todaySpending: today,
+        spentBeforeToday: Math.max(0, Number(page.weekSpentBefore) || 0),
+        window: { daysLeft, endsAtPayday: week.endsAtPayday, cycleDaysAfter: rolling ? null : Math.max(0, spread - daysLeft) },
+    });
 }

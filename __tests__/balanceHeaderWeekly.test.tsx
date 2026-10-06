@@ -162,7 +162,8 @@ describe('with linked accounts', () => {
         fireEvent.press(ui.getByLabelText('Show Revolut'));
         expect(ui.getByText('Weekly Safe to Spend')).toBeTruthy();
         expect(ui.queryByText('Daily Safe to Spend')).toBeNull();
-        expect(ui.getByLabelText('Revolut, £165.33 left this week, page 2 of 3')).toBeTruthy();
+        expect(ui.getByLabelText('Revolut, £165.33 of £165.33 left this week, page 2 of 3')).toBeTruthy();
+        expect(ui.getAllByText(iso('of £165.33/week'), hidden).length).toBeGreaterThan(0);
         const pill = ui.getByTestId('weekly-daily-average');
         expect(pill.props.accessibilityLabel).toBe('About £41.33 a day until Sunday');
         // "Why this number" explains the budget's week, so the account's line is not a button.
@@ -170,6 +171,25 @@ describe('with linked accounts', () => {
         fireEvent.press(pill);
         expect(onExplain).not.toHaveBeenCalled();
         expect(ui.queryByText(/Balance ÷/)).toBeNull();
+    });
+
+    it('an account that has spent this week: a fixed allowance, left, a draining ring and the daily average', () => {
+        // (£1,240 now + £20 today + £60 earlier this week) ÷ (30 + 3 days) = £40 a day → £280 for the week.
+        const spent = { ...account('acc1', 'Revolut', 41.33), weekSpentBefore: 60, weekSpentToday: 20, weekElapsed: 3 };
+        const ui = render(<BalanceHeader {...base} weekly={week(20)} safeToSpendPages={[total, spent, account('acc2', 'Monzo', 17.5, 525)]} />);
+        fireEvent.press(ui.getByLabelText('Show Revolut'));
+        expect(ui.getAllByText('£200.00').length).toBeGreaterThan(0);
+        expect(ui.getAllByText(iso('of £280.00/week'), hidden).length).toBeGreaterThan(0);
+        expect(ui.getByLabelText('Revolut, £200.00 of £280.00 left this week, page 2 of 3')).toBeTruthy();
+        expect(ui.getByTestId('weekly-daily-average').props.accessibilityLabel).toBe('About £50.00 a day until Sunday');
+    });
+
+    it('an account over its week: a signed red figure, spoken as over, and where next week starts', () => {
+        const over = { ...account('acc1', 'Revolut', 6.67, 200), weekSpentBefore: 900, weekElapsed: 3 };
+        const ui = render(<BalanceHeader {...base} weekly={week(20)} safeToSpendPages={[total, over, account('acc2', 'Monzo', 17.5, 525)]} />);
+        fireEvent.press(ui.getByLabelText('Show Revolut'));
+        expect(ui.getByLabelText(/^Revolut, over this week by £[\d,.]+, page 2 of 3$/)).toBeTruthy();
+        expect(ui.getByTestId('weekly-daily-average').props.accessibilityLabel).toMatch(/^Next week starts at £\d/);
     });
 
     it('an account page in another currency says its week in that currency', () => {

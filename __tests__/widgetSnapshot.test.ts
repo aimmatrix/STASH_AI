@@ -709,19 +709,20 @@ describe('weekly widget (mirrors the weekly hero)', () => {
         expect(snap.safeSubline).toBe('');
     });
 
-    it('account pages show their week too, with the hero pager\'s "about £X a day" line', async () => {
+    it('account pages show their week too, of their own weekly allowance', async () => {
         const accountPages = [
             { id: 'total', kind: 'total', label: 'Your budget', amount: 12, currency: 'GBP', basis: 'budget' as const },
-            { id: 'acc1', kind: 'account', label: 'Revolut', amount: 41.33, currency: 'GBP', accountType: 'TRANSACTION', balanceMajor: 1240, spreadDays: 30 },
+            { id: 'acc1', kind: 'account', label: 'Revolut', amount: 41.33, currency: 'GBP', accountType: 'TRANSACTION', balanceMajor: 1240, spreadDays: 30,
+                weekSpentBefore: 60, weekSpentToday: 20, weekElapsed: 3 },
             { id: 'card', kind: 'account', label: 'Amex', amount: 900, currency: 'GBP', accountType: 'CREDIT_CARD', balanceMajor: 900 },
             { id: 'od', kind: 'account', label: 'Barclays', amount: 0, currency: 'GBP', accountType: 'TRANSACTION', balanceMajor: -42, isNegativeBalance: true, spreadDays: 30 },
         ];
         const snap = await buildWidgetSnapshot({ ...baseInputs, weekly: week(20), accounts: accountPages }, NOW);
         const [, current, card, overdrawn] = snap.accounts as any[];
-        // £1,240 ÷ 30 days × the 4 days left this week.
-        expect(current.safeRemaining).toBe('£165.33');
-        expect(current.safeRemainingCompact).toBe('£165');
-        expect(plain(current.safeSubline)).toBe('About £41.33 a day until Sunday');
+        // (£1,240 + £20 today + £60 earlier) ÷ 33 days = £40 a day → a £280 week, £200 left.
+        expect(current.safeRemaining).toBe('£200.00');
+        expect(current.safeRemainingCompact).toBe('£200');
+        expect(plain(current.safeSubline)).toBe('of £280.00/week');
         // A card's credit and an overdrawn balance are not a week of spending.
         expect(card.safeRemaining).toBe('£900.00');
         expect(plain(card.safeSubline)).toBe('Credit you can borrow');

@@ -45,10 +45,10 @@ import {
 import { withoutGoalReserve, type GoalReserveResult } from '../lib/goalReserve';
 import { summarizeOverdrafts, type OverdraftCostSummary } from '../lib/overdraftCost';
 import { manualWalletFromProfile } from '../lib/wallet';
-import { accountPageFigure, accountPageStandsAlone, disambiguateAccountLabels, MAIN_ACCOUNT_PAGE_ID, totalPageNaming, widgetAccountPages, withMainAccountPage } from '../lib/accountPagerPages';
+import { accountPageFigure, accountPageStandsAlone, disambiguateAccountLabels, MAIN_ACCOUNT_PAGE_ID, totalPageNaming, weekSpendByAccount, widgetAccountPages, withMainAccountPage } from '../lib/accountPagerPages';
 import { getWalletDisplayName, loadWalletName } from '../lib/walletName';
 import { useInstanceTopic } from '../lib/realtimeTopic';
-import type { WeeklySafeToSpend } from '../lib/weeklySafeToSpend';
+import { weekDaysElapsed, weekWindow, type WeeklySafeToSpend } from '../lib/weeklySafeToSpend';
 
 export interface DashboardData {
     monthlyIncome: number;
@@ -207,6 +207,13 @@ export interface SafeToSpendPagerPage {
      *  SAVINGS sub-accounts, e.g. Monzo pots) — rendered as a quiet
      *  "+£X set aside in N pots" line, never as their own pages. */
     potsNote?: { amount: number; count: number; currency: string };
+    /** Current accounts (and the main account): this account's countable spend this
+     *  week before today and today, in its own currency, and how many days of the week
+     *  are gone. They size the account's weekly allowance (lib/weeklySafeToSpend.ts
+     *  accountWeekFigure). Absent on a snapshot cached before 2026-10-06. */
+    weekSpentBefore?: number;
+    weekSpentToday?: number;
+    weekElapsed?: number;
     /** @deprecated no longer populated — kept for back-compat. */
     sublabel?: string;
 }
@@ -1104,6 +1111,17 @@ export function useDashboardData() {
                 return false;
             });
             const pagerAccountsSorted = [...cardsFirst, ...unfoldedCash];
+            // Each current account's own spend this week, for its weekly allowance, over
+            // the same week the budget's weekly figure uses (Monday, or the cycle start if
+            // later). See weekSpendByAccount.
+            const accountWeek = weekWindow(now, isStretchMode ? null : payCycle);
+            const weekSpend = weekSpendByAccount(allTransactions, accountWeek.weekStart, now);
+            const accountWeekElapsed = weekDaysElapsed(accountWeek.weekStart, now);
+            const weekSpendFor = (id: string) => ({
+                weekSpentBefore: weekSpend.get(id)?.before ?? 0,
+                weekSpentToday: weekSpend.get(id)?.today ?? 0,
+                weekElapsed: accountWeekElapsed,
+            });
             const accountPages: SafeToSpendPagerPage[] = [];
             for (const acc of pagerAccountsSorted) {
                 const accType = (acc.account_type as 'CREDIT_CARD' | 'TRANSACTION' | 'SAVINGS');
@@ -1129,6 +1147,7 @@ export function useDashboardData() {
                     // figure as-is; a current account's is spread over the
                     // days left. See accountPageFigure.
                     ...accountPageFigure(accType, balanceMajor, daysDivSts),
+                    ...(accType === 'TRANSACTION' ? weekSpendFor(acc.id) : {}),
                     currency: accCur,
                     accountType: accType,
                     balanceMajor,
@@ -1164,6 +1183,7 @@ export function useDashboardData() {
                 balanceMajor: walletBalance,
                 isNegativeBalance: walletBalance < 0,
                 spreadDays: daysDivSts,
+                ...weekSpendFor(MAIN_ACCOUNT_PAGE_ID),
             }));
             const safeToSpendPages: SafeToSpendPagerPage[] | undefined =
                 allAccountPages.length > 1 || (allAccountPages.length === 1 && !accountPageStandsAlone(allAccountPages[0]))
