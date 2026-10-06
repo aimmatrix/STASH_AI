@@ -12,26 +12,21 @@
 
 import React, { useEffect } from 'react';
 import { ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import Svg, { Defs, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { currencyMinorUnitFactor, formatMoney, type CurrencyCode } from '../constants/Currencies';
 import { formatIsolatedAmount, isolateName } from '../lib/currencyBidi';
 import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 import { fillPlanTokens, planDayLabel } from '../lib/planCopy';
 import { requestPlanDaySheet } from '../lib/planDaySheetEvents';
-import { displayBreakdown, type BreakdownPlanRow, type SafeToSpendBreakdown } from '../lib/safeToSpendBreakdown';
+import { displayBreakdown, type BreakdownPlanRow, type BreakdownRow, type SafeToSpendBreakdown } from '../lib/safeToSpendBreakdown';
+import { accent, border, moneyFont, radius, surface, text } from '../constants/designTokens';
 import { Pressable } from './Pressable';
 import { ScreenOverlay } from './ScreenOverlay';
 import { Text } from './Text';
 
-const COLORS = {
-    panel: '#101b2a',
-    border: 'rgba(16,185,129,0.22)',
-    text: '#F9FAFB',
-    muted: '#9CA3AF',
-    hairline: '#374151',
-    emerald: '#10b981',
-    sky: '#38BDF8',
-    amber: '#F59E0B',
-};
+// Row-dot / bar-segment colours: what each deduction is, at a glance.
+const DOT: Record<string, string> = { bills: '#f59e0b', assumed: '#66748c', goals: '#a78bfa' };
+const SKY = '#38BDF8';
 
 interface Props {
     visible: boolean;
@@ -64,7 +59,7 @@ export function SafeToSpendWhySheet({ visible, onClose, breakdown, currencyCode,
     // At the largest accessibility text sizes a label and its amount can't share a line (the label
     // was squeezed to a few letters per line), so each row stacks: label above amount. And the
     // sheet is never taller than the screen: it scrolls instead of running under the status bar.
-    const { fontScale } = useWindowDimensions();
+    const { fontScale, width: windowWidth } = useWindowDimensions();
     const stacked = fontScale > 1.5;
     const rowStyle = [styles.row, stacked && styles.rowStacked];
     const money = (n: number) => formatIsolatedAmount('', formatMoney(n, cc));
@@ -85,6 +80,41 @@ export function SafeToSpendWhySheet({ visible, onClose, breakdown, currencyCode,
         if (visible && !breakdown) onClose();
     }, [visible, breakdown, onClose]);
 
+    // The answer: the same figure the last row prints, set large at the top.
+    const daily = breakdown
+        ? (breakdown.basis === 'stretch' ? breakdown.perDay : plan && shown?.perDay != null ? shown.perDay : breakdown.perDay)
+        : 0;
+    // "{amount}/day" split around the amount so the figure can be big and the rest small.
+    const [dayPrefix, daySuffix] = translateUiString('{amount}/day').split('{amount}');
+
+    // The first row (budget left / cash) is the starting pot; every other row is shown beneath it
+    // with a dot, and the bar splits the pot into those parts plus what is left to spread.
+    const rows = shown?.rows ?? [];
+    const source = rows.find(r => r.key === 'budgetLeft' || r.key === 'cash') ?? null;
+    const rest = rows.filter(r => r !== source);
+    const spread = Math.max(0, shown?.pool ?? 0);
+    const segments = source && source.amount > 0
+        ? [
+            ...rest.filter(r => r.amount < 0).map(r => ({ key: r.key, size: -r.amount, color: DOT[r.key] ?? '#66748c' })),
+            { key: 'spread', size: spread, color: accent.base },
+        ].filter(seg => seg.size > 0)
+        : [];
+
+    const renderRow = (row: BreakdownRow, first: boolean) => (
+        <View key={row.key}>
+            {first ? null : <View style={styles.divider} />}
+            <View style={[rowStyle, styles.listRow]}>
+                <View style={styles.labelWrap}>
+                    <View style={[styles.dot, { backgroundColor: DOT[row.key] ?? '#66748c' }]} />
+                    <Text translate={false} style={styles.rowLabel} numberOfLines={3}>
+                        {rowLabel(row.label, row.goalName)}
+                    </Text>
+                </View>
+                <Text translate={false} style={styles.rowAmount}>{money(row.amount)}</Text>
+            </View>
+        </View>
+    );
+
     return (
         <ScreenOverlay visible={visible && !!breakdown} onRequestClose={onClose} animationType="fade" style={styles.dim} testID="sts-why-sheet">
             {/* The scrim above the sheet closes it. The sheet is a SIBLING, not a child of the scrim:
@@ -97,38 +127,103 @@ export function SafeToSpendWhySheet({ visible, onClose, breakdown, currencyCode,
                 accessibilityLabel="Close"
             />
             <View style={styles.sheet}>
+                {/* A soft green glow behind the top of the sheet. */}
+                <Svg style={styles.glow} width={windowWidth} height={220} pointerEvents="none">
+                    <Defs>
+                        <RadialGradient id="stsWhyGlow" cx="50%" cy="0%" rx="70%" ry="100%" fx="50%" fy="0%">
+                            <Stop offset="0" stopColor={accent.base} stopOpacity={0.18} />
+                            <Stop offset="1" stopColor={accent.base} stopOpacity={0} />
+                        </RadialGradient>
+                    </Defs>
+                    <Rect x="0" y="0" width={windowWidth} height={220} fill="url(#stsWhyGlow)" />
+                </Svg>
+                <View style={styles.handle} />
                 {breakdown ? (
                     <ScrollView style={styles.scroll} showsVerticalScrollIndicator={false} bounces={false}>
-                        <Text style={styles.title}>Why this number</Text>
+                        <View style={styles.header}>
+                            <Text style={styles.title} accessibilityRole="header">Why this number</Text>
+                            <Pressable
+                                onPress={onClose}
+                                style={styles.closeX}
+                                testID="sts-why-x"
+                                accessibilityRole="button"
+                                accessibilityLabel={translateUiString('Close')}
+                                hitSlop={8}
+                            >
+                                <View style={styles.closeXDisc}>
+                                    <Svg width={14} height={14} viewBox="0 0 14 14" fill="none" stroke={text.secondary} strokeWidth={2} strokeLinecap="round">
+                                        <Path d="M2 2l10 10M12 2L2 12" />
+                                    </Svg>
+                                </View>
+                            </Pressable>
+                        </View>
+
+                        <View style={styles.hero} accessible accessibilityLabel={perDay(daily)}>
+                            {dayPrefix ? <Text translate={false} style={styles.heroUnit}>{dayPrefix}</Text> : null}
+                            <Text translate={false} style={styles.heroAmount} adjustsFontSizeToFit numberOfLines={1} testID="sts-why-hero">
+                                {money(daily)}
+                            </Text>
+                            {daySuffix ? <Text translate={false} style={styles.heroUnit}>{daySuffix}</Text> : null}
+                        </View>
+
                         {breakdown.basis === 'cash' ? (
-                            <Text style={styles.note}>Limited by the cash in your accounts</Text>
+                            <View style={[styles.callout, styles.calloutSky]}>
+                                <Text style={styles.calloutSkyText}>Limited by the cash in your accounts</Text>
+                            </View>
                         ) : null}
                         {breakdown.pacing === 'no_logging' ? (
-                            <Text translate={false} style={styles.note} testID="sts-why-pacing">
-                                {translateUiString("You haven't logged spending this cycle, so we're assuming your usual pace")}
-                            </Text>
+                            <View style={[styles.callout, styles.calloutAmber]}>
+                                <Text translate={false} style={styles.calloutAmberText} testID="sts-why-pacing">
+                                    {translateUiString("You haven't logged spending this cycle, so we're assuming your usual pace")}
+                                </Text>
+                            </View>
                         ) : null}
                         {breakdown.overBudget > 0 ? (
-                            <Text translate={false} style={styles.noteWarn} testID="sts-why-over-budget">
-                                {translateUiString("You're {amount} over budget this cycle")
-                                    .replace('{amount}', money(breakdown.overBudget))}
-                            </Text>
+                            <View style={[styles.callout, styles.calloutAmber]}>
+                                <Text translate={false} style={styles.calloutAmberText} testID="sts-why-over-budget">
+                                    {translateUiString("You're {amount} over budget this cycle")
+                                        .replace('{amount}', money(breakdown.overBudget))}
+                                </Text>
+                            </View>
                         ) : null}
 
-                        <View style={styles.rows}>
-                            {(shown?.rows ?? []).map(row => (
-                                <View key={row.key} style={rowStyle}>
-                                    <Text translate={false} style={styles.rowLabel} numberOfLines={3}>
-                                        {rowLabel(row.label, row.goalName)}
-                                    </Text>
-                                    <Text translate={false} style={styles.rowAmount}>{money(row.amount)}</Text>
+                        {/* What you have, and where it goes. */}
+                        <View style={styles.card}>
+                            {source ? (
+                                <View style={styles.sourceBlock}>
+                                    <View style={rowStyle}>
+                                        <Text translate={false} style={styles.sourceLabel} numberOfLines={3}>
+                                            {rowLabel(source.label, source.goalName)}
+                                        </Text>
+                                        <Text translate={false} style={styles.sourceAmount}>{money(source.amount)}</Text>
+                                    </View>
+                                    {segments.length > 0 ? (
+                                        <View style={styles.bar} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+                                            {segments.map(seg => (
+                                                <View key={seg.key} style={{ flexGrow: seg.size, flexShrink: 1, flexBasis: 0, backgroundColor: seg.color }} />
+                                            ))}
+                                        </View>
+                                    ) : null}
                                 </View>
-                            ))}
-                            <View style={[rowStyle, styles.rowTop]}>
-                                <Text style={styles.rowLabel}>Available to spread</Text>
-                                <Text translate={false} style={styles.rowAmount}>{money(Math.max(0, shown?.pool ?? 0))}</Text>
+                            ) : null}
+                            {rest.map((row, i) => renderRow(row, i === 0 && !source))}
+                            <View style={[rowStyle, styles.strip]}>
+                                <Text style={styles.stripLabel}>Available to spread</Text>
+                                <Text translate={false} style={styles.stripAmount}>{money(spread)}</Text>
                             </View>
-                            <View style={rowStyle}>
+                        </View>
+
+                        <View style={styles.arrow} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+                            <View style={styles.arrowDisc}>
+                                <Svg width={12} height={12} viewBox="0 0 12 12" fill="none" stroke={text.muted} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
+                                    <Path d="M6 2v8M2.5 6.5L6 10l3.5-3.5" />
+                                </Svg>
+                            </View>
+                        </View>
+
+                        {/* Spread over the days left. */}
+                        <View style={[styles.card, styles.cardAfterArrow]}>
+                            <View style={[rowStyle, styles.listRow]}>
                                 <Text translate={false} style={styles.rowLabel}>
                                     {breakdown.days === 1
                                         ? translateUiString('÷ 1 day')
@@ -143,34 +238,31 @@ export function SafeToSpendWhySheet({ visible, onClose, breakdown, currencyCode,
                                 </Text>
                             </View>
                             {plan ? (
-                                <View style={rowStyle}>
-                                    <Text translate={false} style={styles.rowLabel} numberOfLines={3} testID="sts-why-plan-label">
-                                        {planRowLabel(plan)}
-                                    </Text>
-                                    <Text translate={false} style={styles.rowAmount} testID="sts-why-plan-amount">
-                                        {signedPerDay(plan.amount)}
-                                    </Text>
-                                </View>
-                            ) : null}
-                            {breakdown.basis === 'stretch' && breakdown.perDayHold > 0 ? (
                                 <>
-                                    <View style={rowStyle}>
+                                    <View style={styles.divider} />
+                                    <View style={[rowStyle, styles.listRow]}>
+                                        <Text translate={false} style={styles.rowLabel} numberOfLines={3} testID="sts-why-plan-label">
+                                            {planRowLabel(plan)}
+                                        </Text>
+                                        <Text translate={false} style={styles.rowAmount} testID="sts-why-plan-amount">
+                                            {signedPerDay(plan.amount)}
+                                        </Text>
+                                    </View>
+                                </>
+                            ) : null}
+                            {breakdown.basis === 'stretch' ? (
+                                <>
+                                    <View style={styles.divider} />
+                                    <View style={[rowStyle, styles.listRow]}>
                                         <Text style={styles.rowLabel}>Held for your goals</Text>
                                         <Text translate={false} style={styles.rowAmount}>{perDay(-breakdown.perDayHold)}</Text>
                                     </View>
-                                    <View style={[rowStyle, styles.rowTop]}>
-                                        <Text style={styles.rowLabel}>Your daily amount</Text>
-                                        <Text translate={false} style={styles.rowAmountStrong}>{perDay(breakdown.perDay)}</Text>
-                                    </View>
                                 </>
-                            ) : (
-                                <View style={[rowStyle, styles.rowTop]}>
-                                    <Text style={styles.rowLabel}>Your daily amount</Text>
-                                    <Text translate={false} style={styles.rowAmountStrong}>
-                                        {perDay(plan && shown?.perDay != null ? shown.perDay : breakdown.perDay)}
-                                    </Text>
-                                </View>
-                            )}
+                            ) : null}
+                            <View style={[rowStyle, styles.strip]}>
+                                <Text style={styles.stripLabel}>Your daily amount</Text>
+                                <Text translate={false} style={styles.stripAmount}>{perDay(daily)}</Text>
+                            </View>
                         </View>
 
                         {breakdown.tomorrow != null && breakdown.tomorrow > 0 ? (
@@ -179,21 +271,27 @@ export function SafeToSpendWhySheet({ visible, onClose, breakdown, currencyCode,
                             </Text>
                         ) : null}
 
+                        {/* One action. With plans it is "Plan a bigger day"; otherwise a quiet Close. */}
                         {plansSupported ? (
                             <Pressable
                                 onPress={() => { onClose(); requestPlanDaySheet({ source: 'manual' }); }}
-                                style={styles.planLink}
+                                style={styles.primaryWrap}
                                 testID="sts-why-plan-link"
                                 accessibilityRole="button"
                                 accessibilityLabel={translateUiString('Plan a bigger day')}
                             >
-                                <Text style={styles.planLinkText}>Plan a bigger day</Text>
+                                <View style={styles.primary}>
+                                    <Text style={styles.primaryText}>Plan a bigger day</Text>
+                                    <Svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke={accent.onAccent} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+                                        <Path d="M6 3l5 5-5 5" />
+                                    </Svg>
+                                </View>
                             </Pressable>
-                        ) : null}
-
-                        <Pressable onPress={onClose} style={[styles.closeBtn, plansSupported && styles.closeBtnAfterLink]} testID="sts-why-close" accessibilityRole="button">
-                            <Text style={styles.closeText}>Close</Text>
-                        </Pressable>
+                        ) : (
+                            <Pressable onPress={onClose} style={styles.closeBtn} testID="sts-why-close" accessibilityRole="button">
+                                <Text style={styles.closeText}>Close</Text>
+                            </Pressable>
+                        )}
                     </ScrollView>
                 ) : null}
             </View>
@@ -206,39 +304,75 @@ const styles = StyleSheet.create({
     dim: { backgroundColor: 'rgba(0,0,0,0.7)', justifyContent: 'flex-end' },
     backdrop: { flex: 1 },
     sheet: {
-        backgroundColor: COLORS.panel,
-        borderTopLeftRadius: 24,
-        borderTopRightRadius: 24,
+        backgroundColor: surface.panel,
+        borderTopLeftRadius: 28,
+        borderTopRightRadius: 28,
         borderWidth: 1,
-        borderColor: COLORS.border,
-        padding: 20,
-        paddingBottom: 32,
+        borderBottomWidth: 0,
+        borderColor: border.accent,
+        paddingHorizontal: 16,
+        paddingBottom: 28,
         // Never taller than the area the overlay covers (the status bar and header stay clear);
         // the content scrolls inside. No effect while it all fits.
         maxHeight: '100%',
+        overflow: 'hidden',
     },
+    glow: { position: 'absolute', top: 0, left: 0 },
+    handle: { width: 36, height: 5, borderRadius: 3, backgroundColor: 'rgba(148,163,184,0.28)', alignSelf: 'center', marginTop: 10 },
     // flexGrow 0: the scroller is exactly as tall as its content up to the sheet's maxHeight.
     scroll: { flexGrow: 0 },
-    title: { color: COLORS.text, fontSize: 20, fontFamily: 'Inter_700Bold' },
-    note: { color: COLORS.sky, fontSize: 13, fontFamily: 'Inter_500Medium', marginTop: 6 },
-    noteWarn: { color: COLORS.amber, fontSize: 13, fontFamily: 'Inter_500Medium', marginTop: 6 },
-    rows: { marginTop: 16 },
+    header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 56, paddingLeft: 4 },
+    title: { flexShrink: 1, color: text.primary, fontSize: 17, lineHeight: 22, fontFamily: 'Inter_600SemiBold', letterSpacing: -0.2 },
+    closeX: { width: 44, height: 44, marginRight: -8, alignItems: 'center', justifyContent: 'center' },
+    closeXDisc: { width: 32, height: 32, borderRadius: 16, backgroundColor: surface.subtle, alignItems: 'center', justifyContent: 'center' },
+    hero: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'center', gap: 4, paddingTop: 2, paddingBottom: 20 },
+    heroAmount: { flexShrink: 1, color: text.bright, fontSize: 56, lineHeight: 64, fontFamily: moneyFont, letterSpacing: -2 },
+    heroUnit: { color: text.secondary, fontSize: 16, fontFamily: 'Inter_500Medium' },
+    callout: { borderRadius: 14, borderWidth: 1, paddingHorizontal: 14, paddingVertical: 12, marginBottom: 16 },
+    calloutSky: { backgroundColor: 'rgba(56,189,248,0.09)', borderColor: 'rgba(56,189,248,0.22)' },
+    calloutSkyText: { color: '#bae6fd', fontSize: 14, lineHeight: 19, fontFamily: 'Inter_500Medium' },
+    calloutAmber: { backgroundColor: 'rgba(245,158,11,0.09)', borderColor: 'rgba(245,158,11,0.26)' },
+    calloutAmberText: { color: '#fde68a', fontSize: 14, lineHeight: 19, fontFamily: 'Inter_500Medium' },
+    card: { borderRadius: radius.panel, backgroundColor: surface.card, borderWidth: 1, borderColor: border.hairline, overflow: 'hidden' },
+    cardAfterArrow: { marginTop: -12 },
+    sourceBlock: { paddingHorizontal: 16, paddingTop: 16, paddingBottom: 14 },
+    sourceLabel: { flexShrink: 1, color: text.secondary, fontSize: 14, lineHeight: 20, fontFamily: 'Inter_400Regular' },
+    sourceAmount: { color: text.bright, fontSize: 20, fontFamily: moneyFont, letterSpacing: -0.4 },
+    // Rounded ends come from the clip; the 2px gaps separate the colours.
+    bar: { flexDirection: 'row', gap: 2, height: 8, borderRadius: 4, overflow: 'hidden', marginTop: 14 },
+    divider: { height: StyleSheet.hairlineWidth, backgroundColor: border.divider, marginHorizontal: 16 },
     row: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
         gap: 12,
-        minHeight: 40,
+        minHeight: 44,
     },
     rowStacked: { flexDirection: 'column', alignItems: 'flex-start', justifyContent: 'center', gap: 2, paddingVertical: 6 },
-    rowTop: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: COLORS.hairline, marginTop: 4, paddingTop: 4 },
-    rowLabel: { flexShrink: 1, color: COLORS.muted, fontSize: 14, fontFamily: 'Inter_400Regular' },
-    rowAmount: { color: COLORS.text, fontSize: 15, fontFamily: 'Inter_600SemiBold', letterSpacing: -0.2 },
-    rowAmountStrong: { color: COLORS.emerald, fontSize: 18, fontFamily: 'Inter_700Bold', letterSpacing: -0.2 },
-    tomorrow: { color: COLORS.sky, fontSize: 13, fontFamily: 'Inter_500Medium', textAlign: 'center', marginTop: 12 },
-    planLink: { marginTop: 12, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-    planLinkText: { color: COLORS.emerald, fontSize: 15, fontFamily: 'Inter_600SemiBold' },
-    closeBtn: { marginTop: 16, paddingVertical: 12, alignItems: 'center' },
-    closeBtnAfterLink: { marginTop: 4 },
-    closeText: { color: COLORS.muted, fontSize: 14, fontFamily: 'Inter_600SemiBold' },
+    listRow: { paddingHorizontal: 16 },
+    labelWrap: { flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 12 },
+    dot: { width: 8, height: 8, borderRadius: 4 },
+    rowLabel: { flexShrink: 1, color: text.secondary, fontSize: 14, lineHeight: 20, fontFamily: 'Inter_400Regular' },
+    rowAmount: { color: text.primary, fontSize: 14, fontFamily: moneyFont, letterSpacing: -0.2 },
+    // The line each card adds up to: a green wash across the full card width.
+    strip: {
+        minHeight: 48,
+        paddingHorizontal: 16,
+        backgroundColor: accent.wash,
+        borderTopWidth: 1,
+        borderTopColor: border.accent,
+    },
+    stripLabel: { flexShrink: 1, color: text.primary, fontSize: 14, lineHeight: 20, fontFamily: 'Inter_600SemiBold' },
+    stripAmount: { color: accent.light, fontSize: 16, fontFamily: moneyFont, letterSpacing: -0.2 },
+    arrow: { alignItems: 'center', zIndex: 1, marginVertical: -2 },
+    arrowDisc: { width: 28, height: 28, borderRadius: 14, backgroundColor: surface.panel, borderWidth: 1, borderColor: 'rgba(148,163,184,0.16)', alignItems: 'center', justifyContent: 'center' },
+    tomorrow: { color: SKY, fontSize: 13, fontFamily: 'Inter_500Medium', textAlign: 'center', marginTop: 14 },
+    primaryWrap: { marginTop: 20 },
+    primary: { minHeight: 52, borderRadius: radius.control, backgroundColor: accent.base, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+    primaryText: { color: accent.onAccent, fontSize: 17, lineHeight: 22, fontFamily: 'Inter_600SemiBold', letterSpacing: -0.1 },
+    closeBtn: {
+        marginTop: 20, minHeight: 52, borderRadius: radius.control, alignItems: 'center', justifyContent: 'center',
+        backgroundColor: surface.subtle, borderWidth: 1, borderColor: 'rgba(148,163,184,0.16)',
+    },
+    closeText: { color: text.primary, fontSize: 17, lineHeight: 22, fontFamily: 'Inter_600SemiBold' },
 });

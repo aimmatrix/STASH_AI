@@ -255,3 +255,35 @@ describe('SafeToSpendWhySheet — plans', () => {
         unsubscribe();
     });
 });
+
+// Redesign (2026-10-06): the answer is set large at the top, there is one way to close in the
+// header, and the one action at the bottom is either the plan button or a quiet Close, never both.
+describe('SafeToSpendWhySheet — redesign', () => {
+    const b = () => buildSafeToSpendBreakdown(derive());
+
+    it('shows the daily amount large at the top, matching the last row', () => {
+        const ui = render(<SafeToSpendWhySheet visible onClose={jest.fn()} breakdown={b()} currencyCode="GBP" />);
+        expect(stripIsolates(String(ui.getByTestId('sts-why-hero').props.children))).toBe('£30.00');
+    });
+
+    it('the X in the header closes it', () => {
+        const onClose = jest.fn();
+        const ui = render(<SafeToSpendWhySheet visible onClose={onClose} breakdown={b()} currencyCode="GBP" />);
+        fireEvent.press(ui.getByTestId('sts-why-x'));
+        expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('with plans: the plan button is the one action, with no second Close button', () => {
+        const ui = render(<SafeToSpendWhySheet visible onClose={jest.fn()} breakdown={b()} currencyCode="GBP" plansSupported />);
+        expect(ui.getByTestId('sts-why-plan-link')).toBeTruthy();
+        expect(ui.queryByTestId('sts-why-close')).toBeNull();
+    });
+
+    it('without plans: a Close button is the one action', () => {
+        const onClose = jest.fn();
+        const ui = render(<SafeToSpendWhySheet visible onClose={onClose} breakdown={b()} currencyCode="GBP" />);
+        expect(ui.queryByTestId('sts-why-plan-link')).toBeNull();
+        fireEvent.press(ui.getByTestId('sts-why-close'));
+        expect(onClose).toHaveBeenCalledTimes(1);
+    });
+});
