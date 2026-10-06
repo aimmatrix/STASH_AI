@@ -94,6 +94,7 @@ import { BankNameSheet } from '../../components/BankNameSheet';
 import { SafeToSpendWhySheet } from '../../components/SafeToSpendWhySheet';
 import { planPagerPages, resolveHeroFigure, runwayZeroState } from '../../lib/heroFigure';
 import { resolveGoalHoldTotal } from '../../lib/heroGoalHold';
+import { weeklyAiFigures } from '../../lib/weeklySafeToSpend';
 import { setWidgetHeroOverride, widgetHeroOverrideFor } from '../../lib/widgetSnapshot';
 import { buildWhatsStashDoesDeck, buildWhatsStashDoesSlides } from '../../lib/whatsStashDoesSlides';
 import { CreditCardDashboardCard } from '../../components/CreditCardDashboardCard';
@@ -2063,6 +2064,12 @@ export default function DashboardScreen() {
     [activeRunwayState, allowanceUnavailable, data?.safeToSpendPages, heroFigure.source, heroFigure.safeToSpend]);
   const heroSafeToSpend = heroFigure.safeToSpend;
   const dailyBudget = heroFigure.dailyAllowance;
+  // The hero headlines the WEEK (lib/weeklySafeToSpend.ts) whenever the figure is the
+  // ordinary budget one. A runway or a weekly plan has its own numbers, and a snapshot
+  // cached before the weekly figure existed has none: those keep the daily hero.
+  const heroWeekly = heroFigure.source === 'budget' ? data?.weekly ?? null : null;
+  // The same week as plain numbers for the AI surfaces (memoised: the Whisper card is memo'd).
+  const heroWeeklyAi = useMemo(() => weeklyAiFigures(heroWeekly), [heroWeekly]);
 
   // The tour's opening scene shows the viewer's own number once it has loaded,
   // including a real zero or a negative, once the runway read has settled (that
@@ -2072,9 +2079,9 @@ export default function DashboardScreen() {
   const tourHero = useMemo(
     () => (runwaySettled && (activeRunwayState || data) && !runwayUnavailable && !allowanceUnavailable
       && Number.isFinite(heroSafeToSpend)
-      ? { amount: heroSafeToSpend, symbol: currencySymbol }
+      ? { amount: heroWeekly ? heroWeekly.left : heroSafeToSpend, symbol: currencySymbol, weekly: !!heroWeekly }
       : undefined),
-    [runwaySettled, activeRunwayState, data, runwayUnavailable, allowanceUnavailable, heroSafeToSpend, currencySymbol],
+    [runwaySettled, activeRunwayState, data, runwayUnavailable, allowanceUnavailable, heroSafeToSpend, heroWeekly, currencySymbol],
   );
 
   // Mirror the resolved runway / weekly-plan figure onto the widget. Budget
@@ -2536,6 +2543,7 @@ export default function DashboardScreen() {
               ph-label="home.whisper"
               ref={aiWhisperRef}
               safeToSpend={heroSafeToSpend}
+              weekly={heroWeeklyAi}
               totalLocked={d.totalLocked}
               recentTransactions={d.recentTransactions}
               currencySymbol={currencySymbol}
@@ -2862,6 +2870,7 @@ export default function DashboardScreen() {
                 /* Edit mode: colour swatches right under the ring they recolour. */
                 belowRing={editMode ? <HeroColorRow /> : <PlanHomeRow key={user?.id} plan={plan} onSetDate={() => { planDateOpenRef.current = true; setPlanDateOpen(true); }} />}
                 safeToSpend={heroSafeToSpend}
+                weekly={heroWeekly}
                 walletBalance={data.walletBalance}
                 walletName={walletDisplayName}
                 dailyBudget={dailyBudget}
@@ -3641,6 +3650,7 @@ export default function DashboardScreen() {
             onClose={() => setWhySheetOpen(false)}
             breakdown={data?.allowanceDetail?.breakdown ?? null}
             currencyCode={currencyCode}
+            weekly={heroWeekly}
             plansSupported={!!data?.planDetail?.supported && !activeRunwayState && !runwayUnavailable
               && (data.planDetail.allowanceWithoutPlans > 0)}
           />

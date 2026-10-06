@@ -7,6 +7,7 @@ import type { CashflowSummary } from './useCashflowSummary';
 import type { NetWorthResponse } from './useNetWorth';
 import { getPayCycle } from '../utils/payCycle';
 import { deriveLiquidCash, deriveSafeToSpend } from '../lib/safeToSpend';
+import { weeklyAiFigures, weeklyAiLine, type WeeklyAiFigures } from '../lib/weeklySafeToSpend';
 import { loadGoalReserveInputs } from '../lib/goalReserveLoader';
 import { manualWalletFromProfile } from '../lib/wallet';
 import { formatBalance } from '../lib/banking/trueLayer';
@@ -99,6 +100,8 @@ export interface ActiveCardAlert {
 
 interface ChatContext {
     safeToSpend: number;
+    /** The week the home hero headlines; null with no allowance (lib/weeklySafeToSpend.ts). */
+    safeWeek?: WeeklyAiFigures | null;
     pots: Pot[];
     goals: Goal[];
     region: string;
@@ -166,6 +169,8 @@ export function useChatContext(): ChatContext {
     const { user } = useAuth();
     const [loading, setLoading] = useState(true);
     const [safeToSpend, setSafeToSpend] = useState(0);
+    // The week the home hero headlines (null with no allowance): shown to the model first.
+    const [safeWeek, setSafeWeek] = useState<WeeklyAiFigures | null>(null);
     const [pots, setPots] = useState<Pot[]>([]);
     const [goals, setGoals] = useState<Goal[]>([]);
     const [region, setRegion] = useState('');
@@ -423,7 +428,7 @@ export function useChatContext(): ChatContext {
                 // (useDashboardData) and app/assistant/[id].tsx, so Atlas and the
                 // dashboard can never report a different figure.
                 const goalReserveInputs = await loadGoalReserveInputs(user.id);
-                const safe = deriveSafeToSpend({
+                const derivedSafe = deriveSafeToSpend({
                     profile,
                     transactions: transactions || [],
                     totalLocked,
@@ -444,8 +449,9 @@ export function useChatContext(): ChatContext {
                     goals: goalReserveInputs.goals,
                     goalPriorityPrefs: goalReserveInputs.prefs,
                     reserveForTargets: goalReserveInputs.reserveForTargets,
-                }).safeToSpend;
-                setSafeToSpend(safe);
+                });
+                setSafeToSpend(derivedSafe.safeToSpend);
+                setSafeWeek(weeklyAiFigures(derivedSafe.weekly));
 
                 // Cashflow Hub rollup — 60s cache. Used by Atlas to ground
                 // "where is my money going" / "how can I save more" answers
@@ -486,6 +492,7 @@ export function useChatContext(): ChatContext {
 
     return {
         safeToSpend,
+        safeWeek,
         pots,
         goals,
         region,
@@ -523,6 +530,7 @@ export function useChatContext(): ChatContext {
 export function buildSystemPrompt(context: ChatContext): string {
     const {
         safeToSpend,
+        safeWeek,
         pots,
         goals,
         region,
@@ -674,7 +682,7 @@ NET WORTH:
 - Treat net worth as a long-horizon signal; do NOT alarm the user on a single bad 7-day delta. A 30-day decline >10% is significant enough to surface proactively (urgent_action_needed will already flag it).`;
 
     return `[SYSTEM CONTEXT - DO NOT REFERENCE DIRECTLY]
-Safe-to-Spend Today: ${currencySymbol}${safeToSpend.toFixed(2)}
+${safeWeek ? `Safe-to-Spend This Week (the headline figure on the home screen): ${weeklyAiLine(safeWeek, n => `${currencySymbol}${n.toFixed(2)}`)}\n` : ''}Safe-to-Spend Today: ${currencySymbol}${safeToSpend.toFixed(2)}
 ${incomeFraming}
 Spent This Month: ${currencySymbol}${totalSpentThisMonth.toFixed(2)}
 Pots: ${potsString}

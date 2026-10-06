@@ -37,6 +37,7 @@ import {
     USER_FACING_MESSAGES,
 } from './userFacingError';
 import type { AuditFactsV1, AuditWireTransaction } from './auditFacts';
+import { weeklyPayload, type WeeklyAiFigures } from './weeklySafeToSpend';
 import {
     buildVerifiedPurchaseVerdict,
     calculateHypotheticalProjection,
@@ -1146,6 +1147,10 @@ export interface AtlasFinancialContext {
     /** What is LEFT today. null = unknown (loader/runway read failed): the key is
      *  then OMITTED from the model payload — never sent as a fake £0 (audit B8 #8). */
     safe_to_spend_today: number | null;
+    /** The week's figure — what the home hero headlines (lib/weeklySafeToSpend.ts). Omitted
+     *  (null / absent) with an active runway (a per-day hero) or when the inputs failed to
+     *  load: the key is then left out of the model payload, never sent as a fake £0. */
+    safe_to_spend_week?: WeeklyAiFigures | null;
     true_safe_to_spend: number;
     /** Calendar-month spend. null = unknown (the spend inputs failed to load): the key is
      *  then OMITTED from the model payload and named in data_incomplete_fields — never
@@ -1569,6 +1574,7 @@ export const getAtlasResponse = async (
         ...(typeof context.safe_to_spend_today === 'number' && Number.isFinite(context.safe_to_spend_today)
             ? { safe_to_spend_today: `${cs}${context.safe_to_spend_today.toFixed(moneyDp)}` }
             : {}),
+        ...weeklyPayload(context.safe_to_spend_week, cs, moneyDp),
         true_safe_to_spend: `${cs}${context.true_safe_to_spend.toFixed(moneyDp)}`,
         ...(spentThisMonthKnown
             ? { spent_this_month: `${cs}${(context.spent_this_month as number).toFixed(moneyDp)}` }

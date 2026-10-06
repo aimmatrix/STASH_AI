@@ -59,12 +59,12 @@ const COPY: Record<Shortcut, { label: string; phrase: string; detail: string; st
     },
     'safe-to-spend': {
         label: 'Safe to spend',
-        phrase: '“Hey Siri, what’s my daily safe to spend in Stash AI?”',
-        detail: 'Siri reads what you have left today, after today’s spending.',
+        phrase: '“Hey Siri, what’s my weekly safe to spend in Stash AI?”',
+        detail: 'Siri reads what you have left to spend this week, and about what that is a day.',
         steps: [
-            'Open Shortcuts, tap +, and add Stash AI → Daily Safe to Spend.',
-            'Name the shortcut “What is my daily safe to spend”.',
-            'Say “Hey Siri, what is my daily safe to spend”.',
+            'Open Shortcuts, tap +, and add Stash AI → Weekly Safe to Spend.',
+            'Name the shortcut “What is my weekly safe to spend”.',
+            'Say “Hey Siri, what is my weekly safe to spend”.',
         ],
     },
 };

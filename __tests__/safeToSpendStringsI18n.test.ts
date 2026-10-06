@@ -12,6 +12,7 @@ import { join } from 'path';
 import { AUTO_TRANSLATIONS } from '../constants/i18n/autoStrings';
 import { SUPPORTED_LANGUAGE_CODES } from '../constants/i18n/languages';
 import { SAFE_TO_SPEND_TRANSLATIONS, SAFE_TO_SPEND_UI_STRINGS } from '../constants/i18n/safeToSpendStrings';
+import { WEEKLY_SAFE_TO_SPEND_UI_STRINGS } from '../constants/i18n/weeklySafeToSpendStrings';
 import { ASSUMED_LABEL } from '../lib/safeToSpendBreakdown';
 
 const LANGS = SUPPORTED_LANGUAGE_CODES.filter(code => code !== 'en');
@@ -40,7 +41,8 @@ describe('safe-to-spend strings', () => {
 
     it('every literal source the hero and sheet translate is covered', () => {
         const files = ['components/BalanceHeader.tsx', 'components/SafeToSpendWhySheet.tsx'];
-        const known = new Set([...SAFE_TO_SPEND_UI_STRINGS, ...EXISTING]);
+        // The weekly hero's own sources live in weeklySafeToSpendStrings.ts (weeklySafeToSpendI18n.test.ts).
+        const known = new Set([...SAFE_TO_SPEND_UI_STRINGS, ...WEEKLY_SAFE_TO_SPEND_UI_STRINGS, ...EXISTING]);
         const used = files.flatMap(f => {
             const src = readFileSync(join(__dirname, '..', f), 'utf8');
             return [...src.matchAll(/translateUiString\(\s*'([^']+)'\s*\)/g)].map(m => m[1]);

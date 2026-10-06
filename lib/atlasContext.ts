@@ -32,6 +32,7 @@ import { isCountableSpend, isForeignLinkedTxn } from './transactionFilters';
 import { buildCategorySpendingHistory } from './categorySpendingHistory';
 import { hasIncomeEstimate, isIrregularFrequency } from '../utils/paydayLogic';
 import { computeSafeToSpend, loadSafeToSpendInputs, type LoadedSafeToSpendInputs } from './safeToSpendInputs';
+import { weeklyAiFigures } from './weeklySafeToSpend';
 import { effectiveIncomeMode, incomeModeAiContextLine, type IncomeMode } from './incomeMode';
 import { runwayAiContextLine } from './runway';
 import { loadActiveRunwayState } from './runwayStore';
@@ -793,6 +794,9 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
             currency_code: currencyCode,
             region,
             safe_to_spend_today: safeToSpend,
+            // The week the home hero headlines. Absent with a runway (a per-day hero),
+            // or when the figure could not be derived: left out, never sent as £0.
+            safe_to_spend_week: weeklyAiFigures(derivedSafe?.weekly),
             daily_allowance: dailyAllowance,
             spent_today_discretionary: spentTodayDiscretionary,
             true_safe_to_spend: trueSafeToSpend,

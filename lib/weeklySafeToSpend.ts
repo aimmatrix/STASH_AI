@@ -1,0 +1,298 @@
+// lib/weeklySafeToSpend.ts
+//
+// "Weekly safe to spend": the home hero's headline (2026-10-06). The daily
+// engine (lib/safeToSpend.ts) is still the ONLY place that decides how much money
+// the user may spend; this file only re-expresses its answer over the rest of the
+// calendar week, so the two can never disagree. Pure: no engine import, so the
+// engine can import this without a cycle.
+//
+// THE WEEK. Monday to Sunday, cut short by payday. A payday mid-week starts a new
+// cycle with a fresh pool, so that week ends there ("until payday"). For someone paid
+// weekly the week is simply the pay cycle.
+//
+// THE MATHS. A week's allowance is FIXED once the week starts, so the ring has a
+// stable "of £X" and money not spent on Monday is still there on Friday (the daily
+// figure spreads each unspent day across the whole cycle instead). The engine
+// spreads a pool evenly over the days left (a = today's full allowance, pool P =
+// a × days). Rewinding that pool to the first day of the week gives the week's rate:
+//
+//     poolAtWeekStart = P_now + spent since the week began
+//                           (+ days the engine ASSUMED were spent at the usual pace)
+//     rate            = poolAtWeekStart ÷ (days left in the cycle + days of the week gone)
+//     allowance  W    = rate × days in the week
+//     left            = W − spent this week − spent today
+//
+// Tracked subscription / auto-billed charges are NOT spend here: the engine reserved
+// them off the top, so posting one moves money from "reserved" to "spent" and leaves
+// the pool alone. Stretch mode rolls its horizon instead of shrinking it, so its
+// rate is (P_now + spent) ÷ horizon.
+//
+// CARRY-OVER IS INHERENT. Every week's pool is what is left of the cycle, so last
+// week's overspend (or saving) is already inside this week's rate, spread over all
+// the days still to come: nothing here remembers last week. `total` (= left +
+// spent) does not move while the user spends through the week, so the ring only
+// drains; a planned big day inside the week raises it by what the plan moves.
+//
+// OVER. `left` is signed. Below zero the user has spent more than the week
+// allowed; the ring is empty and the hero says how far over, and (budget mode)
+// what next week starts at, given that the rest of the pool is then spread over
+// the cycle days after this week.
+
+import { calendarDaysBetween } from '../utils/calendarDays';
+import { getWeekWindow } from './budgetPeriod';
+
+/** A week is Monday to Sunday. */
+export const WEEK_LENGTH_DAYS = 7;
+
+export interface WeekWindow {
+    /** First day of the week the figure covers: Monday, or the cycle start if later. */
+    weekStart: Date;
+    /** Days left in the week INCLUDING today (1–7), cut at payday. */
+    daysLeft: number;
+    /** True when payday, not Sunday, ends the week. */
+    endsAtPayday: boolean;
+    /** Calendar days of the pay cycle AFTER this week (0 when the cycle ends with it, null in stretch mode, which has no cycle). */
+    cycleDaysAfter: number | null;
+}
+
+function startOfLocalDay(d: Date): Date {
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+}
+
+/**
+ * The week `now` falls in. `cycle` is the pay cycle (budget mode); omit it in
+ * stretch mode, where there is no payday to cut the week at.
+ */
+export function weekWindow(
+    now: Date,
+    cycle?: { cycleStart: Date; nextPayday: Date; daysRemaining: number; cadence?: string } | null,
+): WeekWindow {
+    const today = startOfLocalDay(now);
+    // The same Monday-start week the budget bars use (lib/budgetPeriod.ts).
+    const week = getWeekWindow(today);
+    const monday = week.start;
+    const daysToSunday = week.daysLeft + 1; // incl. today, 1–7
+    if (!cycle) {
+        return { weekStart: monday, daysLeft: daysToSunday, endsAtPayday: false, cycleDaysAfter: null };
+    }
+    const cycleDays = Math.max(1, cycle.daysRemaining);
+    const cycleStart = startOfLocalDay(cycle.cycleStart);
+    // Paid weekly, the week IS the pay cycle: Monday–Sunday cut at a Friday payday would
+    // leave two part-weeks, each with its own fresh pool.
+    if (cycle.cadence === 'weekly') {
+        return { weekStart: cycleStart, daysLeft: cycleDays, endsAtPayday: true, cycleDaysAfter: 0 };
+    }
+    const weekStart = monday < cycleStart ? cycleStart : monday;
+    const endsAtPayday = cycleDays <= daysToSunday;
+    const daysLeft = Math.max(1, Math.min(daysToSunday, cycleDays));
+    return { weekStart, daysLeft, endsAtPayday, cycleDaysAfter: Math.max(0, cycleDays - daysLeft) };
+}
+
+/** Days from `weekStart` up to (not including) today: how many days of this week are behind us. */
+export function weekDaysElapsed(weekStart: Date, now: Date): number {
+    return Math.max(0, calendarDaysBetween(startOfLocalDay(weekStart), startOfLocalDay(now)));
+}
+
+export interface WeeklySafeToSpend {
+    /** Money left for this week, SIGNED: below zero = over. */
+    left: number;
+    /** Spend counted against the week so far (logged, assumed, and today's). */
+    spent: number;
+    /** The week's allowance: left + spent. The ring's denominator, fixed for the week. */
+    total: number;
+    /** Ring fill, 0–1 (0 when over or when there is no allowance). */
+    progress: number;
+    /** Days left in the week including today. */
+    daysLeft: number;
+    /** True when payday, not Sunday, ends the week. */
+    endsAtPayday: boolean;
+    /** left ÷ daysLeft, never negative: the quiet "about £X a day" line. */
+    perDay: number;
+    /** Budget mode, over this week: where next week's allowance starts once the
+     *  rest of the pool is spread over the cycle days after it. null otherwise. */
+    nextWeek: number | null;
+    /** The pool is empty or unfunded (budget used up, no cash, no budget): the hero
+     *  shows the same zero reasons the daily figure does. */
+    noAllowance: boolean;
+    /** What is left of the pool after today's spend, and the cycle days after this
+     *  week: kept so a spend made while offline can be added without re-running
+     *  the engine. */
+    poolLeft: number;
+    cycleDaysAfter: number | null;
+}
+
+const PENNY = 0.005;
+
+/**
+ * Build the weekly figure from the engine's pool.
+ *
+ * `poolNow` is the pool at the START of today (allowance × days it is spread over,
+ * before plans); `spreadDays` those days (the cycle's days left, or the stretch
+ * horizon). `elapsed` is how many days of this week are already behind us.
+ */
+export function buildWeeklyFigure(opts: {
+    poolNow: number;
+    spreadDays: number;
+    /** Stretch mode: the horizon rolls instead of shrinking as the week passes. */
+    rolling?: boolean;
+    elapsed: number;
+    todaySpending: number;
+    /** Logged discretionary spend earlier this week. */
+    spentBeforeToday: number;
+    /** Spend the engine ASSUMED on unlogged days earlier this week. */
+    assumedBeforeToday?: number;
+    window: Pick<WeekWindow, 'daysLeft' | 'endsAtPayday' | 'cycleDaysAfter'>;
+    /** What planned days move inside the REST of this week (Σ planned − Σ flat); 0 without plans. */
+    planDelta?: number;
+}): WeeklySafeToSpend {
+    const { window: win } = opts;
+    const pool = Math.max(0, Number(opts.poolNow) || 0);
+    const days = Math.max(1, Math.round(opts.spreadDays));
+    const elapsed = Math.max(0, Math.round(opts.elapsed));
+    const today = Math.max(0, Number(opts.todaySpending) || 0);
+    const logged = Math.max(0, Number(opts.spentBeforeToday) || 0);
+    const assumed = opts.rolling ? 0 : Math.max(0, Number(opts.assumedBeforeToday) || 0);
+    const noAllowance = pool < PENNY;
+
+    const rate = opts.rolling
+        ? (pool + logged) / days
+        : (pool + logged + assumed) / (days + elapsed);
+    const allowed = rate * (elapsed + win.daysLeft) + (Number(opts.planDelta) || 0);
+    const spent = logged + assumed + today;
+
+    // With no pool there is no week to be "over": the spend belongs to the zero
+    // reason ("Budget used up…"), not to a negative headline.
+    return shapeWeekly({
+        left: noAllowance ? 0 : allowed - spent,
+        spent,
+        noAllowance,
+        daysLeft: win.daysLeft,
+        endsAtPayday: win.endsAtPayday,
+        poolLeft: Math.max(0, pool - today),
+        cycleDaysAfter: opts.rolling ? null : win.cycleDaysAfter,
+    });
+}
+
+/** Everything derived from the primitives, so building and adding a spend agree. */
+function shapeWeekly(p: {
+    left: number; spent: number; noAllowance: boolean; daysLeft: number; endsAtPayday: boolean;
+    poolLeft: number; cycleDaysAfter: number | null;
+}): WeeklySafeToSpend {
+    const left = Math.abs(p.left) < PENNY ? 0 : p.left;
+    const total = p.noAllowance ? 0 : Math.max(0, left + p.spent);
+    const progress = left <= 0 || total <= 0 ? 0 : Math.min(1, left / total);
+    const perDay = left > 0 ? left / Math.max(1, p.daysLeft) : 0;
+
+    // Over: nothing more is spent this week, so the pool that is left is spread over
+    // the cycle days after it, and next week is the first (up to) 7 of them.
+    const after = p.cycleDaysAfter;
+    const nextWeek = left < 0 && !p.noAllowance && after != null && after > 0
+        ? (p.poolLeft / after) * Math.min(WEEK_LENGTH_DAYS, after)
+        : null;
+
+    return {
+        left,
+        spent: p.spent,
+        total,
+        progress,
+        daysLeft: p.daysLeft,
+        endsAtPayday: p.endsAtPayday,
+        perDay,
+        nextWeek,
+        noAllowance: p.noAllowance,
+        poolLeft: p.poolLeft,
+        cycleDaysAfter: p.cycleDaysAfter,
+    };
+}
+
+/**
+ * The same week after `amount` more is spent today (an expense queued offline, not
+ * yet on the server). Left falls and spent rises by the same amount, so the total,
+ * and with it the ring's scale, does not move: the ring only drains.
+ */
+export function addWeeklySpend(week: WeeklySafeToSpend, amount: number): WeeklySafeToSpend {
+    const extra = Number(amount);
+    if (!Number.isFinite(extra) || extra <= 0 || week.noAllowance) return week;
+    return shapeWeekly({
+        ...week,
+        left: week.left - extra,
+        spent: week.spent + extra,
+        poolLeft: Math.max(0, week.poolLeft - extra),
+    });
+}
+
+/**
+ * The week as the AI sees it (Atlas, Solon, the Whisper card): plain numbers in the home
+ * currency, so each surface formats them itself. null when there is no allowance at all
+ * (the daily zero reasons already say why), never a fake £0.
+ */
+export interface WeeklyAiFigures {
+    /** What is left this week, never negative: how far over is `over`. */
+    left: number;
+    /** The week's allowance ("of £X"). */
+    allowance: number;
+    /** What has gone against it so far. */
+    spent: number;
+    daysLeft: number;
+    /** left ÷ days left (0 when nothing is left). */
+    averagePerDay: number;
+    ends: 'sunday' | 'payday';
+    status: 'left' | 'nothing_left' | 'over';
+    /** How far over the week the user is (> 0 only when status is 'over'). */
+    over: number;
+    /** Where next week starts, once over and the cycle continues. */
+    nextWeekStartsAt: number | null;
+}
+
+export function weeklyAiFigures(week: WeeklySafeToSpend | null | undefined): WeeklyAiFigures | null {
+    if (!week || week.noAllowance || !Number.isFinite(week.left)) return null;
+    return {
+        left: Math.max(0, week.left),
+        allowance: week.total,
+        spent: week.spent,
+        daysLeft: week.daysLeft,
+        averagePerDay: week.perDay,
+        ends: week.endsAtPayday ? 'payday' : 'sunday',
+        status: week.left < 0 ? 'over' : week.left === 0 ? 'nothing_left' : 'left',
+        over: week.left < 0 ? -week.left : 0,
+        nextWeekStartsAt: week.left < 0 ? week.nextWeek : null,
+    };
+}
+
+/** The week in one plain sentence fragment for a model's context text (not for display). */
+export function weeklyAiLine(week: WeeklyAiFigures, money: (amount: number) => string): string {
+    const until = week.ends === 'payday' ? 'payday' : 'Sunday';
+    if (week.status === 'over') {
+        const next = week.nextWeekStartsAt != null ? `; next week starts at ${money(week.nextWeekStartsAt)}` : '';
+        return `${money(week.over)} OVER this week's ${money(week.allowance)} allowance${next}`;
+    }
+    if (week.status === 'nothing_left') return `nothing left of this week's ${money(week.allowance)} allowance`;
+    const tail = week.daysLeft > 1
+        ? `, about ${money(week.averagePerDay)} a day until ${until}`
+        : `, and today is the last day ${week.ends === 'payday' ? 'before payday' : 'of the week'}`;
+    return `${money(week.left)} left of this week's ${money(week.allowance)} allowance${tail}`;
+}
+
+/**
+ * The week the home hero headlines, as the Atlas model payload carries it (lib/gemini_v2.ts).
+ * Amounts are formatted like every other money field; `status` says in words whether anything
+ * is left, so the model never has to infer "over" from a number. Left OUT when unknown
+ * (null / no allowance), never a fake £0.
+ */
+export function weeklyPayload(week: WeeklyAiFigures | null | undefined, currencySymbol: string, decimals: number): Record<string, unknown> {
+    if (!week) return {};
+    const money = (n: number) => `${currencySymbol}${Math.max(0, n).toFixed(decimals)}`;
+    return {
+        safe_to_spend_week: {
+            left: money(week.left),
+            of: money(week.allowance),
+            spent: money(week.spent),
+            status: week.status,
+            days_left: week.daysLeft,
+            ends: week.ends === 'payday' ? 'payday' : 'Sunday',
+            ...(week.status === 'left' && week.daysLeft > 1 ? { average_per_day: money(week.averagePerDay) } : {}),
+            ...(week.status === 'over' ? { over_by: money(week.over) } : {}),
+            ...(week.status === 'over' && week.nextWeekStartsAt != null ? { next_week_starts_at: money(week.nextWeekStartsAt) } : {}),
+        },
+    };
+}

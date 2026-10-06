@@ -110,8 +110,8 @@ export const MANUAL_ACTION_DIRECTIONS: Readonly<Record<string, string>> = {
     delete_transaction: 'open Recent Activity on the Dashboard, tap the transaction, then tap Delete',
     edit_transaction: 'open Recent Activity on the Dashboard, tap the transaction, then edit it',
     pot_top_up: 'open that pot from the Dashboard and add money to it there',
-    plan_day: 'tap the safe-to-spend number on the Dashboard, open Why this number, then tap Plan a bigger day',
-    plan_day_update: 'update Stash to the latest version, then tap the safe-to-spend number on the Dashboard, open Why this number and tap Plan a bigger day',
+    plan_day: 'tap the line under the safe-to-spend number on the Dashboard, open Why this number, then tap Plan a bigger day',
+    plan_day_update: 'update Stash to the latest version, then tap the line under the safe-to-spend number on the Dashboard, open Why this number and tap Plan a bigger day',
     // A plan is worked out against the days left until payday: with no payday set there is nothing to plan against.
     plan_day_unavailable: 'set a payday first, because a plan is worked out against the days left until it',
 };

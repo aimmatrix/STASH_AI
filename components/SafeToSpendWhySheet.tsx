@@ -18,6 +18,7 @@ import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 import { fillPlanTokens, planDayLabel } from '../lib/planCopy';
 import { requestPlanDaySheet } from '../lib/planDaySheetEvents';
 import { displayBreakdown, type BreakdownPlanRow, type SafeToSpendBreakdown } from '../lib/safeToSpendBreakdown';
+import type { WeeklySafeToSpend } from '../lib/weeklySafeToSpend';
 import { Pressable } from './Pressable';
 import { ScreenOverlay } from './ScreenOverlay';
 import { Text } from './Text';
@@ -41,6 +42,9 @@ interface Props {
     /** Plans can be made for this user (a payday, no runway, a daily number): shows the
      *  quiet "Plan a bigger day" link. Omit/false hides it. */
     plansSupported?: boolean;
+    /** The hero headlines the week: shown first (allowance, spent, left, the daily average),
+     *  with the daily breakdown below it as "how today's amount adds up". */
+    weekly?: WeeklySafeToSpend | null;
 }
 
 /** A row label in the user's language, with a single goal's name filled in. */
@@ -59,7 +63,7 @@ function planRowLabel(plan: BreakdownPlanRow): string {
     });
 }
 
-export function SafeToSpendWhySheet({ visible, onClose, breakdown, currencyCode, plansSupported = false }: Props) {
+export function SafeToSpendWhySheet({ visible, onClose, breakdown, currencyCode, plansSupported = false, weekly = null }: Props) {
     const cc = currencyCode as CurrencyCode;
     // At the largest accessibility text sizes a label and its amount can't share a line (the label
     // was squeezed to a few letters per line), so each row stacks: label above amount. And the
@@ -75,6 +79,13 @@ export function SafeToSpendWhySheet({ visible, onClose, breakdown, currencyCode,
     const signedPerDay = (n: number) => translateUiString('{amount}/day').replace(
         '{amount}', formatIsolatedAmount('', `${n > 0 ? '+' : ''}${formatMoney(n, cc)}`));
     const plan = shown?.plan && breakdown?.basis !== 'stretch' ? shown.plan : null;
+    // The week block: three rows that add up, then the average a day it works out to.
+    const week = weekly && !weekly.noAllowance ? weekly : null;
+    const weekAverage = week && week.left > 0
+        ? (week.daysLeft <= 1 ? null : (week.endsAtPayday
+            ? translateUiString('About {amount} a day until payday')
+            : translateUiString('About {amount} a day until Sunday')).replace('{amount}', money(week.perDay)))
+        : null;
 
     // The sheet renders nothing without a breakdown. If the data disappears while
     // it is open (a stale/logged-out snapshot, a runway taking over), ask the
@@ -115,7 +126,26 @@ export function SafeToSpendWhySheet({ visible, onClose, breakdown, currencyCode,
                             </Text>
                         ) : null}
 
-                        <View style={styles.rows}>
+                        {week ? (
+                            <View style={styles.rows} testID="sts-why-week">
+                                <View style={rowStyle}>
+                                    <Text style={styles.rowLabel}>Allowance this week</Text>
+                                    <Text translate={false} style={styles.rowAmount}>{money(week.total)}</Text>
+                                </View>
+                                <View style={rowStyle}>
+                                    <Text style={styles.rowLabel}>Spent so far</Text>
+                                    <Text translate={false} style={styles.rowAmount}>{money(-week.spent)}</Text>
+                                </View>
+                                <View style={[rowStyle, styles.rowTop]}>
+                                    <Text style={styles.rowLabel}>Left this week</Text>
+                                    <Text translate={false} style={styles.rowAmountStrong}>{money(week.left)}</Text>
+                                </View>
+                                {weekAverage ? <Text translate={false} style={styles.weekAverage}>{weekAverage}</Text> : null}
+                                <Text style={styles.sectionHeading}>How today's amount adds up</Text>
+                            </View>
+                        ) : null}
+
+                        <View style={week ? styles.rowsAfterWeek : styles.rows}>
                             {(shown?.rows ?? []).map(row => (
                                 <View key={row.key} style={rowStyle}>
                                     <Text translate={false} style={styles.rowLabel} numberOfLines={3}>
@@ -223,6 +253,9 @@ const styles = StyleSheet.create({
     note: { color: COLORS.sky, fontSize: 13, fontFamily: 'Inter_500Medium', marginTop: 6 },
     noteWarn: { color: COLORS.amber, fontSize: 13, fontFamily: 'Inter_500Medium', marginTop: 6 },
     rows: { marginTop: 16 },
+    rowsAfterWeek: { marginTop: 0 },
+    weekAverage: { color: COLORS.muted, fontSize: 13, fontFamily: 'Inter_500Medium', marginTop: 6 },
+    sectionHeading: { color: COLORS.text, fontSize: 15, fontFamily: 'Inter_700Bold', marginTop: 22, marginBottom: 4 },
     row: {
         flexDirection: 'row',
         alignItems: 'center',

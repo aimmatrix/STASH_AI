@@ -6,6 +6,7 @@ import { isCountableSpend } from './transactionFilters';
 import type { OfflineTransaction } from './offlineQueue';
 import { txnExternalIdForLocalId } from './txnIdempotency';
 import { MAIN_ACCOUNT_PAGE_ID } from './accountPagerPages';
+import { addWeeklySpend, type WeeklySafeToSpend } from './weeklySafeToSpend';
 
 /** Minimal transaction shape used for fingerprint dedup. */
 export interface OfflineOverlayServerTxn {
@@ -42,6 +43,8 @@ export interface OfflineOverlayableDashboard {
         spreadDays?: number;
     }[];
     dailyAllowance?: number;
+    /** The hero's weekly figure: an offline expense drains it like it drains the day. */
+    weekly?: WeeklySafeToSpend;
     walletBalance: number;
     totalBalance: number;
     recentTransactions: {
@@ -225,6 +228,7 @@ export function applyOfflineQueueOverlay<T extends OfflineOverlayableDashboard>(
             ? { safeToSpendDisplayTotal: safeToSpend }
             : {}),
         ...(safeToSpendPages ? { safeToSpendPages } : {}),
+        ...(data.weekly ? { weekly: addWeeklySpend(data.weekly, todayDelta) } : {}),
         // dailyAllowance is the full day pot; leave unchanged when we only
         // increase todaySpending (ring math: allowance − today = safe).
         walletBalance: (data.walletBalance || 0) + walletDelta,

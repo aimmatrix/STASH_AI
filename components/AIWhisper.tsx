@@ -25,6 +25,7 @@ import {
 import { scrubAtlasReply } from '../lib/api/geminiWrapper';
 import { requestBudgetModalOpen } from '../lib/dashboardEvents';
 import { requestQuickExpenseOpen } from '../lib/quickExpenseEvents';
+import type { WeeklyAiFigures } from '../lib/weeklySafeToSpend';
 import { setQuickExpensePrefill } from '../lib/quickExpensePrefill';
 import { ReplyFeedback } from './chat/ReplyFeedback';
 import { ensureStashProSync, getSubscriptionStatus } from '../lib/subscription';
@@ -34,6 +35,8 @@ import { translateUiString } from '../lib/i18n/translationStore';
 
 interface BudgetInsightCardProps {
     safeToSpend: number;
+    /** The week the home hero headlines (lib/weeklySafeToSpend.ts); omitted with a runway hero. */
+    weekly?: WeeklyAiFigures | null;
     totalLocked: number;
     recentTransactions: { description: string; amount: number }[];
     currencySymbol: string;
@@ -144,6 +147,7 @@ export interface AIWhisperRef {
 
 export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardProps>(function AIWhisper({
     safeToSpend,
+    weekly = null,
     totalLocked,
     recentTransactions,
     currencySymbol,
@@ -185,12 +189,12 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
     // fetchInsight needs is therefore read through this ref, refreshed on
     // every render.
     const latestRef = useRef({
-        safeToSpend, totalLocked, recentTransactions, currencySymbol,
+        safeToSpend, weekly, totalLocked, recentTransactions, currencySymbol,
         currencyCode, monthlyBudget, weeklySpending, categoryBudgets, goals,
         userId, language, insight, inFirstDays,
     });
     latestRef.current = {
-        safeToSpend, totalLocked, recentTransactions, currencySymbol,
+        safeToSpend, weekly, totalLocked, recentTransactions, currencySymbol,
         currencyCode, monthlyBudget, weeklySpending, categoryBudgets, goals,
         userId, language, insight, inFirstDays,
     };
@@ -375,7 +379,7 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
         // Read the freshest props/state — this function may itself be a stale
         // closure (see latestRef above), so nothing below reads component scope.
         const {
-            safeToSpend, totalLocked, recentTransactions, currencySymbol,
+            safeToSpend, weekly, totalLocked, recentTransactions, currencySymbol,
             currencyCode, monthlyBudget, weeklySpending, categoryBudgets, goals,
             userId, language, insight: currentInsight, inFirstDays: quietFirstDays,
         } = latestRef.current;
@@ -538,6 +542,7 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
                 weeklySpending,
                 weekProgress,
                 safeToSpend,
+                weekly,
                 totalLocked,
                 dayOfWeek,
                 categoryBreakdown,

@@ -48,6 +48,7 @@ import { manualWalletFromProfile } from '../lib/wallet';
 import { accountPageFigure, accountPageStandsAlone, disambiguateAccountLabels, MAIN_ACCOUNT_PAGE_ID, totalPageNaming, widgetAccountPages, withMainAccountPage } from '../lib/accountPagerPages';
 import { getWalletDisplayName, loadWalletName } from '../lib/walletName';
 import { useInstanceTopic } from '../lib/realtimeTopic';
+import type { WeeklySafeToSpend } from '../lib/weeklySafeToSpend';
 
 export interface DashboardData {
     monthlyIncome: number;
@@ -124,6 +125,10 @@ export interface DashboardData {
      *  tomorrow starts a new pay cycle) — the overspent-day hero note reads
      *  this. Straight passthrough from deriveSafeToSpend. */
     projectedTomorrowAllowance?: number | null;
+    /** The same allowance over the rest of the calendar week — the hero's headline
+     *  (lib/weeklySafeToSpend.ts). Absent on snapshots cached before it existed:
+     *  the hero then falls back to the daily figure. */
+    weekly?: WeeklySafeToSpend;
     /** Derived credit utilization — dashboard chip uses when limits exist */
     creditSummary?: CreditSummary;
     // Irregular-income mode (freelancers / students with no estimate)
@@ -1176,6 +1181,7 @@ export function useDashboardData() {
                 safeToSpend,
                 dailyAllowance,
                 projectedTomorrowAllowance: sts.projectedTomorrowAllowance,
+                weekly: sts.weekly,
                 isStretchMode,
                 currencyCode,
                 // The widget lists upcoming bills: never a finished BNPL plan.
@@ -1440,6 +1446,7 @@ export function useDashboardData() {
                 allowanceDetail,
                 payCycleDaysRemaining: daysRemaining,
                 projectedTomorrowAllowance: sts.projectedTomorrowAllowance,
+                weekly: sts.weekly,
                 isStretchMode,
                 stretchHorizonDays,
                 incomeCadenceLabel: formatIncomeCadenceLine({

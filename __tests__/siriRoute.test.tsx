@@ -103,6 +103,24 @@ it('speaks the remaining balance, not the original allowance', async () => {
     await act(async () => {});
     expect(mockComplete).toHaveBeenCalledWith(mockRequest.id, 'You have 12.50 British pounds left in your daily safe to spend today.');
 });
+it('speaks the week (and its daily average) when the dashboard has a weekly figure', async () => {
+    mockDashboard.data.weekly = {
+        left: 160, spent: 50, total: 210, progress: 160 / 210, daysLeft: 4, endsAtPayday: false,
+        perDay: 40, nextWeek: null, noAllowance: false, poolLeft: 670, cycleDaysAfter: 17,
+    };
+    render(<SiriActionRoute />); await act(async () => {});
+    expect(mockComplete).toHaveBeenCalledWith(mockRequest.id,
+        'You have 160.00 British pounds left to spend this week, about 40.00 British pounds a day until Sunday.');
+});
+it('an active runway is per day, so it keeps the daily sentence even with a weekly figure around', async () => {
+    mockDashboard.data.weekly = {
+        left: 160, spent: 50, total: 210, progress: 160 / 210, daysLeft: 4, endsAtPayday: false,
+        perDay: 40, nextWeek: null, noAllowance: false, poolLeft: 670, cycleDaysAfter: 17,
+    };
+    mockRunway.mockResolvedValue({ todaySafeToSpend: 7.125, currency: 'OMR', isExpired: false, daysLeft: 3 });
+    render(<SiriActionRoute />); await act(async () => {});
+    expect(mockComplete.mock.calls[0][1]).toBe('You have 7.125 Omani rials left in your daily safe to spend today.');
+});
 it('uses the active runway figure and currency', async () => {
     mockRunway.mockResolvedValue({ todaySafeToSpend: 7.125, currency: 'OMR', isExpired: false, daysLeft: 3 });
     render(<SiriActionRoute />); await act(async () => {});

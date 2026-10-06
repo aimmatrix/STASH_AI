@@ -279,6 +279,8 @@ export function ExportModal({ visible, onClose, currencySymbol }: ExportModalPro
                 totalLiquidity,
                 netPosition: inflows - outflows,
                 dailySafeToSpend,
+                // The hero headlines the week (a Runway hero is still per day): print what it prints.
+                ...(heroFigure.source === 'budget' ? { weeklySafeToSpend: sts.weekly.left } : {}),
                 daysUntilPayday: isStretch ? null : payCycle.daysRemaining,
                 stretchHorizonDays: isStretch ? horizon : null,
                 cycleProgress,

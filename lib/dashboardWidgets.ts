@@ -169,7 +169,7 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
     // the deleted overspend alert, and charging for the fix to a bad target
     // would keep free users in the guilt loop the alert created.
     title: 'Plan reality check',
-    description: 'An offer to adjust your daily plan when it keeps missing real life.',
+    description: 'An offer to adjust your plan when it keeps missing real life.',
     icon: SlidersHorizontal,
     defaultHidden: false,
   },

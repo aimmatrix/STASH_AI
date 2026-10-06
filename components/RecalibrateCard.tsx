@@ -19,6 +19,7 @@ import { Text } from './Text';
 import { formatMoneyAnyCurrency } from '../constants/Currencies';
 import { formatIsolatedAmount } from '../lib/currencyBidi';
 import { translateUiString } from '../lib/i18n/translationStore';
+import { WEEK_LENGTH_DAYS } from '../lib/weeklySafeToSpend';
 
 interface Props {
     overDayCount: number;
@@ -42,12 +43,14 @@ export const RecalibrateCard = React.memo(function RecalibrateCard({
 }: Props) {
     // Isolate the formatted amounts so RTL prose can't reorder the digits
     // (Arabic currency bidi gotcha) — same idiom as AtlasCheckinCard.
-    const plan = formatIsolatedAmount('', formatMoneyAnyCurrency(dailyAllowance, currencyCode));
-    const actual = formatIsolatedAmount('', formatMoneyAnyCurrency(avgDailySpent, currencyCode));
+    // The hero headlines the week, so the plan and the reality are told per week (the chain
+    // that triggers the card is still counted in days over: "that's {count} days in a row").
+    const plan = formatIsolatedAmount('', formatMoneyAnyCurrency(dailyAllowance * WEEK_LENGTH_DAYS, currencyCode));
+    const actual = formatIsolatedAmount('', formatMoneyAnyCurrency(avgDailySpent * WEEK_LENGTH_DAYS, currencyCode));
 
     // Placeholders are substituted AFTER translateUiString so the template
     // still exact-matches the translation table (notificationService idiom).
-    const headline = translateUiString('Your plan says {plan}/day. Reality says {actual}.')
+    const headline = translateUiString('Your plan says {plan}/week. Reality says {actual}.')
         .replace('{plan}', plan)
         .replace('{actual}', actual);
 
