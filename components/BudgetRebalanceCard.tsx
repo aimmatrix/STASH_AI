@@ -9,6 +9,7 @@
 // users or when no rebalance is warranted.
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import type { StyleProp, ViewStyle } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { Scale } from 'lucide-react-native';
 import { QuietRow } from './dashboard/QuietCard';
@@ -42,6 +43,8 @@ interface Props {
     goals: GoalLite[];
     currencySymbol: string;
     onApply: (proposedLimits: Record<string, number>, rationale: string) => void;
+    /** Lets a group of cards own the spacing between them. */
+    style?: StyleProp<ViewStyle>;
 }
 
 /** Changes the editor will show: it fills whole amounts, so a pennies-only
@@ -50,7 +53,7 @@ function visibleChangeCount(p: RestructureProposal): number {
     return p.proposals.filter((c) => Math.round(c.proposed) !== Math.round(c.current)).length;
 }
 
-export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ currentBudgets, monthlyIncome, goals, currencySymbol, onApply }: Props) {
+export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ currentBudgets, monthlyIncome, goals, currencySymbol, onApply, style }: Props) {
     const { user } = useAuth();
     const { currencyCode } = useCurrency();
     const { viewerIsPro } = useProStatus();
@@ -227,6 +230,7 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
             // more than comes in must not look like a routine tidy-up.
             detail={proposal.overIncome ? translateUiString('Your costs are more than your income.') : null}
             onPress={handleApply}
+            style={style}
             testID="budget-rebalance-row"
         />
     );

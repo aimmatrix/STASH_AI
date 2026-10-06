@@ -124,6 +124,10 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
     title: 'Daily insight',
     description: 'Your AI-generated daily money tip based on recent spending.',
     icon: Sparkles,
+    // Pinned: drawn right under the accounts, the second thing on the screen
+    // after what you can spend and what you have. Not part of the order; the
+    // user can still hide it.
+    pinnedSection: true,
     defaultHidden: false,
   },
   {
@@ -341,6 +345,27 @@ export const PINNED_WIDGET_IDS: DashboardWidgetId[] = DASHBOARD_WIDGETS
 export const DEFAULT_WIDGET_ORDER: DashboardWidgetId[] = DASHBOARD_WIDGETS
   .filter((w) => isLiveWidget(w) && w.pinnedSection !== true)
   .map((w) => w.id);
+
+/**
+ * The head of the home stack, in this order, for everyone: the top goal, then
+ * Shopping lists. Budget rebalance is an automatic card, not part of the order;
+ * the dashboard draws it between the two so the three read as one group. (The
+ * daily insight is pinned above all of this, under the accounts.)
+ *
+ * The position is fixed where the dashboard DRAWS the stack and when the editor
+ * saves a drag or a move, so nothing can pull the group apart. A saved layout is
+ * never rewritten behind the user's back (see lib/dashboardLayout.resolveOrder);
+ * it is simply drawn with this head first. Hiding a card is still the user's
+ * call; only its place is not.
+ */
+export const HOME_STACK_LEAD: DashboardWidgetId[] = ['topGoal', 'shoppingLists'];
+
+/** Puts the goal group first, in its fixed order; the rest keep their order. */
+export function arrangeHomeStack(order: DashboardWidgetId[]): DashboardWidgetId[] {
+  const lead = HOME_STACK_LEAD.filter((id) => order.includes(id));
+  const leadSet = new Set(lead);
+  return [...lead, ...order.filter((id) => !leadSet.has(id))];
+}
 
 /** Every registered id — ordered stack + pinned. Used to validate stored ids. */
 export const ALL_WIDGET_IDS: DashboardWidgetId[] = DASHBOARD_WIDGETS

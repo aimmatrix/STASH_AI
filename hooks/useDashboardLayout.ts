@@ -15,7 +15,7 @@ import {
   saveRemoteLayout,
   shouldSuggestModeLayout,
 } from '../lib/dashboardLayout';
-import { ALL_WIDGET_IDS, type DashboardWidgetId } from '../lib/dashboardWidgets';
+import { ALL_WIDGET_IDS, arrangeHomeStack, type DashboardWidgetId } from '../lib/dashboardWidgets';
 import { effectiveIncomeMode, type IncomeMode } from '../lib/incomeMode';
 import { Analytics } from '../lib/analytics';
 
@@ -279,8 +279,11 @@ export function useDashboardLayout(
         if (idx === -1) return prev;
         const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
         if (targetIdx < 0 || targetIdx >= prev.length) return prev;
-        const next = [...prev];
-        [next[idx], next[targetIdx]] = [next[targetIdx], next[idx]];
+        const swapped = [...prev];
+        [swapped[idx], swapped[targetIdx]] = [swapped[targetIdx], swapped[idx]];
+        // The insight, goal and Shopping lists keep their place at the top.
+        const next = arrangeHomeStack(swapped);
+        if (next.every((i, n) => i === prev[n])) return prev;
         Analytics.dashboardLayoutChanged({ action: direction === 'up' ? 'move_up' : 'move_down' });
         persist(next, hiddenArr);
         return next;
@@ -294,7 +297,8 @@ export function useDashboardLayout(
       setOrder((prev) => {
         if (!prev.includes(id)) return prev;
         if (prev[0] === id) return prev;
-        const next = [id, ...prev.filter((i) => i !== id)];
+        const next = arrangeHomeStack([id, ...prev.filter((i) => i !== id)]);
+        if (next.every((i, n) => i === prev[n])) return prev;
         Analytics.dashboardLayoutChanged({ action: 'pin' });
         persist(next, hiddenArr);
         return next;
@@ -304,13 +308,15 @@ export function useDashboardLayout(
   );
 
   const setOrderList = useCallback(
-    (next: DashboardWidgetId[]) => {
+    (dragged: DashboardWidgetId[]) => {
       setOrder((prev) => {
         // Only accept a true permutation — guards against a stale/corrupt drag
         // order dropping or duplicating widgets. Same length AND same set.
-        if (next.length !== prev.length) return prev;
+        if (dragged.length !== prev.length) return prev;
         const prevSet = new Set(prev);
-        if (!next.every((id) => prevSet.has(id))) return prev;
+        if (!dragged.every((id) => prevSet.has(id))) return prev;
+        // A drag can't move the insight, goal or Shopping lists off the top.
+        const next = arrangeHomeStack(dragged);
         // No-op if unchanged (avoids a needless persist + analytics event).
         if (next.every((id, i) => id === prev[i])) return prev;
         Analytics.dashboardLayoutChanged({ action: 'reorder' });
