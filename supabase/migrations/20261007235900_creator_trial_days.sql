@@ -1,5 +1,5 @@
 -- Creator renewing trials with a custom length (first use: QUIET = 7 days, card-backed).
--- NOT APPLIED. Apply by NAME through MCP apply_migration (name: creator_trial_days),
+-- APPLIED to inilmwnucqhxdnznlidt on 2026-10-07 (live version 20261007231236) as migration "creator_trial_days", via MCP apply_migration by NAME,
 -- never `supabase db push`. It is backward compatible with every client already
 -- in the field: an old build ignores the new trial_days field.
 --
