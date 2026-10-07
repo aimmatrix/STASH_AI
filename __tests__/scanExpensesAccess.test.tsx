@@ -83,11 +83,12 @@ jest.mock('../lib/analytics', () => ({ Analytics: { proGateViewed: jest.fn() } }
 jest.mock('../lib/accountOptions', () => ({ fetchBankAccountOptions: jest.fn(async () => []), accountDisplayLabel: (a: { name: string }) => a.name }));
 jest.mock('../lib/walletName', () => ({ getWalletDisplayName: () => 'Wallet', useWalletDisplayName: () => null }));
 jest.mock('../lib/scanSubscriptionActions', () => ({ fetchReconcileSubscriptions: jest.fn(async () => []) }));
+jest.mock('../lib/balanceCheckInSave', () => ({ PendingSpendsError: class extends Error {}, saveBalanceCheckIn: jest.fn() }));
 jest.mock('../lib/scanTransactions', () => ({
     MAX_SCAN_SCREENSHOTS: 5,
     pickTransactionScreenshots: () => mockPick(),
     readCapturedScreenshots: jest.fn(async () => []),
-    scanTransactionScreenshots: (...args: unknown[]) => mockScan(...args),
+    scanTransactionScreenshotsWithBalance: async (...args: unknown[]) => ({ rows: await mockScan(...args), balance: null }),
     applyScannedTransactions: (...args: unknown[]) => mockApply(...args),
     deletePickerCacheCopies: (uris: readonly unknown[]) => mockDeleteCopies(uris),
 }));

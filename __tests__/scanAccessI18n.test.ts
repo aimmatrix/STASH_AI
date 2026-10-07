@@ -72,7 +72,8 @@ describe('source strings match what the UI renders', () => {
 describe('the scanner done step says what its exit does', () => {
     it('renders "Close", not "Done"', () => {
         const scanner = source('app/scan-expenses.tsx');
-        expect(scanner).toContain('<Text style={styles.primaryBtnText}>Close</Text>');
+        // Primary normally; quiet while the "Match my bank" card holds the one primary button.
+        expect(scanner).toMatch(/<Text style=\{[^\n]*(primaryBtnText|secondaryBtnText)[^\n]*\}>Close<\/Text>/);
         expect(scanner).not.toMatch(/>\s*Done\s*</);
     });
 

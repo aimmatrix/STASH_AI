@@ -88,6 +88,7 @@ const row = (over: Partial<ScannedTransaction> = {}): ScannedTransaction => ({
     confidence: 0.9,
     duplicate: false,
     duplicateReason: null,
+    similarTo: null,
     isSubscription: false,
     suggestedCycle: null,
     ...over,
