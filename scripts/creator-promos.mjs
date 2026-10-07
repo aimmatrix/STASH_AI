@@ -16,18 +16,27 @@ const { values: flags, positionals } = parseArgs({ allowPositionals: true, optio
   'apple-code': { type: 'string' }, 'apple-offer': { type: 'string' }, 'apple-product': { type: 'string' },
   'apple-trial-verified': { type: 'boolean' }, 'no-renew-verified': { type: 'boolean' }, gift: { type: 'boolean' },
   'play-product': { type: 'string' }, 'play-option': { type: 'string' }, 'play-offer': { type: 'string' },
-  'play-trial-verified': { type: 'boolean' }, 'gift-days': { type: 'string' },
+  'play-trial-verified': { type: 'boolean' }, 'gift-days': { type: 'string' }, 'trial-days': { type: 'string' },
   creator: { type: 'string' }, 'offer-ref': { type: 'string' },
   activate: { type: 'boolean' }, apply: { type: 'boolean' }, help: { type: 'boolean' },
 } });
 const command = positionals[0];
-const help = `Creator promo operations (dry run unless --apply). Every offer is ONE MONTH of Pro.
+// Day-based store trials the app can word and Apple offers. 14 is left out on purpose:
+// the Arabic plural needs different wording above ten.
+const TRIAL_DAYS_ALLOWED = [3, 7];
+const help = `Creator promo operations (dry run unless --apply). An offer is ONE MONTH of Pro unless it sets its own length.
 
 Renewing trial (default; store-billed, renews at the store price unless cancelled):
   issue --name "JSMCC" --code JSMCC --contact "@jsmcc" \\
     --apple-code JSMCC --apple-offer CREATOR1M --apple-product stash_ai_pro_monthly --apple-trial-verified \\
     --play-product stash_ai_pro_monthly --play-option creator-trial --play-offer creator-1m --play-trial-verified \\
     --starts-at 2026-10-01T00:00:00Z --limit 1000 --expires 2026-12-31T00:00:00Z --activate --apply
+
+Renewing trial with its own length (iPhone only; the card-backed 7-day kind, e.g. QUIET):
+  issue --name "Quiet" --code QUIET --trial-days 7 \\
+    --apple-code QUIET --apple-offer "QUIET 7 day free trial" --apple-product stash_ai_pro_monthly --apple-trial-verified --apply
+    (--trial-days is 3 or 7 and needs a FREE offer of that length that an operator redeemed and saw as
+     "7 days free, then <price>"; it cannot be combined with Play, and a created code stays a draft until --activate)
 
 Gift (no store billing, ends automatically, never charges):
   issue --name "Maya" --code MAYA --mode gift --gift --activate --apply
@@ -109,7 +118,15 @@ function issueOptions() {
     play_product_id: flags['play-product'], play_option_id: flags['play-option'], play_offer_id: flags['play-offer'],
     play_trial_verified: !!flags['play-trial-verified'],
     gift_days: flags['gift-days'] === undefined ? undefined : Number(flags['gift-days']),
+    trial_days: flags['trial-days'] === undefined ? undefined : Number(flags['trial-days']),
   };
+  if (options.trial_days !== undefined) {
+    if (mode !== 'trial') throw new Error('--trial-days only applies to a renewing trial (leave off --mode gift).');
+    if (!TRIAL_DAYS_ALLOWED.includes(options.trial_days)) throw new Error(`--trial-days must be ${TRIAL_DAYS_ALLOWED.join(' or ')} (leave it off for one month).`);
+    // The app only knows how to start a one-month Play phase, so a day-based code would strand Android redeemers as pending.
+    if (options.play_product_id || options.play_option_id || options.play_offer_id || options.play_trial_verified) throw new Error('--trial-days is iPhone only; remove the --play-* flags.');
+    if (!options.apple_trial_verified) throw new Error('--trial-days needs --apple-trial-verified: an operator must have redeemed the free offer and seen the days and the renewal price.');
+  }
   if (options.gift_days !== undefined) {
     if (mode !== 'gift') throw new Error('--gift-days only applies to --mode gift.');
     if (!Number.isInteger(options.gift_days) || options.gift_days < 2 || options.gift_days > 366) throw new Error('--gift-days must be 2–366 (leave it off for one month).');
@@ -132,8 +149,9 @@ function issueOptions() {
 }
 
 function handoff(code, mode, options, status) {
+  const length = options.trial_days ? `${options.trial_days} days` : 'one month';
   const terms = mode === 'trial'
-    ? 'Eligible new users get one month of Stash Pro free. It renews at the price shown in their store unless they cancel before the month ends.'
+    ? `Eligible new users get ${length} of Stash Pro free. It renews at the price shown in their store unless they cancel before the ${options.trial_days ? 'trial' : 'month'} ends.`
     : 'Eligible new users get one month of Stash Pro free, with no automatic charge.';
   // Only promise the platforms this code can actually serve. A trial verified on
   // one store only, or a gift with no Apple offer, would otherwise hand the
@@ -168,7 +186,9 @@ function handoff(code, mode, options, status) {
   // code's own date.
   const when = mode === 'gift'
     ? `It can be entered now, and the free month starts on ${starts}.`
-    : `It becomes available on ${starts}, after the current all-Pro promotion ends.`;
+    : (Date.parse(options.starts_at) <= Date.now()
+      ? 'It can be entered now.'
+      : `It becomes available on ${starts}, after the current all-Pro promotion ends.`);
   // Eligibility is not a footnote: the code is only open to accounts in their
   // first 30 days, so a creator who tells a long-standing follower to use it
   // sends them to a flat refusal. Say it in the copy the creator actually posts.
