@@ -416,8 +416,37 @@ test('once the month is running the card goes back to the plain end date', async
 });
 test('before the server answers, the card promises neither a gift nor a subscription', () => {
   const ui = render(<CreatorPromoCard code="" onChangeCode={jest.fn()} userId={null} />);
-  expect(ui.getByText('One month of Stash Pro, free. Enter the code your creator gave you.')).toBeTruthy();
+  expect(ui.getByText('Free Stash Pro from your creator. Enter the code they gave you.')).toBeTruthy();
   // This is what every JSMCC redeemer used to read first: a renewal price and a
   // subscription that a gift never has.
   expect(ui.queryByText(/eligible subscription/)).toBeNull();
+});
+
+describe('gift length wording', () => {
+  test('a 7-day gift says 7 days, never a month', async () => {
+    mockGet.mockResolvedValue({ status:'confirmed', code:'HAMZIZI', creator:'Hamzizi', offer_mode:'gift', gift_days:7,
+      starts_at:'2026-10-07T00:00:00Z', pro_until:'2099-10-14T00:00:00Z' });
+    const ui = render(<CreatorPromoCard code="" onChangeCode={jest.fn()} userId="user1" />);
+    await waitFor(() => expect(ui.getByText('Your creator offer is confirmed')).toBeTruthy());
+    expect(ui.getByText('7 days of Stash Pro, free. This gift ends automatically with no charge.')).toBeTruthy();
+    expect(ui.getByText('Offer access ends October 14, 2099.')).toBeTruthy();
+    expect(ui.queryByText(/month/i)).toBeNull();
+  });
+
+  test('JSMCC stays one month', async () => {
+    mockGet.mockResolvedValue({ status:'confirmed', code:'JSMCC', creator:'JSMCC', offer_mode:'gift', gift_days:null,
+      starts_at:'2026-10-01T00:00:00Z', pro_until:'2099-11-01T00:00:00Z' });
+    const ui = render(<CreatorPromoCard code="" onChangeCode={jest.fn()} userId="user1" />);
+    await waitFor(() => expect(ui.getByText('Your creator offer is confirmed')).toBeTruthy());
+    expect(ui.getByText('Offer access ends November 1, 2099.')).toBeTruthy();
+    expect(ui.getByText('One month of Stash Pro, free. This gift ends automatically with no charge.')).toBeTruthy();
+    expect(ui.queryByText(/\bdays\b/)).toBeNull();
+  });
+
+  test('before a code is typed the card promises no length', async () => {
+    mockGet.mockResolvedValue({ status:'none' });
+    const ui = render(<CreatorPromoCard code="" onChangeCode={jest.fn()} userId="user1" />);
+    await waitFor(() => expect(ui.getByText('Free Stash Pro from your creator. Enter the code they gave you.')).toBeTruthy());
+    expect(ui.queryByText(/month/i)).toBeNull();
+  });
 });
