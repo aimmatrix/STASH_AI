@@ -39,7 +39,7 @@ describe('the tour waits for every other launch surface', () => {
     it.each([
         'tourVisible', 'whatsNewVisible', 'recapVisible', 'pmfVisible', 'paywallVisible', 'notifPromptVisible',
         'subToastVisible', 'subModalVisible', 'billedModalVisible', 'firstRunHeroVisible', 'roastPromptVisible',
-        'bankNamePromptVisible', 'giveawayCardVisible', 'coachPromptVisible', 'planDateSheetVisible',
+        'bankNamePromptVisible', 'giveawayCardVisible', 'coachPromptVisible', 'planDateSheetVisible', 'scanGiftVisible',
         // The notification pre-prompt has been judged eligible and is waiting: it goes first.
         'notifPromptPending',
     ] as const)('defers while %s', (flag) => {

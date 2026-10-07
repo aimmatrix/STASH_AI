@@ -531,6 +531,13 @@ export const Analytics = {
   }) => track('atlas_reply_received', props),
   atlasLimitReached: () => track('atlas_limit_reached'),
 
+  // ── Free scan gift popup (2026-10-07) ──────────────────────────────────────
+  // The one-time Home popup telling a free account it has 1 free scan. Funnel:
+  // shown → used (opened the scanner) | dismissed.
+  scanGiftShown: () => track('scan_gift_shown'),
+  scanGiftUsed: () => track('scan_gift_used'),
+  scanGiftDismissed: () => track('scan_gift_dismissed'),
+
   // ── "Roast Me" (2026-08-08) ────────────────────────────────────────────────
   // The shareable Atlas moment: a brutally funny read of the user's real
   // spending, offered once from the dashboard and re-runnable from chat. The
