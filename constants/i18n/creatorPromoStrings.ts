@@ -20,10 +20,11 @@ export const CREATOR_PROMO_UI_STRINGS = [
   'Your free month is saved',
   'Your free month starts {date} and ends {ends}.',
   'Everything in Stash is free right now, so your month is saved for later.',
-  'One month of Stash Pro, free. Enter the code your creator gave you.',
+  'Free Stash Pro from your creator. Enter the code they gave you.',
   'Have a creator code?',
   'Get one month of Stash Pro free with an eligible subscription. Review the renewal price before starting your trial.',
   'One month of Stash Pro, free. This gift ends automatically with no charge.',
+  '{days} days of Stash Pro, free. This gift ends automatically with no charge.',
   'From {creator} · {code}',
   'Your free month ends {date}.',
   'Your free month ended {date}.',
@@ -125,12 +126,14 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Your free month is saved': 'تم حفظ شهرك المجاني',
     'Your free month starts {date} and ends {ends}.': 'يبدأ شهرك المجاني في {date} وينتهي في {ends}.',
     'Everything in Stash is free right now, so your month is saved for later.': 'كل شيء في Stash مجاني حاليًا، لذا احتفظنا بشهرك لوقت لاحق.',
-    'One month of Stash Pro, free. Enter the code your creator gave you.': 'شهر واحد من Stash Pro، مجانًا. أدخل الرمز الذي أعطاك إياه منشئ المحتوى.',
+    'Free Stash Pro from your creator. Enter the code they gave you.': 'احصل على Stash Pro مجانًا من منشئ المحتوى. أدخل الرمز الذي أعطاك إياه.',
     'Have a creator code?': 'هل لديك رمز منشئ محتوى؟',
     'Get one month of Stash Pro free with an eligible subscription. Review the renewal price before starting your trial.':
       'احصل على شهر واحد مجانًا من Stash Pro مع اشتراك مؤهل. راجع سعر التجديد قبل بدء الفترة التجريبية.',
     'One month of Stash Pro, free. This gift ends automatically with no charge.':
       'شهر واحد من Stash Pro، مجانًا. تنتهي هذه الهدية تلقائيًا دون أي رسوم.',
+    '{days} days of Stash Pro, free. This gift ends automatically with no charge.':
+      '{days} أيام من Stash Pro، مجانًا. تنتهي هذه الهدية تلقائيًا دون أي رسوم.',
     'From {creator} · {code}': 'من {creator} · {code}',
     'Your free month ends {date}.': 'ينتهي شهرك المجاني في {date}.',
     'Your free month ended {date}.': 'انتهى شهرك المجاني في {date}.',
@@ -246,12 +249,14 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Your free month is saved': 'Dein Gratismonat ist gesichert',
     'Your free month starts {date} and ends {ends}.': 'Dein Gratismonat startet am {date} und endet am {ends}.',
     'Everything in Stash is free right now, so your month is saved for later.': 'In Stash ist gerade alles kostenlos, deshalb heben wir deinen Monat für später auf.',
-    'One month of Stash Pro, free. Enter the code your creator gave you.': 'Ein Monat Stash Pro, gratis. Gib den Code ein, den du von deinem Creator hast.',
+    'Free Stash Pro from your creator. Enter the code they gave you.': 'Stash Pro gratis von deinem Creator. Gib den Code ein, den du bekommen hast.',
     'Have a creator code?': 'Hast du einen Creator-Code?',
     'Get one month of Stash Pro free with an eligible subscription. Review the renewal price before starting your trial.':
       'Erhalte 1 Monat Stash Pro gratis mit einem berechtigten Abo. Prüfe den Verlängerungspreis, bevor du deine Testphase startest.',
     'One month of Stash Pro, free. This gift ends automatically with no charge.':
       '1 Monat Stash Pro, gratis. Dieses Geschenk endet automatisch, ohne Kosten.',
+    '{days} days of Stash Pro, free. This gift ends automatically with no charge.':
+      '{days} Tage Stash Pro, gratis. Dieses Geschenk endet automatisch, ohne Kosten.',
     'From {creator} · {code}': 'Von {creator} · {code}',
     'Your free month ends {date}.': 'Dein Gratismonat endet am {date}.',
     'Your free month ended {date}.': 'Dein Gratismonat endete am {date}.',
@@ -365,12 +370,14 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Your free month is saved': 'Ton mois gratuit est réservé',
     'Your free month starts {date} and ends {ends}.': 'Ton mois gratuit commence le {date} et se termine le {ends}.',
     'Everything in Stash is free right now, so your month is saved for later.': 'Tout est gratuit dans Stash en ce moment, ton mois est donc gardé pour plus tard.',
-    'One month of Stash Pro, free. Enter the code your creator gave you.': 'Un mois de Stash Pro, gratuit. Saisis le code que ton créateur t\'a donné.',
+    'Free Stash Pro from your creator. Enter the code they gave you.': 'Stash Pro offert par ton créateur. Saisis le code qu\'il t\'a donné.',
     'Have a creator code?': 'Tu as un code créateur ?',
     'Get one month of Stash Pro free with an eligible subscription. Review the renewal price before starting your trial.':
       'Obtiens 1 mois de Stash Pro gratuit avec un abonnement éligible. Vérifie le prix de renouvellement avant de démarrer ton essai.',
     'One month of Stash Pro, free. This gift ends automatically with no charge.':
       '1 mois de Stash Pro, gratuit. Ce cadeau prend fin automatiquement, sans frais.',
+    '{days} days of Stash Pro, free. This gift ends automatically with no charge.':
+      '{days} jours de Stash Pro, gratuits. Ce cadeau prend fin automatiquement, sans frais.',
     'From {creator} · {code}': 'De {creator} · {code}',
     'Your free month ends {date}.': 'Ton mois gratuit se termine le {date}.',
     'Your free month ended {date}.': 'Ton mois gratuit s’est terminé le {date}.',
@@ -483,12 +490,14 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Your free month is saved': 'Tu mes gratis está guardado',
     'Your free month starts {date} and ends {ends}.': 'Tu mes gratis empieza el {date} y termina el {ends}.',
     'Everything in Stash is free right now, so your month is saved for later.': 'Ahora mismo todo en Stash es gratis, así que guardamos tu mes para más adelante.',
-    'One month of Stash Pro, free. Enter the code your creator gave you.': 'Un mes de Stash Pro, gratis. Introduce el código que te dio tu creador.',
+    'Free Stash Pro from your creator. Enter the code they gave you.': 'Stash Pro gratis de tu creador. Introduce el código que te dio.',
     'Have a creator code?': '¿Tienes un código de creador?',
     'Get one month of Stash Pro free with an eligible subscription. Review the renewal price before starting your trial.':
       'Consigue 1 mes de Stash Pro gratis con una suscripción elegible. Revisa el precio de renovación antes de iniciar tu prueba.',
     'One month of Stash Pro, free. This gift ends automatically with no charge.':
       '1 mes de Stash Pro, gratis. Este regalo termina automáticamente sin ningún cargo.',
+    '{days} days of Stash Pro, free. This gift ends automatically with no charge.':
+      '{days} días de Stash Pro, gratis. Este regalo termina automáticamente sin ningún cargo.',
     'From {creator} · {code}': 'De {creator} · {code}',
     'Your free month ends {date}.': 'Tu mes gratis termina el {date}.',
     'Your free month ended {date}.': 'Tu mes gratis terminó el {date}.',
@@ -600,12 +609,14 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Your free month is saved': 'Il tuo mese gratis è al sicuro',
     'Your free month starts {date} and ends {ends}.': 'Il tuo mese gratis inizia il {date} e finisce il {ends}.',
     'Everything in Stash is free right now, so your month is saved for later.': 'In questo momento tutto in Stash è gratis, quindi il tuo mese è conservato per dopo.',
-    'One month of Stash Pro, free. Enter the code your creator gave you.': 'Un mese di Stash Pro, gratis. Inserisci il codice che ti ha dato il tuo creator.',
+    'Free Stash Pro from your creator. Enter the code they gave you.': 'Stash Pro gratis dal tuo creator. Inserisci il codice che ti ha dato.',
     'Have a creator code?': 'Hai un codice creator?',
     'Get one month of Stash Pro free with an eligible subscription. Review the renewal price before starting your trial.':
       "Ottieni 1 mese di Stash Pro gratis con un abbonamento idoneo. Controlla il prezzo di rinnovo prima di avviare la prova.",
     'One month of Stash Pro, free. This gift ends automatically with no charge.':
       '1 mese di Stash Pro, gratis. Questo regalo termina automaticamente senza alcun addebito.',
+    '{days} days of Stash Pro, free. This gift ends automatically with no charge.':
+      '{days} giorni di Stash Pro, gratis. Questo regalo termina automaticamente senza alcun addebito.',
     'From {creator} · {code}': 'Da {creator} · {code}',
     'Your free month ends {date}.': 'Il tuo mese gratuito termina il {date}.',
     'Your free month ended {date}.': 'Il tuo mese gratuito è terminato il {date}.',
@@ -717,12 +728,14 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Your free month is saved': 'Je gratis maand is bewaard',
     'Your free month starts {date} and ends {ends}.': 'Je gratis maand begint op {date} en eindigt op {ends}.',
     'Everything in Stash is free right now, so your month is saved for later.': 'Alles in Stash is nu gratis, dus we bewaren je maand voor later.',
-    'One month of Stash Pro, free. Enter the code your creator gave you.': 'Eén maand Stash Pro, gratis. Voer de code in die je van je creator hebt gekregen.',
+    'Free Stash Pro from your creator. Enter the code they gave you.': 'Stash Pro gratis van je creator. Voer de code in die je hebt gekregen.',
     'Have a creator code?': 'Heb je een creator-code?',
     'Get one month of Stash Pro free with an eligible subscription. Review the renewal price before starting your trial.':
       'Krijg 1 maand Stash Pro gratis bij een geschikt abonnement. Bekijk de verlengingsprijs voordat je je proefperiode start.',
     'One month of Stash Pro, free. This gift ends automatically with no charge.':
       '1 maand Stash Pro, gratis. Dit cadeau eindigt automatisch, zonder kosten.',
+    '{days} days of Stash Pro, free. This gift ends automatically with no charge.':
+      '{days} dagen Stash Pro, gratis. Dit cadeau eindigt automatisch, zonder kosten.',
     'From {creator} · {code}': 'Van {creator} · {code}',
     'Your free month ends {date}.': 'Je gratis maand eindigt op {date}.',
     'Your free month ended {date}.': 'Je gratis maand eindigde op {date}.',
@@ -836,12 +849,14 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Your free month is saved': 'Ücretsiz ayın saklandı',
     'Your free month starts {date} and ends {ends}.': 'Ücretsiz ayın {date} tarihinde başlıyor ve {ends} tarihinde bitiyor.',
     'Everything in Stash is free right now, so your month is saved for later.': "Şu anda Stash'teki her şey ücretsiz, bu yüzden ayını sonrası için sakladık.",
-    'One month of Stash Pro, free. Enter the code your creator gave you.': 'Bir ay Stash Pro, ücretsiz. Yaratıcının sana verdiği kodu gir.',
+    'Free Stash Pro from your creator. Enter the code they gave you.': 'Yaratıcından ücretsiz Stash Pro. Sana verdiği kodu gir.',
     'Have a creator code?': 'Bir yaratıcı kodun var mı?',
     'Get one month of Stash Pro free with an eligible subscription. Review the renewal price before starting your trial.':
       'Uygun bir abonelikle 1 ay ücretsiz Stash Pro kazan. Deneme süreni başlatmadan önce yenileme fiyatını incele.',
     'One month of Stash Pro, free. This gift ends automatically with no charge.':
       '1 ay Stash Pro, ücretsiz. Bu hediye herhangi bir ücret alınmadan otomatik olarak sona erer.',
+    '{days} days of Stash Pro, free. This gift ends automatically with no charge.':
+      '{days} gün Stash Pro, ücretsiz. Bu hediye herhangi bir ücret alınmadan otomatik olarak sona erer.',
     'From {creator} · {code}': '{creator} tarafından · {code}',
     'Your free month ends {date}.': 'Ücretsiz ayın {date} tarihinde sona eriyor.',
     'Your free month ended {date}.': 'Ücretsiz ayın {date} tarihinde sona erdi.',
