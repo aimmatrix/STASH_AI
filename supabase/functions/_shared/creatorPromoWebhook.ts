@@ -2,11 +2,15 @@
 // offers. Subscriber attributes are user editable, so never use them as proof.
 const DAY_MS = 86400000;
 const HOUR_MS = 3600000;
-// One calendar month: 28 to 31 days. Two hours of slack, not one — a February
-// month spanning a daylight-saving shift is exactly 27d23h, which a 1h
-// tolerance accepts with no margin at all and any store rounding then rejects.
-export const CREATOR_OFFER_MIN_MS = 28 * DAY_MS - 2 * HOUR_MS;
+// The longest creator offer is one calendar month: 31 days, with two hours of
+// slack for a daylight-saving shift. A creator trial can also carry its own,
+// shorter length (creator_promo_codes.trial_days, e.g. QUIET = 7 days). This
+// helper does not know which code a receipt belongs to, so it only drops what no
+// creator offer could be: shorter than a day or longer than a month.
+// confirm_creator_store_promo holds the receipt to the exact window of the code
+// the user claimed (trial_days +/- 2h, else a 28-31 day month).
 export const CREATOR_OFFER_MAX_MS = 31 * DAY_MS + 2 * HOUR_MS;
+export const CREATOR_OFFER_PLAUSIBLE_MIN_MS = DAY_MS - 2 * HOUR_MS;
 
 // RevenueCat sends `price: 0` for a free redemption, but documents the field as
 // nullable ("can be null if unknown"). Confirmation is one-shot — there is no
@@ -52,8 +56,9 @@ export function creatorPromoConfirmation(event: Record<string, unknown>, allowSa
       !Array.isArray(event.entitlement_ids) || !event.entitlement_ids.includes('stash_ai_pro')) return null;
   const duration = event.expiration_at_ms - event.purchased_at_ms;
   if (duration <= 0) return null;
-  // Store sandboxes compress a month into minutes; production must be a real month.
-  if (!sandbox && (duration < CREATOR_OFFER_MIN_MS || duration > CREATOR_OFFER_MAX_MS)) return null;
+  // Store sandboxes compress a trial into minutes; production must be a real
+  // trial length. Only the plausible range is checked here (see above).
+  if (!sandbox && (duration < CREATOR_OFFER_PLAUSIBLE_MIN_MS || duration > CREATOR_OFFER_MAX_MS)) return null;
   const start = new Date(event.purchased_at_ms);
   const end = new Date(event.expiration_at_ms);
   if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime())) return null;

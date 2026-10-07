@@ -450,3 +450,86 @@ describe('gift length wording', () => {
     expect(ui.queryByText(/month/i)).toBeNull();
   });
 });
+
+// ── A store trial with its own length (QUIET = 7 days, card-backed) ─────────
+// The same renewing-trial path as a month, but every sentence the customer reads
+// before and after the store sheet has to say days and trial: promising "a free
+// month" for a 7-day offer would be mis-selling.
+describe('a 7-day store trial (trial_days)', () => {
+  const { renewalTerms } = jest.requireActual('../lib/creatorTrialTerms') as typeof import('../lib/creatorTrialTerms');
+  const SEVEN_TERMS = renewalTerms('£6.99', 'month', 7);
+  const PENDING_SEVEN = { status:'pending', code:'QUIET', delivery:'app_store', offer_mode:'renewing_trial', trial_days:7,
+    apple_code:'QUIET', renewal_terms:SEVEN_TERMS, renewal_price:'£6.99', renewal_period:'month' };
+
+  test('the terms, label and button all say 7 days and trial, never a free month', async () => {
+    mockRedeem.mockResolvedValue(PENDING_SEVEN);
+    const ui = render(<CreatorPromoCard code="QUIET" onChangeCode={jest.fn()} userId="user1" />);
+    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+    fireEvent.press(ui.getByText('Check creator code'));
+    await waitFor(() => expect(ui.getByText('Start your free trial')).toBeTruthy());
+    expect(ui.getByText('7 days of Stash Pro free with an eligible subscription. Review the renewal price before starting your trial.')).toBeTruthy();
+    expect(ui.getByText(SEVEN_TERMS)).toBeTruthy();
+    expect(SEVEN_TERMS).toMatch(/^7 days free, then £6\.99 per month\./);
+    expect(ui.queryByText(/free month/i)).toBeNull();
+    expect(ui.queryByText(/one month|1 month/i)).toBeNull();
+    expect(mockStart).not.toHaveBeenCalled();
+  });
+
+  test('MIS-SELLING INVARIANT: the 7-day sentence compared before checkout is the sentence on screen', async () => {
+    mockRedeem.mockResolvedValue(PENDING_SEVEN);
+    const ui = render(<CreatorPromoCard code="QUIET" onChangeCode={jest.fn()} userId="user1" />);
+    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+    fireEvent.press(ui.getByText('Check creator code'));
+    await waitFor(() => expect(ui.getByText('Start your free trial')).toBeTruthy());
+    const onScreen = ui.getByText(/^7 days free, then/).props.children as string;
+    fireEvent.press(ui.getByText('Start your free trial'));
+    await waitFor(() => expect(mockStart).toHaveBeenCalled());
+    expect(mockStart.mock.calls[0][0].renewal_terms).toBe(onScreen);
+    expect(mockStart.mock.calls[0][0].trial_days).toBe(7);
+  });
+
+  test('changed terms are re-shown with the trial wording, not the month wording', async () => {
+    mockRedeem.mockResolvedValue(PENDING_SEVEN);
+    const newTerms = renewalTerms('£7.99', 'month', 7);
+    mockStart.mockResolvedValue({ outcome:'terms_changed', terms:newTerms, price:'£7.99', period:'month' });
+    const ui = render(<CreatorPromoCard code="QUIET" onChangeCode={jest.fn()} userId="user1" />);
+    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+    fireEvent.press(ui.getByText('Check creator code'));
+    await waitFor(() => expect(ui.getByText('Start your free trial')).toBeTruthy());
+    fireEvent.press(ui.getByText('Start your free trial'));
+    await waitFor(() => expect(ui.getByText(newTerms)).toBeTruthy());
+    expect(ui.getByText(/review them, then start your free trial\.$/)).toBeTruthy();
+    expect(ui.queryByText(/free month/i)).toBeNull();
+  });
+
+  test('once confirmed it names the trial end date, not a free month', async () => {
+    mockGet.mockResolvedValue({ status:'confirmed', code:'QUIET', creator:'Quiet', offer_mode:'renewing_trial', trial_days:7,
+      starts_at:'2026-10-07T00:00:00Z', pro_until:'2099-10-14T00:00:00Z' });
+    const ui = render(<CreatorPromoCard code="" onChangeCode={jest.fn()} userId="user1" />);
+    await waitFor(() => expect(ui.getByText('Your creator offer is confirmed')).toBeTruthy());
+    expect(ui.getByText('Your free trial ends October 14, 2099.')).toBeTruthy();
+    expect(ui.getByText('7 days of Stash Pro free with an eligible subscription. Review the renewal price before starting your trial.')).toBeTruthy();
+    expect(ui.queryByText(/free month/i)).toBeNull();
+  });
+
+  test('an ended 7-day trial is described in the past tense', async () => {
+    mockGet.mockResolvedValue({ status:'confirmed', code:'QUIET', creator:'Quiet', offer_mode:'renewing_trial', trial_days:7,
+      starts_at:'2020-01-01T00:00:00Z', pro_until:'2020-01-08T00:00:00Z' });
+    const ui = render(<CreatorPromoCard code="" onChangeCode={jest.fn()} userId="user1" />);
+    await waitFor(() => expect(ui.getByText('Your creator offer has ended')).toBeTruthy());
+    expect(ui.getByText(/^Your free trial ended .*2020\.$/)).toBeTruthy();
+    expect(ui.queryByText(/^Your free trial ends /)).toBeNull();
+  });
+
+  test('a code with no usable trial_days (null, 1, junk) keeps the month wording', async () => {
+    for (const bad of [null, undefined, 1, 0, -3, 7.5, '7' as unknown as number]) {
+      mockGet.mockResolvedValue({ status:'confirmed', code:'JSMCC', creator:'JSMCC', offer_mode:'renewing_trial', trial_days: bad,
+        starts_at:'2026-10-07T00:00:00Z', pro_until:'2099-11-07T00:00:00Z' });
+      const ui = render(<CreatorPromoCard code="" onChangeCode={jest.fn()} userId="user1" />);
+      await waitFor(() => expect(ui.getByText('Your creator offer is confirmed')).toBeTruthy());
+      expect(ui.getByText('Your free month ends November 7, 2099.')).toBeTruthy();
+      expect(ui.queryByText(/free trial ends/i)).toBeNull();
+      ui.unmount();
+    }
+  });
+});

@@ -9,9 +9,10 @@ import { t, tf } from './onboarding/plan/ui/format';
 import { getActiveTranslationLanguage } from '../lib/i18n/translationStore';
 import { Analytics, setPersonProps } from '../lib/analytics';
 import {
-  clampCreatorCode, CREATOR_RENEWAL_TERMS_TEMPLATE, creatorPromoError, getCreatorPromo, redeemCreatorPromo,
+  clampCreatorCode, creatorPromoError, getCreatorPromo, redeemCreatorPromo,
   refreshCreatorPromo, startCreatorTrial, type CreatorPromoResult,
 } from '../lib/creatorPromo';
+import { creatorRenewalTemplate, creatorTrialDays } from '../lib/creatorTrialTerms';
 
 /** ~30s of polling. Past that the AppState listener and the Check button remain. */
 const MAX_RECOVERY_POLLS = 6;
@@ -19,6 +20,8 @@ const POLL_INTERVAL_MS = 5000;
 
 const TERMS_CHANGED_NOTICE =
   'The renewal price changed since you last checked. The updated terms are shown above — review them, then start your free month.';
+const TERMS_CHANGED_TRIAL_NOTICE =
+  'The renewal price changed since you last checked. The updated terms are shown above — review them, then start your free trial.';
 const ALREADY_LINKED_NOTICE =
   'A creator offer is already linked to this account, so the code you entered was not applied. Only one creator offer can be used per account.';
 /**
@@ -169,7 +172,7 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
           setResult(previous => previous
             ? { ...previous, renewal_terms: outcome.terms, renewal_price: outcome.price, renewal_period: outcome.period }
             : previous);
-          setNotice(TERMS_CHANGED_NOTICE);
+          setNotice(creatorTrialDays(result) === null ? TERMS_CHANGED_NOTICE : TERMS_CHANGED_TRIAL_NOTICE);
         }
         // 'cancelled': the customer backed out of the store sheet. Not a failure.
         return;
@@ -237,9 +240,14 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
   // plain confirmed offer with its end date instead.
   const giftDays = !renewing && Number.isInteger(result?.gift_days) && (result?.gift_days ?? 0) >= 2 ? result!.gift_days! : null;
   const scheduled = giftDays === null && Number.isFinite(startsAt) && startsAt > Date.now();
-  const startTitle = renewing ? 'Start your free month' : 'Redeem gift in App Store';
+  // A store trial with its own length (e.g. QUIET = 7 days) says days and "trial";
+  // no trial_days = the default free month.
+  const trialDays = renewing ? creatorTrialDays(result) : null;
+  const startTitle = trialDays !== null ? 'Start your free trial' : renewing ? 'Start your free month' : 'Redeem gift in App Store';
   const endsTemplate = renewing
-    ? (expired ? 'Your free month ended {date}.' : 'Your free month ends {date}.')
+    ? (trialDays !== null
+      ? (expired ? 'Your free trial ended {date}.' : 'Your free trial ends {date}.')
+      : (expired ? 'Your free month ended {date}.' : 'Your free month ends {date}.'))
     : (expired ? 'Offer access ended {date}.' : 'Offer access ends {date}.');
   return <View style={[p.panel, p.stack14, { padding: 18 }]}>
     <Text style={p.bodyStrong}>{confirmed
@@ -252,11 +260,13 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
         store's live terms, at the only moment it matters: before checkout. */}
     {giftDays !== null
       ? <Text style={p.label} translate={false}>{tf('{days} days of Stash Pro, free. This gift ends automatically with no charge.', { '{days}': String(giftDays) })}</Text>
-      : <Text style={p.label}>{!result?.offer_mode
-        ? 'Free Stash Pro from your creator. Enter the code they gave you.'
-        : renewing
-          ? 'Get one month of Stash Pro free with an eligible subscription. Review the renewal price before starting your trial.'
-          : 'One month of Stash Pro, free. This gift ends automatically with no charge.'}</Text>}
+      : trialDays !== null
+        ? <Text style={p.label} translate={false}>{tf('{days} days of Stash Pro free with an eligible subscription. Review the renewal price before starting your trial.', { '{days}': String(trialDays) })}</Text>
+        : <Text style={p.label}>{!result?.offer_mode
+          ? 'Free Stash Pro from your creator. Enter the code they gave you.'
+          : renewing
+            ? 'Get one month of Stash Pro free with an eligible subscription. Review the renewal price before starting your trial.'
+            : 'One month of Stash Pro, free. This gift ends automatically with no charge.'}</Text>}
     {confirmed ? <View accessibilityLiveRegion="polite" style={p.stack8}>
       <Text style={p.labelAccent} translate={false}>{tf('From {creator} · {code}', {
         '{creator}': result.creator ?? '', '{code}': result.code ?? '',
@@ -282,8 +292,8 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
         onChangeText={value => { onChangeCode(clampCreatorCode(value)); setError(null); }} />
       <Text style={p.meta}>Available to eligible new subscribers. Your store checks eligibility. Entering a code alone does not start a subscription.</Text>
       {userId ? <>
-        {result?.renewal_price && result.renewal_period ? <Text style={p.bodyStrong} accessibilityLiveRegion="polite" translate={false}>{tf(CREATOR_RENEWAL_TERMS_TEMPLATE, {
-          '{price}': result.renewal_price, '{period}': t(result.renewal_period),
+        {result?.renewal_price && result.renewal_period ? <Text style={p.bodyStrong} accessibilityLiveRegion="polite" translate={false}>{tf(creatorRenewalTemplate(trialDays), {
+          '{days}': String(trialDays ?? ''), '{price}': result.renewal_price, '{period}': t(result.renewal_period),
         })}</Text> : null}
         {checkoutStarted && pending ? <Text style={p.label}>Waiting for your store to confirm the offer. Confirmation can take a moment.</Text> : null}
         {notice ? <Text style={p.labelAmber} accessibilityLiveRegion="polite">{notice}</Text> : null}

@@ -5,17 +5,19 @@ import { supabase } from './supabase';
 import { initRevenueCat, isExpoGo } from './subscription';
 import { invalidateServerGrantCache } from './serverGrant';
 import { notifySubscriptionsChanged } from './subscriptionEvents';
+import { creatorTrialDays, renewalTerms } from './creatorTrialTerms';
 
-/** Every creator offer is one calendar month of Pro. */
+export {
+  CREATOR_RENEWAL_TERMS_DAYS_TEMPLATE, CREATOR_RENEWAL_TERMS_TEMPLATE, creatorRenewalTemplate, creatorTrialDays, renewalTerms,
+} from './creatorTrialTerms';
+
+/** A creator offer is one calendar month of Pro unless its code sets a trial length (`trial_days`). */
 export const CREATOR_OFFER_PERIOD_ISO = 'P1M';
 /** Play free-trial phases that count as one month (Play expresses a month as P1M or 30 days). */
 const ACCEPTED_PLAY_TRIAL_PERIODS = ['P1M', 'P30D'];
 const APP_STORE_ID = '6760971684';
 /** Bumped whenever the renewal disclosure shown before checkout changes. */
 export const CREATOR_TRIAL_TERMS_VERSION = 'creator-trial-v1';
-/** Source key for the renewal disclosure; the card fills {price}/{period} after translation. */
-export const CREATOR_RENEWAL_TERMS_TEMPLATE =
-  '1 month free, then {price} per {period}. Renews automatically until cancelled. Cancel in your store subscription settings before the trial ends to avoid a charge.';
 
 /**
  * Store checkout gets a far longer leash than a network call: the Play/App Store
@@ -43,6 +45,8 @@ export type CreatorPromoResult = {
   pro_until?: string;
   /** Length of a gift in days; absent/null means the default one calendar month. */
   gift_days?: number | null;
+  /** Length of a store trial in days; absent/null means the default one calendar month. */
+  trial_days?: number | null;
 };
 
 export function normalizeCreatorCode(raw: string): string | null {
@@ -183,10 +187,6 @@ function periodLabel(iso: string | null): string {
   return labels[iso];
 }
 
-export function renewalTerms(price: string, period: string): string {
-  return CREATOR_RENEWAL_TERMS_TEMPLATE.replace('{price}', price).replace('{period}', period);
-}
-
 async function trialProduct(result: CreatorPromoResult): Promise<{ terms: string; price: string; period: string; option?: SubscriptionOption }> {
   if (!result.product_id) throw new Error('This trial is not configured yet.');
   const products = await bounded(Purchases.getProducts([result.product_id], PRODUCT_CATEGORY.SUBSCRIPTION));
@@ -211,7 +211,7 @@ async function trialProduct(result: CreatorPromoResult): Promise<{ terms: string
   } else if (product.price <= 0) throw new Error('Subscription terms are unavailable. Please try again later.');
   if (!price) throw new Error('Subscription terms are unavailable. Please try again later.');
   const label = periodLabel(period);
-  return { terms: renewalTerms(price, label), price, period: label, option };
+  return { terms: renewalTerms(price, label, creatorTrialDays(result)), price, period: label, option };
 }
 
 /**
