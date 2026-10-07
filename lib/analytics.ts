@@ -8,6 +8,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ACTIVATED_FLAG_KEY } from './activationFlag';
 import type { NotificationPermissionState } from './notificationPermission';
+import type { CheckInSource } from './balanceCheckIn';
 import { featureForScreen, featureProps, screenFeatureProps } from './analyticsFeatures';
 import { logAppsFlyerEvent, setAppsFlyerCustomerUserId } from './appsflyer';
 import { appsFlyerEventFor } from './appsflyerEvents';
@@ -954,9 +955,9 @@ export const Analytics = {
     track('logging_reminder_set', props),
   // Balance check-in (2026-09-27): the daily habit is typing the balance the
   // bank app shows. `direction` is how it moved against what we tracked.
-  balanceCheckInOpened: (props: { source: 'plan_card' | 'reminder' | 'link' | 'home_balance' | 'accounts' }) =>
+  balanceCheckInOpened: (props: { source: CheckInSource }) =>
     track('balance_checkin_opened', props),
-  balanceCheckInSaved: (props: { direction: 'down' | 'up' | 'same'; source: 'plan_card' | 'reminder' | 'link' | 'home_balance' | 'accounts' }) =>
+  balanceCheckInSaved: (props: { direction: 'down' | 'up' | 'same'; source: CheckInSource }) =>
     track('balance_checkin_saved', props),
   balanceCheckInLabelled: (props: { category: string }) =>
     track('balance_checkin_labelled', props),

@@ -3086,7 +3086,7 @@ TODAY'S DATE: ${today}
 USER'S CURRENCY: ${scanCurrency || 'unknown'}${currencyNote(scanResolved.known)}
 
 Rules:
-- Return ONLY a valid JSON object, no markdown fences, exactly: {"transactions":[...]}
+- Return ONLY a valid JSON object, no markdown fences, exactly: {"transactions":[...],"balance":{"amount": number, "currency": string|null} or null}
 - Each transaction: {"merchant": string, "amount": number, "currency": string, "date": "YYYY-MM-DD" or null, "direction": "expense" or "income", "category": string, "confidence": number, "isSubscription": boolean, "cycle": "weekly" | "biweekly" | "monthly" | "yearly" | null}
 - "amount" is always a POSITIVE number (the direction field carries the sign).
 - "isSubscription": true ONLY for recurring subscriptions, memberships or regular bills — streaming (Netflix, Spotify, Disney+, Prime), software/SaaS (Adobe, Microsoft, iCloud, ChatGPT, Google One, Dropbox), gym/fitness memberships, mobile/broadband (O2, EE, Vodafone, Virgin, Sky), insurance, Patreon. One-off purchases (groceries, restaurants, shopping, fuel, transport) are false. Only expenses can be subscriptions.
@@ -3098,9 +3098,10 @@ Rules:
 - "currency": ISO code if a symbol/code is visible${scanCurrency ? `, otherwise "${scanCurrency}"` : '; leave it null when nothing on screen says which currency it is'}.
 - "confidence": 0 to 1 — lower it when the amount or merchant is blurry, cropped, or ambiguous.
 - If the same transaction appears in more than one screenshot (overlapping scrolls), include it ONCE.
-- Skip non-transaction rows: balances, "pending" headers without amounts, ads, totals, summary lines.
+- "balance": the account's CURRENT balance as printed on screen (labels like "Balance", "Available", "Current balance", or the big figure at the top of the account). Signed number: negative only if the screen shows the account overdrawn (minus sign or "OD"). If several accounts or several balances (e.g. a running balance per row) are shown, use the most recent balance of the account whose transactions are listed. null when no balance is visible or it is ambiguous. Never add the balance as a transaction.
+- Skip non-transaction rows in the transactions array: balances, "pending" headers without amounts, ads, totals, summary lines.
 - Skip transactions that are clearly declined or reversed.
-- If no transactions are readable, return {"transactions":[]}.`;
+- If no transactions are readable, return {"transactions":[],"balance":null} (still report a visible balance if there is one).`;
 
                 const scanRes = await runModel(
                     DEFAULT_GEMINI_MODEL,
