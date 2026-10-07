@@ -12,7 +12,7 @@
 //   Authorization: <public.cron_bearer('adhoc-email')>
 //
 // Body:
-//   { "campaign": "crash_apology" | "update_ios" | "no_expense_backlog" | "pro_ending" | "finish_setup_pro" | "pro_offer",
+//   { "campaign": "crash_apology" | "update_ios" | "no_expense_backlog" | "pro_ending" | "finish_setup_pro" | "pro_offer" | "first_scan_free",
 //     "user_ids": ["<uuid>", ...],      // required except for fixed-list / live-cohort campaigns
 //     "dry_run": true,                  // resolve + report, send nothing
 //     "only_user_id": "<uuid>",         // preview to ONE inbox (repeatable; bypasses the cohort list)
@@ -108,6 +108,32 @@ async function onboardingCohort(supabase: ServiceClient, completed: boolean): Pr
     if (error) throw new Error(`cohort lookup failed: ${error.message}`);
     const excluded = await nonPayerIds(supabase);
     return (data ?? []).map((p) => p.id as string).filter((id) => !excluded.has(id));
+}
+
+// Accounts that have never logged a transaction. PostgREST caps a response at
+// 1000 rows, and a truncated "logged" set would mail people who HAVE logged, so
+// both lists are paged. Payers and comped Pro are left out: "your first scan is
+// free" means nothing to them.
+async function pageAll(supabase: ServiceClient, table: string, column: string): Promise<string[]> {
+    const out: string[] = [];
+    for (let from = 0; ; from += 1000) {
+        const { data, error } = await supabase.from(table).select(column)
+            .order(column, { ascending: true }).range(from, from + 999);
+        if (error) throw new Error(`cohort lookup failed: ${error.message}`);
+        const rows = (data ?? []) as unknown as Record<string, string>[];
+        out.push(...rows.map((row) => row[column]));
+        if (rows.length < 1000) return out;
+    }
+}
+
+async function neverLoggedCohort(supabase: ServiceClient): Promise<string[]> {
+    const [profileIds, loggedIds] = await Promise.all([
+        pageAll(supabase, 'profiles', 'id'),
+        pageAll(supabase, 'transactions', 'user_id'),
+    ]);
+    const logged = new Set(loggedIds);
+    const excluded = await nonPayerIds(supabase);
+    return Array.from(new Set(profileIds)).filter((id) => !logged.has(id) && !excluded.has(id));
 }
 
 // ── Promo-end offer (first month at the student price) ──────────────────
@@ -239,6 +265,27 @@ const CAMPAIGNS: Record<string, Campaign> = {
             ],
             cta: 'Update Stash',
             ctaUrl: APP_STORE_URL,
+        }),
+    },
+
+    // Accounts that never logged a transaction (55 on 7 Oct, 9 of them
+    // finished onboarding). A non-Pro account has one lifetime screenshot scan;
+    // this tells them so and shows the fastest way to use it. Marketing: the
+    // 7-day cap, consent and unsubscribe link apply.
+    first_scan_free: {
+        touchKey: 'adhoc:first_scan_free:2026-10',
+        emailClass: 'marketing',
+        resolveCohort: neverLoggedCohort,
+        build: (r) => ({
+            subject: 'Your first screenshot scan is free',
+            heading: 'Log today in one screenshot',
+            paragraphs: [
+                `${greeting(r)} you set up Stash but have not logged anything yet. Here is the quickest way to start, and your first scan is on us.`,
+                "Take a screenshot of today's activity in your bank app and add it to Stash. It logs every transaction for you, and you check them before anything is saved.",
+                SIGNATURE,
+            ],
+            cta: 'Open Stash',
+            ctaUrl: APP_URL,
         }),
     },
 
