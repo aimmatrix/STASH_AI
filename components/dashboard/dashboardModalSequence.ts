@@ -53,6 +53,11 @@ export interface DashboardModalBlockingState {
     notifPromptPending?: boolean;
     /** The expired weekly plan's end-date sheet. */
     planDateSheetVisible?: boolean;
+    /**
+     * One-time "you've got 1 free scan" gift popup (components/ScanGiftPopup).
+     * OPTIONAL for the same back-compat reason as the flags above.
+     */
+    scanGiftVisible?: boolean;
 }
 
 /** True when any blocking overlay can capture focus above the dashboard. */
@@ -72,7 +77,8 @@ export function hasBlockingDashboardModal(state: DashboardModalBlockingState): b
         state.bankNamePromptVisible === true ||
         state.giveawayCardVisible === true ||
         state.coachPromptVisible === true ||
-        state.planDateSheetVisible === true
+        state.planDateSheetVisible === true ||
+        state.scanGiftVisible === true
     );
 }
 

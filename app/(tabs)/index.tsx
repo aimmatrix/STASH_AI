@@ -116,6 +116,9 @@ import { DASHBOARD_INVALIDATE_EVENT } from '../../lib/offlineEvents';
 import type { LogSheetEntry } from '../../lib/analytics';
 import { RoastMeModal } from '../../components/RoastMeModal';
 import { CoachStylePrompt } from '../../components/CoachStylePrompt';
+import { ScanGiftPopup } from '../../components/ScanGiftPopup';
+import { useScanAccess } from '../../hooks/useScanAccess';
+import { hasScanToGift, hasSeenScanGift, markScanGiftSeen } from '../../lib/scanGiftPopup';
 import { PlanHomeSection } from '../../components/plan/PlanHomeSection';
 import { PlanHomeRow, PlanHomeDateSheet } from '../../components/plan/PlanHomeRow';
 import { usePlanWeek } from '../../hooks/usePlanWeek';
@@ -405,6 +408,11 @@ export default function DashboardScreen() {
   // inside setTimeout callbacks, same as the recap/tour/roast flags.
   const [bankNameSheetVisible, setBankNameSheetVisible] = useState(false);
   const bankNamePromptVisibleRef = useRef(false);
+  // One-time "you've got 1 free scan" gift (components/ScanGiftPopup). The ref
+  // mirrors the state for the same setTimeout reason as the flags above.
+  const [scanGiftVisible, setScanGiftVisible] = useState(false);
+  const scanGiftVisibleRef = useRef(false);
+  const scanAccess = useScanAccess();
   const [notifPromptVisible, setNotifPromptVisible] = useState(false);
   // Eligible-and-waiting: see `notifPromptPending` in dashboardModalSequence.ts.
   const [notifPromptPending, setNotifPromptPending] = useState(false);
@@ -855,6 +863,7 @@ export default function DashboardScreen() {
     coachPromptVisible,
     notifPromptPending,
     planDateSheetVisible: planDateOpen,
+    scanGiftVisible,
   }), [
     planDateOpen,
     paywallVisible,
@@ -871,6 +880,7 @@ export default function DashboardScreen() {
     roastPromptVisible,
     giveawayCardVisible,
     coachPromptVisible,
+    scanGiftVisible,
   ]);
 
   const getCurrentDashboardModalState = useCallback(
@@ -885,6 +895,7 @@ export default function DashboardScreen() {
       bankNamePromptVisible: bankNamePromptVisibleRef.current,
       giveawayCardVisible: giveawayCardVisibleRef.current,
       coachPromptVisible: coachPromptVisibleRef.current,
+      scanGiftVisible: scanGiftVisibleRef.current,
     }),
     [dashboardModalState],
   );
@@ -1498,6 +1509,69 @@ export default function DashboardScreen() {
       if (timer) clearTimeout(timer);
     };
   }, [user?.id, data, deferSecondaryPrompts, inQuietDays]);
+
+  // ── "You've got 1 free scan" gift ──────────────────────────────────────────
+  //
+  // A free account already has one lifetime scan (useScanAccess) and nobody
+  // knew, so Home says so ONCE and offers to use it. The server's count decides
+  // who is eligible (hasScanToGift: not Pro, one left, count known); the
+  // seen-key decides who has been told. Same discipline as the invites above:
+  // deferred behind the blocking-modal rules, and the key is written when the
+  // popup is SHOWN so an ignored gift is not nagged about.
+  //
+  // Deliberately NOT behind inQuietDays, unlike the invites above: it is the
+  // one popup that helps a new account do the thing we ask of it (log spending),
+  // and the first-run chain + deferSecondaryPrompts() still keep it off every
+  // other surface. A free account that has spent its scan never sees it.
+  const scanGiftAttemptedUserRef = useRef<string | null>(null);
+  const scanGiftEligible = hasScanToGift(scanAccess);
+  useEffect(() => {
+    const userId = user?.id;
+    if (!userId || !data || !isFocused || !scanGiftEligible) return;
+    if (scanGiftAttemptedUserRef.current === userId) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    (async () => {
+      try {
+        if (await hasSeenScanGift(userId) || cancelled) return;
+        if (deferSecondaryPrompts()) return; // retry on a later render
+        timer = setTimeout(() => {
+          if (cancelled || !isFocusedRef.current || AppState.currentState !== 'active') return;
+          if (deferSecondaryPrompts()) return;
+          scanGiftAttemptedUserRef.current = userId;
+          void markScanGiftSeen(userId);
+          scanGiftVisibleRef.current = true;
+          setScanGiftVisible(true);
+          try { Analytics.scanGiftShown(); } catch { /* best-effort */ }
+        }, 2000);
+      } catch {
+        // ignore: a storage failure just means no popup this session
+      }
+    })();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+    // deferSecondaryPrompts is re-created whenever any blocking surface changes,
+    // which is exactly when this should re-evaluate.
+  }, [user?.id, data, isFocused, scanGiftEligible, deferSecondaryPrompts]);
+
+  const closeScanGift = useCallback(() => {
+    scanGiftVisibleRef.current = false;
+    setScanGiftVisible(false);
+  }, []);
+
+  const handleScanGiftDismiss = useCallback(() => {
+    closeScanGift();
+    try { Analytics.scanGiftDismissed(); } catch { /* best-effort */ }
+  }, [closeScanGift]);
+
+  const handleScanGiftUse = useCallback(() => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    closeScanGift();
+    try { Analytics.scanGiftUsed(); } catch { /* best-effort */ }
+    router.push('/scan-expenses' as Href);
+  }, [closeScanGift, router]);
 
   const closeCoachPrompt = useCallback(() => {
     coachPromptVisibleRef.current = false;
@@ -3695,6 +3769,13 @@ export default function DashboardScreen() {
             saving={coachSaving}
             onChoose={handleCoachPromptChoose}
             onDismiss={handleCoachPromptDismiss}
+          />
+
+          {/* One-time "You've got 1 free scan" gift for free accounts */}
+          <ScanGiftPopup
+            visible={scanGiftVisible}
+            onUse={handleScanGiftUse}
+            onDismiss={handleScanGiftDismiss}
           />
 
           {/* "Why this number" — in-tree overlay at the screen root (see
