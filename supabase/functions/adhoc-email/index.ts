@@ -110,30 +110,24 @@ async function onboardingCohort(supabase: ServiceClient, completed: boolean): Pr
     return (data ?? []).map((p) => p.id as string).filter((id) => !excluded.has(id));
 }
 
-// Accounts that have never logged a transaction. PostgREST caps a response at
-// 1000 rows, and a truncated "logged" set would mail people who HAVE logged, so
-// both lists are paged. Payers and comped Pro are left out: "your first scan is
-// free" means nothing to them.
-async function pageAll(supabase: ServiceClient, table: string, column: string): Promise<string[]> {
-    const out: string[] = [];
-    for (let from = 0; ; from += 1000) {
-        const { data, error } = await supabase.from(table).select(column)
-            .order(column, { ascending: true }).range(from, from + 999);
-        if (error) throw new Error(`cohort lookup failed: ${error.message}`);
-        const rows = (data ?? []) as unknown as Record<string, string>[];
-        out.push(...rows.map((row) => row[column]));
-        if (rows.length < 1000) return out;
-    }
-}
+// Accounts that have not logged a real expense and still hold their one free
+// screenshot scan. The whole definition lives in public.first_scan_free_cohort
+// (migration 20261007190000): age, internal and anonymous accounts, consent,
+// suppression, Pro and the spent-scan check, using the same "has logged"
+// predicate as get_no_expense_backlog. 3 days = after the drip's day-3 email.
+const FIRST_SCAN_MIN_AGE_DAYS = 3;
 
-async function neverLoggedCohort(supabase: ServiceClient): Promise<string[]> {
-    const [profileIds, loggedIds] = await Promise.all([
-        pageAll(supabase, 'profiles', 'id'),
-        pageAll(supabase, 'transactions', 'user_id'),
-    ]);
-    const logged = new Set(loggedIds);
-    const excluded = await nonPayerIds(supabase);
-    return Array.from(new Set(profileIds)).filter((id) => !logged.has(id) && !excluded.has(id));
+async function firstScanFreeCohort(supabase: ServiceClient): Promise<string[]> {
+    const { data, error } = await supabase.rpc('first_scan_free_cohort', {
+        p_now: new Date().toISOString(),
+        p_min_age_days: FIRST_SCAN_MIN_AGE_DAYS,
+    });
+    if (error) throw new Error(`cohort lookup failed: ${error.message}`);
+    const ids = ((data ?? []) as { user_id: string }[]).map((row) => row.user_id);
+    // PostgREST caps a response at its max-rows setting (1000 by default). A
+    // list that long may be cut off, so refuse rather than send to a partial one.
+    if (ids.length >= 1000) throw new Error('cohort lookup hit the response row cap');
+    return ids;
 }
 
 // ── Promo-end offer (first month at the student price) ──────────────────
@@ -268,14 +262,14 @@ const CAMPAIGNS: Record<string, Campaign> = {
         }),
     },
 
-    // Accounts that never logged a transaction (55 on 7 Oct, 9 of them
-    // finished onboarding). A non-Pro account has one lifetime screenshot scan;
-    // this tells them so and shows the fastest way to use it. Marketing: the
-    // 7-day cap, consent and unsubscribe link apply.
+    // Accounts that have not logged a real expense and still have their one
+    // lifetime free scan (public.first_scan_free_cohort). A non-Pro account has
+    // one; this tells them so and shows the fastest way to use it. Marketing:
+    // consent, the unsubscribe link and the 7-day and 30-day caps apply.
     first_scan_free: {
         touchKey: 'adhoc:first_scan_free:2026-10',
         emailClass: 'marketing',
-        resolveCohort: neverLoggedCohort,
+        resolveCohort: firstScanFreeCohort,
         build: (r) => ({
             subject: 'Your first screenshot scan is free',
             heading: 'Log today in one screenshot',
