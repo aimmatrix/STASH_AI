@@ -16,6 +16,9 @@ jest.mock('expo-calendar', () => ({
     requestCalendarPermissionsAsync: jest.fn(), getCalendarsAsync: jest.fn(), getEventsAsync: jest.fn(), EntityTypes: { EVENT: 'event' },
 }));
 jest.mock('../lib/widgetSnapshot', () => ({ refreshWidgetSnapshot: jest.fn() }));
+// The why sheet opens Atlas (router) and logs the tap (analytics): neither loads natively here.
+jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
+jest.mock('../lib/analytics', () => ({ Analytics: new Proxy({}, { get: () => jest.fn() }) }));
 beforeEach(() => jest.useFakeTimers());
 afterEach(() => {
     act(() => { jest.runOnlyPendingTimers(); });

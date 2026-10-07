@@ -59,6 +59,8 @@ export const SAFE_TO_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     "Your bills are more than your budget this cycle": "فواتيرك أكبر من ميزانيتك في هذه الدورة",
     "Your runway is spent — {days} days to go": "خطتك للإطالة استُنفدت — بقي {days} أيام",
     "Your runway is spent — today is the last day": "خطتك للإطالة استُنفدت — اليوم هو آخر يوم",
+    "This is how my daily amount adds up:": "هكذا يُحسب مبلغي اليومي:",
+    "Walk me through why it's this number, and what I could change to make it work better for me.": "اشرح لي لماذا هو هذا الرقم، وما الذي يمكنني تغييره ليناسبني أكثر.",
   },
   de: {
     "Set a monthly budget to see your daily amount": "Lege ein Monatsbudget fest, um deinen Tagesbetrag zu sehen",
@@ -104,6 +106,8 @@ export const SAFE_TO_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     "Your bills are more than your budget this cycle": "Deine Rechnungen sind höher als dein Budget in diesem Zyklus",
     "Your runway is spent — {days} days to go": "Deine Strecke ist aufgebraucht — noch {days} Tage",
     "Your runway is spent — today is the last day": "Deine Strecke ist aufgebraucht — heute ist der letzte Tag",
+    "This is how my daily amount adds up:": "So setzt sich mein Tagesbetrag zusammen:",
+    "Walk me through why it's this number, and what I could change to make it work better for me.": "Erklär mir, warum es genau diese Zahl ist und was ich ändern könnte, damit sie besser zu mir passt.",
   },
   fr: {
     "Set a monthly budget to see your daily amount": "Définis un budget mensuel pour voir ton montant du jour",
@@ -149,6 +153,8 @@ export const SAFE_TO_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     "Your bills are more than your budget this cycle": "Tes factures dépassent ton budget ce cycle",
     "Your runway is spent — {days} days to go": "Ta réserve est épuisée — encore {days} jours",
     "Your runway is spent — today is the last day": "Ta réserve est épuisée — c'est le dernier jour",
+    "This is how my daily amount adds up:": "Voici comment se calcule mon montant du jour :",
+    "Walk me through why it's this number, and what I could change to make it work better for me.": "Explique-moi pourquoi c'est ce chiffre, et ce que je pourrais changer pour qu'il me convienne mieux.",
   },
   es: {
     "Set a monthly budget to see your daily amount": "Fija un presupuesto mensual para ver tu importe diario",
@@ -194,6 +200,8 @@ export const SAFE_TO_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     "Your bills are more than your budget this cycle": "Tus facturas superan tu presupuesto en este ciclo",
     "Your runway is spent — {days} days to go": "Tu recorrido está agotado — quedan {days} días",
     "Your runway is spent — today is the last day": "Tu recorrido está agotado — hoy es el último día",
+    "This is how my daily amount adds up:": "Así se calcula mi importe diario:",
+    "Walk me through why it's this number, and what I could change to make it work better for me.": "Explícame por qué es esta cifra y qué podría cambiar para que me funcione mejor.",
   },
   it: {
     "Set a monthly budget to see your daily amount": "Imposta un budget mensile per vedere il tuo importo giornaliero",
@@ -239,6 +247,8 @@ export const SAFE_TO_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     "Your bills are more than your budget this cycle": "Le tue bollette superano il tuo budget in questo ciclo",
     "Your runway is spent — {days} days to go": "La tua autonomia è esaurita — mancano {days} giorni",
     "Your runway is spent — today is the last day": "La tua autonomia è esaurita — oggi è l'ultimo giorno",
+    "This is how my daily amount adds up:": "Ecco come si calcola il mio importo giornaliero:",
+    "Walk me through why it's this number, and what I could change to make it work better for me.": "Spiegami perché è proprio questa cifra e cosa potrei cambiare perché funzioni meglio per me.",
   },
   nl: {
     "Set a monthly budget to see your daily amount": "Stel een maandbudget in om je dagbedrag te zien",
@@ -284,6 +294,8 @@ export const SAFE_TO_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     "Your bills are more than your budget this cycle": "Je rekeningen zijn hoger dan je budget in deze periode",
     "Your runway is spent — {days} days to go": "Je countdown is op — nog {days} dagen",
     "Your runway is spent — today is the last day": "Je countdown is op — vandaag is de laatste dag",
+    "This is how my daily amount adds up:": "Zo is mijn dagbedrag opgebouwd:",
+    "Walk me through why it's this number, and what I could change to make it work better for me.": "Leg me uit waarom het dit bedrag is, en wat ik kan veranderen zodat het beter voor me werkt.",
   },
   tr: {
     "Set a monthly budget to see your daily amount": "Günlük tutarını görmek için aylık bir bütçe belirle",
@@ -329,6 +341,8 @@ export const SAFE_TO_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     "Your bills are more than your budget this cycle": "Faturaların bu dönemde bütçenden fazla",
     "Your runway is spent — {days} days to go": "İdare planın tükendi — {days} gün kaldı",
     "Your runway is spent — today is the last day": "İdare planın tükendi — bugün son gün",
+    "This is how my daily amount adds up:": "Günlük tutarım şöyle hesaplanıyor:",
+    "Walk me through why it's this number, and what I could change to make it work better for me.": "Bana neden bu rakam olduğunu ve benim için daha iyi işlemesi için neyi değiştirebileceğimi anlat.",
   },
 };
 
@@ -377,4 +391,6 @@ export const SAFE_TO_SPEND_UI_STRINGS: readonly string[] = [
   "Your bills are more than your budget this cycle",
   "Your runway is spent — {days} days to go",
   "Your runway is spent — today is the last day",
+  "This is how my daily amount adds up:",
+  "Walk me through why it's this number, and what I could change to make it work better for me.",
 ];
