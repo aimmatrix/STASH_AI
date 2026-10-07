@@ -17,7 +17,7 @@ import { buildKey, invalidate } from './cache/persistentCache';
 import { invokeGeminiProxy } from './gemini_v2';
 import { enqueue, flushQueueSafe, isPermanentFailure, type OfflineTransaction } from './offlineQueue';
 import { emitDashboardInvalidate } from './offlineEvents';
-import { flagDuplicates, parseScanResult, duplicateFetchSinceISO, type ScanDirection, type ScannedTransaction } from './scanParsing';
+import { flagDuplicates, parseScanResult, parseScanBalance, duplicateFetchSinceISO, type ScanBalance, type ScanDirection, type ScannedTransaction } from './scanParsing';
 import { advanceSubscriptionIfMatch } from './subscriptionBilling';
 import { maybeSweepRoundupBatch } from './roundupSweep';
 import { deletePickerCacheCopies } from './pickerCache';
@@ -26,6 +26,8 @@ import { STATEMENT_SCAN_SOURCE } from './transactionSource';
 import { isDuplicateTxnInsertError, mintTxnExternalId, txnExternalIdForLocalId } from './txnIdempotency';
 import { currencyCodeField, knownWalletCurrency, resolveWalletCurrency } from './walletCurrency';
 import { getManualWalletBalance } from './wallet';
+
+export type { ScanBalance };
 
 export const MAX_SCAN_SCREENSHOTS = 6;
 // gemini-proxy rejects images over ~5MB binary (7M base64 chars).
@@ -151,27 +153,37 @@ function localTodayISO(): string {
     return `${y}-${m}-${d}`;
 }
 
+export interface ScanOutcome {
+    rows: ScannedTransaction[];
+    /** The balance the screenshot showed, when the model reported one. */
+    balance: ScanBalance | null;
+}
+
 /**
  * Send the screenshots through gemini-proxy and return validated rows with
  * duplicate flags against transactions since DUPLICATE_WINDOW_DAYS before the
- * earliest scanned charge (not a fixed lookback — see duplicateFetchSinceISO).
+ * earliest scanned charge (not a fixed lookback — see duplicateFetchSinceISO),
+ * plus the balance shown on the screenshot (null from an older server).
  * Throws gemini_v2 sentinel errors (PRO_REQUIRED / RATE_LIMIT / AUTH_ERROR…)
  * for the screen to map to copy.
  */
-export async function scanTransactionScreenshots(
+export async function scanTransactionScreenshotsWithBalance(
     userId: string,
     images: PickedScreenshot[],
     currencyCode: string,
-): Promise<ScannedTransaction[]> {
+): Promise<ScanOutcome> {
     const todayISO = localTodayISO();
-    const raw = await invokeGeminiProxy('scan_transactions', {
+    const result: unknown = await invokeGeminiProxy('scan_transactions', {
         images: images.map((img) => ({ data: img.base64, mimeType: img.mimeType })),
         currencyCode,
         todayISO,
     });
+    // invokeGeminiProxy returns the model text; tolerate an already-parsed object.
+    const raw = typeof result === 'string' ? result : result == null ? '' : JSON.stringify(result);
 
+    const balance = parseScanBalance(raw);
     const rows = parseScanResult(raw, todayISO);
-    if (rows.length === 0) return rows;
+    if (rows.length === 0) return { rows, balance };
 
     // Best-effort duplicate check against recent history — a fetch failure
     // should never block the scan, it just means no history flags.
@@ -184,11 +196,21 @@ export async function scanTransactionScreenshots(
             .gte('created_at', since)
             .order('created_at', { ascending: false })
             .limit(200);
-        return flagDuplicates(rows, data ?? []);
+        return { rows: flagDuplicates(rows, data ?? []), balance };
     } catch {
-        return rows;
+        return { rows, balance };
     }
 }
+
+/** Rows only — see scanTransactionScreenshotsWithBalance for the balance too. */
+export async function scanTransactionScreenshots(
+    userId: string,
+    images: PickedScreenshot[],
+    currencyCode: string,
+): Promise<ScannedTransaction[]> {
+    return (await scanTransactionScreenshotsWithBalance(userId, images, currencyCode)).rows;
+}
+
 export interface ApplyRow extends ScannedTransaction {
     /** bank_accounts.id, or null for the manual wallet. */
     bankAccountId: string | null;
@@ -220,6 +242,13 @@ export interface ApplyResult {
     failed: number;
     /** Net amount deducted from the manual wallet (negative = wallet grew). */
     walletDelta: number;
+    /**
+     * Manual wallet balance after this save: the RPC's value when the wallet
+     * moved, else a fresh read; null when unknown (offline / read failed).
+     */
+    walletBalanceAfter: number | null;
+    /** True when rows were saved to the wallet but the balance move failed. */
+    walletUpdateFailed: boolean;
     /** Rows that actually persisted — drives the post-save split-bill offers. */
     savedRows: SavedScanRow[];
     /** Plain-language reason for the first rejection, for the result screen. */
@@ -279,13 +308,27 @@ export function describeRejection(failure: RowFailure): string {
 }
 
 /**
+ * adjust_wallet_balance(OUT new_wallet_balance numeric) comes back as a scalar,
+ * a `{ new_wallet_balance }` row, or an array of either depending on how
+ * PostgREST shapes it; numeric columns can also arrive as strings.
+ */
+function walletBalanceFromRpc(data: unknown): number | null {
+    const first = Array.isArray(data) ? data[0] : data;
+    const value = first && typeof first === 'object'
+        ? (first as { new_wallet_balance?: unknown }).new_wallet_balance
+        : first;
+    const n = typeof value === 'number' ? value : typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN;
+    return Number.isFinite(n) ? n : null;
+}
+
+/**
  * Persist the reviewed rows. Mirrors TransactionBottomSheet per row:
  *   1. insert into transactions (type set explicitly — the balance trigger
  *      keys off `type`, not the sign of amount)
  *   2. rows on a bank account → apply_transaction_to_account (expense) or
  *      add_income_to_account (income) RPC; the insert is rolled back if the
  *      RPC fails
- *   3. wallet rows → one aggregate manual_wallet_balance update at the end
+ *   3. wallet rows → one aggregate atomic adjust_wallet_balance RPC at the end
  *
  * A row that fails at any step (server rejection, dropped connection, device
  * offline) is written to the offline queue instead of being dropped — the
@@ -459,16 +502,28 @@ export async function applyScannedTransactions(
 
     walletDelta = roundMoney(walletDelta, currencyCode);
 
+    let walletBalanceAfter: number | null = null;
+    let walletUpdateFailed = false;
     if (walletDelta !== 0) {
+        // One atomic row-locked add (no read-then-write race). supabase-js
+        // returns failures as `{ error }`, so the error is checked, not just
+        // caught — a silent failure here is what let the balance drift.
         try {
-            const current = await getManualWalletBalance(userId);
-            const newBalance = current - walletDelta;
-            await supabase
-                .from('profiles')
-                .update({ manual_wallet_balance: newBalance, wallet_balance: newBalance })
-                .eq('id', userId);
+            const { data, error } = await supabase.rpc('adjust_wallet_balance', {
+                p_user_id: userId,
+                p_delta: -walletDelta,
+            });
+            if (error) throw error;
+            walletBalanceAfter = walletBalanceFromRpc(data);
         } catch (e) {
+            walletUpdateFailed = true;
             if (__DEV__) console.warn('[scan] wallet balance update failed:', e);
+        }
+    } else if (!offline) {
+        try {
+            walletBalanceAfter = await getManualWalletBalance(userId);
+        } catch {
+            walletBalanceAfter = null;
         }
     }
 
@@ -504,5 +559,7 @@ export async function applyScannedTransactions(
     // walletDelta only accrues on inserted rows, so inserted/queued covers it.
     if (inserted > 0 || queued > 0) emitDashboardInvalidate('statement-scan');
 
-    return { inserted, queued, rejected, failed, walletDelta, savedRows, lastError };
+    return {
+        inserted, queued, rejected, failed, walletDelta, walletBalanceAfter, walletUpdateFailed, savedRows, lastError,
+    };
 }

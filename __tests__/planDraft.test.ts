@@ -252,7 +252,7 @@ describe('spend step fields', () => {
 describe('scanned rows still under review', () => {
     const row = (over: Record<string, unknown> = {}) => ({
         id: 'scan-1', merchant: 'Pret', amount: 4.2, direction: 'expense', dateISO: '2026-09-07',
-        category: 'Food', confidence: 0.9, duplicate: false, duplicateReason: null,
+        category: 'Food', confidence: 0.9, duplicate: false, duplicateReason: null, similarTo: null,
         isSubscription: false, suggestedCycle: null, ...over,
     });
 

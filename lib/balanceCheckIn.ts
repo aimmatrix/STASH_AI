@@ -34,9 +34,11 @@ export type CheckInCategory = (typeof CHECK_IN_CATEGORIES)[number];
 
 /**
  * Where the sheet was opened from. 'home_balance' = the balance row on Home's
- * hero; 'accounts' = the main account card's "Update balance" on Accounts.
+ * hero; 'accounts' = the main account card's "Update balance" on Accounts;
+ * 'scan' = the scanner's "Match my bank" card (no sheet: the bank balance read
+ * off the screenshot is saved directly).
  */
-export type CheckInSource = 'plan_card' | 'reminder' | 'link' | 'home_balance' | 'accounts';
+export type CheckInSource = 'plan_card' | 'reminder' | 'link' | 'home_balance' | 'accounts' | 'scan';
 
 export type CheckInDirection = 'down' | 'up' | 'same';
 

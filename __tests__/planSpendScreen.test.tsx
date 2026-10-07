@@ -135,7 +135,7 @@ describe('SpendTodayScreen', () => {
 describe('SpendReviewSheet', () => {
     const row = (over: Partial<ScannedTransaction> = {}): ScannedTransaction => ({
         id: 'r1', merchant: 'Pret', amount: 5.2, direction: 'expense', dateISO: TODAY, category: 'Food',
-        confidence: 0.9, duplicate: false, duplicateReason: null, isSubscription: false, suggestedCycle: null, ...over,
+        confidence: 0.9, duplicate: false, duplicateReason: null, similarTo: null, isSubscription: false, suggestedCycle: null, ...over,
     });
     const sheetProps = (over: Partial<React.ComponentProps<typeof SpendReviewSheet>> = {}) => ({
         visible: true, phase: 'review' as const, rows: [row(), row({ id: 'r2', merchant: 'Tesco', duplicate: true, duplicateReason: 'batch' as const })],
