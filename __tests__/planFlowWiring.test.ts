@@ -187,7 +187,7 @@ function storedDraft(over: Partial<PlanDraft> = {}): PlanDraft {
 function scannedRow(over: Partial<ScannedTransaction> = {}): ScannedTransaction {
     return {
         id: 'r1', merchant: 'Pret', amount: 5.2, direction: 'expense', dateISO: TODAY, category: 'Food',
-        confidence: 0.9, duplicate: false, duplicateReason: null, isSubscription: false, suggestedCycle: null, ...over,
+        confidence: 0.9, duplicate: false, duplicateReason: null, similarTo: null, isSubscription: false, suggestedCycle: null, ...over,
     };
 }
 

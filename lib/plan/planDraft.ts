@@ -144,6 +144,7 @@ export async function readPlanDraft(): Promise<PlanDraft | null> {
             ? rawPending.filter(isPendingSpendRow).slice(0, MAX_PENDING_SPEND_ROWS).map((row) => ({
                 ...row,
                 duplicateReason: row.duplicateReason === 'batch' || row.duplicateReason === 'history' ? row.duplicateReason : null,
+                similarTo: typeof row.similarTo === 'string' ? row.similarTo : null,
                 isSubscription: row.isSubscription === true,
                 suggestedCycle: row.suggestedCycle ?? null,
             }))

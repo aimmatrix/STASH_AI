@@ -48,7 +48,8 @@ jest.mock('../lib/cache/persistentCache', () => ({ buildKey: jest.fn(() => 'k'),
 jest.mock('../lib/gemini_v2', () => ({ invokeGeminiProxy: jest.fn() }));
 jest.mock('../lib/subscriptionBilling', () => ({ advanceSubscriptionIfMatch: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('../lib/roundupSweep', () => ({ maybeSweepRoundupBatch: jest.fn() }));
-jest.mock('../lib/wallet', () => ({ getManualWalletBalance: jest.fn().mockResolvedValue(100) }));
+const mockGetManualWalletBalance = jest.fn();
+jest.mock('../lib/wallet', () => ({ getManualWalletBalance: (...a: unknown[]) => mockGetManualWalletBalance(...a) }));
 
 import { DeviceEventEmitter } from 'react-native';
 
@@ -88,6 +89,7 @@ beforeEach(() => {
     mockInsert.mockReset();
     mockRpc.mockReset().mockResolvedValue({ error: null });
     mockDelete.mockReset();
+    mockGetManualWalletBalance.mockReset().mockResolvedValue(100);
     deleteChain();
     mockEnqueue.mockReset().mockResolvedValue(undefined);
     mockFlushQueueSafe.mockReset().mockResolvedValue({ synced: 0, failed: 0, parked: 0, started: true });
@@ -206,7 +208,9 @@ describe('applyScannedTransactions — money lands where the user said', () => {
         insertResolves({ data: { id: 'tx-1' }, error: null });
         const result = await applyScannedTransactions(USER, [row({ direction: 'income', amount: 40 })], '£');
         expect(result).toMatchObject({ inserted: 1, walletDelta: -40 });
-        expect(mockRpc).not.toHaveBeenCalled();
+        // Only the wallet RPC — no account RPC for a wallet row.
+        expect(mockRpc).toHaveBeenCalledTimes(1);
+        expect(mockRpc).toHaveBeenCalledWith('adjust_wallet_balance', { p_user_id: USER, p_delta: 40 });
     });
 
     it('account RPC failure rolls the insert back and queues the row', async () => {
@@ -325,6 +329,80 @@ describe('applyScannedTransactions — the account currency scales the balance R
         expect(mockEnqueue.mock.calls[0][0]).toMatchObject({ bank_account_id: 'acct-omr', account_currency: 'OMR' });
         expect(mockEnqueue.mock.calls[1][0]).not.toHaveProperty('account_currency');
         expect(mockEnqueue.mock.calls[1][0]).not.toHaveProperty('bank_account_id');
+    });
+});
+
+describe('applyScannedTransactions — the wallet moves atomically and the result says so', () => {
+    it('an expense calls adjust_wallet_balance with a NEGATIVE delta (no read-then-write)', async () => {
+        insertResolves({ data: { id: 'tx-1' }, error: null });
+        mockRpc.mockResolvedValue({ data: 87.5, error: null });
+        const result = await applyScannedTransactions(USER, [row()], '£');
+        expect(mockRpc).toHaveBeenCalledWith('adjust_wallet_balance', { p_user_id: USER, p_delta: -12.5 });
+        expect(mockGetManualWalletBalance).not.toHaveBeenCalled();
+        expect(result).toMatchObject({ walletDelta: 12.5, walletBalanceAfter: 87.5, walletUpdateFailed: false });
+    });
+
+    it('income calls the RPC with a POSITIVE delta', async () => {
+        insertResolves({ data: { id: 'tx-1' }, error: null });
+        mockRpc.mockResolvedValue({ data: 140, error: null });
+        await applyScannedTransactions(USER, [row({ direction: 'income', amount: 40 })], '£');
+        expect(mockRpc).toHaveBeenCalledWith('adjust_wallet_balance', { p_user_id: USER, p_delta: 40 });
+    });
+
+    it('an RPC error returned as a value (not thrown) sets walletUpdateFailed', async () => {
+        insertResolves({ data: { id: 'tx-1' }, error: null });
+        mockRpc.mockResolvedValue({ data: null, error: { code: '42501', message: 'permission denied' } });
+        const result = await applyScannedTransactions(USER, [row()], '£');
+        expect(result).toMatchObject({ inserted: 1, walletDelta: 12.5, walletBalanceAfter: null, walletUpdateFailed: true });
+    });
+
+    it('a thrown RPC also sets walletUpdateFailed', async () => {
+        insertResolves({ data: { id: 'tx-1' }, error: null });
+        mockRpc.mockRejectedValue(new Error('network down'));
+        const result = await applyScannedTransactions(USER, [row()], '£');
+        expect(result).toMatchObject({ inserted: 1, walletBalanceAfter: null, walletUpdateFailed: true });
+    });
+
+    it.each([
+        ['a scalar number', 87.5],
+        ['a numeric string', '87.50'],
+        ['an object', { new_wallet_balance: 87.5 }],
+        ['an array of objects', [{ new_wallet_balance: '87.5' }]],
+        ['an array of scalars', [87.5]],
+    ])('reads the new balance from %s', async (_label, data) => {
+        insertResolves({ data: { id: 'tx-1' }, error: null });
+        mockRpc.mockResolvedValue({ data, error: null });
+        const result = await applyScannedTransactions(USER, [row()], '£');
+        expect(result.walletBalanceAfter).toBe(87.5);
+        expect(result.walletUpdateFailed).toBe(false);
+    });
+
+    it('an unreadable RPC payload leaves the balance unknown but is not a failure', async () => {
+        insertResolves({ data: { id: 'tx-1' }, error: null });
+        mockRpc.mockResolvedValue({ data: null, error: null });
+        const result = await applyScannedTransactions(USER, [row()], '£');
+        expect(result).toMatchObject({ walletBalanceAfter: null, walletUpdateFailed: false });
+    });
+
+    it('when the wallet does not move (account rows only) the balance is read fresh', async () => {
+        insertResolves({ data: { id: 'tx-1' }, error: null });
+        const result = await applyScannedTransactions(USER, [row({ bankAccountId: 'acct-1' })], '£');
+        expect(mockRpc).not.toHaveBeenCalledWith('adjust_wallet_balance', expect.anything());
+        expect(result).toMatchObject({ walletDelta: 0, walletBalanceAfter: 100, walletUpdateFailed: false });
+    });
+
+    it('a failed fresh read is null, not a throw', async () => {
+        mockGetManualWalletBalance.mockRejectedValue(new Error('boom'));
+        insertResolves({ data: { id: 'tx-1' }, error: null });
+        const result = await applyScannedTransactions(USER, [row({ bankAccountId: 'acct-1' })], '£');
+        expect(result).toMatchObject({ walletBalanceAfter: null, walletUpdateFailed: false });
+    });
+
+    it('offline: balance unknown, no wallet read, no RPC', async () => {
+        const result = await applyScannedTransactions(USER, [row()], '£', 'GBP', { offline: true });
+        expect(mockGetManualWalletBalance).not.toHaveBeenCalled();
+        expect(mockRpc).not.toHaveBeenCalled();
+        expect(result).toMatchObject({ walletBalanceAfter: null, walletUpdateFailed: false });
     });
 });
 
