@@ -232,7 +232,11 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
   // else on this card says why the end date is six weeks out, and without it the
   // code looks like it did nothing at all.
   const startsAt = confirmed && result.starts_at ? Date.parse(result.starts_at) : NaN;
-  const scheduled = Number.isFinite(startsAt) && startsAt > Date.now();
+  // A custom-length gift (e.g. 7 days) says its length in days; no gift_days = the
+  // default month. Its banked-until-launch wording is month-only, so it reads as a
+  // plain confirmed offer with its end date instead.
+  const giftDays = !renewing && Number.isInteger(result?.gift_days) && (result?.gift_days ?? 0) >= 2 ? result!.gift_days! : null;
+  const scheduled = giftDays === null && Number.isFinite(startsAt) && startsAt > Date.now();
   const startTitle = renewing ? 'Start your free month' : 'Redeem gift in App Store';
   const endsTemplate = renewing
     ? (expired ? 'Your free month ended {date}.' : 'Your free month ends {date}.')
@@ -246,11 +250,13 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
         subscription" and a renewal price to every gift redeemer, before they
         had typed anything. The renewal disclosure is shown on its own, from the
         store's live terms, at the only moment it matters: before checkout. */}
-    <Text style={p.label}>{!result?.offer_mode
-      ? 'One month of Stash Pro, free. Enter the code your creator gave you.'
-      : renewing
-        ? 'Get one month of Stash Pro free with an eligible subscription. Review the renewal price before starting your trial.'
-        : 'One month of Stash Pro, free. This gift ends automatically with no charge.'}</Text>
+    {giftDays !== null
+      ? <Text style={p.label} translate={false}>{tf('{days} days of Stash Pro, free. This gift ends automatically with no charge.', { '{days}': String(giftDays) })}</Text>
+      : <Text style={p.label}>{!result?.offer_mode
+        ? 'Free Stash Pro from your creator. Enter the code they gave you.'
+        : renewing
+          ? 'Get one month of Stash Pro free with an eligible subscription. Review the renewal price before starting your trial.'
+          : 'One month of Stash Pro, free. This gift ends automatically with no charge.'}</Text>}
     {confirmed ? <View accessibilityLiveRegion="polite" style={p.stack8}>
       <Text style={p.labelAccent} translate={false}>{tf('From {creator} · {code}', {
         '{creator}': result.creator ?? '', '{code}': result.code ?? '',
