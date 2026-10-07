@@ -92,6 +92,8 @@ const STANDALONE_FAMILIES: readonly string[] = [
  *    EmailTemplateKey in _shared/emailTemplates.ts).
  *  - `winback_monthly:<1|2|3>` (_shared/winbackCopy.ts winbackTouchKey).
  *  - `adhoc:<campaign>:<YYYY-MM>` (adhoc-email; the month is dropped).
+ *  - `adhoc_push:<campaign>:<YYYY-MM>` (adhoc-push via _shared/adhocPush.ts;
+ *    the month is dropped).
  */
 const CAMPAIGNS_BY_FAMILY: Readonly<Record<string, readonly string[]>> = {
     adhoc: [
@@ -101,7 +103,9 @@ const CAMPAIGNS_BY_FAMILY: Readonly<Record<string, readonly string[]>> = {
         'pro_ending',
         'finish_setup_pro',
         'pro_offer',
+        'first_scan_free',
     ],
+    adhoc_push: ['no_log', 'stuck_onboarding'],
     tips: ['sep2026_three_things'],
     promo: ['sep2026_giveaway_teaser'],
     review_ask: ['app_store_v1'],
