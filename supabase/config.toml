@@ -191,6 +191,11 @@ enabled = true
 verify_jwt = false
 entrypoint = "./functions/adhoc-email/index.ts"
 
+[functions.adhoc-push]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/adhoc-push/index.ts"
+
 [functions.finish-signup-email]
 enabled = true
 verify_jwt = false
