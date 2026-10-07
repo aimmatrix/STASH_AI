@@ -59,6 +59,7 @@ import { SWIPE_V3_TRANSLATIONS } from './onboardingSwipeV3Strings';
 import { ONBOARDING_SWIPE_TRANSLATIONS } from './onboardingSwipeStrings';
 import { ONBOARDING_WELCOME_TRANSLATIONS } from './onboardingWelcomeStrings';
 import { SCAN_ACCESS_TRANSLATIONS } from './scanAccessStrings';
+import { SCAN_GIFT_TRANSLATIONS } from './scanGiftStrings';
 import { REMINDER_TRANSLATIONS } from './reminderStrings';
 import { ONBOARDING_OFFER_TRANSLATIONS } from './onboardingOfferStrings';
 import { BALANCE_CHECKIN_TRANSLATIONS } from './balanceCheckInStrings';
@@ -264,6 +265,8 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     Object.assign(table, ONBOARDING_WELCOME_TRANSLATIONS[code]);
     // Free screenshot scan line and the Pro screenshot link (W3).
     Object.assign(table, SCAN_ACCESS_TRANSLATIONS[code]);
+    // The one-time "1 free scan" gift popup on Home.
+    Object.assign(table, SCAN_GIFT_TRANSLATIONS[code]);
     // Sign-up reminder step, reminder notification and settings screen (W4).
     Object.assign(table, REMINDER_TRANSLATIONS[code]);
     // Onboarding Pro offer, its student check and the reminder step's
