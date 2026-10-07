@@ -41,6 +41,8 @@ export type CreatorPromoResult = {
   apple_code?: string;
   starts_at?: string;
   pro_until?: string;
+  /** Length of a gift in days; absent/null means the default one calendar month. */
+  gift_days?: number | null;
 };
 
 export function normalizeCreatorCode(raw: string): string | null {

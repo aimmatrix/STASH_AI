@@ -16,7 +16,7 @@ const { values: flags, positionals } = parseArgs({ allowPositionals: true, optio
   'apple-code': { type: 'string' }, 'apple-offer': { type: 'string' }, 'apple-product': { type: 'string' },
   'apple-trial-verified': { type: 'boolean' }, 'no-renew-verified': { type: 'boolean' }, gift: { type: 'boolean' },
   'play-product': { type: 'string' }, 'play-option': { type: 'string' }, 'play-offer': { type: 'string' },
-  'play-trial-verified': { type: 'boolean' },
+  'play-trial-verified': { type: 'boolean' }, 'gift-days': { type: 'string' },
   creator: { type: 'string' }, 'offer-ref': { type: 'string' },
   activate: { type: 'boolean' }, apply: { type: 'boolean' }, help: { type: 'boolean' },
 } });
@@ -31,6 +31,8 @@ Renewing trial (default; store-billed, renews at the store price unless cancelle
 
 Gift (no store billing, ends automatically, never charges):
   issue --name "Maya" --code MAYA --mode gift --gift --activate --apply
+  issue --name "Hamzizi" --code HAMZIZI --mode gift --gift --gift-days 7 --activate --apply
+    (--gift-days N = a gift of N days instead of one month; server gifts only)
   issue --name "Maya" --code MAYA --mode gift --apple-code MAYA --apple-offer GIFT1M \\
     --apple-product stash_ai_pro_monthly --no-renew-verified --gift --activate --apply
 
@@ -106,7 +108,14 @@ function issueOptions() {
     gift_enabled: !!flags.gift,
     play_product_id: flags['play-product'], play_option_id: flags['play-option'], play_offer_id: flags['play-offer'],
     play_trial_verified: !!flags['play-trial-verified'],
+    gift_days: flags['gift-days'] === undefined ? undefined : Number(flags['gift-days']),
   };
+  if (options.gift_days !== undefined) {
+    if (mode !== 'gift') throw new Error('--gift-days only applies to --mode gift.');
+    if (!Number.isInteger(options.gift_days) || options.gift_days < 2 || options.gift_days > 366) throw new Error('--gift-days must be 2–366 (leave it off for one month).');
+    // An Apple no-renew offer is a store-side month; only the server gift honours gift_days.
+    if (options.apple_no_renew_verified) throw new Error('--gift-days cannot be combined with an Apple no-renew offer.');
+  }
   const appleConfigured = options.apple_code && options.apple_offer_reference && options.apple_product_id;
   const playConfigured = options.play_product_id && options.play_option_id && options.play_offer_id;
   if (mode === 'trial') {
