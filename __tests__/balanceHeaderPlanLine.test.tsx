@@ -119,19 +119,23 @@ describe('hero plan line', () => {
 // D3 (simulator QA 2026-10-01): at the largest accessibility text size the plan line was cut mid-word
 // ("comeback pla|n") with a blank line under it. A fixed 18pt lineHeight on a WRAPPING line makes iOS
 // measure and paint it differently at those sizes; without it the line wraps cleanly. Ordinary sizes
-// keep the 18pt line height exactly as before, and the line may wrap to any number of lines.
+// keep a fixed line height, and the line may wrap to any number of lines. Since the payday pill
+// (#65, 2026-10-07) a tappable line is a pill with 12pt text on a 16pt line; a statement keeps 18pt.
 describe('hero plan line at large text sizes', () => {
     const atFontScale = (fontScale: number) => jest.spyOn(Dimensions, 'get').mockImplementation(
         () => ({ width: 402, height: 874, scale: 3, fontScale }));
     const lineStyle = (ui: ReturnType<typeof render>) => StyleSheet.flatten(ui.getByText(/Night out/).props.style) as Record<string, unknown>;
     afterEach(() => { jest.restoreAllMocks(); });
 
-    it('ordinary sizes (1x, even 1.23x): the line keeps its 18pt line height', () => {
+    it('ordinary sizes (1x, even 1.23x): a fixed line height, 16pt in the tappable pill and 18pt for a statement', () => {
         for (const scale of [1, 1.23]) {
             const spy = atFontScale(scale);
-            const ui = render(<BalanceHeader {...base} planLine={tap()} onPlanLinePress={jest.fn()} />);
-            expect(lineStyle(ui).lineHeight).toBe(18);
-            ui.unmount();
+            const pill = render(<BalanceHeader {...base} planLine={tap()} onPlanLinePress={jest.fn()} />);
+            expect(lineStyle(pill).lineHeight).toBe(16);
+            pill.unmount();
+            const plain = render(<BalanceHeader {...base} planLine={statement} />);
+            expect(lineStyle(plain).lineHeight).toBe(18);
+            plain.unmount();
             spy.mockRestore();
         }
     });
