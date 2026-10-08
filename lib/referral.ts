@@ -348,7 +348,9 @@ export async function redeemPendingReferral(): Promise<void> {
     const status = typeof row?.status === 'string' ? row.status : null;
     // profile_pending is the one transient status: the profile row is created
     // by a trigger moments after sign-up, so leave the code and try again.
-    if (status === 'profile_pending') return;
+    // verification_required is transient too (2026-10-08): the code waits until
+    // the account's email is confirmed.
+    if (status === 'profile_pending' || status === 'verification_required') return;
 
     _settledCode = code;
     await AsyncStorage.multiRemove([PENDING_REFERRAL_CODE_KEY, PENDING_REFERRAL_SOURCE_KEY]).catch(() => {});

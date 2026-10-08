@@ -4,7 +4,10 @@ const mockEmail = jest.fn();
 const mockWrites: { table: string; value: unknown }[] = [];
 let mockDbFailure = false;
 let mockEnv: Record<string, string> = {};
-jest.mock('../supabase/functions/_shared/revenueCatState', () => ({ fetchRevenueCatState: (...args: unknown[]) => mockState(...args) }));
+jest.mock('../supabase/functions/_shared/revenueCatState', () => ({
+    fetchRevenueCatState: (...args: unknown[]) => mockState(...args),
+    sandboxAllowedFor: jest.requireActual('../supabase/functions/_shared/revenueCatState').sandboxAllowedFor,
+}));
 jest.mock('../supabase/functions/_shared/email', () => ({ sendProductEmail: (...args: unknown[]) => mockEmail(...args) }));
 jest.mock('https://esm.sh/@supabase/supabase-js@2', () => ({
     createClient: () => ({
@@ -106,8 +109,38 @@ test('creator confirmation is receipt-backed and persistence failures request a 
     expect(mockRpc).toHaveBeenCalledWith('confirm_creator_store_promo', expect.objectContaining({ p_user_id: from, p_offer: 'CREATOR1M' }));
     // The lifecycle ledger feeds conversion reporting and is the more consequential call.
     expect(mockRpc).toHaveBeenCalledWith('record_creator_subscription_event', expect.objectContaining({ p_user_id: from, p_type: 'INITIAL_PURCHASE' }));
-    mockRpc.mockRejectedValueOnce(new Error('ledger unavailable'));
+    // Store evidence is bookkeeping and is called first; only the creator ledger fails here.
+    mockRpc.mockImplementation(async (fn: string) => {
+        if (fn === 'confirm_creator_store_promo') throw new Error('ledger unavailable');
+        return { data: 'gift', error: null };
+    });
     expect((await handleRevenueCatWebhook(request(creatorPurchase))).status).toBe(503);
+});
+
+test('sandbox purchases resolve to production truth unless the account is an allowed tester', async () => {
+    mockState.mockResolvedValue({ isPro: false, productId: null, expiresAt: null, sandboxIgnored: true, evidence: null });
+    const sandboxEvent = { ...payerRenewal, environment: 'SANDBOX' };
+    expect((await handleRevenueCatWebhook(request(sandboxEvent))).status).toBe(200);
+    expect(mockState).toHaveBeenLastCalledWith(from, undefined, { allowSandbox: false });
+    // No general Pro from a sandbox-only account, and its evidence is an authoritative absence.
+    expect(mockWrites.find(w => w.table === 'profiles')?.value).toMatchObject({ is_pro: false });
+    expect(mockRpc).toHaveBeenCalledWith('record_store_subscription_evidence', { p_user: from, p: null });
+    mockEnv = { REVENUECAT_SANDBOX_ALLOWED_USER_IDS: from };
+    await handleRevenueCatWebhook(request(sandboxEvent));
+    expect(mockState).toHaveBeenLastCalledWith(from, undefined, { allowSandbox: true });
+    mockEnv = { REVENUECAT_SANDBOX_POLICY: 'deny', REVENUECAT_SANDBOX_ALLOWED_USER_IDS: from };
+    await handleRevenueCatWebhook(request(sandboxEvent));
+    expect(mockState).toHaveBeenLastCalledWith(from, undefined, { allowSandbox: false });
+});
+
+test('production store evidence is recorded, and its failure never fails billing', async () => {
+    const evidence = { store: 'app_store', product_id: 'stash_ai_pro_monthly', period_type: 'normal', paid: true,
+        active_until: new Date(START + MONTH_MS).toISOString(), subscription_key: 'app_store:stash_ai_pro_monthly:x', store_started_at: null };
+    mockState.mockResolvedValue({ isPro: true, productId: 'stash_ai_pro_monthly', expiresAt: evidence.active_until, evidence });
+    mockRpc.mockImplementation(async (fn: string) => fn === 'record_store_subscription_evidence'
+        ? { data: null, error: { code: 'PGRST202', message: 'missing' } } : { data: null, error: null });
+    expect((await handleRevenueCatWebhook(request(payerRenewal))).status).toBe(200);
+    expect(mockRpc).toHaveBeenCalledWith('record_store_subscription_evidence', { p_user: from, p: evidence });
 });
 
 test('a real payer keeps working when the creator migration has not been applied yet', async () => {

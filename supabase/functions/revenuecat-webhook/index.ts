@@ -2,7 +2,7 @@
 // eslint-disable-next-line import/no-unresolved
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { sendProductEmail } from '../_shared/email.ts';
-import { fetchRevenueCatState } from '../_shared/revenueCatState.ts';
+import { fetchRevenueCatState, sandboxAllowedFor } from '../_shared/revenueCatState.ts';
 import { creatorPromoConfirmation, creatorLifecycleEvent, storeOfferEvent } from '../_shared/creatorPromoWebhook.ts';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -193,9 +193,41 @@ async function flagUnverifiedStudentPurchase(
     }
 }
 
-/** Re-read current ownership, so an old monthly expiry cannot revoke Lifetime. */
+/** Internal (owner / QA / demo) accounts may test with sandbox purchases. */
+async function isInternalAccount(supabase: SupabaseClient, userId: string): Promise<boolean> {
+    try {
+        const { data } = await supabase.from('profiles').select('is_internal').eq('id', userId).maybeSingle();
+        return data?.is_internal === true;
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Server-owned evidence of the current production store subscription (or its
+ * authoritative absence). Bookkeeping for retention/referral eligibility: a
+ * failure is logged, never retried through RevenueCat.
+ */
+async function recordStoreEvidence(supabase: SupabaseClient, userId: string, evidence: unknown): Promise<void> {
+    try {
+        const { error } = await supabase.rpc('record_store_subscription_evidence', { p_user: userId, p: evidence });
+        if (error) console.warn('[revenuecat-webhook] store evidence not recorded:', error.code, error.message);
+    } catch (e) {
+        console.warn('[revenuecat-webhook] store evidence threw (continuing):', e instanceof Error ? e.message : e);
+    }
+}
+
+/**
+ * Re-read current ownership, so an old monthly expiry cannot revoke Lifetime.
+ * Production-aware: a SANDBOX event (or a sandbox purchase on the account)
+ * resolves to the account's PRODUCTION truth unless the user is an allowed
+ * tester, so a test purchase can neither grant general Pro nor revoke a real
+ * one. An unknown lookup throws, the handler answers 503, RevenueCat retries.
+ */
 async function syncCurrentEntitlement(supabase: SupabaseClient, userId: string, event: Record<string, unknown>) {
-    const state = await fetchRevenueCatState(userId, Deno.env.get('REVENUECAT_SECRET_API_KEY'));
+    const allowSandbox = sandboxAllowedFor(userId, (k) => Deno.env.get(k), await isInternalAccount(supabase, userId));
+    const state = await fetchRevenueCatState(userId, Deno.env.get('REVENUECAT_SECRET_API_KEY'), { allowSandbox });
+    if (state.sandboxIgnored) console.warn('[revenuecat-webhook] sandbox purchase ignored for a non-tester account', userId);
     if (state.isPro) {
         await applyActiveEntitlement(supabase, userId, {
             // A transfer or delayed event may describe another product entirely.
@@ -211,6 +243,7 @@ async function syncCurrentEntitlement(supabase: SupabaseClient, userId: string, 
         }).eq('id', userId).throwOnError();
         await clearStashProRecurringRows(supabase, userId);
     }
+    await recordStoreEvidence(supabase, userId, state.evidence ?? null);
     return state;
 }
 

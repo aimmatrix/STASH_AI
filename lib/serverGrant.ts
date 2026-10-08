@@ -40,17 +40,30 @@ export async function readServerGrantedProWindow(userId: string | null): Promise
   try {
     const { data } = await supabase
       .from('profiles')
-      .select('is_pro, subscription_current_period_end')
+      .select('is_pro, subscription_current_period_end, creator_pro_from, creator_pro_until')
       .eq('id', userId)
       .maybeSingle();
 
+    const now = Date.now();
     const periodEnd = data?.subscription_current_period_end
       ? new Date(data.subscription_current_period_end as string)
       : null;
     // Honour the period end so a stale is_pro never unlocks Pro on its own.
-    const isPro = !!data?.is_pro && (!periodEnd || periodEnd.getTime() > Date.now());
+    const profilePro = !!data?.is_pro && (!periodEnd || periodEnd.getTime() > now);
+    // A creator gift counts only inside [creator_pro_from, creator_pro_until):
+    // a scheduled gift unlocks on its start, not before, and without waiting
+    // for the server job that writes it into is_pro.
+    const giftFrom = data?.creator_pro_from ? Date.parse(data.creator_pro_from as string) : -Infinity;
+    const giftUntil = data?.creator_pro_until ? new Date(data.creator_pro_until as string) : null;
+    const giftPro = !!giftUntil && giftFrom <= now && giftUntil.getTime() > now;
+    const isPro = profilePro || giftPro;
+    // Open-ended profile access stays open-ended; otherwise the later active end.
+    let expiresAt = periodEnd;
+    if (giftPro && !(profilePro && !periodEnd)) {
+      expiresAt = profilePro && periodEnd && periodEnd.getTime() > giftUntil!.getTime() ? periodEnd : giftUntil;
+    }
 
-    const value: ServerGrant = { isPro, expiresAt: periodEnd };
+    const value: ServerGrant = { isPro, expiresAt };
     _cache = { userId, value, at: Date.now() };
     return value;
   } catch {
