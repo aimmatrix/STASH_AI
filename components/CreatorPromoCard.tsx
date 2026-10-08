@@ -10,7 +10,7 @@ import { getActiveTranslationLanguage } from '../lib/i18n/translationStore';
 import { Analytics, setPersonProps } from '../lib/analytics';
 import {
   clampCreatorCode, creatorPromoError, getCreatorPromo, redeemCreatorPromo,
-  refreshCreatorPromo, startCreatorTrial, type CreatorPromoResult,
+  refreshCreatorPromo, releaseCreatorPromo, startCreatorTrial, type CreatorPromoResult,
 } from '../lib/creatorPromo';
 import { creatorRenewalTemplate, creatorTrialDays } from '../lib/creatorTrialTerms';
 
@@ -181,7 +181,7 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
       // from the other store cannot succeed (see redeemCreatorPromo).
       const claimed = result?.status === 'pending' ? result.delivery : undefined;
       const next = refresh ? await refreshCreatorPromo(userId)
-        : await redeemCreatorPromo(result?.code ?? code, userId, claimed);
+        : await redeemCreatorPromo(result?.status === 'pending' && result.code ? result.code : code, userId, claimed);
       if (owner.current === userId) accept(next);
     } catch (e) {
       if (owner.current === userId) setError(e instanceof Error ? e.message : 'Please try again.');
@@ -191,6 +191,34 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
       callbacks.current.onBusyChange?.(false);
     }
   }, [userId, disabled, code, result, accept]);
+
+  /**
+   * Give up an unconfirmed claim so a different code can be typed. The server
+   * refuses every other code while a claim is held, so without this a typo or a
+   * second creator's code could never be entered. A confirmed offer stays.
+   */
+  const release = useCallback(async () => {
+    if (!userId || inFlight.current || disabled) return;
+    inFlight.current = true;
+    setBusy(true);
+    callbacks.current.onBusyChange?.(true);
+    setError(null);
+    try {
+      const next = await releaseCreatorPromo();
+      if (owner.current !== userId) return;
+      if (next.status === 'confirmed') { accept(next, 'mount'); return; }
+      setResult(null);
+      setCheckoutStarted(false);
+      setNotice(null);
+      onChangeCode('');
+    } catch (e) {
+      if (owner.current === userId) setError(e instanceof Error ? e.message : 'Please try again.');
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+      callbacks.current.onBusyChange?.(false);
+    }
+  }, [userId, disabled, accept, onChangeCode]);
 
   const performRef = useRef(perform);
   performRef.current = perform;
@@ -216,6 +244,10 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
   }, [pending, userId, checkoutStarted]);
 
   const confirmed = result?.status === 'confirmed';
+  // Only a held claim pins the field to the server's code. An error result can
+  // carry a code too (e.g. not_started), and showing that one froze the field:
+  // typing a different code changed nothing on screen.
+  const shownCode = pending ? (result?.code ?? code) : code;
   const renewing = result?.offer_mode !== 'gift';
   // A renewing trial needs the store's terms on screen before checkout can start.
   const ready = pending && (renewing
@@ -286,7 +318,7 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
       </>}
       {notice ? <Text style={p.labelAmber} accessibilityLiveRegion="polite">{notice}</Text> : null}
     </View> : <>
-      <AuthField label="Creator code (optional)" icon={Gift} value={result?.code ?? code}
+      <AuthField label="Creator code (optional)" icon={Gift} value={shownCode}
         placeholder="e.g. CREATOR01" autoCapitalize="characters" autoCorrect={false} maxLength={32}
         editable={!busy && !disabled && !pending}
         onChangeText={value => { onChangeCode(clampCreatorCode(value)); setError(null); }} />
@@ -298,9 +330,12 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
         {checkoutStarted && pending ? <Text style={p.label}>Waiting for your store to confirm the offer. Confirmation can take a moment.</Text> : null}
         {notice ? <Text style={p.labelAmber} accessibilityLiveRegion="polite">{notice}</Text> : null}
         <PlanButton title={busy ? 'Checking your offer…' : ready ? startTitle : 'Check creator code'}
-          onPress={() => void perform(false, !!ready)} disabled={busy || disabled || !(result?.code ?? code).trim()} />
+          onPress={() => void perform(false, !!ready)} disabled={busy || disabled || !shownCode.trim()} />
         {pending ? <PlanButton title="Check redemption" variant="grey" onPress={() => void perform(true)} disabled={busy || disabled} /> : null}
         {ready ? <PlanButton title="Refresh offer terms" variant="quiet" onPress={() => void perform(false)} disabled={busy || disabled} /> : null}
+        {/* Not once the store sheet has opened: a code already redeemed there
+            can only be credited against the claim it was opened for. */}
+        {pending && !checkoutStarted ? <PlanButton title="Use a different code" variant="quiet" onPress={() => void release()} disabled={busy || disabled} /> : null}
       </> : <Text style={p.label}>We&apos;ll keep this code with your plan while you create your account.</Text>}
       {error ? <AuthError message={error} /> : null}
       {/* The escape hatch is local state, never a network call: a store sheet that
