@@ -28,6 +28,18 @@ export type Recurrence = 'one_off' | 'weekly' | 'monthly' | 'yearly';
 /** The linked record's current amount/date, so a changed record can be flagged. */
 export interface LinkedRecordSnapshot { amount: number | null; due_date: string | null }
 
+/** A record Stash already holds that a memory may be about (bill, goal, obligation, subscription). */
+export interface ExistingRecord {
+    kind: 'planned_cashflow' | 'goal' | 'obligation' | 'subscription';
+    id: string;
+    label: string;
+    amount: number | null;
+    due_date: string | null;
+}
+
+/** The record an unlinked memory looks like it is already recorded as. */
+export interface PossiblyRecorded { kind: ExistingRecord['kind']; label: string; amount: number | null; due_date: string | null }
+
 /** One atlas_memories row, as the proxy reads it. */
 export interface MemoryRow {
     id: string;
@@ -50,6 +62,8 @@ export interface MemoryRow {
     updated_at?: string | null;
     /** Filled by loadMemoryContext for a linked memory; absent when it could not be read. */
     linked_record?: LinkedRecordSnapshot | null;
+    /** Filled by loadMemoryContext for an unlinked memory that matches a record Stash holds. */
+    possibly_recorded?: PossiblyRecorded | null;
 }
 
 export interface SelectedMemory extends MemoryRow { flags: string[]; line: string }
@@ -62,6 +76,8 @@ export interface AtlasMemoryInput {
     focusId?: string | null;
     /** The user's local calendar day, YYYY-MM-DD. */
     todayIso: string;
+    /** Records Stash already holds (for the duplicate-proposal guard). */
+    records?: ExistingRecord[];
 }
 
 export interface MemoryRef { id: string; fact: string; revision: number }
@@ -390,6 +406,76 @@ export function amountsInMessage(message: string): number[] {
     return out;
 }
 
+
+// ── Is this obligation already in Stash? ─────────────────────────────────────
+
+function labelStems(s: string): Set<string> {
+    return new Set((foldText(s).match(/[a-z]{4,}/g) ?? []).filter((w) => !FACT_ALLOW.has(w)).map(stem));
+}
+
+export interface RecordMatch { record: ExistingRecord; exact: boolean; amountDiffers: boolean; dateDiffers: boolean }
+
+/**
+ * The existing record a memory or a proposal is about: a shared label word AND
+ * (the same day within a week OR the same amount). `exact` = label + amount + date
+ * all agree. Pure bookkeeping input; it never changes a record.
+ */
+export function matchExistingRecord(
+    target: { label: string; amount: number | null; due_date: string | null },
+    records: readonly ExistingRecord[],
+): RecordMatch | null {
+    const mine = labelStems(target.label);
+    if (mine.size === 0) return null;
+    let best: RecordMatch | null = null;
+    for (const record of records) {
+        const theirs = labelStems(record.label);
+        let overlap = false;
+        for (const w of mine) if (theirs.has(w)) { overlap = true; break; }
+        if (!overlap) continue;
+        const amountKnown = target.amount != null && record.amount != null;
+        const amountEq = amountKnown && Math.abs(Number(target.amount) - Number(record.amount)) < 0.005;
+        const dateKnown = !!target.due_date && !!record.due_date;
+        const dateGap = dateKnown ? Math.abs(daysBetween(target.due_date as string, record.due_date as string)) : null;
+        const dateClose = dateGap != null && dateGap <= 7;
+        if (!amountEq && !dateClose) continue;
+        const match: RecordMatch = {
+            record,
+            exact: amountEq && dateGap === 0,
+            amountDiffers: amountKnown && !amountEq,
+            dateDiffers: dateKnown && dateGap !== 0,
+        };
+        if (!best || (match.exact && !best.exact)) best = match;
+    }
+    return best;
+}
+
+const CONNECTOR = new Set(['of', 'by', 'on', 'for', 'at', 'to', 'in', 'before', 'until', 'from', 'around', 'about', 'approximately', 'roughly', 'and', 'then', 'with', 'is', 'are']);
+const MONEY_PHRASE_RE = /(?:[£$€₦₺]\s?\d[\d,]*(?:\.\d+)?(?:\s?(?:k|m|grand|thousand|million)\b)?|\b\d[\d,]*(?:\.\d+)?\s?(?:k\b|gbp|usd|eur|cad|aud|ngn|aed|try|omr|egp|gmd|pounds?|quid|dollars?|bucks|euros?|naira|dirhams?)\b)/gi;
+const DATE_PHRASE_RE = new RegExp(
+    `\\b\\d{4}-\\d{2}-\\d{2}\\b|\\b\\d{1,2}\\/\\d{1,2}(?:\\/\\d{2,4})?\\b|\\b\\d{1,2}(?:st|nd|rd|th)?\\s*(?:of\\s+)?(?:${MONTH_ALT})\\b\\.?(?:,?\\s*\\d{4})?|\\b(?:${MONTH_ALT})\\b\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?\\b(?:,?\\s*\\d{4})?|\\b(?:mid-?|early |late |end of |the end of )?(?:${MONTH_ALT})\\b|\\b(?:tomorrow|tonight|today|next (?:week|month|year|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|this (?:week|month|friday|monday|tuesday|wednesday|thursday|saturday|sunday)|in \\d+ (?:days?|weeks?|months?))\\b`, 'gi');
+
+/**
+ * A fact is a label, never a ledger: amounts and dates live in structured
+ * fields and would go stale. Money and date phrases are removed and the words
+ * left dangling by the cut ("of", "due by") with them. Falls back to the subject.
+ */
+export function stripAmountsAndDates(fact: string, subject: string): string {
+    const raw = String(fact ?? '').replace(MONEY_PHRASE_RE, ' ').replace(DATE_PHRASE_RE, ' ').replace(/\s+/g, ' ').trim();
+    const tokens = raw.split(' ').filter(Boolean);
+    const kept = tokens.filter((t, i) => {
+        const w = t.toLowerCase().replace(/[^a-z]/g, '');
+        const next = (tokens[i + 1] ?? '').toLowerCase().replace(/[^a-z]/g, '');
+        if (CONNECTOR.has(w)) return !(next === '' || CONNECTOR.has(next) || next === 'due');
+        if (w === 'due') return !(next === '' ? false : CONNECTOR.has(next));
+        return true;
+    });
+    const cleaned = kept.join(' ').replace(/[\s,;:()-]+$/g, '').replace(/^[\s,;:()-]+/g, '').trim();
+    const subjectFact = String(subject ?? '').trim();
+    const fallback = subjectFact ? subjectFact.charAt(0).toUpperCase() + subjectFact.slice(1) : '';
+    if (cleaned.length >= 3 && /[a-z]{3,}/i.test(cleaned)) return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+    return fallback.length >= 3 ? fallback : cleaned;
+}
+
 // ── sanitizeMemoryOps ────────────────────────────────────────────────────────
 
 export const MAX_MEMORY_OPS = 3;
@@ -666,8 +752,10 @@ export function sanitizeMemoryOps(rawOps: unknown, ctx: SanitizeMemoryContext): 
             const msgStems = new Set(wordsOf(msg).map(stem));
             if ((foldText(subject).match(/[a-z]{4,}/g) ?? []).length === 0 || missingSubjectTokens(subject, msgStems).length > 0) { reject('subject_not_in_message'); continue; }
             // A number or content word in the fact the message never said is a fabrication: fall back to the subject alone.
-            const fact = evidencedFact(factText, subject, msg);
-            if (fact == null) { reject('fact_unevidenced'); continue; }
+            const evFact = evidencedFact(factText, subject, msg);
+            if (evFact == null) { reject('fact_unevidenced'); continue; }
+            // Amounts and dates live in their own fields; a fact that repeats them goes stale.
+            const fact = stripAmountsAndDates(evFact, subject);
             const f = buildFields(raw, ctx, sentence);
             const key = `${kind}:${normalizeText(subject)}`;
             if (seenKeys.has(key)) { reject('duplicate_in_turn'); continue; }
@@ -699,7 +787,13 @@ export function sanitizeMemoryOps(rawOps: unknown, ctx: SanitizeMemoryContext): 
         const newFact = oneLine(rawFields.fact, 200);
         if (newFact.length >= 3) {
             const ev = evidencedFact(newFact, '', msg);
-            if (ev != null && ev === newFact) fields.fact = newFact;
+            if (ev != null && ev === newFact) fields.fact = stripAmountsAndDates(newFact, '');
+        }
+        // A changed amount or date makes the old fact text stale: regenerate it from the old fact without them.
+        const oldFact = ctx.allowedFacts?.get(id);
+        if (!fields.fact && oldFact && (fields.amount != null || fields.due_precision)) {
+            const regenerated = stripAmountsAndDates(oldFact, '');
+            if (regenerated.length >= 3 && regenerated !== oldFact) fields.fact = regenerated;
         }
         if (!substantive) {
             // A short quote carries only what the message itself evidences: an amount, a date or a stated recurrence.
@@ -761,6 +855,18 @@ export function memoryFlags(row: MemoryRow, todayIso: string): string[] {
             }
             if (diffs.length) flags.push(`RECORD_DIFFERS:${diffs.join('; ')}`);
         }
+    }
+    const pr = row.possibly_recorded;
+    if (pr && !row.linked_record_id) {
+        flags.push(`POSSIBLY_RECORDED:${pr.kind} "${safeLine(pr.label)}" ${pr.amount != null ? fmtAmount(Number(pr.amount)) : 'amount unknown'} ${pr.due_date ?? 'no date'}`);
+        const diffs: string[] = [];
+        if (row.amount != null && pr.amount != null && Math.abs(Number(pr.amount) - Number(row.amount)) > 0.005) {
+            diffs.push(`amount ${fmtAmount(Number(pr.amount))} (you told me ${fmtAmount(Number(row.amount))})`);
+        }
+        if (row.due_precision === 'exact' && row.due_date && pr.due_date && pr.due_date !== row.due_date) {
+            diffs.push(`date ${pr.due_date} (you told me ${row.due_date})`);
+        }
+        if (diffs.length) flags.push(`RECORD_DIFFERS:${diffs.join('; ')}`);
     }
     if (row.suggestion_dismissed_at) flags.push('SUGGESTION_DISMISSED');
     if (row.certainty === 'tentative') flags.push('TENTATIVE');
@@ -856,10 +962,13 @@ export const MEMORY_RULES = `SAVED MEMORY (what the user told you in earlier pri
 - For an optional purchase, mention a relevant commitment and the uncertainty it adds; do not confidently approve.
 - PAST_DUE_UNCONFIRMED: the date has passed and the user never said it was paid. Ask whether it was paid; never assume it was.
 - LINKED: already in Stash as a goal or bill. Do not count it twice and do not propose creating it again.
+- POSSIBLY_RECORDED: Stash already holds a record that looks like this (its kind, label, amount and date are in the flag). Do not count it twice, do not propose creating it, and if the amounts or dates differ say what each source shows and ask which is right.
+- When the user now states an amount or date that differs from the Stash record shown (LINKED or POSSIBLY_RECORDED), say the Stash record still shows its figure and ask whether to change it; never propose creating a second record.
 - RECORD_DIFFERS: the Stash record differs from what they told you. Explain the difference and ask which is right; never overwrite either.
 - SUGGESTION_DISMISSED: they said no to a suggestion for it. Do not offer it again.
 - Suggest at most ONE next step for a commitment. A one-off payment with an amount AND an exact date: add_planned_bill. A saving target: create_goal. Either card then carries "memory_id": the id of the USER_MEMORY line it records. A recurring subscription only when recurring details were stated; tuition is never a subscription. Ask one focused question only if the next step needs it.
-- Never say you saved, remembered, noted or updated anything: the app shows that itself.`;
+- Never say you saved, remembered, noted or updated anything: the app shows that itself.
+- When you propose a card, call it "the button below" and never name its label (it may read Add to calendar, Create goal or something else).`;
 
 export function memoryCaptureRules(todayIso: string, opts: { allowSave?: boolean } = {}): string {
     const allowSave = opts.allowSave !== false;
@@ -929,6 +1038,18 @@ export function isMemoryClaimSentence(sentence: string): boolean {
     if (!(isMemoryClaim(sentence) && MEMORY_WORDING_RE.test(sentence))) return false;
     // "I've saved that as a goal and noted it in memory": every clause must be about memory, or it is not exempt.
     return sentence.split(/\s*(?:,|;|\band\b)\s*/i).every((clause) => !clause.trim() || MEMORY_WORDING_RE.test(clause) || !ACTION_VERB_RE.test(clause));
+}
+
+const FORGET_CLAIM_RE = /\b(?:i(?:'ll| will|'m going to| am going to|'ve| have)\s+(?:now\s+|just\s+)?(?:forget|forgotten|forgot|delete|deleted|remove|removed|erase|erased|wipe|wiped|clear|cleared)|(?:has|have|is|was|been)\s+(?:now\s+)?(?:forgotten|deleted|removed|erased|wiped|cleared)|(?:forgotten|deleted|erased|wiped)\b)/i;
+
+/** A sentence that claims something was (or will be) forgotten/deleted: pending until the user confirms. */
+export function isForgetClaimSentence(sentence: string): boolean {
+    return FORGET_CLAIM_RE.test(sentence);
+}
+
+/** The neutral line for a turn that returns a forget confirmation. */
+export function forgetPendingSentence(scope: 'one' | 'all'): string {
+    return scope === 'all' ? 'Tap Forget below to delete all your Atlas memories.' : 'Tap Forget below to delete it from Atlas memory.';
 }
 
 export interface MemoryOutcome {
@@ -1022,6 +1143,10 @@ export interface MemoryContext {
     focusId: string | null;
     /** Rows read, for telemetry (a count, never content). */
     rowCount: number;
+    /** Records Stash already holds, for the duplicate-proposal guard (empty when not read). */
+    records: ExistingRecord[];
+    /** Memories linked to an exact-match record this turn (a count, for telemetry). */
+    autoLinked: number;
 }
 
 function toRow(r: Record<string, unknown>): MemoryRow {
@@ -1045,7 +1170,7 @@ function toRow(r: Record<string, unknown>): MemoryRow {
 }
 
 const unavailable = (): MemoryContext => ({
-    state: 'unavailable', generation: 0, rows: [], offerDismissed: false, conversationId: null, focusId: null, rowCount: 0,
+    state: 'unavailable', generation: 0, rows: [], offerDismissed: false, conversationId: null, focusId: null, rowCount: 0, records: [], autoLinked: 0,
 });
 
 /**
@@ -1066,10 +1191,10 @@ export async function loadMemoryContext(
         const generation = Number(s?.generation ?? 0);
         const offerDismissed = !!s?.offer_dismissed_at;
         if (s?.enabled == null) {
-            return { state: 'undecided', generation, rows: [], offerDismissed, conversationId: null, focusId: null, rowCount: 0 };
+            return { state: 'undecided', generation, rows: [], offerDismissed, conversationId: null, focusId: null, rowCount: 0, records: [], autoLinked: 0 };
         }
         if (s.enabled === false) {
-            return { state: 'off', generation, rows: [], offerDismissed, conversationId: null, focusId: null, rowCount: 0 };
+            return { state: 'off', generation, rows: [], offerDismissed, conversationId: null, focusId: null, rowCount: 0, records: [], autoLinked: 0 };
         }
 
         const wantConversation = isUuid(args.conversationId);
@@ -1116,10 +1241,60 @@ export async function loadMemoryContext(
         }
         for (const r of rows) if (r.linked_record_id && snap.has(r.linked_record_id)) r.linked_record = snap.get(r.linked_record_id)!;
 
-        return { state: paused ? 'paused' : 'on', generation, rows, offerDismissed, conversationId, focusId, rowCount: rows.length };
+        // Already in Stash? An unlinked commitment that matches a bill, goal, obligation or
+        // subscription is flagged (or, on an exact match, linked), so nothing is counted or proposed twice.
+        const { records, autoLinked } = await reconcileWithRecords(db, userId, rows);
+
+        return { state: paused ? 'paused' : 'on', generation, rows, offerDismissed, conversationId, focusId, rowCount: rows.length, records, autoLinked };
     } catch {
         return unavailable();
     }
+}
+
+/** Existing Stash records of a user that a commitment could duplicate. A read failure just means fewer records. */
+async function readExistingRecords(db: MemoryDb, userId: string): Promise<ExistingRecord[]> {
+    const num = (v: unknown) => (v == null || v === '' ? null : Number.isFinite(Number(v)) ? Number(v) : null);
+    const day = (v: unknown) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : null);
+    const [cash, goals, obligations, subs] = await Promise.all([
+        db.from('planned_cashflows').select('id, label, amount, due_date').eq('user_id', userId).eq('status', 'planned').eq('direction', 'expense').limit(100),
+        db.from('goals').select('id, name, target_amount, target_date').eq('user_id', userId).limit(100),
+        db.from('obligations').select('id, name, total_amount, next_due_date').eq('user_id', userId).eq('is_active', true).limit(100),
+        db.from('subscriptions').select('id, name, merchant, amount, next_billing_date').eq('user_id', userId).eq('is_active', true).limit(100),
+    ].map((q) => Promise.resolve(q).then((r: { data?: unknown; error?: unknown }) => (r && !r.error && Array.isArray(r.data) ? r.data as Record<string, unknown>[] : []), () => [] as Record<string, unknown>[])));
+    const out: ExistingRecord[] = [];
+    for (const r of cash) out.push({ kind: 'planned_cashflow', id: String(r.id), label: String(r.label ?? ''), amount: num(r.amount), due_date: day(r.due_date) });
+    for (const r of goals) out.push({ kind: 'goal', id: String(r.id), label: String(r.name ?? ''), amount: num(r.target_amount), due_date: day(r.target_date) });
+    for (const r of obligations) out.push({ kind: 'obligation', id: String(r.id), label: String(r.name ?? ''), amount: num(r.total_amount), due_date: day(r.next_due_date) });
+    for (const r of subs) out.push({ kind: 'subscription', id: String(r.id), label: String(r.name ?? r.merchant ?? ''), amount: num(r.amount), due_date: day(r.next_billing_date) });
+    return out.filter((r) => r.label.trim().length > 0);
+}
+
+async function reconcileWithRecords(db: MemoryDb, userId: string, rows: MemoryRow[]): Promise<{ records: ExistingRecord[]; autoLinked: number }> {
+    const candidates = rows.filter((r) => r.status === 'active' && !r.linked_record_id && (r.kind === 'commitment' || r.kind === 'saving_intention'));
+    if (candidates.length === 0) return { records: [], autoLinked: 0 };
+    let records: ExistingRecord[] = [];
+    try { records = await readExistingRecords(db, userId); } catch { return { records: [], autoLinked: 0 }; }
+    let autoLinked = 0;
+    for (const row of candidates) {
+        const match = matchExistingRecord({ label: `${row.subject} ${row.fact}`, amount: row.amount, due_date: row.due_precision === 'exact' ? row.due_date : null }, records);
+        if (!match) continue;
+        const rec = match.record;
+        if (match.exact && (rec.kind === 'goal' || rec.kind === 'planned_cashflow')) {
+            // Bookkeeping only: the record is untouched, the memory just learns it is recorded.
+            try {
+                const { data, error } = await db.rpc('atlas_memory_auto_link', { p_user_id: userId, p_memory_id: row.id, p_kind: rec.kind, p_record_id: rec.id });
+                if (!error && data === true) {
+                    row.linked_record_kind = rec.kind;
+                    row.linked_record_id = rec.id;
+                    row.linked_record = { amount: rec.amount, due_date: rec.due_date };
+                    autoLinked++;
+                    continue;
+                }
+            } catch { /* fall through to a flag */ }
+        }
+        row.possibly_recorded = { kind: rec.kind, label: rec.label, amount: rec.amount, due_date: rec.due_date };
+    }
+    return { records, autoLinked };
 }
 
 /** Counts only: what a log line or ai_calls.meta may carry about this turn's memory. */

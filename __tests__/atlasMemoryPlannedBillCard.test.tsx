@@ -50,7 +50,7 @@ jest.mock('../lib/planDayCard', () => ({ ...jest.requireActual('../lib/planDayCa
 import ActionProposalCard from '../components/chat/ActionProposalCard';
 import type { ActionProposal } from '../lib/api/geminiWrapper';
 import { __resetAppliedProposalsForTests } from '../lib/appliedProposals';
-import { subscribeMemoriesChanged } from '../lib/atlasMemory';
+import { __resetMessageLinksForTests, noteSavedMemoryForMessage, recordForMessage, subscribeMemoriesChanged } from '../lib/atlasMemory';
 
 const BILL: ActionProposal = { kind: 'add_planned_bill', label: 'Tuition payment', amount: 4200, due_date: '2026-11-15', memory_id: ID_MEM };
 
@@ -65,6 +65,7 @@ function setup(proposal: ActionProposal = BILL) {
 beforeEach(async () => {
     jest.clearAllMocks();
     __resetAppliedProposalsForTests();
+    __resetMessageLinksForTests();
     await AsyncStorage.clear();
     mockCanCreateGoal.mockResolvedValue(true);
     mockRpc.mockResolvedValue({ data: { id: 'bill-1' }, error: null });
@@ -140,6 +141,36 @@ describe('add_planned_bill card', () => {
         const ui = setup(unlinked);
         await act(async () => { fireEvent.press(ui.getByText('Not now')); });
         expect(mockRpc).not.toHaveBeenCalled();
+    });
+});
+
+describe('same-reply opt-in and proposal', () => {
+    const { memory_id: _gone, ...UNLINKED } = BILL as Extract<ActionProposal, { kind: 'add_planned_bill' }>;
+    const RECORD = '0b6f9f1e-3f0c-4a53-9d0a-ffffffffffff';
+
+    it('opt-in first: the memory the user just saved rides in the action', async () => {
+        noteSavedMemoryForMessage('user-1:msg-1', ID_MEM);
+        const ui = setup(UNLINKED);
+        await act(async () => { fireEvent.press(ui.getByText('Add to calendar')); });
+        expect(mockRpc).toHaveBeenCalledWith('atlas_apply_plan_action', {
+            p_reference: 'msg-1', p_action: { ...UNLINKED, memory_id: ID_MEM }, p_currency: 'GBP',
+        });
+        // Linked in the same transaction: nothing left to link afterwards.
+        expect(recordForMessage('user-1:msg-1')).toBeNull();
+    });
+
+    it('proposal first: the record is kept so the opt-in can link it afterwards', async () => {
+        mockRpc.mockResolvedValue({ data: { id: RECORD }, error: null });
+        const ui = setup(UNLINKED);
+        await act(async () => { fireEvent.press(ui.getByText('Add to calendar')); });
+        expect(recordForMessage('user-1:msg-1')).toEqual({ kind: 'planned_cashflow', recordId: RECORD });
+    });
+
+    it('a goal is remembered as a goal', async () => {
+        mockRpc.mockResolvedValue({ data: { id: RECORD }, error: null });
+        const ui = setup({ kind: 'create_goal', name: 'Tuition', target_amount: 4200, target_date: null });
+        await act(async () => { fireEvent.press(ui.getByText('Confirm')); });
+        expect(recordForMessage('user-1:msg-1')).toEqual({ kind: 'goal', recordId: RECORD });
     });
 });
 

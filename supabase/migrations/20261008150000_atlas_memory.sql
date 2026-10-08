@@ -38,7 +38,7 @@
 --   drop function if exists public.atlas_memory_link_record(uuid, text, uuid);
 --   drop function if exists public.atlas_memory_link_state(uuid);
 --   drop function if exists public.atlas_memory_apply_turn(uuid, text, int, uuid, jsonb);
---   drop function if exists public.atlas_memory_save_from_offer(text, jsonb);
+--   drop function if exists public.atlas_memory_save_from_offer(text, jsonb, uuid);
 --   drop function if exists public.atlas_memory_set_enabled(boolean);
 --   drop function if exists public.atlas_memory_dismiss_offer();
 --   drop function if exists public.atlas_memory_forget(uuid);
@@ -402,7 +402,7 @@ $$;
 
 -- "Turn on and save" on the opt-in card: only when memory is already on (the
 -- client calls atlas_memory_set_enabled(true) first). Idempotent on turn_ref.
-create or replace function public.atlas_memory_save_from_offer(p_turn_ref text, p_candidate jsonb)
+create or replace function public.atlas_memory_save_from_offer(p_turn_ref text, p_candidate jsonb, p_conversation_id uuid default null)
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare
   uid uuid := auth.uid();
@@ -429,6 +429,13 @@ begin
         || ' ' || coalesce(p_candidate->>'due_text', '')) then
     raise exception 'Invalid memory';
   end if;
+  -- Amounts and dates live in their own fields: a fact that repeats them goes stale.
+  if coalesce(p_candidate->>'fact', '') ~ '[£$€₦₺]\s?\d'
+     or coalesce(p_candidate->>'fact', '') ~ '\d{4}-\d{2}-\d{2}'
+     or coalesce(p_candidate->>'fact', '') ~* '\y\d{1,2}(st|nd|rd|th)?\s+(of\s+)?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\y'
+     or coalesce(p_candidate->>'fact', '') ~* '\y(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}\y' then
+    raise exception 'Invalid memory';
+  end if;
   if coalesce(p_candidate->>'due_precision', 'none') = 'exact'
      and (p_candidate->>'due_date' is null or p_candidate->>'due_date' !~ '^\d{4}-\d{2}-\d{2}$') then
     raise exception 'Invalid memory';
@@ -440,7 +447,12 @@ begin
     return public._atlas_memory_hydrate(uid, receipt) || jsonb_build_object('replayed', true);
   end if;
   if s.enabled is distinct from true then raise exception 'Memory is off'; end if;
-  res := public._atlas_memory_apply_ops(uid, null,
+  -- The conversation the offer came from, only when it is the caller's own.
+  if p_conversation_id is not null and not exists (
+      select 1 from public.conversations c where c.id = p_conversation_id and c.user_id = uid) then
+    p_conversation_id := null;
+  end if;
+  res := public._atlas_memory_apply_ops(uid, p_conversation_id,
     jsonb_build_array(p_candidate || jsonb_build_object('op', 'save')), p_turn_ref);
   insert into public.atlas_memory_turns(user_id, turn_ref, generation, result)
     values (uid, p_turn_ref, s.generation, public._atlas_memory_strip(res));
@@ -539,6 +551,26 @@ begin
 end;
 $$;
 
+-- Service-only bookkeeping: an unlinked memory that exactly matches a record the user already has
+-- (label, amount and date) is linked to it, so the next suggestion is not a duplicate. The record is
+-- never touched. Returns whether a link was made.
+create or replace function public.atlas_memory_auto_link(p_user_id uuid, p_memory_id uuid, p_kind text, p_record_id uuid)
+returns boolean language plpgsql security definer set search_path = public as $$
+declare owned boolean;
+begin
+  if p_user_id is null or p_kind not in ('goal', 'planned_cashflow') then return false; end if;
+  if p_kind = 'goal' then
+    select exists (select 1 from public.goals g where g.id = p_record_id and g.user_id = p_user_id) into owned;
+  else
+    select exists (select 1 from public.planned_cashflows c where c.id = p_record_id and c.user_id = p_user_id) into owned;
+  end if;
+  if not owned then return false; end if;
+  update public.atlas_memories set linked_record_kind = p_kind, linked_record_id = p_record_id
+    where id = p_memory_id and user_id = p_user_id and status = 'active' and linked_record_id is null;
+  return found;
+end;
+$$;
+
 -- ── 6. Function grants ─────────────────────────────────────────────────────
 
 revoke all on function public._atlas_memory_dedupe_key(text, text) from public, anon, authenticated;
@@ -547,11 +579,13 @@ revoke all on function public._atlas_memory_hydrate(uuid, jsonb) from public, an
 revoke all on function public._atlas_memory_apply_ops(uuid, uuid, jsonb, text) from public, anon, authenticated;
 revoke all on function public._atlas_memory_is_sensitive(text) from public, anon, authenticated;
 revoke all on function public.atlas_memory_apply_turn(uuid, text, int, uuid, jsonb) from public, anon, authenticated;
+revoke all on function public.atlas_memory_auto_link(uuid, uuid, text, uuid) from public, anon, authenticated;
+grant execute on function public.atlas_memory_auto_link(uuid, uuid, text, uuid) to service_role;
 grant execute on function public.atlas_memory_apply_turn(uuid, text, int, uuid, jsonb) to service_role;
 
 revoke all on function public.atlas_memory_set_enabled(boolean) from public, anon;
 revoke all on function public.atlas_memory_dismiss_offer() from public, anon;
-revoke all on function public.atlas_memory_save_from_offer(text, jsonb) from public, anon;
+revoke all on function public.atlas_memory_save_from_offer(text, jsonb, uuid) from public, anon;
 revoke all on function public.atlas_memory_forget(uuid) from public, anon;
 revoke all on function public.atlas_memory_clear_all() from public, anon;
 revoke all on function public.atlas_memory_dismiss_suggestion(uuid) from public, anon;
@@ -560,7 +594,7 @@ revoke all on function public.atlas_memory_link_record(uuid, text, uuid) from pu
 revoke all on function public.atlas_memory_link_state(uuid) from public, anon;
 grant execute on function public.atlas_memory_set_enabled(boolean) to authenticated;
 grant execute on function public.atlas_memory_dismiss_offer() to authenticated;
-grant execute on function public.atlas_memory_save_from_offer(text, jsonb) to authenticated;
+grant execute on function public.atlas_memory_save_from_offer(text, jsonb, uuid) to authenticated;
 grant execute on function public.atlas_memory_forget(uuid) to authenticated;
 grant execute on function public.atlas_memory_clear_all() to authenticated;
 grant execute on function public.atlas_memory_dismiss_suggestion(uuid) to authenticated;

@@ -43,7 +43,7 @@ describe('gemini-proxy memory wiring', () => {
     });
 
     it('memory is handed to the prompt only through the turn input, and only when it was loaded', () => {
-        expect(atlasCase).toMatch(/memory: memoryCtx\s*\?\s*\{ state: memoryCtx\.state, rows: memoryCtx\.rows, focusId: memoryCtx\.focusId, todayIso: memoryTodayIso \}\s*:\s*null/);
+        expect(atlasCase).toMatch(/memory: memoryCtx\s*\?\s*\{ state: memoryCtx\.state, rows: memoryCtx\.rows, focusId: memoryCtx\.focusId, todayIso: memoryTodayIso, records: memoryCtx\.records \}\s*:\s*null/);
         // Solon and the other actions never mention it.
         const outside = proxy.slice(0, caseStart) + proxy.slice(caseEnd);
         const lines = outside.split('\n').filter((l) => /memoryCtx|loadMemoryContext\(|runMemoryCapture|sanitizeMemoryOps\(|attachMemoryToEnvelope\(/.test(l));
@@ -80,9 +80,10 @@ describe('gemini-proxy memory wiring', () => {
         const capture = post.indexOf('runMemoryCapture(');
         const attach = post.indexOf('attachMemoryToEnvelope(result');
         expect(extract).toBeGreaterThan(0);
-        expect(extract).toBeLessThan(finalize);
-        expect(finalize).toBeLessThan(sanitize);
-        expect(sanitize).toBeLessThan(capture);
+        // Ops are validated BEFORE the finaliser (a forget card changes how the reply is finalised), written after it.
+        expect(extract).toBeLessThan(sanitize);
+        expect(sanitize).toBeLessThan(finalize);
+        expect(finalize).toBeLessThan(capture);
         expect(capture).toBeLessThan(attach);
         expect(post).toMatch(/if \(memoryTurn\) \{/);
     });

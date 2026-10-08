@@ -11,7 +11,7 @@ import { guardNearbyReply, type NearbyReplyState } from './nearbyReplyGuard.ts';
 import { withStrippedAddressTerms } from './replyAddressStrip.ts';
 import { deriveAtlasTurn, type AtlasTurnDerived, type AtlasTurnInput } from './atlasPrompt.ts';
 import { MANUAL_ACTION_DIRECTIONS } from './personaCore.ts';
-import { isMemoryClaimSentence } from './atlasMemory.ts';
+import { forgetPendingSentence, isForgetClaimSentence, isMemoryClaimSentence, matchExistingRecord, type SelectedMemory } from './atlasMemory.ts';
 import { isConfirmation } from './atlasIntent.ts';
 import { V2_KINDS } from './clientCaps.ts';
 import { amountsInText, parseSpendList, purchaseVerdictSentence, readPlansContext, readPurchaseContext, solonVerdictFor, toAffordabilityResult } from './purchaseCheck.ts';
@@ -556,6 +556,8 @@ export interface AtlasRawReply {
 
 /** What the handler's tool loop observed. Omit when no tool ran. */
 export interface AtlasToolState {
+    /** The turn returns a forget confirmation card: a forget/delete claim is pending, not done. */
+    forgetPending?: 'one' | 'all' | null;
     nearbyReplyState?: NearbyReplyState | null;
     placesData?: Parameters<typeof guardNearbyReply>[3];
 }
@@ -893,6 +895,38 @@ export function withoutYesOpener(text: string, verdict: 'wait' | 'skip'): string
     return `${lead}${verdict === 'wait' ? 'Not yet' : 'No'}: ${rest[0].toLowerCase()}${rest.slice(1)}`;
 }
 
+
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function shortDay(iso: string): string {
+    return `${Number(iso.slice(8, 10))} ${SHORT_MONTHS[Number(iso.slice(5, 7)) - 1] ?? ''}`.trim();
+}
+
+/**
+ * Atlas memory on an affordability verdict: one deterministic sentence naming up
+ * to two things the user TOLD Atlas that are not in Stash (unrecorded, unlinked,
+ * due within 120 days or past due and unconfirmed). The verdict and every number
+ * stay as computed; this only says what the computation did not include. English
+ * only: the caller skips it when the reply is in another language.
+ */
+export function memoryCommitmentNote(selected: readonly SelectedMemory[], todayIso: string, currency: string | null, reply: string): string {
+    const horizon = addDaysYmd(todayIso, 120);
+    const lower = reply.toLowerCase();
+    const relevant = selected
+        .filter((m) => m.status === 'active' && m.kind === 'commitment' && !m.linked_record_id && !m.possibly_recorded
+            && m.due_precision === 'exact' && !!m.due_date && m.due_date <= horizon
+            && !lower.includes(m.subject.toLowerCase()))
+        .sort((a, b) => (a.due_date! < b.due_date! ? -1 : a.due_date! > b.due_date! ? 1 : 0))
+        .slice(0, 2);
+    if (relevant.length === 0) return '';
+    const items = relevant.map((m) => {
+        const past = m.due_date! < todayIso;
+        const money = m.amount != null ? formatMoney(Number(m.amount), m.currency_code ?? currency) : '';
+        const when = past ? `was due ${shortDay(m.due_date!)}, not confirmed as paid` : `due ${shortDay(m.due_date!)}`;
+        return `${m.subject} (${money ? `${money}, ` : ''}${when})`;
+    });
+    return `You also told me about ${items.join(' and ')}, which ${items.length > 1 ? "aren't" : "isn't"} counted here.`;
+}
+
 /** The whole proposal pipeline for one candidate: convert, sanitise, gate, downgrade. */
 function resolveProposal(candidate: unknown, input: AtlasTurnInput, d: AtlasTurnDerived, text: string): ProposalOutcome {
     const none: ProposalOutcome = { proposal: null, downgradedFrom: null, note: null, setBalanceReason: null, hintKind: null };
@@ -943,7 +977,16 @@ function resolveProposal(candidate: unknown, input: AtlasTurnInput, d: AtlasTurn
         const wantedMemory = sanitized.memory_id;
         const linked = d.memory?.selected.find((m) => m.id.toLowerCase() === wantedMemory);
         if (!linked) delete sanitized.memory_id;
-        else if (linked.linked_record_id) return { ...none, setBalanceReason };
+        else if (linked.linked_record_id || linked.possibly_recorded) return { ...none, setBalanceReason };
+    }
+    // A bill or goal Stash already holds (same label word and the same amount or a date within a week) is never created twice.
+    if (d.memory && d.memory.records.length > 0 && (finalKind === 'add_planned_bill' || finalKind === 'create_goal')) {
+        const duplicate = matchExistingRecord({
+            label: String(sanitized.label ?? sanitized.name ?? ''),
+            amount: typeof sanitized.amount === 'number' ? sanitized.amount : typeof sanitized.target_amount === 'number' ? sanitized.target_amount : null,
+            due_date: typeof sanitized.due_date === 'string' ? sanitized.due_date : typeof sanitized.target_date === 'string' ? sanitized.target_date : null,
+        }, d.memory.records);
+        if (duplicate) return { ...none, setBalanceReason };
     }
     // A pot is not a goal: "put 5k inside my emergency pot" gets directions, never a goal card.
     if (finalKind === 'contribute_to_goal' && targetsPot(String(sanitized.goal_name ?? ''), d)) {
@@ -1061,6 +1104,11 @@ export function finalizeAtlasResponse(
     if (env.type !== 'complaint') delete env.complaint_data;
 
     let textReply = typeof env.text_reply === 'string' ? env.text_reply : '';
+    // A forget confirmation card is on its way: whatever the model said about forgetting is pending, not done.
+    const forgetPending = tools.forgetPending ?? null;
+    if (forgetPending) {
+        textReply = textReply.split(/(?<=[.!?])\s+/).filter((sentence) => !isForgetClaimSentence(sentence) && !BARE_CLAIM_RE.test(sentence) && !/\btap\b[^.!?]{0,30}\bbelow\b/i.test(sentence)).join(' ');
+    }
 
     // Proposals.
     const outcome = resolveProposal(env.action_proposal, input, d, textReply);
@@ -1122,7 +1170,7 @@ export function finalizeAtlasResponse(
         textReply = injected.text;
         telemetry.injectedFigureDropped = true;
     }
-    if (!textReply.trim()) {
+    if (!textReply.trim() && !forgetPending) {
         textReply = verdictCheck ? purchaseVerdictSentence(verdictCheck, currency ?? undefined, { persona: d.persona }) : EMPTY_REPLY_TEXT;
         telemetry.textFallback = verdictCheck ? 'purchase_verdict' : 'empty';
     }
@@ -1151,6 +1199,14 @@ export function finalizeAtlasResponse(
         }
     }
     if (BRAIN_FALLBACK_SENTENCES.includes(textReply.trim())) textReply = EMPTY_REPLY_TEXT;
+    // Atlas memory: say what an affordability verdict left out (English only; other languages rely on the prompt rule).
+    if (d.memory && verdictCheck && !d.voice && !input.languageDirective && env.type === 'chat') {
+        const note = memoryCommitmentNote(d.memory.selected, d.memory.todayIso, currency, textReply);
+        if (note) textReply = `${textReply.trim()} ${note}`;
+    }
+    if (forgetPending && !/tap forget below/i.test(textReply)) {
+        textReply = `${textReply.trim()} ${forgetPendingSentence(forgetPending)}`.trim();
+    }
     env.text_reply = textReply;
 
     // The purchase-check card, for clients that render it.
@@ -1185,6 +1241,10 @@ export function purchaseFallbackEnvelope(input: AtlasTurnInput): string | null {
         text_reply: purchaseVerdictSentence(check, input.currencyCode ?? check.currency, { persona: d.persona }),
         action_proposal: null,
     };
+    if (d.memory && !d.voice && !input.languageDirective) {
+        const note = memoryCommitmentNote(d.memory.selected, d.memory.todayIso, input.currencyCode ?? check.currency ?? null, String(env.text_reply));
+        if (note) env.text_reply = `${String(env.text_reply).trim()} ${note}`;
+    }
     if (d.persona === 'solon') env.verdict = solonVerdictFor(check.verdict);
     if (d.affordabilityResultEnabled) {
         const result = toAffordabilityResult(check);

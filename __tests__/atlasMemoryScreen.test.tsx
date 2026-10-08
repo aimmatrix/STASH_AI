@@ -250,6 +250,23 @@ describe('row detail, discuss and forget', () => {
     });
 });
 
+describe('row expansion', () => {
+    it('opens and closes on each tap, and stays open through a refresh', async () => {
+        const { emitMemoriesChanged } = require('../lib/atlasMemory');
+        const ui = await renderScreen();
+        const press = () => fireEvent.press(ui.getByTestId(`memory-row-${ID_RENT}`));
+        press();
+        expect(ui.queryByTestId(`memory-discuss-${ID_RENT}`)).not.toBeNull();
+        // A reload (focus, memoriesChanged) must not collapse what the user opened.
+        await act(async () => { emitMemoriesChanged(); for (let i = 0; i < 6; i++) await Promise.resolve(); });
+        expect(ui.queryByTestId(`memory-discuss-${ID_RENT}`)).not.toBeNull();
+        press();
+        expect(ui.queryByTestId(`memory-discuss-${ID_RENT}`)).toBeNull();
+        press();
+        expect(ui.queryByTestId(`memory-discuss-${ID_RENT}`)).not.toBeNull();
+    });
+});
+
 describe('amount line and stale refresh', () => {
     it('shows no amount line for a preference, but "Amount not known" for a commitment', async () => {
         db.rows = [row({ id: ID_RENT, kind: 'preference', fact: 'Prefers weekly budgets', amount: null, currency_code: null, due_date: null, due_precision: 'none' }), LIST[1]];

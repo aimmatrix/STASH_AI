@@ -44,7 +44,7 @@ import {
 import { isThinData, renderUserSignalsBlock, type UserSignals } from './userSignals.ts';
 import {
     isMemoryEligibleTurn, memoryCaptureEnabled, renderMemoryPromptSection, selectMemoriesForTurn,
-    type AtlasMemoryInput, type MemoryState, type SelectedMemory,
+    type AtlasMemoryInput, type ExistingRecord, type MemoryState, type SelectedMemory,
 } from './atlasMemory.ts';
 
 /**
@@ -149,8 +149,10 @@ export interface AtlasMemoryDerived {
     /** The memories retrieved for this turn: the only ids update/resolve/forget/link may name. */
     selected: SelectedMemory[];
     todayIso: string;
-    /** The model is asked for memory_ops (state on or undecided). */
+    /** The model is asked for memory_ops (state on, undecided or paused). */
     capture: boolean;
+    /** Records Stash already holds: a proposal that duplicates one is dropped. */
+    records: ExistingRecord[];
 }
 
 /** Flags the handler, the prompt and the finaliser all derive the same way. */
@@ -396,7 +398,7 @@ export function deriveAtlasTurn(input: AtlasTurnInput): AtlasTurnDerived {
                 focusId: input.memory.focusId ?? null,
             })
             : [];
-        memory = { state: input.memory.state, selected, todayIso: input.memory.todayIso, capture: memoryCaptureEnabled(input.memory.state) };
+        memory = { state: input.memory.state, selected, todayIso: input.memory.todayIso, capture: memoryCaptureEnabled(input.memory.state), records: input.memory.records ?? [] };
     }
 
     const derived: AtlasTurnDerived = {

@@ -33,7 +33,8 @@ import { MemoryNotice } from '../components/chat/MemoryNotice';
 import { MemoryOptInCard } from '../components/chat/MemoryOptInCard';
 import { MemoryForgetCard } from '../components/chat/MemoryForgetCard';
 import { MemoryFocusChip } from '../components/chat/MemoryFocusChip';
-import { __resetMemoryCardOutcomesForTests, type MemoryCandidate } from '../lib/atlasMemory';
+import { StyleSheet } from 'react-native';
+import { __resetMemoryCardOutcomesForTests, __resetMessageLinksForTests, noteRecordForMessage, type MemoryCandidate } from '../lib/atlasMemory';
 
 const CANDIDATE: MemoryCandidate = {
     kind: 'commitment', fact: 'Tuition payment due', subject: 'tuition', amount: 4200, currency_code: 'GBP',
@@ -45,6 +46,7 @@ const settle = async () => { await act(async () => { for (let i = 0; i < 8; i++)
 beforeEach(() => {
     jest.clearAllMocks();
     __resetMemoryCardOutcomesForTests();
+    __resetMessageLinksForTests();
     mockRpc.mockResolvedValue({ data: null, error: null });
     mockById.mockResolvedValue({ data: { id: ID_B, kind: 'commitment', fact: 'Phone bill' }, error: null });
 });
@@ -135,6 +137,59 @@ describe('MemoryOptInCard', () => {
         first.unmount();
         const again = setup();
         expect(again.queryByTestId('memory-optin-card')).toBeNull();
+    });
+});
+
+describe('MemoryOptInCard: same reply as an action card', () => {
+    const CONV = '0b6f9f1e-3f0c-4a53-9d0a-cccccccccccc';
+    const savedRpc = (name: string) => Promise.resolve(
+        name === 'atlas_memory_set_enabled'
+            ? { data: { enabled: true, generation: 0 }, error: null }
+            : { data: { saved: [{ id: ID_A, fact: 'Tuition payment due', revision: 1 }] }, error: null },
+    );
+
+    it('is outlined, not a second filled primary, when the reply has an action card', () => {
+        const filled = render(<MemoryOptInCard candidate={CANDIDATE} turnRef="turn-ref-12345678" outcomeKey="o:1" />);
+        const outlined = render(<MemoryOptInCard candidate={CANDIDATE} turnRef="turn-ref-12345678" outcomeKey="o:2" secondary />);
+        const flat = (ui: ReturnType<typeof render>) => StyleSheet.flatten(ui.getByTestId('memory-optin-turn-on').props.style);
+        expect(flat(filled).backgroundColor).not.toBe('transparent');
+        expect(flat(outlined).backgroundColor).toBe('transparent');
+        expect(flat(outlined).borderWidth).toBe(1);
+    });
+
+    it('sends the conversation id to save_from_offer, only when it is a uuid', async () => {
+        mockRpc.mockImplementation(savedRpc);
+        const ui = render(<MemoryOptInCard candidate={CANDIDATE} turnRef="turn-ref-12345678" outcomeKey="o:3" conversationId={CONV} />);
+        await act(async () => { fireEvent.press(ui.getByTestId('memory-optin-turn-on')); });
+        await settle();
+        expect(mockRpc.mock.calls[1][1]).toMatchObject({ p_conversation_id: CONV });
+
+        mockRpc.mockClear();
+        const other = render(<MemoryOptInCard candidate={CANDIDATE} turnRef="turn-ref-12345678" outcomeKey="o:4" conversationId="local-1" />);
+        await act(async () => { fireEvent.press(other.getByTestId('memory-optin-turn-on')); });
+        await settle();
+        expect(mockRpc.mock.calls[1][1]).not.toHaveProperty('p_conversation_id');
+    });
+
+    it('links the saved memory to a record the action card already created', async () => {
+        const RECORD = '0b6f9f1e-3f0c-4a53-9d0a-dddddddddddd';
+        noteRecordForMessage('u:m9', 'planned_cashflow', RECORD);
+        mockRpc.mockImplementation(savedRpc);
+        const ui = render(<MemoryOptInCard candidate={CANDIDATE} turnRef="turn-ref-12345678" outcomeKey="o:5" messageKey="u:m9" />);
+        await act(async () => { fireEvent.press(ui.getByTestId('memory-optin-turn-on')); });
+        await settle();
+        expect(mockRpc).toHaveBeenCalledWith('atlas_memory_link_record', { p_memory_id: ID_A, p_kind: 'planned_cashflow', p_record_id: RECORD });
+        expect(ui.queryByTestId('memory-optin-saved')).not.toBeNull();
+    });
+
+    it('a failed link shows nothing wrong and still reads as saved', async () => {
+        noteRecordForMessage('u:m10', 'goal', '0b6f9f1e-3f0c-4a53-9d0a-eeeeeeeeeeee');
+        mockRpc.mockImplementation((name: string) => (name === 'atlas_memory_link_record'
+            ? Promise.resolve({ data: null, error: { message: 'x' } }) : savedRpc(name)));
+        const ui = render(<MemoryOptInCard candidate={CANDIDATE} turnRef="turn-ref-12345678" outcomeKey="o:6" messageKey="u:m10" />);
+        await act(async () => { fireEvent.press(ui.getByTestId('memory-optin-turn-on')); });
+        await settle();
+        expect(ui.queryByTestId('memory-optin-saved')).not.toBeNull();
     });
 });
 

@@ -4253,6 +4253,9 @@ export default function Chat() {
                         candidate={offer.candidate}
                         turnRef={offer.turn_ref}
                         outcomeKey={`offer:${outcomeKey}`}
+                        messageKey={outcomeKey}
+                        conversationId={item.conversation_id ?? currentConversationId}
+                        secondary={!!item.actionProposal}
                         onOpenMemory={openAtlasMemory}
                     />
                 ) : null}
