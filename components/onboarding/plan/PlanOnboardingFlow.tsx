@@ -1318,7 +1318,9 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                     onBeforeAuth={handleBeforeAuth}
                     onBack={() => goTo('reveal')}
                     onViewPlan={() => goTo('reveal')}
-                    onLogIn={() => router.push('/(auth)/login')}
+                    // Same path as every other Log in: a pushed login with a
+                    // live un-onboarded session was bounced straight back here.
+                    onLogIn={() => void handleLogIn()}
                 />
             ) : null}
 

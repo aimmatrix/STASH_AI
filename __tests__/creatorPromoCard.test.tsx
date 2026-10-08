@@ -6,12 +6,14 @@ const mockGet = jest.fn();
 const mockRedeem = jest.fn();
 const mockRefresh = jest.fn();
 const mockStart = jest.fn();
+const mockRelease = jest.fn();
 const TERMS = '1 month free, then {price} per {period}. Renews automatically until cancelled. Cancel in your store subscription settings before the trial ends to avoid a charge.';
 jest.mock('../lib/creatorPromo', () => ({
   CREATOR_RENEWAL_TERMS_TEMPLATE: TERMS,
   clampCreatorCode: (raw: string) => raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 32),
   getCreatorPromo: () => mockGet(), redeemCreatorPromo: (...args: unknown[]) => mockRedeem(...args),
   refreshCreatorPromo: (...args: unknown[]) => mockRefresh(...args), startCreatorTrial: (...args: unknown[]) => mockStart(...args),
+  releaseCreatorPromo: () => mockRelease(),
   creatorPromoError: (status: string) => status === 'not_started'
     ? 'This creator code becomes available on {date}, after the current free-Pro promotion ends.'
     : `Code unavailable. Try again. [${status}]`,
@@ -532,4 +534,53 @@ describe('a 7-day store trial (trial_days)', () => {
       ui.unmount();
     }
   });
+});
+
+test('a checked but unconfirmed code can be swapped for a different one', async () => {
+  const onChangeCode = jest.fn();
+  mockRedeem.mockResolvedValue(PENDING_GIFT);
+  mockRelease.mockResolvedValue({ status: 'none' });
+  const ui = render(<CreatorPromoCard code="JSMCC" onChangeCode={onChangeCode} userId="user1" />);
+  await waitFor(() => expect(mockGet).toHaveBeenCalled());
+  fireEvent.press(ui.getByText('Check creator code'));
+  await waitFor(() => expect(ui.getByText('Use a different code')).toBeTruthy());
+  fireEvent.press(ui.getByText('Use a different code'));
+  await waitFor(() => expect(mockRelease).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(onChangeCode).toHaveBeenCalledWith(''));
+  expect(ui.queryByText('Use a different code')).toBeNull();
+  expect(ui.getByLabelText('Creator code (optional)').props.editable).toBe(true);
+});
+
+test('no code swap once the store sheet has opened for the held code', async () => {
+  mockRedeem.mockResolvedValue(PENDING_GIFT);
+  const ui = render(<CreatorPromoCard code="JSMCC" onChangeCode={jest.fn()} userId="user1" />);
+  await waitFor(() => expect(mockGet).toHaveBeenCalled());
+  fireEvent.press(ui.getByText('Check creator code'));
+  await waitFor(() => expect(ui.getByText('Redeem gift in App Store')).toBeTruthy());
+  fireEvent.press(ui.getByText('Redeem gift in App Store'));
+  await waitFor(() => expect(ui.getByText(/Waiting for your store/)).toBeTruthy());
+  expect(ui.queryByText('Use a different code')).toBeNull();
+});
+
+test('a refused code does not freeze the field on the refused value', async () => {
+  mockRedeem.mockResolvedValue({ status: 'not_started', code: 'JSMCC', starts_at: '2026-11-15T00:00:00Z' });
+  const ui = render(<CreatorPromoCard code="OTHER1" onChangeCode={jest.fn()} userId="user1" />);
+  await waitFor(() => expect(mockGet).toHaveBeenCalled());
+  fireEvent.press(ui.getByText('Check creator code'));
+  await waitFor(() => expect(ui.getByText(/becomes available/)).toBeTruthy());
+  expect(ui.getByLabelText('Creator code (optional)').props.value).toBe('OTHER1');
+});
+
+test('a refused release keeps the held code and says why', async () => {
+  const onChangeCode = jest.fn();
+  mockRedeem.mockResolvedValue(PENDING_GIFT);
+  mockRelease.mockResolvedValue({ status: 'unauthenticated' });
+  const ui = render(<CreatorPromoCard code="JSMCC" onChangeCode={onChangeCode} userId="user1" />);
+  await waitFor(() => expect(mockGet).toHaveBeenCalled());
+  fireEvent.press(ui.getByText('Check creator code'));
+  await waitFor(() => expect(ui.getByText('Use a different code')).toBeTruthy());
+  fireEvent.press(ui.getByText('Use a different code'));
+  await waitFor(() => expect(ui.getByText('Code unavailable. Try again. [unauthenticated]')).toBeTruthy());
+  expect(onChangeCode).not.toHaveBeenCalledWith('');
+  expect(ui.getByText('Use a different code')).toBeTruthy();
 });
