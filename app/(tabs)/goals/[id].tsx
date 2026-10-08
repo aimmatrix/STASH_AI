@@ -45,7 +45,7 @@ import { useTranslation } from '../../../context/LanguageContext';
 import { buildInviteUrl } from '../../../lib/inviteLinks';
 import { maybeRequestReview } from '../../../lib/reviewPrompt';
 import { shareInvite } from '../../../lib/referral';
-import { translateUiString } from '../../../lib/i18n/translationStore';
+import { fillTokens, translateUiString } from '../../../lib/i18n/translationStore';
 import { promptConvertToShared } from '../../../lib/goalSharing';
 import { ProPaywallModal } from '../../../components/ProPaywallModal';
 import { parseMoneyInput } from '../../../lib/parseMoneyInput';
@@ -60,6 +60,14 @@ import { Analytics } from '../../../lib/analytics';
 import { supabase } from '../../../lib/supabase';
 import { emitDashboardInvalidate } from '../../../lib/offlineEvents';
 import { currencyCodeField } from '../../../lib/walletCurrency';
+import { useGoalCoach } from '../../../hooks/useGoalCoach';
+import { useGoalCoachNote } from '../../../hooks/useGoalCoachNote';
+import { GoalCoachSection } from '../../../components/goalCoach/GoalCoachSection';
+import { GoalPlanSheet, type GoalPlanSheetRef, type PlanSheetMode } from '../../../components/goalCoach/GoalPlanSheet';
+import type { CoachActionId, CoachGoal } from '../../../lib/goalCoach/coach';
+import { claimCoachExposure } from '../../../lib/goalCoach/store';
+import { localDayKey, toMajor } from '../../../lib/goalCoach/schedule';
+import { getPayCycle } from '../../../utils/payCycle';
 
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -1625,11 +1633,24 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
     const {
         contributions,
         withdrawals,
+        contributionsError,
         refetch: refetchContributions,
         saveToGoal,
         withdrawFree,
         undoContribution,
     } = useGoalWithdrawals(goalId);
+
+    // ── Goal coach (lib/goalCoach) ──────────────────────────────────────────
+    const planSheetRef = useRef<GoalPlanSheetRef>(null);
+    // One request id per opening of the Add Savings review: a retry of the same
+    // tap (lost response, double tap) can never record the money twice.
+    const saveRequestIdRef = useRef<string | null>(null);
+    // Which coach state opened the review, for analytics; null = manual.
+    const saveOpenedFromRef = useRef<string | null>(null);
+    // The saved total the review showed, so a change before confirming is surfaced.
+    const reviewedTotalRef = useRef<number | null>(null);
+    const [saveNotice, setSaveNotice] = useState<string | null>(null);
+    const [fxPreview, setFxPreview] = useState<{ goalAmount: number } | 'failed' | null>(null);
 
     // Sub-goal earmark (Phase 02 D-18) — applies to personal goals too if they
     // have sub-goals. The hook returns an empty array if there are none.
@@ -1785,8 +1806,9 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
     }, [goalRow?.id, loadGoal]);
 
     const handleAddSavings = async () => {
-        if (!goalRow) return;
-        const value = parseMoneyInput(saveAmount, personalGoalCurrency);
+        if (!goalRow || submitting) return;
+        // The typed amount is in the WALLET currency (saveToGoal converts it).
+        const value = parseMoneyInput(saveAmount, viewerCurrency);
         if (isNaN(value) || value <= 0) {
             Alert.alert('Invalid Amount', 'Please enter an amount greater than zero.');
             return;
@@ -1795,10 +1817,47 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
         Keyboard.dismiss();
         setSubmitting(true);
         try {
-            const res = await saveToGoal(goalRow.id, value, { name: goalRow.name, emoji: goalRow.emoji });
+            // Revalidate before confirming: if the saved total changed since the
+            // review opened (another device, an undo), show the new figure first.
+            const fresh = await supabase
+                .from('goals')
+                .select('current_amount')
+                .eq('id', goalRow.id)
+                .eq('user_id', user?.id ?? '')
+                .maybeSingle();
+            const freshTotal = fresh.data ? Number(fresh.data.current_amount) || 0 : null;
+            if (freshTotal != null && reviewedTotalRef.current != null
+                && Math.abs(freshTotal - reviewedTotalRef.current) > 0.0005) {
+                reviewedTotalRef.current = freshTotal;
+                setGoalRow((row) => (row ? { ...row, current_amount: freshTotal } : row));
+                setSaveNotice(fillTokens(translateUiString('This goal now has {amount} saved. Check the amount and tap again.'), {
+                    '{amount}': fmt(freshTotal),
+                }));
+                return;
+            }
+
+            const previousTotal = freshTotal ?? goalRow.current_amount;
+            const requestId = saveRequestIdRef.current ?? (saveRequestIdRef.current = coach.newRequestId());
+            const res = await saveToGoal(goalRow.id, value, { name: goalRow.name, emoji: goalRow.emoji }, { requestId });
             if (!res.success) {
+                // Keep the request id: retrying this same review cannot double-record.
                 Alert.alert('Could not save', res.message || 'Please try again.');
                 return;
+            }
+            saveRequestIdRef.current = null;
+            // The goal-currency amount that actually landed (the legacy path
+            // reports only the new total).
+            const recorded = res.recorded_amount
+                ?? (res.new_total != null ? roundMoney(res.new_total - previousTotal, personalGoalCurrency) : value);
+            coach.markRecorded({ amount: recorded, previousTotal });
+            if (saveOpenedFromRef.current) {
+                const plan = coach.plan;
+                Analytics.goalCoachContributionConfirmed({
+                    state: saveOpenedFromRef.current,
+                    matched_plan: !!plan && Math.abs(recorded - plan.amount) < 0.005,
+                    occasion: contributions.length > 0 ? 'repeat' : 'first',
+                    amount_bucket: amountBucket(value),
+                });
             }
 
             // Earmark follow-up (Phase 02 D-18). The add_personal_goal_savings
@@ -1929,6 +1988,93 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
         [contributions],
     );
 
+    const coachGoal = useMemo<CoachGoal | null>(() => (goalRow ? {
+        id: goalRow.id,
+        target_amount: goalRow.target_amount,
+        current_amount: goalRow.current_amount,
+        target_date: goalRow.target_date,
+        currency: goalRow.currency_code || viewerCurrency,
+        completed_at: goalRow.completed_at,
+        is_shared: false,
+    } : null), [goalRow, viewerCurrency]);
+    const coachActivity = useMemo(
+        () => (contributionsError ? null : contributions.map((c) => ({ amount: c.amount, created_at: c.created_at }))),
+        [contributions, contributionsError],
+    );
+    const coach = useGoalCoach(user?.id, coachGoal, coachActivity);
+    const coachNote = useGoalCoachNote(user?.id, goalRow?.id, coach.view, coach.plan, false);
+
+    // Eligible exposure, once per goal per session (no names or amounts).
+    useEffect(() => {
+        if (!user?.id || !goalRow?.id || !coach.view) return;
+        if (!claimCoachExposure(user.id, goalRow.id)) return;
+        Analytics.goalCoachShown({
+            state: coach.view.state,
+            has_plan: !!coach.plan,
+            capacity: coach.capacity.status,
+            is_shared: false,
+        });
+    }, [user?.id, goalRow?.id, coach.view, coach.plan, coach.capacity.status]);
+
+    const openAddSavings = useCallback((prefill: number | null, openedFrom: string | null) => {
+        if (!goalRow) return;
+        saveRequestIdRef.current = coach.newRequestId();
+        saveOpenedFromRef.current = openedFrom;
+        reviewedTotalRef.current = goalRow.current_amount;
+        setSaveNotice(null);
+        setFxPreview(null);
+        // A plan amount is in the GOAL's currency; the field takes the wallet
+        // currency. Only prefill when they are the same, never relabel.
+        setSaveAmount(prefill && prefill > 0 && (goalRow.currency_code || viewerCurrency) === viewerCurrency
+            ? String(prefill)
+            : '');
+        setSelectedSubGoalId(null);
+        addSheetRef.current?.expand();
+    }, [goalRow, viewerCurrency, coach]);
+
+    const handleCoachAction = useCallback((id: CoachActionId) => {
+        const state = coach.view?.state ?? 'unknown';
+        const openSheet = (mode: PlanSheetMode) => planSheetRef.current?.open(mode);
+        switch (id) {
+            case 'review_plan': return openSheet('review');
+            case 'set_amount': return openSheet('set');
+            case 'review_goal': return openSheet('revise');
+            case 'adjust_plan':
+                return openSheet(state === 'plan_due' || state === 'plan_not_recorded' || state === 'plan_tight' ? 'tight' : 'adjust');
+            case 'update_money': return router.push('/profile/income' as never);
+            case 'snooze':
+                void coach.snooze().then((ok) => {
+                    if (ok) Analytics.goalPlanSnoozed({ state });
+                    else Alert.alert(translateUiString('Couldn’t update the plan'), translateUiString('Please try again.'));
+                });
+                return;
+            case 'review_contribution': {
+                const facts = coach.view?.facts;
+                const due = facts?.plan ? Math.min(facts.plan.amountMinor, facts.remainingMinor) : 0;
+                return openAddSavings(due > 0 && facts ? toMajor(due, facts.currency) : null, state);
+            }
+            case 'add_savings':
+                return openAddSavings(null, state);
+        }
+    }, [coach, openAddSavings, router]);
+
+    // Converted-amount preview when the wallet and goal currencies differ.
+    useEffect(() => {
+        if (!goalRow) return;
+        const goalCur = goalRow.currency_code || viewerCurrency;
+        const typed = parseMoneyInput(saveAmount, viewerCurrency);
+        if (goalCur === viewerCurrency || !(typed > 0)) {
+            setFxPreview(null);
+            return;
+        }
+        let cancelled = false;
+        const timer = setTimeout(async () => {
+            const conv = await convertAmount(typed, viewerCurrency, goalCur);
+            if (!cancelled) setFxPreview(conv ? { goalAmount: conv.converted } : 'failed');
+        }, 300);
+        return () => { cancelled = true; clearTimeout(timer); };
+    }, [saveAmount, goalRow, viewerCurrency]);
+
     const personalActivity = useMemo(() => {
         const deposits = contributions.map(c => ({
             id: `deposit-${c.id}`,
@@ -1950,6 +2096,7 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
         return <GoalDetailSkeleton />;
     }
     const personalGoalCurrency = goalRow.currency_code || viewerCurrency;
+    const sameCurrency = personalGoalCurrency === viewerCurrency;
     const personalGoalCurrencyMeta = SUPPORTED_CURRENCIES[personalGoalCurrency] || viewerCurrencyMeta;
 
     return (
@@ -1981,7 +2128,7 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                     refreshControl={
                         <RefreshControl
                             refreshing={refreshing}
-                            onRefresh={() => loadGoal(true)}
+                            onRefresh={() => { void coach.refresh(); void loadGoal(true); }}
                             tintColor="#10B981"
                             colors={['#10B981']}
                         />
@@ -2041,6 +2188,15 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                         </View>
                     </View>
 
+                    <GoalCoachSection
+                        view={coach.view}
+                        note={coachNote}
+                        capacity={coach.capacity}
+                        currency={personalGoalCurrency}
+                        availability={coach.availability}
+                        onAction={handleCoachAction}
+                    />
+
                     <SubGoalList parentGoalId={goalRow.id} currencySymbol={personalGoalCurrencyMeta.symbol} onAddPress={() => subGoalSheetRef.current?.open()} />
 
                     {/* Goal journal entry point — also reachable from the header
@@ -2082,21 +2238,21 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                         ownerOnly
                     />
 
-                    {/* Add Savings + Withdraw button row (spec 2.3) */}
+                    {/* Add savings + Withdraw. The coach section above owns the one
+                        filled action; these stay outlined so nothing competes with
+                        it. Add savings hides when the coach's action already is it. */}
                     <View style={personalStyles.actionRow}>
-                        <Pressable
-                            ph-label="goal.add-savings"
-                            style={[personalStyles.primaryActionBtn, personalStyles.addBtn]}
-                            onPress={() => {
-                                setSaveAmount('');
-                                setSelectedSubGoalId(null);
-                                addSheetRef.current?.expand();
-                            }}
-                            accessibilityRole="button"
-                            accessibilityLabel="Add savings to this goal"
-                        >
-                            <Text style={personalStyles.primaryActionBtnText}>Add Savings</Text>
-                        </Pressable>
+                        {coach.view?.primary?.id !== 'add_savings' && coach.view?.primary?.id !== 'review_contribution' ? (
+                            <Pressable
+                                ph-label="goal.add-savings"
+                                style={[personalStyles.primaryActionBtn, personalStyles.withdrawBtn]}
+                                onPress={() => openAddSavings(null, null)}
+                                accessibilityRole="button"
+                                accessibilityLabel="Add savings to this goal"
+                            >
+                                <Text style={personalStyles.withdrawBtnText}>Add savings</Text>
+                            </Pressable>
+                        ) : null}
                         <Pressable
                             ph-label="goal.withdraw"
                             style={[
@@ -2188,7 +2344,7 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                         {activeContributions.length === 0 ? (
                             <View style={styles.emptyHistory}>
                                 <Text style={styles.emptyHistoryText}>
-                                    No reversible saves yet.{'\n'}Tap "Add Savings" above to start.
+                                    No reversible saves yet.{'\n'}Add savings to start.
                                 </Text>
                             </View>
                         ) : (
@@ -2283,8 +2439,9 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                         <View style={styles.inputGroup}>
                             <Text style={styles.inputLabel}>Amount</Text>
                             <View style={styles.inputWithPrefix}>
+                                {/* The amount comes out of the wallet, in the wallet's currency. */}
                                 <Text style={styles.inputPrefix}>
-                                    {personalGoalCurrencyMeta.symbol}
+                                    {viewerCurrencyMeta.symbol}
                                 </Text>
                                 <BottomSheetTextInput
                                     style={[styles.input, styles.inputPrefixed]}
@@ -2299,11 +2456,49 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                             </View>
                         </View>
 
+                        {(() => {
+                            // Consequences before confirming: what lands in the goal,
+                            // the new saved total, and that no bank money moves.
+                            const typed = parseMoneyInput(saveAmount, viewerCurrency);
+                            if (!(typed > 0)) return null;
+                            const goalAdd = sameCurrency
+                                ? typed
+                                : fxPreview && fxPreview !== 'failed' ? fxPreview.goalAmount : null;
+                            return (
+                                <View style={personalStyles.reviewBox} accessible>
+                                    {!sameCurrency ? (
+                                        <Text style={personalStyles.reviewLine} translate={false}>
+                                            {fxPreview === 'failed'
+                                                ? translateUiString('Couldn’t get today’s exchange rate. Try again in a moment.')
+                                                : goalAdd != null
+                                                    ? fillTokens(translateUiString('{typed} from your wallet adds about {goal} to this goal.'), {
+                                                        '{typed}': formatMoney(typed, viewerCurrency),
+                                                        '{goal}': fmt(goalAdd),
+                                                    })
+                                                    : translateUiString('Checking the exchange rate…')}
+                                        </Text>
+                                    ) : null}
+                                    {goalAdd != null ? (
+                                        <Text style={personalStyles.reviewStrong} translate={false}>
+                                            {fillTokens(translateUiString('New saved total: {total} of {target}'), {
+                                                '{total}': fmt(roundMoney(goalRow.current_amount + goalAdd, personalGoalCurrency)),
+                                                '{target}': fmt(goalRow.target_amount),
+                                            })}
+                                        </Text>
+                                    ) : null}
+                                </View>
+                            );
+                        })()}
+
                         <View style={styles.sheetTrackingNotice}>
                             <Text style={styles.sheetTrackingText}>
-                                📊 This records a save for tracking and shows in your spending activity. You can undo it later from the Withdraw screen.
+                                📊 Tracking only — no bank transfer. This lowers your wallet balance in the app and shows in your spending activity. You can undo it later from the Withdraw screen.
                             </Text>
                         </View>
+
+                        {saveNotice ? (
+                            <Text style={personalStyles.reviewNotice} accessibilityLiveRegion="polite">{saveNotice}</Text>
+                        ) : null}
 
                         {/* Sub-goal earmark picker (Phase 02 D-18) — only renders when sub-goals exist. */}
                         <SubGoalPicker
@@ -2329,6 +2524,30 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
 
                 {/* Sub-goal create sheet — lifted to root so it overlays the screen. */}
                 <SubGoalBottomSheet ref={subGoalSheetRef} parentGoalId={goalRow.id} currencySymbol={personalGoalCurrencyMeta.symbol} currencyCode={personalGoalCurrency} />
+
+                {/* Goal plan review / adjust (goal coach). */}
+                <GoalPlanSheet
+                    ref={planSheetRef}
+                    goal={{
+                        id: goalRow.id,
+                        name: goalRow.name,
+                        emoji: goalRow.emoji,
+                        target_amount: goalRow.target_amount,
+                        current_amount: goalRow.current_amount,
+                        target_date: goalRow.target_date,
+                        currency: personalGoalCurrency,
+                        is_shared: false,
+                    }}
+                    plan={coach.plan}
+                    view={coach.view}
+                    capacity={coach.capacity}
+                    nextPaydayKey={coachNextPaydayKey(coach.moneyInputs)}
+                    impactFor={coach.impactFor}
+                    savePlan={coach.savePlan}
+                    clearPlan={coach.clearPlan}
+                    snooze={coach.snooze}
+                    newRequestId={coach.newRequestId}
+                />
 
                 {/* Shared goals are Pro — "Make shared" above opens this. */}
                 <ProPaywallModal visible={paywallVisible} onClose={() => setPaywallVisible(false)} />
@@ -2368,7 +2587,26 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
     );
 }
 
+/** The next payday from the engine inputs, as a calendar key (plan start choice). */
+function coachNextPaydayKey(inputs: ReturnType<typeof useGoalCoach>['moneyInputs']): string | null {
+    if (!inputs?.profile) return null;
+    try {
+        return localDayKey(getPayCycle(inputs.profile, new Date()).nextPayday);
+    } catch {
+        return null;
+    }
+}
+
 const personalStyles = StyleSheet.create({
+    reviewBox: {
+        backgroundColor: '#111827',
+        borderRadius: 10,
+        padding: 12,
+        gap: 4,
+    },
+    reviewLine: { fontSize: 13, color: '#9CA3AF', fontFamily: 'Inter_400Regular', lineHeight: 18 },
+    reviewStrong: { fontSize: 14, color: '#FFFFFF', fontFamily: 'Inter_600SemiBold' },
+    reviewNotice: { fontSize: 14, color: '#FCD34D', fontFamily: 'Inter_500Medium', lineHeight: 20 },
     actionRow: {
         flexDirection: 'row',
         gap: 12,

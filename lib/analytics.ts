@@ -1199,6 +1199,28 @@ export const Analytics = {
   goalWithdrawn: (p: { is_shared: boolean }) =>
     track('goal_withdrawn', p),
 
+  // Goal coach (lib/goalCoach). Privacy: no goal names, reasons, chat text,
+  // balances or precise amounts — states, cadences and coarse buckets only.
+  /** The coach section rendered on a goal (eligible exposure), once per goal per session. */
+  goalCoachShown: (p: { state: string; has_plan: boolean; capacity: string; is_shared: boolean }) =>
+    track('goal_coach_shown', p),
+  goalPlanAccepted: (p: { cadence: string; fits: string; has_reason: boolean; has_checkpoint: boolean; is_shared: boolean }) =>
+    track('goal_plan_accepted', p),
+  goalPlanRevised: (p: { cadence: string; fits: string; direction: 'smaller' | 'larger' | 'same'; trigger: string }) =>
+    track('goal_plan_revised', p),
+  goalPlanCleared: () =>
+    track('goal_plan_cleared', {}),
+  goalPlanSnoozed: (p: { state: string }) =>
+    track('goal_plan_snoozed', p),
+  /** A contribution confirmed from a coach state. `occasion` separates the first from a later one. */
+  goalCoachContributionConfirmed: (p: { state: string; matched_plan: boolean; occasion: 'first' | 'repeat'; amount_bucket: string }) =>
+    track('goal_coach_contribution_confirmed', p),
+  /** Deterministic copy was used because the AI note failed, timed out, was rejected or is out of quota. */
+  goalCoachFallback: (p: { cause: string }) =>
+    track('goal_coach_fallback', p),
+  goalCoachFeedback: (p: { helpful: boolean; state: string }) =>
+    track('goal_coach_feedback', p),
+
   /** Privacy-safe merchant fingerprint for scan-subscription analytics. */
   merchantHash(merchant: string): string | undefined {
     const n = merchant.trim().toLowerCase().replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();

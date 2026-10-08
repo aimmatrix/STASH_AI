@@ -76,6 +76,7 @@ import { SCORE_V2_TRANSLATIONS } from './scoreV2Strings';
 import { WEEKLY_SAFE_TO_SPEND_TRANSLATIONS } from './weeklySafeToSpendStrings';
 import { WEEKLY_STS_INTRO_TRANSLATIONS } from './weeklyStsIntroStrings';
 import { COMPLETED_GOALS_TRANSLATIONS } from './completedGoalsStrings';
+import { GOAL_COACH_TRANSLATIONS } from './goalCoachStrings';
 import { STATEMENT_UPLOAD_TRANSLATIONS } from './statementUploadStrings';
 import { WHISPER_TRANSLATIONS } from './whisperStrings';
 import { ATLAS_ACTION_TRANSLATIONS } from './atlasActionStrings';
@@ -300,6 +301,8 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     Object.assign(table, OPEN_BANKING_HIDE_TRANSLATIONS[code]);
     // Goals tab: hidden-completed row and the all-reached empty state.
     Object.assign(table, COMPLETED_GOALS_TRANSLATIONS[code]);
+    // Goal coach: the Atlas plan card, the plan sheet and its "Why this amount?" lines.
+    Object.assign(table, GOAL_COACH_TRANSLATIONS[code]);
     // Unified Add statement flow on Money Scan: one door for PDF, CSV and photos.
     Object.assign(table, STATEMENT_UPLOAD_TRANSLATIONS[code]);
     // Payment-screenshot proof flow (2026-09-24): the full-screen viewer, the

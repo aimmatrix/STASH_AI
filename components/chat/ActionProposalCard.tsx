@@ -49,6 +49,7 @@ import { ShoppingProposalCard } from '../shopping/ShoppingProposalCard';
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { v5 as uuidv5 } from 'uuid';
 import { ActivityIndicator, StyleSheet, useWindowDimensions, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { CalendarDays, Check, Pencil, PiggyBank, Receipt, Target, Trash2, Wallet } from 'lucide-react-native';
@@ -75,6 +76,9 @@ import { pickedDateLabel } from '../../lib/planCopy';
 import { planBigDay } from '../../lib/spendPlanStore';
 import { dismissMemorySuggestion, emitMemoriesChanged, noteRecordForMessage, savedMemoryIdForMessage } from '../../lib/atlasMemory';
 import { PLAN_WRITE_STALE } from '../../lib/spendPlans';
+
+/** uuid v5 namespace for deterministic Atlas-proposal request ids (any fixed uuid). */
+const PROPOSAL_REQUEST_NAMESPACE = '6b1f3a7e-2c4d-4e8a-9b0f-5d6c7e8f9a10';
 
 /** Minimal goal shape the card needs to resolve a name to a row. */
 export interface ProposalGoalRef {
@@ -408,7 +412,11 @@ function MoneyActionProposalCard({
         if (!matchedGoal) {
             return { state: 'error', message: translateUiString("I couldn't find that goal.") };
         }
-        const res = await saveToGoal(matchedGoal.id, proposal.amount, { name: matchedGoal.name });
+        // A request id derived from THIS card (user + proposal + goal) makes the
+        // write idempotent across double taps, retries and reopening the chat:
+        // the server records it at most once (record_personal_goal_saving).
+        const requestId = uuidv5(`goal-contribution:${userId}:${proposalRef}:${matchedGoal.id}`, PROPOSAL_REQUEST_NAMESPACE);
+        const res = await saveToGoal(matchedGoal.id, proposal.amount, { name: matchedGoal.name }, { requestId });
         if (!res.success) {
             return {
                 state: 'error',
@@ -416,7 +424,7 @@ function MoneyActionProposalCard({
             };
         }
         return { state: 'done' };
-    }, [proposal, matchedGoal, saveToGoal]);
+    }, [proposal, matchedGoal, saveToGoal, userId, proposalRef]);
 
     const runSetCategoryBudget = useCallback(async (): Promise<Status> => {
         if (proposal.kind !== 'set_category_budget') return { state: 'idle' };

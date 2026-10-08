@@ -358,7 +358,8 @@ describe('ActionProposalCard — contribute_to_goal', () => {
         fireEvent.press(getByLabelText('Confirm'));
 
         await waitFor(() => expect(getByText('Added to your goal.')).toBeTruthy());
-        expect(mockSaveToGoal).toHaveBeenCalledWith('goal-1', 50, { name: 'Holiday' });
+        // A request id derived from the card makes the write idempotent server-side.
+        expect(mockSaveToGoal).toHaveBeenCalledWith('goal-1', 50, { name: 'Holiday' }, { requestId: expect.stringMatching(/^[0-9a-f-]{36}$/) });
         expect(onCompleted).toHaveBeenCalled();
     });
 

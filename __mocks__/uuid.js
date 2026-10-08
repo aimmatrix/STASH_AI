@@ -21,4 +21,18 @@ function v4() {
     return `${hex(8)}-${hex(4)}-4${hex(3)}-a${hex(3)}-${seq}`;
 }
 
-module.exports = { __esModule: true, v4, default: { v4 } };
+/** Deterministic: the same name + namespace always gives the same id (like real v5). */
+function v5(name, namespace) {
+    const input = `${namespace}:${name}`;
+    let h1 = 0x811c9dc5;
+    let h2 = 0x01000193;
+    for (let i = 0; i < input.length; i++) {
+        h1 = Math.imul(h1 ^ input.charCodeAt(i), 16777619) >>> 0;
+        h2 = Math.imul(h2 + input.charCodeAt(i), 2654435761) >>> 0;
+    }
+    const a = h1.toString(16).padStart(8, '0');
+    const b = h2.toString(16).padStart(8, '0');
+    return `${a}-${b.slice(0, 4)}-5${b.slice(4, 7)}-a${a.slice(0, 3)}-${b}${a.slice(4, 8)}`;
+}
+
+module.exports = { __esModule: true, v4, v5, default: { v4, v5 } };

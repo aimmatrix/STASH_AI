@@ -122,8 +122,10 @@
 // payday), so when a bill posts mid-cycle the cap basis rises by that bill. Only
 // a cap-BOUND hold moves (uncapped holds are fixed for the cycle).
 
-import { localDayNumber as dayNumberFromLocal, calendarDaysBetween } from '../utils/calendarDays';
+import { localDayNumber as dayNumberFromLocal, calendarDaysBetween, dayKeyFromNumber } from '../utils/calendarDays';
 import { resolveGoalPriority, type GoalPriority, type PriorityGoalInput } from './goalPriority';
+import { cadenceDays, contributionDatesInWindow } from './goalCoach/schedule';
+import type { ReservablePlan } from './goalCoach/types';
 
 /**
  * How much of a target's REQUIRED daily contribution each priority band
@@ -165,6 +167,17 @@ export interface ReservableGoal extends PriorityGoalInput {
      *  only from its creation day (cycle hold, budget mode). Absent = treated
      *  as created before the cycle started (holds from cycleStart). */
     created_at?: string | Date | null;
+    /**
+     * The viewer's ACCEPTED plan for this goal (public.goal_plans), if any.
+     * CANONICAL RULE (2026-10-08, goal coach): an accepted plan REPLACES the
+     * deadline-derived, priority-weighted reservation for that goal with the
+     * plan's own schedule at full weight (the user agreed to it, so it is not
+     * discounted by priority). Goals without a plan keep the behaviour above.
+     * A 'when_paid' plan has no schedule and reserves nothing. The cap still
+     * applies to the total and is surfaced when it binds. Mirrored in
+     * supabase/functions/cashflow-summary (deriveGoalReserveMinor).
+     */
+    plan?: ReservablePlan | null;
 }
 
 /**
@@ -336,6 +349,8 @@ export function reserveLineForGoal(
     const remaining = remainingForGoal(goal);
     if (remaining <= 0) return null;
 
+    if (goal.plan) return planReserveLine(goal, goal.plan, remaining, opts.priority, opts.now ?? new Date());
+
     const daysLeft = daysUntilTarget(goal.target_date, opts.now ?? new Date());
     if (daysLeft == null) return null;
 
@@ -477,6 +492,12 @@ export function cycleHoldForGoal(
     }
     if (remainingAtStart <= 0) return null;
 
+    if (goal.plan) {
+        return cyclePlanHold(goal, goal.plan, {
+            priority: opts.priority, cs, np, today, cycleDays, remainingNow, remainingAtStart, own,
+        });
+    }
+
     const due = parseTargetDay(goal.target_date);
     if (!due) return null;
     const dueDay = dayNumberFromLocal(due);
@@ -509,6 +530,77 @@ export function cycleHoldForGoal(
         remainingAtCycleStart: remainingAtStart,
         contributedThisCycle: own,
         holdFraction: fraction,
+    };
+}
+
+// ── Accepted plans (see ReservableGoal.plan) ────────────────────────────────
+
+/** Per-day path: the plan's amount spread over its cadence, never more than remaining. */
+function planReserveLine(
+    goal: ReservableGoal,
+    plan: ReservablePlan,
+    remaining: number,
+    priority: GoalPriority,
+    now: Date,
+): GoalReserveLine | null {
+    const days = cadenceDays(plan.cadence);
+    const amount = Number(plan.amount);
+    if (days == null || !Number.isFinite(amount) || amount <= 0) return null;
+    const perDay = Math.min(amount, remaining) / days;
+    return {
+        goalId: goal.id,
+        name: goal.name ?? null,
+        priority,
+        daysLeft: daysUntilTarget(goal.target_date, now) ?? 0,
+        remaining,
+        requiredPerDay: perDay,
+        weight: 1,
+        reservedPerDay: perDay,
+    };
+}
+
+/**
+ * Cycle path: hold the plan's contributions that fall due in this cycle,
+ * counted from the later of cycle start and the plan's acceptance day, up to
+ * (not including) payday — capped at what was still needed at cycle start.
+ * Contributions made mid-cycle do not move the hold (same as R0 above); the
+ * cash side releases the funded part.
+ */
+function cyclePlanHold(
+    goal: ReservableGoal,
+    plan: ReservablePlan,
+    c: {
+        priority: GoalPriority;
+        cs: number; np: number; today: number; cycleDays: number;
+        remainingNow: number; remainingAtStart: number; own: number;
+    },
+): GoalReserveLine | null {
+    const amount = Number(plan.amount);
+    if (!plan.firstDueDate || !Number.isFinite(amount) || amount <= 0) return null;
+    const acceptedNum = parseTargetDay(plan.acceptedDay);
+    const holdStart = Math.max(c.cs, acceptedNum ? Math.min(dayNumberFromLocal(acceptedNum), c.today) : c.cs);
+    const dates = contributionDatesInWindow(
+        plan.firstDueDate, plan.cadence, dayKeyFromNumber(holdStart), dayKeyFromNumber(c.np),
+    );
+    if (dates.length === 0) return null;
+    const holdTotal = Math.min(c.remainingAtStart, amount * dates.length);
+    if (holdTotal <= 0) return null;
+    return {
+        goalId: goal.id,
+        name: goal.name ?? null,
+        priority: c.priority,
+        daysLeft: (() => {
+            const due = parseTargetDay(goal.target_date);
+            return due ? dayNumberFromLocal(due) - c.today : 0;
+        })(),
+        remaining: c.remainingNow,
+        requiredPerDay: holdTotal / c.cycleDays,
+        weight: 1,
+        reservedPerDay: holdTotal / c.cycleDays,
+        holdTotal,
+        remainingAtCycleStart: c.remainingAtStart,
+        contributedThisCycle: c.own,
+        holdFraction: 1,
     };
 }
 
