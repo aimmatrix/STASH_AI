@@ -23,7 +23,9 @@ import { join } from 'path';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-jest.mock('expo-router', () => ({ useRouter: () => ({ push: jest.fn(), replace: jest.fn() }) }));
+const mockRouterPush = jest.fn();
+const mockRouterReplace = jest.fn();
+jest.mock('expo-router', () => ({ useRouter: () => ({ push: mockRouterPush, replace: mockRouterReplace }) }));
 // The Welcome (imported by the flow) paints a gradient; expo-linear-gradient cannot load in this harness.
 jest.mock('expo-linear-gradient', () => ({ LinearGradient: jest.requireActual('react-native').View }));
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
@@ -316,10 +318,26 @@ describe('(b) referral and creator codes in the swipe flow', () => {
         await waitFor(() => expect(ui.getByText(/Your plan isn't saved yet/)).toBeTruthy());
         // The only button is the gate's own: redeem or skip, never a quiet "Save".
         expect(ui.getByText('Redeem or skip your creator offer')).toBeTruthy();
+        // Tapping it is answered, never ignored — and still does not save.
+        fireEvent.press(ui.getByText('Redeem or skip your creator offer'));
+        expect(ui.getByText(/Your plan isn't saved yet/)).toBeTruthy();
         expect(mockSavePlan).not.toHaveBeenCalled();
         expect(onComplete).not.toHaveBeenCalled();
         // Nothing swallowed the code on its way.
         expect((await readPlanDraft())?.creatorCode).toBe('STAYWITHSTASH');
+    });
+
+    it('Log in on the save screen drops the live session first, so the guard cannot bounce it back here', async () => {
+        const { supabase } = jest.requireMock('../lib/supabase');
+        mockSession = { user: { id: 'u1', is_anonymous: false, email: 'a@example.com' } };
+        await seed('save', {});
+        const ui = render(<PlanOnboardingFlow onComplete={jest.fn()} />);
+        await waitFor(() => expect(ui.getByRole('link')).toBeTruthy());
+        supabase.auth.signOut.mockClear();
+        fireEvent.press(ui.getByRole('link'));
+        await waitFor(() => expect(mockRouterReplace).toHaveBeenCalledWith('/(auth)/login'));
+        expect(supabase.auth.signOut).toHaveBeenCalledWith({ scope: 'local' });
+        expect(mockRouterPush).not.toHaveBeenCalledWith('/(auth)/login');
     });
 
     it('a signed-in account with no creator offer saves the swipe plan and completes through the shared route', async () => {
