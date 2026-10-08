@@ -487,3 +487,17 @@ test('a refused code does not freeze the field on the refused value', async () =
   await waitFor(() => expect(ui.getByText(/becomes available/)).toBeTruthy());
   expect(ui.getByLabelText('Creator code (optional)').props.value).toBe('OTHER1');
 });
+
+test('a refused release keeps the held code and says why', async () => {
+  const onChangeCode = jest.fn();
+  mockRedeem.mockResolvedValue(PENDING_GIFT);
+  mockRelease.mockResolvedValue({ status: 'unauthenticated' });
+  const ui = render(<CreatorPromoCard code="JSMCC" onChangeCode={onChangeCode} userId="user1" />);
+  await waitFor(() => expect(mockGet).toHaveBeenCalled());
+  fireEvent.press(ui.getByText('Check creator code'));
+  await waitFor(() => expect(ui.getByText('Use a different code')).toBeTruthy());
+  fireEvent.press(ui.getByText('Use a different code'));
+  await waitFor(() => expect(ui.getByText('Code unavailable. Try again. [unauthenticated]')).toBeTruthy());
+  expect(onChangeCode).not.toHaveBeenCalledWith('');
+  expect(ui.getByText('Use a different code')).toBeTruthy();
+});
