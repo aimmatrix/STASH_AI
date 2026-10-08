@@ -145,6 +145,16 @@ export async function redeemCreatorPromo(
   return result;
 }
 
+/**
+ * Drop an unconfirmed claim so a different code can be entered. A confirmed
+ * offer is never released; the server answers with it unchanged.
+ */
+export async function releaseCreatorPromo(): Promise<CreatorPromoResult> {
+  const { data, error } = await bounded(supabase.rpc('release_pending_creator_promo'));
+  if (error) throw new Error('Could not change your creator code. Please try again.');
+  return parseResult(data);
+}
+
 export async function refreshCreatorPromo(userId: string): Promise<CreatorPromoResult> {
   const { data: { session } } = await bounded(supabase.auth.getSession());
   if (session?.user.id !== userId || session.user.is_anonymous) throw new Error('Please sign in again.');

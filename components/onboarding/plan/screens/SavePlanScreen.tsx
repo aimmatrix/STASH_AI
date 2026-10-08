@@ -168,6 +168,7 @@ export function SavePlanScreen({
     const passwordRef = useRef<TextInput>(null);
     const fieldsY = useRef(0);
     const codeY = useRef(0);
+    const offerY = useRef(0);
     const reveal = (y: React.MutableRefObject<number>) => () => {
         const go = () => scrollRef.current?.scrollTo({ y: Math.max(0, y.current - 12), animated: true });
         requestAnimationFrame(go);
@@ -442,7 +443,11 @@ export function SavePlanScreen({
                         )}
                     </View>
 
-                    {signedIn ? creatorOffer : null}
+                    {signedIn && creatorOffer ? (
+                        <View onLayout={(e) => { offerY.current = e.nativeEvent.layout.y; }}>
+                            {creatorOffer}
+                        </View>
+                    ) : null}
 
                     {creatorOfferBlockedSave && creatorOfferNeedsAction ? (
                         <AlertText tone="amber">
@@ -613,8 +618,14 @@ export function SavePlanScreen({
                         <PlanButton
                             ph-label="onboarding.save-plan"
                             title={saving ? 'Saving your plan…' : creatorOfferNeedsAction ? 'Redeem or skip your creator offer' : 'Save my plan'}
-                            onPress={onSaveDirect}
-                            disabled={saving || creatorOfferNeedsAction}
+                            // Never a dead button: while the creator offer is
+                            // unfinished, a tap brings the card into view and the
+                            // flow's gate says what is left to do.
+                            onPress={() => {
+                                if (creatorOfferNeedsAction) reveal(offerY)();
+                                onSaveDirect();
+                            }}
+                            disabled={saving}
                         />
                     ) : null}
                     {!signedIn && saveFailed ? (
