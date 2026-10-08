@@ -63,6 +63,8 @@ describe('planImpact', () => {
         const dashboard = computeSafeToSpend(withPlan, NOW);
 
         expect(impact!.dailyAfter).toBe(dashboard.dailyAllowance);
+        // And the same weekly figure Home headlines.
+        expect(impact!.weekLeftAfter).toBe(dashboard.weekly && !dashboard.weekly.noAllowance ? dashboard.weekly.left : null);
         expect(impact!.heldPerDayAfter).toBeCloseTo(heldPerDayByGoal(dashboard.goalReserve).trip, 10);
         // An undated goal held nothing before its plan; now it holds the plan.
         expect(impact!.heldPerDayBefore).toBe(0);

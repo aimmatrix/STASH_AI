@@ -252,9 +252,16 @@ export function deriveCoachView(input: CoachInput): CoachView {
     // something is recorded today (including the contribution just made).
     const recordedToday = (input.activity ? contributedSince(input.activity, todayKey) : 0)
         + (input.justRecorded?.amount ?? 0);
-    const nextDueFor = (paidToday: boolean) => (plan
-        ? nextDueOnOrAfter(plan.firstDueDate, plan.cadence, paidToday ? dayKeyFromNumber(today + 1) : todayKey)
-        : null);
+    // "Not this time" skips the dates up to snoozedUntil, so the next date (and
+    // the finish projected from it) starts after the snooze, never on a date
+    // the user just said no to.
+    const snoozedThrough = plan?.snoozedUntil != null ? dayNumberFromKey(plan.snoozedUntil) : null;
+    const nextDueFor = (paidToday: boolean) => {
+        if (!plan) return null;
+        let from = paidToday ? today + 1 : today;
+        if (snoozedThrough != null && snoozedThrough >= today) from = Math.max(from, snoozedThrough + 1);
+        return nextDueOnOrAfter(plan.firstDueDate, plan.cadence, dayKeyFromNumber(from));
+    };
     const nextDue = nextDueFor(recordedToday > 0);
     const projection = plan
         ? projectFinish({ remainingMinor, amountMinor: planAmountMinor, firstDueKey: nextDue, cadence: plan.cadence })
@@ -475,7 +482,13 @@ export function planSummaryLine(plan: GoalPlan | null, goal: CoachGoal, todayKey
     const cur = goal.currency;
     const amount = formatMoneyAnyCurrency(plan.amount, cur);
     const base = fillTokens(t('Plan: {amount} {cadence}'), { '{amount}': amount, '{cadence}': cadenceWord(plan.cadence) });
-    const next = nextDueOnOrAfter(plan.firstDueDate, plan.cadence, todayKey);
+    // Same rule as the goal screen: a snoozed date is skipped, not "next".
+    const today = dayNumberFromKey(todayKey);
+    const snoozedThrough = plan.snoozedUntil != null ? dayNumberFromKey(plan.snoozedUntil) : null;
+    const fromKey = today != null && snoozedThrough != null && snoozedThrough >= today
+        ? dayKeyFromNumber(snoozedThrough + 1)
+        : todayKey;
+    const next = nextDueOnOrAfter(plan.firstDueDate, plan.cadence, fromKey);
     return next ? `${base} · ${fillTokens(t('next {date}'), { '{date}': formatDay(next) })}` : base;
 }
 
