@@ -278,6 +278,37 @@ the App Store redemption URL directly bypasses Stash attribution. No deferred
 install attribution is promised. This implementation does not send outreach or
 set up creator commissions, payouts or a public creator dashboard.
 
+## Trial length (`trial_days`) — card-backed trials shorter than a month
+
+A renewing (store-billed) trial is one calendar month by default. `creator_promo_codes.trial_days`
+(migration `20261007235900_creator_trial_days`, applied by the name `creator_trial_days`) gives one
+code its own length, first used by **QUIET = 7 days**. NULL keeps the month, so JSMCC and every code
+issued before it are unchanged. It is the card-backed counterpart of `gift_days` (which is a server
+gift that never charges).
+
+- **What the user does:** types the code in the Creator code field (onboarding account step, or
+  Profile → Creator offer), taps **Start your free trial**, and Apple's redeem page opens with the
+  code filled. They need a payment method on their Apple ID. At day 7 Apple charges the normal price
+  unless they cancel at least 24 hours before. The card says "7 days free, then £6.99 per month…"
+  before the App Store opens, and refuses to start if the store's live terms differ.
+- **iPhone only.** The database refuses `trial_days` together with a verified Play trial, because
+  the app only starts one-month Play phases. Android users get "not available on your device yet".
+- **Receipt check:** `confirm_creator_store_promo` accepts a receipt of `trial_days` ± 2 hours for
+  that code (a month code still needs 28–31 days). The webhook helper only drops receipts shorter
+  than about a day or longer than a month and leaves the exact window to the database.
+- **Needs an App Store Connect offer first:** FREE, the same length (3 days or 1 week), on the
+  monthly product, new subscribers, with ONE custom code. An operator must redeem it once and see
+  "7 days free, then <price>" before `--apple-trial-verified` is passed.
+- **Issue it:** `node scripts/creator-promos.mjs issue --name "Quiet" --code QUIET --trial-days 7
+  --apple-code QUIET --apple-offer "QUIET 7 day free trial" --apple-product stash_ai_pro_monthly
+  --apple-trial-verified --apply` creates a DRAFT; `activate --code QUIET --apply` opens it. Only 3
+  and 7 are accepted (14 needs its own wording).
+- **The same custom code can also be shared as a link** (`store-code`, below). The link path is
+  attributed by the store ledger only; the in-app path is attributed by both.
+- **Roll out in this order:** apply the migration → deploy `revenuecat-webhook` → OTA the app →
+  `activate`. An installed app that has not received the OTA would show a 7-day code as "a free
+  month", so do not activate before the OTA is live.
+
 ## Store offer codes (from 8 Oct)
 
 A separate, simpler track from the in-app codes above. The creator shares an
