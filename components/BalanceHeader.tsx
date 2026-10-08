@@ -300,6 +300,9 @@ interface BalanceHeaderProps {
     /** Focused only. The unavailable card says "You're offline…" instead of "Something went
      *  wrong loading your numbers." */
     offline?: boolean;
+    /** Focused only. The figure is still being worked out (a weekly plan is loading): the grey
+     *  ring says so, instead of the "couldn't work out" failure card. */
+    loading?: boolean;
 }
 
 const MAX_OTHER_ACCOUNT_ROWS = 3;
@@ -386,6 +389,7 @@ const BalanceHeaderImpl = ({
     onExplainRunway,
     onRetry,
     offline = false,
+    loading = false,
 }: BalanceHeaderProps) => {
     const [isBalanceHidden, setIsBalanceHidden] = useState(false);
     // The weekly figure headlines the budget page; a current account's page shows its own
@@ -946,6 +950,21 @@ const BalanceHeaderImpl = ({
     const streakText = streakDays === 1
         ? translateUiString('1 day')
         : fillTokens(translateUiString('{days} days'), { '{days}': String(streakDays) });
+
+    if (focused && allowanceUnavailable && loading) {
+        return (
+            <View style={styles.container}>
+                <View style={styles.fUnavailableCard} testID="focused-hero-loading">
+                    <View ref={ringRef as React.Ref<View>} collapsable={false} style={styles.fUnavailableRing}>
+                        <Svg width={RING_SIZE} height={RING_SIZE} viewBox="0 0 210 210">
+                            <Circle cx="105" cy="105" r="99" fill="none" stroke="#374151" strokeWidth={12} strokeLinecap="round" strokeDasharray="0.1 18.5" />
+                        </Svg>
+                    </View>
+                    <Text style={styles.fUnavailableBody} accessibilityLiveRegion="polite">Working out your number…</Text>
+                </View>
+            </View>
+        );
+    }
 
     if (focused && allowanceUnavailable) {
         const Glyph = offline ? WifiOff : CircleAlert;

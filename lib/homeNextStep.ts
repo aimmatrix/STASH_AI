@@ -38,8 +38,9 @@ export const QUIET_DAY_CANDIDATE_COUNT = 4;
 
 export interface NextStepCandidate {
     id: NextStepId;
-    /** The candidate's own rule says it should show right now. */
-    eligible: boolean;
+    /** The candidate's own rule says it should show right now. 'unknown' = it has not
+     *  reported yet (an async read, a measurement): nothing below it may win meanwhile. */
+    eligible: boolean | 'unknown';
 }
 
 export interface PickNextStepOptions {
@@ -69,17 +70,14 @@ export function pickNextStep(
     options: PickNextStepOptions = {},
 ): NextStepId | null {
     if (options.dismissed) return null;
-    let best: NextStepId | null = null;
-    let bestRank = Number.POSITIVE_INFINITY;
-    for (const candidate of candidates) {
-        if (!candidate.eligible) continue;
-        const rank = nextStepRank(candidate.id);
-        if (rank < 0) continue;
-        if (options.quietDays && !isQuietDayCandidate(candidate.id)) continue;
-        if (rank < bestRank) {
-            best = candidate.id;
-            bestRank = rank;
-        }
+    const ranked = candidates
+        .filter((c) => nextStepRank(c.id) >= 0 && !(options.quietDays && !isQuietDayCandidate(c.id)))
+        .sort((a, b) => nextStepRank(a.id) - nextStepRank(b.id));
+    for (const candidate of ranked) {
+        if (candidate.eligible === false) continue;
+        // A higher card that has not reported yet holds the slot empty: a lower
+        // card must never show, fire "shown", and then be displaced.
+        return candidate.eligible === true ? candidate.id : null;
     }
-    return best;
+    return null;
 }

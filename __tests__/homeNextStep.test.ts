@@ -77,6 +77,31 @@ describe('pickNextStep', () => {
         });
     });
 
+    describe('unknown (not reported yet)', () => {
+        const withUnknown = (unknownId: NextStepId, ...eligibleIds: NextStepId[]): NextStepCandidate[] =>
+            NEXT_STEP_PRIORITY.map((id) => ({
+                id,
+                eligible: id === unknownId ? 'unknown' : eligibleIds.includes(id),
+            }));
+
+        it('gives no winner while a higher candidate is unknown', () => {
+            expect(pickNextStep(withUnknown('income_question', 'widget_tip'))).toBeNull();
+        });
+
+        it('lets a lower candidate win once the unknown one is known ineligible', () => {
+            expect(pickNextStep(only('widget_tip'))).toBe('widget_tip');
+        });
+
+        it('an unknown candidate below the winner does not matter', () => {
+            expect(pickNextStep(withUnknown('habit_change', 'friend_request'))).toBe('friend_request');
+        });
+
+        it('ignores unknown candidates that quiet days exclude', () => {
+            expect(pickNextStep(withUnknown('habit_change', 'friend_request'), { quietDays: true })).toBe('friend_request');
+            expect(pickNextStep(withUnknown('widget_tip'), { quietDays: true })).toBeNull();
+        });
+    });
+
     describe('dismissed', () => {
         it('leaves the slot empty for this visit, whatever is eligible', () => {
             expect(pickNextStep(all(true), { dismissed: true })).toBeNull();

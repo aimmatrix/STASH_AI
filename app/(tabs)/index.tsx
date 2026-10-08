@@ -2461,7 +2461,10 @@ export default function DashboardScreen() {
   const focusedHome = useMemo(() => isFocusedHomeEnabled(), []);
   // The unavailable state: the number could not be worked out (offline / failed).
   // Everything else on Home is hidden; Add expense stays.
-  const unavailableOnly = focusedHome && allowanceUnavailable;
+  // A weekly plan still loading also reads as "unavailable" in the hero figure. That is a
+  // normal load, not a failure: keep the full layout and let the hero show its loading look.
+  const planStillLoading = allowanceUnavailable && !activeRunwayState && !runwayUnavailable && plan.status === 'loading';
+  const unavailableOnly = focusedHome && allowanceUnavailable && !planStillLoading;
 
   // Layer A: the Pro banner is the only optional status item. It decides for
   // itself whether to draw, so we measure it; Plan Pro card and the tip's
@@ -2503,21 +2506,25 @@ export default function DashboardScreen() {
     && runwaySetupDismissed === false
     && (incomeMode === 'student' || effectiveIncomeMode(incomeMode) === 'none');
   const slotEnabled = focusedHome && !editMode && !!user && !unavailableOnly;
-  const slotEligibility: Record<NextStepId, boolean> = {
-    income_question: slotContent.income_question === true,
+  // true / false once known; 'unknown' until a measured card has reported (or the
+  // runway read has settled). Nothing below an unknown candidate may win or mount.
+  const measuredState = (id: NextStepId): boolean | 'unknown' => (slotContent[id] === undefined ? 'unknown' : slotContent[id] === true);
+  const runwayPending = !runwaySettledOnceRef.current || runwaySetupDismissed === null;
+  const slotEligibility: Record<NextStepId, boolean | 'unknown'> = {
+    income_question: measuredState('income_question'),
     plan_check: !!overDaysState,
-    runway_setup: runwaySetupEligible,
-    friend_request: slotContent.friend_request === true,
-    reminders_off: slotContent.reminders_off === true,
-    widget_tip: slotContent.widget_tip === true,
-    student_verification: slotContent.student_verification === true,
-    habit_change: slotContent.habit_change === true,
-    budget_rebalance: slotContent.budget_rebalance === true,
+    runway_setup: focusedHome && runwayPending ? 'unknown' : runwaySetupEligible,
+    friend_request: measuredState('friend_request'),
+    reminders_off: measuredState('reminders_off'),
+    widget_tip: measuredState('widget_tip'),
+    student_verification: measuredState('student_verification'),
+    habit_change: measuredState('habit_change'),
+    budget_rebalance: measuredState('budget_rebalance'),
     layout_offer: modeLayoutNudge.shouldShow,
   };
   // The card that was showing has gone (X, answered, or fixed): the slot stays
   // empty this visit rather than promoting the next one.
-  const slotLostShown = slotShownRef.current !== null && !slotEligibility[slotShownRef.current];
+  const slotLostShown = slotShownRef.current !== null && slotEligibility[slotShownRef.current] === false;
   // Progressive mounting: a candidate mounts only once every higher-priority one is
   // known to have nothing to show (computed false, or measured as drawing nothing).
   // Nothing below the winner mounts, so a card that cannot win never runs its own
@@ -2532,17 +2539,17 @@ export default function DashboardScreen() {
     for (const id of NEXT_STEP_PRIORITY) {
       if (inQuietDays && !isQuietDayCandidate(id)) continue;
       slotMount[id] = !blocked;
-      const computed = id === 'plan_check' || id === 'runway_setup' || id === 'layout_offer';
-      const runwayPending = id === 'runway_setup' && (!runwaySettledOnceRef.current || runwaySetupDismissed === null);
-      const known = runwayPending ? 'unknown' : computed ? (slotEligibility[id] ? 'yes' : 'no') : slotContent[id] === true ? 'yes' : slotContent[id] === false ? 'no' : 'unknown';
-      if (known !== 'no') blocked = true;
+      if (slotEligibility[id] !== false) blocked = true;
     }
   }
-  const slotWinner: NextStepId | null = slotEnabled
-    ? pickNextStep(
+  // Once a card has been shown this mount it holds the slot: a higher card that
+  // reports late (after the grace delay) does not displace it.
+  const slotHeld = slotShownRef.current !== null && slotEligibility[slotShownRef.current] === true ? slotShownRef.current : null;
+  const slotWinner: NextStepId | null = slotEnabled && !slotLatched && !slotLostShown
+    ? (slotHeld ?? pickNextStep(
         NEXT_STEP_PRIORITY.map((id) => ({ id, eligible: slotEligibility[id] })),
-        { quietDays: inQuietDays, dismissed: slotLatched || slotLostShown },
-      )
+        { quietDays: inQuietDays },
+      ))
     : null;
   useEffect(() => {
     if (!slotEnabled) return;
@@ -3266,6 +3273,7 @@ export default function DashboardScreen() {
                 onExplainRunway={activeRunwayState ? handleExplainRunway : undefined}
                 onRetry={() => { refetch(); }}
                 offline={!isOnline}
+                loading={planStillLoading}
                 leftAction={
                   !editMode ? (
                     <StashPressable
@@ -3334,7 +3342,7 @@ export default function DashboardScreen() {
                 remount it and refetch), so the setup card shows here, above the tip, not after it. */}
             {focusedHome && user ? (
               <View
-                style={activeRunwayState || runwayReadFailed || slotWinner === 'runway_setup' ? undefined : styles.slotCollapsed}
+                style={activeRunwayState || (runwayReadFailed && !unavailableOnly) || (slotWinner === 'runway_setup' && slotMount.runway_setup) ? undefined : styles.slotCollapsed}
                 pointerEvents={unavailableOnly ? 'none' : 'auto'}
               >
                 <RunwayWidget
@@ -3344,7 +3352,7 @@ export default function DashboardScreen() {
                   refreshing={refreshing}
                   compact
                   focused
-                  onDismiss={slotWinner === 'runway_setup' ? dismissRunwaySetup : undefined}
+                  onDismiss={slotWinner === 'runway_setup' && slotMount.runway_setup ? dismissRunwaySetup : undefined}
                 />
               </View>
             ) : null}
@@ -3376,7 +3384,7 @@ export default function DashboardScreen() {
                     {renderDashboardWidget('incomeModeCatchUp')}
                   </SlotItem>
                 ) : null}
-                {slotWinner === 'plan_check' ? renderDashboardWidget('recalibrate') : null}
+                {slotWinner === 'plan_check' && slotMount.plan_check ? renderDashboardWidget('recalibrate') : null}
                 {slotMount.friend_request ? (
                   <SlotItem id="friend_request" winner={slotWinner} onContent={reportSlotContent}>
                     <FriendsHomeSection
@@ -3422,7 +3430,7 @@ export default function DashboardScreen() {
                   </SlotItem>
                 ) : null}
                 <>
-                    {slotWinner === 'layout_offer' ? (
+                    {slotWinner === 'layout_offer' && slotMount.layout_offer ? (
                       <View style={styles.dashboardEditHintWrap}>
                         <NudgeBanner
                           title={t('dashboard_mode_layout_title')}
