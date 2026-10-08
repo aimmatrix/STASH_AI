@@ -1,7 +1,7 @@
 /**
  * Atlas memory V1 migrations (STAGED, NOT APPLIED):
- *   20261008150000_atlas_memory.sql             tables, RLS, RPCs
- *   20261008150100_atlas_plan_action_memory.sql atlas_apply_plan_action + add_planned_bill + memory linking
+ *   20261008160000_atlas_memory.sql             tables, RLS, RPCs
+ *   20261008160100_atlas_plan_action_memory.sql atlas_apply_plan_action + add_planned_bill + memory linking
  *
  * Part 1 pins the security shape as text (RLS on, authenticated SELECT only,
  * the capture RPC service_role only, cascade from auth.users, the unique
@@ -26,8 +26,8 @@ import { spawnSync } from 'child_process';
 import { pathToFileURL } from 'url';
 
 const MIG = path.join(__dirname, '../supabase/migrations');
-const MEMORY_PATH = path.join(MIG, '20261008150000_atlas_memory.sql');
-const PLAN_PATH = path.join(MIG, '20261008150100_atlas_plan_action_memory.sql');
+const MEMORY_PATH = path.join(MIG, '20261008160000_atlas_memory.sql');
+const PLAN_PATH = path.join(MIG, '20261008160100_atlas_plan_action_memory.sql');
 const memorySql = readFileSync(MEMORY_PATH, 'utf8');
 const planSql = readFileSync(PLAN_PATH, 'utf8');
 const TABLES = ['atlas_memory_settings', 'atlas_memories', 'atlas_memory_turns', 'atlas_memory_conversation_optouts'];
@@ -137,7 +137,7 @@ describe('atlas_plan_action_memory migration (text guards)', () => {
     it('is staged, ordered after the memory migration, and says how to roll back', () => {
         const header = planSql.slice(0, 2500);
         expect(header).toMatch(/STAGED, NOT APPLIED/);
-        expect(header).toMatch(/AFTER 20261008150000_atlas_memory\.sql/);
+        expect(header).toMatch(/AFTER 20261008160000_atlas_memory\.sql/);
         expect(header).toMatch(/Rollback/);
     });
 

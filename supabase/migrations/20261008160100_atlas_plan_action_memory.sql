@@ -2,7 +2,7 @@
 -- 2026-10-08
 --
 -- STAGED, NOT APPLIED. Apply BY NAME through MCP apply_migration
--- (name: atlas_plan_action_memory) AFTER 20261008150000_atlas_memory.sql
+-- (name: atlas_plan_action_memory) AFTER 20261008160000_atlas_memory.sql
 -- (atlas_memory_link_record and atlas_memory_link_state live there), never `supabase db push`.
 --
 -- The body is the live definition from 20260929123403_atlas_create_goal_priority.sql

@@ -4,7 +4,7 @@
 --
 -- STAGED, NOT APPLIED. Apply BY NAME through MCP apply_migration
 -- (name: atlas_memory), never `supabase db push` (221 local migrations have no
--- remote row). Order: this migration, then 20261008150100_atlas_plan_action_memory,
+-- remote row). Order: this migration, then 20261008160100_atlas_plan_action_memory,
 -- then deploy gemini-proxy, then the app OTA (docs/atlas-memory/DESIGN.md).
 --
 -- What it is: things the user TOLD Atlas in a private Atlas text chat ("I need
