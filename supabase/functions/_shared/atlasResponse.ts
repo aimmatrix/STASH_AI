@@ -11,6 +11,7 @@ import { guardNearbyReply, type NearbyReplyState } from './nearbyReplyGuard.ts';
 import { withStrippedAddressTerms } from './replyAddressStrip.ts';
 import { deriveAtlasTurn, type AtlasTurnDerived, type AtlasTurnInput } from './atlasPrompt.ts';
 import { MANUAL_ACTION_DIRECTIONS } from './personaCore.ts';
+import { isMemoryClaimSentence } from './atlasMemory.ts';
 import { isConfirmation } from './atlasIntent.ts';
 import { V2_KINDS } from './clientCaps.ts';
 import { amountsInText, parseSpendList, purchaseVerdictSentence, readPlansContext, readPurchaseContext, solonVerdictFor, toAffordabilityResult } from './purchaseCheck.ts';
@@ -46,6 +47,11 @@ export const MIN_LOG_ITEMS = 2;
 export const MAX_LOG_ITEMS = 8;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** A well-formed memory id (lower-cased), else null. */
+function memoryIdOf(value: unknown): string | null {
+    return typeof value === 'string' && UUID_RE.test(value.trim()) ? value.trim().toLowerCase() : null;
+}
 
 function proposalString(value: unknown): string | null {
     if (typeof value !== 'string') return null;
@@ -183,7 +189,24 @@ export function sanitizeActionProposal(raw: unknown, opts: ProposalSanitizeOptio
             const date = p.target_date;
             if (!name || target === null) return null;
             if (date != null && !isRealDate(date)) return null;
-            return { kind: 'create_goal', name, target_amount: target, target_date: date ?? null };
+            // Atlas memory: the memory this goal records. Whether it is a memory
+            // retrieved this turn (and not already linked) is checked in resolveProposal.
+            const memoryId = memoryIdOf(p.memory_id);
+            return { kind: 'create_goal', name, target_amount: target, target_date: date ?? null, ...(memoryId ? { memory_id: memoryId } : {}) };
+        }
+        case 'add_planned_bill': {
+            // One one-off bill: label, amount and a real date that is not in the
+            // past. A planned_cashflows row (a plan, never a ledger entry).
+            const label = proposalString(p.label);
+            const amount = proposalAmount(p.amount);
+            const due = typeof p.due_date === 'string' ? p.due_date.trim() : '';
+            if (!label || amount === null || !isRealDate(due)) return null;
+            const span = planDateWindow(opts);
+            if (span && due < span.min) return null;
+            const rounded = roundMoney(amount, opts.currencyCode);
+            if (!(rounded > 0)) return null;
+            const memoryId = memoryIdOf(p.memory_id);
+            return { kind: 'add_planned_bill', label, amount: rounded, due_date: due, ...(memoryId ? { memory_id: memoryId } : {}) };
         }
         case 'create_pot': {
             const name = proposalString(p.name);
@@ -463,10 +486,12 @@ const DIRECTIONS_RE = /\b(dashboard|goals tab|recent activity|profile|tap \+|the
  * points at a card, then say honestly what to do instead. Returns the text
  * unchanged when there is nothing to fix.
  */
-export function rewriteClaimWithoutCard(text: string, hintKind: string | null, extraClaim: RegExp | null = null): { text: string; rewritten: boolean } {
+export function rewriteClaimWithoutCard(text: string, hintKind: string | null, extraClaim: RegExp | null = null, exempt: ((sentence: string) => boolean) | null = null): { text: string; rewritten: boolean } {
     const lines = linesOfSentences(text);
     const isClaim = (s: string) => {
         const body = s.replace(LIST_ITEM_RE, '');
+        // Atlas memory claims ("I've saved that") are the memory guard's to judge, once the write is known.
+        if (exempt?.(body)) return false;
         return COMPLETION_CLAIM_RE.test(body) || isCardPointer(body) || BARE_CLAIM_RE.test(body) || (extraClaim?.test(body) ?? false);
     };
     if (!lines.some((line) => line.some(isClaim))) return { text, rewritten: false };
@@ -900,8 +925,8 @@ function resolveProposal(candidate: unknown, input: AtlasTurnInput, d: AtlasTurn
     }
     // A plan_day dates against the user's own today: the context's current_date
     // (what the app computed the plans against), else the server's timezone read.
-    const planClock = kind === 'plan_day'
-        ? { today: readPurchaseContext(d.enrichedContextJSON).today ?? input.userSignals?.today ?? null, nowMs: input.now }
+    const planClock = kind === 'plan_day' || kind === 'add_planned_bill'
+        ? { today: readPurchaseContext(d.enrichedContextJSON).today ?? input.userSignals?.today ?? d.memory?.todayIso ?? null, nowMs: input.now }
         : {};
     const sanitized = kind === 'shopping_list'
         ? parseShoppingProposalForContext(raw, input.shoppingContext ?? null) as Record<string, unknown> | null
@@ -910,6 +935,14 @@ function resolveProposal(candidate: unknown, input: AtlasTurnInput, d: AtlasTurn
     const planHint = (hint: string | null): string | null => (hint === 'plan_day' && !allowed.has('plan_day') ? 'plan_day_update' : hint);
     if (!sanitized) return { ...none, setBalanceReason, hintKind: planHint(kind) };
     const finalKind = String(sanitized.kind);
+    // Atlas memory: a memory_id is kept only when it is one retrieved for THIS
+    // turn. A memory that is already in Stash gets no second card.
+    if (typeof sanitized.memory_id === 'string') {
+        const wantedMemory = sanitized.memory_id;
+        const linked = d.memory?.selected.find((m) => m.id.toLowerCase() === wantedMemory);
+        if (!linked) delete sanitized.memory_id;
+        else if (linked.linked_record_id) return { ...none, setBalanceReason };
+    }
     // A pot is not a goal: "put 5k inside my emergency pot" gets directions, never a goal card.
     if (finalKind === 'contribute_to_goal' && targetsPot(String(sanitized.goal_name ?? ''), d)) {
         return { ...none, setBalanceReason, hintKind: 'pot_top_up' };
@@ -1019,6 +1052,10 @@ export function finalizeAtlasResponse(
     const types = allowedTypes(d);
     if (typeof env.type !== 'string' || !types.includes(env.type)) env.type = 'chat';
     for (const key of ['simulation_data', 'cascade_data', 'affordability_data']) delete env[key];
+    // The memory fields are the proxy's to write (atlasMemory.ts attachMemoryToEnvelope):
+    // nothing the model wrote there reaches a client.
+    delete env.memory_ops;
+    delete env.memory;
     if (env.type !== 'complaint') delete env.complaint_data;
 
     let textReply = typeof env.text_reply === 'string' ? env.text_reply : '';
@@ -1033,7 +1070,20 @@ export function finalizeAtlasResponse(
 
     // Text guards.
     if (outcome.proposal) {
-        const softened = softenClaimWithCard(textReply);
+        let softened: { text: string; changed: boolean };
+        if (d.memory) {
+            // Memory-claim sentences are left for the memory guard; the rest soften as usual.
+            let changed = false;
+            const parts = textReply.split(/(?<=[.!?])\s+/).map((sentence) => {
+                if (isMemoryClaimSentence(sentence)) return sentence;
+                const one = softenClaimWithCard(sentence);
+                if (one.changed) changed = true;
+                return one.text;
+            });
+            softened = { text: parts.join(' '), changed };
+        } else {
+            softened = softenClaimWithCard(textReply);
+        }
         if (softened.changed) {
             textReply = softened.text;
             telemetry.claimRewritten = true;
@@ -1044,6 +1094,7 @@ export function finalizeAtlasResponse(
             textReply,
             outcome.hintKind ?? (deleteAsk ? 'delete_transaction' : null),
             deleteAsk ? GONE_CLAIM_RE : null,
+            d.memory ? isMemoryClaimSentence : null,
         );
         if (fixed.rewritten) {
             textReply = fixed.text;

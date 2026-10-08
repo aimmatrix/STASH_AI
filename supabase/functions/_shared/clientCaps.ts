@@ -21,8 +21,18 @@ export const V1_G3_KINDS = ['update_budget', 'create_goal', 'shopping_list'] as 
  * safe-to-spend plans build (its card writes a spend plan, and its manual path
  * is the "Plan a bigger day" link in Why this number): never inferred, so a
  * build that does not declare `proposal.plan_day` is never offered it.
+ * add_planned_bill ships with Atlas memory (its card adds a planned bill to the
+ * calendar) and is likewise never inferred.
  */
-export const V2_KINDS = ['log_transactions', 'delete_transaction', 'edit_transaction', 'set_category_budget', 'plan_day'] as const;
+export const V2_KINDS = ['log_transactions', 'delete_transaction', 'edit_transaction', 'set_category_budget', 'plan_day', 'add_planned_bill'] as const;
+
+/**
+ * The capability a build declares when it can show Atlas memory (a "saved to
+ * memory" chip, the opt-in card, the forget confirmation). Never inferred: a
+ * build that does not declare it gets no memory block, no capture and no
+ * `memory` field on the reply (_shared/atlasMemory.ts isMemoryEligibleTurn).
+ */
+export const MEMORY_CAP = 'memory.v1';
 
 export const PROPOSAL_KINDS = [...V1_FLOOR_KINDS, ...V1_G3_KINDS, ...V2_KINDS] as const;
 export type ProposalKind = typeof PROPOSAL_KINDS[number];

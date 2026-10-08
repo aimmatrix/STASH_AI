@@ -3,6 +3,8 @@ import { parseSolonVerdict, type SolonVerdictSignal } from '../solon/verdictSign
 import { canonicalizeBudgetCategory, isSavingsCategory } from '../budgetCategories';
 import { parseAffordabilityResult, type AffordabilityResultV1 } from '../affordabilityResult';
 import { currencyFractionDigits } from '../../constants/Currencies';
+import { localDayKey } from '../localDay';
+import { withoutMemory } from '../atlasMemoryParse';
 
 /** One row of a log_transactions proposal (and the shape of a single log). */
 export interface ProposedLogItem {
@@ -30,7 +32,24 @@ export interface ProposedLogItem {
 export type ActionProposal =
     | ShoppingProposal
     | { kind: 'update_budget'; monthly_budget: number }
-    | { kind: 'create_goal'; name: string; target_amount: number; target_date: string | null }
+    | {
+        kind: 'create_goal';
+        name: string;
+        target_amount: number;
+        target_date: string | null;
+        /** Atlas memory this goal came from (lib/atlasMemory.ts); linked server-side in the same transaction. */
+        memory_id?: string;
+    }
+    | {
+        kind: 'add_planned_bill';
+        /** One line, at most 80 characters. */
+        label: string;
+        amount: number;
+        /** The day it is due, a real calendar day 'YYYY-MM-DD', today or later. */
+        due_date: string;
+        /** Atlas memory this bill came from; linked server-side in the same transaction. */
+        memory_id?: string;
+    }
     | ({ kind: 'log_transaction' } & ProposedLogItem)
     | {
         kind: 'create_pot';
@@ -170,6 +189,12 @@ const asIsoDate = (v: unknown): string | null => {
 const asTransactionId = (v: unknown): string | null =>
     typeof v === 'string' && UUID_RE.test(v.trim()) ? v.trim().toLowerCase() : null;
 
+/** An optional link to an Atlas memory: a valid uuid, else dropped (the proposal itself stands). */
+const asMemoryLink = (v: unknown): { memory_id: string } | Record<string, never> => {
+    const id = asTransactionId(v);
+    return id ? { memory_id: id } : {};
+};
+
 /** The same money, to the penny. */
 export const sameProposalAmount = (a: number, b: number): boolean => Math.abs(a - b) < 0.005;
 
@@ -294,7 +319,16 @@ export function parseActionProposal(raw: unknown, currencyCode?: string | null):
             const date = p.target_date;
             if (!name || target === null) return null;
             if (date != null && asIsoDate(date) === null) return null;
-            return { kind: 'create_goal', name, target_amount: target, target_date: date as string | null ?? null };
+            return { kind: 'create_goal', name, target_amount: target, target_date: date as string | null ?? null, ...asMemoryLink(p.memory_id) };
+        }
+        case 'add_planned_bill': {
+            // A one-off bill on the calendar. The RPC refuses a past day and
+            // anything over the plan cap, so a card for one would be a dead end.
+            const label = asNonEmptyString(p.label);
+            const amount = asPositiveNumber(p.amount, planCap);
+            const due = asIsoDate(typeof p.due_date === 'string' ? p.due_date.trim() : p.due_date);
+            if (!label || amount === null || !due || due < localDayKey(new Date())) return null;
+            return { kind: 'add_planned_bill', label, amount, due_date: due, ...asMemoryLink(p.memory_id) };
         }
         case 'create_pot': {
             const name = asNonEmptyString(p.name);
@@ -484,6 +518,9 @@ export interface StructuredEnvelope {
     action_proposal?: unknown;
     verdict?: unknown;
     affordability_result?: unknown;
+    /** Client-only Atlas memory block (lib/atlasMemory.ts). Never stored in chat_history. */
+    memory?: unknown;
+    memory_turn_ref?: unknown;
 }
 
 /**
@@ -510,6 +547,9 @@ export function envelopeHasStructure(envelope: StructuredEnvelope | null | undef
 }
 
 export function chatHistoryContentFor(envelope: StructuredEnvelope): string {
+    // The memory block holds the user's own facts (an offer, a forget list): it
+    // is client-only metadata, like a proposal's live state, and never persisted.
+    envelope = withoutMemory(envelope);
     if (envelopeHasStructure(envelope)) return JSON.stringify(envelope);
     const text = typeof envelope.text_reply === 'string' ? envelope.text_reply : '';
     // A non-chat type with no payload has nothing a card could render, but the
