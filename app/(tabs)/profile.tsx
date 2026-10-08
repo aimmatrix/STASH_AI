@@ -56,7 +56,9 @@ import { usePendingFriendRequestCount } from '../../hooks/usePendingFriendReques
 import { friendsRequestsCopy } from '../../components/friends/friendsCopy';
 import { friendsRoute } from '../../lib/friendsTracking';
 import { SOLON_CHARACTER_META, SOLON_CHARACTER_ROW_A11Y_HINT, SOLON_CHARACTER_ROW_TITLE } from '../../lib/solonCharacter';
-import { SolonCharacterPickerSheet } from '@/components/SolonCharacterPicker';
+import { SolonCharacterPickerSheet, SolonSwearSwitch, SWEARING_AVAILABLE } from '@/components/SolonCharacterPicker';
+import { SOLON_SWEAR_ROW_TITLE } from '../../lib/solonSwearing';
+import { useSolonSwearingSwitch } from '../../hooks/useSolonSwearingSwitch';
 import { NEEDS_ATTENTION_ROUTE } from '../../lib/navigation';
 import { OFFLINE_QUEUE_CHANGED_EVENT } from '../../lib/offlineEvents';
 import { getDeadLetterCount } from '../../lib/offlineQueue';
@@ -190,6 +192,9 @@ export default function Profile() {
     // Solon character — shared with the chat header, Roast Me sheet and call
     // screen via the single in-memory store (hooks/useSolonCharacter.ts).
     const { character: solonCharacter, setCharacter: setSolonCharacter } = useSolonCharacter(user?.id);
+    // "Let Solon swear" sits in Preferences as a plain switch. On means Solon
+    // will swear, so turning it on also picks Roast me (the style row above).
+    const { on: solonSwearing, saving: solonSwearingSaving, setOn: setSolonSwearing } = useSolonSwearingSwitch(user?.id, 'settings');
     const { count: pendingFriendRequests } = usePendingFriendRequestCount();
     const [characterPickerVisible, setCharacterPickerVisible] = useState(false);
     const [osNotifStatus, setOsNotifStatus] = useState<'granted' | 'denied' | 'undetermined' | null>(null);
@@ -759,6 +764,22 @@ export default function Profile() {
                         onPress={() => setCharacterPickerVisible(true)}
                         accessibilityHint={SOLON_CHARACTER_ROW_A11Y_HINT}
                     />
+                    {/* Only on a build whose store age rating covers strong language. */}
+                    {SWEARING_AVAILABLE ? (
+                        <Row
+                            ph-label="profile.solon-swearing"
+                            label={SOLON_SWEAR_ROW_TITLE}
+                            testID="profile-solon-swear-row"
+                            right={(
+                                <SolonSwearSwitch
+                                    value={solonSwearing}
+                                    saving={solonSwearingSaving}
+                                    onChange={(on) => { void setSolonSwearing(on); }}
+                                    testID="profile-solon-swear-switch"
+                                />
+                            )}
+                        />
+                    ) : null}
                     <Row
                         ph-label="profile.notifications"
                         label="Notifications"

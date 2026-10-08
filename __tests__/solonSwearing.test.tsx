@@ -100,18 +100,34 @@ describe('the switch in the "Who\'s talking?" sheet', () => {
         onStyleChange: jest.fn(),
     };
 
-    it('shows under Roast me only', () => {
-        for (const style of ['gentle', 'balanced', 'direct'] as const) {
-            const { queryByTestId } = render(
+    // It used to show under Roast me only, which meant nobody found it: you had
+    // to pick a style you might not want just to see the switch.
+    it('shows on every style, not only Roast me', () => {
+        for (const style of ['gentle', 'balanced', 'direct', 'roast'] as const) {
+            const { getByTestId, getByText } = render(
                 <SolonCharacterPickerSheet {...base} style={style} swearing={false} onSwearingChange={jest.fn()} />,
             );
-            expect(queryByTestId('solon-swear-row')).toBeNull();
+            expect(getByTestId('solon-swear-row')).toBeTruthy();
+            expect(getByText(SOLON_SWEAR_ROW_TITLE)).toBeTruthy();
         }
-        const { getByTestId, getByText } = render(
-            <SolonCharacterPickerSheet {...base} style="roast" swearing={false} onSwearingChange={jest.fn()} />,
+    });
+
+    it('shows on a mount with no style control (the Profile / any mount that only passes the swearing props)', () => {
+        const { getByTestId, queryByTestId } = render(
+            <SolonCharacterPickerSheet
+                visible
+                value="wise_shifu"
+                source="profile"
+                onSelect={jest.fn()}
+                onDismiss={jest.fn()}
+                swearing={false}
+                onSwearingChange={jest.fn()}
+            />,
         );
         expect(getByTestId('solon-swear-row')).toBeTruthy();
-        expect(getByText(SOLON_SWEAR_ROW_TITLE)).toBeTruthy();
+        expect(getByTestId('solon-swear-switch')).toBeTruthy();
+        // The style segments still need their own props.
+        expect(queryByTestId('solon-style-segment-roast')).toBeNull();
     });
 
     it('is hidden on mounts that do not pass the swearing props', () => {
