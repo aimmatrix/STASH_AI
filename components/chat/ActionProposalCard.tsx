@@ -19,7 +19,9 @@ import { ShoppingProposalCard } from '../shopping/ShoppingProposalCard';
  *                           afterExpenseLogged (streak, activation, recents...).
  *   • create_pot /        → atlas_apply_plan_action RPC (row + receipt in one
  *     create_goal /         transaction, replay-safe on the same reference).
- *     update_budget
+ *     update_budget /       add_planned_bill is a one-off bill on the calendar; it
+ *     add_planned_bill      moves no money. A memory_id links the new record to the
+ *                           Atlas memory it came from, in the same transaction.
  *   • contribute_to_goal  → saveToGoal (add_personal_goal_savings RPC), which
  *                           owns the currency conversion, the positive-amount
  *                           contract on goal_contributions, and the wallet debit.
@@ -71,6 +73,7 @@ import { loadPlanDayCheck, planDayView, samePlanDayView, type PlanDayCheck, type
 import { requestPlanDaySheet } from '../../lib/planDaySheetEvents';
 import { pickedDateLabel } from '../../lib/planCopy';
 import { planBigDay } from '../../lib/spendPlanStore';
+import { dismissMemorySuggestion, emitMemoriesChanged, noteRecordForMessage, savedMemoryIdForMessage } from '../../lib/atlasMemory';
 import { PLAN_WRITE_STALE } from '../../lib/spendPlans';
 
 /** Minimal goal shape the card needs to resolve a name to a row. */
@@ -105,7 +108,7 @@ interface ActionProposalCardProps {
 type Status =
     | { state: 'idle' }
     | { state: 'working' }
-    | { state: 'done' }
+    | { state: 'done'; alreadyRecorded?: true }
     | { state: 'error'; message: string };
 
 const failed = (): Status => ({ state: 'error', message: translateUiString("That didn't work. Try again.") });
@@ -364,23 +367,41 @@ function MoneyActionProposalCard({
     }, [proposal, userId, proposalRef, currencyCode]);
 
     const runPlanAction = useCallback(async (): Promise<Status> => {
-        if (proposal.kind !== 'create_pot' && proposal.kind !== 'create_goal' && proposal.kind !== 'update_budget') return { state: 'idle' };
+        if (proposal.kind !== 'create_pot' && proposal.kind !== 'create_goal' && proposal.kind !== 'update_budget' && proposal.kind !== 'add_planned_bill') return { state: 'idle' };
         if (proposal.kind === 'create_pot' && !(await canCreatePot(userId))) return { state: 'error', message: translateUiString('You have reached your pot limit.') };
         if (proposal.kind === 'create_goal' && !(await canCreateGoal(userId))) return { state: 'error', message: translateUiString('You have reached your goal limit.') };
         // The server commits the action and its receipt together. Reopening the
         // same chat or retrying after a lost response cannot create it twice.
+        // Opt-in and this proposal under the same reply: the server could not
+        // link them (the memory did not exist yet), so the memory the user just
+        // saved rides in the action.
+        const savedMemoryId = (proposal.kind === 'create_goal' || proposal.kind === 'add_planned_bill') && !proposal.memory_id
+            ? savedMemoryIdForMessage(appliedKey)
+            : null;
+        const action = savedMemoryId ? { ...proposal, memory_id: savedMemoryId } : proposal;
         const { error, data } = await supabase.rpc('atlas_apply_plan_action', {
-            p_reference: proposalRef, p_action: proposal, p_currency: currencyCode,
+            p_reference: proposalRef, p_action: action, p_currency: currencyCode,
         });
-        if (error) return failed();
+        // The memory this came from is already linked to a record: the work is
+        // done, so show it as done rather than as a failure.
+        const alreadyRecorded = !!error && /already recorded/i.test(String((error as { message?: unknown }).message ?? ''));
+        if (error && !alreadyRecorded) return failed();
         emitDashboardInvalidate('atlas-plan-action');
+        const linkedMemory = (proposal.kind === 'create_goal' || proposal.kind === 'add_planned_bill') ? (proposal.memory_id ?? savedMemoryId) : null;
+        if (linkedMemory) emitMemoriesChanged();
+        // Proposal applied BEFORE the opt-in: keep the record so saving the
+        // memory can link it afterwards. Never claimed; a failed link is silent.
+        if (!linkedMemory && !alreadyRecorded && (proposal.kind === 'create_goal' || proposal.kind === 'add_planned_bill') && typeof data?.id === 'string') {
+            noteRecordForMessage(appliedKey, proposal.kind === 'create_goal' ? 'goal' : 'planned_cashflow', data.id);
+        }
+        if (alreadyRecorded) return { state: 'done', alreadyRecorded: true };
         // Priority and kind are set inside atlas_apply_plan_action itself (migration
         // 20260929123403_atlas_create_goal_priority.sql): HIGH for a goal dated
         // within 8 weeks, and kind 'event' for any dated goal. Until that migration
         // is applied, Atlas goals start medium, which is safe.
         if (proposal.kind === 'create_goal') emitGoalsChanged({ reason: 'created', goalId: data?.id });
         return { state: 'done' };
-    }, [proposal, proposalRef, userId, currencyCode]);
+    }, [proposal, proposalRef, userId, currencyCode, appliedKey]);
 
     const runContributeToGoal = useCallback(async (): Promise<Status> => {
         if (proposal.kind !== 'contribute_to_goal') return { state: 'idle' };
@@ -538,10 +559,13 @@ function MoneyActionProposalCard({
         }
     }, [status.state, appliedKey, proposal.kind, runLog, runPlanAction, runContributeToGoal, runSetCategoryBudget, runDeleteTransaction, runEditTransaction, runPlanDay, onCompleted]);
 
+    const memoryId = (proposal.kind === 'create_goal' || proposal.kind === 'add_planned_bill') ? proposal.memory_id : undefined;
     const handleDismiss = useCallback(() => {
         setDismissed(true);
+        // Turning the suggestion down means "don't offer this again", never "forget it".
+        if (memoryId) void dismissMemorySuggestion(memoryId);
         onDismiss?.();
-    }, [onDismiss]);
+    }, [onDismiss, memoryId]);
 
     if (dismissed) return null;
 
@@ -575,6 +599,18 @@ function MoneyActionProposalCard({
                 <Text style={styles.primary} translate={false}>{proposal.name}</Text>
                 <Text style={styles.amount}>{money(proposal.target_amount)}</Text>
                 {proposal.target_date && <Text style={styles.detailValue}>{proposal.target_date}</Text>}
+            </>}
+            {proposal.kind === 'add_planned_bill' && <>
+                <Text style={styles.primary} translate={false}>{proposal.label}</Text>
+                <View style={styles.amountRow}>
+                    <Text style={styles.amount}>{money(proposal.amount)}</Text>
+                    <Text style={styles.detailLabel} translate={false}>{currencyCode}</Text>
+                </View>
+                <View style={styles.detailRow}>
+                    <Text style={styles.detailValue} translate={false}>{shortDate(proposal.due_date)}</Text>
+                    <Text style={styles.detailLabel}>{translateUiString('One-off')}</Text>
+                </View>
+                <Text style={styles.detailLabel}>{translateUiString("Adds a planned bill to your calendar. It doesn't move money.")}</Text>
             </>}
             {proposal.kind === 'log_transaction' && (
                 <>
@@ -699,7 +735,9 @@ function MoneyActionProposalCard({
             {status.state === 'done' ? (
                 <View style={styles.doneRow}>
                     <Check size={14} color={C.mint} />
-                    <Text style={styles.doneText}>{doneLabel}</Text>
+                    <Text style={styles.doneText}>
+                        {status.alreadyRecorded ? translateUiString('Already in Stash') : doneLabel}
+                    </Text>
                 </View>
             ) : unresolvedGoal ? (
                 <Text style={styles.errorText}>{translateUiString("I couldn't find that goal.")}</Text>
@@ -794,6 +832,8 @@ function describe(proposal: Exclude<ActionProposal, { kind: 'shopping_list' }>, 
             return { title: translateUiString('Update monthly budget'), Icon: Target, doneLabel: translateUiString('Monthly budget updated.'), confirmLabel: confirm };
         case 'create_goal':
             return { title: translateUiString('Create goal'), Icon: Target, doneLabel: translateUiString('Goal created.'), confirmLabel: confirm };
+        case 'add_planned_bill':
+            return { title: translateUiString('Add planned bill'), Icon: CalendarDays, doneLabel: translateUiString('Added to your calendar.'), confirmLabel: translateUiString('Add to calendar') };
         case 'log_transaction':
             return {
                 title: proposal.type === 'income' ? translateUiString('Log income') : translateUiString('Log expense'),
@@ -857,6 +897,7 @@ const styles = StyleSheet.create({
     detailValue: { color: C.muted, fontSize: 12 },
     changeValue: { color: C.onSurface, fontSize: 12, fontFamily: MONO, flexShrink: 1 },
     amount: { color: C.mint, fontSize: 20, fontFamily: MONO },
+    amountRow: { flexDirection: 'row', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' },
     itemRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
     itemText: { flex: 1 },
     itemName: { color: C.onSurface, fontSize: 14, fontWeight: '600' },

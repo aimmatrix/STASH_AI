@@ -78,7 +78,7 @@ const EXTENSION_OFFER: SaveStepOffer = {
  */
 export function resolveCancelSaveStep(
   result: ExitSurveyResult,
-  ctx?: { now?: Date },
+  ctx?: { now?: Date; offerAvailable?: boolean },
 ): SaveStepSpec | null {
   // Skipped the survey → we have nothing to respond to. Never guess.
   if (!result.reasonId) return null;
@@ -86,6 +86,9 @@ export function resolveCancelSaveStep(
   // While the all-Pro promo runs, everyone already has Pro free — a "30 free
   // days" offer would be a lie (the RPC would refuse it as already_covered).
   const promoActive = isPromoWindowActive(ctx?.now);
+  // The server decides who may have the free extension (a current, paid
+  // store subscriber who never had one). Never show an offer it will refuse.
+  const offerAvailable = ctx?.offerAvailable !== false;
 
   switch (result.reasonId) {
     case 'too_expensive':
@@ -99,6 +102,8 @@ export function resolveCancelSaveStep(
           proceedLabel: CANCEL_PROCEED,
         };
       }
+      // No honourable offer → no save step at all: one fewer screen.
+      if (!offerAvailable) return null;
       return {
         id: 'cancel_expensive_extension',
         headline: 'Have 30 days on us',
@@ -132,10 +137,13 @@ export function resolveCancelSaveStep(
       return {
         id: 'cancel_technical_support',
         headline: 'Let us fix it',
-        body: ['Bugs are on us. Email support and a human will look at it — and your next 30 days of Pro are free as an apology.'],
+        body: [promoActive || !offerAvailable
+          ? 'Bugs are on us. Email support and a human will look at it.'
+          : 'Bugs are on us. Email support and a human will look at it — and your next 30 days of Pro are free as an apology.'],
         fix: { label: 'Email support', route: SAVE_ACTION_SUPPORT },
-        // The apology extension only makes sense when Pro is not already free.
-        offer: promoActive ? null : EXTENSION_OFFER,
+        // The apology extension only makes sense when Pro is not already free
+        // and the server will honour it.
+        offer: promoActive || !offerAvailable ? null : EXTENSION_OFFER,
         proceedLabel: CANCEL_PROCEED,
       };
 

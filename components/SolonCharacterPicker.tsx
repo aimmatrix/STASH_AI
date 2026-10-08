@@ -13,7 +13,11 @@
 //     section at the top of the scroll content: a "Solon's style" heading and
 //     a three-segment control (Gentle | Balanced | Roast me), one line under it
 //     describing the SELECTED style (nothing for a legacy stored 'direct'), then
-//     a divider before "Who's talking?"; without them it is hidden.
+//     a divider before "Who's talking?"; without them it is hidden. While Roast
+//     me is selected, mounts that also pass `swearing` + `onSwearingChange` get
+//     a "Let Solon swear" switch under that line (lib/solonSwearing.ts): turning
+//     it on asks "Are you 18 or over?" first, and it only shows on a native
+//     build at or above SOLON_SWEARING_MIN_NATIVE_VERSION.
 //
 // Built on components/ScreenOverlay, NOT `<Modal transparent>`: a transparent
 // RN Modal torn down across backgrounding can be orphaned as an invisible
@@ -31,7 +35,7 @@
 
 import { Check } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { Alert, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { accent, border, control, radius, surface, text } from '../constants/designTokens';
 import { Analytics } from '../lib/analytics';
 import {
@@ -53,6 +57,16 @@ import {
     type SolonCharacter,
     type SolonCharacterSource,
 } from '../lib/solonCharacter';
+import {
+    readNativeAppVersion,
+    SOLON_SWEAR_CONFIRM_BODY,
+    SOLON_SWEAR_CONFIRM_NO,
+    SOLON_SWEAR_CONFIRM_TITLE,
+    SOLON_SWEAR_CONFIRM_YES,
+    SOLON_SWEAR_ROW_LINE,
+    SOLON_SWEAR_ROW_TITLE,
+    solonSwearingAvailable,
+} from '../lib/solonSwearing';
 import { Pressable } from './Pressable';
 import { ScreenOverlay, useScreenOverlaySafeInsets } from './ScreenOverlay';
 import { Text } from './Text';
@@ -172,6 +186,38 @@ export interface SolonCharacterPickerSheetProps {
      */
     style?: CoachIntensity;
     onStyleChange?: (level: CoachIntensityChoice) => void;
+    /**
+     * "Let Solon swear" (profiles.solon_swearing_confirmed_at). Pass BOTH
+     * `swearing` and `onSwearingChange` (and `style` above) to show the switch
+     * while Roast me is selected. `onSwearingChange(true)` is called only after
+     * the user answered "Yes, I'm 18+".
+     */
+    swearing?: boolean;
+    swearingSaving?: boolean;
+    onSwearingChange?: (on: boolean) => void;
+}
+
+/** The off track every other Switch in the app uses (no designTokens match). */
+const SWITCH_OFF_TRACK = '#374151';
+
+/** Read once: the installed binary cannot change while the app runs. */
+const SWEARING_AVAILABLE = solonSwearingAvailable(readNativeAppVersion());
+
+/** Turning it on asks first; turning it off never does. */
+export function confirmSwearingThen(next: boolean, apply: (on: boolean) => void): void {
+    if (!next) {
+        apply(false);
+        return;
+    }
+    Alert.alert(
+        translateUiString(SOLON_SWEAR_CONFIRM_TITLE),
+        translateUiString(SOLON_SWEAR_CONFIRM_BODY),
+        [
+            { text: translateUiString(SOLON_SWEAR_CONFIRM_NO), style: 'cancel' },
+            { text: translateUiString(SOLON_SWEAR_CONFIRM_YES), onPress: () => apply(true) },
+        ],
+        { cancelable: true },
+    );
 }
 
 export function SolonCharacterPickerSheet({
@@ -182,6 +228,9 @@ export function SolonCharacterPickerSheet({
     onDismiss,
     style: styleLevel,
     onStyleChange,
+    swearing,
+    swearingSaving = false,
+    onSwearingChange,
 }: SolonCharacterPickerSheetProps): React.JSX.Element {
     const insets = useScreenOverlaySafeInsets();
     const sample = SOLON_CHARACTER_META[value].sample;
@@ -287,6 +336,24 @@ export function SolonCharacterPickerSheet({
                                 <Text style={styles.styleDescription} testID="solon-style-description">
                                     {COACH_INTENSITY_META[styleLevel].line}
                                 </Text>
+                            ) : null}
+                            {styleLevel === 'roast' && SWEARING_AVAILABLE && swearing !== undefined && onSwearingChange ? (
+                                <View style={styles.swearRow} testID="solon-swear-row">
+                                    <View style={styles.swearText}>
+                                        <Text style={styles.swearTitle}>{SOLON_SWEAR_ROW_TITLE}</Text>
+                                        <Text style={styles.styleDescription}>{SOLON_SWEAR_ROW_LINE}</Text>
+                                    </View>
+                                    <Switch
+                                        value={swearing}
+                                        disabled={swearingSaving}
+                                        onValueChange={(next) => confirmSwearingThen(next, onSwearingChange)}
+                                        accessibilityLabel={translateUiString(SOLON_SWEAR_ROW_TITLE)}
+                                        accessibilityHint={translateUiString(SOLON_SWEAR_ROW_LINE)}
+                                        trackColor={{ false: SWITCH_OFF_TRACK, true: accent.base }}
+                                        ios_backgroundColor={SWITCH_OFF_TRACK}
+                                        testID="solon-swear-switch"
+                                    />
+                                </View>
                             ) : null}
                         </View>
                         <View style={styles.styleDivider} testID="solon-style-divider" />
@@ -432,6 +499,23 @@ const styles = StyleSheet.create({
     },
     // Closes the style section before "Who's talking?". Sits in scrollContent's
     // 18pt gap, so it has 18pt of space above and below.
+    // "Let Solon swear": the title and its one line on the left, the switch on the right.
+    swearRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        paddingTop: 2,
+    },
+    swearText: {
+        flex: 1,
+        gap: 2,
+    },
+    swearTitle: {
+        fontSize: 15,
+        lineHeight: 20,
+        color: text.primary,
+        fontFamily: 'Inter_600SemiBold',
+    },
     styleDivider: {
         height: 1,
         backgroundColor: border.divider,

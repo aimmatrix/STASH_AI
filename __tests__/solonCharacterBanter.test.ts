@@ -9,6 +9,7 @@ import {
     type CharacterSurface,
     type SolonCharacter,
 } from '../supabase/functions/_shared/solonCharacters';
+import { ROAST_OPT_IN_SWEAR_SENTENCE, ROAST_OPT_IN_SWEAR_TAIL_CLAUSE } from '../supabase/functions/_shared/conversationStyle';
 
 // Jest twin of the banter/memory pins in
 // supabase/functions/_shared/solonCharacters_test.ts (2026-09-18). Deno is not
@@ -448,9 +449,10 @@ describe('Posh banker — the pet-name ban covers the whole family, not two exam
 describe('Roast me characters — the swearing test switch', () => {
     const SWEARING = { swearing: true } as const;
     const NO_SWEAR = 'No swearing, no slurs, nothing sexual (this app has minors).';
-    const MILD = 'Mild British swearing is allowed for comic emphasis: at most one word per reply, never the f-word or the c-word, never a slur, nothing sexual, never aimed at anything on the never-roasted list, and none at all once hardship applies. Never announce it or explain it.';
+    // The 18+ "Let Solon swear" sentence (2026-10-06); the variable keeps its old name.
+    const MILD = ROAST_OPT_IN_SWEAR_SENTENCE;
     const NO_SWEAR_TAIL = 'never their body, identity or family, no swearing;';
-    const MILD_TAIL = 'never their body, identity or family, at most one mild British swear word per reply for emphasis, never the f-word or the c-word, none on hardship;';
+    const MILD_TAIL = `never their body, identity or family, ${ROAST_OPT_IN_SWEAR_TAIL_CLAUSE};`;
 
     it('flag off, false or absent gives the exact block and tail, with the no-swearing sentence', () => {
         for (const surface of SOLON_SURFACES) {
@@ -459,13 +461,13 @@ describe('Roast me characters — the swearing test switch', () => {
                 expect(characterIntensityBlock('roast', surface, opts)).toBe(block);
             }
             expect(block).toContain(NO_SWEAR);
-            expect(block).not.toContain('Mild British swearing');
+            expect(block).not.toContain('SWEARING IS ON');
         }
         for (const character of CHARACTERS) {
             const tail = solonCharacterTail(character, 'roast');
             for (const opts of [undefined, {}, { swearing: false }] as const) expect(solonCharacterTail(character, 'roast', opts)).toBe(tail);
             expect(tail).toContain(NO_SWEAR_TAIL);
-            expect(tail).not.toContain('Mild British');
+            expect(tail).not.toContain('swearing allowed');
         }
     });
 
@@ -475,7 +477,7 @@ describe('Roast me characters — the swearing test switch', () => {
             expect(block).toContain(MILD);
             expect(block).not.toContain(NO_SWEAR);
             expect(block).not.toMatch(/no swearing/i);
-            expect(block).toContain('never the f-word or the c-word');
+            expect(block).toContain('Never the f-word or the c-word');
             expect(block.replace(MILD, NO_SWEAR)).toBe(characterIntensityBlock('roast', surface));
             // The rest of the floor is untouched.
             for (const kept of ['NEVER ROASTED, even when they ask', 'HARDSHIP WINS INSTANTLY', 'THEY CAN TAP OUT', '"worthless"']) expect(block).toContain(kept);
@@ -495,6 +497,6 @@ describe('Roast me characters — the swearing test switch', () => {
         }
         // A stored 'roast' on the Atlas roast surface reads as 'direct' and never learns the switch.
         expect(characterIntensityBlock('roast', 'roast', SWEARING)).toBe(characterIntensityBlock('roast', 'roast'));
-        expect(characterIntensityBlock('roast', 'roast', SWEARING)).not.toContain('Mild British swearing');
+        expect(characterIntensityBlock('roast', 'roast', SWEARING)).not.toContain('SWEARING IS ON');
     });
 });

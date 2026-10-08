@@ -23,6 +23,7 @@ import type { CategorySpendingHistory } from './categorySpendingHistory';
 import { normalizeNearbyPlacesData, type NearbyPlacesData } from './nearbyTypes';
 import type { MerchantAverage } from './merchantAverages';
 import type { RoastLevel } from './roastMode';
+import { memoryPayloadFields, parseMemoryEnvelope, type MemoryEnvelope, type MemoryTurnOptions } from './atlasMemoryParse';
 import type { ShoppingListSnapshot } from './shoppingAtlasContext';
 import { parseSolonVerdict, type SolonVerdictSignal } from './solon/verdictSignal';
 import {
@@ -290,6 +291,7 @@ export const getFinancialAdvice = async (
 // change what a name means: a changed shape gets a new name.
 
 /** Sent on every atlas_chat TEXT turn (Atlas and Solon). Voice turns send none. */
+const ATLAS_MEMORY_CAP = 'memory.v1';
 export const ATLAS_CLIENT_CAPS: readonly string[] = [
     'envelope.v1',
     'type.chat', 'type.simulation', 'type.cascade', 'type.affordability', 'type.complaint',
@@ -301,8 +303,23 @@ export const ATLAS_CLIENT_CAPS: readonly string[] = [
     'proposal.set_category_budget',
     // Safe-to-spend plans (2026-10-01): the card writes through lib/spendPlanStore.
     'proposal.plan_day',
+    // Atlas memory V1 (2026-10-08): a one-off planned bill, and the memory block
+    // on the envelope. memory.v1 is only ever SENT on an Atlas text turn (see
+    // clientCapsFor): never Solon, a voice call or a roast.
+    'proposal.add_planned_bill',
+    ATLAS_MEMORY_CAP,
     'affordability_result.v1',
 ];
+
+/**
+ * The caps one turn declares. Everything but the memory cap rides on every text
+ * turn; memory.v1 is dropped for Solon and for a roast (voice declares no caps
+ * at all), so a turn that must never read or write memory never says it can.
+ */
+export function clientCapsFor(turn: { persona: AssistantPersona; roastMode?: boolean }): string[] {
+    const memoryEligible = turn.persona === 'atlas' && turn.roastMode !== true;
+    return ATLAS_CLIENT_CAPS.filter((cap) => cap !== ATLAS_MEMORY_CAP || memoryEligible);
+}
 
 /** Sent by the AI Whisper on `chat`: it reads a {text, action} JSON reply. */
 export const WHISPER_CLIENT_CAPS: readonly string[] = ['whisper.v2'];
@@ -1106,6 +1123,14 @@ export interface AtlasResponse {
      */
     action_proposal?: ActionProposal | null;
     /**
+     * Atlas memory block for this turn (lib/atlasMemoryParse.ts), validated.
+     * Client-only metadata like action_proposal: NEVER persisted (see
+     * chatHistoryContentFor). Present only on a turn that sent memory fields.
+     */
+    memory?: MemoryEnvelope | null;
+    /** The memory_turn_ref this turn sent, so the opt-in card can save against it. */
+    memory_turn_ref?: string;
+    /**
      * Solon only. The machine-readable decision on a spend ("go" | "wait" |
      * "skip"), rendered as a coloured tag on the reply. null on Atlas turns and
      * on every Solon turn that isn't a verdict (missing info, general question,
@@ -1458,6 +1483,14 @@ export const getAtlasResponse = async (
          * skips this field behave identically.
          */
         roastLevel?: RoastLevel;
+        /**
+         * Atlas memory V1 (docs/atlas-memory/DESIGN.md). The turn ref (minted
+         * once per user message, reused on a retry), the conversation, and the
+         * memory the user chose to discuss. Honoured ONLY for an Atlas text turn
+         * that is not a roast: for Solon, a voice call or a roast it is a no-op,
+         * so call sites need no persona guard of their own.
+         */
+        memory?: MemoryTurnOptions;
     },
 ): Promise<AtlasReply> => {
     throwIfRequestCancelled(opts?.signal);
@@ -2006,6 +2039,7 @@ export const getAtlasResponse = async (
     // the caller actually has them for this turn (toggle on + permission +
     // fresh fix). Both are false/omitted for solon or a voice call.
     const isAtlasTextTurn = persona === 'atlas' && opts?.voiceCall !== true;
+    const memoryTurn = isAtlasTextTurn && opts?.roastMode !== true && opts?.memory?.turnRef ? opts.memory : null;
 
     try {
         const { result: raw, data: atlasChatData } = await invokeGeminiProxyRaw('atlas_chat', {
@@ -2043,7 +2077,12 @@ export const getAtlasResponse = async (
             // What this build renders, on every TEXT turn (Atlas and Solon).
             // A voice call only speaks text_reply, so it declares nothing and
             // the server keeps it on plain text.
-            ...(opts?.voiceCall !== true ? { client_caps: [...ATLAS_CLIENT_CAPS] } : {}),
+            ...(opts?.voiceCall !== true
+                ? { client_caps: clientCapsFor({ persona, roastMode: opts?.roastMode === true }) }
+                : {}),
+            // Atlas memory: the turn ref, conversation and focus memory. Absent
+            // on Solon, voice and roast turns (memoryTurn is null there).
+            ...(memoryTurn ? memoryPayloadFields(memoryTurn) : {}),
             // Telemetry only; the server never gates on it.
             client_build: currentClientBuild(),
         }, opts?.signal);
@@ -2162,6 +2201,15 @@ export const getAtlasResponse = async (
             // malformed venue never reaches PlacesCard.
             places_data: normalizeNearbyPlacesData(atlasChatData?.places_data),
             nearby_free_try: atlasChatData?.nearby_free_try === 'spent' ? 'spent' : null,
+            // Atlas memory: validated, client-only (never stored in chat_history).
+            // Read from the envelope, or the response body's sibling field; only
+            // for a turn that asked for memory, so no other path can surface it.
+            ...(memoryTurn
+                ? (() => {
+                    const memory = parseMemoryEnvelope(parsed.memory ?? atlasChatData?.memory);
+                    return memory ? { memory, memory_turn_ref: memoryTurn.turnRef } : {};
+                })()
+                : {}),
             // Re-validated from the raw envelope — a malformed proposal becomes
             // null (no card) rather than a half-formed write. The wallet
             // currency sets the amount cap (NGN allows up to 100,000,000).

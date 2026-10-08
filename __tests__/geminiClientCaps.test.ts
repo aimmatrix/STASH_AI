@@ -46,6 +46,7 @@ import { readPlansContext, readPurchaseContext } from '../supabase/functions/_sh
 import {
     ATLAS_CLIENT_CAPS,
     WHISPER_CLIENT_CAPS,
+    clientCapsFor,
     currentClientBuild,
     detectCurrencyQuery,
     getAtlasResponse,
@@ -156,7 +157,9 @@ describe('atlas_chat request', () => {
 
         await getAtlasResponse([], CONTEXT, 'Should I buy it?', 'solon');
 
-        expect(atlasChatBody().client_caps).toEqual([...ATLAS_CLIENT_CAPS]);
+        // Everything but memory.v1: Solon never reads or writes Atlas memory.
+        expect(atlasChatBody().client_caps).toEqual(ATLAS_CLIENT_CAPS.filter((cap) => cap !== 'memory.v1'));
+        expect(atlasChatBody().client_caps).toEqual(clientCapsFor({ persona: 'solon' }));
     });
 
     it('declares no caps on a voice turn', async () => {
@@ -222,7 +225,7 @@ describe('atlas_chat payload carries no style flag (the choice lives in profiles
 
         await getAtlasResponse([], CONTEXT, 'Should I buy it?', 'solon');
 
-        expect(atlasChatBody().client_caps).toEqual([...ATLAS_CLIENT_CAPS]);
+        expect(atlasChatBody().client_caps).toEqual(clientCapsFor({ persona: 'solon' }));
         expect(atlasChatBody().client_caps).not.toContain('roast_me_ui');
     });
 

@@ -40,6 +40,19 @@ import { VoicePlaybackButton } from '../../components/VoicePlaybackButton';
 import { useAuth } from '../../context/AuthContext';
 import { chatHistoryContentFor, envelopeHasStructure, safeParseGeminiResponse, scrubAtlasReply, type ActionProposal } from '../../lib/api/geminiWrapper';
 import { ActionProposalCard, type ProposalGoalRef } from '../../components/chat/ActionProposalCard';
+import { MemoryNotice } from '../../components/chat/MemoryNotice';
+import { MemoryOptInCard } from '../../components/chat/MemoryOptInCard';
+import { MemoryForgetCard } from '../../components/chat/MemoryForgetCard';
+import { MemoryFocusChip } from '../../components/chat/MemoryFocusChip';
+import {
+    createTurnRefStore,
+    fetchMemoryById,
+    isMemoryUuid,
+    memoryEnvelopeHasUi,
+    memoryNoticeKind,
+    memoryOfferToShow,
+    subscribeMemoriesChanged,
+} from '../../lib/atlasMemory';
 import { AffordabilityResultCard } from '../../components/chat/AffordabilityResultCard';
 import { parseAffordabilityResult } from '../../lib/affordabilityResult';
 import { ReplyFeedback } from '../../components/chat/ReplyFeedback';
@@ -118,6 +131,7 @@ import { RoastHeatSheet } from '../../components/RoastHeatSheet';
 import { SolonCharacterPickerSheet } from '../../components/SolonCharacterPicker';
 import { ShareSolonSheet, type SolonShareTarget } from '../../components/share/ShareCardSolon';
 import { useCoachIntensity } from '../../hooks/useCoachIntensity';
+import { useSolonSwearing } from '../../hooks/useSolonSwearing';
 import { useSolonCharacter } from '../../hooks/useSolonCharacter';
 import { COACH_INTENSITY_META } from '../../lib/coachIntensity';
 import {
@@ -570,11 +584,50 @@ export default function Chat() {
          * back can't re-open the same check-in.
          */
         checkin?: string;
+        /**
+         * Atlas memory id from Profile -> Atlas memory -> "Discuss with Atlas".
+         * Shows an "About: <fact>" chip above the composer and rides along as
+         * focus_memory_id while the chip is shown. Never auto-sends.
+         */
+        memory?: string;
     }>();
     const shoppingListRef = useRef(params.shoppingList);
     shoppingListRef.current = params.shoppingList;
     const persona: Persona = useMemo(() => resolvePersona(params.id), [params.id]);
     const personaMeta = PERSONA_META[persona];
+    // ── Atlas memory (private Atlas text chat only) ─────────────────────────
+    // One turn ref per user message, reused on a retry so the server can never
+    // process (or re-save a forgotten memory from) the same message twice.
+    const memoryTurnRefs = useRef(createTurnRefStore(() => Crypto.randomUUID()));
+    const memoryParam = typeof params.memory === 'string' && isMemoryUuid(params.memory) ? params.memory : null;
+    const [focusMemory, setFocusMemory] = useState<{ id: string; fact: string } | null>(null);
+    // A REF too: executeSend is captured by the sendMessage useCallback, so state
+    // read there can be a render stale (same reason as roastModeRef).
+    const focusMemoryIdRef = useRef<string | null>(null);
+    focusMemoryIdRef.current = persona === 'atlas' ? focusMemory?.id ?? null : null;
+    useEffect(() => {
+        if (persona !== 'atlas' || !memoryParam) return;
+        let live = true;
+        fetchMemoryById(memoryParam)
+            .then((row) => { if (live && row) setFocusMemory({ id: row.id, fact: row.fact }); })
+            .catch(() => { /* no chip: the chat itself is unaffected */ });
+        return () => { live = false; };
+    }, [persona, memoryParam]);
+    // The focused memory was forgotten (here or on Profile): the chip goes too.
+    useEffect(() => {
+        const id = focusMemory?.id;
+        if (!id) return;
+        return subscribeMemoriesChanged(() => {
+            fetchMemoryById(id)
+                .then((row) => { if (!row) setFocusMemory((cur) => (cur?.id === id ? null : cur)); })
+                .catch(() => { /* keep the chip when we cannot tell */ });
+        });
+    }, [focusMemory?.id]);
+    const clearFocusMemory = useCallback(() => {
+        setFocusMemory(null);
+        try { router.setParams({ memory: '' } as never); } catch { /* non-fatal */ }
+    }, []);
+    const openAtlasMemory = useCallback(() => { router.push('/profile/atlas-memory' as never); }, []);
     const insets = useSafeAreaInsets();
     // Global connectivity (NetworkProvider is the outermost app provider) —
     // used only as a send pre-flight; nothing else on this screen renders from it.
@@ -737,6 +790,7 @@ export default function Chat() {
     // below; only 'roast' (Roast me) gets a 🔥 on the header chip — a legacy
     // stored 'direct' is blunt but never insulting, so it gets none.
     const { level: coachLevel, setLevel: setCoachLevel } = useCoachIntensity(user?.id);
+    const { on: solonSwearing, saving: solonSwearingSaving, setOn: setSolonSwearing } = useSolonSwearing(user?.id);
     // The roast sheet is presentational, so it edits this pending copy and the
     // commit happens on confirm — a dismissed sheet must change nothing.
     const [pendingCharacter, setPendingCharacter] = useState<SolonCharacter>(solonCharacter);
@@ -2188,6 +2242,7 @@ export default function Chat() {
         if (newConv) {
             explicitConversationRef.current = true;
             setCurrentConversationId(newConv.id);
+            clearFocusMemory();
             setMessages([]);
             hasFetchedOpener.current = false;
             // A deliberate fresh thread abandons any check-in interview — its
@@ -2196,7 +2251,7 @@ export default function Chat() {
             return true;
         }
         return false;
-    }, [createNewConversation, endCheckinInterview]);
+    }, [createNewConversation, endCheckinInterview, clearFocusMemory]);
 
     const startNewChat = useCallback(async () => {
         shoppingListRef.current = undefined;
@@ -2212,7 +2267,8 @@ export default function Chat() {
         // even if the picked conversation is old.
         explicitConversationRef.current = true;
         setCurrentConversationId(conversationId);
-    }, []);
+        clearFocusMemory();
+    }, [clearFocusMemory]);
 
     const saveMessage = async (role: 'user' | 'assistant', content: string, conversationId: string, id?: string) => {
         if (!user) return null;
@@ -2562,6 +2618,15 @@ export default function Chat() {
                         halalOnly: halalOnlyRef.current,
                         roastMode: roastTurn,
                         roastLevel: roastLevelForTurn,
+                        // Atlas text turns only (getAtlasResponse ignores it for
+                        // Solon, voice and roast). Never memory text: ids only.
+                        memory: persona === 'atlas' && !roastTurn
+                            ? {
+                                turnRef: memoryTurnRefs.current.refFor(userMessage, convId),
+                                conversationId: convId,
+                                focusMemoryId: focusMemoryIdRef.current,
+                            }
+                            : undefined,
                     },
                 );
             }, requestController);
@@ -2581,6 +2646,9 @@ export default function Chat() {
                     || atlasResponse.code === 'SERVICE_UNAVAILABLE'
                     || atlasResponse.code === 'NETWORK'
                     || atlasResponse.code === 'UNKNOWN';
+                // A final failure (Pro gate, dead session) is a settled turn; only a
+                // retryable one keeps its ref for the tap-to-retry resend.
+                if (!retryable) memoryTurnRefs.current.settle(userMessage, convId);
                 const localErrMsg: Message = {
                     id: `err-${Date.now()}`,
                     role: 'assistant',
@@ -2596,6 +2664,10 @@ export default function Chat() {
                 if (newlyCreatedConvId && stillCurrent()) { adoptedConversationIdRef.current = newlyCreatedConvId; skipReloadConversationIdRef.current = newlyCreatedConvId; setCurrentConversationId(newlyCreatedConvId); setHasMoreOlder(false); }
                 return;
             }
+
+            // The reply arrived: this message is settled, so the next identical
+            // message is a new one and gets a new ref.
+            memoryTurnRefs.current.settle(userMessage, convId);
 
             if (atlasResponse.places_data?.halal_filter === true) {
                 track('halal_search_shown', { surface: 'atlas' });
@@ -2670,7 +2742,9 @@ export default function Chat() {
             // and a typed envelope whose *_data hasn't landed yet would
             // otherwise lose its type the moment the reload fires.
             const keepStructured =
-                envelopeHasStructure(atlasResponse) || atlasResponse.type !== 'chat';
+                envelopeHasStructure(atlasResponse) || atlasResponse.type !== 'chat'
+                // A memory receipt, offer or forget request is client-only too.
+                || memoryEnvelopeHasUi(atlasResponse.memory);
             if (roastTurn || actionProposal || keepStructured) {
                 clientMetaRef.current.set(savedAssistantMsg.id, {
                     ...(roastTurn ? { roast: true } : null),
@@ -4158,7 +4232,46 @@ export default function Chat() {
         );
     };
 
-    const renderMessage = ({ item, index }: { item: Message; index: number }) => {
+    // Atlas memory: what happened to memory on this reply, under the bubble.
+    // Receipts and cards come ONLY from the validated server block; the notice
+    // lines exist only for confirmed writes.
+    const renderMemoryExtras = (item: Message) => {
+        if (persona !== 'atlas' || item.role !== 'assistant' || item.localOnly || !user) return null;
+        const memory = item.structured?.memory;
+        if (!memory) return null;
+        const notice = memoryNoticeKind(memory);
+        const offer = memoryOfferToShow(memory);
+        const forget = memory.forget_request;
+        const showOffer = !!offer;
+        if (!notice && !showOffer && !forget) return null;
+        const outcomeKey = `${user.id}:${item.id}`;
+        return (
+            <View style={[styles.bubbleWrapper, styles.atlasWrapper]} testID={`memory-extras-${item.id}`}>
+                {notice ? <MemoryNotice kind={notice} onPress={notice === 'failed' ? undefined : openAtlasMemory} /> : null}
+                {showOffer ? (
+                    <MemoryOptInCard
+                        candidate={offer.candidate}
+                        turnRef={offer.turn_ref}
+                        outcomeKey={`offer:${outcomeKey}`}
+                        messageKey={outcomeKey}
+                        conversationId={item.conversation_id ?? currentConversationId}
+                        secondary={!!item.actionProposal}
+                        onOpenMemory={openAtlasMemory}
+                    />
+                ) : null}
+                {forget ? <MemoryForgetCard request={forget} outcomeKey={`forget:${outcomeKey}`} /> : null}
+            </View>
+        );
+    };
+
+    const renderMessage = (info: { item: Message; index: number }) => {
+        const body = renderMessageBody(info);
+        const extras = renderMemoryExtras(info.item);
+        if (!extras) return body;
+        return <View>{body}{extras}</View>;
+    };
+
+    const renderMessageBody = ({ item, index }: { item: Message; index: number }) => {
         const isUser = item.role === 'user';
 
         // Run grouping. Consecutive messages from one side, close in time, are
@@ -5046,6 +5159,9 @@ export default function Chat() {
                     {translateUiString('1 free chat left today')}
                 </Text>
             )}
+            {persona === 'atlas' && focusMemory ? (
+                <MemoryFocusChip fact={focusMemory.fact} onClear={clearFocusMemory} />
+            ) : null}
             <View style={[styles.inputContainer, { paddingBottom: Math.max(insets.bottom, 10) + 8 }]}>
             {stopWaitingControls}
             <View style={[styles.composerField, persona !== 'atlas' && styles.composerFieldNoPin]}>
@@ -5205,6 +5321,9 @@ export default function Chat() {
                 onSelect={(next) => { void setSolonCharacter(next, 'chat'); }}
                 style={coachLevel}
                 onStyleChange={(level) => { void setCoachLevel(level, 'chat'); }}
+                swearing={solonSwearing}
+                swearingSaving={solonSwearingSaving}
+                onSwearingChange={(on) => { void setSolonSwearing(on); }}
                 onDismiss={() => setCharacterSheetVisible(false)}
             />
 

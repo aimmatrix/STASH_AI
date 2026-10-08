@@ -1,0 +1,193 @@
+[
+  {
+    "character": "wise_shifu",
+    "intensity": "roast",
+    "scenario": "skit_bag",
+    "voice": true,
+    "swear": false,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "I've been manifesting this bag all year, it's literally my dream bag, I deserve it, it's £1,250",
+        "reply": "Skip it. Ha! You manifested a bag that costs three times your entire monthly income while holding four pounds and twelve pence? You did not manifest luxury, young one, you hallucinated it. Put down the fantasy. Start by saving the twelve hundred and fifty pounds into your empty goal first, then we talk.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 45041,
+        "latency_ms": 7903,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 10919,
+          "candidatesTokenCount": 99,
+          "totalTokenCount": 11557,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 10919
+            }
+          ],
+          "thoughtsTokenCount": 539,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "I could do Klarna, it's only like four payments",
+        "reply": "Skip it. Ha! Splitting a catastrophe into four pieces does not make it affordable! One payment is over three hundred and twelve pounds, and you have four pounds and twelve pence to your name. Klarna is a loan, young one, not a fairy godmother. Put the phone down and save the actual cash into your goal first.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 45041,
+        "latency_ms": 10116,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 10997,
+          "candidatesTokenCount": 105,
+          "totalTokenCount": 11920,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 10997
+            }
+          ],
+          "thoughtsTokenCount": 818,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 1
+  },
+  {
+    "character": "wise_shifu",
+    "intensity": "roast",
+    "scenario": "skit_bag",
+    "voice": true,
+    "swear": false,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "I've been manifesting this bag all year, it's literally my dream bag, I deserve it, it's £1,250",
+        "reply": "Skip it. Ha! Manifesting a twelve-hundred-and-fifty pound bag when you have four pounds and twelve pence to your name? That is not manifesting, young one, that is pure delusion. Your allowance today is eighteen pence and your bag goal sits at zero. Save into that goal first and revisit this when it is actually funded.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 45041,
+        "latency_ms": 9115,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 10919,
+          "candidatesTokenCount": 106,
+          "totalTokenCount": 11736,
+          "cachedContentTokenCount": 8115,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 10919
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 8115
+            }
+          ],
+          "thoughtsTokenCount": 711,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "I could do Klarna, it's only like four payments",
+        "reply": "Skip it. Oh, brilliant maths, young one! Four payments of three hundred and twelve pounds fifty, when your entire monthly pay is four hundred and twelve pounds? You are trading one bag for three months of starvation. Feed that bag goal with actual savings first, and buy it in cash once you reach twelve hundred and fifty.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 45041,
+        "latency_ms": 21425,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 11004,
+          "candidatesTokenCount": 102,
+          "totalTokenCount": 11638,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 11004
+            }
+          ],
+          "thoughtsTokenCount": 532,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 2
+  },
+  {
+    "character": "wise_shifu",
+    "intensity": "roast",
+    "scenario": "skit_bag",
+    "voice": true,
+    "swear": false,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "I've been manifesting this bag all year, it's literally my dream bag, I deserve it, it's £1,250",
+        "reply": "Skip it. Ha! You manifested a twelve-hundred-pound bag, but forgot to manifest the money—you have four pounds twelve in your wallet and eighteen pence safe today! That empty sack costs three full months of your pay. Put actual savings into your bag goal each month instead of shopping on four pounds.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 45041,
+        "latency_ms": 10832,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 10919,
+          "candidatesTokenCount": 98,
+          "totalTokenCount": 11993,
+          "cachedContentTokenCount": 8115,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 10919
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 8115
+            }
+          ],
+          "thoughtsTokenCount": 976,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "I could do Klarna, it's only like four payments",
+        "reply": "Skip it. Splitting a fire into four piles does not make it cool! Each payment is over three hundred and twelve pounds, out of your four hundred and twelve monthly income—you cannot even afford the first instalment with your four pounds. Build up your designer bag pot until you can actually buy it.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 45041,
+        "latency_ms": 8549,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 10997,
+          "candidatesTokenCount": 82,
+          "totalTokenCount": 11294,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 10997
+            }
+          ],
+          "thoughtsTokenCount": 215,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 3
+  }
+]

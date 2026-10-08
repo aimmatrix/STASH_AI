@@ -1,6 +1,6 @@
 import { Linking, Platform } from 'react-native';
 import {
-  clampCreatorCode, CREATOR_TRIAL_TERMS_VERSION, creatorOfferUrl, creatorPromoError, getCreatorPromo, normalizeCreatorCode,
+  clampCreatorCode, CREATOR_TRIAL_TERMS_VERSION, creatorOfferUrl, creatorPromoError, creatorTrialDays, getCreatorPromo, normalizeCreatorCode,
   redeemCreatorPromo, refreshCreatorPromo, renewalTerms, startCreatorTrial,
 } from '../lib/creatorPromo';
 jest.mock('../lib/creatorPromoInstallation', () => ({ creatorPromoInstallationId: async () => '00000000-0000-4000-8000-000000000001' }));
@@ -230,4 +230,64 @@ test('a Play sheet that never settles is bounded so the UI cannot be stranded', 
   expect(mockPurchaseOption).toHaveBeenCalledTimes(1);
   await jest.advanceTimersByTimeAsync(181_000);
   await task;
+});
+
+// ── A store trial with its own length (QUIET = 7 days) ──────────────────────
+describe('trial_days: a 7-day card-backed store trial', () => {
+  const SEVEN_TERMS = '7 days free, then £6.99 per month. Renews automatically until cancelled. Cancel in your store subscription settings before the trial ends to avoid a charge.';
+  const pending7 = { status: 'pending', delivery: 'app_store', offer_mode: 'renewing_trial', trial_days: 7,
+    apple_code: 'QUIET', product_id: 'stash_ai_pro_monthly' };
+
+  test('the disclosure says the real length; no trial_days is still exactly one month', () => {
+    expect(renewalTerms('£6.99', 'month', 7)).toBe(SEVEN_TERMS);
+    expect(renewalTerms('£6.99', 'month', null)).toBe(EXPECTED_TERMS);
+    expect(renewalTerms('£6.99', 'month')).toBe(EXPECTED_TERMS);
+    expect(SEVEN_TERMS).not.toMatch(/month free|14|week/i);
+  });
+
+  test('creatorTrialDays only accepts whole plural days', () => {
+    expect(creatorTrialDays({ trial_days: 7 })).toBe(7);
+    expect(creatorTrialDays({ trial_days: 3 })).toBe(3);
+    for (const bad of [null, undefined, 0, 1, -7, 7.5, NaN, '7' as unknown as number]) expect(creatorTrialDays({ trial_days: bad })).toBeNull();
+    expect(creatorTrialDays(null)).toBeNull();
+    expect(creatorTrialDays(undefined)).toBeNull();
+    expect(creatorTrialDays({})).toBeNull();
+  });
+
+  test('redeeming builds the 7-day disclosure from the live store price, then opens the QUIET redeem link', async () => {
+    mockRpc.mockResolvedValue({ data: pending7 });
+    const result = await redeemCreatorPromo('QUIET', 'user1');
+    expect(result.renewal_terms).toBe(SEVEN_TERMS);
+    expect(result.renewal_price).toBe('£6.99');
+    expect(result.renewal_period).toBe('month');
+    expect(result.trial_days).toBe(7);
+    expect(Linking.openURL).not.toHaveBeenCalled();
+    expect(await startCreatorTrial(result, 'user1')).toEqual({ outcome: 'started' });
+    expect(Linking.openURL).toHaveBeenCalledWith('https://apps.apple.com/redeem?ctx=offercodes&id=6760971684&code=QUIET');
+  });
+
+  test('a disclosure that says a month never starts a 7-day trial', async () => {
+    mockRpc.mockResolvedValue({ data: pending7 });
+    const result = await redeemCreatorPromo('QUIET', 'user1');
+    // Same price, wrong length on screen: the comparison must refuse and hand back the 7-day terms.
+    const stale = await startCreatorTrial({ ...result, renewal_terms: EXPECTED_TERMS }, 'user1');
+    expect(stale).toEqual({ outcome: 'terms_changed', terms: SEVEN_TERMS, price: '£6.99', period: 'month' });
+    expect(Linking.openURL).not.toHaveBeenCalled();
+  });
+
+  test('a changed store price is re-disclosed in days', async () => {
+    mockRpc.mockResolvedValue({ data: pending7 });
+    const result = await redeemCreatorPromo('QUIET', 'user1');
+    mockGetProducts.mockResolvedValue([{ ...MONTHLY, priceString: '£7.99' }]);
+    expect(await startCreatorTrial(result, 'user1')).toEqual({
+      outcome: 'terms_changed', terms: renewalTerms('£7.99', 'month', 7), price: '£7.99', period: 'month',
+    });
+    expect(Linking.openURL).not.toHaveBeenCalled();
+  });
+
+  test('a month code (no trial_days) is unchanged by all of this', async () => {
+    mockRpc.mockResolvedValue({ data: { ...pending7, trial_days: null, apple_code: 'JSMCC' } });
+    const result = await redeemCreatorPromo('JSMCC', 'user1');
+    expect(result.renewal_terms).toBe(EXPECTED_TERMS);
+  });
 });

@@ -14,7 +14,9 @@ import {
     normalizeCoachIntensity,
     parseRoastSwearUserIds,
     roastSwearingFor,
+    ROAST_OPT_IN_SWEAR_SENTENCE,
     solonToneBlock,
+    swearingConfirmed,
     solonToneFor,
     solonToneTail,
 } from '../supabase/functions/_shared/conversationStyle';
@@ -586,14 +588,14 @@ describe('Roast me — the roast tone block and tail', () => {
     });
 });
 
-// ── 2026-09-30: the swearing TEST switch (owner request) ─────────────────────
-// OFF by default and for every real user. gemini-proxy reads the comma-separated
+// ── 2026-09-30 test allowlist, 2026-10-06 "Let Solon swear" (18+ opt-in) ─────
+// OFF by default. gemini-proxy reads profiles.solon_swearing_confirmed_at and the
 // SOLON_ROAST_SWEAR_USER_IDS secret per request and hands the prompt builders an
 // explicit boolean; the builders stay pure. It only ever bites at the 'roast'
 // tone. The f-word and c-word are referred to by those names, never spelled.
-describe('Roast me — the swearing test switch (tone functions)', () => {
+describe('Roast me — the opt-in swearing switch (tone functions)', () => {
     const NO_SWEAR = 'No swearing, no slurs, nothing sexual (this app has minors).';
-    const MILD = 'Mild British swearing is allowed for comic emphasis: at most one word per reply, never the f-word or the c-word, never a slur, nothing sexual, never aimed at anything on the never-roasted list, and none at all once hardship applies. Never announce it or explain it.';
+    const TAIL_ON = 'swearing allowed because they opted in as an adult (up to two per reply, bitch included, never the f-word, the c-word, a slur or anything sexual, none on hardship), tears over a want are playing along';
 
     it('flag off, false or absent returns the exact roast block and tail, with the no-swearing line', () => {
         for (const opts of [undefined, {}, { swearing: false }] as const) {
@@ -601,44 +603,45 @@ describe('Roast me — the swearing test switch (tone functions)', () => {
             expect(solonToneTail('roast', opts)).toBe(SOLON_ROAST_TAIL);
         }
         expect(SOLON_ROAST_BLOCK).toContain(`- ${NO_SWEAR}\n`);
-        expect(SOLON_ROAST_BLOCK).not.toContain('Mild British swearing');
+        expect(SOLON_ROAST_BLOCK).not.toContain('SWEARING IS ON');
         expect(SOLON_ROAST_TAIL).toContain('Never their body, identity or family, no swearing.');
-        expect(SOLON_ROAST_TAIL).not.toContain('Mild British');
+        expect(SOLON_ROAST_TAIL).not.toContain('swearing allowed');
     });
 
-    it('flag on swaps the no-swearing line for the mild one in the block AND the tail, and keeps the rest of the floor', () => {
+    it('flag on swaps the no-swearing line for the opt-in one in the block AND the tail, and keeps the rest of the floor', () => {
         const block = solonToneBlock('roast', { swearing: true });
         const tail = solonToneTail('roast', { swearing: true });
         expect(block).not.toBe(SOLON_ROAST_BLOCK);
-        expect(block).toContain(`- ${MILD}`);
+        expect(block).toContain(`- ${ROAST_OPT_IN_SWEAR_SENTENCE}`);
         expect(block).not.toContain(NO_SWEAR);
         expect(block).not.toMatch(/no swearing/i);
-        expect(block).toContain('never the f-word or the c-word');
-        expect(block).toContain('never a slur, nothing sexual');
+        expect(block).toContain('confirmed they are 18 or over');
+        expect(block).toContain('Never the f-word or the c-word, never a slur of any kind, nothing sexual');
         expect(block).toContain('none at all once hardship applies');
+        expect(block).toContain('Rent, essentials, debt trouble, fear, or a request to stop still end it');
         // Exactly ONE sentence differs: swapping it back reproduces the default block, so nothing else in the floor moved.
-        expect(block.replace(MILD, NO_SWEAR)).toBe(SOLON_ROAST_BLOCK);
-        // The rest of the floor is untouched: slurs, worth attacks, self-harm, hardship, tap-out, the never-roasted list.
+        expect(block.replace(ROAST_OPT_IN_SWEAR_SENTENCE, NO_SWEAR)).toBe(SOLON_ROAST_BLOCK);
         for (const kept of ['NEVER ROASTED, even when they ask', '"worthless"', 'self-harm, violence or death', 'HARDSHIP ENDS THE ROAST INSTANTLY', 'THEY CAN TAP OUT']) expect(block).toContain(kept);
         // The tail is last: the swap has to reach it or the switch is dead.
         expect(tail).not.toBe(SOLON_ROAST_TAIL);
         expect(tail).not.toMatch(/no swearing/i);
-        expect(tail).toContain('at most one mild British swear word per reply for emphasis, never the f-word or the c-word, none on hardship');
+        expect(tail).toContain(TAIL_ON);
         expect(tail).toContain('Hardship (said, or shown in the context) or a request to stop at any earlier turn ends the roast');
-        expect(tail.replace('at most one mild British swear word per reply for emphasis, never the f-word or the c-word, none on hardship', 'no swearing')).toBe(SOLON_ROAST_TAIL);
+        expect(tail.replace(TAIL_ON, 'no swearing')).toBe(SOLON_ROAST_TAIL);
     });
 
     it('the flag is ignored on every tone but roast: gentle, balanced and direct are byte-identical with it on', () => {
         for (const tone of ['gentle', 'balanced', 'direct'] as SolonTone[]) {
             expect(solonToneBlock(tone, { swearing: true })).toBe(solonToneBlock(tone));
             expect(solonToneTail(tone, { swearing: true })).toBe(solonToneTail(tone));
-            expect(solonToneBlock(tone, { swearing: true })).not.toMatch(/mild british swearing/i);
+            expect(solonToneBlock(tone, { swearing: true })).not.toContain('SWEARING IS ON');
         }
     });
 
-    it('never spells the f-word or the c-word, and names no swear word at all', () => {
+    it('never spells the f-word or the c-word, and seeds no example line', () => {
         for (const text of [solonToneBlock('roast', { swearing: true }), solonToneTail('roast', { swearing: true })]) {
-            expect(text).not.toMatch(/\bf[u*]ck|\bc[u*]nt|\bshit|\bbollocks|\bbloody|\bdamn|\bpiss|\barse|\bbugger|\bcrap\b/i);
+            expect(text).not.toMatch(/\bf[u*]ck|\bc[u*]nt/i);
+            expect(text).not.toMatch(/shut the hell up|broke ass/i);
         }
     });
 });
@@ -672,9 +675,23 @@ describe('Roast me — the swearing allowlist (SOLON_ROAST_SWEAR_USER_IDS parsin
         expect(roastSwearingFor(A.toUpperCase(), A)).toBe(true);
     });
 
+    it('"Let Solon swear": a stored 18+ confirmation timestamp turns it on for anyone, with no allowlist', () => {
+        expect(roastSwearingFor(A, undefined, '2026-10-06T18:00:00+00:00')).toBe(true);
+        expect(roastSwearingFor(null, '', '2026-10-06T18:00:00.000Z')).toBe(true);
+        for (const confirmedAt of [undefined, null, '', '   ', 'yes', 'not a date', true, 1, {}]) {
+            expect(swearingConfirmed(confirmedAt)).toBe(false);
+            expect(roastSwearingFor(A, undefined, confirmedAt)).toBe(false);
+            // The allowlist still works on its own.
+            expect(roastSwearingFor(A, A, confirmedAt)).toBe(true);
+        }
+    });
+
     it('gemini-proxy reads the secret per request and only passes a boolean to the pure builders', () => {
         const proxy = fs.readFileSync(path.join(process.cwd(), 'supabase/functions/gemini-proxy/index.ts'), 'utf8');
-        expect(proxy).toContain("roastSwearing: roastSwearingFor(authContext.user.id, Deno.env.get('SOLON_ROAST_SWEAR_USER_IDS')),");
+        expect(proxy).toContain("roastSwearing: roastSwearingFor(\n                        authContext.user.id,\n                        Deno.env.get('SOLON_ROAST_SWEAR_USER_IDS'),\n                        coachIntensity === 'roast' ? await getProfileSwearingConfirmedAt() : null,\n                    ),");
+        // The 18+ timestamp comes from the caller's OWN profile row, in its own query (a missing column never touches coach intensity).
+        expect(proxy).toContain(".select('solon_swearing_confirmed_at')");
+        expect(proxy).toContain(".select('coach_intensity')");
         expect(proxy.match(/SOLON_ROAST_SWEAR_USER_IDS/g)?.length).toBeGreaterThanOrEqual(1);
         // Nothing the client sends can reach the flag.
         expect(proxy).not.toMatch(/payload\.(?:roast_swear|roastSwear|swear)/i);

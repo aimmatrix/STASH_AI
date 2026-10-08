@@ -12,6 +12,7 @@
 //                              active AND tier='pro', otherwise throws.
 
 import { createClient, SupabaseClient, User } from 'https://esm.sh/@supabase/supabase-js@2';
+import { fetchRevenueCatState, sandboxAllowedFor, type RevenueCatState } from './revenueCatState.ts';
 
 export interface AuthContext {
     user: User;
@@ -78,54 +79,59 @@ export async function requireBenchAdmin(req: Request): Promise<AuthContext> {
 
 // ─── Pro entitlement resolution ───────────────────────────────────────────────
 //
-// The RevenueCat entitlement identifier — must match ENTITLEMENT_ID in
-// lib/subscription.ts. The RC `app_user_id` is the Supabase user id (the client
-// configures Purchases with appUserID = the auth user id), so we can look a user
-// up directly.
-const RC_ENTITLEMENT_ID = 'stash_ai_pro';
-// Hard ceiling for the RevenueCat REST lookup so a slow/unreachable RC never
-// stalls a Pro-gated request. On timeout we fall back to "not Pro" (the DB
-// already said so), which keeps the genuinely-free path unchanged.
-const RC_API_TIMEOUT_MS = 4000;
+// The RevenueCat `app_user_id` is the Supabase user id (the client configures
+// Purchases with appUserID = the auth user id), so we can look a user up
+// directly. Resolution itself lives in _shared/revenueCatState.ts and is shared
+// with the webhook, so a sandbox purchase is treated the same way on every
+// route (see that file: it neither grants production Pro nor hides a real one).
+
+type ProfileEntitlement = {
+    is_pro?: boolean | null;
+    subscription_status?: string | null;
+    subscription_current_period_end?: string | null;
+    creator_pro_from?: string | null;
+    creator_pro_until?: string | null;
+};
 
 /**
  * Reads whether the locally-persisted profile entitlement is currently valid.
  * This is the FAST path written by the RevenueCat webhook / nightly cron /
- * referral RPC. `subscription_current_period_end` guards against a stale
+ * server grants. `subscription_current_period_end` guards against a stale
  * is_pro=true whose EXPIRATION webhook was missed (sandbox subs do this a lot).
  */
-function profileEntitlementActive(profile: {
-    is_pro?: boolean | null;
-    subscription_status?: string | null;
-    subscription_current_period_end?: string | null;
-} | null | undefined): boolean {
+function profileEntitlementActive(profile: ProfileEntitlement | null | undefined, now = Date.now()): boolean {
     if (!profile) return false;
-    const now = new Date();
     const periodEnd = profile.subscription_current_period_end
-        ? new Date(profile.subscription_current_period_end)
+        ? Date.parse(profile.subscription_current_period_end)
         : null;
     const statusOk = !profile.subscription_status
         || profile.subscription_status === 'active'
         || profile.subscription_status === 'trialing'
         || profile.subscription_status === 'past_due'; // grace period — let them keep using it briefly
-    return !!profile.is_pro && statusOk && (!periodEnd || periodEnd > now);
+    return !!profile.is_pro && statusOk && (periodEnd === null || periodEnd > now);
 }
 
 /**
- * Authoritative on-demand check against the RevenueCat REST API using the
- * server-held SECRET key (sk_…, never shipped to clients — so this cannot be
- * spoofed). RevenueCat is the real source of truth for entitlements; its
- * webhook is only eventually-consistent, so a user who JUST started a trial or
- * subscription — or whose INITIAL_PURCHASE webhook was delayed or dropped — is
- * Pro on-device but not yet reflected in profiles.is_pro. This closes that gap.
- *
- * Returns isPro=false (never throws) when the key is unset or RC is
- * unreachable, so the caller simply falls back to the DB verdict.
+ * A creator gift counts only inside [creator_pro_from, creator_pro_until).
+ * Computed here rather than waiting for a scheduled job, so a gift starts on
+ * time and never before. A NULL start is a gift written before 2026-10-08,
+ * which was already active from its claim.
+ */
+export function creatorWindowActive(profile: ProfileEntitlement | null | undefined, now = Date.now()): boolean {
+    if (!profile?.creator_pro_until) return false;
+    const from = profile.creator_pro_from ? Date.parse(profile.creator_pro_from) : -Infinity;
+    return from <= now && Date.parse(profile.creator_pro_until) > now;
+}
+
+/**
+ * Production-aware RevenueCat state for one user, or null when it is UNKNOWN
+ * (no key, timeout, bad response). Unknown never grants and never revokes.
  */
 let _warnedMissingRcKey = false;
-async function revenueCatEntitlementActive(
+export async function resolveRevenueCatForUser(
+    serviceClient: SupabaseClient,
     userId: string,
-): Promise<{ isPro: boolean; expiresAt: string | null; productId: string | null }> {
+): Promise<RevenueCatState | null> {
     const apiKey = Deno.env.get('REVENUECAT_SECRET_API_KEY');
     if (!apiKey) {
         // Surface the misconfig once per instance — without this key the entire
@@ -135,47 +141,62 @@ async function revenueCatEntitlementActive(
             console.warn('[entitlement] REVENUECAT_SECRET_API_KEY is not set — RevenueCat fallback disabled; relying on profiles.is_pro only.');
             _warnedMissingRcKey = true;
         }
-        return { isPro: false, expiresAt: null, productId: null };
+        return null;
     }
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), RC_API_TIMEOUT_MS);
     try {
-        const res = await fetch(
-            `https://api.revenuecat.com/v1/subscribers/${encodeURIComponent(userId)}`,
-            { headers: { Authorization: `Bearer ${apiKey}` }, signal: controller.signal },
-        );
-        if (!res.ok) return { isPro: false, expiresAt: null, productId: null };
-        const body = await res.json();
-        const ent = body?.subscriber?.entitlements?.[RC_ENTITLEMENT_ID];
-        if (!ent) return { isPro: false, expiresAt: null, productId: null };
-        // The /subscribers map includes EXPIRED entitlements too, so we must
-        // compare dates ourselves to decide "active" (matching the SDK's
-        // entitlements.active that the client uses). Both are ISO 8601 strings.
-        //   • expires_date — null for a lifetime entitlement; the trial end during
-        //     a free trial (RC reports a trial as an active entitlement).
-        //   • grace_period_expires_date — set during an App Store/Play billing
-        //     grace period; access continues until then even though expires_date
-        //     has passed. Honour it so a grace-period subscriber isn't denied.
-        const now = Date.now();
-        const expiresAt: string | null = ent.expires_date ?? null;
-        const graceAt: string | null = ent.grace_period_expires_date ?? null;
-        const expiryActive = !expiresAt || new Date(expiresAt).getTime() > now;
-        const graceActive = !!graceAt && new Date(graceAt).getTime() > now;
-        const isPro = expiryActive || graceActive;
-        // Persist the LATER known end so the backfilled period_end never expires
-        // access before RevenueCat actually does (null = lifetime).
-        const effectiveEnd = !expiresAt
-            ? null
-            : (graceAt && new Date(graceAt).getTime() > new Date(expiresAt).getTime() ? graceAt : expiresAt);
-        const productId: string | null = typeof ent.product_identifier === 'string' ? ent.product_identifier : null;
-        return { isPro, expiresAt: effectiveEnd, productId };
-    } catch {
-        // Aborted (timeout) or network/JSON error → defer to the DB verdict.
-        return { isPro: false, expiresAt: null, productId: null };
-    } finally {
-        clearTimeout(timer);
+        const state = await fetchRevenueCatState(userId, apiKey, {
+            allowSandbox: sandboxAllowedFor(userId, (k) => Deno.env.get(k)),
+        });
+        if (state.sandboxIgnored) {
+            console.warn('[entitlement] sandbox purchase ignored for a non-tester account', { userId });
+        }
+        return state;
+    } catch (e) {
+        console.warn('[entitlement] RevenueCat state unknown:', e instanceof Error ? e.message : e);
+        return null;
     }
+}
+
+/**
+ * Record the CURRENT production store subscription (or its authoritative
+ * absence) as server-owned evidence: retention offers and the optional
+ * store-start referral policy read it. Best-effort; never fails a request.
+ */
+export async function recordStoreEvidence(
+    serviceClient: SupabaseClient,
+    userId: string,
+    state: RevenueCatState,
+): Promise<void> {
+    try {
+        const { error } = await serviceClient.rpc('record_store_subscription_evidence', {
+            p_user: userId, p: state.evidence,
+        });
+        if (error) console.warn('[entitlement] store evidence not recorded:', error.message);
+    } catch (e) {
+        console.warn('[entitlement] store evidence threw:', e instanceof Error ? e.message : e);
+    }
+}
+
+/**
+ * The profile's entitlement columns. Falls back to the pre-2026-10-08 columns
+ * if creator_pro_from is not there (functions deployed before the migration,
+ * or the migration rolled back): a missing column must never turn every
+ * server-granted Pro window into a 402.
+ */
+async function readProfileEntitlement(serviceClient: SupabaseClient, userId: string): Promise<ProfileEntitlement | null> {
+    const full = await serviceClient
+        .from('profiles')
+        .select('is_pro, subscription_status, subscription_current_period_end, creator_pro_from, creator_pro_until')
+        .eq('id', userId)
+        .maybeSingle();
+    if (!full.error) return full.data;
+    console.warn('[entitlement] profile read without creator window columns:', full.error.message);
+    const legacy = await serviceClient
+        .from('profiles')
+        .select('is_pro, subscription_status, subscription_current_period_end')
+        .eq('id', userId)
+        .maybeSingle();
+    return legacy.data;
 }
 
 /**
@@ -187,47 +208,56 @@ async function revenueCatEntitlementActive(
  * guard_profile_entitlement_columns trigger allows (it only no-ops
  * authenticated/anon writes).
  *
+ * `alwaysAskRevenueCat` (sync-entitlement) skips the DB fast path so the store
+ * evidence is refreshed; an UNKNOWN RevenueCat answer then falls back to the DB.
+ *
  * Exported so the `sync-entitlement` function — and any Pro-gated function that
  * builds its own service client instead of the shared AuthContext
  * (analyze-bank-statement, process-csv, and friends) — can reuse the
- * exact same resolution + RevenueCat fallback. Takes a SERVICE-ROLE client
- * (writes to the guarded entitlement columns must run as service_role) and the
- * authenticated user's id.
+ * exact same resolution. Takes a SERVICE-ROLE client and the authenticated
+ * user's id.
  */
 export async function reconcileProEntitlement(
     serviceClient: SupabaseClient,
     userId: string,
+    options: { alwaysAskRevenueCat?: boolean } = {},
 ): Promise<boolean> {
-    const { data: profile } = await serviceClient
-        .from('profiles')
-        .select('is_pro, subscription_status, subscription_current_period_end')
-        .eq('id', userId)
-        .maybeSingle();
+    const profile = await readProfileEntitlement(serviceClient, userId);
 
-    // Fast path: trust the webhook/cron-maintained DB entitlement.
-    if (profileEntitlementActive(profile)) return true;
+    const dbActive = profileEntitlementActive(profile);
+    const giftActive = creatorWindowActive(profile);
+    if (giftActive && !dbActive) {
+        // A scheduled gift has started: touch the row so the protect trigger
+        // writes the entitlement the SQL gates read. The request is allowed
+        // either way.
+        const { error } = await serviceClient.from('profiles')
+            .update({ creator_pro_until: profile!.creator_pro_until }).eq('id', userId);
+        if (error) console.warn('[entitlement] creator gift activation failed (request still allowed):', error.message);
+    }
+    if ((dbActive || giftActive) && !options.alwaysAskRevenueCat) return true;
 
-    // Slow path: DB says not-Pro — ask RevenueCat directly.
-    const rc = await revenueCatEntitlementActive(userId);
-    if (!rc.isPro) return false;
+    // Slow path: ask RevenueCat directly.
+    const rc = await resolveRevenueCatForUser(serviceClient, userId);
+    if (!rc) return dbActive || giftActive; // unknown → keep the DB verdict
+    await recordStoreEvidence(serviceClient, userId, rc);
+    if (!rc.isPro) return dbActive || giftActive;
+    if (dbActive && !options.alwaysAskRevenueCat) return true;
 
-    // RevenueCat confirms Pro but our DB is behind. Backfill so the rest of the
-    // app (edge gates, SQL gates, the profile UI) agrees. Best-effort: if it
-    // fails, the webhook/cron still reconciles eventually and the caller is
-    // already allowed through for this request. supabase-js returns { error }
-    // rather than throwing on a DB-level failure, so inspect it explicitly.
+    // RevenueCat confirms Pro but our DB may be behind. Backfill so the rest of
+    // the app (edge gates, SQL gates, the profile UI) agrees. Best-effort: the
+    // webhook still reconciles eventually and the caller is already allowed
+    // through. supabase-js returns { error } rather than throwing.
     try {
-        // A Lifetime purchase (no expiry, product id carries 'lifetime') is
-        // persisted with its plan marker so the protect triggers and the promo
-        // tooling never turn its NULL period_end back into a dated one.
-        const lifetime = !rc.expiresAt && !!rc.productId && rc.productId.toLowerCase().includes('lifetime');
+        // A Lifetime purchase is persisted with its plan marker so the protect
+        // triggers and the promo tooling never turn its NULL period_end back
+        // into a dated one.
         const { error } = await serviceClient
             .from('profiles')
             .update({
                 is_pro: true,
                 subscription_status: 'active',
                 subscription_current_period_end: rc.expiresAt,
-                ...(lifetime ? { pro_plan: 'lifetime', subscription_tier: 'pro' } : {}),
+                ...(rc.lifetime ? { pro_plan: 'lifetime', subscription_tier: 'pro' } : {}),
             })
             .eq('id', userId);
         if (error) {

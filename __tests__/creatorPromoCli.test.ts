@@ -61,3 +61,50 @@ test('store-report is a dry run without --apply, and the in-app code rule is unc
   expect(JSON.parse(report.stdout.slice(0, report.stdout.indexOf('\n\n')))).toMatchObject({ dry_run: true, command: 'store-report' });
   expect(cli('activate', '--code', 'ABC').stderr).toContain('Use a 4–32 character code');
 });
+
+describe('--trial-days (a renewing store trial with its own length, e.g. QUIET = 7 days)', () => {
+  const quiet = ['issue', '--name', 'Quiet', '--code', 'QUIET', '--apple-code', 'QUIET', '--apple-offer', 'QUIET 7 day free trial',
+    '--apple-product', 'stash_ai_pro_monthly', '--apple-trial-verified'];
+
+  test('a 7-day trial dry-runs as a draft that says 7 days, iPhone only', () => {
+    const result = cli(...quiet, '--trial-days', '7');
+    expect(result.status).toBe(0);
+    const dryRun = JSON.parse(result.stdout.slice(0, result.stdout.indexOf('\n\nCreator handoff draft:')));
+    expect(dryRun.options).toMatchObject({ offer_mode: 'renewing_trial', status: 'draft', trial_days: 7, apple_trial_verified: true, gift_enabled: false });
+    expect(result.stdout).toContain('get 7 days of Stash Pro free');
+    expect(result.stdout).toContain('renews at the price shown in their store unless they cancel before the trial ends');
+    expect(result.stdout).toContain('This code does not work on Android yet');
+    expect(result.stdout).not.toContain('one month');
+  });
+
+  test('without --trial-days the trial is unchanged: no trial_days, still a month', () => {
+    const result = cli(...quiet);
+    expect(result.status).toBe(0);
+    const dryRun = JSON.parse(result.stdout.slice(0, result.stdout.indexOf('\n\nCreator handoff draft:')));
+    expect(dryRun.options.trial_days).toBeUndefined();
+    expect(result.stdout).toContain('get one month of Stash Pro free');
+  });
+
+  test('only 3 or 7 days, and never a day count for a month', () => {
+    for (const bad of ['1', '2', '5', '14', '30', '7.5', 'x']) {
+      const result = cli(...quiet, '--trial-days', bad);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('--trial-days must be 3 or 7');
+    }
+    expect(cli(...quiet, '--trial-days', '3').status).toBe(0);
+  });
+
+  test('it is renewing-trial only, iPhone only, and needs a verified Apple offer', () => {
+    expect(cli('issue', '--name', 'Q', '--code', 'QUIET', '--mode', 'gift', '--gift', '--trial-days', '7').stderr)
+      .toContain('--trial-days only applies to a renewing trial');
+    expect(cli(...quiet, '--trial-days', '7', '--play-product', 'stash_ai_pro_monthly', '--play-option', 'o', '--play-offer', 'f', '--play-trial-verified').stderr)
+      .toContain('--trial-days is iPhone only');
+    expect(cli('issue', '--name', 'Q', '--code', 'QUIET', '--trial-days', '7').stderr)
+      .toContain('--trial-days needs --apple-trial-verified');
+  });
+
+  test('--gift-days still works and still refuses a renewing trial', () => {
+    expect(cli('issue', '--name', 'H', '--code', 'HAMZIZI', '--mode', 'gift', '--gift', '--gift-days', '7').status).toBe(0);
+    expect(cli(...quiet, '--gift-days', '7').stderr).toContain('--gift-days only applies to --mode gift');
+  });
+});

@@ -49,6 +49,7 @@ import { getSubscriptionStatus, resetProSyncState } from '../../lib/subscription
 import { getNotificationStatus, registerPushToken } from '../../lib/notificationService';
 import { isHourlyPayType } from '../../lib/hourlyPay';
 import { translateUiString } from '../../lib/i18n/translationStore';
+import { fetchMemorySettings, subscribeMemoriesChanged } from '../../lib/atlasMemory';
 import { Analytics } from '../../lib/analytics';
 import { useSolonCharacter } from '../../hooks/useSolonCharacter';
 import { usePendingFriendRequestCount } from '../../hooks/usePendingFriendRequestCount';
@@ -193,6 +194,9 @@ export default function Profile() {
     const [characterPickerVisible, setCharacterPickerVisible] = useState(false);
     const [osNotifStatus, setOsNotifStatus] = useState<'granted' | 'denied' | 'undetermined' | null>(null);
     const [referralCount, setReferralCount] = useState<number | null>(null);
+    // Atlas memory on/off for the Preferences row. null = unknown (not loaded or
+    // the read failed): the row then shows no value rather than a wrong "Off".
+    const [atlasMemoryOn, setAtlasMemoryOn] = useState<boolean | null>(null);
     const lastTokenRegisterAtRef = useRef(0);
 
     const [exportModalVisible, setExportModalVisible] = useState(false);
@@ -203,6 +207,20 @@ export default function Profile() {
     const [parkedCount, setParkedCount] = useState(0);
 
     // Re-read on every focus: the pushed editors write these columns.
+    // Atlas memory on/off, re-read on focus and whenever memory changes. A failed
+    // read leaves the value unknown (row shows no value), never a guessed "Off".
+    useFocusEffect(useCallback(() => {
+        let live = true;
+        const read = () => {
+            void fetchMemorySettings()
+                .then((settings) => { if (live) setAtlasMemoryOn(settings.enabled === true); })
+                .catch(() => { /* leave the last known value */ });
+        };
+        read();
+        const unsubscribe = subscribeMemoriesChanged(read);
+        return () => { live = false; unsubscribe(); };
+    }, []));
+
     useFocusEffect(useCallback(() => {
         let cancelled = false;
         async function fetchProfile() {
@@ -746,6 +764,13 @@ export default function Profile() {
                         label="Notifications"
                         value={notificationsValue}
                         onPress={() => router.push('/profile/notifications' as any)}
+                    />
+                    <Row
+                        ph-label="profile.atlas-memory"
+                        label="Atlas memory"
+                        value={atlasMemoryOn == null ? null : translateUiString(atlasMemoryOn ? 'On' : 'Off')}
+                        onPress={() => router.push('/profile/atlas-memory' as any)}
+                        accessibilityHint={translateUiString('What Atlas remembers because you told it')}
                     />
                     <Row ph-label="profile.app-security" label="App & security" onPress={() => router.push('/profile/app-security' as any)} last />
                 </Card>

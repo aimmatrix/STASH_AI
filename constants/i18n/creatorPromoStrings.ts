@@ -23,11 +23,14 @@ export const CREATOR_PROMO_UI_STRINGS = [
   'Free Stash Pro from your creator. Enter the code they gave you.',
   'Have a creator code?',
   'Get one month of Stash Pro free with an eligible subscription. Review the renewal price before starting your trial.',
+  '{days} days of Stash Pro free with an eligible subscription. Review the renewal price before starting your trial.',
   'One month of Stash Pro, free. This gift ends automatically with no charge.',
   '{days} days of Stash Pro, free. This gift ends automatically with no charge.',
   'From {creator} · {code}',
   'Your free month ends {date}.',
   'Your free month ended {date}.',
+  'Your free trial ends {date}.',
+  'Your free trial ended {date}.',
   'Offer access ends {date}.',
   'Offer access ended {date}.',
   'Your subscription renews at the price confirmed in the store unless cancelled. Manage or cancel it in your store subscription settings.',
@@ -36,16 +39,21 @@ export const CREATOR_PROMO_UI_STRINGS = [
   'e.g. CREATOR01',
   'Available to eligible new subscribers. Your store checks eligibility. Entering a code alone does not start a subscription.',
   '1 month free, then {price} per {period}. Renews automatically until cancelled. Cancel in your store subscription settings before the trial ends to avoid a charge.',
+  '{days} days free, then {price} per {period}. Renews automatically until cancelled. Cancel in your store subscription settings before the trial ends to avoid a charge.',
   'Waiting for your store to confirm the offer. Confirmation can take a moment.',
   'Checking your offer…',
   'Start your free month',
+  'Start your free trial',
   'Redeem gift in App Store',
   'Check creator code',
   'Check redemption',
   'Refresh offer terms',
+  'Use a different code',
+  'Could not change your creator code. Please try again.',
   "We'll keep this code with your plan while you create your account.",
   'Continue without this offer',
   'The renewal price changed since you last checked. The updated terms are shown above — review them, then start your free month.',
+  'The renewal price changed since you last checked. The updated terms are shown above — review them, then start your free trial.',
   'A creator offer is already linked to this account, so the code you entered was not applied. Only one creator offer can be used per account.',
   'Already finished in your store? You can continue now. Your offer confirms in the background and will show under Creator offer in your profile.',
   // SavePlanScreen — the one merged code field shown before there is an account
@@ -70,6 +78,8 @@ export const CREATOR_PROMO_UI_STRINGS = [
   'This creator code becomes available on {date}, after the current free-Pro promotion ends.',
   'This creator code has reached its redemption limit.',
   'Too many attempts. Please try again in 15 minutes.',
+  'This code is very popular right now. Please try again in an hour.',
+  'We are checking this offer for your account. Try the code again tomorrow.',
   'Creator offers are available during your first 30 days with Stash.',
   'You already have paid or unlimited Pro access. This offer does not change your billing.',
   'A creator offer is already linked to this account. Only one creator code can be used per account.',
@@ -111,6 +121,8 @@ export const CREATOR_PROMO_UI_STRINGS = [
 
 export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   ar: {
+    'This code is very popular right now. Please try again in an hour.': 'هذا الرمز مطلوب جدًا الآن. يرجى المحاولة مرة أخرى بعد ساعة.',
+    'We are checking this offer for your account. Try the code again tomorrow.': 'نتحقق من هذا العرض لحسابك. جرّب الرمز مرة أخرى غدًا.',
     'Have a code?':
       'هل لديك رمز؟',
     'Friend or creator code':
@@ -130,6 +142,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Have a creator code?': 'هل لديك رمز منشئ محتوى؟',
     'Get one month of Stash Pro free with an eligible subscription. Review the renewal price before starting your trial.':
       'احصل على شهر واحد مجانًا من Stash Pro مع اشتراك مؤهل. راجع سعر التجديد قبل بدء الفترة التجريبية.',
+    '{days} days of Stash Pro free with an eligible subscription. Review the renewal price before starting your trial.':
+      'احصل على {days} أيام مجانًا من Stash Pro مع اشتراك مؤهل. راجع سعر التجديد قبل بدء الفترة التجريبية.',
     'One month of Stash Pro, free. This gift ends automatically with no charge.':
       'شهر واحد من Stash Pro، مجانًا. تنتهي هذه الهدية تلقائيًا دون أي رسوم.',
     '{days} days of Stash Pro, free. This gift ends automatically with no charge.':
@@ -137,6 +151,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'From {creator} · {code}': 'من {creator} · {code}',
     'Your free month ends {date}.': 'ينتهي شهرك المجاني في {date}.',
     'Your free month ended {date}.': 'انتهى شهرك المجاني في {date}.',
+    'Your free trial ends {date}.': 'تنتهي تجربتك المجانية في {date}.',
+    'Your free trial ended {date}.': 'انتهت تجربتك المجانية في {date}.',
     'Offer access ends {date}.': 'ينتهي الوصول إلى العرض في {date}.',
     'Offer access ended {date}.': 'انتهى الوصول إلى العرض في {date}.',
     'Your subscription renews at the price confirmed in the store unless cancelled. Manage or cancel it in your store subscription settings.':
@@ -149,19 +165,26 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
       'متاح للمشتركين الجدد المؤهلين. يتحقق متجرك من الأهلية. إدخال الرمز وحده لا يبدأ اشتراكًا.',
     '1 month free, then {price} per {period}. Renews automatically until cancelled. Cancel in your store subscription settings before the trial ends to avoid a charge.':
       'شهر واحد مجانًا، ثم {price} لكل {period}. يتجدد تلقائيًا حتى الإلغاء. ألغِ من إعدادات الاشتراك في متجرك قبل انتهاء الفترة التجريبية لتجنب أي رسوم.',
+    '{days} days free, then {price} per {period}. Renews automatically until cancelled. Cancel in your store subscription settings before the trial ends to avoid a charge.':
+      '{days} أيام مجانًا، ثم {price} لكل {period}. يتجدد تلقائيًا حتى الإلغاء. ألغِ من إعدادات الاشتراك في متجرك قبل انتهاء الفترة التجريبية لتجنب أي رسوم.',
     'Waiting for your store to confirm the offer. Confirmation can take a moment.':
       'في انتظار تأكيد المتجر للعرض. قد يستغرق التأكيد بعض الوقت.',
     'Checking your offer…': 'جارٍ التحقق من عرضك…',
     'Start your free month': 'ابدأ شهرك المجاني',
+    'Start your free trial': 'ابدأ تجربتك المجانية',
     'Redeem gift in App Store': 'استرد الهدية في App Store',
     'Check creator code': 'تحقق من رمز منشئ المحتوى',
     'Check redemption': 'تحقق من الاسترداد',
     'Refresh offer terms': 'تحديث شروط العرض',
+    'Use a different code': 'استخدم رمزًا آخر',
+    'Could not change your creator code. Please try again.': 'تعذّر تغيير رمز المبدع. حاول مرة أخرى.',
     "We'll keep this code with your plan while you create your account.":
       'سنحتفظ بهذا الرمز مع خطتك أثناء إنشاء حسابك.',
     'Continue without this offer': 'المتابعة بدون هذا العرض',
     'The renewal price changed since you last checked. The updated terms are shown above — review them, then start your free month.':
       'تغيّر سعر التجديد منذ آخر مرة تحققت فيها. الشروط المحدّثة موضحة أعلاه — راجعها، ثم ابدأ شهرك المجاني.',
+    'The renewal price changed since you last checked. The updated terms are shown above — review them, then start your free trial.':
+      'تغيّر سعر التجديد منذ آخر مرة تحققت فيها. الشروط المحدّثة موضحة أعلاه — راجعها، ثم ابدأ تجربتك المجانية.',
     'A creator offer is already linked to this account, so the code you entered was not applied. Only one creator offer can be used per account.':
       'يوجد عرض منشئ محتوى مرتبط بهذا الحساب بالفعل، لذلك لم يُطبّق الرمز الذي أدخلته. يمكن استخدام عرض منشئ محتوى واحد فقط لكل حساب.',
     'Already finished in your store? You can continue now. Your offer confirms in the background and will show under Creator offer in your profile.':
@@ -234,6 +257,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     '6 months': '6 أشهر',
   },
   de: {
+    'This code is very popular right now. Please try again in an hour.': 'Dieser Code ist gerade sehr gefragt. Bitte versuche es in einer Stunde erneut.',
+    'We are checking this offer for your account. Try the code again tomorrow.': 'Wir prüfen dieses Angebot für dein Konto. Versuche den Code morgen erneut.',
     'Have a code?':
       'Hast du einen Code?',
     'Friend or creator code':
@@ -253,6 +278,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Have a creator code?': 'Hast du einen Creator-Code?',
     'Get one month of Stash Pro free with an eligible subscription. Review the renewal price before starting your trial.':
       'Erhalte 1 Monat Stash Pro gratis mit einem berechtigten Abo. Prüfe den Verlängerungspreis, bevor du deine Testphase startest.',
+    '{days} days of Stash Pro free with an eligible subscription. Review the renewal price before starting your trial.':
+      'Erhalte {days} Tage Stash Pro gratis mit einem berechtigten Abo. Prüfe den Verlängerungspreis, bevor du deine Testphase startest.',
     'One month of Stash Pro, free. This gift ends automatically with no charge.':
       '1 Monat Stash Pro, gratis. Dieses Geschenk endet automatisch, ohne Kosten.',
     '{days} days of Stash Pro, free. This gift ends automatically with no charge.':
@@ -260,6 +287,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'From {creator} · {code}': 'Von {creator} · {code}',
     'Your free month ends {date}.': 'Dein Gratismonat endet am {date}.',
     'Your free month ended {date}.': 'Dein Gratismonat endete am {date}.',
+    'Your free trial ends {date}.': 'Deine kostenlose Testphase endet am {date}.',
+    'Your free trial ended {date}.': 'Deine kostenlose Testphase endete am {date}.',
     'Offer access ends {date}.': 'Der Zugang zum Angebot endet am {date}.',
     'Offer access ended {date}.': 'Der Zugang zum Angebot endete am {date}.',
     'Your subscription renews at the price confirmed in the store unless cancelled. Manage or cancel it in your store subscription settings.':
@@ -272,19 +301,26 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
       'Verfügbar für berechtigte Neuabonnenten. Dein Store prüft die Berechtigung. Das bloße Eingeben eines Codes startet kein Abo.',
     '1 month free, then {price} per {period}. Renews automatically until cancelled. Cancel in your store subscription settings before the trial ends to avoid a charge.':
       '1 Monat gratis, danach {price} pro {period}. Verlängert sich automatisch bis zur Kündigung. Kündige in deinen Store-Abo-Einstellungen, bevor die Testphase endet, um Kosten zu vermeiden.',
+    '{days} days free, then {price} per {period}. Renews automatically until cancelled. Cancel in your store subscription settings before the trial ends to avoid a charge.':
+      '{days} Tage gratis, danach {price} pro {period}. Verlängert sich automatisch bis zur Kündigung. Kündige in deinen Store-Abo-Einstellungen, bevor die Testphase endet, um Kosten zu vermeiden.',
     'Waiting for your store to confirm the offer. Confirmation can take a moment.':
       'Warte auf die Bestätigung des Angebots durch deinen Store. Die Bestätigung kann einen Moment dauern.',
     'Checking your offer…': 'Dein Angebot wird geprüft…',
     'Start your free month': 'Starte deinen Gratismonat',
+    'Start your free trial': 'Starte deine kostenlose Testphase',
     'Redeem gift in App Store': 'Geschenk im App Store einlösen',
     'Check creator code': 'Creator-Code prüfen',
     'Check redemption': 'Einlösung prüfen',
     'Refresh offer terms': 'Angebotsbedingungen aktualisieren',
+    'Use a different code': 'Anderen Code verwenden',
+    'Could not change your creator code. Please try again.': 'Dein Creator-Code konnte nicht geändert werden. Bitte versuche es erneut.',
     "We'll keep this code with your plan while you create your account.":
       'Wir bewahren diesen Code bei deinem Plan auf, während du dein Konto erstellst.',
     'Continue without this offer': 'Ohne dieses Angebot fortfahren',
     'The renewal price changed since you last checked. The updated terms are shown above — review them, then start your free month.':
       'Der Verlängerungspreis hat sich seit deiner letzten Prüfung geändert. Die aktualisierten Bedingungen stehen oben — prüfe sie und starte dann deinen Gratismonat.',
+    'The renewal price changed since you last checked. The updated terms are shown above — review them, then start your free trial.':
+      'Der Verlängerungspreis hat sich seit deiner letzten Prüfung geändert. Die aktualisierten Bedingungen stehen oben — prüfe sie und starte dann deine kostenlose Testphase.',
     'A creator offer is already linked to this account, so the code you entered was not applied. Only one creator offer can be used per account.':
       'Mit diesem Konto ist bereits ein Creator-Angebot verknüpft, daher wurde dein eingegebener Code nicht angewendet. Pro Konto kann nur ein Creator-Angebot genutzt werden.',
     'Already finished in your store? You can continue now. Your offer confirms in the background and will show under Creator offer in your profile.':
@@ -355,6 +391,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     '6 months': '6 Monate',
   },
   fr: {
+    'This code is very popular right now. Please try again in an hour.': 'Ce code est très demandé en ce moment. Réessaie dans une heure.',
+    'We are checking this offer for your account. Try the code again tomorrow.': 'Nous vérifions cette offre pour ton compte. Réessaie le code demain.',
     'Have a code?':
       'Tu as un code ?',
     'Friend or creator code':
@@ -374,6 +412,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Have a creator code?': 'Tu as un code créateur ?',
     'Get one month of Stash Pro free with an eligible subscription. Review the renewal price before starting your trial.':
       'Obtiens 1 mois de Stash Pro gratuit avec un abonnement éligible. Vérifie le prix de renouvellement avant de démarrer ton essai.',
+    '{days} days of Stash Pro free with an eligible subscription. Review the renewal price before starting your trial.':
+      'Obtiens {days} jours de Stash Pro gratuits avec un abonnement éligible. Vérifie le prix de renouvellement avant de démarrer ton essai.',
     'One month of Stash Pro, free. This gift ends automatically with no charge.':
       '1 mois de Stash Pro, gratuit. Ce cadeau prend fin automatiquement, sans frais.',
     '{days} days of Stash Pro, free. This gift ends automatically with no charge.':
@@ -381,6 +421,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'From {creator} · {code}': 'De {creator} · {code}',
     'Your free month ends {date}.': 'Ton mois gratuit se termine le {date}.',
     'Your free month ended {date}.': 'Ton mois gratuit s’est terminé le {date}.',
+    'Your free trial ends {date}.': 'Ton essai gratuit se termine le {date}.',
+    'Your free trial ended {date}.': 'Ton essai gratuit s’est terminé le {date}.',
     'Offer access ends {date}.': "L'accès à l'offre se termine le {date}.",
     'Offer access ended {date}.': "L'accès à l'offre s’est terminé le {date}.",
     'Your subscription renews at the price confirmed in the store unless cancelled. Manage or cancel it in your store subscription settings.':
@@ -393,19 +435,26 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
       "Disponible pour les nouveaux abonnés éligibles. Ton store vérifie l'éligibilité. Saisir un code seul ne démarre pas d'abonnement.",
     '1 month free, then {price} per {period}. Renews automatically until cancelled. Cancel in your store subscription settings before the trial ends to avoid a charge.':
       "1 mois gratuit, puis {price} par {period}. Renouvellement automatique jusqu'à annulation. Annule dans les paramètres d'abonnement de ton store avant la fin de l'essai pour éviter des frais.",
+    '{days} days free, then {price} per {period}. Renews automatically until cancelled. Cancel in your store subscription settings before the trial ends to avoid a charge.':
+      '{days} jours gratuits, puis {price} par {period}. Renouvellement automatique jusqu\'à annulation. Annule dans les paramètres d\'abonnement de ton store avant la fin de l\'essai pour éviter des frais.',
     'Waiting for your store to confirm the offer. Confirmation can take a moment.':
       'En attente de la confirmation de l’offre par ton store. La confirmation peut prendre un moment.',
     'Checking your offer…': 'Vérification de ton offre…',
     'Start your free month': 'Démarrer ton mois gratuit',
+    'Start your free trial': 'Démarrer ton essai gratuit',
     'Redeem gift in App Store': "Utiliser le cadeau dans l'App Store",
     'Check creator code': 'Vérifier le code créateur',
     'Check redemption': "Vérifier l'utilisation",
     'Refresh offer terms': "Actualiser les conditions de l'offre",
+    'Use a different code': 'Utiliser un autre code',
+    'Could not change your creator code. Please try again.': 'Impossible de changer ton code créateur. Réessaie.',
     "We'll keep this code with your plan while you create your account.":
       'Nous conserverons ce code avec ton plan pendant que tu crées ton compte.',
     'Continue without this offer': 'Continuer sans cette offre',
     'The renewal price changed since you last checked. The updated terms are shown above — review them, then start your free month.':
       'Le prix de renouvellement a changé depuis ta dernière vérification. Les conditions mises à jour sont affichées ci-dessus — consulte-les, puis démarre ton mois gratuit.',
+    'The renewal price changed since you last checked. The updated terms are shown above — review them, then start your free trial.':
+      'Le prix de renouvellement a changé depuis ta dernière vérification. Les conditions mises à jour sont affichées ci-dessus — consulte-les, puis démarre ton essai gratuit.',
     'A creator offer is already linked to this account, so the code you entered was not applied. Only one creator offer can be used per account.':
       'Une offre créateur est déjà liée à ce compte ; le code saisi n’a donc pas été appliqué. Une seule offre créateur peut être utilisée par compte.',
     'Already finished in your store? You can continue now. Your offer confirms in the background and will show under Creator offer in your profile.':
@@ -475,6 +524,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     '6 months': '6 mois',
   },
   es: {
+    'This code is very popular right now. Please try again in an hour.': 'Este código está muy solicitado ahora mismo. Vuelve a intentarlo en una hora.',
+    'We are checking this offer for your account. Try the code again tomorrow.': 'Estamos revisando esta oferta para tu cuenta. Vuelve a probar el código mañana.',
     'Have a code?':
       '¿Tienes un código?',
     'Friend or creator code':
@@ -494,6 +545,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Have a creator code?': '¿Tienes un código de creador?',
     'Get one month of Stash Pro free with an eligible subscription. Review the renewal price before starting your trial.':
       'Consigue 1 mes de Stash Pro gratis con una suscripción elegible. Revisa el precio de renovación antes de iniciar tu prueba.',
+    '{days} days of Stash Pro free with an eligible subscription. Review the renewal price before starting your trial.':
+      'Consigue {days} días de Stash Pro gratis con una suscripción elegible. Revisa el precio de renovación antes de iniciar tu prueba.',
     'One month of Stash Pro, free. This gift ends automatically with no charge.':
       '1 mes de Stash Pro, gratis. Este regalo termina automáticamente sin ningún cargo.',
     '{days} days of Stash Pro, free. This gift ends automatically with no charge.':
@@ -501,6 +554,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'From {creator} · {code}': 'De {creator} · {code}',
     'Your free month ends {date}.': 'Tu mes gratis termina el {date}.',
     'Your free month ended {date}.': 'Tu mes gratis terminó el {date}.',
+    'Your free trial ends {date}.': 'Tu prueba gratis termina el {date}.',
+    'Your free trial ended {date}.': 'Tu prueba gratis terminó el {date}.',
     'Offer access ends {date}.': 'El acceso a la oferta termina el {date}.',
     'Offer access ended {date}.': 'El acceso a la oferta terminó el {date}.',
     'Your subscription renews at the price confirmed in the store unless cancelled. Manage or cancel it in your store subscription settings.':
@@ -513,19 +568,26 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
       'Disponible para nuevos suscriptores elegibles. Tu tienda verifica la elegibilidad. Introducir un código por sí solo no inicia una suscripción.',
     '1 month free, then {price} per {period}. Renews automatically until cancelled. Cancel in your store subscription settings before the trial ends to avoid a charge.':
       '1 mes gratis, luego {price} por {period}. Se renueva automáticamente hasta que lo canceles. Cancela en la configuración de suscripciones de tu tienda antes de que termine la prueba para evitar un cargo.',
+    '{days} days free, then {price} per {period}. Renews automatically until cancelled. Cancel in your store subscription settings before the trial ends to avoid a charge.':
+      '{days} días gratis, luego {price} por {period}. Se renueva automáticamente hasta que lo canceles. Cancela en la configuración de suscripciones de tu tienda antes de que termine la prueba para evitar un cargo.',
     'Waiting for your store to confirm the offer. Confirmation can take a moment.':
       'Esperando a que tu tienda confirme la oferta. La confirmación puede tardar un momento.',
     'Checking your offer…': 'Comprobando tu oferta…',
     'Start your free month': 'Inicia tu mes gratis',
+    'Start your free trial': 'Inicia tu prueba gratis',
     'Redeem gift in App Store': 'Canjear el regalo en App Store',
     'Check creator code': 'Comprobar código de creador',
     'Check redemption': 'Comprobar el canje',
     'Refresh offer terms': 'Actualizar las condiciones de la oferta',
+    'Use a different code': 'Usar otro código',
+    'Could not change your creator code. Please try again.': 'No se pudo cambiar tu código de creador. Inténtalo de nuevo.',
     "We'll keep this code with your plan while you create your account.":
       'Guardaremos este código con tu plan mientras creas tu cuenta.',
     'Continue without this offer': 'Continuar sin esta oferta',
     'The renewal price changed since you last checked. The updated terms are shown above — review them, then start your free month.':
       'El precio de renovación ha cambiado desde la última vez que lo comprobaste. Las condiciones actualizadas aparecen arriba — revísalas y después inicia tu mes gratis.',
+    'The renewal price changed since you last checked. The updated terms are shown above — review them, then start your free trial.':
+      'El precio de renovación ha cambiado desde la última vez que lo comprobaste. Las condiciones actualizadas aparecen arriba — revísalas y después inicia tu prueba gratis.',
     'A creator offer is already linked to this account, so the code you entered was not applied. Only one creator offer can be used per account.':
       'Ya hay una oferta de creador vinculada a esta cuenta, por lo que no se aplicó el código que introdujiste. Solo se puede usar una oferta de creador por cuenta.',
     'Already finished in your store? You can continue now. Your offer confirms in the background and will show under Creator offer in your profile.':
@@ -594,6 +656,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     '6 months': '6 meses',
   },
   it: {
+    'This code is very popular right now. Please try again in an hour.': 'Questo codice è molto richiesto in questo momento. Riprova tra un\'ora.',
+    'We are checking this offer for your account. Try the code again tomorrow.': 'Stiamo verificando questa offerta per il tuo account. Riprova il codice domani.',
     'Have a code?':
       'Hai un codice?',
     'Friend or creator code':
@@ -613,6 +677,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Have a creator code?': 'Hai un codice creator?',
     'Get one month of Stash Pro free with an eligible subscription. Review the renewal price before starting your trial.':
       "Ottieni 1 mese di Stash Pro gratis con un abbonamento idoneo. Controlla il prezzo di rinnovo prima di avviare la prova.",
+    '{days} days of Stash Pro free with an eligible subscription. Review the renewal price before starting your trial.':
+      'Ottieni {days} giorni di Stash Pro gratis con un abbonamento idoneo. Controlla il prezzo di rinnovo prima di avviare la prova.',
     'One month of Stash Pro, free. This gift ends automatically with no charge.':
       '1 mese di Stash Pro, gratis. Questo regalo termina automaticamente senza alcun addebito.',
     '{days} days of Stash Pro, free. This gift ends automatically with no charge.':
@@ -620,6 +686,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'From {creator} · {code}': 'Da {creator} · {code}',
     'Your free month ends {date}.': 'Il tuo mese gratuito termina il {date}.',
     'Your free month ended {date}.': 'Il tuo mese gratuito è terminato il {date}.',
+    'Your free trial ends {date}.': 'La tua prova gratuita termina il {date}.',
+    'Your free trial ended {date}.': 'La tua prova gratuita è terminata il {date}.',
     'Offer access ends {date}.': "L'accesso all'offerta termina il {date}.",
     'Offer access ended {date}.': "L'accesso all'offerta è terminato il {date}.",
     'Your subscription renews at the price confirmed in the store unless cancelled. Manage or cancel it in your store subscription settings.':
@@ -632,19 +700,26 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
       "Disponibile per i nuovi abbonati idonei. Il tuo store verifica l'idoneità. Inserire solo il codice non avvia un abbonamento.",
     '1 month free, then {price} per {period}. Renews automatically until cancelled. Cancel in your store subscription settings before the trial ends to avoid a charge.':
       "1 mese gratis, poi {price} ogni {period}. Si rinnova automaticamente fino alla disdetta. Disdici nelle impostazioni degli abbonamenti del tuo store prima della fine della prova per evitare un addebito.",
+    '{days} days free, then {price} per {period}. Renews automatically until cancelled. Cancel in your store subscription settings before the trial ends to avoid a charge.':
+      '{days} giorni gratis, poi {price} ogni {period}. Si rinnova automaticamente fino alla disdetta. Disdici nelle impostazioni degli abbonamenti del tuo store prima della fine della prova per evitare un addebito.',
     'Waiting for your store to confirm the offer. Confirmation can take a moment.':
       'In attesa che il tuo store confermi l’offerta. La conferma può richiedere qualche istante.',
     'Checking your offer…': 'Verifica della tua offerta in corso…',
     'Start your free month': 'Avvia il tuo mese gratuito',
+    'Start your free trial': 'Avvia la tua prova gratuita',
     'Redeem gift in App Store': 'Riscatta il regalo su App Store',
     'Check creator code': 'Controlla codice creator',
     'Check redemption': 'Controlla il riscatto',
     'Refresh offer terms': "Aggiorna i termini dell'offerta",
+    'Use a different code': 'Usa un altro codice',
+    'Could not change your creator code. Please try again.': 'Impossibile cambiare il tuo codice creator. Riprova.',
     "We'll keep this code with your plan while you create your account.":
       'Conserveremo questo codice con il tuo piano mentre crei il tuo account.',
     'Continue without this offer': 'Continua senza questa offerta',
     'The renewal price changed since you last checked. The updated terms are shown above — review them, then start your free month.':
       'Il prezzo di rinnovo è cambiato dall’ultima verifica. I termini aggiornati sono mostrati sopra — controllali, quindi avvia il tuo mese gratuito.',
+    'The renewal price changed since you last checked. The updated terms are shown above — review them, then start your free trial.':
+      'Il prezzo di rinnovo è cambiato dall’ultima verifica. I termini aggiornati sono mostrati sopra — controllali, quindi avvia la tua prova gratuita.',
     'A creator offer is already linked to this account, so the code you entered was not applied. Only one creator offer can be used per account.':
       'A questo account è già collegata un’offerta creator, quindi il codice inserito non è stato applicato. È possibile usare una sola offerta creator per account.',
     'Already finished in your store? You can continue now. Your offer confirms in the background and will show under Creator offer in your profile.':
@@ -713,6 +788,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     '6 months': '6 mesi',
   },
   nl: {
+    'This code is very popular right now. Please try again in an hour.': 'Deze code is nu erg populair. Probeer het over een uur opnieuw.',
+    'We are checking this offer for your account. Try the code again tomorrow.': 'We controleren deze aanbieding voor je account. Probeer de code morgen opnieuw.',
     'Have a code?':
       'Heb je een code?',
     'Friend or creator code':
@@ -732,6 +809,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Have a creator code?': 'Heb je een creator-code?',
     'Get one month of Stash Pro free with an eligible subscription. Review the renewal price before starting your trial.':
       'Krijg 1 maand Stash Pro gratis bij een geschikt abonnement. Bekijk de verlengingsprijs voordat je je proefperiode start.',
+    '{days} days of Stash Pro free with an eligible subscription. Review the renewal price before starting your trial.':
+      'Krijg {days} dagen Stash Pro gratis bij een geschikt abonnement. Bekijk de verlengingsprijs voordat je je proefperiode start.',
     'One month of Stash Pro, free. This gift ends automatically with no charge.':
       '1 maand Stash Pro, gratis. Dit cadeau eindigt automatisch, zonder kosten.',
     '{days} days of Stash Pro, free. This gift ends automatically with no charge.':
@@ -739,6 +818,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'From {creator} · {code}': 'Van {creator} · {code}',
     'Your free month ends {date}.': 'Je gratis maand eindigt op {date}.',
     'Your free month ended {date}.': 'Je gratis maand eindigde op {date}.',
+    'Your free trial ends {date}.': 'Je gratis proefperiode eindigt op {date}.',
+    'Your free trial ended {date}.': 'Je gratis proefperiode eindigde op {date}.',
     'Offer access ends {date}.': 'Toegang tot de aanbieding eindigt op {date}.',
     'Offer access ended {date}.': 'Toegang tot de aanbieding eindigde op {date}.',
     'Your subscription renews at the price confirmed in the store unless cancelled. Manage or cancel it in your store subscription settings.':
@@ -751,19 +832,26 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
       'Beschikbaar voor geschikte nieuwe abonnees. Je store controleert de geschiktheid. Alleen een code invoeren start geen abonnement.',
     '1 month free, then {price} per {period}. Renews automatically until cancelled. Cancel in your store subscription settings before the trial ends to avoid a charge.':
       '1 maand gratis, daarna {price} per {period}. Wordt automatisch verlengd tot opzegging. Zeg op in de abonnementsinstellingen van je store voordat de proefperiode eindigt om kosten te vermijden.',
+    '{days} days free, then {price} per {period}. Renews automatically until cancelled. Cancel in your store subscription settings before the trial ends to avoid a charge.':
+      '{days} dagen gratis, daarna {price} per {period}. Wordt automatisch verlengd tot opzegging. Zeg op in de abonnementsinstellingen van je store voordat de proefperiode eindigt om kosten te vermijden.',
     'Waiting for your store to confirm the offer. Confirmation can take a moment.':
       'Wachten tot je store de aanbieding bevestigt. Bevestigen kan even duren.',
     'Checking your offer…': 'Je aanbieding wordt gecontroleerd…',
     'Start your free month': 'Start je gratis maand',
+    'Start your free trial': 'Start je gratis proefperiode',
     'Redeem gift in App Store': 'Cadeau inwisselen in de App Store',
     'Check creator code': 'Creator-code controleren',
     'Check redemption': 'Verzilvering controleren',
     'Refresh offer terms': 'Aanbiedingsvoorwaarden vernieuwen',
+    'Use a different code': 'Andere code gebruiken',
+    'Could not change your creator code. Please try again.': 'Je creatorcode kon niet worden gewijzigd. Probeer het opnieuw.',
     "We'll keep this code with your plan while you create your account.":
       'We bewaren deze code bij je plan terwijl je je account aanmaakt.',
     'Continue without this offer': 'Doorgaan zonder deze aanbieding',
     'The renewal price changed since you last checked. The updated terms are shown above — review them, then start your free month.':
       'De verlengingsprijs is gewijzigd sinds je laatste controle. De bijgewerkte voorwaarden staan hierboven — bekijk ze en start daarna je gratis maand.',
+    'The renewal price changed since you last checked. The updated terms are shown above — review them, then start your free trial.':
+      'De verlengingsprijs is gewijzigd sinds je laatste controle. De bijgewerkte voorwaarden staan hierboven — bekijk ze en start daarna je gratis proefperiode.',
     'A creator offer is already linked to this account, so the code you entered was not applied. Only one creator offer can be used per account.':
       'Er is al een creator-aanbieding aan dit account gekoppeld, dus de ingevoerde code is niet toegepast. Per account kan maar één creator-aanbieding worden gebruikt.',
     'Already finished in your store? You can continue now. Your offer confirms in the background and will show under Creator offer in your profile.':
@@ -834,6 +922,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     '6 months': '6 maanden',
   },
   tr: {
+    'This code is very popular right now. Please try again in an hour.': 'Bu kod şu anda çok popüler. Lütfen bir saat sonra tekrar dene.',
+    'We are checking this offer for your account. Try the code again tomorrow.': 'Bu teklifi hesabın için kontrol ediyoruz. Kodu yarın tekrar dene.',
     'Have a code?':
       'Kodun var mı?',
     'Friend or creator code':
@@ -853,6 +943,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Have a creator code?': 'Bir yaratıcı kodun var mı?',
     'Get one month of Stash Pro free with an eligible subscription. Review the renewal price before starting your trial.':
       'Uygun bir abonelikle 1 ay ücretsiz Stash Pro kazan. Deneme süreni başlatmadan önce yenileme fiyatını incele.',
+    '{days} days of Stash Pro free with an eligible subscription. Review the renewal price before starting your trial.':
+      'Uygun bir abonelikle {days} gün ücretsiz Stash Pro kazan. Deneme süreni başlatmadan önce yenileme fiyatını incele.',
     'One month of Stash Pro, free. This gift ends automatically with no charge.':
       '1 ay Stash Pro, ücretsiz. Bu hediye herhangi bir ücret alınmadan otomatik olarak sona erer.',
     '{days} days of Stash Pro, free. This gift ends automatically with no charge.':
@@ -860,6 +952,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'From {creator} · {code}': '{creator} tarafından · {code}',
     'Your free month ends {date}.': 'Ücretsiz ayın {date} tarihinde sona eriyor.',
     'Your free month ended {date}.': 'Ücretsiz ayın {date} tarihinde sona erdi.',
+    'Your free trial ends {date}.': 'Ücretsiz denemen {date} tarihinde sona eriyor.',
+    'Your free trial ended {date}.': 'Ücretsiz denemen {date} tarihinde sona erdi.',
     'Offer access ends {date}.': 'Teklife erişim {date} tarihinde sona eriyor.',
     'Offer access ended {date}.': 'Teklife erişim {date} tarihinde sona erdi.',
     'Your subscription renews at the price confirmed in the store unless cancelled. Manage or cancel it in your store subscription settings.':
@@ -872,19 +966,26 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
       'Uygun yeni aboneler için geçerlidir. Uygunluğu mağazan kontrol eder. Sadece kod girmek bir abonelik başlatmaz.',
     '1 month free, then {price} per {period}. Renews automatically until cancelled. Cancel in your store subscription settings before the trial ends to avoid a charge.':
       "1 ay ücretsiz, ardından {period} başına {price}. İptal edilene kadar otomatik olarak yenilenir. Ücretlendirmeyi önlemek için deneme süresi bitmeden mağaza abonelik ayarlarından iptal et.",
+    '{days} days free, then {price} per {period}. Renews automatically until cancelled. Cancel in your store subscription settings before the trial ends to avoid a charge.':
+      '{days} gün ücretsiz, ardından {period} başına {price}. İptal edilene kadar otomatik olarak yenilenir. Ücretlendirmeyi önlemek için deneme süresi bitmeden mağaza abonelik ayarlarından iptal et.',
     'Waiting for your store to confirm the offer. Confirmation can take a moment.':
       'Mağazanın teklifi onaylaması bekleniyor. Onay biraz zaman alabilir.',
     'Checking your offer…': 'Teklifin kontrol ediliyor…',
     'Start your free month': 'Ücretsiz ayını başlat',
+    'Start your free trial': 'Ücretsiz denemeni başlat',
     'Redeem gift in App Store': "Hediyeyi App Store'da kullan",
     'Check creator code': 'Yaratıcı kodunu kontrol et',
     'Check redemption': 'Kullanımı kontrol et',
     'Refresh offer terms': 'Teklif şartlarını yenile',
+    'Use a different code': 'Farklı bir kod kullan',
+    'Could not change your creator code. Please try again.': 'İçerik üreticisi kodun değiştirilemedi. Lütfen tekrar dene.',
     "We'll keep this code with your plan while you create your account.":
       'Hesabını oluştururken bu kodu planınla birlikte saklayacağız.',
     'Continue without this offer': 'Bu teklif olmadan devam et',
     'The renewal price changed since you last checked. The updated terms are shown above — review them, then start your free month.':
       'Yenileme fiyatı son kontrolünden bu yana değişti. Güncel koşullar yukarıda gösteriliyor — koşulları inceleyip ücretsiz ayını başlat.',
+    'The renewal price changed since you last checked. The updated terms are shown above — review them, then start your free trial.':
+      'Yenileme fiyatı son kontrolünden bu yana değişti. Güncel koşullar yukarıda gösteriliyor — koşulları inceleyip ücretsiz denemeni başlat.',
     'A creator offer is already linked to this account, so the code you entered was not applied. Only one creator offer can be used per account.':
       'Bu hesaba zaten bir yaratıcı teklifi bağlı olduğu için girdiğin kod uygulanmadı. Her hesapta yalnızca bir yaratıcı teklifi kullanılabilir.',
     'Already finished in your store? You can continue now. Your offer confirms in the background and will show under Creator offer in your profile.':

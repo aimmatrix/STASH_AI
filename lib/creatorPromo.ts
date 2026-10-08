@@ -5,17 +5,19 @@ import { supabase } from './supabase';
 import { initRevenueCat, isExpoGo } from './subscription';
 import { invalidateServerGrantCache } from './serverGrant';
 import { notifySubscriptionsChanged } from './subscriptionEvents';
+import { creatorTrialDays, renewalTerms } from './creatorTrialTerms';
 
-/** Every creator offer is one calendar month of Pro. */
+export {
+  CREATOR_RENEWAL_TERMS_DAYS_TEMPLATE, CREATOR_RENEWAL_TERMS_TEMPLATE, creatorRenewalTemplate, creatorTrialDays, renewalTerms,
+} from './creatorTrialTerms';
+
+/** A creator offer is one calendar month of Pro unless its code sets a trial length (`trial_days`). */
 export const CREATOR_OFFER_PERIOD_ISO = 'P1M';
 /** Play free-trial phases that count as one month (Play expresses a month as P1M or 30 days). */
 const ACCEPTED_PLAY_TRIAL_PERIODS = ['P1M', 'P30D'];
 const APP_STORE_ID = '6760971684';
 /** Bumped whenever the renewal disclosure shown before checkout changes. */
 export const CREATOR_TRIAL_TERMS_VERSION = 'creator-trial-v1';
-/** Source key for the renewal disclosure; the card fills {price}/{period} after translation. */
-export const CREATOR_RENEWAL_TERMS_TEMPLATE =
-  '1 month free, then {price} per {period}. Renews automatically until cancelled. Cancel in your store subscription settings before the trial ends to avoid a charge.';
 
 /**
  * Store checkout gets a far longer leash than a network call: the Play/App Store
@@ -43,6 +45,8 @@ export type CreatorPromoResult = {
   pro_until?: string;
   /** Length of a gift in days; absent/null means the default one calendar month. */
   gift_days?: number | null;
+  /** Length of a store trial in days; absent/null means the default one calendar month. */
+  trial_days?: number | null;
 };
 
 export function normalizeCreatorCode(raw: string): string | null {
@@ -145,6 +149,16 @@ export async function redeemCreatorPromo(
   return result;
 }
 
+/**
+ * Drop an unconfirmed claim so a different code can be entered. A confirmed
+ * offer is never released; the server answers with it unchanged.
+ */
+export async function releaseCreatorPromo(): Promise<CreatorPromoResult> {
+  const { data, error } = await bounded(supabase.rpc('release_pending_creator_promo'));
+  if (error) throw new Error('Could not change your creator code. Please try again.');
+  return parseResult(data);
+}
+
 export async function refreshCreatorPromo(userId: string): Promise<CreatorPromoResult> {
   const { data: { session } } = await bounded(supabase.auth.getSession());
   if (session?.user.id !== userId || session.user.is_anonymous) throw new Error('Please sign in again.');
@@ -166,6 +180,8 @@ export function creatorPromoError(status: string): string {
     not_started: 'This creator code becomes available on {date}, after the current free-Pro promotion ends.',
     exhausted: 'This creator code has reached its redemption limit.',
     rate_limited: 'Too many attempts. Please try again in 15 minutes.',
+    throttled: 'This code is very popular right now. Please try again in an hour.',
+    review_required: 'We are checking this offer for your account. Try the code again tomorrow.',
     not_eligible: 'Creator offers are available during your first 30 days with Stash.',
     already_pro: 'You already have paid or unlimited Pro access. This offer does not change your billing.',
     already_claimed: 'A creator offer is already linked to this account. Only one creator code can be used per account.',
@@ -181,10 +197,6 @@ function periodLabel(iso: string | null): string {
   const labels: Record<string, string> = { P1W: 'week', P1M: 'month', P2M: '2 months', P3M: '3 months', P6M: '6 months', P1Y: 'year' };
   if (!iso || !labels[iso]) throw new Error('Subscription terms are unavailable. Please try again later.');
   return labels[iso];
-}
-
-export function renewalTerms(price: string, period: string): string {
-  return CREATOR_RENEWAL_TERMS_TEMPLATE.replace('{price}', price).replace('{period}', period);
 }
 
 async function trialProduct(result: CreatorPromoResult): Promise<{ terms: string; price: string; period: string; option?: SubscriptionOption }> {
@@ -211,7 +223,7 @@ async function trialProduct(result: CreatorPromoResult): Promise<{ terms: string
   } else if (product.price <= 0) throw new Error('Subscription terms are unavailable. Please try again later.');
   if (!price) throw new Error('Subscription terms are unavailable. Please try again later.');
   const label = periodLabel(period);
-  return { terms: renewalTerms(price, label), price, period: label, option };
+  return { terms: renewalTerms(price, label, creatorTrialDays(result)), price, period: label, option };
 }
 
 /**

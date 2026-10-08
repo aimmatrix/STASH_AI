@@ -63,7 +63,7 @@ export function normalizeCoachIntensity(value: unknown): CoachIntensity {
  * Profile row reports 'settings' (its value since the event shipped), never
  * 'profile': renaming a value splits every existing PostHog filter.
  */
-export type CoachIntensitySource = 'prompt' | 'settings' | 'chat';
+export type CoachIntensitySource = 'prompt' | 'settings' | 'chat' | 'call';
 
 /**
  * Short name shown on the Profile row, the picker rows and the chat segments.
