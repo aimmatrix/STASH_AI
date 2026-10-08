@@ -48,6 +48,10 @@ interface WithdrawResult {
      * caller can issue the sub_goal_id earmark follow-up UPDATE (Phase 02 D-18).
      */
     contribution_id?: string;
+    /** The goal-currency amount the server actually recorded (idempotent path). */
+    recorded_amount?: number;
+    /** True when this request had already been recorded by an earlier attempt. */
+    duplicate?: boolean;
 }
 
 export interface GoalWithdrawal {
@@ -117,7 +121,7 @@ async function resolveSharedRefundCredit(
  * guessing a rate). When the currencies match this is a no-op passthrough and
  * never touches the network.
  */
-async function resolvePersonalSaveGoalAmount(
+export async function resolvePersonalSaveGoalAmount(
     userId: string,
     goalId: string,
     typedProfileAmount: number,
@@ -161,6 +165,8 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
     const [withdrawals, setWithdrawals] = useState<GoalWithdrawal[]>([]);
     const [loading, setLoading] = useState(false);
     const [viewerId, setViewerId] = useState<string | null>(null);
+    /** True when the last contributions read FAILED — not the same as "none yet". */
+    const [contributionsError, setContributionsError] = useState(false);
 
     const fetchContributions = useCallback(async () => {
         if (!goalId) {
@@ -197,6 +203,7 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
             if (error) {
                 console.error('[goal-withdraw-failed] fetch contributions', error);
             }
+            setContributionsError(!!error);
             if (withdrawalRes.error) {
                 console.error('[goal-withdraw-failed] fetch withdrawals', withdrawalRes.error);
             }
@@ -279,6 +286,7 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
             goalIdArg: string,
             amount: number,
             meta: { name: string; emoji?: string },
+            opts: { requestId?: string } = {},
         ): Promise<WithdrawResult> => {
             if (!goalIdArg || !amount || amount <= 0) {
                 return { success: false, error: 'invalid_amount' };
@@ -305,6 +313,46 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
                     error: 'invalid_amount',
                     message: 'After conversion the amount rounded to zero. Try a larger amount.',
                 };
+            }
+
+            // Idempotent path (goal coach review sheet): ONE transaction records
+            // the contribution, debits the wallet and writes the audit row, keyed
+            // by the request id the sheet minted when it opened. A retry after a
+            // lost response returns the stored contribution and changes nothing.
+            // Falls through to the legacy calls only when the RPC is not deployed.
+            if (opts.requestId) {
+                const rate = conv.goalCurrency === conv.profileCurrency ? 1 : conv.goalAmount / amount;
+                const { data: rec, error: recErr } = await supabase.rpc('record_personal_goal_saving', {
+                    p_goal_id: goalIdArg,
+                    p_goal_amount: conv.goalAmount,
+                    p_source_amount: amount,
+                    p_source_currency: conv.profileCurrency,
+                    p_exchange_rate: rate,
+                    p_request_id: opts.requestId,
+                });
+                const missingRpc = recErr && (recErr.code === 'PGRST202' || recErr.code === '42883');
+                if (!missingRpc) {
+                    if (recErr || !rec?.success) {
+                        console.error('[goal-withdraw-failed] record_personal_goal_saving', recErr || rec);
+                        return {
+                            success: false,
+                            error: rec?.error || recErr?.message || 'rpc_failed',
+                            message: rec?.message,
+                        };
+                    }
+                    emitDashboardInvalidate('goal-save');
+                    await fetchContributions();
+                    if (!rec.duplicate) {
+                        Analytics.goalSavingsAdded({ is_shared: false, source: 'custom', amount_bucket: amountBucket(amount) });
+                    }
+                    return {
+                        success: true,
+                        new_total: Number(rec.new_total) || 0,
+                        recorded_amount: Number(rec.recorded_amount) || conv.goalAmount,
+                        duplicate: !!rec.duplicate,
+                        contribution_id: typeof rec.contribution_id === 'string' ? rec.contribution_id : undefined,
+                    };
+                }
             }
 
             const { data, error } = await supabase.rpc('add_personal_goal_savings', {
@@ -777,6 +825,7 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
         withdrawals,
         loading,
         viewerId,
+        contributionsError,
         refetch: fetchContributions,
         saveToGoal,
         withdrawFree,

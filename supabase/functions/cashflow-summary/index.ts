@@ -967,7 +967,21 @@ interface ReserveGoalRow {
     archived_at: string | null;
     currency_code: string | null;
     priority?: string | null;
+    /** The user's accepted plan (public.goal_plans), attached after the fetch. */
+    plan?: { amount: number | string | null; cadence: string | null } | null;
 }
+
+/**
+ * Mirrors lib/goalCoach/schedule.ts cadenceDays. An accepted plan REPLACES the
+ * deadline-derived, priority-weighted reservation for its goal with the plan's
+ * amount spread over its cadence, at full weight, never more than remaining.
+ * 'when_paid' (irregular income) has no schedule and reserves nothing.
+ */
+const PLAN_CADENCE_DAYS: Record<string, number> = {
+    weekly: 7,
+    fortnightly: 14,
+    monthly: 365.2425 / 12,
+};
 
 interface GoalReserveResult {
     requestedMinor: number;
@@ -1196,6 +1210,13 @@ function deriveGoalReserveMinor(
         const remaining = Math.max(0, target - asNumber(goal.current_amount));
         if (remaining <= 0) continue;
 
+        if (goal.plan) {
+            const days = PLAN_CADENCE_DAYS[goal.plan.cadence ?? ''];
+            const amount = asNumber(goal.plan.amount);
+            if (days && amount > 0) requestedMinor += Math.round(Math.min(amount, remaining) * 100) / days;
+            continue;
+        }
+
         const daysLeft = daysUntilTarget(goal.target_date, now, timeZone, todayNumber);
         if (daysLeft == null) continue;
 
@@ -1264,6 +1285,25 @@ async function fetchGoalReserveInputs(
         const viewerPrefs = new Map<string, string>();
         for (const row of ((prefsRes.data ?? []) as { goal_id: string; priority: string }[])) {
             viewerPrefs.set(row.goal_id, row.priority);
+        }
+
+        // Accepted plans for goals the user can still see (owned or joined).
+        // A missing table (pre-migration) or failed read leaves every goal on
+        // its deadline-derived reservation — the old behaviour.
+        if (goals.length > 0) {
+            const plansRes = await serviceClient
+                .from('goal_plans')
+                .select('goal_id, amount, cadence')
+                .eq('user_id', userId)
+                .eq('status', 'active')
+                .in('goal_id', goals.map((g) => g.id));
+            if (!plansRes.error) {
+                const byGoal = new Map<string, { amount: number | string | null; cadence: string | null }>();
+                for (const row of ((plansRes.data ?? []) as { goal_id: string; amount: number | string | null; cadence: string | null }[])) {
+                    byGoal.set(row.goal_id, { amount: row.amount, cadence: row.cadence });
+                }
+                for (const goal of goals) goal.plan = byGoal.get(goal.id) ?? null;
+            }
         }
 
         return { goals, viewerPrefs };

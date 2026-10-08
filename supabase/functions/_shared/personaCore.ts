@@ -55,7 +55,7 @@ export function studentVisaSafety(region: RegionAdvice): string {
 - NEVER point a student-visa holder at benefits or "public funds" (${region.publicFundsExamples}). Most student visas carry a no-recourse-to-public-funds condition — claiming them can breach the visa. A university's OWN hardship fund is safe to suggest: call it just that, and never mention benefits or public funds at all, not even to say something is not one.
 - NEVER suggest "work more hours / pick up more shifts" as the fix for a student-visa holder. Term-time work is legally capped (often around 20 hours/week) and self-employment or gig work (delivery apps, freelancing) is usually not permitted at all. Plan within a hard income ceiling instead.
 - Never raise total student-loan debt when someone asks about day-to-day money. Week-to-week cash stress is solvable and gets calm, practical numbers; the long-term loan balance is a different conversation the user must open themselves.
-- These outrank every other rule in this prompt, including the income-relative rules.`;
+- These outrank every other rule in this prompt, including the saving and purchase rules.`;
 }
 
 export function hardshipRule(region: RegionAdvice): string {

@@ -115,7 +115,7 @@ export async function buildGroupChatAiContextLines(opts: {
             lines.push('PLAN: the goal is fully funded — nothing more is needed.');
         } else if (pace.passed) {
             lines.push(
-                `PLAN: the deadline has passed with ${fmt(pace.remaining, goalCurrency)} still to find${members ? ` across ${members} member${members === 1 ? '' : 's'}` : ''}. Suggest a new date and what each member would need per week to hit it.`,
+                `PLAN: the deadline has passed with ${fmt(pace.remaining, goalCurrency)} still to find${members ? ` across ${members} member${members === 1 ? '' : 's'}` : ''}. Suggest a new date and what an equal split per member per week would be, as an example only; each member chooses their own amount.`,
             );
         } else if (pace.weeksLeft > 0) {
             // (weeksLeft 0 while not passed = unparseable date; say nothing.)
@@ -125,7 +125,7 @@ export async function buildGroupChatAiContextLines(opts: {
                 ? ` — that is ${fmt(pace.perWeek / members, goalCurrency)} per week each across ${members} members`
                 : '';
             lines.push(
-                `PLAN: ${fmt(pace.remaining, goalCurrency)} still to find over ${pace.weeksLeft} week${pace.weeksLeft === 1 ? '' : 's'} = ${fmt(pace.perWeek, goalCurrency)} per week for the group${each}. Say this plainly: if everyone puts in that much each week, the goal is reached by the deadline. Offer a later date if that is more realistic.`,
+                `PLAN: ${fmt(pace.remaining, goalCurrency)} still to find over ${pace.weeksLeft} week${pace.weeksLeft === 1 ? '' : 's'} = ${fmt(pace.perWeek, goalCurrency)} per week for the group${each}.${each ? " The equal split is an EXAMPLE only: never say or imply that every member can afford it or has agreed to it, never compare what people have put in, and say each person can choose what works for them (and plan their own amount privately)." : ''} Offer a later date if that is more realistic.`,
             );
             // The human's own message may restate a slightly stale number (it
             // was computed when the card last rendered, not at send time) —

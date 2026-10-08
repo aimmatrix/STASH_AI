@@ -9,6 +9,7 @@ import { Platform } from 'react-native';
 import type { CurrencyCode } from '../constants/Currencies';
 import { SUPPORTED_CURRENCIES, currencyFractionDigits, currencyMinorUnitFactor } from '../constants/Currencies';
 import { formatBalance } from './banking/trueLayer';
+import type { AtlasPlanFacts } from './goalCoach/atlasFacts';
 import { invokeAuthedFunction } from './functionAuth';
 import { throwIfRequestCancelled } from './requestCancellation';
 import { monthlyAmountOf } from './subscriptionMath';
@@ -1193,7 +1194,14 @@ export interface AtlasFinancialContext {
     // `priority` is the user's own high/medium/low ranking, already resolved for
     // this viewer (shared goals read their goal_member_prefs row). Atlas leads
     // with HIGH goals and must not nag about LOW ones.
-    goals: { id?: string; name: string; target_amount: number; current_amount: number; target_date?: string | null; is_shared?: boolean | null; priority?: string | null; kind?: string | null }[];
+    goals: { id?: string; name: string; target_amount: number; current_amount: number; target_date?: string | null; is_shared?: boolean | null; priority?: string | null; kind?: string | null; currency_code?: string | null }[];
+    /**
+     * goal id -> the viewer's planning facts for that goal (lib/goalCoach/atlasFacts.ts):
+     * required (date arithmetic), affordable (checked against this cycle, null =
+     * unknown), agreed (accepted plan), recorded (saved). Rendered as `plan_facts`;
+     * the SAVING PLANS prompt rules make these the only source of saving amounts.
+     */
+    goal_plan_facts?: Record<string, AtlasPlanFacts>;
     /**
      * goal id -> the per-day pace the safe-to-spend ENGINE actually holds for
      * that goal (lib/goalReserve.ts goalHoldPerDayForAtlas: holdTotal / cycleDays
@@ -1637,13 +1645,33 @@ export const getAtlasResponse = async (
         // leave LOW goals alone. Priority is already resolved for this viewer.
         goals: [...context.goals]
             .sort((a, b) => compareGoalsForDisplay(a, b))
-            .map(g => ({
+            .map(g => {
+                // A goal in another currency keeps ITS code: never relabel its
+                // amounts with the home currency symbol.
+                const foreign = !!g.currency_code && !!context.currency_code
+                    && g.currency_code.toUpperCase() !== context.currency_code.toUpperCase();
+                const gm = (n: number) => (foreign ? `${n.toFixed(moneyDp)} ${g.currency_code!.toUpperCase()}` : `${cs}${n.toFixed(moneyDp)}`);
+                const facts = g.id ? context.goal_plan_facts?.[g.id] : undefined;
+                return {
                 name: g.name,
                 priority: coerceGoalPriority(g.priority),
                 ...(g.is_shared ? { type: 'shared' } : {}),
-                target: `${cs}${g.target_amount.toFixed(moneyDp)}`,
-                saved: `${cs}${g.current_amount.toFixed(moneyDp)}`,
-                remaining: `${cs}${Math.max(0, g.target_amount - g.current_amount).toFixed(moneyDp)}`,
+                target: gm(g.target_amount),
+                saved: gm(g.current_amount),
+                remaining: gm(Math.max(0, g.target_amount - g.current_amount)),
+                ...(facts ? {
+                    plan_facts: {
+                        required: facts.required != null ? `${gm(facts.required)} ${facts.cadence}` : null,
+                        affordable: facts.affordable != null ? `${gm(facts.affordable)} ${facts.cadence}` : null,
+                        capacity: facts.capacity,
+                        agreed: facts.agreed != null ? `${gm(facts.agreed)} ${facts.agreed_cadence}` : null,
+                        next_contribution: facts.next_contribution,
+                        projected_finish: facts.projected_finish,
+                        checkpoint: facts.checkpoint != null ? gm(facts.checkpoint) : null,
+                        recorded: gm(facts.recorded),
+                        ...(facts.looking_forward_to ? { looking_forward_to: facts.looking_forward_to } : {}),
+                    },
+                } : {}),
                 ...(g.target_date ? {
                     deadline: new Date(g.target_date).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }),
                     months_remaining: Math.max(1, Math.ceil((new Date(g.target_date).getTime() - Date.now()) / (1000 * 60 * 60 * 24 * 30))),
@@ -1700,7 +1728,8 @@ export const getAtlasResponse = async (
                         days_to_goal_at_current_pace: daysToGoalAtCurrentPace,
                     };
                 })() : {}),
-            })),
+                };
+            }),
         active_subscriptions: (context.subscriptions ?? []).map(s => ({
             merchant: s.merchant,
             amount: `${cs}${s.amount.toFixed(moneyDp)}/${s.cycle}`,

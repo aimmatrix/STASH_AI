@@ -30,6 +30,7 @@ import path from 'path';
 import { transformSync } from '@babel/core';
 
 import {
+    deriveCycleGoalHold,
     GOAL_RESERVE_MAX_FRACTION,
     PRIORITY_RESERVE_WEIGHTS,
     assessGoalReachability,
@@ -499,6 +500,7 @@ describe('client/server parity — the reservation is identical on both sides', 
     const serverModuleSource = [
         extract('MS_PER_DAY'),
         extract('PRIORITY_RESERVE_WEIGHTS'),
+        extract('PLAN_CADENCE_DAYS'),
         extract('DEFAULT_GOAL_PRIORITY'),
         extract('GOAL_RESERVE_MAX_FRACTION'),
         extract('EMPTY_GOAL_RESERVE'),
@@ -568,6 +570,7 @@ describe('client/server parity — the reservation is identical on both sides', 
                 archived_at: g.archived_at ?? null,
                 currency_code: g.currency_code ?? null,
                 target_date: (g.target_date ?? null) as string | null,
+                plan: g.plan ? { amount: g.plan.amount, cadence: g.plan.cadence } : null,
             })),
             new Map(opts.prefs ?? []),
             NOW,
@@ -628,6 +631,17 @@ describe('client/server parity — the reservation is identical on both sides', 
         {
             name: 'a TIMESTAMPTZ target_date (the real column type)',
             goals: [goal({ id: 'tz', priority: 'high', target_amount: 1500, target_date: new Date(2026, 7, 28).toISOString() })],
+            allowance: 200,
+        },
+        {
+            name: 'an accepted plan replaces the deadline reservation at full weight (dated and undated)',
+            goals: [
+                goal({ id: 'planned', priority: 'low', plan: { amount: 35, cadence: 'weekly', firstDueDate: '2026-07-29', acceptedDay: '2026-07-20' } }),
+                goal({ id: 'undated-plan', priority: 'medium', target_date: null, plan: { amount: 100, cadence: 'monthly', firstDueDate: '2026-08-01', acceptedDay: '2026-07-20' } }),
+                goal({ id: 'tiny-left', current_amount: 990, plan: { amount: 50, cadence: 'fortnightly', firstDueDate: '2026-07-29', acceptedDay: '2026-07-20' } }),
+                goal({ id: 'when-paid', priority: 'high', plan: { amount: 50, cadence: 'when_paid', firstDueDate: null, acceptedDay: '2026-07-20' } }),
+                goal({ id: 'no-plan', priority: 'medium' }),
+            ],
             allowance: 200,
         },
         {
@@ -794,5 +808,66 @@ describe('client/server parity — the reservation is identical on both sides', 
 
         expect(allowanceMinor - srv.appliedMinor).toBe(8667);
         expect(Math.round((120 - client.appliedPerDay) * 100)).toBe(8667);
+    });
+});
+
+// ── Accepted plans (goal coach, 2026-10-08) ──────────────────────────────────
+describe('an accepted plan replaces the deadline-derived reservation', () => {
+    const plan = (over: Partial<NonNullable<ReservableGoal['plan']>> = {}): NonNullable<ReservableGoal['plan']> => ({
+        amount: 35, cadence: 'weekly', firstDueDate: '2026-07-29', acceptedDay: '2026-07-20', ...over,
+    });
+
+    it('per-day: amount ÷ cadence days at weight 1, whatever the priority', () => {
+        const r = deriveGoalReserve({ goals: [goal({ id: 'a', priority: 'low', plan: plan() })], now: NOW });
+        expect(r.lines[0].weight).toBe(1);
+        expect(r.requestedPerDay).toBeCloseTo(5, 10);
+    });
+
+    it('per-day: an undated goal with a plan reserves; a when-paid plan does not', () => {
+        expect(deriveGoalReserve({ goals: [goal({ id: 'u', target_date: null, plan: plan() })], now: NOW }).requestedPerDay).toBeCloseTo(5, 10);
+        expect(deriveGoalReserve({ goals: [goal({ id: 'w', plan: plan({ cadence: 'when_paid', firstDueDate: null }) })], now: NOW }).lines).toEqual([]);
+    });
+
+    it('per-day: never reserves more than what is left', () => {
+        const r = deriveGoalReserve({ goals: [goal({ id: 'a', current_amount: 993, plan: plan() })], now: NOW });
+        expect(r.requestedPerDay).toBeCloseTo(1, 10);
+    });
+
+    it('cycle: holds the plan contributions due in this cycle from acceptance to payday', () => {
+        // Cycle 25 Jul → 25 Aug; weekly from 29 Jul → 29 Jul, 5, 12, 19 Aug = 4 × £35
+        const r = deriveCycleGoalHold({
+            goals: [goal({ id: 'a', target_date: null, plan: plan() })],
+            cycleStart: new Date(2026, 6, 25),
+            nextPayday: new Date(2026, 7, 25),
+            now: NOW,
+            contributions: [],
+        });
+        expect(r.requestedTotal).toBe(140);
+        expect(r.lines[0].holdFraction).toBe(1);
+    });
+
+    it('cycle: a contribution mid-cycle does not move the hold, and the cap is still surfaced', () => {
+        const r = deriveCycleGoalHold({
+            goals: [goal({ id: 'a', target_date: null, current_amount: 35, plan: plan() })],
+            cycleStart: new Date(2026, 6, 25),
+            nextPayday: new Date(2026, 7, 25),
+            now: NOW,
+            contributions: [{ goal_id: 'a', amount: 35, created_at: new Date(2026, 6, 29) }],
+            capBasis: 200,
+        });
+        expect(r.requestedTotal).toBe(140);
+        expect(r.appliedTotal).toBe(100);
+        expect(r.capped).toBe(true);
+    });
+
+    it('cycle: dates before acceptance are not held', () => {
+        const r = deriveCycleGoalHold({
+            goals: [goal({ id: 'a', target_date: null, plan: plan({ acceptedDay: '2026-08-10' }) })],
+            cycleStart: new Date(2026, 6, 25),
+            nextPayday: new Date(2026, 7, 25),
+            now: new Date(2026, 7, 10, 12),
+            contributions: [],
+        });
+        expect(r.requestedTotal).toBe(70); // 12 and 19 Aug
     });
 });
