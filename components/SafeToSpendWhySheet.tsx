@@ -53,6 +53,18 @@ interface Props {
     /** The hero headlines the week: shown first (allowance, spent, left, the daily average),
      *  with the daily breakdown below it as "how today's amount adds up". */
     weekly?: WeeklySafeToSpend | null;
+    /** Focused Home: the sheet also lists what left the hero (money held for goals, the next
+     *  bill, the income hint). False/omitted = the sheet exactly as before. */
+    focused?: boolean;
+    /** Focused only. Total held for goals until payday (lib/heroGoalHold resolveGoalHoldTotal),
+     *  positive major units. Omit/null/0 hides the row. */
+    heldForGoals?: number | null;
+    /** Focused only. The next upcoming bill: `name` as the user knows it, `dayLabel` already in
+     *  the user's language ("Sunday", "12 November"), `amount` positive. Omit/null hides it. */
+    upcomingBill?: { name: string; dayLabel: string; amount: number } | null;
+    /** Focused only. The windfall / income-cadence hint the hero used to show, already
+     *  translated. Omit/null/'' hides it. */
+    hint?: string | null;
 }
 
 /** A row label in the user's language, with a single goal's name filled in. */
@@ -71,7 +83,7 @@ function planRowLabel(plan: BreakdownPlanRow): string {
     });
 }
 
-export function SafeToSpendWhySheet({ visible, onClose, breakdown, currencyCode, plansSupported = false, weekly = null }: Props) {
+export function SafeToSpendWhySheet({ visible, onClose, breakdown, currencyCode, plansSupported = false, weekly = null, focused = false, heldForGoals = null, upcomingBill = null, hint = null }: Props) {
     const cc = currencyCode as CurrencyCode;
     // At the largest accessibility text sizes a label and its amount can't share a line (the label
     // was squeezed to a few letters per line), so each row stacks: label above amount. And the
@@ -132,6 +144,13 @@ export function SafeToSpendWhySheet({ visible, onClose, breakdown, currencyCode,
     const dividedPerDay = !breakdown ? 0
         : breakdown.basis === 'stretch' ? breakdown.perDayBeforeHold
             : plan && shown?.perDayBeforePlan != null ? shown.perDayBeforePlan : breakdown.perDay;
+    // Focused: what left the hero. Each only when it exists and is not a printed zero.
+    const heldShown = focused && heldForGoals != null && money(heldForGoals) !== money(0) && heldForGoals > 0 ? heldForGoals : null;
+    const billShown = focused && upcomingBill && upcomingBill.amount > 0 ? upcomingBill : null;
+    const billLabel = billShown
+        ? fillTokens(translateUiString('Upcoming · {name} on {day}'), { '{name}': isolateName(billShown.name), '{day}': billShown.dayLabel })
+        : null;
+    const hintShown = focused && hint ? hint : null;
     const tomorrowLine = breakdown?.tomorrow != null && breakdown.tomorrow > 0
         ? translateUiString('From tomorrow: {amount}/day').replace('{amount}', money(breakdown.tomorrow))
         : null;
@@ -160,6 +179,9 @@ export function SafeToSpendWhySheet({ visible, onClose, breakdown, currencyCode,
         if (plan) lines.push(line(planRowLabel(plan), signedPerDay(plan.amount)));
         if (breakdown.basis === 'stretch') lines.push(line(translateUiString('Held for your goals'), perDay(-breakdown.perDayHold)));
         lines.push(line(translateUiString('Your daily amount'), perDay(daily)));
+        if (heldShown != null) lines.push(line(translateUiString('Held for your goals'), money(heldShown)));
+        if (billShown && billLabel) lines.push(line(stripIsolates(billLabel), money(billShown.amount)));
+        if (hintShown) lines.push(hintShown);
         if (tomorrowLine) lines.push(tomorrowLine);
         const ask = stripIsolates([translateUiString(ATLAS_ASK_INTRO), lines.join('\n'), translateUiString(ATLAS_ASK_QUESTION)].join('\n\n'));
         Analytics.stsWhyAtlasOpened({ weekly: !!week });
@@ -336,6 +358,35 @@ export function SafeToSpendWhySheet({ visible, onClose, breakdown, currencyCode,
                             </View>
                         </View>
 
+                        {heldShown != null || billShown ? (
+                            <View style={[styles.card, styles.cardAfterFirst]} testID="sts-why-left-hero">
+                                {heldShown != null ? (
+                                    <View style={[rowStyle, styles.listRow]}>
+                                        <View style={styles.labelWrap}>
+                                            <View style={[styles.dot, { backgroundColor: DOT.goals }]} />
+                                            <View style={styles.heldLabels}>
+                                                <Text style={styles.rowLabel}>Held for your goals</Text>
+                                                <Text style={styles.rowSub}>until payday</Text>
+                                            </View>
+                                        </View>
+                                        <Text translate={false} style={styles.rowAmount} testID="sts-why-held">{money(heldShown)}</Text>
+                                    </View>
+                                ) : null}
+                                {heldShown != null && billShown ? <View style={styles.divider} /> : null}
+                                {billShown && billLabel ? (
+                                    <View style={[rowStyle, styles.listRow]}>
+                                        <View style={styles.labelWrap}>
+                                            <View style={[styles.dot, { backgroundColor: DOT.bills }]} />
+                                            <Text translate={false} style={styles.rowLabel} numberOfLines={3}>{billLabel}</Text>
+                                        </View>
+                                        <Text translate={false} style={styles.rowAmount} testID="sts-why-upcoming">{money(billShown.amount)}</Text>
+                                    </View>
+                                ) : null}
+                            </View>
+                        ) : null}
+
+                        {hintShown ? <Text translate={false} style={styles.hint} testID="sts-why-hint">{hintShown}</Text> : null}
+
                         {tomorrowLine ? <Text translate={false} style={styles.tomorrow}>{tomorrowLine}</Text> : null}
 
                         {/* A quiet way to talk the number through, above the one action. */}
@@ -450,6 +501,9 @@ const styles = StyleSheet.create({
     },
     stripLabel: { flexShrink: 1, color: text.primary, fontSize: 14, lineHeight: 20, fontFamily: 'Inter_600SemiBold' },
     stripAmount: { color: accent.light, fontSize: 16, fontFamily: moneyFont, letterSpacing: -0.2 },
+    heldLabels: { flexShrink: 1 },
+    rowSub: { color: text.secondary, fontSize: 12, lineHeight: 16, fontFamily: 'Inter_400Regular', opacity: 0.8 },
+    hint: { color: text.secondary, fontSize: 13, lineHeight: 18, fontFamily: 'Inter_400Regular', textAlign: 'center', marginTop: 14 },
     tomorrow: { color: SKY, fontSize: 13, fontFamily: 'Inter_500Medium', textAlign: 'center', marginTop: 14 },
     atlasLink: { marginTop: 12, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
     atlasLinkText: { flexShrink: 1, color: accent.light, fontSize: 15, lineHeight: 20, fontFamily: 'Inter_600SemiBold', textAlign: 'center' },

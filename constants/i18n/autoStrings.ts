@@ -74,6 +74,7 @@ import { OPEN_BANKING_HIDE_TRANSLATIONS } from './openBankingHideStrings';
 import { SCORE_V2_TRANSLATIONS } from './scoreV2Strings';
 import { WEEKLY_SAFE_TO_SPEND_TRANSLATIONS } from './weeklySafeToSpendStrings';
 import { WEEKLY_STS_INTRO_TRANSLATIONS } from './weeklyStsIntroStrings';
+import { FOCUSED_HOME_TRANSLATIONS } from './focusedHomeStrings';
 import { COMPLETED_GOALS_TRANSLATIONS } from './completedGoalsStrings';
 import { STATEMENT_UPLOAD_TRANSLATIONS } from './statementUploadStrings';
 import { WHISPER_TRANSLATIONS } from './whisperStrings';
@@ -345,6 +346,10 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // "Goodbye daily, hello weekly" swipe deck (2026-10-06, lib/weeklyStsIntro.ts).
     // "Ask Atlas" is already a generic source.
     Object.assign(table, WEEKLY_STS_INTRO_TRANSLATIONS[code]);
+    // Focused Home (2026-10-08, docs/design/home-focused-build-spec-2026-10-08.md):
+    // today's tip, the runway/income empty states, the hero captions and offline
+    // states, and the Your money pills and empty values. Only new sources.
+    Object.assign(table, FOCUSED_HOME_TRANSLATIONS[code]);
     return table;
 }
 

@@ -93,6 +93,8 @@
     "email_change_requested": "auth",
     "dashboard_viewed": "dashboard",
     "dashboard_layout_changed": "dashboard",
+    "home_slot_shown": "dashboard",
+    "home_slot_dismissed": "dashboard",
     "dashboard_layout_mode_applied": "dashboard",
     "aha_cta_shown": "dashboard",
     "aha_cta_tapped": "dashboard",

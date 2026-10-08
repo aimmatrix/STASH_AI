@@ -76,7 +76,11 @@ function MiniAvatar({ person, size, ring, overlap }: {
  *  waiting on you, and (with none yet) what to do next. The count is the
  *  friends count, never the request count: that rides on the green badge,
  *  where "Friends 2" cannot be misread as "you have 2 friends". */
-export function FriendsHomeCard() {
+export function FriendsHomeCard({ focused = false }: {
+    /** Focused Home: a red count badge for a pending request, "Add a friend"
+     *  when there are none, and no hint lines. */
+    focused?: boolean;
+} = {}) {
     const { data, loaded, error, refresh } = useSharedFriendsOverview();
     const failed = Boolean(error);
     // A failed load still opens Friends, like every other state: that screen has
@@ -117,7 +121,14 @@ export function FriendsHomeCard() {
     const hasFriends = friendCount > 0;
     const extra = friendCount - TILE_AVATARS;
 
-    const label = failed
+    const label = focused && settled && !failed
+        ? [
+            translateUiString('Friends'),
+            hasFriends ? String(friendCount) : translateUiString('Add a friend'),
+            requester ? `${requesterName}, ${translateUiString('Wants to be friends')}` : null,
+            requestCount > 1 ? friendsRequestsCopy().toggleAccessibilityLabel(false, requestCount) : null,
+        ].filter(Boolean).join(', ')
+        : failed
         ? `${translateUiString('Friends')}, ${translateUiString("Couldn't load")}`
         : !settled
         ? `${translateUiString('Friends')}, ${translateUiString('Split bills & share goals')}`
@@ -141,8 +152,8 @@ export function FriendsHomeCard() {
                 <Text style={styles.title} numberOfLines={1}>Friends</Text>
                 <View style={styles.headerRight}>
                     {requestCount > 0 ? (
-                        <View style={styles.badge} testID="home-friends-badge">
-                            <Text style={styles.badgeText} translate={false}>{String(requestCount)}</Text>
+                        <View style={[styles.badge, focused && styles.badgeRed]} testID="home-friends-badge">
+                            <Text style={[styles.badgeText, focused && styles.badgeTextRed]} translate={false}>{String(requestCount)}</Text>
                         </View>
                     ) : null}
                     <ChevronRight size={12} color="#4B5563" />
@@ -160,6 +171,10 @@ export function FriendsHomeCard() {
                 <>
                     {hasFriends ? (
                         <Text style={styles.count} translate={false} testID="home-friends-count">{String(friendCount)}</Text>
+                    ) : focused ? (
+                        <View testID="home-friends-empty">
+                            <Text style={styles.focusedEmpty}>Add a friend</Text>
+                        </View>
                     ) : (
                         <View testID="home-friends-empty">
                             <Text style={styles.emptyTitle}>No friends yet</Text>
@@ -187,7 +202,7 @@ export function FriendsHomeCard() {
                                     </View>
                                 ) : null}
                             </View>
-                        ) : (
+                        ) : focused ? null : (
                             <View style={styles.addHint}>
                                 <Plus size={14} color="#10B981" strokeWidth={2.5} />
                                 <Text style={styles.addHintText}>Add a friend</Text>
@@ -200,12 +215,23 @@ export function FriendsHomeCard() {
     );
 }
 
-export function FriendsHomeSection({ visible }: {
+export function FriendsHomeSection({ visible, focused = false, onDismiss }: {
     /** Home is focused and uncovered; passed on to the request card. */
     visible: boolean;
+    /** Focused Home: the request is a next-step slot card (outlined buttons, X). */
+    focused?: boolean;
+    /** Focused Home: the card's X. */
+    onDismiss?: () => void;
 }) {
     const { count, refresh } = usePendingFriendRequestCount();
-    return <FriendRequestHomeCard visible={visible} count={count} refreshCount={refresh} />;
+    return (
+        <FriendRequestHomeCard
+            visible={visible}
+            count={count}
+            refreshCount={refresh}
+            {...(focused ? { focused, onDismiss } : {})}
+        />
+    );
 }
 
 // Same surface as the grid's other half cards (SplitBillCard, Activity),
@@ -248,6 +274,20 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
         paddingHorizontal: 5,
+    },
+    // Focused Home: a pending request is news that needs you, so the count is red.
+    badgeRed: {
+        backgroundColor: '#EF4444',
+    },
+    badgeTextRed: {
+        color: '#FFFFFF',
+    },
+    focusedEmpty: {
+        fontSize: 14,
+        lineHeight: 20,
+        color: '#34D399',
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
     },
     badgeText: {
         color: '#04130C',

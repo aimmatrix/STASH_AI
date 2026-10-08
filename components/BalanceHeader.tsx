@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { ChevronDown, ChevronRight, Eye, EyeOff, Info, Minus, Pencil, TrendingDown, TrendingUp } from 'lucide-react-native';
+import { ChevronDown, ChevronRight, CircleAlert, Eye, EyeOff, Info, Minus, Pencil, TrendingDown, TrendingUp, WifiOff } from 'lucide-react-native';
 import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { accountPagerPages, disambiguateAccountLabels, MAIN_ACCOUNT_PAGE_ID } from '../lib/accountPagerPages';
 import { AccessibilityInfo, Animated, Easing, NativeScrollEvent, NativeSyntheticEvent, Platform, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
@@ -20,6 +20,7 @@ import type { HeroZeroState } from '../lib/safeToSpendBreakdown';
 import type { HeroPlanLine } from '../lib/heroPlanLine';
 import { accountWeekFigure, type WeeklySafeToSpend } from '../lib/weeklySafeToSpend';
 import { C, MONO } from './chat/chatTokens';
+import { FOCUSED_HERO_TITLE } from '../lib/homeFocused';
 
 // Re-exported for tests + widget parity (the source of truth is the lib).
 export { heroRingColor };
@@ -282,6 +283,23 @@ interface BalanceHeaderProps {
      *  hero, an unavailable allowance, or a snapshot cached before it existed: the
      *  hero then reads exactly as the daily one always did. */
     weekly?: WeeklySafeToSpend | null;
+    /** Focused Home (lib/homeFocused.ts gate). False/omitted = the hero exactly as it always
+     *  was. True = the quiet hero: a slim top row, two-line ring captions, ONE line under
+     *  the ring, a single wallet row, and a plain unavailable card. Presentation only. */
+    focused?: boolean;
+    /** Focused only. The date the daily figure runs to (plan end / runway end, 'YYYY-MM-DD'):
+     *  the ring caption reads "a day until 12 November". Omit when unknown: "a day". */
+    focusedUntil?: string | null;
+    /** Focused only. The hero shows a runway figure: its one line is "Why this number ›". */
+    runwayActive?: boolean;
+    /** Focused only. Opens the why-this-number sheet for a runway figure. Falls back to
+     *  `onExplainAllowance`; with neither, the runway line is hidden. */
+    onExplainRunway?: () => void;
+    /** Focused only. "Try again" on the unavailable card. Hidden when omitted. */
+    onRetry?: () => void;
+    /** Focused only. The unavailable card says "You're offline…" instead of "Something went
+     *  wrong loading your numbers." */
+    offline?: boolean;
 }
 
 const MAX_OTHER_ACCOUNT_ROWS = 3;
@@ -362,6 +380,12 @@ const BalanceHeaderImpl = ({
     onPlanLinePress,
     trendAllowance,
     weekly,
+    focused = false,
+    focusedUntil,
+    runwayActive = false,
+    onExplainRunway,
+    onRetry,
+    offline = false,
 }: BalanceHeaderProps) => {
     const [isBalanceHidden, setIsBalanceHidden] = useState(false);
     // The weekly figure headlines the budget page; a current account's page shows its own
@@ -777,10 +801,29 @@ const BalanceHeaderImpl = ({
         ? translateUiString('of {amount}/day').replace(
             '{amount}', formatIsolatedAmount('', formatMoney(dailyBudget as number, currencyCode as CurrencyCode)))
         : null;
+    // Focused: the line under the amount never repeats an amount the user can read elsewhere.
+    // Weekly reads "of £120.00"; the daily figures read "a day until 12 November" (the date the
+    // plan or runway runs to; "a day" when it is not known).
+    let focusedCaption: string | null = null;
+    if (focused && !isBalanceHidden) {
+        if (weeklyMode && weekly) {
+            focusedCaption = weekly.total > 0
+                ? translateUiString('of {amount}').replace(
+                    '{amount}', formatIsolatedAmount('', formatMoney(weekly.total, currencyCode as CurrencyCode)))
+                : null;
+        } else {
+            const untilLabel = focusedUntil ? formatDayMonth(focusedUntil, getActiveTranslationLanguage()) : null;
+            focusedCaption = untilLabel && untilLabel !== focusedUntil
+                ? fillTokens(translateUiString('a day until {date}'), { '{date}': untilLabel })
+                : translateUiString('a day');
+        }
+    }
+    const shownCaption = focused ? focusedCaption : allowanceCaption;
     const renderAllowanceCaption = (hideFromA11y: boolean) => {
-        if (!allowanceCaption) return null;
+        if (!shownCaption) return null;
         // Weekly: the caption names the week; the daily average line below opens the explainer.
-        if (!onExplainAllowance || weeklyMode) {
+        // Focused: always plain text (the one line under the ring is the way into the sheet).
+        if (!onExplainAllowance || weeklyMode || focused) {
             return (
                 <Text
                     translate={false}
@@ -788,7 +831,7 @@ const BalanceHeaderImpl = ({
                     numberOfLines={1}
                     {...(hideFromA11y ? { accessibilityElementsHidden: true, importantForAccessibility: 'no-hide-descendants' as const } : {})}
                 >
-                    {allowanceCaption}
+                    {shownCaption}
                 </Text>
             );
         }
@@ -801,7 +844,7 @@ const BalanceHeaderImpl = ({
                 accessibilityLabel="Why this number"
                 testID="sts-why-caption"
             >
-                <Text translate={false} style={styles.ringCaption} numberOfLines={1}>{allowanceCaption}</Text>
+                <Text translate={false} style={styles.ringCaption} numberOfLines={1}>{shownCaption}</Text>
                 <Info size={12} color="#6B7280" />
             </Pressable>
         );
@@ -885,8 +928,99 @@ const BalanceHeaderImpl = ({
         );
     };
 
+    // ── Focused: the ONE line under the ring ─────────────────────────────────────────────
+    // A plan / comeback line or a zero reason (the hero's honest explanations of an odd
+    // figure) wins; then the "from tomorrow" note, the weekly daily-average pill, and last the
+    // runway's "Why this number". The "Improve your plan" row (belowRing) is the new-user /
+    // plan line and only ever renders with a plan, which excludes every other line.
+    const runwayWhy = onExplainRunway ?? onExplainAllowance;
+    const focusedLine: 'plan' | 'zero' | 'adjusted' | 'pill' | 'runway' | null = !focused ? null
+        : showPlanLine && planLine ? 'plan'
+        : zeroReasonText ? 'zero'
+        : adjustedNoteText ? 'adjusted'
+        : weeklyPill ? 'pill'
+        : runwayActive && !allowanceUnavailable && !isBalanceHidden && onEnvelopePage && runwayWhy ? 'runway'
+        : null;
+    const lineShown = (kind: 'plan' | 'zero' | 'adjusted' | 'pill'): boolean => !focused || focusedLine === kind;
+    const streakDays = loggingStreak != null && loggingStreak >= 1 ? loggingStreak : 0;
+    const streakText = streakDays === 1
+        ? translateUiString('1 day')
+        : fillTokens(translateUiString('{days} days'), { '{days}': String(streakDays) });
+
+    if (focused && allowanceUnavailable) {
+        const Glyph = offline ? WifiOff : CircleAlert;
+        return (
+            <View style={styles.container}>
+                <View style={styles.fUnavailableCard} testID="focused-hero-unavailable">
+                    <View ref={ringRef as React.Ref<View>} collapsable={false} style={styles.fUnavailableRing}>
+                        <Svg width={RING_SIZE} height={RING_SIZE} viewBox="0 0 210 210">
+                            <Circle cx="105" cy="105" r="99" fill="none" stroke="#374151" strokeWidth={12} strokeLinecap="round" strokeDasharray="0.1 18.5" />
+                        </Svg>
+                        <View style={styles.ringCenter}><Glyph size={56} color="#9CA3AF" strokeWidth={1.5} /></View>
+                    </View>
+                    <Text style={styles.fUnavailableTitle} accessibilityRole="alert">We couldn't work out your number</Text>
+                    <Text style={styles.fUnavailableBody}>
+                        {offline ? "You're offline. Your numbers come back when you reconnect." : 'Something went wrong loading your numbers.'}
+                    </Text>
+                    {onRetry ? (
+                        <Pressable
+                            ph-label="home.hero-retry"
+                            onPress={onRetry}
+                            hitSlop={8}
+                            style={styles.fRetry}
+                            accessibilityRole="button"
+                            accessibilityLabel={translateUiString('Try again')}
+                            testID="focused-hero-retry"
+                        >
+                            <Text style={styles.fRetryText}>Try again</Text>
+                        </Pressable>
+                    ) : null}
+                </View>
+                <Text style={styles.fOfflineNote}>You can still add an expense. It saves now and syncs later.</Text>
+            </View>
+        );
+    }
+
     return (
         <View style={styles.container}>
+            {focused ? (
+                <View style={styles.safeToSpendRow}>
+                    <View style={styles.sideSlot}>
+                        {leftAction ?? <View style={styles.sideSlotPlaceholder} />}
+                    </View>
+                    <View style={styles.labelGroup}>
+                        {FOCUSED_HERO_TITLE ? (
+                            <Text style={styles.safeToSpendLabel}>{weeklyTitle ? 'Weekly Safe to Spend' : 'Daily Safe to Spend'}</Text>
+                        ) : null}
+                        {streakDays >= 1 ? (
+                            <Text
+                                translate={false}
+                                style={styles.fStreakChip}
+                                testID="focused-hero-streak"
+                                accessibilityLabel={fillTokens(translateUiString('{days} day logging streak'), { '{days}': String(streakDays) })}
+                            >
+                                {'🔥 '}{streakText}
+                            </Text>
+                        ) : null}
+                    </View>
+                    <View style={styles.sideSlot}>
+                        <Pressable
+                            ph-label="home.hide-balance"
+                            hitSlop={6}
+                            onPress={toggleHidden}
+                            style={styles.fEyeBtn}
+                            accessible={true}
+                            accessibilityRole="button"
+                            accessibilityLabel={isBalanceHidden ? 'Show balance' : 'Hide balance'}
+                        >
+                            {isBalanceHidden
+                                ? <EyeOff size={18} color="#9CA3AF" />
+                                : <Eye size={18} color="#9CA3AF" />
+                            }
+                        </Pressable>
+                    </View>
+                </View>
+            ) : (
             <View style={styles.safeToSpendRow}>
                 <View style={styles.sideSlot}>
                     {leftAction ?? <View style={styles.sideSlotPlaceholder} />}
@@ -937,6 +1071,7 @@ const BalanceHeaderImpl = ({
                     {rightAction ?? <View style={styles.sideSlotPlaceholder} />}
                 </View>
             </View>
+            )}
 
             {allowanceUnavailable ? (
                 <SafeToSpendRing progress={0} tone="zero" okTone={okTone} ringRef={ringRef}>
@@ -992,7 +1127,7 @@ const BalanceHeaderImpl = ({
                                         accessible={true}
                                         accessibilityLabel={pageA11yLabel(p, pageIndex)}
                                     >
-                                        <Text style={styles.pageCaption} numberOfLines={1} translate={p.id === MAIN_ACCOUNT_PAGE_ID ? false : undefined}>{isTot && weeklyMode && weekly ? weeklyTopCaption : p.label}</Text>
+                                        <Text style={styles.pageCaption} numberOfLines={1} translate={p.id === MAIN_ACCOUNT_PAGE_ID ? false : undefined}>{isTot && weeklyMode && weekly ? weeklyTopCaption : focused && isTot ? 'Today' : p.label}</Text>
                                         {isBalanceHidden ? (
                                             <View style={styles.hiddenInRing}>
                                                 <HiddenAmount currencyCode={currencyCode} variant="hero" />
@@ -1070,7 +1205,7 @@ const BalanceHeaderImpl = ({
                         instead of repeating it on every page. The budget total
                         says where it comes from, so it never reads as the sum
                         of the account pages. */}
-                    {!weeklyOnPage && !currentAccountWeek && pagerFootnote(current, isBalanceHidden) ? (
+                    {!focused && !weeklyOnPage && !currentAccountWeek && pagerFootnote(current, isBalanceHidden) ? (
                         <Text translate={false} style={styles.pagerFootnote} numberOfLines={1}>
                             {pagerFootnote(current, isBalanceHidden)}
                         </Text>
@@ -1081,14 +1216,14 @@ const BalanceHeaderImpl = ({
                     {/* Stretch mode has no pager label above the amount, so
                         name what the number is — the pager's total page gets
                         the same three-line stack from its own caption. */}
-                    {(weeklyMode || isStretchMode) && !isBalanceHidden ? (
+                    {(weeklyMode || isStretchMode || focused) && !isBalanceHidden ? (
                         <Text
                             style={styles.ringTopCaption}
                             numberOfLines={1}
                             accessibilityElementsHidden
                             importantForAccessibility="no-hide-descendants"
                         >
-                            {weeklyMode && weekly ? weeklyTopCaption : 'Left today'}
+                            {weeklyMode && weekly ? weeklyTopCaption : focused ? 'Today' : 'Left today'}
                         </Text>
                     ) : null}
                     {isBalanceHidden ? (
@@ -1117,9 +1252,24 @@ const BalanceHeaderImpl = ({
                 </SafeToSpendRing>
             )}
 
-            {renderWeeklyPill()}
+            {lineShown('pill') ? renderWeeklyPill() : null}
 
-            {adjustedNoteText ? (
+            {focusedLine === 'runway' ? (
+                <Pressable
+                    ph-label="home.hero-why-runway"
+                    onPress={runwayWhy}
+                    hitSlop={8}
+                    style={styles.fWhyPill}
+                    accessibilityRole="button"
+                    accessibilityLabel={translateUiString('Why this number')}
+                    testID="focused-hero-why"
+                >
+                    <Text style={styles.fWhyText}>Why this number</Text>
+                    <ChevronRight size={14} color="#34D399" />
+                </Pressable>
+            ) : null}
+
+            {adjustedNoteText && lineShown('adjusted') ? (
                 <Animated.Text
                     style={[styles.adjustedNote, { opacity: adjustedNoteOpacity }]}
                     accessibilityLiveRegion="polite"
@@ -1128,7 +1278,7 @@ const BalanceHeaderImpl = ({
                 </Animated.Text>
             ) : null}
 
-            {showPlanLine && planLine ? (
+            {showPlanLine && planLine && lineShown('plan') ? (
                 planLine.target && onPlanLinePress ? (
                     <Pressable
                         onPress={() => onPlanLinePress(planLine)}
@@ -1147,7 +1297,7 @@ const BalanceHeaderImpl = ({
                 )
             ) : null}
 
-            {zeroReasonText ? (
+            {zeroReasonText && lineShown('zero') ? (
                 zeroReasonPress ? (
                     <Pressable
                         onPress={zeroReasonPress}
@@ -1166,7 +1316,7 @@ const BalanceHeaderImpl = ({
                 )
             ) : null}
 
-            {isStretchMode && !weeklyMode && !allowanceUnavailable && !zeroReasonText && stretchLineFits(current) && (
+            {!focused && isStretchMode && !weeklyMode && !allowanceUnavailable && !zeroReasonText && stretchLineFits(current) && (
                 <Text style={styles.stretchSubtitle}>
                     {translateUiString('Spend this much today so the rest lasts {days} days.')
                         .replace('{days}', String(stretchHorizonDays))}
@@ -1183,7 +1333,7 @@ const BalanceHeaderImpl = ({
                 // TYPEFACE — mono-bold at the SAME tint as the prose — never by
                 // colour, per components/chat/chatTokens.ts. Mirrors the shipped
                 // progressLabel/progressFigure pair in chat/ChatHeader.tsx:184.
-                if (allowanceUnavailable || isBalanceHidden || isStretchMode) return null;
+                if (focused || allowanceUnavailable || isBalanceHidden || isStretchMode) return null;
                 // ANY account page, not just credit cards: the reserve comes off
                 // the budget envelope, not off one account's balance-over-days
                 // figure, and an account page already renders its own centred
@@ -1262,6 +1412,22 @@ const BalanceHeaderImpl = ({
             {/* One quiet card on the dashboard's own surface: label left,
                 figure right, one hairline between rows. The wallet row is the
                 only tappable one (edit balance); the others are read-only. */}
+            {focused ? (
+                <Pressable
+                    ph-label="home.wallet-edit"
+                    onPress={onEditWallet}
+                    style={styles.fWalletRow}
+                    accessibilityRole="button"
+                    accessibilityLabel={fillTokens(translateUiString('Update {wallet} balance'), { '{wallet}': walletName })}
+                    testID="focused-hero-wallet"
+                >
+                    <Text translate={false} style={styles.fWalletLabel} numberOfLines={1}>{mainRowLabel}</Text>
+                    {isBalanceHidden ? <HiddenAmount currencyCode={currencyCode} variant="inline" /> : (
+                        <Text translate={false} style={styles.fWalletAmount}>{formatMoney(walletBalance, currencyCode as CurrencyCode)}</Text>
+                    )}
+                    <Pencil size={14} color="#64748B" />
+                </Pressable>
+            ) : (
             <View style={styles.walletCard}>
                 <Pressable onPress={onEditWallet} style={[styles.walletRow, showTotal || showPots ? styles.walletRowDivider : null]}
                     accessibilityRole="button" accessibilityLabel={fillTokens(translateUiString('Update {wallet} balance'), { '{wallet}': walletName })}>
@@ -1297,11 +1463,12 @@ const BalanceHeaderImpl = ({
                     </View>
                 ) : null}
             </View>
+            )}
             {/* Every other account in its own card, so the main account's
                 total above never looks like it includes them. Each row opens
                 that account's own screen, where its balance is changed (the
                 pencil above only ever updates the main account). */}
-            {otherAccounts.length ? (
+            {!focused && otherAccounts.length ? (
                 <View style={styles.otherAccounts}>
                     <Text style={styles.otherAccountsTitle}>Other accounts</Text>
                     <View style={[styles.walletCard, styles.otherAccountsCard]}>
@@ -1677,6 +1844,30 @@ const styles = StyleSheet.create({
     // with its own metrics shifts the iOS baseline and jitters the line box;
     // mono already reads optically heavier at the same size, which IS the
     // emphasis mechanism. Same shape as ChatHeader's progressFigure.
+    // ── Focused hero ──
+    fStreakChip: { fontSize: 13, lineHeight: 18, color: '#F59E0B', fontFamily: 'Inter_600SemiBold' },
+    fEyeBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+    fWhyPill: {
+        flexDirection: 'row', alignItems: 'center', alignSelf: 'center', gap: 6, minHeight: 44,
+        paddingLeft: 16, paddingRight: 10, marginTop: 4, marginBottom: 4,
+    },
+    fWhyText: { color: '#34D399', fontSize: 14, lineHeight: 18, fontFamily: 'Inter_600SemiBold' },
+    fWalletRow: {
+        flexDirection: 'row', alignItems: 'center', justifyContent: 'center', alignSelf: 'center', gap: 10,
+        minHeight: 44, paddingHorizontal: 16, marginTop: 6,
+    },
+    fWalletLabel: { flexShrink: 1, color: '#9CA3AF', fontSize: 14, fontFamily: 'Inter_400Regular' },
+    fWalletAmount: { color: '#F9FAFB', fontSize: 18, fontFamily: 'Inter_600SemiBold', letterSpacing: -0.2 },
+    fUnavailableCard: {
+        alignSelf: 'stretch', alignItems: 'center', backgroundColor: '#1F2937', borderRadius: 20,
+        paddingTop: 24, paddingHorizontal: 20, paddingBottom: 12,
+    },
+    fUnavailableRing: { width: RING_SIZE, height: RING_SIZE },
+    fUnavailableTitle: { marginTop: 18, color: '#FFFFFF', fontSize: 19, lineHeight: 26, fontFamily: 'Inter_600SemiBold', textAlign: 'center' },
+    fUnavailableBody: { marginTop: 6, maxWidth: 280, color: '#9CA3AF', fontSize: 14, lineHeight: 20, fontFamily: 'Inter_400Regular', textAlign: 'center' },
+    fRetry: { marginTop: 8, minHeight: 48, paddingHorizontal: 20, alignItems: 'center', justifyContent: 'center' },
+    fRetryText: { color: '#34D399', fontSize: 15, lineHeight: 20, fontFamily: 'Inter_600SemiBold' },
+    fOfflineNote: { marginTop: 16, paddingHorizontal: 12, color: '#9CA3AF', fontSize: 13, lineHeight: 18, fontFamily: 'Inter_400Regular', textAlign: 'center' },
     goalReserveAmount: {
         fontFamily: MONO,
         color: C.muted,
