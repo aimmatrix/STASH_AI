@@ -58,7 +58,7 @@ import { useGoalCoach } from '../../../hooks/useGoalCoach';
 import { useGoalCoachNote } from '../../../hooks/useGoalCoachNote';
 import { GoalCoachSection } from '../../../components/goalCoach/GoalCoachSection';
 import { GoalPlanSheet, type GoalPlanSheetRef, type PlanSheetMode } from '../../../components/goalCoach/GoalPlanSheet';
-import type { CoachActionId, CoachGoal } from '../../../lib/goalCoach/coach';
+import { coachActivityFrom, type CoachActionId, type CoachGoal } from '../../../lib/goalCoach/coach';
 import { claimCoachExposure } from '../../../lib/goalCoach/store';
 import { localDayKey, toMajor } from '../../../lib/goalCoach/schedule';
 import { getPayCycle } from '../../../utils/payCycle';
@@ -1814,7 +1814,7 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
             // reports only the new total).
             const recorded = res.recorded_amount
                 ?? (res.new_total != null ? roundMoney(res.new_total - previousTotal, personalGoalCurrency) : value);
-            coach.markRecorded({ amount: recorded, previousTotal });
+            coach.markRecorded({ amount: recorded, previousTotal, contributionId: res.contribution_id });
             if (saveOpenedFromRef.current) {
                 const plan = coach.plan;
                 Analytics.goalCoachContributionConfirmed({
@@ -1963,7 +1963,8 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
         is_shared: false,
     } : null), [goalRow, viewerCurrency]);
     const coachActivity = useMemo(
-        () => (contributionsError ? null : contributions.map((c) => ({ amount: c.amount, created_at: c.created_at }))),
+        // Net of undo/withdrawals (coachActivityFrom).
+        () => (contributionsError ? null : coachActivityFrom(contributions)),
         [contributions, contributionsError],
     );
     const coach = useGoalCoach(user?.id, coachGoal, coachActivity);

@@ -493,8 +493,16 @@ export function cycleHoldForGoal(
     if (remainingAtStart <= 0) return null;
 
     if (goal.plan) {
+        // A plan accepted (or re-saved) mid-cycle holds only from that day, so
+        // only contributions from that day on count against its hold; earlier
+        // ones in the cycle paid for dates the new hold no longer covers.
+        const ownFrom = (dayNum: number): number => {
+            if (!known) return 0;
+            const [y, m, d] = dayKeyFromNumber(dayNum).split('-').map(Number);
+            return netContributionsSince(goal.id, opts.contributions as GoalContribution[], new Date(y, m - 1, d)).own;
+        };
         return cyclePlanHold(goal, goal.plan, {
-            priority: opts.priority, cs, np, today, cycleDays, remainingNow, remainingAtStart, own,
+            priority: opts.priority, cs, np, today, cycleDays, remainingNow, remainingAtStart, own, ownFrom,
         });
     }
 
@@ -573,6 +581,7 @@ function cyclePlanHold(
         priority: GoalPriority;
         cs: number; np: number; today: number; cycleDays: number;
         remainingNow: number; remainingAtStart: number; own: number;
+        ownFrom: (dayNum: number) => number;
     },
 ): GoalReserveLine | null {
     const amount = Number(plan.amount);
@@ -599,7 +608,7 @@ function cyclePlanHold(
         reservedPerDay: holdTotal / c.cycleDays,
         holdTotal,
         remainingAtCycleStart: c.remainingAtStart,
-        contributedThisCycle: c.own,
+        contributedThisCycle: holdStart > c.cs ? c.ownFrom(holdStart) : c.own,
         holdFraction: 1,
     };
 }
